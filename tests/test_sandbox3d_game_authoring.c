@@ -31,6 +31,8 @@
 #include <henka/scene.h>
 
 #include "../examples/sandbox3d/game_authoring.h"
+#include "../examples/sandbox3d/document_transition.h"
+#include "../examples/sandbox3d/script_editor_model.h"
 #include "../examples/sandbox3d/scene_name_editor.h"
 #include "../engine/src/core/memory_internal.h"
 #include "../engine/src/scene/scene_internal.h"
@@ -4139,6 +4141,234 @@ cleanup:
     return success;
 }
 
+static bool test_close_save_stops_play_syncs_script_lock_and_refreshes_scene(void)
+{
+    const char* project_root = "build/test_tmp/close_save_transition";
+    const char* scene_path = "build/test_tmp/close_save_transition/scene.hscene";
+    const char* manifest_path = "build/test_tmp/close_save_transition/henka.project";
+    const char* script_path = "build/test_tmp/close_save_transition/source.hks";
+    const char* blocked_root = "build/test_tmp/close_save_transition_blocked";
+    static const char initial_source[] = "fn OnUpdate() { }\n";
+    static const char edited_source[] = "fn OnUpdate() { let saved = 7; }\n";
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    sandbox3d_script_editor_model* script_editor = NULL;
+    henka_audio_system* audio_system = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id object_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_transform transform;
+    sandbox3d_close_save_state transition_state;
+    FILE* script_file = NULL;
+    FILE* blocked_file = NULL;
+    char persisted_source[sizeof(edited_source)];
+    const char* source = NULL;
+    size_t source_size = 0U;
+    bool scene_dirty = true;
+    bool success = false;
+
+    (void)remove(scene_path);
+    (void)remove(manifest_path);
+    (void)remove(script_path);
+    (void)remove(blocked_root);
+    if ((sandbox3d_test_make_directory(project_root) != 0 && errno != EEXIST) ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_create(scene, "", &authoring) != HENKA_SUCCESS ||
+        (entity = henka_scene_create_entity_named(scene, "Close Save Object")) ==
+            HENKA_INVALID_ENTITY ||
+        sandbox3d_game_authoring_register_entity(authoring, entity, &object_id) !=
+            HENKA_SUCCESS ||
+        object_id == HENKA_INVALID_SCENE_DOCUMENT_ID ||
+        sandbox3d_game_authoring_save_as(
+            authoring, project_root, "scene.hscene") != HENKA_SUCCESS ||
+        henka_audio_system_create(&(henka_audio_system_config){0U}, &audio_system) !=
+            HENKA_SUCCESS ||
+        sandbox3d_game_authoring_set_audio_system(authoring, audio_system) !=
+            HENKA_SUCCESS ||
+        sandbox3d_script_editor_model_create(
+            HENKA_SCRIPT_LANGUAGE_HENKASCRIPT, &script_editor) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &scene_dirty) != HENKA_SUCCESS || scene_dirty)
+    {
+        fprintf(stderr,
+            "close-save fixture did not begin from a saved scene document\n");
+        goto cleanup;
+    }
+#if defined(_WIN32)
+    if (fopen_s(&script_file, script_path, "wb") != 0)
+    {
+        script_file = NULL;
+    }
+#else
+    script_file = fopen(script_path, "wb");
+#endif
+    if (script_file == NULL ||
+        fwrite(initial_source, 1U, sizeof(initial_source) - 1U, script_file) !=
+            sizeof(initial_source) - 1U || fclose(script_file) != 0)
+    {
+        script_file = NULL;
+        goto cleanup;
+    }
+    script_file = NULL;
+    if (sandbox3d_script_editor_model_load_asset(
+            script_editor, project_root, "source.hks") != HENKA_SUCCESS ||
+        sandbox3d_script_editor_model_set_selection(
+            script_editor, 0U, sizeof(initial_source) - 1U) != HENKA_SUCCESS ||
+        sandbox3d_script_editor_model_replace_selection(
+            script_editor, edited_source, sizeof(edited_source) - 1U) !=
+            HENKA_SUCCESS ||
+        !sandbox3d_script_editor_model_is_dirty(script_editor) ||
+        sandbox3d_game_authoring_start_play(authoring) != HENKA_SUCCESS ||
+        !sandbox3d_game_authoring_is_play_locked(authoring) ||
+        sandbox3d_script_editor_model_set_play_active(script_editor, true) !=
+            HENKA_SUCCESS ||
+        !sandbox3d_script_editor_model_is_play_active(script_editor))
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &scene_dirty) != HENKA_ERROR_INVALID_STATE ||
+        !scene_dirty)
+    {
+        fprintf(stderr,
+            "scene dirty state during Play was not reported as unknown: result was not INVALID_STATE or output was not conservatively dirty\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_document_transition_prepare_close_save(
+            authoring, script_editor, &transition_state) != HENKA_SUCCESS ||
+        transition_state.play_stop_result != HENKA_SUCCESS ||
+        transition_state.scene_dirty_query_result != HENKA_SUCCESS ||
+        transition_state.scene_dirty != SANDBOX3D_SCENE_DIRTY_CLEAN ||
+        transition_state.play_locked ||
+        sandbox3d_game_authoring_is_play_locked(authoring) ||
+        sandbox3d_script_editor_model_is_play_active(script_editor))
+    {
+        fprintf(stderr,
+            "close-save prepare did not synchronize Play ownership: model_locked=%u authoring_locked=%u scene_dirty=%d\n",
+            sandbox3d_script_editor_model_is_play_active(script_editor) ? 1U : 0U,
+            sandbox3d_game_authoring_is_play_locked(authoring) ? 1U : 0U,
+            (int)transition_state.scene_dirty);
+        goto cleanup;
+    }
+
+#if defined(_WIN32)
+    if (fopen_s(&blocked_file, blocked_root, "wb") != 0)
+    {
+        blocked_file = NULL;
+    }
+#else
+    blocked_file = fopen(blocked_root, "wb");
+#endif
+    if (blocked_file == NULL || fputc('x', blocked_file) == EOF ||
+        fclose(blocked_file) != 0)
+    {
+        blocked_file = NULL;
+        goto cleanup;
+    }
+    blocked_file = NULL;
+    if (sandbox3d_script_editor_model_save(
+            script_editor, blocked_root, "source.hks") == HENKA_SUCCESS ||
+        !sandbox3d_script_editor_model_is_dirty(script_editor) ||
+        sandbox3d_script_editor_model_save(
+            script_editor, project_root, "source.hks") != HENKA_SUCCESS ||
+        sandbox3d_script_editor_model_is_dirty(script_editor) ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &scene_dirty) != HENKA_SUCCESS ||
+        scene_dirty)
+    {
+        goto cleanup;
+    }
+#if defined(_WIN32)
+    if (fopen_s(&script_file, script_path, "rb") != 0)
+    {
+        script_file = NULL;
+    }
+#else
+    script_file = fopen(script_path, "rb");
+#endif
+    if (script_file == NULL)
+    {
+        fprintf(stderr, "close-save did not create the selected script file\n");
+        goto cleanup;
+    }
+    source_size = fread(persisted_source, 1U, sizeof(persisted_source), script_file);
+    {
+        bool read_failed = ferror(script_file) != 0;
+        if (fclose(script_file) != 0)
+        {
+            read_failed = true;
+        }
+        script_file = NULL;
+        if (read_failed || source_size != sizeof(edited_source) - 1U ||
+            memcmp(persisted_source, edited_source, sizeof(edited_source) - 1U) != 0)
+        {
+            fprintf(stderr,
+                "close-save did not persist the exact edited source bytes to the selected script path\n");
+            goto cleanup;
+        }
+    }
+    if (sandbox3d_game_authoring_get_play_state(authoring) !=
+            SANDBOX3D_PLAY_SESSION_STOPPED ||
+        henka_scene_get_entity_transform(scene, entity, &transform) !=
+            HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    transform.position.x += 0.5f;
+    if (henka_scene_set_entity_transform(scene, entity, transform) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_start_play(authoring) != HENKA_SUCCESS ||
+        sandbox3d_script_editor_model_set_play_active(script_editor, true) !=
+            HENKA_SUCCESS ||
+        sandbox3d_document_transition_prepare_close_save(
+            authoring, script_editor, &transition_state) != HENKA_SUCCESS ||
+        transition_state.scene_dirty != SANDBOX3D_SCENE_DIRTY_MODIFIED ||
+        transition_state.play_locked ||
+        sandbox3d_script_editor_model_is_play_active(script_editor) ||
+        sandbox3d_game_authoring_save(authoring, blocked_root) == HENKA_SUCCESS ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &scene_dirty) != HENKA_SUCCESS || !scene_dirty ||
+        sandbox3d_game_authoring_save(authoring, project_root) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &scene_dirty) != HENKA_SUCCESS || scene_dirty)
+    {
+        fprintf(stderr, "close-save scene dirty refresh or failed-save recovery failed\n");
+        goto cleanup;
+    }
+    if (sandbox3d_script_editor_model_get_source(
+            script_editor, &source, &source_size) != HENKA_SUCCESS ||
+        source_size != sizeof(edited_source) - 1U ||
+        memcmp(source, edited_source, source_size) != 0 ||
+        strcmp(sandbox3d_script_editor_model_get_asset_path(script_editor),
+            "source.hks") != 0)
+    {
+        goto cleanup;
+    }
+    success = true;
+
+cleanup:
+    if (script_file != NULL)
+    {
+        (void)fclose(script_file);
+    }
+    if (blocked_file != NULL)
+    {
+        (void)fclose(blocked_file);
+    }
+    sandbox3d_script_editor_model_destroy(script_editor);
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    henka_audio_system_destroy(audio_system);
+    (void)remove(scene_path);
+    (void)remove(manifest_path);
+    (void)remove(script_path);
+    (void)remove(blocked_root);
+    (void)sandbox3d_test_remove_directory(project_root);
+    return success;
+}
+
 static bool test_unsaved_scene_save_as_preserves_independent_files(void)
 {
     const char* project_root = "build/test_tmp/save_as_authoring_transaction";
@@ -4922,6 +5152,11 @@ int main(void)
     if (!test_scene_unsaved_change_authority())
     {
         fprintf(stderr, "scene unsaved-change authority test failed\n");
+        return 1;
+    }
+    if (!test_close_save_stops_play_syncs_script_lock_and_refreshes_scene())
+    {
+        fprintf(stderr, "close-save Play lock and dirty-state regression failed\n");
         return 1;
     }
     if (!test_unsaved_scene_save_as_preserves_independent_files())

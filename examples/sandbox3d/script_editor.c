@@ -635,7 +635,7 @@ henka_result sandbox3d_script_editor_draw_preview(
     henka_script_source_diagnostic reload_diagnostic;
     char indent_replacement[SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES + 2U];
     sandbox3d_script_editor_model* model;
-    henka_script_language model_language;
+    henka_script_language active_language;
     bool source_switch_blocked = false;
     bool source_switch_failed = false;
     if (ui == NULL || !sandbox3d_script_editor_rect_is_valid(bounds) ||
@@ -722,24 +722,24 @@ henka_result sandbox3d_script_editor_draw_preview(
     {
         return result;
     }
-    model_language = sandbox3d_script_editor_model_get_language(model);
+    active_language = sandbox3d_script_editor_model_get_language(model);
     presentation_tokens = (sandbox3d_script_editor_token_span*)henka_calloc(
         HENKA_HKS_MAX_TOKENS,
         sizeof(*presentation_tokens));
-    if (model_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
+    if (active_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
     {
         hks_tokens = (henka_hks_token*)henka_calloc(
             HENKA_HKS_MAX_TOKENS,
             sizeof(*hks_tokens));
     }
-    else if (model_language == HENKA_SCRIPT_LANGUAGE_LUA)
+    else if (active_language == HENKA_SCRIPT_LANGUAGE_LUA)
     {
         lua_tokens = (henka_lua_token*)henka_calloc(
             HENKA_LUA_MAX_TOKENS,
             sizeof(*lua_tokens));
     }
     tokenized = sandbox3d_script_editor_tokenize(
-        model_language,
+        active_language,
         source,
         source_size,
         hks_tokens,
@@ -820,7 +820,7 @@ henka_result sandbox3d_script_editor_draw_preview(
             size_t replacement_size = 0U;
             if (tokenized)
             {
-                if (model_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
+                if (active_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
                 {
                     replacement_size = sandbox3d_script_editor_indent_replacement(
                         hks_tokens,
@@ -1034,7 +1034,7 @@ henka_result sandbox3d_script_editor_draw_preview(
         bounds.x + 8.0f,
         bounds.y + 5.0f,
         SANDBOX3D_SCRIPT_EDITOR_TEXT_SCALE,
-        sandbox3d_script_editor_language_label(model_language),
+        sandbox3d_script_editor_language_label(active_language),
         HENKA_UI_COLOR_INFO);
     (void)henka_ui_label_colored(
         ui,
@@ -1046,7 +1046,7 @@ henka_result sandbox3d_script_editor_draw_preview(
                 ? HENKA_UI_COLOR_SUCCESS
                 : HENKA_UI_COLOR_WARNING);
     tokenized = sandbox3d_script_editor_tokenize(
-        model_language,
+        active_language,
         source,
         source_size,
         hks_tokens,

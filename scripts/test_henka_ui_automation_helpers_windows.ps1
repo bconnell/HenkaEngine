@@ -147,7 +147,7 @@ try {
         throw 'The native authoring row parser fabricated geometry for a missing row.'
     }
 
-    $transitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=open choice=cancel scene_retained=1 scene_dirty=1 script_dirty=1 transform_dirty=1 terrain_dirty_regions=0 active_name=Untitled Scene Unsaved Open Draft active_path=GoldenPathSaveAs.hscene object_count=0 selected_entity=0 terrain_active=0.'
+    $transitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=open choice=cancel scene_retained=1 scene_dirty=1 script_dirty=1 transform_dirty=1 terrain_dirty_regions=0 active_name=Untitled Scene Unsaved Open Draft active_path=GoldenPathSaveAs.hscene object_count=0 selected_entity=0 terrain_active=0 script_entity=2097153 authoring_play_locked=1 editor_play_active=1 script_asset_path="Scripts/Close Draft.hks".'
     $transitionDecision = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $transitionLine
     if ($null -eq $transitionDecision -or
         $transitionDecision.Action -ne 'open' -or
@@ -161,7 +161,11 @@ try {
         $transitionDecision.ActivePath -ne 'GoldenPathSaveAs.hscene' -or
         $transitionDecision.ObjectCount -ne '0' -or
         $transitionDecision.SelectedEntity -ne '0' -or
-        $transitionDecision.TerrainActive -ne '0') {
+        $transitionDecision.TerrainActive -ne '0' -or
+        $transitionDecision.ScriptEntity -ne '2097153' -or
+        $transitionDecision.AuthoringPlayLocked -ne '1' -or
+        $transitionDecision.EditorPlayActive -ne '1' -or
+        $transitionDecision.ScriptAssetPath -ne 'Scripts/Close Draft.hks') {
         throw 'The scene-transition decision parser did not preserve the actual packaged cancellation state.'
     }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
@@ -207,7 +211,8 @@ try {
     }
     if ($null -ne (ConvertFrom-HenkaSceneTransitionDecisionLine -Line ($transitionLine -replace 'scene_dirty=1', 'scene_dirty=1 scene_dirty=0')) -or
         $null -ne (ConvertFrom-HenkaSceneTransitionDecisionLine -Line ($transitionLine -replace ' script_dirty=1', '')) -or
-        $null -ne (ConvertFrom-HenkaSceneTransitionDecisionLine -Line ($transitionLine -replace ' transform_dirty=1', ''))) {
+        $null -ne (ConvertFrom-HenkaSceneTransitionDecisionLine -Line ($transitionLine -replace ' transform_dirty=1', '')) -or
+        $null -ne (ConvertFrom-HenkaSceneTransitionDecisionLine -Line ($transitionLine -replace ' authoring_play_locked=1', ' authoring_play_locked=0 authoring_play_locked=1'))) {
         throw 'The scene-transition parser accepted ambiguous duplicate state fields.'
     }
 
@@ -494,15 +499,53 @@ try {
         $playGeometry.Fields.play_state -ne '0') {
         throw 'The Game Authoring Play parser lost reordered selected-entity state or real button geometry.'
     }
-    $closePlaySaveLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_close_play_save play_locked_after=0 result=0 play_locked_before=1.'
+    $scriptPlayStateLine = 'HENKA_AUTOMATION_DIAGNOSTIC script_editor_play_state dirty=1 asset_path="Scripts/actor.lua" editor_play_active=1 visible=1 entity=73 authoring_play_locked=1.'
+    $scriptPlayState = ConvertFrom-HenkaScriptEditorPlayStateLine -Line $scriptPlayStateLine
+    if ($null -eq $scriptPlayState -or
+        $scriptPlayState.Visible -ne 1 -or
+        $scriptPlayState.Entity -ne 73 -or
+        $scriptPlayState.AuthoringPlayLocked -ne 1 -or
+        $scriptPlayState.EditorPlayActive -ne 1 -or
+        $scriptPlayState.Dirty -ne 1 -or
+        $scriptPlayState.AssetPath -ne 'Scripts/actor.lua' -or
+        $null -ne (ConvertFrom-HenkaScriptEditorPlayStateLine `
+            -Line ($scriptPlayStateLine -replace 'editor_play_active=1', 'editor_play_active=0 editor_play_active=1')) -or
+        $null -ne (ConvertFrom-HenkaScriptEditorPlayStateLine `
+            -Line ($scriptPlayStateLine -replace 'authoring_play_locked=1', 'authoring_play_locked=2'))) {
+        throw 'The Script Editor Play-state parser lost reordered entity/lock/draft state or accepted duplicate/invalid telemetry.'
+    }
+
+    $closePlaySaveLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_close_play_save editor_play_active_after=0 scene_dirty_state=1 play_locked_after=0 result=0 editor_play_active_before=1 scene_dirty_query_result=0 play_stop_result=0 play_locked_before=1.'
     $closePlaySave = ConvertFrom-HenkaClosePlaySaveLine -Line $closePlaySaveLine
     if ($null -eq $closePlaySave -or
         $closePlaySave.result -ne '0' -or
+        $closePlaySave.play_stop_result -ne '0' -or
+        $closePlaySave.scene_dirty_query_result -ne '0' -or
+        $closePlaySave.scene_dirty_state -ne '1' -or
         $closePlaySave.play_locked_before -ne '1' -or
         $closePlaySave.play_locked_after -ne '0' -or
+        $closePlaySave.editor_play_active_before -ne '1' -or
+        $closePlaySave.editor_play_active_after -ne '0' -or
         $null -ne (ConvertFrom-HenkaClosePlaySaveLine `
-            -Line ($closePlaySaveLine -replace 'result=0', 'result=0 result=1'))) {
-        throw 'The close-save state parser lost lock transition fields or accepted duplicate state.'
+            -Line ($closePlaySaveLine -replace 'result=0', 'result=0 result=1')) -or
+        $null -ne (ConvertFrom-HenkaClosePlaySaveLine `
+            -Line ($closePlaySaveLine -replace 'scene_dirty_state=1', 'scene_dirty_state=3'))) {
+        throw 'The close-save parser lost both lock transitions or scene dirty-state authority, or accepted duplicate/invalid state.'
+    }
+
+    $scriptSaveLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_script_save path_available=1 dirty_after=0 action=close result=0 dirty_before=1.'
+    $scriptSave = ConvertFrom-HenkaSceneTransitionScriptSaveLine -Line $scriptSaveLine
+    if ($null -eq $scriptSave -or
+        $scriptSave.Action -ne 'close' -or
+        $scriptSave.Result -ne '0' -or
+        $scriptSave.DirtyBefore -ne '1' -or
+        $scriptSave.DirtyAfter -ne '0' -or
+        $scriptSave.PathAvailable -ne '1' -or
+        $null -ne (ConvertFrom-HenkaSceneTransitionScriptSaveLine `
+            -Line ($scriptSaveLine -replace 'result=0', 'result=0 result=1')) -or
+        $null -ne (ConvertFrom-HenkaSceneTransitionScriptSaveLine `
+            -Line ($scriptSaveLine -replace 'path_available=1', 'path_available=2'))) {
+        throw 'The scene-transition script-save parser lost the action result/dirty-state contract or accepted duplicate/invalid telemetry.'
     }
 
     $physicsDisclosureCommand = Get-Command `

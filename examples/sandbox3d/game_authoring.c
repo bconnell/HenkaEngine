@@ -5278,10 +5278,13 @@ static henka_result sandbox3d_game_authoring_build_document_candidate(
     }
     if (authoring == NULL || out_candidate_document == NULL ||
         authoring->document == NULL || authoring->scene == NULL ||
-        authoring->bridge == NULL ||
-        sandbox3d_game_authoring_is_play_locked(authoring))
+        authoring->bridge == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (sandbox3d_game_authoring_is_play_locked(authoring))
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     result = henka_scene_document_create(&candidate_document);
     if (result != HENKA_SUCCESS)

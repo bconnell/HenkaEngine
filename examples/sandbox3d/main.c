@@ -43,6 +43,7 @@
 #include "terrain_scene_transition.h"
 #include "physics_tools.h"
 #include "game_authoring.h"
+#include "document_transition.h"
 #include "scene_name_editor.h"
 #include "scene_path_editor.h"
 #include "mcp_server.h"
@@ -31268,8 +31269,11 @@ static henka_result sandbox3d_reload_scene_document_for_transition(
 static henka_result sandbox3d_stop_play_for_close_save(
     sandbox3d_state* state)
 {
+    sandbox3d_close_save_state transition_state = {0};
     bool was_play_locked;
-    henka_result result = HENKA_SUCCESS;
+    bool editor_play_active_before;
+    bool editor_play_active_after;
+    henka_result result;
 
     if (state == NULL || state->game_authoring == NULL)
     {
@@ -31277,20 +31281,60 @@ static henka_result sandbox3d_stop_play_for_close_save(
     }
     was_play_locked = sandbox3d_game_authoring_is_play_locked(
         state->game_authoring);
-    if (state->scene_transition_confirmation ==
-            SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_CLOSE &&
-        was_play_locked)
-    {
-        result = sandbox3d_game_authoring_stop_play(state->game_authoring);
-    }
+    editor_play_active_before =
+        sandbox3d_script_editor_model_is_play_active(
+            state->script_editor_model);
+    result = sandbox3d_document_transition_prepare_close_save(
+        state->game_authoring,
+        state->script_editor_model,
+        &transition_state);
+    state->scene_transition_dirty_query_result =
+        transition_state.scene_dirty_query_result;
+    state->scene_transition_scene_dirty =
+        transition_state.scene_dirty == SANDBOX3D_SCENE_DIRTY_MODIFIED;
+    editor_play_active_after =
+        sandbox3d_script_editor_model_is_play_active(
+            state->script_editor_model);
     if (sandbox3d_automation_input_is_owned())
     {
         printf(
-            "HENKA_AUTOMATION_DIAGNOSTIC scene_close_play_save result=%d play_locked_before=%u play_locked_after=%u.\n",
+            "HENKA_AUTOMATION_DIAGNOSTIC scene_close_play_save result=%d play_stop_result=%d scene_dirty_query_result=%d scene_dirty_state=%d play_locked_before=%u play_locked_after=%u editor_play_active_before=%u editor_play_active_after=%u.\n",
             (int)result,
+            (int)transition_state.play_stop_result,
+            (int)transition_state.scene_dirty_query_result,
+            (int)transition_state.scene_dirty,
             was_play_locked ? 1U : 0U,
             sandbox3d_game_authoring_is_play_locked(
-                state->game_authoring) ? 1U : 0U);
+                state->game_authoring) ? 1U : 0U,
+            editor_play_active_before ? 1U : 0U,
+            editor_play_active_after ? 1U : 0U);
+        fflush(stdout);
+    }
+    return result;
+}
+
+static henka_result sandbox3d_refresh_scene_transition_dirty_state(
+    sandbox3d_state* state)
+{
+    bool scene_dirty = true;
+    henka_result result;
+
+    if (state == NULL || state->game_authoring == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    result = sandbox3d_game_authoring_has_unsaved_changes(
+        state->game_authoring,
+        &scene_dirty);
+    state->scene_transition_dirty_query_result = result;
+    state->scene_transition_scene_dirty =
+        result == HENKA_SUCCESS && scene_dirty;
+    if (sandbox3d_automation_input_is_owned())
+    {
+        printf(
+            "HENKA_AUTOMATION_DIAGNOSTIC scene_transition_dirty_refresh result=%d dirty=%u.\n",
+            (int)result,
+            state->scene_transition_scene_dirty ? 1U : 0U);
         fflush(stdout);
     }
     return result;
@@ -31616,7 +31660,7 @@ static bool sandbox3d_request_scene_transition(
         scene_has_unsaved_changes || terrain_dirty_regions > 0U ||
         state->scene_transition_script_dirty || transform_dirty;
     state->scene_transition_scene_dirty =
-        scene_dirty_result != HENKA_SUCCESS || scene_has_unsaved_changes;
+        scene_dirty_result == HENKA_SUCCESS && scene_has_unsaved_changes;
     state->scene_transition_terrain_dirty_regions = terrain_dirty_regions;
     state->scene_transition_terrain_dirty_query_result = terrain_dirty_result;
     if (scene_dirty_result == HENKA_SUCCESS &&
@@ -31649,7 +31693,7 @@ static bool sandbox3d_request_scene_transition(
             state,
             true,
             false,
-            "Scene change is blocked until its saved state can be checked (%s). Choose Save or explicitly Discard.",
+            "The saved scene state could not be checked (%s). Save or Discard will retry after Play stops.",
             henka_result_to_string(dirty_result));
     }
     else
@@ -31910,6 +31954,11 @@ static henka_result sandbox3d_save_scene_before_transition(
             fflush(stdout);
         }
     }
+    result = sandbox3d_refresh_scene_transition_dirty_state(state);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
     if (state->scene_transition_scene_dirty)
     {
         relative_path = sandbox3d_game_authoring_get_relative_path(
@@ -32003,13 +32052,15 @@ static void sandbox3d_draw_scene_transition_modal(
         left + padding,
         top + 80.0f,
         1.0f,
-        transform_dirty
-            ? (close_transition
-                ? "Transform Inspector values are also unsaved. Cancel returns to the editor."
-                : "Transform Inspector values are also unsaved. Cancel keeps this scene open.")
-            : (close_transition
-                ? "Discard closes without saving. Cancel returns to the editor."
-                : "Discard continues without saving. Cancel keeps this scene open."));
+        state->scene_transition_dirty_query_result != HENKA_SUCCESS
+            ? "Scene state is unknown. Save or Discard will retry; the action stays open if checking fails."
+            : (transform_dirty
+                ? (close_transition
+                    ? "Transform Inspector values are also unsaved. Cancel returns to the editor."
+                    : "Transform Inspector values are also unsaved. Cancel keeps this scene open.")
+                : (close_transition
+                    ? "Discard closes without saving. Cancel returns to the editor."
+                    : "Discard continues without saving. Cancel keeps this scene open.")));
 
     if (save_as_active)
     {
@@ -32229,6 +32280,7 @@ static void sandbox3d_draw_scene_transition_modal(
         }
         else if (discard_clicked)
         {
+            henka_result discard_result = HENKA_SUCCESS;
             if (sandbox3d_automation_input_is_owned())
             {
                 printf(
@@ -32236,7 +32288,22 @@ static void sandbox3d_draw_scene_transition_modal(
                     transition_name);
                 fflush(stdout);
             }
-            (void)sandbox3d_execute_scene_transition(engine, state);
+            discard_result = close_transition
+                ? sandbox3d_stop_play_for_close_save(state)
+                : sandbox3d_refresh_scene_transition_dirty_state(state);
+            if (discard_result == HENKA_SUCCESS)
+            {
+                (void)sandbox3d_execute_scene_transition(engine, state);
+            }
+            else
+            {
+                sandbox3d_set_statusf(
+                    state,
+                    true,
+                    false,
+                    "Cannot continue until the saved scene state can be checked: %s.",
+                    henka_result_to_string(discard_result));
+            }
         }
         else if (cancel_clicked)
         {
@@ -32259,18 +32326,39 @@ static void sandbox3d_draw_scene_transition_modal(
             sandbox3d_cancel_scene_transition(state);
             if (sandbox3d_automation_input_is_owned())
             {
+                const bool authoring_play_locked =
+                    state->game_authoring != NULL &&
+                    sandbox3d_game_authoring_is_play_locked(
+                        state->game_authoring);
+                const bool editor_play_active =
+                    state->script_editor_model != NULL &&
+                    sandbox3d_script_editor_model_is_play_active(
+                        state->script_editor_model);
+                const bool script_dirty =
+                    state->script_editor_model != NULL &&
+                    sandbox3d_script_editor_model_is_dirty(
+                        state->script_editor_model);
+                const char* script_asset_path =
+                    state->script_editor_model != NULL
+                        ? sandbox3d_script_editor_model_get_asset_path(
+                              state->script_editor_model)
+                        : NULL;
                 printf(
-                "HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=%s choice=cancel scene_retained=1 scene_dirty=%u script_dirty=%u transform_dirty=%u terrain_dirty_regions=%u active_name=%s active_path=%s object_count=%zu selected_entity=%llu terrain_active=%u.\n",
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=%s choice=cancel scene_retained=1 scene_dirty=%u script_dirty=%u transform_dirty=%u terrain_dirty_regions=%u active_name=%s active_path=%s object_count=%zu selected_entity=%llu terrain_active=%u script_entity=%llu authoring_play_locked=%u editor_play_active=%u script_asset_path=\"%s\".\n",
                     sandbox3d_scene_transition_name(cancelled),
                     state->scene_transition_scene_dirty ? 1U : 0U,
-                    state->scene_transition_script_dirty ? 1U : 0U,
+                    script_dirty ? 1U : 0U,
                     state->scene_transition_transform_dirty ? 1U : 0U,
                     state->scene_transition_terrain_dirty_regions,
                     active_name_valid ? active_name : "<unavailable>",
                     active_path != NULL ? active_path : "<none>",
                     object_count,
                     (unsigned long long)selected_entity,
-                    sandbox3d_has_active_terrain_scene_state(state) ? 1U : 0U);
+                    sandbox3d_has_active_terrain_scene_state(state) ? 1U : 0U,
+                    (unsigned long long)selected_entity,
+                    authoring_play_locked ? 1U : 0U,
+                    editor_play_active ? 1U : 0U,
+                    script_asset_path != NULL ? script_asset_path : "<none>");
                 fflush(stdout);
             }
         }
@@ -33941,6 +34029,9 @@ details_group_overview:
                     0U,
                     &preview_behavior) == HENKA_SUCCESS)
             {
+                const bool authoring_play_locked =
+                    sandbox3d_game_authoring_is_play_locked(
+                        state->game_authoring);
                 (void)sandbox3d_script_editor_draw_preview(
                     engine,
                     state->ui,
@@ -33950,30 +34041,37 @@ details_group_overview:
                     state->game_authoring,
                     entity,
                     &state->script_editor_model,
-                    sandbox3d_game_authoring_is_play_locked(
-                        state->game_authoring));
+                    authoring_play_locked);
                 if (sandbox3d_automation_input_is_owned() &&
                     sandbox3d_ui_geometry_report_changed(
                         &state->script_editor_surface_report,
                         entity,
                         row,
-                        state->script_editor_model != NULL &&
-                                sandbox3d_script_editor_model_is_dirty(
-                                    state->script_editor_model)
-                            ? 1
-                            : 0))
+                        (state->script_editor_model != NULL &&
+                                 sandbox3d_script_editor_model_is_dirty(
+                                     state->script_editor_model)
+                             ? 1
+                             : 0) |
+                            (authoring_play_locked ? 2 : 0) |
+                            (sandbox3d_script_editor_model_is_play_active(
+                                 state->script_editor_model)
+                                 ? 4
+                                 : 0)))
                 {
                     const henka_ui_rect script_code_bounds =
                         sandbox3d_script_editor_get_code_bounds(row);
+                    const bool script_dirty =
+                        state->script_editor_model != NULL &&
+                        sandbox3d_script_editor_model_is_dirty(
+                            state->script_editor_model);
+                    const bool script_model_play_active =
+                        sandbox3d_script_editor_model_is_play_active(
+                            state->script_editor_model);
                     printf(
                         "HENKA_AUTOMATION_DIAGNOSTIC script_editor_surface visible=1 entity=%llu language=%d dirty=%u asset_path=\"%s\" x=%.1f y=%.1f width=%.1f height=%.1f code_x=%.1f code_y=%.1f code_width=%.1f code_height=%.1f.\n",
                         (unsigned long long)entity,
                         (int)preview_behavior.language,
-                        state->script_editor_model != NULL &&
-                                sandbox3d_script_editor_model_is_dirty(
-                                    state->script_editor_model)
-                            ? 1U
-                            : 0U,
+                        script_dirty ? 1U : 0U,
                         preview_behavior.asset_path,
                         row.x,
                         row.y,
@@ -33983,6 +34081,13 @@ details_group_overview:
                         script_code_bounds.y,
                         script_code_bounds.width,
                         script_code_bounds.height);
+                    printf(
+                        "HENKA_AUTOMATION_DIAGNOSTIC script_editor_play_state visible=1 entity=%llu authoring_play_locked=%u editor_play_active=%u dirty=%u asset_path=\"%s\".\n",
+                        (unsigned long long)entity,
+                        authoring_play_locked ? 1U : 0U,
+                        script_model_play_active ? 1U : 0U,
+                        script_dirty ? 1U : 0U,
+                        preview_behavior.asset_path);
                     fflush(stdout);
                 }
             }

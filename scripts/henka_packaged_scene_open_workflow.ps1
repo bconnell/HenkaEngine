@@ -1172,8 +1172,6 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     $Context.ProjectManifestHash = (Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash
 
-    Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow -Context $Context
-
     $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
     $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
     if ($null -eq $actions -or $null -eq $panelMatch) {
@@ -1360,6 +1358,14 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if ($expectedPlayEntity -notmatch '^\d+$' -or $expectedPlayEntity -eq '0') {
         throw "[FIXTURE/PRECONDITION] The retained scene did not report one canonical selected entity for the Play workflow."
     }
+    $Context.SceneName = $closeDraftName
+    Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow -Context $Context
+    if ([string]$Context.ScriptEditorEntity -ne $expectedPlayEntity) {
+        throw "[HARNESS/PRECONDITION] Script Editor setup selected entity $($Context.ScriptEditorEntity), while the retained Play selection is $expectedPlayEntity."
+    }
+    Invoke-HenkaPackagedScriptEditorDirtySourceEdit -Context $Context -Entity ([UInt64]$expectedPlayEntity)
+    $savedSceneHashBeforeClose = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
+
     $physicsDisclosurePattern = 'HENKA_AUTOMATION_DIAGNOSTIC game_authoring_physics_disclosure [^\r\n]*\.'
     $playControlsPattern = 'HENKA_AUTOMATION_DIAGNOSTIC game_authoring_play_controls [^\r\n]*\.'
     $playControls = $null
@@ -1664,16 +1670,193 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     Write-Output "[pass] Started Play for selected entity $($runningPlayControls.Fields.entity_id) through the real Object Details button."
 
+    $scriptPlayStatePattern = 'HENKA_AUTOMATION_DIAGNOSTIC script_editor_play_state [^\r\n]*\.'
+    $scriptPlayStateOffset = $playStartOffset
+    $scriptPlayState = $null
+    for ($scriptScrollAttempt = 0;
+         $scriptScrollAttempt -lt 12 -and $null -eq $scriptPlayState;
+         ++$scriptScrollAttempt) {
+        if (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $scriptPlayStatePattern `
+                -StartingOffset $scriptPlayStateOffset `
+                -TimeoutMilliseconds 250) {
+            $scriptPlayStateLine = Get-LastLogRegexMatch `
+                -Path $Context.StdoutPath `
+                -Pattern $scriptPlayStatePattern
+            if ($null -ne $scriptPlayStateLine) {
+                $candidateScriptPlayState = ConvertFrom-HenkaScriptEditorPlayStateLine `
+                    -Line $scriptPlayStateLine.Value
+                if ($null -ne $candidateScriptPlayState -and
+                    $candidateScriptPlayState.Entity -eq [UInt64]$Context.ScriptEditorEntity -and
+                    [string]::Equals(
+                        $candidateScriptPlayState.AssetPath,
+                        [string]$Context.ScriptEditorAssetPath,
+                        [StringComparison]::Ordinal) -and
+                    $candidateScriptPlayState.AuthoringPlayLocked -eq 1 -and
+                    $candidateScriptPlayState.EditorPlayActive -eq 1 -and
+                    $candidateScriptPlayState.Dirty -eq 1) {
+                    $scriptPlayState = $candidateScriptPlayState
+                    break
+                }
+            }
+        }
+
+        if ($scriptScrollAttempt -ge 11) {
+            break
+        }
+        $detailsForScript = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $detailsForScript) {
+            throw '[HARNESS/GEOMETRY] Current Object Details geometry was unavailable while returning to the Script Editor during Play.'
+        }
+        $scriptDetailsRect = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $detailsForScript.Groups['x'].Value
+            Y = Convert-HenkaAutomationNumber $detailsForScript.Groups['y'].Value
+            Width = Convert-HenkaAutomationNumber $detailsForScript.Groups['width'].Value
+            Height = Convert-HenkaAutomationNumber $detailsForScript.Groups['height'].Value
+        }
+        if ($scriptDetailsRect.Width -le 0.0 -or $scriptDetailsRect.Height -le 0.0) {
+            throw '[HARNESS/GEOMETRY] Object Details had no usable viewport while returning to the Script Editor during Play.'
+        }
+        $scriptScrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll `
+            -EventPath $Context.AutomationInputPath `
+            -X ($scriptDetailsRect.X + ($scriptDetailsRect.Width * 0.5)) `
+            -Y ($scriptDetailsRect.Y + ($scriptDetailsRect.Height * 0.45)) `
+            -WheelDelta 1.0
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $detailsScrollPattern `
+                -StartingOffset $scriptScrollOffset `
+                -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] Object Details did not report consumption of the bounded upward scroll toward Script Editor.'
+        }
+        $scriptScroll = Get-LastLogRegexMatch `
+            -Path $Context.StdoutPath `
+            -Pattern $detailsScrollPattern
+        if ($null -eq $scriptScroll -or $scriptScroll.Groups['handled'].Value -ne '1') {
+            throw '[PRODUCT/SCROLL] Object Details did not own the upward scroll used to return to Script Editor.'
+        }
+        $scriptScrollBefore = Convert-HenkaAutomationNumber $scriptScroll.Groups['before'].Value
+        $scriptScrollAfter = Convert-HenkaAutomationNumber $scriptScroll.Groups['after'].Value
+        if ($scriptScrollAfter -ge ($scriptScrollBefore - 0.01)) {
+            throw '[PRODUCT/REACHABILITY] Object Details consumed upward scrolling without moving toward Script Editor.'
+        }
+        $scriptPlayStateOffset = $scriptScrollOffset
+    }
+    if ($null -eq $scriptPlayState) {
+        throw '[PRODUCT/SCRIPT_EDITOR] Packaged Play did not expose the same dirty Script Editor with both authoritative Play locks active after bounded product scrolling.'
+    }
+    Write-Output '[pass] The real Script Editor remained visible and dirty during Play; both Game Authoring and Script Editor reported their active locks for the same asset.'
+
+    $playCancelRequestOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    if (-not $Context.Process.CloseMainWindow()) {
+        throw 'The Play-active close request was not delivered to the owned packaged editor process.'
+    }
+    $playClosePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' +
+        [Regex]::Escape($closeDraftName) + ' script_dirty=1 transform_dirty=0\.'
+    # HENKA_ERROR_INVALID_STATE while Play owns the scene snapshot: scene dirty state is unknown until Save stops Play.
+    $playCloseDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=0 script_dirty=1 transform_dirty=0 scene_dirty_query_result=9 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' +
+        [Regex]::Escape($openRelativePath) + '\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $playClosePendingPattern -StartingOffset $playCancelRequestOffset -TimeoutMilliseconds 10000) -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $playCloseDirtyPattern -StartingOffset $playCancelRequestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/UNSAVED_PROTECTION] Closing during Play did not expose the dirty Script Editor and clean scene state.'
+    }
+    $playCloseDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'close'
+    if ($null -eq $playCloseDialog -or
+        $playCloseDialog.Groups['active_name'].Value -ne $closeDraftName -or
+        $playCloseDialog.Groups['active_path'].Value -ne $openRelativePath -or
+        $playCloseDialog.Groups['scene_dirty'].Value -ne '0' -or
+        $playCloseDialog.Groups['scene_dirty_query_result'].Value -ne '9' -or
+        $playCloseDialog.Groups['script_dirty'].Value -ne '1' -or
+        $playCloseDialog.Groups['transform_dirty'].Value -ne '0' -or
+        $playCloseDialog.Groups['selected_entity'].Value -ne [string]$Context.ScriptEditorEntity) {
+        throw '[HARNESS/OBSERVATION] The Play-active close prompt did not retain the canonical scene, selected script entity, and separate dirty authorities.'
+    }
+    $playCloseCancel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_x'].Value
+        Y = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_y'].Value
+        Width = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_width'].Value
+        Height = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_height'].Value
+    }
+    $playCloseContentWidth = [int]$playCloseDialog.Groups['content_width'].Value
+    $playCloseContentHeight = [int]$playCloseDialog.Groups['content_height'].Value
+    if ($playCloseCancel.Width -le 0.0 -or $playCloseCancel.Height -le 0.0 -or
+        $playCloseCancel.X -lt -0.5 -or $playCloseCancel.Y -lt -0.5 -or
+        ($playCloseCancel.X + $playCloseCancel.Width) -gt ($playCloseContentWidth + 0.5) -or
+        ($playCloseCancel.Y + $playCloseCancel.Height) -gt ($playCloseContentHeight + 0.5)) {
+        throw '[PRODUCT/GEOMETRY] The Play-active close Cancel hit target escaped the visible application content.'
+    }
+    $playClosePromptScreenshot = Join-Path $Context.RuntimeDirectory 'close-play-save-cancel-prompt.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath `
+        -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Play-active close prompt with dirty Script Editor source' `
+        -DestinationPath $playClosePromptScreenshot
+    $playCancelDecisionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $Context.AutomationInputPath `
+        -StdoutPath $Context.StdoutPath `
+        -X ($playCloseCancel.X + ($playCloseCancel.Width * 0.5)) `
+        -Y ($playCloseCancel.Y + ($playCloseCancel.Height * 0.5)) `
+        -Purpose 'Cancel close while Play and the dirty Script Editor draft remain active' | Out-Null
+    $playCancelledDecision = Get-HenkaSceneTransitionDecisionAfterOffset `
+        -Path $Context.StdoutPath `
+        -Action 'close' `
+        -Choice 'cancel' `
+        -StartingOffset $playCancelDecisionOffset `
+        -TimeoutMilliseconds 10000
+    if ($null -eq $playCancelledDecision -or
+        $playCancelledDecision.SceneRetained -ne '1' -or
+        $playCancelledDecision.SceneDirty -ne '0' -or
+        $playCancelledDecision.ScriptDirty -ne '1' -or
+        $playCancelledDecision.TransformDirty -ne '0' -or
+        $playCancelledDecision.ActiveName -ne $closeDraftName -or
+        $playCancelledDecision.ActivePath -ne $openRelativePath -or
+        $playCancelledDecision.SelectedEntity -ne [string]$Context.ScriptEditorEntity -or
+        $playCancelledDecision.ScriptEntity -ne [string]$Context.ScriptEditorEntity -or
+        $playCancelledDecision.AuthoringPlayLocked -ne '1' -or
+        $playCancelledDecision.EditorPlayActive -ne '1' -or
+        -not [string]::Equals(
+            $playCancelledDecision.ScriptAssetPath,
+            [string]$Context.ScriptEditorAssetPath,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play did not preserve the same scene, selection, and dirty Script Editor draft.'
+    }
+    $Context.Process.Refresh()
+    if ($Context.Process.HasExited) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play exited the packaged editor.'
+    }
+    if (-not [string]::Equals(
+            [IO.File]::ReadAllText([string]$Context.ScriptEditorAssetFile),
+            [string]$Context.ScriptEditorSavedSource,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play changed the saved source file instead of retaining only the unsaved editor draft.'
+    }
+    Write-Output "[pass] Packaged Cancel during Play retained the dirty script and both active Play locks. Prompt capture: $playClosePromptScreenshot"
+
     $saveCloseOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     if (-not $Context.Process.CloseMainWindow()) {
-        throw "The second normal window-close request was not delivered."
+        throw 'The post-Cancel normal window-close request was not delivered.'
     }
-    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closePendingPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000)) {
+    $saveClosePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' +
+        [Regex]::Escape($closeDraftName) + ' script_dirty=1 transform_dirty=0\.'
+    # The second Play-active close remains unknown for the same production-state reason; Save resolves it after stopping Play.
+    $saveCloseDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=0 script_dirty=1 transform_dirty=0 scene_dirty_query_result=9 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' +
+        [Regex]::Escape($openRelativePath) + '\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $saveClosePendingPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000) -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $saveCloseDirtyPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000)) {
         throw "The second window-close request did not restore the unsaved-scene prompt."
     }
     $saveCloseDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'close'
-    if ($null -eq $saveCloseDialog) {
-        throw "[HARNESS/OBSERVATION] The close prompt did not expose parseable current Save geometry after cancellation."
+    if ($null -eq $saveCloseDialog -or
+        $saveCloseDialog.Groups['scene_dirty'].Value -ne '0' -or
+        $saveCloseDialog.Groups['scene_dirty_query_result'].Value -ne '9' -or
+        $saveCloseDialog.Groups['script_dirty'].Value -ne '1' -or
+        $saveCloseDialog.Groups['transform_dirty'].Value -ne '0') {
+        throw "[HARNESS/OBSERVATION] The close prompt did not expose clean scene state plus the current dirty Script Editor state."
     }
     $saveCloseContentWidth = [int]$saveCloseDialog.Groups['content_width'].Value
     $saveCloseContentHeight = [int]$saveCloseDialog.Groups['content_height'].Value
@@ -1713,9 +1896,29 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw "[HARNESS/OBSERVATION] The emitted Close Save Play-lock report could not be parsed into structured state."
     }
     if ([int]$closePlaySave.result -ne 0 -or
+        [int]$closePlaySave.play_stop_result -ne 0 -or
+        [int]$closePlaySave.scene_dirty_query_result -ne 0 -or
+        [int]$closePlaySave.scene_dirty_state -ne 1 -or
         $closePlaySave.play_locked_before -ne '1' -or
-        $closePlaySave.play_locked_after -ne '0') {
-        throw "[PRODUCT/STATE] Close Save did not stop Play before committing the save (result=$($closePlaySave.result), before=$($closePlaySave.play_locked_before), after=$($closePlaySave.play_locked_after))."
+        $closePlaySave.play_locked_after -ne '0' -or
+        $closePlaySave.editor_play_active_before -ne '1' -or
+        $closePlaySave.editor_play_active_after -ne '0') {
+        throw "[PRODUCT/STATE] Close Save did not stop and synchronize both Play locks before saving a clean scene (result=$($closePlaySave.result), stop=$($closePlaySave.play_stop_result), scene-query=$($closePlaySave.scene_dirty_query_result)/$($closePlaySave.scene_dirty_state), authoring=$($closePlaySave.play_locked_before)->$($closePlaySave.play_locked_after), script-editor=$($closePlaySave.editor_play_active_before)->$($closePlaySave.editor_play_active_after))."
+    }
+    $closeScriptSavePattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_script_save action=close result=-?\d+ dirty_before=1 dirty_after=[01] path_available=1\.$'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closeScriptSavePattern -StartingOffset $closeSaveDecisionOffset -TimeoutMilliseconds 15000)) {
+        throw '[HARNESS/OBSERVATION] Close Save emitted no script-save outcome for the dirty Script Editor.'
+    }
+    $closeScriptSaveLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $closeScriptSavePattern
+    $closeScriptSave = if ($null -eq $closeScriptSaveLine) { $null } else { ConvertFrom-HenkaSceneTransitionScriptSaveLine -Line $closeScriptSaveLine.Value }
+    if ($null -eq $closeScriptSave -or
+        $closeScriptSave.action -ne 'close' -or
+        $closeScriptSave.result -ne '0' -or
+        $closeScriptSave.dirty_before -ne '1' -or
+        $closeScriptSave.dirty_after -ne '0' -or
+        $closeScriptSave.path_available -ne '1') {
+        $failedScriptSaveLine = if ($null -eq $closeScriptSaveLine) { 'missing' } else { $closeScriptSaveLine.Value }
+        throw "[PRODUCT/PERSISTENCE] Close Save failed to persist the dirty script before exit (line=$failedScriptSaveLine)."
     }
     $terrainSave = Get-HenkaSceneTransitionTerrainSaveAfterOffset -Path $Context.StdoutPath -StartingOffset $closeSaveDecisionOffset -TimeoutMilliseconds 15000
     if ($null -eq $terrainSave) {
@@ -1740,13 +1943,19 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if (-not $Context.Process.WaitForExit(15000) -or $Context.Process.ExitCode -ne 0) {
         throw "The packaged editor did not exit successfully after its saved close transition."
     }
-    if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -eq $savedSceneHashBeforeClose) {
-        throw "Close Save did not persist the deliberate Scene Name edit."
+    if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $savedSceneHashBeforeClose) {
+        throw "Close Save unexpectedly changed the already-saved scene while persisting only the dirty script."
+    }
+    if (-not [string]::Equals(
+            [IO.File]::ReadAllText([string]$Context.ScriptEditorAssetFile),
+            [string]$Context.ScriptEditorExpectedSource,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/PERSISTENCE] Close Save did not persist the exact dirty Script Editor source before exit.'
     }
     if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf) -or
         (Get-Content -LiteralPath $Context.ProjectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($openRelativePath) + '$')) {
         throw "Closing after Save changed the project's existing startup-scene authority."
     }
-    Write-Output "[pass] Packaged Open Scene and close protection used normal product input: invalid Open preserved the loaded document, Close Cancel retained the dirty scene, and Close Save persisted it before clean exit. Close prompt screenshot: $closePromptScreenshot"
+    Write-Output "[pass] Packaged Open Scene and close protection used normal product input: invalid Open preserved the loaded document, Close Cancel retained the dirty scene, and Close Save persisted the dirty script after Play stopped. The close prompt reported the scene clean and script dirty. Close prompt screenshot: $closePromptScreenshot"
     Write-Output "[pass] Open Scene visual evidence: $formScreenshot, $catalogScreenshot, $openedScreenshot, $focusScreenshot, $failureScreenshot"
 }

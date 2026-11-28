@@ -257,15 +257,15 @@ function Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow {
     $cardY = Convert-HenkaAutomationNumber $surface.Groups['card_y'].Value
     $cardWidth = Convert-HenkaAutomationNumber $surface.Groups['card_width'].Value
     $cardHeight = Convert-HenkaAutomationNumber $surface.Groups['card_height'].Value
-    $codeX = Convert-HenkaAutomationNumber $surface.Groups['code_x'].Value
-    $codeY = Convert-HenkaAutomationNumber $surface.Groups['code_y'].Value
-    $codeWidth = Convert-HenkaAutomationNumber $surface.Groups['code_width'].Value
-    $codeHeight = Convert-HenkaAutomationNumber $surface.Groups['code_height'].Value
+    $sourceRegionX = Convert-HenkaAutomationNumber $surface.Groups['code_x'].Value
+    $sourceRegionY = Convert-HenkaAutomationNumber $surface.Groups['code_y'].Value
+    $sourceRegionWidth = Convert-HenkaAutomationNumber $surface.Groups['code_width'].Value
+    $sourceRegionHeight = Convert-HenkaAutomationNumber $surface.Groups['code_height'].Value
     if ($cardWidth -le 0.0 -or $cardHeight -le 0.0 -or
-        $codeWidth -le 42.0 -or $codeHeight -le 0.0 -or
-        $codeX -lt ($cardX - 0.5) -or $codeY -lt ($cardY - 0.5) -or
-        ($codeX + $codeWidth) -gt ($cardX + $cardWidth + 0.5) -or
-        ($codeY + $codeHeight) -gt ($cardY + $cardHeight + 0.5)) {
+        $sourceRegionWidth -le 42.0 -or $sourceRegionHeight -le 0.0 -or
+        $sourceRegionX -lt ($cardX - 0.5) -or $sourceRegionY -lt ($cardY - 0.5) -or
+        ($sourceRegionX + $sourceRegionWidth) -gt ($cardX + $cardWidth + 0.5) -or
+        ($sourceRegionY + $sourceRegionHeight) -gt ($cardY + $cardHeight + 0.5)) {
         throw '[PRODUCT/GEOMETRY] The product-reported code editor region was invalid or escaped its visible Script Editor card.'
     }
 
@@ -273,8 +273,8 @@ function Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow {
     $null = Send-HenkaObservedAutomationClick `
         -EventPath $Context.AutomationInputPath `
         -StdoutPath $Context.StdoutPath `
-        -X ($codeX + 20.0) `
-        -Y ($codeY + 7.0) `
+        -X ($sourceRegionX + 20.0) `
+        -Y ($sourceRegionY + 7.0) `
         -Purpose 'Place the caret at the first source character through the real Script Editor hit region'
     $textOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text ' '
@@ -408,7 +408,113 @@ function Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow {
         $reloadedSurface.Groups['asset_path'].Value -ne $assetPath) {
         throw '[PRODUCT/RELOAD] The reloaded Script Editor did not present the persisted source as the same clean script asset.'
     }
+    $Context.ScriptEditorEntity = $Entity
+    $Context.ScriptEditorAssetPath = $assetPath
+    $Context.ScriptEditorAssetFile = $assetFile
+    $Context.ScriptEditorSavedSource = $savedSource
     $Context.SavedSceneHash = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
     $Context.ProjectManifestHash = (Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash
     Write-Output "[pass] Packaged Script Editor Add → edit → Reload Cancel retained dirty source → Reload Save persisted and reloaded the same clean asset. Captures: $dirtyCapture, $promptCapture"
+}
+function Invoke-HenkaPackagedScriptEditorDirtySourceEdit {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Context,
+        [Parameter(Mandatory = $true)][UInt64]$Entity
+    )
+
+    if ($null -eq $Context.ScriptEditorEntity -or
+        [UInt64]$Context.ScriptEditorEntity -ne $Entity -or
+        [string]::IsNullOrWhiteSpace([string]$Context.ScriptEditorAssetFile) -or
+        -not (Test-Path -LiteralPath $Context.ScriptEditorAssetFile -PathType Leaf)) {
+        throw '[HARNESS/PRECONDITION] The final selected Play entity does not own the previously saved Script Editor asset.'
+    }
+    $savedSource = [IO.File]::ReadAllText([string]$Context.ScriptEditorAssetFile)
+    if (-not [string]::Equals(
+            $savedSource,
+            [string]$Context.ScriptEditorSavedSource,
+            [StringComparison]::Ordinal)) {
+        throw '[HARNESS/PRECONDITION] The script asset changed outside the product workflow before the close-save test.'
+    }
+
+    $number = '[-+]?(?:\d+(?:\.\d*)?|\.\d+)'
+    $surfacePattern = '^HENKA_AUTOMATION_DIAGNOSTIC script_editor_surface visible=1 entity=(?<entity>\d+) language=(?<language>\d+) dirty=(?<dirty>[01]) asset_path="(?<asset_path>[^"]+)" x=(?<card_x>' +
+        $number + ') y=(?<card_y>' + $number + ') width=(?<card_width>' + $number +
+        ') height=(?<card_height>' + $number + ') code_x=(?<source_x>' + $number +
+        ') code_y=(?<source_y>' + $number + ') code_width=(?<source_width>' + $number +
+        ') code_height=(?<source_height>' + $number + ')\.$'
+    $surfaceEntityPattern = '^HENKA_AUTOMATION_DIAGNOSTIC script_editor_surface visible=1 entity=' +
+        [Regex]::Escape([string]$Entity) + ' language=\d+ dirty=0 asset_path="' +
+        [Regex]::Escape([string]$Context.ScriptEditorAssetPath) + '" '
+    $detailsScrollPattern = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=\d+ point=\((?<pointX>[-0-9.]+),(?<pointY>[-0-9.]+)\) content=(?<content>[-0-9.]+) viewport=(?<viewport>[-0-9.]+) delta=(?<delta>[-0-9.]+) offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=(?<handled>[01]) authored=[01] document=\d+'
+    $surface = $null
+    for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+        $surface = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $surfacePattern
+        if ($null -ne $surface -and
+            $surface.Groups['entity'].Value -eq [string]$Entity -and
+            $surface.Groups['asset_path'].Value -eq [string]$Context.ScriptEditorAssetPath -and
+            $surface.Groups['dirty'].Value -eq '0') {
+            break
+        }
+        $panel = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $panel) {
+            throw '[HARNESS/GEOMETRY] Current Object Details geometry was unavailable while revealing the saved Script Editor.'
+        }
+        $panelX = Convert-HenkaAutomationNumber $panel.Groups['x'].Value
+        $panelY = Convert-HenkaAutomationNumber $panel.Groups['y'].Value
+        $panelWidth = Convert-HenkaAutomationNumber $panel.Groups['width'].Value
+        $panelHeight = Convert-HenkaAutomationNumber $panel.Groups['height'].Value
+        $scrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll -EventPath $Context.AutomationInputPath -X ($panelX + ($panelWidth * 0.5)) -Y ($panelY + ($panelHeight * 0.45)) -WheelDelta -1.0
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $detailsScrollPattern -StartingOffset $scrollOffset -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] Object Details did not acknowledge scrolling while revealing the saved Script Editor.'
+        }
+        $scroll = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $detailsScrollPattern
+        if ($null -eq $scroll -or $scroll.Groups['handled'].Value -ne '1' -or
+            (Convert-HenkaAutomationNumber $scroll.Groups['after'].Value) -le
+            ((Convert-HenkaAutomationNumber $scroll.Groups['before'].Value) + 0.01)) {
+            throw '[PRODUCT/REACHABILITY] Object Details did not make forward progress toward the saved Script Editor.'
+        }
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $surfaceEntityPattern -StartingOffset $scrollOffset -TimeoutMilliseconds 1000)) {
+            continue
+        }
+        $surface = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $surfacePattern
+    }
+    if ($null -eq $surface -or
+        $surface.Groups['entity'].Value -ne [string]$Entity -or
+        $surface.Groups['asset_path'].Value -ne [string]$Context.ScriptEditorAssetPath -or
+        $surface.Groups['dirty'].Value -ne '0') {
+        throw '[PRODUCT/REACHABILITY] The clean Script Editor for the selected entity did not become visible through normal Object Details scrolling.'
+    }
+
+    $cardX = Convert-HenkaAutomationNumber $surface.Groups['card_x'].Value
+    $cardY = Convert-HenkaAutomationNumber $surface.Groups['card_y'].Value
+    $cardWidth = Convert-HenkaAutomationNumber $surface.Groups['card_width'].Value
+    $cardHeight = Convert-HenkaAutomationNumber $surface.Groups['card_height'].Value
+    $sourceX = Convert-HenkaAutomationNumber $surface.Groups['source_x'].Value
+    $sourceY = Convert-HenkaAutomationNumber $surface.Groups['source_y'].Value
+    $sourceWidth = Convert-HenkaAutomationNumber $surface.Groups['source_width'].Value
+    $sourceHeight = Convert-HenkaAutomationNumber $surface.Groups['source_height'].Value
+    if ($cardWidth -le 0.0 -or $cardHeight -le 0.0 -or
+        $sourceWidth -le 42.0 -or $sourceHeight -le 0.0 -or
+        $sourceX -lt ($cardX - 0.5) -or $sourceY -lt ($cardY - 0.5) -or
+        ($sourceX + $sourceWidth) -gt ($cardX + $cardWidth + 0.5) -or
+        ($sourceY + $sourceHeight) -gt ($cardY + $cardHeight + 0.5)) {
+        throw '[PRODUCT/GEOMETRY] The current Script Editor source region was invalid or escaped its visible card.'
+    }
+
+    $editOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    $null = Send-HenkaObservedAutomationClick -EventPath $Context.AutomationInputPath -StdoutPath $Context.StdoutPath -X ($sourceX + 20.0) -Y ($sourceY + 7.0) -Purpose 'Focus the real Script Editor before Play'
+    $textOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text ' '
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'input record=\d+ type=text' -StartingOffset $textOffset -TimeoutMilliseconds 10000)) {
+        throw '[HARNESS/INPUT] The Script Editor did not acknowledge the final source edit.'
+    }
+    $dirtySurfacePattern = '^HENKA_AUTOMATION_DIAGNOSTIC script_editor_surface visible=1 entity=' +
+        [Regex]::Escape([string]$Entity) + ' language=\d+ dirty=1 asset_path="' +
+        [Regex]::Escape([string]$Context.ScriptEditorAssetPath) + '" '
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $dirtySurfacePattern -StartingOffset $editOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/SCRIPT_EDITOR] The real editor input did not make the selected script source dirty.'
+    }
+    $Context.ScriptEditorExpectedSource = $savedSource + ' '
+    Write-Output "[pass] Added one unsaved character through the Script Editor for selected entity $Entity."
 }

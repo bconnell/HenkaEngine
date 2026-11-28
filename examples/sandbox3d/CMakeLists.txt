@@ -1,4 +1,5 @@
 add_executable(henka_sandbox3d
+    document_transition.c
     editor_automation_frame_capture.c
     editor_controls.c
     editor_ui_state.c
