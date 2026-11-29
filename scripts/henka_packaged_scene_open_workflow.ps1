@@ -80,7 +80,7 @@ function Get-SceneStartupSelectionResult {
     $line = Get-LastLogRegexMatch -Path $Path `
         -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene [^\r\n]*$'
     if ($null -eq $line) { return $null }
-    $fieldNames = @('action', 'result', 'relative_path', 'current_scene_path')
+    $fieldNames = @('action', 'result', 'relative_path', 'current_scene_path', 'pending')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $line.Value `
         -EventName 'scene_startup_scene' `
@@ -1269,14 +1269,18 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     $startupAction = Get-SceneStartupSelectionResult -Path $Context.StdoutPath
     if ($null -eq $startupAction -or [int]$startupAction.result -ne 0 -or
         $startupAction.relative_path -ne $startupTargetRelativePath -or
-        $startupAction.current_scene_path -ne $expectedCurrentScenePath) {
+        $startupAction.current_scene_path -ne $expectedCurrentScenePath -or
+        $startupAction.pending -ne '1') {
         throw "Set Startup did not preserve the active scene while selecting the requested startup scene."
     }
-    $updatedManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
-    $updatedStartupScene = [Regex]::Match($updatedManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
-    if (-not $updatedStartupScene.Success -or
-        $updatedStartupScene.Groups['path'].Value -ne $startupTargetRelativePath) {
-        throw 'The real Set Startup action did not persist the selected scene in the project manifest.'
+    $stagedManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
+    $stagedStartupScene = [Regex]::Match($stagedManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
+    if (-not $stagedStartupScene.Success -or
+        $stagedStartupScene.Groups['path'].Value -ne $currentStartupScene.Groups['path'].Value) {
+        throw 'The real Set Startup action changed persisted project settings before Save.'
+    }
+    if ((Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash -ne $Context.ProjectManifestHash) {
+        throw 'The pending startup-scene selection changed the saved project manifest before a Save transition.'
     }
     if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $sceneHashBeforeStartupSelection) {
         throw 'Set Startup changed the currently saved scene instead of only updating project startup state.'
@@ -1317,7 +1321,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw "The invalid Open request did not publish a complete product-owned scene-open result after the current action boundary."
     }
     if (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'scene_transition_prompt_pending action=open' -StartingOffset $invalidPendingOffset -TimeoutMilliseconds 100) {
-        throw "A clean scene incorrectly received an unsaved-change prompt for a rejected Open path."
+        throw "A rejected Open path incorrectly entered the unsaved-change transition prompt."
     }
     if ([int]$rejected.Result -eq 0 -or
         $rejected.RelativePathEmpty -ne '0' -or
@@ -1431,6 +1435,9 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         $closeCancelledDecision.ObjectCount -ne $closeDialog.Groups['object_count'].Value -or
         $closeCancelledDecision.SelectedEntity -ne $closeDialog.Groups['selected_entity'].Value) {
         throw "Canceling the window-close prompt did not retain the same scene identity and selection."
+    }
+    if ((Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash -ne $Context.ProjectManifestHash) {
+        throw 'Canceling the window-close transition changed the saved project manifest.'
     }
     $Context.Process.Refresh()
     if ($Context.Process.HasExited) {
@@ -2040,8 +2047,8 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf) -or
         (Get-Content -LiteralPath $Context.ProjectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($startupTargetRelativePath) + '$')) {
-        throw "Closing after Save changed the project's existing startup-scene authority."
+        throw "The later Save transition did not persist the pending project startup-scene selection."
     }
-    Write-Output "[pass] Packaged Open Scene used the real Set Startup control to persist '$startupTargetRelativePath' while the active scene remained '$openRelativePath'; invalid Open preserved the loaded document; Close Cancel retained the dirty scene; and Close Save persisted the dirty script after Play stopped. Close prompt screenshot: $closePromptScreenshot"
+    Write-Output "[pass] Packaged Open Scene staged '$startupTargetRelativePath' through the real Set Startup control while preserving the active scene; rejected Open and Close Cancel retained the saved manifest; a later Save transition persisted the startup selection and dirty script after Play stopped. Close prompt screenshot: $closePromptScreenshot"
     Write-Output "[pass] Open Scene visual evidence: $formScreenshot, $catalogScreenshot, $openedScreenshot, $focusScreenshot, $failureScreenshot, $startupScreenshot"
 }

@@ -195,7 +195,16 @@ project's startup-scene choice distinct from the currently open scene.
 10. Close and relaunch the project from its normal project root; confirm launch
     loads the manifest-selected startup scene. Use **Open** to change only the
     active document, then choose a different **Startup** scene and confirm the
-    project selection changes without replacing the active document.
+    pending selection changes without replacing the active document.
+
+11. Select a different **Startup** scene and confirm the active document and its
+    saved file remain unchanged. Request a scene transition and choose Cancel;
+    confirm both the active document and pending startup selection remain.
+12. Repeat the selection and transition, then choose Discard; confirm the
+    transition proceeds and the saved `henka.project` startup selection is unchanged.
+13. Select a different **Startup** scene and choose Save from the transition or
+    close prompt; relaunch the project and confirm the selected scene opens as
+    startup.
 
 ## Physics QA Verification
 

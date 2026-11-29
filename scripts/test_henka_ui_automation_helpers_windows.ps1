@@ -391,8 +391,8 @@ try {
             -Line $missingStartupControlLine -Mode 'open')) {
         throw 'Open Scene did not require and preserve the actual Set Startup hit rectangle.'
     }
-    $startupResultLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene current_scene_path=Scenes/Current Scene.hscene relative_path=Scenes/Chosen Startup.hscene result=0 action=set.'
-    $startupResultFields = @('action', 'result', 'relative_path', 'current_scene_path')
+    $startupResultLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene current_scene_path=Scenes/Current Scene.hscene relative_path=Scenes/Chosen Startup.hscene result=0 action=set pending=1.'
+    $startupResultFields = @('action', 'result', 'relative_path', 'current_scene_path', 'pending')
     $startupResult = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $startupResultLine `
         -EventName 'scene_startup_scene' `
@@ -403,12 +403,14 @@ try {
         -EventName 'scene_startup_scene' `
         -FieldNames $startupResultFields `
         -RequiredFieldNames $startupResultFields
+    $missingPendingResult = ConvertFrom-HenkaAutomationDiagnosticFields -Line ($startupResultLine -replace ' pending=\d+', '') -EventName 'scene_startup_scene' -FieldNames $startupResultFields -RequiredFieldNames $startupResultFields
     if ($null -eq $startupResult -or
         $startupResult.current_scene_path -ne 'Scenes/Current Scene.hscene' -or
         $startupResult.relative_path -ne 'Scenes/Chosen Startup.hscene' -or
         $startupResult.result -ne '0' -or
-        $null -ne $missingCurrentSceneResult) {
-        throw 'Startup-scene telemetry did not preserve reordered active/startup paths or reject incomplete authority.'
+        $null -ne $missingCurrentSceneResult -or
+        $null -ne $missingPendingResult) {
+        throw 'Startup-scene telemetry did not preserve active/startup paths or reject missing current-scene or pending-state authority.'
     }
     $catalogPathGeometry = ConvertTo-HenkaAutomationGeometryResult `
         -Fields $catalogPathControls `
