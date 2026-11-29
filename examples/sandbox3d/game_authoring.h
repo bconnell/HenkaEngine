@@ -59,6 +59,11 @@ henka_result sandbox3d_game_authoring_open_project_with_engine(
     henka_engine* engine,
     henka_scene** out_scene,
     sandbox3d_game_authoring** out_authoring);
+/* Changes only the project's startup-scene manifest. The selected scene must
+ * already exist and load successfully; the current live scene is unchanged. */
+henka_result sandbox3d_game_authoring_set_startup_scene(
+    const char* project_root,
+    const char* relative_path);
 /* Opens one explicit project-relative scene into an isolated candidate. The
  * project startup-scene manifest is read only and remains unchanged. */
 henka_result sandbox3d_game_authoring_open_scene(

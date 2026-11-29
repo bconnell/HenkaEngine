@@ -602,7 +602,11 @@ deterministically sorted catalog. Use its refresh control to rescan and its
 page controls to browse results; selecting an entry fills the path field. If
 the catalog is unavailable, enter a project-relative `.hscene` path manually.
 
-Open Scene does not change the `henka.project` startup-scene selection. Use **Save As** when the new scene should become the project's startup scene.
+Choose a scene in the Open Scene form and select **Startup** to make it the
+project's startup scene without changing the currently open document or its
+saved file. **Open** changes only the active document and leaves the startup
+selection unchanged. **Save As** also selects the newly saved scene as the
+project startup scene.
 
 ### Scene save/reload
 

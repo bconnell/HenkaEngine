@@ -113,7 +113,7 @@ function Get-SceneOpenControls {
     $fields = ConvertFrom-HenkaScenePathEditorControlsLine -Line $line.Value -Mode 'open'
     if ($null -eq $fields) { return $null }
     return ConvertTo-HenkaAutomationGeometryResult -Fields $fields -Line $line.Value `
-        -RectangleMappings @('path_rect=path', 'confirm_rect=open', 'cancel_rect=cancel')
+        -RectangleMappings @('path_rect=path', 'confirm_rect=open', 'cancel_rect=cancel', 'startup_rect=startup')
 }
 
 function Save-HenkaProductFramebufferScreenshot {

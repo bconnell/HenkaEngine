@@ -1554,10 +1554,13 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
 
     $fieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
-        'relative_path_empty', 'relative_path')
+        'startup_rect', 'relative_path_empty', 'relative_path')
     $requiredFieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
         'relative_path_empty')
+    if ($Mode -eq 'open') {
+        $requiredFieldNames += 'startup_rect'
+    }
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_path_editor_controls' `

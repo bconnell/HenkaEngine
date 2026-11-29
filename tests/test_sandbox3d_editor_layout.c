@@ -1993,7 +1993,7 @@ void henka_test_sandbox3d_editor_layout(void)
             {
                 sandbox3d_editor_details_scene_actions_layout catalog_layout =
                     {0};
-                henka_ui_rect catalog_controls[12];
+                henka_ui_rect catalog_controls[13];
                 size_t control_count = 0U;
                 size_t control_index;
                 size_t prior_index;
@@ -2025,6 +2025,8 @@ void henka_test_sandbox3d_editor_layout(void)
                 catalog_controls[control_count++] =
                     catalog_layout.path_cancel_button;
                 catalog_controls[control_count++] =
+                    catalog_layout.path_set_startup_button;
+                catalog_controls[control_count++] =
                     catalog_layout.path_refresh_catalog_button;
                 catalog_controls[control_count++] =
                     catalog_layout.path_catalog_status_label;
@@ -2040,7 +2042,9 @@ void henka_test_sandbox3d_editor_layout(void)
                     catalog_layout.path_catalog_page_label;
                 catalog_controls[control_count++] =
                     catalog_layout.path_catalog_next_button;
-                HENKA_TEST_ASSERT(control_count == 12U);
+                HENKA_TEST_ASSERT(control_count == 13U);
+                HENKA_TEST_ASSERT(
+                    catalog_layout.path_set_startup_button.width >= 64.0f);
                 for (control_index = 0U;
                      control_index < control_count;
                      ++control_index)
@@ -2068,6 +2072,42 @@ void henka_test_sandbox3d_editor_layout(void)
                     catalog_layout.path_catalog_entry_buttons[2].y,
                     catalog_layout.path_catalog_entry_buttons[1].y + 28.0f,
                     0.001f);
+            }
+
+            {
+                sandbox3d_editor_details_scene_actions_layout narrow_layout =
+                    {0};
+                const henka_ui_rect narrow_panel = {
+                    12.0f, 12.0f, 190.0f, 280.0f};
+                const henka_ui_rect narrow_scroll_viewport = {
+                    narrow_panel.x + 14.0f,
+                    narrow_panel.y + 38.0f,
+                    narrow_panel.width - 28.0f,
+                    narrow_panel.height - 46.0f};
+
+                HENKA_TEST_ASSERT(
+                    sandbox3d_editor_layout_details_open_scene_catalog(
+                        narrow_panel,
+                        narrow_scroll_viewport,
+                        true,
+                        &narrow_layout) == HENKA_SUCCESS);
+                HENKA_TEST_ASSERT(narrow_layout.path_editor_available);
+                HENKA_TEST_ASSERT(
+                    narrow_layout.path_catalog_visible_entry_count == 0U);
+                HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                    narrow_panel, narrow_layout.action_row));
+                HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                    narrow_layout.action_row,
+                    narrow_layout.path_set_startup_button));
+                HENKA_TEST_ASSERT(
+                    narrow_layout.path_set_startup_button.width >= 64.0f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(
+                    narrow_layout.path_set_startup_button.y,
+                    narrow_layout.path_confirm_button.y + 30.0f,
+                    0.001f);
+                HENKA_TEST_ASSERT(!henka_test_rects_overlap(
+                    narrow_layout.path_set_startup_button,
+                    narrow_layout.path_catalog_status_label));
             }
 
             {

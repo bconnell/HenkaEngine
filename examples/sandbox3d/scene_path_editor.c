@@ -414,6 +414,16 @@ henka_result sandbox3d_scene_path_editor_draw(
         }
     }
 
+    if (opening_scene && henka_ui_button(
+            ui,
+            "game_authoring_open_scene_set_startup",
+            layout->path_set_startup_button,
+            "Startup"))
+    {
+        *out_action = SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SET_STARTUP;
+        return HENKA_SUCCESS;
+    }
+
     if (henka_ui_button(
             ui,
             opening_scene

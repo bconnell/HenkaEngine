@@ -174,11 +174,12 @@ project's startup-scene choice distinct from the currently open scene.
    path with **Save As**.
 3. Save the new scene under a new project-relative name. Confirm the scene
    name and object identity survive close/reopen.
-4. Save a second scene and select it as the project startup scene. Use **Open**
-   to open the first scene. Confirm the sorted scene catalog can be refreshed
-   and paged, selecting an entry fills the path field, and Open Scene does not
-   change the project's startup selection. If the catalog is unavailable,
-   enter the project-relative `.hscene` path manually.
+4. Save a second scene. In Open Scene, select it and choose **Startup**;
+   confirm the project manifest changes while the current scene and its saved
+   file remain unchanged. Then use **Open** to open the first scene. Confirm
+   the sorted scene catalog can be refreshed and paged, selecting an entry fills the
+   path field, and Open changes only the active document. If the catalog is
+   unavailable, enter the project-relative `.hscene` path manually.
 5. Use **Reload** on a saved scene after editing it and confirm the saved
    content is restored.
 6. Make the Scene Document dirty and exercise **Save**, **Discard**, and
@@ -192,8 +193,9 @@ project's startup-scene choice distinct from the currently open scene.
 9. Confirm an invalid or missing Open target leaves the previously active
    scene and selection intact.
 10. Close and relaunch the project from its normal project root; confirm launch
-    loads the manifest-selected startup scene while Open Scene continues to
-    change only the active document.
+    loads the manifest-selected startup scene. Use **Open** to change only the
+    active document, then choose a different **Startup** scene and confirm the
+    project selection changes without replacing the active document.
 
 ## Physics QA Verification
 
