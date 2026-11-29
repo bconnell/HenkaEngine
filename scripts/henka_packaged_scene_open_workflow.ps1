@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'henka_packaged_script_editor_workflow.ps1')
+
 function Get-GameAuthoringPlayControls {
     param([Parameter(Mandatory = $true)][string]$Path)
 
@@ -195,6 +197,397 @@ function Get-GameAuthoringPhysicsDisclosureControls {
         -Fields $fields `
         -Line $line.Value `
         -RectangleMappings @('rect=disclosure')
+}
+
+function Invoke-HenkaTransformDraftTransitionRegression {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Context,
+        [Parameter(Mandatory = $true)][System.UInt64]$Entity,
+        [Parameter(Mandatory = $true)][string]$OpenSceneRelativePath
+    )
+
+    $entityText = [Regex]::Escape([string]$Entity)
+    $number = '-?(?:\d+(?:\.\d*)?|\.\d+)'
+    $detailsScrollPattern = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=\d+ point=\((?<pointX>[-0-9.]+),(?<pointY>[-0-9.]+)\) content=(?<content>[-0-9.]+) viewport=(?<viewport>[-0-9.]+) delta=(?<delta>[-0-9.]+) offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=(?<handled>[01]) authored=(?<authored>[01]) document=\d+'
+    $disclosurePattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=transform entity=' +
+        $entityText + ' x=(?<x>' + $number + ') y=(?<y>' + $number +
+        ') width=(?<width>' + $number + ') height=(?<height>' + $number +
+        ') expanded=(?<expanded>[01])\.'
+    $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC transform_row entity=' +
+        $entityText + ' row=position editable=1 rect=(?<rowX>' + $number +
+        '),(?<rowY>' + $number + '),(?<rowWidth>' + $number + '),(?<rowHeight>' +
+        $number + ') label=' + $number + ',' + $number + ',' + $number + ',' +
+        $number + ' field0=(?<fieldX>' + $number + '),(?<fieldY>' + $number +
+        '),(?<fieldWidth>' + $number + '),(?<fieldHeight>' + $number + ')'
+    $dirtyActionsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC transform_actions entity=' +
+        $entityText + ' editable=1 dirty=1 .* revert=(?<revertX>' + $number +
+        '),(?<revertY>' + $number + '),(?<revertWidth>' + $number +
+        '),(?<revertHeight>' + $number + ')'
+    $cleanActionsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC transform_actions entity=' +
+        $entityText + ' editable=1 dirty=0 '
+    $disclosure = $null
+    $panel = $null
+    for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+        $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $panelMatch) {
+            throw '[HARNESS/INPUT] The visible Object Details panel was unavailable for the transform-draft regression.'
+        }
+        $panel = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+            Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+            Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+            Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+        }
+        $disclosure = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $disclosurePattern
+        if ($null -ne $disclosure) {
+            $dx = Convert-HenkaAutomationNumber $disclosure.Groups['x'].Value
+            $dy = Convert-HenkaAutomationNumber $disclosure.Groups['y'].Value
+            $dw = Convert-HenkaAutomationNumber $disclosure.Groups['width'].Value
+            $dh = Convert-HenkaAutomationNumber $disclosure.Groups['height'].Value
+            if ($dw -gt 0.0 -and $dh -gt 0.0 -and $dx -ge ($panel.X - 0.5) -and
+                $dy -ge ($panel.Y - 0.5) -and ($dx + $dw) -le ($panel.X + $panel.Width + 0.5) -and
+                ($dy + $dh) -le ($panel.Y + $panel.Height + 0.5)) {
+                break
+            }
+        }
+        $scrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll -EventPath $Context.AutomationInputPath `
+            -X ($panel.X + ($panel.Width * 0.5)) -Y ($panel.Y + ($panel.Height * 0.55)) -WheelDelta -1.0
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $detailsScrollPattern `
+                -StartingOffset $scrollOffset -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] Object Details did not report consumption of the scroll used to reach Transform.'
+        }
+        $scroll = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $detailsScrollPattern
+        if ($null -eq $scroll -or $scroll.Groups['handled'].Value -ne '1' -or
+            [Math]::Abs((Convert-HenkaAutomationNumber $scroll.Groups['after'].Value) -
+                (Convert-HenkaAutomationNumber $scroll.Groups['before'].Value)) -lt 0.01) {
+            throw '[PRODUCT/SCROLL] Object Details did not make bounded progress toward the Transform controls.'
+        }
+    }
+    if ($null -eq $disclosure) {
+        throw '[HARNESS/INPUT] The selected scene object did not expose a product-owned Transform disclosure.'
+    }
+    if ($disclosure.Groups['expanded'].Value -ne '1') {
+        $expandOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+            -X ((Convert-HenkaAutomationNumber $disclosure.Groups['x'].Value) +
+                (Convert-HenkaAutomationNumber $disclosure.Groups['width'].Value) * 0.5) `
+            -Y ((Convert-HenkaAutomationNumber $disclosure.Groups['y'].Value) +
+                (Convert-HenkaAutomationNumber $disclosure.Groups['height'].Value) * 0.5)
+        $expandedPattern = $disclosurePattern -replace 'expanded=\[01\]', 'expanded=1'
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $expandedPattern `
+                -StartingOffset $expandOffset -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] The real Transform disclosure click did not open the section.'
+        }
+    }
+
+    $row = $null
+    for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+        $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        $row = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $rowPattern
+        if ($null -ne $panelMatch -and $null -ne $row) {
+            $panelX = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+            $panelY = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+            $panelWidth = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+            $panelHeight = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+            $fieldX = Convert-HenkaAutomationNumber $row.Groups['fieldX'].Value
+            $fieldY = Convert-HenkaAutomationNumber $row.Groups['fieldY'].Value
+            $fieldWidth = Convert-HenkaAutomationNumber $row.Groups['fieldWidth'].Value
+            $fieldHeight = Convert-HenkaAutomationNumber $row.Groups['fieldHeight'].Value
+            if ($fieldWidth -gt 0.0 -and $fieldHeight -gt 0.0 -and
+                $fieldX -ge ($panelX - 0.5) -and $fieldY -ge ($panelY - 0.5) -and
+                ($fieldX + $fieldWidth) -le ($panelX + $panelWidth + 0.5) -and
+                ($fieldY + $fieldHeight) -le ($panelY + $panelHeight + 0.5)) {
+                break
+            }
+        }
+        if ($null -eq $panelMatch) { throw '[HARNESS/INPUT] Object Details geometry disappeared while reaching Position.' }
+        $panelX = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+        $panelY = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+        $panelWidth = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+        $panelHeight = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+        $scrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll -EventPath $Context.AutomationInputPath `
+            -X ($panelX + ($panelWidth * 0.5)) -Y ($panelY + ($panelHeight * 0.55)) -WheelDelta -1.0
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $detailsScrollPattern `
+                -StartingOffset $scrollOffset -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] Object Details did not acknowledge the scroll used to reach Position.'
+        }
+        $scroll = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $detailsScrollPattern
+        if ($null -eq $scroll -or $scroll.Groups['handled'].Value -ne '1' -or
+            [Math]::Abs((Convert-HenkaAutomationNumber $scroll.Groups['after'].Value) -
+                (Convert-HenkaAutomationNumber $scroll.Groups['before'].Value)) -lt 0.01) {
+            throw '[PRODUCT/SCROLL] Object Details did not progress toward the Position field.'
+        }
+    }
+    if ($null -eq $row) { throw '[HARNESS/INPUT] The selected entity Position field was not reported.' }
+
+    $fieldOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($fieldX + ($fieldWidth * 0.5)) -Y ($fieldY + ($fieldHeight * 0.5))
+    for ($key = 0; $key -lt 16; ++$key) {
+        Send-HenkaAutomationKey -EventPath $Context.AutomationInputPath -KeyName 'Backspace'
+    }
+    Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text '7.375'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $dirtyActionsPattern `
+            -StartingOffset $fieldOffset -TimeoutMilliseconds 8000)) {
+        throw '[HARNESS/INPUT] A real Position field edit did not produce the product-owned dirty Transform state.'
+    }
+
+    $newScenePattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*new_scene_rect=(?<x>' +
+        $number + '),(?<y>' + $number + '),(?<width>' + $number + '),(?<height>' + $number + ')'
+    $newSceneControl = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $newScenePattern
+    if ($null -eq $newSceneControl) {
+        throw '[HARNESS/INPUT] The real New Scene control geometry was unavailable after creating a Transform draft.'
+    }
+    $newX = Convert-HenkaAutomationNumber $newSceneControl.Groups['x'].Value
+    $newY = Convert-HenkaAutomationNumber $newSceneControl.Groups['y'].Value
+    $newWidth = Convert-HenkaAutomationNumber $newSceneControl.Groups['width'].Value
+    $newHeight = Convert-HenkaAutomationNumber $newSceneControl.Groups['height'].Value
+    if ($newWidth -le 0.0 -or $newHeight -le 0.0) {
+        throw '[HARNESS/INPUT] The product-reported New Scene control had no usable hit area.'
+    }
+    $transitionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($newX + ($newWidth * 0.5)) -Y ($newY + ($newHeight * 0.5))
+    $pendingPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=new dirty=1 scene_dirty=0 script_dirty=0 transform_dirty=1 '
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $pendingPattern `
+            -StartingOffset $transitionOffset -TimeoutMilliseconds 5000)) {
+        $newSceneAttempt = Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=new_scene_attempt result=0\.' `
+            -StartingOffset $transitionOffset -TimeoutMilliseconds 1000
+        if ($newSceneAttempt) {
+            throw '[PRODUCT/UNSAVED_TRANSFORM_NOT_PROTECTED] New Scene executed even though the real Transform Inspector had an unapplied Position draft.'
+        }
+        throw '[HARNESS/INPUT] The New Scene click produced neither the expected transform-only prompt nor a product transition result.'
+    }
+
+    $dialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'new'
+    if ($null -eq $dialog -or $dialog.Groups['script_dirty'].Value -ne '0' -or
+        $dialog.Groups['scene_dirty'].Value -ne '0' -or
+        $dialog.Groups['transform_dirty'].Value -ne '1') {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_STATE] The prompt did not identify a transform-only unsaved state.'
+    }
+    $cancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ((Convert-HenkaAutomationNumber $dialog.Groups['cancel_x'].Value) +
+            (Convert-HenkaAutomationNumber $dialog.Groups['cancel_width'].Value) * 0.5) `
+        -Y ((Convert-HenkaAutomationNumber $dialog.Groups['cancel_y'].Value) +
+            (Convert-HenkaAutomationNumber $dialog.Groups['cancel_height'].Value) * 0.5)
+    $decision = Get-HenkaSceneTransitionDecisionAfterOffset -Path $Context.StdoutPath `
+        -Action 'new' -Choice 'cancel' -StartingOffset $cancelOffset -TimeoutMilliseconds 8000
+    if ($null -eq $decision -or $decision.SceneRetained -ne '1' -or
+        $decision.TransformDirty -ne '1' -or $decision.SelectedEntity -ne [string]$Entity) {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_CANCEL] Cancel did not preserve the scene, selection, and pending Transform Inspector draft.'
+    }
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 ' `
+            -StartingOffset $cancelOffset -TimeoutMilliseconds 5000)) {
+        throw '[HARNESS/OBSERVATION] The product did not republish current scene-action geometry after New Scene was canceled.'
+    }
+    if ($null -eq (Get-SceneDocumentActionControls -Path $Context.StdoutPath)) {
+        throw '[HARNESS/OBSERVATION] Current scene-action geometry was unavailable after canceling New Scene.'
+    }
+    foreach ($transition in @(
+            @{ Action = 'reload'; Geometry = 'reload' },
+            @{ Action = 'open'; Geometry = 'open_scene' })) {
+        $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
+        if ($null -eq $actions) {
+            throw "[HARNESS/OBSERVATION] Current scene action geometry was unavailable before $($transition.Action)."
+        }
+        $openConfirmationOffset = $null
+        if ($transition.Action -eq 'open') {
+            $openSceneRect = [pscustomobject]@{
+                X = Convert-HenkaAutomationNumber $actions.Groups['open_scene_x'].Value
+                Y = Convert-HenkaAutomationNumber $actions.Groups['open_scene_y'].Value
+                Width = Convert-HenkaAutomationNumber $actions.Groups['open_scene_width'].Value
+                Height = Convert-HenkaAutomationNumber $actions.Groups['open_scene_height'].Value
+            }
+            if ($openSceneRect.Width -le 0.0 -or $openSceneRect.Height -le 0.0) {
+                throw '[PRODUCT/HIT_TARGET] Open Scene did not expose a usable product-owned control rectangle.'
+            }
+            $openFormOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+            Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+                -X ($openSceneRect.X + ($openSceneRect.Width * 0.5)) `
+                -Y ($openSceneRect.Y + ($openSceneRect.Height * 0.5))
+            $emptyOpenFormPattern = New-HenkaScenePathEditorStatePattern `
+                -Mode 'open' `
+                -RelativePath ''
+            if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+                    -Pattern $emptyOpenFormPattern -StartingOffset $openFormOffset `
+                    -TimeoutMilliseconds 8000)) {
+                throw '[HARNESS/INPUT] The real Open Scene control did not open its project-relative picker.'
+            }
+            $openPanelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+            if ($null -eq $openPanelMatch) {
+                throw '[HARNESS/OBSERVATION] Object Details bounds were unavailable in the Open Scene picker.'
+            }
+            $openPanel = [pscustomobject]@{
+                X = Convert-HenkaAutomationNumber $openPanelMatch.Groups['x'].Value
+                Y = Convert-HenkaAutomationNumber $openPanelMatch.Groups['y'].Value
+                Width = Convert-HenkaAutomationNumber $openPanelMatch.Groups['width'].Value
+                Height = Convert-HenkaAutomationNumber $openPanelMatch.Groups['height'].Value
+            }
+            $null = Invoke-SceneOpenCatalogSelection `
+                -Context $Context `
+                -RelativePath $OpenSceneRelativePath `
+                -Panel $openPanel
+            $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+            if ($null -eq $pathControls -or
+                $pathControls.Groups['relative_path'].Value -ne $OpenSceneRelativePath) {
+                throw '[HARNESS/OBSERVATION] The real Open Scene catalog selection did not populate the intended scene path.'
+            }
+            $transitionRect = [pscustomobject]@{
+                X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value
+                Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value
+                Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value
+                Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value
+            }
+            $openConfirmationOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        }
+        else {
+            $transitionControlPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*' +
+                [Regex]::Escape([string]$transition.Geometry) + '_rect=(?<x>' + $number +
+                '),(?<y>' + $number + '),(?<width>' + $number + '),(?<height>' + $number + ')'
+            $transitionControl = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $transitionControlPattern
+            if ($null -eq $transitionControl) {
+                throw "[HARNESS/OBSERVATION] The current product-owned $($transition.Action) control geometry was unavailable."
+            }
+            $transitionRect = [pscustomobject]@{
+                X = Convert-HenkaAutomationNumber $transitionControl.Groups['x'].Value
+                Y = Convert-HenkaAutomationNumber $transitionControl.Groups['y'].Value
+                Width = Convert-HenkaAutomationNumber $transitionControl.Groups['width'].Value
+                Height = Convert-HenkaAutomationNumber $transitionControl.Groups['height'].Value
+            }
+        }
+        if ($transitionRect.Width -le 0.0 -or $transitionRect.Height -le 0.0) {
+            throw "[PRODUCT/HIT_TARGET] The product-owned $($transition.Action) control has no usable hit area."
+        }
+        $transitionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($transitionRect.X + ($transitionRect.Width * 0.5)) -Y ($transitionRect.Y + ($transitionRect.Height * 0.5))
+        if ($transition.Action -eq 'open' -and
+            -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+                -Pattern ('open_scene_confirmation_pending relative_path=' +
+                    [Regex]::Escape($OpenSceneRelativePath) + '\.') `
+                -StartingOffset $openConfirmationOffset -TimeoutMilliseconds 8000)) {
+            throw '[PRODUCT/OPEN_PATH] The real Open button did not publish confirmation for the selected catalog scene.'
+        }
+        $transitionPendingPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=' + [Regex]::Escape([string]$transition.Action) + ' dirty=1 scene_dirty=0 script_dirty=0 transform_dirty=1 '
+        if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $transitionPendingPattern -StartingOffset $transitionOffset -TimeoutMilliseconds 8000)) {
+            throw "[PRODUCT/UNSAVED_TRANSFORM_NOT_PROTECTED] $($transition.Action) did not protect the unapplied Transform Inspector draft."
+        }
+        $transitionDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action ([string]$transition.Action)
+        if ($null -eq $transitionDialog -or $transitionDialog.Groups['scene_dirty'].Value -ne '0' -or $transitionDialog.Groups['script_dirty'].Value -ne '0' -or $transitionDialog.Groups['transform_dirty'].Value -ne '1') {
+            throw "[PRODUCT/UNSAVED_TRANSFORM_STATE] $($transition.Action) did not present the transform-only draft state."
+        }
+        $transitionCancel = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $transitionDialog.Groups['cancel_x'].Value
+            Y = Convert-HenkaAutomationNumber $transitionDialog.Groups['cancel_y'].Value
+            Width = Convert-HenkaAutomationNumber $transitionDialog.Groups['cancel_width'].Value
+            Height = Convert-HenkaAutomationNumber $transitionDialog.Groups['cancel_height'].Value
+        }
+        $dialogWidth = [int]$transitionDialog.Groups['content_width'].Value
+        $dialogHeight = [int]$transitionDialog.Groups['content_height'].Value
+        if ($transitionCancel.Width -le 0.0 -or $transitionCancel.Height -le 0.0 -or $transitionCancel.X -lt -0.5 -or $transitionCancel.Y -lt -0.5 -or ($transitionCancel.X + $transitionCancel.Width) -gt ($dialogWidth + 0.5) -or ($transitionCancel.Y + $transitionCancel.Height) -gt ($dialogHeight + 0.5)) {
+            throw "[PRODUCT/HIT_TARGET] $($transition.Action) Cancel geometry escaped the visible dialog."
+        }
+        $cancelTransitionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($transitionCancel.X + ($transitionCancel.Width * 0.5)) -Y ($transitionCancel.Y + ($transitionCancel.Height * 0.5))
+        $cancelledTransition = Get-HenkaSceneTransitionDecisionAfterOffset -Path $Context.StdoutPath -Action ([string]$transition.Action) -Choice 'cancel' -StartingOffset $cancelTransitionOffset -TimeoutMilliseconds 8000
+        if ($null -eq $cancelledTransition -or $cancelledTransition.SceneRetained -ne '1' -or $cancelledTransition.TransformDirty -ne '1' -or $cancelledTransition.SelectedEntity -ne [string]$Entity) {
+            throw "[PRODUCT/UNSAVED_TRANSFORM_CANCEL] Cancel on $($transition.Action) did not retain the scene, selection, and pending Transform draft."
+        }
+        if ($transition.Action -eq 'open') {
+            if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open ' `
+                    -StartingOffset $cancelTransitionOffset -TimeoutMilliseconds 5000)) {
+                throw '[HARNESS/OBSERVATION] The Open Scene picker was not republished after canceling its transition prompt.'
+            }
+            $pathControlsAfterCancel = Get-SceneOpenControls -Path $Context.StdoutPath
+            if ($null -eq $pathControlsAfterCancel) {
+                throw '[HARNESS/OBSERVATION] The Open Scene picker was unavailable after canceling its transition prompt.'
+            }
+            $pathCancelRect = [pscustomobject]@{
+                X = Convert-HenkaAutomationNumber $pathControlsAfterCancel.Groups['cancel_x'].Value
+                Y = Convert-HenkaAutomationNumber $pathControlsAfterCancel.Groups['cancel_y'].Value
+                Width = Convert-HenkaAutomationNumber $pathControlsAfterCancel.Groups['cancel_width'].Value
+                Height = Convert-HenkaAutomationNumber $pathControlsAfterCancel.Groups['cancel_height'].Value
+            }
+            if ($pathCancelRect.Width -le 0.0 -or $pathCancelRect.Height -le 0.0) {
+                throw '[PRODUCT/HIT_TARGET] The Open Scene picker Cancel control had no usable hit area.'
+            }
+            $pathCancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+            Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+                -X ($pathCancelRect.X + ($pathCancelRect.Width * 0.5)) `
+                -Y ($pathCancelRect.Y + ($pathCancelRect.Height * 0.5))
+            if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 ' `
+                    -StartingOffset $pathCancelOffset -TimeoutMilliseconds 5000)) {
+                throw '[HARNESS/INPUT] Cancel did not return from the Open Scene picker to the scene actions.'
+            }
+        }
+        else {
+            if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 ' `
+                    -StartingOffset $cancelTransitionOffset -TimeoutMilliseconds 5000)) {
+                throw "[HARNESS/OBSERVATION] Scene-action geometry was not refreshed after canceling $($transition.Action)."
+            }
+        }
+        if ($null -eq (Get-SceneDocumentActionControls -Path $Context.StdoutPath)) {
+            throw "[HARNESS/OBSERVATION] Current scene-action geometry was unavailable after $($transition.Action) Cancel."
+        }
+    }
+
+    $closeOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    if (-not $Context.Process.CloseMainWindow()) {
+        throw '[HARNESS/INPUT] The normal window-close message could not be delivered for the Transform-only draft regression.'
+    }
+    $closePendingPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=0 script_dirty=0 transform_dirty=1 '
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closePendingPattern -StartingOffset $closeOffset -TimeoutMilliseconds 8000)) {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_NOT_PROTECTED] Window close did not protect the unapplied Transform Inspector draft.'
+    }
+    $closeDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'close'
+    if ($null -eq $closeDialog -or $closeDialog.Groups['scene_dirty'].Value -ne '0' -or $closeDialog.Groups['script_dirty'].Value -ne '0' -or $closeDialog.Groups['transform_dirty'].Value -ne '1') {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_STATE] Window close did not present the transform-only draft state.'
+    }
+    $closeCancel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $closeDialog.Groups['cancel_x'].Value
+        Y = Convert-HenkaAutomationNumber $closeDialog.Groups['cancel_y'].Value
+        Width = Convert-HenkaAutomationNumber $closeDialog.Groups['cancel_width'].Value
+        Height = Convert-HenkaAutomationNumber $closeDialog.Groups['cancel_height'].Value
+    }
+    $closeWidth = [int]$closeDialog.Groups['content_width'].Value
+    $closeHeight = [int]$closeDialog.Groups['content_height'].Value
+    if ($closeCancel.Width -le 0.0 -or $closeCancel.Height -le 0.0 -or $closeCancel.X -lt -0.5 -or $closeCancel.Y -lt -0.5 -or ($closeCancel.X + $closeCancel.Width) -gt ($closeWidth + 0.5) -or ($closeCancel.Y + $closeCancel.Height) -gt ($closeHeight + 0.5)) {
+        throw '[PRODUCT/HIT_TARGET] Window-close Cancel geometry escaped the visible dialog.'
+    }
+    $closeCancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($closeCancel.X + ($closeCancel.Width * 0.5)) -Y ($closeCancel.Y + ($closeCancel.Height * 0.5))
+    $closeCancelled = Get-HenkaSceneTransitionDecisionAfterOffset -Path $Context.StdoutPath -Action 'close' -Choice 'cancel' -StartingOffset $closeCancelOffset -TimeoutMilliseconds 8000
+    if ($null -eq $closeCancelled -or $closeCancelled.SceneRetained -ne '1' -or $closeCancelled.TransformDirty -ne '1' -or $closeCancelled.SelectedEntity -ne [string]$Entity) {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_CANCEL] Window-close Cancel did not retain the scene, selection, and pending Transform draft.'
+    }
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern $dirtyActionsPattern -StartingOffset $closeCancelOffset -TimeoutMilliseconds 5000)) {
+        throw '[HARNESS/OBSERVATION] Current Transform Inspector action geometry was not republished after canceling window close.'
+    }
+    $Context.Process.Refresh()
+    if ($Context.Process.HasExited) {
+        throw '[PRODUCT/UNSAVED_TRANSFORM_CANCEL] Canceling window close still exited the packaged editor.'
+    }
+    $actions = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $dirtyActionsPattern
+    if ($null -eq $actions) { throw '[PRODUCT/UNSAVED_TRANSFORM_CANCEL] The pending Transform state disappeared after Cancel.' }
+    $revertOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ((Convert-HenkaAutomationNumber $actions.Groups['revertX'].Value) +
+            (Convert-HenkaAutomationNumber $actions.Groups['revertWidth'].Value) * 0.5) `
+        -Y ((Convert-HenkaAutomationNumber $actions.Groups['revertY'].Value) +
+            (Convert-HenkaAutomationNumber $actions.Groups['revertHeight'].Value) * 0.5)
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $cleanActionsPattern `
+            -StartingOffset $revertOffset -TimeoutMilliseconds 5000)) {
+        throw '[PRODUCT/TRANSFORM_REVERT] The packaged editor could not revert the regression draft through its real control.'
+    }
+    Write-Output '[pass] Transform-only drafts were protected through New Scene, Reload, Open Scene, and window close; Cancel retained the draft and Revert cleared it.'
 }
 
 function Invoke-HenkaPackagedSceneOpenWorkflow {
@@ -510,6 +903,10 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $selectionPattern -StartingOffset $selectionOffset -TimeoutMilliseconds 10000)) {
         throw "A real Scene Objects row click did not select its canonical opened-scene entity."
     }
+    Invoke-HenkaTransformDraftTransitionRegression `
+        -Context $Context `
+        -Entity $rowEntity `
+        -OpenSceneRelativePath $openRelativePath
 
     # Ground is the scene's environmental surface. Exercise the post-open
     # action context with a product-authored finite mesh, then select it through
@@ -905,8 +1302,8 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if (-not $Context.Process.CloseMainWindow()) {
         throw "Windows did not deliver the normal close request to the packaged Henka window."
     }
-    $closePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' + [Regex]::Escape($closeDraftName) + '\.'
-    $closeDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=1 scene_dirty_query_result=0 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' + [Regex]::Escape($openRelativePath) + '\.'
+    $closePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' + [Regex]::Escape($closeDraftName) + ' script_dirty=0 transform_dirty=0\.'
+    $closeDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=1 script_dirty=0 transform_dirty=0 scene_dirty_query_result=0 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' + [Regex]::Escape($openRelativePath) + '\.'
     if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closePendingPattern -StartingOffset $closeRequestOffset -TimeoutMilliseconds 10000) -or
         -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closeDirtyPattern -StartingOffset $closeRequestOffset -TimeoutMilliseconds 10000)) {
         throw "The normal window-close message did not produce the expected dirty-scene protection state."
@@ -915,6 +1312,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if ($null -eq $closeDialog -or $closeDialog.Groups['active_name'].Value -ne $closeDraftName -or
         $closeDialog.Groups['active_path'].Value -ne $openRelativePath -or
         $closeDialog.Groups['scene_dirty'].Value -ne '1' -or
+        $closeDialog.Groups['transform_dirty'].Value -ne '0' -or
         [int]$closeDialog.Groups['terrain_dirty_regions'].Value -ne 0) {
         throw "The close prompt did not expose the current canonical scene and separate dirty-state authorities."
     }
@@ -940,6 +1338,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if ($null -eq $closeCancelledDecision -or
         $closeCancelledDecision.SceneRetained -ne '1' -or
         $closeCancelledDecision.SceneDirty -ne $closeDialog.Groups['scene_dirty'].Value -or
+        $closeCancelledDecision.TransformDirty -ne '0' -or
         $closeCancelledDecision.TerrainDirtyRegions -ne $closeDialog.Groups['terrain_dirty_regions'].Value -or
         $closeCancelledDecision.ActiveName -ne $closeDraftName -or
         $closeCancelledDecision.ActivePath -ne $openRelativePath -or
@@ -959,12 +1358,130 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if ($expectedPlayEntity -notmatch '^\d+$' -or $expectedPlayEntity -eq '0') {
         throw "[FIXTURE/PRECONDITION] The retained scene did not report one canonical selected entity for the Play workflow."
     }
+    $Context.SceneName = $closeDraftName
+    Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow -Context $Context
+    if ([string]$Context.ScriptEditorEntity -ne $expectedPlayEntity) {
+        throw "[HARNESS/PRECONDITION] Script Editor setup selected entity $($Context.ScriptEditorEntity), while the retained Play selection is $expectedPlayEntity."
+    }
+    Invoke-HenkaPackagedScriptEditorDirtySourceEdit -Context $Context -Entity ([UInt64]$expectedPlayEntity)
+    $savedSceneHashBeforeClose = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
+
     $physicsDisclosurePattern = 'HENKA_AUTOMATION_DIAGNOSTIC game_authoring_physics_disclosure [^\r\n]*\.'
     $playControlsPattern = 'HENKA_AUTOMATION_DIAGNOSTIC game_authoring_play_controls [^\r\n]*\.'
     $playControls = $null
     $detailsForPlay = $null
     $playControlsFresh = $false
     $physicsDisclosureOpened = $false
+
+    # Closing the unsaved-scene prompt is a state transition. The last Physics
+    # row report may predate that transition, so refresh its product-owned hit
+    # geometry through ordinary Object Details scrolling before using it.
+    $physicsBeforeRefresh = Get-GameAuthoringPhysicsDisclosureControls `
+        -Path $Context.StdoutPath
+    if ($null -eq $physicsBeforeRefresh -or
+        $null -eq $physicsBeforeRefresh.Fields -or
+        $physicsBeforeRefresh.Fields.entity_id -ne $expectedPlayEntity) {
+        throw "[HARNESS/OBSERVATION] Physics row identity was unavailable before refreshing post-cancel geometry for entity $expectedPlayEntity."
+    }
+    $detailsBeforePhysicsRefresh = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $detailsBeforePhysicsRefresh) {
+        throw '[HARNESS/OBSERVATION] Current Object Details geometry was unavailable before refreshing Physics row geometry.'
+    }
+    $physicsAfterGeometryRefresh = $null
+    $physicsRefreshScrollCount = 0
+    for ($physicsScrollAttempt = 0;
+         $physicsScrollAttempt -lt 12 -and $null -eq $physicsAfterGeometryRefresh;
+         ++$physicsScrollAttempt) {
+        $detailsBeforePhysicsRefresh = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $detailsBeforePhysicsRefresh) {
+            throw '[HARNESS/OBSERVATION] Current Object Details geometry became unavailable while navigating to Physics.'
+        }
+        $currentDetailsRect = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $detailsBeforePhysicsRefresh.Groups['x'].Value
+            Y = Convert-HenkaAutomationNumber $detailsBeforePhysicsRefresh.Groups['y'].Value
+            Width = Convert-HenkaAutomationNumber $detailsBeforePhysicsRefresh.Groups['width'].Value
+            Height = Convert-HenkaAutomationNumber $detailsBeforePhysicsRefresh.Groups['height'].Value
+        }
+        if ($currentDetailsRect.Width -le 0.0 -or $currentDetailsRect.Height -le 0.0) {
+            throw '[HARNESS/OBSERVATION] Current Object Details viewport has no usable scroll area while navigating to Physics.'
+        }
+        $physicsRefreshOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll `
+            -EventPath $Context.AutomationInputPath `
+            -X ($currentDetailsRect.X + ($currentDetailsRect.Width * 0.5)) `
+            -Y ($currentDetailsRect.Y + ($currentDetailsRect.Height * 0.5)) `
+            -WheelDelta -1.0
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $detailsScrollPattern `
+                -StartingOffset $physicsRefreshOffset `
+                -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/OBSERVATION] The product did not report consumption of the Object Details scroll used to refresh Physics geometry.'
+        }
+        $physicsGeometryRefreshScroll = Get-LastLogRegexMatch `
+            -Path $Context.StdoutPath `
+            -Pattern $detailsScrollPattern
+        if ($null -eq $physicsGeometryRefreshScroll -or
+            $physicsGeometryRefreshScroll.Groups['handled'].Value -ne '1') {
+            throw '[PRODUCT/UI] Object Details did not own the scroll used to refresh Physics geometry.'
+        }
+        $physicsRefreshScrollBefore = Convert-HenkaAutomationNumber $physicsGeometryRefreshScroll.Groups['before'].Value
+        $physicsRefreshScrollAfter = Convert-HenkaAutomationNumber $physicsGeometryRefreshScroll.Groups['after'].Value
+        if ($physicsRefreshScrollAfter -le $physicsRefreshScrollBefore) {
+            throw "[HARNESS/REACHABILITY] Object Details scroll did not progress toward the later Physics controls from offset $physicsRefreshScrollAfter."
+        }
+        $physicsRefreshScrollCount++
+
+        # The disclosure reports geometry only while its row participates in
+        # the visible draw path. Keep scrolling only while product telemetry
+        # proves that the real Details content continues toward that row.
+        if (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $physicsDisclosurePattern `
+                -StartingOffset $physicsRefreshOffset `
+                -TimeoutMilliseconds 1000) {
+            $candidatePhysicsGeometry = Get-GameAuthoringPhysicsDisclosureControls `
+                -Path $Context.StdoutPath
+            if ($null -eq $candidatePhysicsGeometry -or
+                $null -eq $candidatePhysicsGeometry.Fields) {
+                throw '[HARNESS/OBSERVATION] The fresh Physics geometry report could not be parsed.'
+            }
+            if ($candidatePhysicsGeometry.Fields.entity_id -ne $expectedPlayEntity) {
+                throw "[PRODUCT/STATE] Fresh Physics disclosure geometry belongs to entity $($candidatePhysicsGeometry.Fields.entity_id), not retained selection $expectedPlayEntity."
+            }
+            if ($candidatePhysicsGeometry.Fields.rect -ne $physicsBeforeRefresh.Fields.rect) {
+                $physicsAfterGeometryRefresh = $candidatePhysicsGeometry
+            }
+        }
+    }
+    if ($null -eq $physicsAfterGeometryRefresh) {
+        throw '[HARNESS/OBSERVATION] Bounded, consumed Object Details scrolling did not produce a fresh Physics disclosure rectangle for the retained entity.'
+    }
+    $detailsAfterPhysicsRefresh = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $detailsAfterPhysicsRefresh) {
+        throw '[HARNESS/OBSERVATION] Current Object Details bounds were unavailable after Physics geometry refresh.'
+    }
+    $detailsAfterPhysicsRefreshRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $detailsAfterPhysicsRefresh.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $detailsAfterPhysicsRefresh.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $detailsAfterPhysicsRefresh.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $detailsAfterPhysicsRefresh.Groups['height'].Value
+    }
+    $freshPhysicsRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $physicsAfterGeometryRefresh.Groups['disclosure_x'].Value
+        Y = Convert-HenkaAutomationNumber $physicsAfterGeometryRefresh.Groups['disclosure_y'].Value
+        Width = Convert-HenkaAutomationNumber $physicsAfterGeometryRefresh.Groups['disclosure_width'].Value
+        Height = Convert-HenkaAutomationNumber $physicsAfterGeometryRefresh.Groups['disclosure_height'].Value
+    }
+    if ($freshPhysicsRect.Width -le 0.0 -or $freshPhysicsRect.Height -le 0.0 -or
+        $freshPhysicsRect.X -lt ($detailsAfterPhysicsRefreshRect.X - 0.5) -or
+        $freshPhysicsRect.Y -lt ($detailsAfterPhysicsRefreshRect.Y - 0.5) -or
+        ($freshPhysicsRect.X + $freshPhysicsRect.Width) -gt ($detailsAfterPhysicsRefreshRect.X + $detailsAfterPhysicsRefreshRect.Width + 0.5) -or
+        ($freshPhysicsRect.Y + $freshPhysicsRect.Height) -gt ($detailsAfterPhysicsRefreshRect.Y + $detailsAfterPhysicsRefreshRect.Height + 0.5)) {
+        throw '[PRODUCT/UI] Fresh Physics disclosure geometry escaped the visible Object Details panel.'
+    }
+    Write-Output "[pass] Refreshed Physics row bounds through $physicsRefreshScrollCount consumed Object Details scroll event(s) after canceling the scene-close prompt."
+
     for ($navigation = 0; $navigation -lt 24; ++$navigation) {
         $physicsDisclosure = Get-GameAuthoringPhysicsDisclosureControls -Path $Context.StdoutPath
         if ($null -eq $physicsDisclosure -or $null -eq $physicsDisclosure.Fields) {
@@ -1153,16 +1670,193 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     Write-Output "[pass] Started Play for selected entity $($runningPlayControls.Fields.entity_id) through the real Object Details button."
 
+    $scriptPlayStatePattern = 'HENKA_AUTOMATION_DIAGNOSTIC script_editor_play_state [^\r\n]*\.'
+    $scriptPlayStateOffset = $playStartOffset
+    $scriptPlayState = $null
+    for ($scriptScrollAttempt = 0;
+         $scriptScrollAttempt -lt 12 -and $null -eq $scriptPlayState;
+         ++$scriptScrollAttempt) {
+        if (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $scriptPlayStatePattern `
+                -StartingOffset $scriptPlayStateOffset `
+                -TimeoutMilliseconds 250) {
+            $scriptPlayStateLine = Get-LastLogRegexMatch `
+                -Path $Context.StdoutPath `
+                -Pattern $scriptPlayStatePattern
+            if ($null -ne $scriptPlayStateLine) {
+                $candidateScriptPlayState = ConvertFrom-HenkaScriptEditorPlayStateLine `
+                    -Line $scriptPlayStateLine.Value
+                if ($null -ne $candidateScriptPlayState -and
+                    $candidateScriptPlayState.Entity -eq [UInt64]$Context.ScriptEditorEntity -and
+                    [string]::Equals(
+                        $candidateScriptPlayState.AssetPath,
+                        [string]$Context.ScriptEditorAssetPath,
+                        [StringComparison]::Ordinal) -and
+                    $candidateScriptPlayState.AuthoringPlayLocked -eq 1 -and
+                    $candidateScriptPlayState.EditorPlayActive -eq 1 -and
+                    $candidateScriptPlayState.Dirty -eq 1) {
+                    $scriptPlayState = $candidateScriptPlayState
+                    break
+                }
+            }
+        }
+
+        if ($scriptScrollAttempt -ge 11) {
+            break
+        }
+        $detailsForScript = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $detailsForScript) {
+            throw '[HARNESS/GEOMETRY] Current Object Details geometry was unavailable while returning to the Script Editor during Play.'
+        }
+        $scriptDetailsRect = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $detailsForScript.Groups['x'].Value
+            Y = Convert-HenkaAutomationNumber $detailsForScript.Groups['y'].Value
+            Width = Convert-HenkaAutomationNumber $detailsForScript.Groups['width'].Value
+            Height = Convert-HenkaAutomationNumber $detailsForScript.Groups['height'].Value
+        }
+        if ($scriptDetailsRect.Width -le 0.0 -or $scriptDetailsRect.Height -le 0.0) {
+            throw '[HARNESS/GEOMETRY] Object Details had no usable viewport while returning to the Script Editor during Play.'
+        }
+        $scriptScrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll `
+            -EventPath $Context.AutomationInputPath `
+            -X ($scriptDetailsRect.X + ($scriptDetailsRect.Width * 0.5)) `
+            -Y ($scriptDetailsRect.Y + ($scriptDetailsRect.Height * 0.45)) `
+            -WheelDelta 1.0
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $detailsScrollPattern `
+                -StartingOffset $scriptScrollOffset `
+                -TimeoutMilliseconds 5000)) {
+            throw '[HARNESS/INPUT] Object Details did not report consumption of the bounded upward scroll toward Script Editor.'
+        }
+        $scriptScroll = Get-LastLogRegexMatch `
+            -Path $Context.StdoutPath `
+            -Pattern $detailsScrollPattern
+        if ($null -eq $scriptScroll -or $scriptScroll.Groups['handled'].Value -ne '1') {
+            throw '[PRODUCT/SCROLL] Object Details did not own the upward scroll used to return to Script Editor.'
+        }
+        $scriptScrollBefore = Convert-HenkaAutomationNumber $scriptScroll.Groups['before'].Value
+        $scriptScrollAfter = Convert-HenkaAutomationNumber $scriptScroll.Groups['after'].Value
+        if ($scriptScrollAfter -ge ($scriptScrollBefore - 0.01)) {
+            throw '[PRODUCT/REACHABILITY] Object Details consumed upward scrolling without moving toward Script Editor.'
+        }
+        $scriptPlayStateOffset = $scriptScrollOffset
+    }
+    if ($null -eq $scriptPlayState) {
+        throw '[PRODUCT/SCRIPT_EDITOR] Packaged Play did not expose the same dirty Script Editor with both authoritative Play locks active after bounded product scrolling.'
+    }
+    Write-Output '[pass] The real Script Editor remained visible and dirty during Play; both Game Authoring and Script Editor reported their active locks for the same asset.'
+
+    $playCancelRequestOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    if (-not $Context.Process.CloseMainWindow()) {
+        throw 'The Play-active close request was not delivered to the owned packaged editor process.'
+    }
+    $playClosePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' +
+        [Regex]::Escape($closeDraftName) + ' script_dirty=1 transform_dirty=0\.'
+    # HENKA_ERROR_INVALID_STATE while Play owns the scene snapshot: scene dirty state is unknown until Save stops Play.
+    $playCloseDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=0 script_dirty=1 transform_dirty=0 scene_dirty_query_result=9 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' +
+        [Regex]::Escape($openRelativePath) + '\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $playClosePendingPattern -StartingOffset $playCancelRequestOffset -TimeoutMilliseconds 10000) -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $playCloseDirtyPattern -StartingOffset $playCancelRequestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/UNSAVED_PROTECTION] Closing during Play did not expose the dirty Script Editor and clean scene state.'
+    }
+    $playCloseDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'close'
+    if ($null -eq $playCloseDialog -or
+        $playCloseDialog.Groups['active_name'].Value -ne $closeDraftName -or
+        $playCloseDialog.Groups['active_path'].Value -ne $openRelativePath -or
+        $playCloseDialog.Groups['scene_dirty'].Value -ne '0' -or
+        $playCloseDialog.Groups['scene_dirty_query_result'].Value -ne '9' -or
+        $playCloseDialog.Groups['script_dirty'].Value -ne '1' -or
+        $playCloseDialog.Groups['transform_dirty'].Value -ne '0' -or
+        $playCloseDialog.Groups['selected_entity'].Value -ne [string]$Context.ScriptEditorEntity) {
+        throw '[HARNESS/OBSERVATION] The Play-active close prompt did not retain the canonical scene, selected script entity, and separate dirty authorities.'
+    }
+    $playCloseCancel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_x'].Value
+        Y = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_y'].Value
+        Width = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_width'].Value
+        Height = Convert-HenkaAutomationNumber $playCloseDialog.Groups['cancel_height'].Value
+    }
+    $playCloseContentWidth = [int]$playCloseDialog.Groups['content_width'].Value
+    $playCloseContentHeight = [int]$playCloseDialog.Groups['content_height'].Value
+    if ($playCloseCancel.Width -le 0.0 -or $playCloseCancel.Height -le 0.0 -or
+        $playCloseCancel.X -lt -0.5 -or $playCloseCancel.Y -lt -0.5 -or
+        ($playCloseCancel.X + $playCloseCancel.Width) -gt ($playCloseContentWidth + 0.5) -or
+        ($playCloseCancel.Y + $playCloseCancel.Height) -gt ($playCloseContentHeight + 0.5)) {
+        throw '[PRODUCT/GEOMETRY] The Play-active close Cancel hit target escaped the visible application content.'
+    }
+    $playClosePromptScreenshot = Join-Path $Context.RuntimeDirectory 'close-play-save-cancel-prompt.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath `
+        -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Play-active close prompt with dirty Script Editor source' `
+        -DestinationPath $playClosePromptScreenshot
+    $playCancelDecisionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $Context.AutomationInputPath `
+        -StdoutPath $Context.StdoutPath `
+        -X ($playCloseCancel.X + ($playCloseCancel.Width * 0.5)) `
+        -Y ($playCloseCancel.Y + ($playCloseCancel.Height * 0.5)) `
+        -Purpose 'Cancel close while Play and the dirty Script Editor draft remain active' | Out-Null
+    $playCancelledDecision = Get-HenkaSceneTransitionDecisionAfterOffset `
+        -Path $Context.StdoutPath `
+        -Action 'close' `
+        -Choice 'cancel' `
+        -StartingOffset $playCancelDecisionOffset `
+        -TimeoutMilliseconds 10000
+    if ($null -eq $playCancelledDecision -or
+        $playCancelledDecision.SceneRetained -ne '1' -or
+        $playCancelledDecision.SceneDirty -ne '0' -or
+        $playCancelledDecision.ScriptDirty -ne '1' -or
+        $playCancelledDecision.TransformDirty -ne '0' -or
+        $playCancelledDecision.ActiveName -ne $closeDraftName -or
+        $playCancelledDecision.ActivePath -ne $openRelativePath -or
+        $playCancelledDecision.SelectedEntity -ne [string]$Context.ScriptEditorEntity -or
+        $playCancelledDecision.ScriptEntity -ne [string]$Context.ScriptEditorEntity -or
+        $playCancelledDecision.AuthoringPlayLocked -ne '1' -or
+        $playCancelledDecision.EditorPlayActive -ne '1' -or
+        -not [string]::Equals(
+            $playCancelledDecision.ScriptAssetPath,
+            [string]$Context.ScriptEditorAssetPath,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play did not preserve the same scene, selection, and dirty Script Editor draft.'
+    }
+    $Context.Process.Refresh()
+    if ($Context.Process.HasExited) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play exited the packaged editor.'
+    }
+    if (-not [string]::Equals(
+            [IO.File]::ReadAllText([string]$Context.ScriptEditorAssetFile),
+            [string]$Context.ScriptEditorSavedSource,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/RECOVERY] Cancel during Play changed the saved source file instead of retaining only the unsaved editor draft.'
+    }
+    Write-Output "[pass] Packaged Cancel during Play retained the dirty script and both active Play locks. Prompt capture: $playClosePromptScreenshot"
+
     $saveCloseOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     if (-not $Context.Process.CloseMainWindow()) {
-        throw "The second normal window-close request was not delivered."
+        throw 'The post-Cancel normal window-close request was not delivered.'
     }
-    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closePendingPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000)) {
+    $saveClosePendingPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=close_confirmation_pending name=' +
+        [Regex]::Escape($closeDraftName) + ' script_dirty=1 transform_dirty=0\.'
+    # The second Play-active close remains unknown for the same production-state reason; Save resolves it after stopping Play.
+    $saveCloseDirtyPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=close dirty=1 scene_dirty=0 script_dirty=1 transform_dirty=0 scene_dirty_query_result=9 terrain_dirty_query_result=0 terrain_dirty_regions=0 target_path=' +
+        [Regex]::Escape($openRelativePath) + '\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $saveClosePendingPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000) -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $saveCloseDirtyPattern -StartingOffset $saveCloseOffset -TimeoutMilliseconds 10000)) {
         throw "The second window-close request did not restore the unsaved-scene prompt."
     }
     $saveCloseDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'close'
-    if ($null -eq $saveCloseDialog) {
-        throw "[HARNESS/OBSERVATION] The close prompt did not expose parseable current Save geometry after cancellation."
+    if ($null -eq $saveCloseDialog -or
+        $saveCloseDialog.Groups['scene_dirty'].Value -ne '0' -or
+        $saveCloseDialog.Groups['scene_dirty_query_result'].Value -ne '9' -or
+        $saveCloseDialog.Groups['script_dirty'].Value -ne '1' -or
+        $saveCloseDialog.Groups['transform_dirty'].Value -ne '0') {
+        throw "[HARNESS/OBSERVATION] The close prompt did not expose clean scene state plus the current dirty Script Editor state."
     }
     $saveCloseContentWidth = [int]$saveCloseDialog.Groups['content_width'].Value
     $saveCloseContentHeight = [int]$saveCloseDialog.Groups['content_height'].Value
@@ -1202,9 +1896,29 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw "[HARNESS/OBSERVATION] The emitted Close Save Play-lock report could not be parsed into structured state."
     }
     if ([int]$closePlaySave.result -ne 0 -or
+        [int]$closePlaySave.play_stop_result -ne 0 -or
+        [int]$closePlaySave.scene_dirty_query_result -ne 0 -or
+        [int]$closePlaySave.scene_dirty_state -ne 1 -or
         $closePlaySave.play_locked_before -ne '1' -or
-        $closePlaySave.play_locked_after -ne '0') {
-        throw "[PRODUCT/STATE] Close Save did not stop Play before committing the save (result=$($closePlaySave.result), before=$($closePlaySave.play_locked_before), after=$($closePlaySave.play_locked_after))."
+        $closePlaySave.play_locked_after -ne '0' -or
+        $closePlaySave.editor_play_active_before -ne '1' -or
+        $closePlaySave.editor_play_active_after -ne '0') {
+        throw "[PRODUCT/STATE] Close Save did not stop and synchronize both Play locks before saving a clean scene (result=$($closePlaySave.result), stop=$($closePlaySave.play_stop_result), scene-query=$($closePlaySave.scene_dirty_query_result)/$($closePlaySave.scene_dirty_state), authoring=$($closePlaySave.play_locked_before)->$($closePlaySave.play_locked_after), script-editor=$($closePlaySave.editor_play_active_before)->$($closePlaySave.editor_play_active_after))."
+    }
+    $closeScriptSavePattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_script_save action=close result=-?\d+ dirty_before=1 dirty_after=[01] path_available=1\.$'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $closeScriptSavePattern -StartingOffset $closeSaveDecisionOffset -TimeoutMilliseconds 15000)) {
+        throw '[HARNESS/OBSERVATION] Close Save emitted no script-save outcome for the dirty Script Editor.'
+    }
+    $closeScriptSaveLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $closeScriptSavePattern
+    $closeScriptSave = if ($null -eq $closeScriptSaveLine) { $null } else { ConvertFrom-HenkaSceneTransitionScriptSaveLine -Line $closeScriptSaveLine.Value }
+    if ($null -eq $closeScriptSave -or
+        $closeScriptSave.Action -ne 'close' -or
+        $closeScriptSave.Result -ne '0' -or
+        $closeScriptSave.DirtyBefore -ne '1' -or
+        $closeScriptSave.DirtyAfter -ne '0' -or
+        $closeScriptSave.PathAvailable -ne '1') {
+        $failedScriptSaveLine = if ($null -eq $closeScriptSaveLine) { 'missing' } else { $closeScriptSaveLine.Value }
+        throw "[PRODUCT/PERSISTENCE] Close Save failed to persist the dirty script before exit (line=$failedScriptSaveLine)."
     }
     $terrainSave = Get-HenkaSceneTransitionTerrainSaveAfterOffset -Path $Context.StdoutPath -StartingOffset $closeSaveDecisionOffset -TimeoutMilliseconds 15000
     if ($null -eq $terrainSave) {
@@ -1229,13 +1943,19 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if (-not $Context.Process.WaitForExit(15000) -or $Context.Process.ExitCode -ne 0) {
         throw "The packaged editor did not exit successfully after its saved close transition."
     }
-    if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -eq $savedSceneHashBeforeClose) {
-        throw "Close Save did not persist the deliberate Scene Name edit."
+    if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $savedSceneHashBeforeClose) {
+        throw "Close Save unexpectedly changed the already-saved scene while persisting only the dirty script."
+    }
+    if (-not [string]::Equals(
+            [IO.File]::ReadAllText([string]$Context.ScriptEditorAssetFile),
+            [string]$Context.ScriptEditorExpectedSource,
+            [StringComparison]::Ordinal)) {
+        throw '[PRODUCT/PERSISTENCE] Close Save did not persist the exact dirty Script Editor source before exit.'
     }
     if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf) -or
         (Get-Content -LiteralPath $Context.ProjectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($openRelativePath) + '$')) {
         throw "Closing after Save changed the project's existing startup-scene authority."
     }
-    Write-Output "[pass] Packaged Open Scene and close protection used normal product input: invalid Open preserved the loaded document, Close Cancel retained the dirty scene, and Close Save persisted it before clean exit. Close prompt screenshot: $closePromptScreenshot"
+    Write-Output "[pass] Packaged Open Scene and close protection used normal product input: invalid Open preserved the loaded document, Close Cancel retained the dirty scene, and Close Save persisted the dirty script after Play stopped. The close prompt reported the scene clean and script dirty. Close prompt screenshot: $closePromptScreenshot"
     Write-Output "[pass] Open Scene visual evidence: $formScreenshot, $catalogScreenshot, $openedScreenshot, $focusScreenshot, $failureScreenshot"
 }

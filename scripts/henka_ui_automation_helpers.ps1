@@ -1285,10 +1285,45 @@ function ConvertFrom-HenkaGameAuthoringPhysicsDisclosureLine {
     return $fields
 }
 
+function ConvertFrom-HenkaScriptEditorPlayStateLine {
+    param([Parameter(Mandatory = $true)][string]$Line)
+
+    $fieldNames = @(
+        'visible', 'entity', 'authoring_play_locked', 'editor_play_active',
+        'dirty', 'asset_path')
+    $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $Line `
+        -EventName 'script_editor_play_state' `
+        -FieldNames $fieldNames `
+        -RequiredFieldNames $fieldNames
+    if ($null -eq $fields -or
+        $fields.visible -ne '1' -or
+        $fields.entity -notmatch '^\d+$' -or
+        $fields.authoring_play_locked -notmatch '^[01]$' -or
+        $fields.editor_play_active -notmatch '^[01]$' -or
+        $fields.dirty -notmatch '^[01]$' -or
+        $fields.asset_path.Length -lt 3 -or
+        -not $fields.asset_path.StartsWith('"', [StringComparison]::Ordinal) -or
+        -not $fields.asset_path.EndsWith('"', [StringComparison]::Ordinal)) {
+        return $null
+    }
+    return [pscustomobject]@{
+        Visible = [int]$fields.visible
+        Entity = [UInt64]$fields.entity
+        AuthoringPlayLocked = [int]$fields.authoring_play_locked
+        EditorPlayActive = [int]$fields.editor_play_active
+        Dirty = [int]$fields.dirty
+        AssetPath = $fields.asset_path.Substring(1, $fields.asset_path.Length - 2)
+    }
+}
+
 function ConvertFrom-HenkaClosePlaySaveLine {
     param([Parameter(Mandatory = $true)][string]$Line)
 
-    $fieldNames = @('result', 'play_locked_before', 'play_locked_after')
+    $fieldNames = @(
+        'result', 'play_stop_result', 'scene_dirty_query_result',
+        'scene_dirty_state', 'play_locked_before', 'play_locked_after',
+        'editor_play_active_before', 'editor_play_active_after')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_close_play_save' `
@@ -1296,8 +1331,13 @@ function ConvertFrom-HenkaClosePlaySaveLine {
         -RequiredFieldNames $fieldNames
     if ($null -eq $fields -or
         $fields.result -notmatch '^-?\d+$' -or
+        $fields.play_stop_result -notmatch '^-?\d+$' -or
+        $fields.scene_dirty_query_result -notmatch '^-?\d+$' -or
+        $fields.scene_dirty_state -notmatch '^[012]$' -or
         $fields.play_locked_before -notmatch '^[01]$' -or
-        $fields.play_locked_after -notmatch '^[01]$') {
+        $fields.play_locked_after -notmatch '^[01]$' -or
+        $fields.editor_play_active_before -notmatch '^[01]$' -or
+        $fields.editor_play_active_after -notmatch '^[01]$') {
         return $null
     }
     return $fields
@@ -1514,12 +1554,15 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
 
     $fieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
+        'relative_path_empty', 'relative_path')
+    $requiredFieldNames = @(
+        'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
         'relative_path_empty')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_path_editor_controls' `
         -FieldNames $fieldNames `
-        -RequiredFieldNames $fieldNames
+        -RequiredFieldNames $requiredFieldNames
     if ($null -eq $fields -or $fields.visible -ne '1' -or
         $fields.mode -ne $Mode) {
         return $null
@@ -1560,7 +1603,7 @@ function ConvertFrom-HenkaSceneTransitionControlsLine {
     $fieldNames = switch ($EventName) {
         'scene_transition_dialog' {
             @(
-                'available', 'action', 'scene_dirty', 'scene_dirty_query_result',
+                'available', 'action', 'scene_dirty', 'script_dirty', 'transform_dirty', 'scene_dirty_query_result',
                 'terrain_dirty_query_result', 'terrain_dirty_regions',
                 'content_width', 'content_height', 'active_name', 'active_path',
                 'object_count', 'selected_entity', 'save_x', 'save_y',
@@ -1626,20 +1669,43 @@ function ConvertFrom-HenkaTerrainSceneReloadLine {
 
 function ConvertFrom-HenkaSceneTransitionDecisionLine {
     param([Parameter(Mandatory = $true)][string]$Line)
-    $fieldNames = @('action','choice','scene_retained','scene_dirty','terrain_dirty_regions','active_name','active_path','object_count','selected_entity','terrain_active')
-    $values = ConvertFrom-HenkaAutomationDiagnosticFields -Line $Line -EventName 'scene_transition_decision' -FieldNames $fieldNames -RequiredFieldNames $fieldNames
+    $fieldNames = @('action','choice','scene_retained','scene_dirty','script_dirty','transform_dirty','terrain_dirty_regions','active_name','active_path','object_count','selected_entity','terrain_active','script_entity','authoring_play_locked','editor_play_active','script_asset_path')
+    $requiredFieldNames = @('action','choice','scene_retained','scene_dirty','script_dirty','transform_dirty','terrain_dirty_regions','active_name','active_path','object_count','selected_entity','terrain_active')
+    $values = ConvertFrom-HenkaAutomationDiagnosticFields -Line $Line -EventName 'scene_transition_decision' -FieldNames $fieldNames -RequiredFieldNames $requiredFieldNames
     if ($null -eq $values) { return $null }
+    $scriptEntity = $null
+    $authoringPlayLocked = $null
+    $editorPlayActive = $null
+    $scriptAssetPath = $null
+    if ($values.PSObject.Properties.Name -contains 'script_entity') {
+        $scriptEntity = $values.script_entity
+    }
+    if ($values.PSObject.Properties.Name -contains 'authoring_play_locked') {
+        $authoringPlayLocked = $values.authoring_play_locked
+    }
+    if ($values.PSObject.Properties.Name -contains 'editor_play_active') {
+        $editorPlayActive = $values.editor_play_active
+    }
+    if ($values.PSObject.Properties.Name -contains 'script_asset_path') {
+        $scriptAssetPath = ([string]$values.script_asset_path).Trim('"')
+    }
     return [pscustomobject]@{
         Action = $values.action
         Choice = $values.choice
         SceneRetained = $values.scene_retained
         SceneDirty = $values.scene_dirty
+        ScriptDirty = $values.script_dirty
+        TransformDirty = $values.transform_dirty
         TerrainDirtyRegions = $values.terrain_dirty_regions
         ActiveName = $values.active_name
         ActivePath = $values.active_path
         ObjectCount = $values.object_count
         SelectedEntity = $values.selected_entity
         TerrainActive = $values.terrain_active
+        ScriptEntity = $scriptEntity
+        AuthoringPlayLocked = $authoringPlayLocked
+        EditorPlayActive = $editorPlayActive
+        ScriptAssetPath = $scriptAssetPath
     }
 }
 
@@ -1683,6 +1749,25 @@ function ConvertFrom-HenkaSceneTransitionTerrainSaveLine {
         DirtyBefore = $values.dirty_before
         Saved = $values.saved
         DirtyAfter = $values.dirty_after
+    }
+}
+
+function ConvertFrom-HenkaSceneTransitionScriptSaveLine {
+    param([Parameter(Mandatory = $true)][string]$Line)
+    $fieldNames = @('action','result','dirty_before','dirty_after','path_available')
+    $values = ConvertFrom-HenkaAutomationDiagnosticFields -Line $Line -EventName 'scene_transition_script_save' -FieldNames $fieldNames -RequiredFieldNames $fieldNames
+    if ($null -eq $values -or
+        $values.action -notmatch '^(?:new|open|reload|close)$' -or
+        $values.result -notmatch '^-?\d+$' -or
+        $values.dirty_before -notmatch '^[01]$' -or
+        $values.dirty_after -notmatch '^[01]$' -or
+        $values.path_available -notmatch '^[01]$') { return $null }
+    return [pscustomobject]@{
+        Action = $values.action
+        Result = $values.result
+        DirtyBefore = $values.dirty_before
+        DirtyAfter = $values.dirty_after
+        PathAvailable = $values.path_available
     }
 }
 
