@@ -74,6 +74,25 @@ function Get-SceneOpenCatalogControls {
     }
 }
 
+function Get-SceneStartupSelectionResult {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $line = Get-LastLogRegexMatch -Path $Path `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene [^\r\n]*$'
+    if ($null -eq $line) { return $null }
+    $fieldNames = @('action', 'result', 'relative_path', 'current_scene_path')
+    $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $line.Value `
+        -EventName 'scene_startup_scene' `
+        -FieldNames $fieldNames `
+        -RequiredFieldNames $fieldNames
+    if ($null -eq $fields -or $fields.action -ne 'set' -or
+        $fields.result -notmatch '^-?\d+$') {
+        return $null
+    }
+    return $fields
+}
+
 function Invoke-SceneOpenCatalogPage {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Context,
@@ -1150,6 +1169,15 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         Width = Convert-HenkaAutomationNumber $actions.Groups['save_width'].Value
         Height = Convert-HenkaAutomationNumber $actions.Groups['save_height'].Value
     }
+    if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf)) {
+        throw "The successful fixture Save requires the project startup-scene manifest established by the earlier Save As workflow."
+    }
+    $fixtureManifestBeforeSave = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
+    $fixtureStartupBeforeSave = [Regex]::Match($fixtureManifestBeforeSave, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
+    if (-not $fixtureStartupBeforeSave.Success) {
+        throw "The project manifest did not expose its startup scene before the ordinary Save action."
+    }
+    $startupSceneBeforeFixtureSave = $fixtureStartupBeforeSave.Groups['path'].Value
     $sceneHashBeforeFixtureSave = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
     $fixtureSaveOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($saveButton.X + ($saveButton.Width * 0.5)) -Y ($saveButton.Y + ($saveButton.Height * 0.5))
@@ -1161,22 +1189,22 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     if ($Context.SavedSceneHash -eq $sceneHashBeforeFixtureSave) {
         throw "Saving the product-authored Cube did not update the saved scene fixture."
     }
-    if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf)) {
-        throw "The successful fixture Save did not leave the project startup-scene manifest available."
-    }
     $fixtureManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
     $fixtureStartupScene = [Regex]::Match($fixtureManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
     if (-not $fixtureStartupScene.Success -or
-        $fixtureStartupScene.Groups['path'].Value -ne $openRelativePath) {
-        throw "The fixture Save did not establish the expected startup scene '$openRelativePath' before the invalid Open negative control."
+        $fixtureStartupScene.Groups['path'].Value -ne $startupSceneBeforeFixtureSave) {
+        throw "Ordinary Save changed project startup scene from '$startupSceneBeforeFixtureSave' to '$($fixtureStartupScene.Groups['path'].Value)'."
     }
     $Context.ProjectManifestHash = (Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash
 
     $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
     $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
-    if ($null -eq $actions -or $null -eq $panelMatch) {
-        throw "Fresh product geometry was unavailable before opening the invalid-path form."
+    if ($null -eq $actions -or $null -eq $panelMatch -or
+        $null -eq $openedAttempt -or
+        $openedAttempt.ActiveRelativePath -ne $openRelativePath) {
+        throw "The last product-confirmed Open Scene path or current action geometry was unavailable before setting the project startup scene."
     }
+    $expectedCurrentScenePath = [string]$openedAttempt.ActiveRelativePath
     $panel = [pscustomobject]@{
         X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
         Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
@@ -1195,14 +1223,72 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         ($openButton.Y + $openButton.Height) -gt ($panel.Y + $panel.Height + 0.5)) {
         throw "The fresh Open Scene hit region escaped visible Object Details."
     }
-    $invalidFormOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    $startupFormOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($openButton.X + ($openButton.Width * 0.5)) -Y ($openButton.Y + ($openButton.Height * 0.5))
-    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $emptyOpenFormPattern -StartingOffset $invalidFormOffset -TimeoutMilliseconds 10000)) {
-        throw "Open Scene did not reopen for the invalid-path negative control."
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $emptyOpenFormPattern -StartingOffset $startupFormOffset -TimeoutMilliseconds 10000)) {
+        throw "Open Scene did not open for the startup-scene workflow."
+    }
+    $startupTargetRelativePath = $fixtureNames[0]
+    $currentManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
+    $currentStartupScene = [Regex]::Match($currentManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
+    if (-not $currentStartupScene.Success) {
+        throw 'The project manifest did not expose its current startup scene before the product action.'
+    }
+    if ($currentStartupScene.Groups['path'].Value -eq $startupTargetRelativePath) {
+        $startupTargetRelativePath = $fixtureNames[1]
+    }
+    $startupSelection = Invoke-SceneOpenCatalogSelection `
+        -Context $Context `
+        -RelativePath $startupTargetRelativePath `
+        -Panel $panel
+    if ($startupSelection.RelativePath -ne $startupTargetRelativePath) {
+        throw 'The real Open Scene catalog did not select the intended startup-scene target.'
     }
     $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
     if ($null -eq $pathControls) {
-        throw "The invalid-path form did not expose the product path controls."
+        throw 'The Open Scene form did not report the real Set Startup control.'
+    }
+    $startupButton = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['startup_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['startup_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['startup_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['startup_height'].Value
+    }
+    if ($startupButton.Width -le 0.0 -or $startupButton.Height -le 0.0 -or
+        $startupButton.X -lt ($panel.X - 0.5) -or $startupButton.Y -lt ($panel.Y - 0.5) -or
+        ($startupButton.X + $startupButton.Width) -gt ($panel.X + $panel.Width + 0.5) -or
+        ($startupButton.Y + $startupButton.Height) -gt ($panel.Y + $panel.Height + 0.5)) {
+        throw 'The product-reported Set Startup hit target escaped visible Object Details.'
+    }
+    $sceneHashBeforeStartupSelection = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
+    $startupActionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($startupButton.X + ($startupButton.Width * 0.5)) -Y ($startupButton.Y + ($startupButton.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene action=set' -StartingOffset $startupActionOffset -TimeoutMilliseconds 10000)) {
+        throw 'The real Set Startup control produced no product-owned action result.'
+    }
+    $startupAction = Get-SceneStartupSelectionResult -Path $Context.StdoutPath
+    if ($null -eq $startupAction -or [int]$startupAction.result -ne 0 -or
+        $startupAction.relative_path -ne $startupTargetRelativePath -or
+        $startupAction.current_scene_path -ne $expectedCurrentScenePath) {
+        throw "Set Startup did not preserve the active scene while selecting the requested startup scene."
+    }
+    $updatedManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
+    $updatedStartupScene = [Regex]::Match($updatedManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
+    if (-not $updatedStartupScene.Success -or
+        $updatedStartupScene.Groups['path'].Value -ne $startupTargetRelativePath) {
+        throw 'The real Set Startup action did not persist the selected scene in the project manifest.'
+    }
+    if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $sceneHashBeforeStartupSelection) {
+        throw 'Set Startup changed the currently saved scene instead of only updating project startup state.'
+    }
+    $Context.ProjectManifestHash = (Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash
+    $startupScreenshot = Join-Path $Context.RuntimeDirectory 'open-scene-startup-selection.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Open Scene startup selection' -DestinationPath $startupScreenshot
+
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $pathControls -or
+        $pathControls.Groups['relative_path'].Value -ne $startupTargetRelativePath) {
+        throw "The startup-scene selection left no usable Open Scene path controls for the invalid-path negative control."
     }
     $pathRect = [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value }
     $openRect = [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value }
@@ -1953,9 +2039,9 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw '[PRODUCT/PERSISTENCE] Close Save did not persist the exact dirty Script Editor source before exit.'
     }
     if (-not (Test-Path -LiteralPath $Context.ProjectManifestPath -PathType Leaf) -or
-        (Get-Content -LiteralPath $Context.ProjectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($openRelativePath) + '$')) {
+        (Get-Content -LiteralPath $Context.ProjectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($startupTargetRelativePath) + '$')) {
         throw "Closing after Save changed the project's existing startup-scene authority."
     }
-    Write-Output "[pass] Packaged Open Scene and close protection used normal product input: invalid Open preserved the loaded document, Close Cancel retained the dirty scene, and Close Save persisted the dirty script after Play stopped. The close prompt reported the scene clean and script dirty. Close prompt screenshot: $closePromptScreenshot"
-    Write-Output "[pass] Open Scene visual evidence: $formScreenshot, $catalogScreenshot, $openedScreenshot, $focusScreenshot, $failureScreenshot"
+    Write-Output "[pass] Packaged Open Scene used the real Set Startup control to persist '$startupTargetRelativePath' while the active scene remained '$openRelativePath'; invalid Open preserved the loaded document; Close Cancel retained the dirty scene; and Close Save persisted the dirty script after Play stopped. Close prompt screenshot: $closePromptScreenshot"
+    Write-Output "[pass] Open Scene visual evidence: $formScreenshot, $catalogScreenshot, $openedScreenshot, $focusScreenshot, $failureScreenshot, $startupScreenshot"
 }

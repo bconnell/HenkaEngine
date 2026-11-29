@@ -353,6 +353,7 @@ typedef struct sandbox3d_editor_details_scene_actions_layout
     henka_ui_rect path_field;
     henka_ui_rect path_confirm_button;
     henka_ui_rect path_cancel_button;
+    henka_ui_rect path_set_startup_button;
     henka_ui_rect path_refresh_catalog_button;
     henka_ui_rect path_catalog_status_label;
     henka_ui_rect path_catalog_entry_buttons[

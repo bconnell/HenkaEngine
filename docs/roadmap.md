@@ -28,7 +28,7 @@ Henka Engine is an early-stage open source C17 game engine and integrated develo
 
 ## Current focus
 
-Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable paginated scene catalog, Reload, and Save/Discard/Cancel protection for dirty Scene Document and Terrain state during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
+Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable paginated scene catalog, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document and Terrain state during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
 
 The remaining 3D roadmap covers:
 
@@ -352,7 +352,7 @@ The Sandbox has a bounded Game Authoring V1 slice sharing Scene Document, runtim
 
 1. Persistent Scene Document object IDs mapped through a bounded adapter to generation-checked runtime entities.
 2. Authored Physics and Interaction values in Object Details for registered scene objects.
-3. Confined, checksummed `.hscene` Save, Save As, Reload, and explicit Open operations with candidate validation and failure retention; Save As creates a new project-relative scene without overwriting existing scenes and updates the startup-scene manifest transactionally, while Open loads a chosen project-relative scene without changing that manifest.
+3. Confined, checksummed `.hscene` Save, Save As, Reload, and explicit Open operations with candidate validation and failure retention; Save As creates a new project-relative scene without overwriting existing scenes and updates the startup-scene manifest transactionally; the Open Scene Startup action changes only the manifest selection; Open loads a chosen project-relative scene without changing that selection.
 4. A dedicated Play session with Start, Pause, Resume, Step, Stop, an isolated runtime scene, and an active-session mutation/save barrier.
 5. Bounded HenkaScript/Lua lifecycle adapters, a callable VM, language-neutral host schema, typed host dispatch, isolated Play Scene Document binding, bounded behavior state, and explicit mixed-language event routing.
 6. Bounded Inspector creation and transactional attachment of Lua/HenkaScript behavior templates.

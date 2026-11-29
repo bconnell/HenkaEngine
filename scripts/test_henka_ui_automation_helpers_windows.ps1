@@ -373,10 +373,43 @@ try {
         throw 'Reordered Save As control geometry or mode authority was not enforced.'
     }
 
-    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
+    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 startup_rect=184,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
     $catalogPathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
         -Line $catalogPathControlsLine `
         -Mode 'open'
+    $startupPathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line $catalogPathControlsLine `
+        -Mode 'open'
+    $startupControlGeometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $startupPathControls `
+        -Line $catalogPathControlsLine `
+        -RectangleMappings @('startup_rect=startup')
+    $missingStartupControlLine = $catalogPathControlsLine -replace ' startup_rect=[^ ]+', ''
+    if ($null -eq $startupControlGeometry -or
+        $startupControlGeometry.Groups['startup_x'].Value -ne '184' -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line $missingStartupControlLine -Mode 'open')) {
+        throw 'Open Scene did not require and preserve the actual Set Startup hit rectangle.'
+    }
+    $startupResultLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene current_scene_path=Scenes/Current Scene.hscene relative_path=Scenes/Chosen Startup.hscene result=0 action=set.'
+    $startupResultFields = @('action', 'result', 'relative_path', 'current_scene_path')
+    $startupResult = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $startupResultLine `
+        -EventName 'scene_startup_scene' `
+        -FieldNames $startupResultFields `
+        -RequiredFieldNames $startupResultFields
+    $missingCurrentSceneResult = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line ($startupResultLine -replace ' current_scene_path=[^ ]+', '') `
+        -EventName 'scene_startup_scene' `
+        -FieldNames $startupResultFields `
+        -RequiredFieldNames $startupResultFields
+    if ($null -eq $startupResult -or
+        $startupResult.current_scene_path -ne 'Scenes/Current Scene.hscene' -or
+        $startupResult.relative_path -ne 'Scenes/Chosen Startup.hscene' -or
+        $startupResult.result -ne '0' -or
+        $null -ne $missingCurrentSceneResult) {
+        throw 'Startup-scene telemetry did not preserve reordered active/startup paths or reject incomplete authority.'
+    }
     $catalogPathGeometry = ConvertTo-HenkaAutomationGeometryResult `
         -Fields $catalogPathControls `
         -Line $catalogPathControlsLine `

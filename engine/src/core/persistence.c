@@ -14,10 +14,14 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <fcntl.h>
 #include <io.h>
 #include <direct.h>
+#include <share.h>
+#include <sys/stat.h>
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -490,33 +494,132 @@ static void henka_save_data_swap(henka_save_data* left, henka_save_data* right)
     *right = temporary;
 }
 
-static char* henka_persistence_build_temp_path(const char* path)
+static henka_result henka_persistence_open_reserved_temp_file(
+    const char* path,
+    char** out_temp_path,
+    FILE** out_file)
 {
     char* temp_path;
     size_t path_length;
-    size_t suffix_length;
+    size_t capacity;
+    unsigned long process_id;
+    unsigned int attempt;
 
-    if (path == NULL)
+    if (path == NULL || path[0] == '\0' ||
+        out_temp_path == NULL || out_file == NULL)
     {
-        return NULL;
+        return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
     path_length = strlen(path);
-    suffix_length = strlen(HENKA_PERSISTENCE_TEMP_SUFFIX);
-    if (path_length > SIZE_MAX - suffix_length - 1U)
+    if (path_length > SIZE_MAX - 64U)
     {
-        return NULL;
+        return HENKA_ERROR_LIMIT;
     }
-
-    temp_path = henka_malloc(path_length + suffix_length + 1U);
+    capacity = path_length + 64U;
+    temp_path = henka_malloc(capacity);
     if (temp_path == NULL)
     {
-        return NULL;
+        return HENKA_ERROR_OUT_OF_MEMORY;
     }
 
-    memcpy(temp_path, path, path_length);
-    memcpy(temp_path + path_length, HENKA_PERSISTENCE_TEMP_SUFFIX, suffix_length + 1U);
-    return temp_path;
+    *out_temp_path = NULL;
+    *out_file = NULL;
+#ifdef _WIN32
+    process_id = (unsigned long)GetCurrentProcessId();
+#else
+    process_id = (unsigned long)getpid();
+#endif
+
+    /* Prefer the historic sibling name when available. If it is already
+     * owned by a project file or another writer, reserve a distinct sibling
+     * without opening, truncating, or removing that existing path. */
+    for (attempt = 0U; attempt < 128U; ++attempt)
+    {
+        int written;
+        int descriptor;
+        FILE* file;
+
+        if (attempt == 0U)
+        {
+            written = snprintf(
+                temp_path,
+                capacity,
+                "%s%s",
+                path,
+                HENKA_PERSISTENCE_TEMP_SUFFIX);
+        }
+        else
+        {
+            written = snprintf(
+                temp_path,
+                capacity,
+                "%s%s.%lu.%u",
+                path,
+                HENKA_PERSISTENCE_TEMP_SUFFIX,
+                process_id,
+                attempt);
+        }
+        if (written < 0 || (size_t)written >= capacity)
+        {
+            henka_free(temp_path);
+            return HENKA_ERROR_LIMIT;
+        }
+
+#ifdef _WIN32
+        {
+            int open_error = _sopen_s(
+                &descriptor,
+                temp_path,
+                _O_BINARY | _O_CREAT | _O_EXCL | _O_WRONLY,
+                _SH_DENYNO,
+                _S_IREAD | _S_IWRITE);
+            if (open_error != 0)
+            {
+                errno = open_error;
+                descriptor = -1;
+            }
+        }
+#else
+        descriptor = open(
+            temp_path,
+            O_CREAT | O_EXCL | O_WRONLY,
+            0600);
+#endif
+        if (descriptor < 0)
+        {
+            if (errno == EEXIST)
+            {
+                continue;
+            }
+            henka_free(temp_path);
+            return HENKA_ERROR_PLATFORM;
+        }
+
+#ifdef _WIN32
+        file = _fdopen(descriptor, "wb");
+#else
+        file = fdopen(descriptor, "wb");
+#endif
+        if (file == NULL)
+        {
+#ifdef _WIN32
+            (void)_close(descriptor);
+#else
+            (void)close(descriptor);
+#endif
+            (void)remove(temp_path);
+            henka_free(temp_path);
+            return HENKA_ERROR_UNKNOWN;
+        }
+
+        *out_temp_path = temp_path;
+        *out_file = file;
+        return HENKA_SUCCESS;
+    }
+
+    henka_free(temp_path);
+    return HENKA_ERROR_LIMIT;
 }
 
 static henka_result henka_persistence_flush_file(FILE* file)
@@ -1204,18 +1307,13 @@ henka_result henka_settings_save_file(const henka_settings* settings, const char
         return result;
     }
 
-    temp_path = henka_persistence_build_temp_path(path);
-    if (temp_path == NULL)
+    temp_path = NULL;
+    file = NULL;
+    result = henka_persistence_open_reserved_temp_file(
+        path, &temp_path, &file);
+    if (result != HENKA_SUCCESS)
     {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-
-    remove(temp_path);
-    file = henka_persistence_open_file(temp_path, "wb");
-    if (file == NULL)
-    {
-        henka_free(temp_path);
-        return HENKA_ERROR_UNKNOWN;
+        return result;
     }
 
     result = HENKA_SUCCESS;

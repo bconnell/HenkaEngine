@@ -107,6 +107,12 @@ The manifest stores a schema version and one confined `startup_scene` path. It
 selects the Scene Document to open; it does not duplicate Scene Document
 objects, runtime state, or subsystem-owned resources.
 
+Save As selects the newly saved scene as startup. Open Scene also provides a
+Startup action that validates the selected scene and changes only the manifest
+selection; it leaves the active Scene Document, runtime scene, and saved scene
+file unchanged. Opening a scene changes the active document without changing
+the project startup selection.
+
 When `henka.project` is absent, the coordinator uses its existing scene path
 for compatibility. A malformed manifest, unsafe startup path, or missing
 selected scene fails before candidate publication and leaves the active Scene

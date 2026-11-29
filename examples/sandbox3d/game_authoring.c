@@ -565,6 +565,115 @@ static henka_result sandbox3d_game_authoring_build_project_manifest(
     return result;
 }
 
+static henka_result sandbox3d_game_authoring_load_project_manifest_candidate(
+    const char* project_root,
+    const char* fallback_relative_path,
+    henka_settings** out_settings,
+    bool* out_manifest_exists)
+{
+    FILE* manifest_file = NULL;
+    henka_settings* settings = NULL;
+    char* manifest_path = NULL;
+    char* startup_scene_path = NULL;
+    const char* startup_scene;
+    henka_result result;
+
+    if (project_root == NULL || project_root[0] == '\0' ||
+        fallback_relative_path == NULL || fallback_relative_path[0] == '\0' ||
+        out_settings == NULL || out_manifest_exists == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *out_settings = NULL;
+    *out_manifest_exists = false;
+    result = sandbox3d_game_authoring_get_project_manifest_path(
+        project_root, &manifest_path);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+#if defined(_MSC_VER)
+    {
+        const errno_t open_result = fopen_s(&manifest_file, manifest_path, "rb");
+        if (open_result != 0 && open_result != ENOENT)
+        {
+            result = HENKA_ERROR_UNKNOWN;
+        }
+    }
+#else
+    errno = 0;
+    manifest_file = fopen(manifest_path, "rb");
+    if (manifest_file == NULL && errno != ENOENT)
+    {
+        result = HENKA_ERROR_UNKNOWN;
+    }
+#endif
+    if (result == HENKA_SUCCESS && manifest_file == NULL)
+    {
+        result = sandbox3d_game_authoring_build_project_manifest(
+            project_root, fallback_relative_path, &settings);
+    }
+    else if (result == HENKA_SUCCESS)
+    {
+        if (fclose(manifest_file) != 0)
+        {
+            manifest_file = NULL;
+            result = HENKA_ERROR_UNKNOWN;
+        }
+        else
+        {
+            manifest_file = NULL;
+            result = henka_settings_create(&settings);
+            if (result == HENKA_SUCCESS)
+            {
+                result = henka_settings_load_file(settings, manifest_path);
+            }
+            if (result == HENKA_SUCCESS &&
+                (!henka_settings_has_key(settings, "schema_version") ||
+                 henka_settings_get_int(settings, "schema_version", 0) !=
+                     SANDBOX3D_GAME_AUTHORING_PROJECT_MANIFEST_SCHEMA_VERSION ||
+                 !henka_settings_has_key(settings, "startup_scene")))
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+            }
+            if (result == HENKA_SUCCESS)
+            {
+                startup_scene = henka_settings_get_string(
+                    settings, "startup_scene", "");
+                if (startup_scene[0] == '\0')
+                {
+                    result = HENKA_ERROR_INVALID_ARGUMENT;
+                }
+                else
+                {
+                    result = henka_path_resolve_confined(
+                        project_root, startup_scene, &startup_scene_path);
+                }
+            }
+            if (result == HENKA_SUCCESS)
+            {
+                *out_manifest_exists = true;
+            }
+        }
+    }
+    if (manifest_file != NULL)
+    {
+        if (fclose(manifest_file) != 0 && result == HENKA_SUCCESS)
+        {
+            result = HENKA_ERROR_UNKNOWN;
+        }
+    }
+    henka_free(startup_scene_path);
+    henka_free(manifest_path);
+    if (result == HENKA_SUCCESS)
+    {
+        *out_settings = settings;
+        settings = NULL;
+    }
+    henka_settings_destroy(settings);
+    return result;
+}
+
 static henka_result sandbox3d_game_authoring_get_startup_scene_path(
     const sandbox3d_game_authoring* authoring,
     const char* project_root,
@@ -674,6 +783,78 @@ static henka_result sandbox3d_game_authoring_get_startup_scene_path(
         : (size_t)written >= out_relative_path_capacity
             ? HENKA_ERROR_LIMIT
             : HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_game_authoring_set_startup_scene(
+    const char* project_root,
+    const char* relative_path)
+{
+    henka_scene_document* candidate_document = NULL;
+    henka_settings* settings = NULL;
+    char* manifest_path = NULL;
+    const char* current_startup_scene = NULL;
+    bool manifest_exists = false;
+    henka_result result;
+
+    if (project_root == NULL || project_root[0] == '\0' ||
+        relative_path == NULL || relative_path[0] == '\0')
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(project_root) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES ||
+        strlen(relative_path) >=
+            SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+    /* Validate and load the requested scene before touching project state. */
+    result = henka_scene_document_create(&candidate_document);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_scene_document_load_file(
+            candidate_document,
+            project_root,
+            relative_path);
+    }
+    henka_scene_document_destroy(candidate_document);
+    candidate_document = NULL;
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+
+    result = sandbox3d_game_authoring_load_project_manifest_candidate(
+        project_root,
+        relative_path,
+        &settings,
+        &manifest_exists);
+    if (result == HENKA_SUCCESS)
+    {
+        current_startup_scene = henka_settings_get_string(
+            settings, "startup_scene", "");
+        if (manifest_exists &&
+            strcmp(current_startup_scene, relative_path) == 0)
+        {
+            henka_settings_destroy(settings);
+            return HENKA_SUCCESS;
+        }
+        result = henka_settings_set_string(
+            settings, "startup_scene", relative_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_game_authoring_get_project_manifest_path(
+            project_root, &manifest_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_settings_save_file(settings, manifest_path);
+    }
+
+    henka_settings_destroy(settings);
+    henka_free(manifest_path);
+    return result;
 }
 
 static henka_result sandbox3d_game_authoring_get_state_relative_path(
@@ -5461,7 +5642,8 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
     const char* relative_path,
-    bool allow_scene_replace)
+    bool allow_scene_replace,
+    bool update_startup_scene)
 {
     henka_scene_document* candidate_document = NULL;
     henka_scene_document* candidate_saved_document = NULL;
@@ -5471,6 +5653,7 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     size_t project_root_length;
     char selected_relative_path[
         SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES];
+    bool manifest_exists = false;
     bool document_swapped = false;
     henka_result result;
 
@@ -5500,10 +5683,16 @@ static henka_result sandbox3d_game_authoring_save_to_path(
         &candidate_saved_document);
     if (result == HENKA_SUCCESS)
     {
-        result = sandbox3d_game_authoring_build_project_manifest(
+        result = sandbox3d_game_authoring_load_project_manifest_candidate(
             project_root,
             selected_relative_path,
-            &candidate_manifest);
+            &candidate_manifest,
+            &manifest_exists);
+    }
+    if (result == HENKA_SUCCESS && update_startup_scene)
+    {
+        result = henka_settings_set_string(
+            candidate_manifest, "startup_scene", selected_relative_path);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -5601,7 +5790,8 @@ henka_result sandbox3d_game_authoring_save(
         authoring,
         project_root,
         authoring == NULL ? NULL : authoring->relative_path,
-        true);
+        true,
+        false);
 }
 
 henka_result sandbox3d_game_authoring_save_as(
@@ -5613,7 +5803,8 @@ henka_result sandbox3d_game_authoring_save_as(
         authoring,
         project_root,
         relative_path,
-        false);
+        false,
+        true);
 }
 
 static henka_result sandbox3d_game_authoring_load_relative_path(

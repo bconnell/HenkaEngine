@@ -32467,7 +32467,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     sandbox3d_ui_state_signature_hash_text(signature_text)))
             {
                 printf(
-                    "HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=%s path_rect=%.1f,%.1f,%.1f,%.1f confirm_rect=%.1f,%.1f,%.1f,%.1f cancel_rect=%.1f,%.1f,%.1f,%.1f relative_path_empty=%u relative_path=%s catalog_count=%zu catalog_page=%zu catalog_page_count=%zu catalog_result=%d catalog_stale=%u refresh_rect=%.1f,%.1f,%.1f,%.1f row0_rect=%.1f,%.1f,%.1f,%.1f row0_path=%s row1_rect=%.1f,%.1f,%.1f,%.1f row1_path=%s row2_rect=%.1f,%.1f,%.1f,%.1f row2_path=%s previous_rect=%.1f,%.1f,%.1f,%.1f page_rect=%.1f,%.1f,%.1f,%.1f next_rect=%.1f,%.1f,%.1f,%.1f.\n",
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=%s path_rect=%.1f,%.1f,%.1f,%.1f confirm_rect=%.1f,%.1f,%.1f,%.1f cancel_rect=%.1f,%.1f,%.1f,%.1f startup_rect=%.1f,%.1f,%.1f,%.1f relative_path_empty=%u relative_path=%s catalog_count=%zu catalog_page=%zu catalog_page_count=%zu catalog_result=%d catalog_stale=%u refresh_rect=%.1f,%.1f,%.1f,%.1f row0_rect=%.1f,%.1f,%.1f,%.1f row0_path=%s row1_rect=%.1f,%.1f,%.1f,%.1f row1_path=%s row2_rect=%.1f,%.1f,%.1f,%.1f row2_path=%s previous_rect=%.1f,%.1f,%.1f,%.1f page_rect=%.1f,%.1f,%.1f,%.1f next_rect=%.1f,%.1f,%.1f,%.1f.\n",
                     opening_scene ? "open" : "save_as",
                     actions_layout->path_field.x,
                     actions_layout->path_field.y,
@@ -32481,6 +32481,10 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     actions_layout->path_cancel_button.y,
                     actions_layout->path_cancel_button.width,
                     actions_layout->path_cancel_button.height,
+                    actions_layout->path_set_startup_button.x,
+                    actions_layout->path_set_startup_button.y,
+                    actions_layout->path_set_startup_button.width,
+                    actions_layout->path_set_startup_button.height,
                     state->scene_path_editor.relative_path[0] == '\0'
                         ? 1U : 0U,
                     state->scene_path_editor.relative_path[0] != '\0'
@@ -32531,6 +32535,47 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 sizeof(state->game_authoring_scene_actions_report));
             sandbox3d_set_status(
                 state, false, "Scene path entry cancelled.");
+            return;
+        }
+        if (path_action ==
+            SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SET_STARTUP)
+        {
+            if (!opening_scene ||
+                state->scene_path_editor.relative_path[0] == '\0')
+            {
+                sandbox3d_set_status(
+                    state,
+                    true,
+                    "Choose a project scene before setting the startup scene.");
+                return;
+            }
+            result = sandbox3d_game_authoring_set_startup_scene(
+                henka_engine_get_user_data_base_path(engine),
+                state->scene_path_editor.relative_path);
+            sandbox3d_set_statusf(
+                state,
+                result != HENKA_SUCCESS,
+                false,
+                result == HENKA_SUCCESS
+                    ? "Project startup scene updated; the current scene remains open."
+                    : "Could not set the project startup scene: %s.",
+                result == HENKA_SUCCESS
+                    ? ""
+                    : henka_result_to_string(result));
+            if (sandbox3d_automation_input_is_owned())
+            {
+                const char* current_scene_path =
+                    sandbox3d_game_authoring_get_relative_path(
+                        state->game_authoring);
+                printf(
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene action=set result=%d relative_path=%s current_scene_path=%s.\n",
+                    (int)result,
+                    state->scene_path_editor.relative_path,
+                    current_scene_path != NULL && current_scene_path[0] != '\0'
+                        ? current_scene_path
+                        : "<unsaved>");
+                fflush(stdout);
+            }
             return;
         }
         if (path_action == SANDBOX3D_SCENE_PATH_EDITOR_ACTION_OPEN)
