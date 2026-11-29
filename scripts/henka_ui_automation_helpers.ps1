@@ -1714,7 +1714,7 @@ function ConvertFrom-HenkaSceneTransitionDecisionLine {
 
 function ConvertFrom-HenkaSceneOpenAttemptLine {
     param([Parameter(Mandatory = $true)][string]$Line)
-    $fieldNames = @('action','result','relative_path_empty','active_name','active_relative_path','active_document_object_count','selection_present')
+    $fieldNames = @('action','result','relative_path_empty','active_name','active_relative_path','active_document_object_count','selection_present','selected_entity')
     $values = ConvertFrom-HenkaAutomationDiagnosticFields -Line $Line -EventName 'scene_document_persistence' -FieldNames $fieldNames -RequiredFieldNames $fieldNames
     if ($null -eq $values -or $values.action -ne 'scene_open_attempt') { return $null }
     return [pscustomobject]@{
@@ -1724,6 +1724,7 @@ function ConvertFrom-HenkaSceneOpenAttemptLine {
         ActiveRelativePath = $values.active_relative_path
         ActiveDocumentObjectCount = $values.active_document_object_count
         SelectionPresent = $values.selection_present
+        SelectedEntity = $values.selected_entity
     }
 }
 

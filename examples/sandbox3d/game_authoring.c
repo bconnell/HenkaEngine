@@ -1134,6 +1134,13 @@ henka_result sandbox3d_game_authoring_create_with_engine(
             candidate,
             user_data_base_path,
             relative_path);
+        if (result == HENKA_ERROR_INVALID_ARGUMENT)
+        {
+            /* Keep the authoring session usable when saved startup settings
+             * are malformed or unsupported. Leave them unloaded so later
+             * settings edits cannot overwrite data the engine did not read. */
+            result = HENKA_SUCCESS;
+        }
     }
     if (result == HENKA_SUCCESS)
     {

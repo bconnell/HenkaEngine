@@ -31346,6 +31346,9 @@ static void sandbox3d_report_scene_open_attempt(
     henka_result result)
 {
     char active_name[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES] = {0};
+    const henka_entity selected_entity = state != NULL
+        ? sandbox3d_get_real_selected_entity(state)
+        : HENKA_INVALID_ENTITY;
     const bool active_name_valid = state != NULL &&
         state->game_authoring != NULL &&
         sandbox3d_game_authoring_get_scene_name(
@@ -31358,21 +31361,21 @@ static void sandbox3d_report_scene_open_attempt(
     const size_t object_count = state != NULL && state->game_authoring != NULL
         ? sandbox3d_game_authoring_get_object_count(state->game_authoring)
         : 0U;
-    const bool selection_present = state != NULL &&
-        sandbox3d_get_real_selected_entity(state) != HENKA_INVALID_ENTITY;
+    const bool selection_present = selected_entity != HENKA_INVALID_ENTITY;
 
     if (!sandbox3d_automation_input_is_owned())
     {
         return;
     }
     printf(
-        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=%d relative_path_empty=%u active_name=%s active_relative_path=%s active_document_object_count=%zu selection_present=%u.\n",
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=%d relative_path_empty=%u active_name=%s active_relative_path=%s active_document_object_count=%zu selection_present=%u selected_entity=%llu.\n",
         (int)result,
         target_path == NULL || target_path[0] == '\0' ? 1U : 0U,
         active_name_valid ? active_name : "<unavailable>",
         active_path != NULL ? active_path : "<none>",
         object_count,
-        selection_present ? 1U : 0U);
+        selection_present ? 1U : 0U,
+        (unsigned long long)selected_entity);
     if (result == HENKA_SUCCESS)
     {
         printf(
@@ -32327,11 +32330,6 @@ static void sandbox3d_draw_scene_transition_modal(
             discard_result = close_transition
                 ? sandbox3d_stop_play_for_close_save(state)
                 : sandbox3d_refresh_scene_transition_dirty_state(state);
-            if (discard_result == HENKA_SUCCESS)
-            {
-                discard_result = sandbox3d_game_authoring_discard_project_settings(
-                    state->game_authoring);
-            }
             if (discard_result == HENKA_SUCCESS)
             {
                 (void)sandbox3d_execute_scene_transition(engine, state);

@@ -5194,6 +5194,139 @@ cleanup:
     return success;
 }
 
+static bool test_invalid_project_manifest_keeps_editor_available(void)
+{
+    static const char* invalid_manifest_texts[] = {
+        "schema_version=999\nstartup_scene=fallback.hscene\n",
+        "startup_scene=fallback.hscene\n"};
+    char project_root[192];
+    char manifest_path[256];
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    char actual_manifest_text[128];
+    size_t index;
+    bool root_created = false;
+    bool success = false;
+
+    if (snprintf(
+            project_root,
+            sizeof(project_root),
+            "build/test_tmp/invalid_project_manifest_%lu",
+            (unsigned long)sandbox3d_test_process_id()) < 0 ||
+        snprintf(
+            manifest_path,
+            sizeof(manifest_path),
+            "%s/henka.project",
+            project_root) < 0 ||
+        sandbox3d_test_make_directory(project_root) != 0)
+    {
+        return false;
+    }
+    root_created = true;
+    config.application_name = "Henka Invalid Project Manifest Test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.enable_vsync = false;
+    config.window_start_hidden = true;
+    config.asset_base_path = ".";
+    config.user_data_base_path = project_root;
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    for (index = 0U;
+         index < sizeof(invalid_manifest_texts) /
+             sizeof(invalid_manifest_texts[0]);
+         ++index)
+    {
+        if (!test_prefab_write_text_file(
+                manifest_path, invalid_manifest_texts[index]) ||
+            henka_scene_create(&scene) != HENKA_SUCCESS ||
+            (entity = henka_scene_create_entity_named(
+                 scene, "Authored Startup Fallback")) == HENKA_INVALID_ENTITY ||
+            sandbox3d_game_authoring_create_with_engine(
+                scene, "fallback.hscene", engine, &authoring) != HENKA_SUCCESS ||
+            sandbox3d_game_authoring_register_entity(
+                authoring, entity, &document_id) != HENKA_SUCCESS ||
+            document_id == HENKA_INVALID_SCENE_DOCUMENT_ID)
+        {
+            goto cleanup;
+        }
+
+        /* Startup-scene recovery may reject this saved manifest, but that
+         * must not prevent the editor from opening on its current authored
+         * scene. The ordinary load path remains responsible for reporting
+         * the invalid saved startup state and retaining this scene. */
+        if (sandbox3d_game_authoring_load(authoring, project_root) ==
+                HENKA_SUCCESS ||
+            strcmp(
+                sandbox3d_game_authoring_get_relative_path(authoring),
+                "fallback.hscene") != 0 ||
+            sandbox3d_game_authoring_get_object_count(authoring) != 1U ||
+            !henka_scene_is_entity_valid(scene, entity) ||
+            strcmp(
+                henka_scene_get_entity_name(scene, entity),
+                "Authored Startup Fallback") != 0)
+        {
+            goto cleanup;
+        }
+
+        {
+            FILE* manifest_file = fopen(manifest_path, "rb");
+            const size_t expected_length = strlen(invalid_manifest_texts[index]);
+            const size_t actual_length = manifest_file != NULL
+                ? fread(actual_manifest_text, 1U, sizeof(actual_manifest_text),
+                    manifest_file)
+                : 0U;
+            bool read_failed = manifest_file == NULL;
+            if (manifest_file != NULL)
+            {
+                if (ferror(manifest_file) != 0)
+                {
+                    read_failed = true;
+                }
+                if (fclose(manifest_file) != 0)
+                {
+                    read_failed = true;
+                }
+            }
+            if (read_failed || actual_length != expected_length ||
+                memcmp(
+                    actual_manifest_text,
+                    invalid_manifest_texts[index],
+                    expected_length) != 0)
+            {
+                goto cleanup;
+            }
+        }
+
+        sandbox3d_game_authoring_destroy(authoring);
+        authoring = NULL;
+        henka_scene_destroy(scene);
+        scene = NULL;
+    }
+    success = true;
+
+cleanup:
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+    if (root_created)
+    {
+        (void)remove(manifest_path);
+        if (sandbox3d_test_remove_directory(project_root) != 0)
+        {
+            success = false;
+        }
+    }
+    return success;
+}
+
 static bool test_project_startup_scene_selection(void)
 {
     char project_root[192];
@@ -5691,6 +5824,12 @@ int main(void)
     if (!test_engine_backed_unsaved_scene_runs_user_data_script())
     {
         fprintf(stderr, "engine-backed unsaved-scene script-root test failed\n");
+        return 1;
+    }
+    if (!test_invalid_project_manifest_keeps_editor_available())
+    {
+        fprintf(stderr,
+            "invalid project manifest prevented authored-scene startup recovery\n");
         return 1;
     }
     if (!test_scene_name_rename_history_and_project_reopen())

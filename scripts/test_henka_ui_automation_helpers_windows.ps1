@@ -656,7 +656,7 @@ try {
         throw 'The Physics geometry freshness gate did not select the new product row rectangle.'
     }
 
-    $openAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=1 relative_path_empty=0 active_name=Open Draft With Spaces active_relative_path=Projects/Scene One.hscene active_document_object_count=2 selection_present=1.'
+    $openAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=1 relative_path_empty=0 active_name=Open Draft With Spaces active_relative_path=Projects/Scene One.hscene active_document_object_count=2 selection_present=1 selected_entity=2097164.'
     $openAttempt = ConvertFrom-HenkaSceneOpenAttemptLine -Line $openAttemptLine
     if ($null -eq $openAttempt -or
         $openAttempt.Result -ne '1' -or
@@ -664,10 +664,11 @@ try {
         $openAttempt.ActiveName -ne 'Open Draft With Spaces' -or
         $openAttempt.ActiveRelativePath -ne 'Projects/Scene One.hscene' -or
         $openAttempt.ActiveDocumentObjectCount -ne '2' -or
-        $openAttempt.SelectionPresent -ne '1') {
+        $openAttempt.SelectionPresent -ne '1' -or
+        $openAttempt.SelectedEntity -ne '2097164') {
         throw 'The scene-open attempt parser did not preserve the product-reported rejected-open state.'
     }
-    $reorderedOpenAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence selection_present=1 active_document_object_count=2 active_relative_path=Projects/Scene One.hscene result=1 active_name=Open Draft With Spaces action=scene_open_attempt relative_path_empty=0.'
+    $reorderedOpenAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence selected_entity=2097164 selection_present=1 active_document_object_count=2 active_relative_path=Projects/Scene One.hscene result=1 active_name=Open Draft With Spaces action=scene_open_attempt relative_path_empty=0.'
     $reorderedOpenAttempt = ConvertFrom-HenkaSceneOpenAttemptLine -Line $reorderedOpenAttemptLine
     if ($null -eq $reorderedOpenAttempt -or
         $reorderedOpenAttempt.Result -ne $openAttempt.Result -or
@@ -675,11 +676,15 @@ try {
         $reorderedOpenAttempt.ActiveName -ne $openAttempt.ActiveName -or
         $reorderedOpenAttempt.ActiveRelativePath -ne $openAttempt.ActiveRelativePath -or
         $reorderedOpenAttempt.ActiveDocumentObjectCount -ne $openAttempt.ActiveDocumentObjectCount -or
-        $reorderedOpenAttempt.SelectionPresent -ne $openAttempt.SelectionPresent) {
+        $reorderedOpenAttempt.SelectionPresent -ne $openAttempt.SelectionPresent -or
+        $reorderedOpenAttempt.SelectedEntity -ne $openAttempt.SelectedEntity) {
         throw 'Reordered scene-open attempt telemetry did not parse to the same structured state.'
     }
+    $missingSelectionPresent = $openAttemptLine -replace ' selection_present=1 ', ' '
+    $missingSelectedEntity = $openAttemptLine -replace ' selected_entity=2097164\.', '.'
     if ($null -ne (ConvertFrom-HenkaSceneOpenAttemptLine -Line ($openAttemptLine -replace 'result=1', 'result=1 result=0')) -or
-        $null -ne (ConvertFrom-HenkaSceneOpenAttemptLine -Line ($openAttemptLine -replace ' selection_present=1\.', '.'))) {
+        $null -ne (ConvertFrom-HenkaSceneOpenAttemptLine -Line $missingSelectionPresent) -or
+        $null -ne (ConvertFrom-HenkaSceneOpenAttemptLine -Line $missingSelectedEntity)) {
         throw 'The scene-open attempt parser accepted duplicate or incomplete state fields.'
     }
 
@@ -737,21 +742,23 @@ try {
     }
 
     $structuredTelemetryPath = Join-Path $testDirectory 'structured-scene-open.log'
-    $priorAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=1 relative_path_empty=0 active_name=Old Draft active_relative_path=Old.hscene active_document_object_count=1 selection_present=0.'
+    $priorAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=1 relative_path_empty=0 active_name=Old Draft active_relative_path=Old.hscene active_document_object_count=1 selection_present=0 selected_entity=0.'
     [System.IO.File]::WriteAllText($structuredTelemetryPath, $priorAttemptLine + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     $actionOffset = (Get-Item -LiteralPath $structuredTelemetryPath).Length
     $staleAttempt = Get-HenkaSceneOpenAttemptAfterOffset -Path $structuredTelemetryPath -StartingOffset $actionOffset -TimeoutMilliseconds 25
     if ($null -ne $staleAttempt) {
         throw 'The scene-open state reader accepted a pre-action diagnostic as post-action evidence.'
     }
-    $currentAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence selection_present=1 trace_id=91 active_document_object_count=2 active_relative_path=Projects/Scene One.hscene result=0 active_name=Current Draft With Spaces action=scene_open_attempt relative_path_empty=0.'
+    $currentAttemptLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence selection_present=1 selected_entity=2097164 trace_id=91 active_document_object_count=2 active_relative_path=Projects/Scene One.hscene result=0 active_name=Current Draft With Spaces action=scene_open_attempt relative_path_empty=0.'
     [System.IO.File]::AppendAllText($structuredTelemetryPath, $currentAttemptLine + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     $currentAttempt = Get-HenkaSceneOpenAttemptAfterOffset -Path $structuredTelemetryPath -StartingOffset $actionOffset -TimeoutMilliseconds 100
     if ($null -eq $currentAttempt -or
         $currentAttempt.Result -ne '0' -or
         $currentAttempt.ActiveName -ne 'Current Draft With Spaces' -or
         $currentAttempt.ActiveRelativePath -ne 'Projects/Scene One.hscene' -or
-        $currentAttempt.ActiveDocumentObjectCount -ne '2') {
+        $currentAttempt.ActiveDocumentObjectCount -ne '2' -or
+        $currentAttempt.SelectionPresent -ne '1' -or
+        $currentAttempt.SelectedEntity -ne '2097164') {
         throw 'The scene-open state reader did not return the current post-action structured state.'
     }
 

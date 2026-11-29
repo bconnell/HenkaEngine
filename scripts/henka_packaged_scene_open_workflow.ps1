@@ -1289,11 +1289,192 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     $startupScreenshot = Join-Path $Context.RuntimeDirectory 'open-scene-startup-selection.png'
     $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Open Scene startup selection' -DestinationPath $startupScreenshot
 
+    # Prove a Discarded project-settings draft survives an Open that fails
+    # after confirmation. The target is a run-owned copy of the already saved
+    # scene; remove it only after the product has validated it and opened the
+    # real transition prompt, so the failure occurs during the actual load.
+    $failedOpenRelativePath = 'startup-discard-failure.hscene'
+    $runtimeRoot = [System.IO.Path]::GetFullPath($Context.RuntimeDirectory).TrimEnd('\') + '\'
+    $failedOpenPath = [System.IO.Path]::GetFullPath(
+        (Join-Path (Split-Path -Parent $Context.SavedScenePath) $failedOpenRelativePath))
+    if (-not $failedOpenPath.StartsWith($runtimeRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $failedOpenPath)) {
+        throw 'The run-owned failed-Open fixture path is outside the packaged runtime or already exists.'
+    }
+    Copy-Item -LiteralPath $Context.SavedScenePath -Destination $failedOpenPath
+    if (-not (Test-Path -LiteralPath $failedOpenPath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $failedOpenPath -Algorithm SHA256).Hash -ne
+            (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash) {
+        throw 'The run-owned failed-Open fixture did not preserve the saved scene bytes.'
+    }
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $pathControls) {
+        throw 'Current product-owned Open Scene controls were unavailable before the failed-transition check.'
+    }
+    $pathRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value
+    }
+    $openRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value
+    }
+    if ($pathRect.Width -le 0.0 -or $pathRect.Height -le 0.0 -or
+        $openRect.Width -le 0.0 -or $openRect.Height -le 0.0) {
+        throw 'The real Open Scene path or Open control had no usable hit area.'
+    }
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($pathRect.X + ($pathRect.Width * 0.5)) -Y ($pathRect.Y + ($pathRect.Height * 0.5))
+    Clear-HenkaTextField -EventPath $Context.AutomationInputPath
+    $failedPathInputOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text $failedOpenRelativePath
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'input record=\d+ type=text' -StartingOffset $failedPathInputOffset -TimeoutMilliseconds 10000)) {
+        throw 'The product did not consume the run-owned failed-Open path.'
+    }
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $pathControls -or
+        $pathControls.Groups['relative_path'].Value -ne $failedOpenRelativePath) {
+        throw 'The Open Scene form did not retain the run-owned target path.'
+    }
+    $openRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value
+    }
+    $failedOpenPromptOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($openRect.X + ($openRect.Width * 0.5)) -Y ($openRect.Y + ($openRect.Height * 0.5))
+    # Game Authoring's dirty query includes both scene-content changes and
+    # project-settings drafts. The scene was saved immediately before staging
+    # this startup-scene draft, so the aggregate dirty state is expected to be
+    # true even though no scene-content edit occurred during this scenario.
+    $startupDraftPrompt = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_prompt_pending action=open dirty=1 scene_dirty=1 script_dirty=0 transform_dirty=0 '
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $startupDraftPrompt -StartingOffset $failedOpenPromptOffset -TimeoutMilliseconds 10000)) {
+        throw 'Open did not ask how to handle the pending startup-scene draft before loading the validated target.'
+    }
+    $failedOpenDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'open'
+    if ($null -eq $failedOpenDialog -or
+        $failedOpenDialog.Groups['active_path'].Value -ne $openRelativePath -or
+        $failedOpenDialog.Groups['scene_dirty'].Value -ne '1') {
+        throw 'The failed-Open confirmation did not report the active scene and aggregate dirty state for the staged startup-scene draft.'
+    }
+    $expectedFailedSelection = $failedOpenDialog.Groups['selected_entity'].Value
+    if ($expectedFailedSelection -notmatch '^\d+$') {
+        throw 'The failed-Open confirmation did not report a canonical selected entity ID.'
+    }
+    $expectedFailedSelectionPresent = if ($expectedFailedSelection -eq '0') { '0' } else { '1' }
+    $failedDiscardRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $failedOpenDialog.Groups['discard_x'].Value
+        Y = Convert-HenkaAutomationNumber $failedOpenDialog.Groups['discard_y'].Value
+        Width = Convert-HenkaAutomationNumber $failedOpenDialog.Groups['discard_width'].Value
+        Height = Convert-HenkaAutomationNumber $failedOpenDialog.Groups['discard_height'].Value
+    }
+    if ($failedDiscardRect.Width -le 0.0 -or $failedDiscardRect.Height -le 0.0) {
+        throw 'The real Discard control was unavailable for the failed-Open transition.'
+    }
+    Remove-Item -LiteralPath $failedOpenPath
+    if (Test-Path -LiteralPath $failedOpenPath) {
+        throw 'The run-owned target file remained after removal for the controlled load failure.'
+    }
+    $failedOpenResultOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($failedDiscardRect.X + ($failedDiscardRect.Width * 0.5)) -Y ($failedDiscardRect.Y + ($failedDiscardRect.Height * 0.5))
+    $failedOpenAttempt = Get-HenkaSceneOpenAttemptAfterOffset -Path $Context.StdoutPath -StartingOffset $failedOpenResultOffset -TimeoutMilliseconds 15000
+    if ($null -eq $failedOpenAttempt -or [int]$failedOpenAttempt.Result -eq 0 -or
+        $failedOpenAttempt.ActiveName -ne $failedOpenDialog.Groups['active_name'].Value -or
+        $failedOpenAttempt.ActiveRelativePath -ne $openRelativePath -or
+        $failedOpenAttempt.ActiveDocumentObjectCount -ne $failedOpenDialog.Groups['object_count'].Value -or
+        $failedOpenAttempt.SelectionPresent -ne $expectedFailedSelectionPresent -or
+        $failedOpenAttempt.SelectedEntity -ne $expectedFailedSelection) {
+        throw 'A failed Open after Discard did not retain the same active scene, objects, and selection.'
+    }
+    if ((Get-FileHash -LiteralPath $Context.ProjectManifestPath -Algorithm SHA256).Hash -ne $Context.ProjectManifestHash -or
+        (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $Context.SavedSceneHash) {
+        throw 'The failed Open changed the saved project manifest or active scene file.'
+    }
+
+    # A fresh transition prompt is the product-owned proof that the startup
+    # draft survived the failed Discard. Cancel it without changing the draft.
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $pathControls) {
+        throw 'The Open Scene form was not restored after the failed transition.'
+    }
+    $pathRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value
+    }
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($pathRect.X + ($pathRect.Width * 0.5)) -Y ($pathRect.Y + ($pathRect.Height * 0.5))
+    Clear-HenkaTextField -EventPath $Context.AutomationInputPath
+    $retainedPathOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text $openRelativePath
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'input record=\d+ type=text' -StartingOffset $retainedPathOffset -TimeoutMilliseconds 10000)) {
+        throw 'The product did not consume the valid path for verifying the retained startup-scene draft.'
+    }
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $pathControls) {
+        throw 'Fresh product-owned Open Scene geometry was unavailable after restoring the valid retry path.'
+    }
+    $retainedOpenRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value
+    }
+    if ($retainedOpenRect.Width -le 0.0 -or $retainedOpenRect.Height -le 0.0) {
+        throw 'The refreshed Open control had no usable hit area for the retained-draft check.'
+    }
+    $retainedPromptOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($retainedOpenRect.X + ($retainedOpenRect.Width * 0.5)) -Y ($retainedOpenRect.Y + ($retainedOpenRect.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $startupDraftPrompt -StartingOffset $retainedPromptOffset -TimeoutMilliseconds 10000)) {
+        throw 'The startup-scene draft was lost after the failed Open and Discard decision.'
+    }
+    $retainedDialog = Get-SceneTransitionDialogControls -Path $Context.StdoutPath -Action 'open'
+    if ($null -eq $retainedDialog -or
+        $retainedDialog.Groups['active_path'].Value -ne $openRelativePath -or
+        $retainedDialog.Groups['scene_dirty'].Value -ne '1') {
+        throw 'The retry prompt did not report the retained startup-scene draft and active scene.'
+    }
+    $retainedCancel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $retainedDialog.Groups['cancel_x'].Value
+        Y = Convert-HenkaAutomationNumber $retainedDialog.Groups['cancel_y'].Value
+        Width = Convert-HenkaAutomationNumber $retainedDialog.Groups['cancel_width'].Value
+        Height = Convert-HenkaAutomationNumber $retainedDialog.Groups['cancel_height'].Value
+    }
+    $retainedCancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($retainedCancel.X + ($retainedCancel.Width * 0.5)) -Y ($retainedCancel.Y + ($retainedCancel.Height * 0.5))
+    $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open ' -StartingOffset $retainedCancelOffset -TimeoutMilliseconds 10000) -or
+        $null -eq $pathControls -or
+        $pathControls.Groups['relative_path'].Value -ne $openRelativePath) {
+        throw 'Cancel did not restore the Open Scene form and active-scene path after preserving the startup-scene draft.'
+    }
+    $retainedPathRect = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value
+        Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value
+        Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value
+        Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value
+    }
+    if ($retainedPathRect.Width -le 0.0 -or $retainedPathRect.Height -le 0.0) {
+        throw 'The restored Open Scene path field had no usable hit area.'
+    }
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($retainedPathRect.X + ($retainedPathRect.Width * 0.5)) -Y ($retainedPathRect.Y + ($retainedPathRect.Height * 0.5))
+    Clear-HenkaTextField -EventPath $Context.AutomationInputPath
+    $startupPathOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationText -EventPath $Context.AutomationInputPath -Text $startupTargetRelativePath
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern 'input record=\d+ type=text' -StartingOffset $startupPathOffset -TimeoutMilliseconds 10000)) {
+        throw 'The product did not consume the startup-scene path before the invalid-path negative control.'
+    }
     $pathControls = Get-SceneOpenControls -Path $Context.StdoutPath
     if ($null -eq $pathControls -or
         $pathControls.Groups['relative_path'].Value -ne $startupTargetRelativePath) {
-        throw "The startup-scene selection left no usable Open Scene path controls for the invalid-path negative control."
+        throw 'The Open Scene form did not retain the startup-scene path entered after Cancel.'
     }
+    Write-Output '[pass] Packaged Open Scene retained a startup-scene draft when a validated target disappeared before the confirmed load; Cancel retained the active scene and restored the picker, and the saved scene and manifest remained unchanged.'
+
     $pathRect = [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value }
     $openRect = [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value }
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($pathRect.X + ($pathRect.Width * 0.5)) -Y ($pathRect.Y + ($pathRect.Height * 0.5))
