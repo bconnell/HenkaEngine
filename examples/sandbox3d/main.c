@@ -31340,6 +31340,53 @@ static henka_result sandbox3d_refresh_scene_transition_dirty_state(
     return result;
 }
 
+static void sandbox3d_report_scene_open_attempt(
+    sandbox3d_state* state,
+    const char* target_path,
+    henka_result result)
+{
+    char active_name[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES] = {0};
+    const henka_entity selected_entity = state != NULL
+        ? sandbox3d_get_real_selected_entity(state)
+        : HENKA_INVALID_ENTITY;
+    const bool active_name_valid = state != NULL &&
+        state->game_authoring != NULL &&
+        sandbox3d_game_authoring_get_scene_name(
+            state->game_authoring,
+            active_name,
+            sizeof(active_name)) == HENKA_SUCCESS;
+    const char* active_path = state != NULL && state->game_authoring != NULL
+        ? sandbox3d_game_authoring_get_relative_path(state->game_authoring)
+        : NULL;
+    const size_t object_count = state != NULL && state->game_authoring != NULL
+        ? sandbox3d_game_authoring_get_object_count(state->game_authoring)
+        : 0U;
+    const bool selection_present = selected_entity != HENKA_INVALID_ENTITY;
+
+    if (!sandbox3d_automation_input_is_owned())
+    {
+        return;
+    }
+    printf(
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=%d relative_path_empty=%u active_name=%s active_relative_path=%s active_document_object_count=%zu selection_present=%u selected_entity=%llu.\n",
+        (int)result,
+        target_path == NULL || target_path[0] == '\0' ? 1U : 0U,
+        active_name_valid ? active_name : "<unavailable>",
+        active_path != NULL ? active_path : "<none>",
+        object_count,
+        selection_present ? 1U : 0U,
+        (unsigned long long)selected_entity);
+    if (result == HENKA_SUCCESS)
+    {
+        printf(
+            "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_opened name=%s relative_path=%s relative_path_empty=0 document_object_count=%zu.\n",
+            active_name_valid ? active_name : "<unavailable>",
+            active_path != NULL ? active_path : "<none>",
+            object_count);
+    }
+    fflush(stdout);
+}
+
 static henka_result sandbox3d_execute_scene_transition(
     henka_engine* engine,
     sandbox3d_state* state)
@@ -31469,39 +31516,7 @@ static henka_result sandbox3d_execute_scene_transition(
         }
         else if (transition == SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_OPEN)
         {
-            char active_name[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES] = {0};
-            const bool active_name_valid = state->game_authoring != NULL &&
-                sandbox3d_game_authoring_get_scene_name(
-                    state->game_authoring,
-                    active_name,
-                    sizeof(active_name)) == HENKA_SUCCESS;
-            const char* active_path = state->game_authoring != NULL
-                ? sandbox3d_game_authoring_get_relative_path(
-                    state->game_authoring)
-                : NULL;
-            const size_t object_count = state->game_authoring != NULL
-                ? sandbox3d_game_authoring_get_object_count(
-                    state->game_authoring)
-                : 0U;
-            const bool selection_present =
-                sandbox3d_get_real_selected_entity(state) !=
-                HENKA_INVALID_ENTITY;
-            printf(
-                "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_open_attempt result=%d relative_path_empty=%u active_name=%s active_relative_path=%s active_document_object_count=%zu selection_present=%u.\n",
-                (int)result,
-                target_path[0] == '\0' ? 1U : 0U,
-                active_name_valid ? active_name : "<unavailable>",
-                active_path != NULL ? active_path : "<none>",
-                object_count,
-                selection_present ? 1U : 0U);
-            if (result == HENKA_SUCCESS)
-            {
-                printf(
-                    "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=scene_opened name=%s relative_path=%s relative_path_empty=0 document_object_count=%zu.\n",
-                    active_name_valid ? active_name : "<unavailable>",
-                    active_path != NULL ? active_path : "<none>",
-                    object_count);
-            }
+            sandbox3d_report_scene_open_attempt(state, target_path, result);
         }
         else if (transition == SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_RELOAD)
         {
@@ -31677,6 +31692,30 @@ static bool sandbox3d_request_scene_transition(
         }
         state->scene_transition_confirmation = transition;
         return sandbox3d_execute_scene_transition(engine, state) == HENKA_SUCCESS;
+    }
+
+    if (transition == SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_OPEN)
+    {
+        const char* project_root =
+            henka_engine_get_user_data_base_path(engine);
+        const henka_result path_result =
+            sandbox3d_game_authoring_validate_scene_document_path(
+                project_root, target_path);
+        if (path_result != HENKA_SUCCESS)
+        {
+            state->scene_path_editor.open = true;
+            sandbox3d_set_statusf(
+                state,
+                true,
+                false,
+                "The selected scene file cannot be opened (%s).",
+                henka_result_to_string(path_result));
+            sandbox3d_report_scene_open_attempt(
+                state, target_path, path_result);
+            memset(state->scene_transition_target_path, 0,
+                sizeof(state->scene_transition_target_path));
+            return false;
+        }
     }
 
     state->scene_transition_confirmation = transition;
@@ -32550,6 +32589,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 return;
             }
             result = sandbox3d_game_authoring_set_startup_scene(
+                state->game_authoring,
                 henka_engine_get_user_data_base_path(engine),
                 state->scene_path_editor.relative_path);
             sandbox3d_set_statusf(
@@ -32557,7 +32597,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 result != HENKA_SUCCESS,
                 false,
                 result == HENKA_SUCCESS
-                    ? "Project startup scene updated; the current scene remains open."
+                    ? "Startup scene selection is pending. Save the project to keep it."
                     : "Could not set the project startup scene: %s.",
                 result == HENKA_SUCCESS
                     ? ""
@@ -32568,12 +32608,14 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     sandbox3d_game_authoring_get_relative_path(
                         state->game_authoring);
                 printf(
-                    "HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene action=set result=%d relative_path=%s current_scene_path=%s.\n",
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene action=set result=%d relative_path=%s current_scene_path=%s pending=%u.\n",
                     (int)result,
                     state->scene_path_editor.relative_path,
                     current_scene_path != NULL && current_scene_path[0] != '\0'
                         ? current_scene_path
-                        : "<unsaved>");
+                        : "<unsaved>",
+                    sandbox3d_game_authoring_has_unsaved_project_settings(
+                        state->game_authoring) ? 1U : 0U);
                 fflush(stdout);
             }
             return;

@@ -96,8 +96,8 @@ The Sandbox stores local settings for:
 | `F` | Frame selected object |
 | `H` | Print controls and scene legend |
 | `Home` | Reset camera view |
-| `Escape` | Cancel an active operation or dialog; otherwise close the UI, release mouse capture, then request exit. Dirty Scene Document or Terrain state opens Save / Discard / Cancel |
-| Window close | Close immediately when clean; dirty Scene Document or Terrain state opens Save / Discard / Cancel |
+| `Escape` | Cancel an active operation or dialog; otherwise close the UI, release mouse capture, then request exit. Dirty Scene Document, Terrain, or project startup-scene settings open Save / Discard / Cancel |
+| Window close | Close immediately when clean; dirty Scene Document, Terrain, or project startup-scene settings open Save / Discard / Cancel |
 
 ### Transform hotkeys
 
@@ -589,7 +589,7 @@ Current fields include:
 
 ### New Scene
 
-In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document or Terrain has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If both are clean, the new scene opens immediately. Cancel retains the current scene and edits. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
+In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document, Terrain, or project startup-scene selection has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If all three are clean, the new scene opens immediately. Cancel retains the current scene and edits. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
 
 The new scene has no saved path. Save and Reload fail closed until a path exists; use **Save As** to choose a project-relative scene path. A successful Save As writes the new `.hscene` file and selects it as the project's startup scene.
 
@@ -602,11 +602,14 @@ deterministically sorted catalog. Use its refresh control to rescan and its
 page controls to browse results; selecting an entry fills the path field. If
 the catalog is unavailable, enter a project-relative `.hscene` path manually.
 
-Choose a scene in the Open Scene form and select **Startup** to make it the
+Choose a scene in the Open Scene form and select **Startup** to stage it as the
 project's startup scene without changing the currently open document or its
-saved file. **Open** changes only the active document and leaves the startup
-selection unchanged. **Save As** also selects the newly saved scene as the
-project startup scene.
+saved file. The pending selection participates in Save / Discard / Cancel when a
+scene transition or window close is requested: Save commits the project setting,
+Discard restores the saved selection, and Cancel keeps the pending selection.
+**Open** changes only the active document and leaves the startup selection
+unchanged. **Save As** also selects the newly saved scene as the project startup
+scene.
 
 ### Scene save/reload
 
@@ -624,15 +627,16 @@ asset authority.
 
 ### Unsaved scene changes
 
-When the Scene Document or Terrain has unsaved changes, New, Open, Reload, and
-closing the editor ask whether to **Save**, **Discard**, or **Cancel**. Cancel
-keeps the current document and its edits. Discard continues the requested
-transition without saving those edits. Save continues only after the scene and
-any dirty Terrain state have been saved successfully; if saving fails, the
-current document remains active. An untitled scene has no save path, so use
-**Save As** before choosing Save in a transition prompt.
+When the Scene Document, Terrain, or project startup-scene selection has
+unsaved changes, New, Open, Reload, and closing the editor ask whether to
+**Save**, **Discard**, or **Cancel**. Cancel keeps the active document and
+pending setting. Discard continues the requested transition without saving the
+changes. Save continues only after the scene, Terrain, and pending project
+setting have been saved successfully; if saving fails, the current document
+and unsaved setting remain available. An untitled scene has no save path, so
+use **Save As** before choosing Save in a transition prompt.
 
-While Play is running or paused, scene authoring edits, scene save/reload, and other scene mutations are rejected. A window-close request remains available: if authored Scene Document or Terrain state is dirty, it uses the same Save / Discard / Cancel choices. Choosing Save stops Play before saving; Cancel keeps the editor open and leaves the active state intact.
+While Play is running or paused, scene authoring edits, scene save/reload, and other scene mutations are rejected. A window-close request remains available: if authored Scene Document, Terrain, or project startup-scene settings are dirty, it uses the same Save / Discard / Cancel choices. Choosing Save stops Play before saving; Cancel keeps the editor open and leaves the active scene and pending setting intact.
 
 ### Play lifecycle
 

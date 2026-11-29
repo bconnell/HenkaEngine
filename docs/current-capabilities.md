@@ -165,7 +165,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 
 ### Save and reload
 
-Save, Save As, Reload, and Open Scene use the confined, checksummed `.hscene` format. Save As creates a new project-relative scene file without overwriting an existing scene and updates the `henka.project` startup-scene selection. The scene and manifest are committed transactionally; a manifest commit failure rolls back the scene write and leaves the active authoring path unchanged. The Open Scene form also provides **Startup** to set the project startup scene independently of the active document. It validates the selected project-relative scene and changes only the startup selection in `henka.project`; the live scene and its saved file remain unchanged. Open Scene loads an explicitly chosen project-relative scene without changing the startup-scene selection. It validates an isolated candidate before replacing the active document; a cancelled or failed load retains the current scene and authoring state. The filesystem rollback path reports the recovery location if rollback itself cannot complete.
+Save, Save As, Reload, and Open Scene use the confined, checksummed `.hscene` format. Save As creates a new project-relative scene file without overwriting an existing scene and updates the `henka.project` startup-scene selection. The scene and manifest are committed transactionally; a manifest commit failure rolls back the scene write and leaves the active authoring path unchanged. The Open Scene form also provides **Startup** to choose the project startup scene independently of the active document. It validates the selected project-relative scene and stages a project-settings change; the live scene and saved file remain unchanged. The startup selection participates in Save/Discard/Cancel: Save commits it through the project-save transaction, Discard restores the saved selection, and Cancel retains the draft. Open Scene loads an explicitly chosen project-relative scene without changing the startup-scene selection. It validates an isolated candidate before replacing the active document; a cancelled or failed load retains the current scene and authoring state. The filesystem rollback path reports the recovery location if rollback itself cannot complete.
 
 The Open Scene form also lists project-relative `.hscene` files in a bounded,
 deterministically sorted catalog with refresh and page navigation. Selecting a
@@ -175,10 +175,10 @@ project-relative `.hscene` path can still be entered manually.
 Project Open uses the startup-scene path in `henka.project`; Open Scene loads
 an explicitly chosen document without changing that selection; Reload reloads
 the currently active saved document. New, Open, and Reload transition
-immediately when authored scene and Terrain state are clean. When either is
-dirty, the editor offers Save, Discard, or Cancel. Cancel retains the active
-document, Discard proceeds without saving, and Save proceeds only after all
-applicable saves succeed. An invalid dirty-state query blocks the transition
+immediately when the authored scene, Terrain, and startup-scene setting are
+clean. When any is dirty, the editor offers Save, Discard, or Cancel. Cancel
+retains the active document and pending settings; Discard proceeds without
+saving them, and Save proceeds only after all applicable saves succeed. An invalid dirty-state query blocks the transition
 instead of assuming the document is clean. A dirty window-close request uses
 the same choices. When closing from Play, choosing Save stops the Play session
 before saving; ordinary scene authoring and Save/Reload mutations remain
