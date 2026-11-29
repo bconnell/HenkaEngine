@@ -1912,11 +1912,11 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     $closeScriptSaveLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $closeScriptSavePattern
     $closeScriptSave = if ($null -eq $closeScriptSaveLine) { $null } else { ConvertFrom-HenkaSceneTransitionScriptSaveLine -Line $closeScriptSaveLine.Value }
     if ($null -eq $closeScriptSave -or
-        $closeScriptSave.action -ne 'close' -or
-        $closeScriptSave.result -ne '0' -or
-        $closeScriptSave.dirty_before -ne '1' -or
-        $closeScriptSave.dirty_after -ne '0' -or
-        $closeScriptSave.path_available -ne '1') {
+        $closeScriptSave.Action -ne 'close' -or
+        $closeScriptSave.Result -ne '0' -or
+        $closeScriptSave.DirtyBefore -ne '1' -or
+        $closeScriptSave.DirtyAfter -ne '0' -or
+        $closeScriptSave.PathAvailable -ne '1') {
         $failedScriptSaveLine = if ($null -eq $closeScriptSaveLine) { 'missing' } else { $closeScriptSaveLine.Value }
         throw "[PRODUCT/PERSISTENCE] Close Save failed to persist the dirty script before exit (line=$failedScriptSaveLine)."
     }
