@@ -515,6 +515,6 @@ function Invoke-HenkaPackagedScriptEditorDirtySourceEdit {
     if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $dirtySurfacePattern -StartingOffset $editOffset -TimeoutMilliseconds 10000)) {
         throw '[PRODUCT/SCRIPT_EDITOR] The real editor input did not make the selected script source dirty.'
     }
-    $Context.ScriptEditorExpectedSource = $savedSource + ' '
+    $Context.ScriptEditorExpectedSource = ' ' + $savedSource
     Write-Output "[pass] Added one unsaved character through the Script Editor for selected entity $Entity."
 }
