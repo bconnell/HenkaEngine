@@ -32574,6 +32574,17 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 sizeof(state->game_authoring_scene_actions_report));
             sandbox3d_set_status(
                 state, false, "Scene path entry cancelled.");
+            if (sandbox3d_automation_input_is_owned())
+            {
+                printf(
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_transition action=cancel mode=%s open=%u relative_path_empty=%u catalog_page=%zu.\n",
+                    opening_scene ? "open" : "save_as",
+                    state->scene_path_editor.open ? 1U : 0U,
+                    state->scene_path_editor.relative_path[0] == '\0'
+                        ? 1U : 0U,
+                    state->scene_path_editor.catalog_page);
+                fflush(stdout);
+            }
             return;
         }
         if (path_action ==

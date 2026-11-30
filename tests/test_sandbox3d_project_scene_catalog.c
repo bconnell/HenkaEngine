@@ -205,10 +205,37 @@ int main(void)
     char link_path[TEST_FIXTURE_PATH_CAPACITY] = {0};
     char missing_root[TEST_FIXTURE_PATH_CAPACITY] = {0};
     size_t overflow_scene_count = 0U;
+    size_t null_catalog_scene_count = 1U;
+    size_t null_catalog_page = 1U;
+    size_t null_catalog_page_count = 1U;
+    henka_result null_catalog_result = HENKA_SUCCESS;
+    bool null_catalog_stale = true;
+    const char* null_visible_catalog_path = NULL;
     bool passed = false;
     bool cleanup_succeeded = true;
     bool directory_link_created = false;
     bool reparse_test_exercised = false;
+
+    sandbox3d_scene_path_editor_get_catalog_state(
+        NULL,
+        &null_catalog_scene_count,
+        &null_catalog_page,
+        &null_catalog_page_count,
+        &null_catalog_result,
+        &null_catalog_stale);
+    if (null_catalog_scene_count != 0U || null_catalog_page != 0U ||
+        null_catalog_page_count != 0U ||
+        null_catalog_result != HENKA_ERROR_INVALID_ARGUMENT ||
+        null_catalog_stale ||
+        sandbox3d_scene_path_editor_get_visible_catalog_entry(
+            NULL, 0U, &null_visible_catalog_path) !=
+                HENKA_ERROR_INVALID_ARGUMENT ||
+        null_visible_catalog_path != NULL)
+    {
+        fprintf(stderr,
+            "null Scene Path Editor state did not remain safely empty\n");
+        return 1;
+    }
 
     if (!test_make_directory("build") ||
         !test_make_directory("build/test_tmp") ||
@@ -354,6 +381,102 @@ int main(void)
         {
             fprintf(stderr,
                 "Open Scene catalog pagination exceeded the final page\n");
+            goto cleanup;
+        }
+
+        memcpy(path_editor.relative_path, "SCENES/", sizeof("SCENES/"));
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor,
+            &scene_count,
+            &page,
+            &page_count,
+            NULL,
+            NULL);
+        visible_path = NULL;
+        if (scene_count != 2U || page != 0U || page_count != 1U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL || strcmp(visible_path, "Scenes/alpha.hscene") != 0 ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 1U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL || strcmp(visible_path, "Scenes/gamma.hscene") != 0 ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 2U, &visible_path) != HENKA_ERROR_LIMIT ||
+            visible_path != NULL)
+        {
+            fprintf(stderr,
+                "Open Scene catalog did not filter nested paths case-insensitively\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0, sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, "BETA", sizeof("BETA"));
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor,
+            &scene_count,
+            &page,
+            &page_count,
+            NULL,
+            NULL);
+        visible_path = NULL;
+        if (scene_count != 1U || page_count != 1U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL ||
+            strcmp(visible_path, "Nested/Beta.HSCENE") != 0)
+        {
+            fprintf(stderr,
+                "Open Scene catalog filter did not preserve the canonical nested path\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0, sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, "not-present", sizeof("not-present"));
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor,
+            &scene_count,
+            &page,
+            &page_count,
+            NULL,
+            NULL);
+        visible_path = NULL;
+        if (scene_count != 0U || page_count != 0U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_ERROR_LIMIT ||
+            visible_path != NULL)
+        {
+            fprintf(stderr,
+                "Open Scene catalog exposed entries for an unmatched filter\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0, sizeof(path_editor.relative_path));
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor,
+            &scene_count,
+            &page,
+            &page_count,
+            NULL,
+            NULL);
+        if (scene_count != 4U || page_count != 2U)
+        {
+            fprintf(stderr,
+                "Clearing the Open Scene filter did not restore the full catalog\n");
+            goto cleanup;
+        }
+
+        path_editor.catalog_page = SIZE_MAX;
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor,
+            &scene_count,
+            &page,
+            &page_count,
+            NULL,
+            NULL);
+        if (scene_count != 4U || page != 1U || page_count != 2U)
+        {
+            fprintf(stderr,
+                "Catalog refresh did not clamp an out-of-range page to the last valid page\n");
             goto cleanup;
         }
     }

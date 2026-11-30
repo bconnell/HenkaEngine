@@ -599,8 +599,9 @@ In Game Authoring, choose **Open** from the Actions group. Henka asks before rep
 
 The Open Scene form lists project-relative `.hscene` files in a bounded,
 deterministically sorted catalog. Use its refresh control to rescan and its
-page controls to browse results; selecting an entry fills the path field. If
-the catalog is unavailable, enter a project-relative `.hscene` path manually.
+page controls to browse results. Type a path fragment to filter the catalog;
+selecting an entry fills the path field, and clearing the field restores all
+results. If the catalog is unavailable, enter a project-relative `.hscene` path manually.
 
 Choose a scene in the Open Scene form and select **Startup** to stage it as the
 project's startup scene without changing the currently open document or its
