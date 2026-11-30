@@ -467,14 +467,23 @@ try {
 
     $helpPath = Join-Path $probeRoot "docs\help\sandbox3d.md"
     $helpSource = [System.IO.File]::ReadAllText($helpPath)
-    $withoutSceneCatalog = [regex]::Replace(
-        $helpSource,
-        '(?ms)^The Open Scene form lists project-relative `\.hscene` files in a bounded,\r?\n.*?^the catalog is unavailable, enter a project-relative `\.hscene` path manually\.\r?\n',
-        "",
-        1)
-    if ($withoutSceneCatalog -eq $helpSource) {
-        throw "Documentation truth regression could not locate the Open Scene catalog guidance."
+    $catalogStartMarker = 'The Open Scene form lists project-relative'
+    $catalogEndMarker = 'If the catalog is unavailable, enter a project-relative `.hscene` path manually.'
+    $catalogStart = $helpSource.IndexOf($catalogStartMarker, [StringComparison]::Ordinal)
+    $catalogEnd = $helpSource.IndexOf($catalogEndMarker, [StringComparison]::Ordinal)
+    if ($catalogStart -lt 0 -or
+        $catalogStart -ne $helpSource.LastIndexOf($catalogStartMarker, [StringComparison]::Ordinal) -or
+        $catalogEnd -le $catalogStart -or
+        $catalogEnd -ne $helpSource.LastIndexOf($catalogEndMarker, [StringComparison]::Ordinal))
+    {
+        throw 'Open Scene catalog guidance anchors are missing or ambiguous.'
     }
+    $catalogParagraphEnd = $helpSource.IndexOf("`n", $catalogEnd + $catalogEndMarker.Length)
+    if ($catalogParagraphEnd -lt 0)
+    {
+        throw 'Open Scene catalog paragraph has no terminating newline.'
+    }
+    $withoutSceneCatalog = $helpSource.Remove($catalogStart, $catalogParagraphEnd + 1 - $catalogStart)
     [System.IO.File]::WriteAllText($helpPath, $withoutSceneCatalog)
     if ((Invoke-TruthCheck) -eq 0) {
         throw "Documentation truth accepted missing Open Scene catalog guidance."

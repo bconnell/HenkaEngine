@@ -5,6 +5,108 @@
 #include <stdlib.h>
 #include <string.h>
 
+static unsigned char sandbox3d_scene_path_editor_normalize_filter_byte(
+    char value)
+{
+    unsigned char byte = (unsigned char)value;
+    if (byte == (unsigned char)'\\')
+    {
+        return (unsigned char)'/';
+    }
+    if (byte >= (unsigned char)'A' && byte <= (unsigned char)'Z')
+    {
+        byte = (unsigned char)(byte + ((unsigned char)'a' - (unsigned char)'A'));
+    }
+    return byte;
+}
+
+static size_t sandbox3d_scene_path_editor_bounded_length(
+    const char* value,
+    size_t capacity)
+{
+    size_t length = 0U;
+    while (length < capacity && value[length] != '\0')
+    {
+        ++length;
+    }
+    return length;
+}
+
+static bool sandbox3d_scene_path_editor_entry_matches_filter(
+    const sandbox3d_scene_path_editor* editor,
+    const sandbox3d_project_scene_catalog_entry* entry)
+{
+    const size_t filter_length = sandbox3d_scene_path_editor_bounded_length(
+        editor->relative_path, sizeof(editor->relative_path));
+    const size_t path_length = sandbox3d_scene_path_editor_bounded_length(
+        entry->relative_path, sizeof(entry->relative_path));
+    size_t start;
+
+    if (filter_length == 0U)
+    {
+        return true;
+    }
+    if (filter_length > path_length)
+    {
+        return false;
+    }
+    for (start = 0U; start <= path_length - filter_length; ++start)
+    {
+        size_t offset = 0U;
+        while (offset < filter_length &&
+               sandbox3d_scene_path_editor_normalize_filter_byte(
+                   entry->relative_path[start + offset]) ==
+               sandbox3d_scene_path_editor_normalize_filter_byte(
+                   editor->relative_path[offset]))
+        {
+            ++offset;
+        }
+        if (offset == filter_length)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t sandbox3d_scene_path_editor_get_filtered_scene_count(
+    const sandbox3d_scene_path_editor* editor)
+{
+    size_t count = 0U;
+    size_t index;
+    if (editor == NULL || editor->catalog == NULL)
+    {
+        return 0U;
+    }
+    for (index = 0U; index < editor->catalog->count; ++index)
+    {
+        if (sandbox3d_scene_path_editor_entry_matches_filter(
+                editor, &editor->catalog->entries[index]))
+        {
+            ++count;
+        }
+    }
+    return count;
+}
+
+static size_t sandbox3d_scene_path_editor_get_effective_page(
+    const sandbox3d_scene_path_editor* editor,
+    size_t filtered_scene_count)
+{
+    const size_t page_count = filtered_scene_count == 0U ? 0U
+        : (filtered_scene_count + SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS - 1U) /
+            SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS;
+    if (page_count == 0U)
+    {
+        return 0U;
+    }
+    if (editor->catalog_page >= page_count)
+    {
+        return page_count - 1U;
+    }
+    return editor->catalog_page;
+}
+
 void sandbox3d_scene_path_editor_reset(
     sandbox3d_scene_path_editor* editor)
 {
@@ -88,8 +190,8 @@ void sandbox3d_scene_path_editor_get_catalog_state(
     henka_result* out_refresh_result,
     bool* out_stale)
 {
-    const size_t scene_count = editor != NULL && editor->catalog != NULL
-        ? editor->catalog->count : 0U;
+    const size_t scene_count =
+        sandbox3d_scene_path_editor_get_filtered_scene_count(editor);
     const size_t page_count = scene_count == 0U ? 0U
         : (scene_count + SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS - 1U) /
             SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS;
@@ -100,7 +202,8 @@ void sandbox3d_scene_path_editor_get_catalog_state(
     }
     if (out_page != NULL)
     {
-        *out_page = editor != NULL ? editor->catalog_page : 0U;
+        *out_page = sandbox3d_scene_path_editor_get_effective_page(
+            editor, scene_count);
     }
     if (out_page_count != NULL)
     {
@@ -122,7 +225,11 @@ henka_result sandbox3d_scene_path_editor_get_visible_catalog_entry(
     size_t visible_row,
     const char** out_relative_path)
 {
-    size_t scene_index;
+    size_t filtered_scene_count;
+    size_t page;
+    size_t target_index;
+    size_t filtered_index = 0U;
+    size_t catalog_index;
     if (out_relative_path != NULL)
     {
         *out_relative_path = NULL;
@@ -132,21 +239,39 @@ henka_result sandbox3d_scene_path_editor_get_visible_catalog_entry(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (editor->catalog == NULL ||
-        editor->catalog_page >
-            (SIZE_MAX - visible_row) /
-                SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS)
+    if (editor->catalog == NULL)
     {
         return HENKA_ERROR_LIMIT;
     }
-    scene_index = editor->catalog_page *
-        SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS + visible_row;
-    if (scene_index >= editor->catalog->count)
+    filtered_scene_count =
+        sandbox3d_scene_path_editor_get_filtered_scene_count(editor);
+    page = sandbox3d_scene_path_editor_get_effective_page(
+        editor, filtered_scene_count);
+    if (page > (SIZE_MAX - visible_row) /
+            SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS)
     {
         return HENKA_ERROR_LIMIT;
     }
-    *out_relative_path = editor->catalog->entries[scene_index].relative_path;
-    return HENKA_SUCCESS;
+    target_index = page * SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS +
+        visible_row;
+    for (catalog_index = 0U;
+         catalog_index < editor->catalog->count;
+         ++catalog_index)
+    {
+        const sandbox3d_project_scene_catalog_entry* entry =
+            &editor->catalog->entries[catalog_index];
+        if (!sandbox3d_scene_path_editor_entry_matches_filter(editor, entry))
+        {
+            continue;
+        }
+        if (filtered_index == target_index)
+        {
+            *out_relative_path = entry->relative_path;
+            return HENKA_SUCCESS;
+        }
+        ++filtered_index;
+    }
+    return HENKA_ERROR_LIMIT;
 }
 
 henka_result sandbox3d_scene_path_editor_get_catalog_signature(
@@ -264,11 +389,15 @@ henka_result sandbox3d_scene_path_editor_draw(
     {
         return result;
     }
-    (void)text_changed;
+    if (text_changed)
+    {
+        editor->catalog_page = 0U;
+    }
 
     if (opening_scene)
     {
         size_t scene_count = 0U;
+        size_t page = 0U;
         size_t page_count = 0U;
         size_t row;
         char status[64];
@@ -304,19 +433,9 @@ henka_result sandbox3d_scene_path_editor_draw(
                 (void)sandbox3d_scene_path_editor_refresh_catalog(
                     editor, project_root);
             }
-            scene_count = editor->catalog != NULL ? editor->catalog->count : 0U;
-            page_count = scene_count == 0U ? 0U
-                : (scene_count +
-                    SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS - 1U) /
-                    SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS;
-            if (page_count > 0U && editor->catalog_page >= page_count)
-            {
-                editor->catalog_page = page_count - 1U;
-            }
-            else if (page_count == 0U)
-            {
-                editor->catalog_page = 0U;
-            }
+            sandbox3d_scene_path_editor_get_catalog_state(
+                editor, &scene_count, &page, &page_count, NULL, NULL);
+            editor->catalog_page = page;
             if (editor->catalog_result != HENKA_SUCCESS)
             {
                 (void)snprintf(status, sizeof(status),
@@ -324,9 +443,17 @@ henka_result sandbox3d_scene_path_editor_draw(
                         ? "Refresh failed; stale list."
                         : "Scene list unavailable.");
             }
+            else if (scene_count == 0U && editor->relative_path[0] != '\0')
+            {
+                (void)snprintf(status, sizeof(status), "No matching scenes.");
+            }
             else if (scene_count == 0U)
             {
                 (void)snprintf(status, sizeof(status), "No scenes found.");
+            }
+            else if (editor->relative_path[0] != '\0')
+            {
+                (void)snprintf(status, sizeof(status), "%zu matches", scene_count);
             }
             else
             {

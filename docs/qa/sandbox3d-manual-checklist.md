@@ -177,9 +177,11 @@ project's startup-scene choice distinct from the currently open scene.
 4. Save a second scene. In Open Scene, select it and choose **Startup**;
    confirm the project manifest changes while the current scene and its saved
    file remain unchanged. Then use **Open** to open the first scene. Confirm
-   the sorted scene catalog can be refreshed and paged, selecting an entry fills the
-   path field, and Open changes only the active document. If the catalog is
-   unavailable, enter the project-relative `.hscene` path manually.
+   the sorted scene catalog can be refreshed and paged. Type a path fragment to
+   narrow the results and confirm the page resets; clear the field to restore the
+   full catalog. Selecting an entry fills the path field, and Open changes only
+   the active document. If the catalog is unavailable, enter the project-relative
+   `.hscene` path manually.
 5. Use **Reload** on a saved scene after editing it and confirm the saved
    content is restored.
 6. Make the Scene Document dirty and exercise **Save**, **Discard**, and

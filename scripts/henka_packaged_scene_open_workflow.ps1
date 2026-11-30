@@ -49,9 +49,16 @@ function Get-SceneOpenCatalogControls {
             }
         }
     )
+    $relativePathEmpty = [int]$line.Groups['relative_path_empty'].Value
+    $relativePath = if ($relativePathEmpty -eq 1) {
+        ''
+    }
+    else {
+        [string]$line.Groups['relative_path'].Value
+    }
     return [pscustomobject]@{
-        RelativePath = [string]$line.Groups['relative_path'].Value
-        RelativePathEmpty = [int]$line.Groups['relative_path_empty'].Value
+        RelativePath = $relativePath
+        RelativePathEmpty = $relativePathEmpty
         Count = [int]$line.Groups['count'].Value
         Page = [int]$line.Groups['page'].Value
         PageCount = [int]$line.Groups['page_count'].Value
@@ -141,6 +148,63 @@ function Invoke-SceneOpenCatalogPage {
     return $updated
 }
 
+function Invoke-SceneOpenCatalogFilter {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Context,
+        [Parameter(Mandatory = $true)][string]$FilterText,
+        [Parameter(Mandatory = $true)][string]$ExpectedPath,
+        [Parameter(Mandatory = $true)][pscustomobject]$Panel
+    )
+
+    $controls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $controls -or
+        [int]$controls.Groups['relative_path_empty'].Value -ne 1) {
+        throw 'A fresh empty Open Scene path field was unavailable before filtering.'
+    }
+    $path = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $controls.Groups['path_x'].Value
+        Y = Convert-HenkaAutomationNumber $controls.Groups['path_y'].Value
+        Width = Convert-HenkaAutomationNumber $controls.Groups['path_width'].Value
+        Height = Convert-HenkaAutomationNumber $controls.Groups['path_height'].Value
+    }
+    if ($path.Width -le 0.0 -or $path.Height -le 0.0 -or
+        $path.X -lt ($Panel.X - 0.5) -or $path.Y -lt ($Panel.Y - 0.5) -or
+        ($path.X + $path.Width) -gt ($Panel.X + $Panel.Width + 0.5) -or
+        ($path.Y + $path.Height) -gt ($Panel.Y + $Panel.Height + 0.5)) {
+        throw 'The current Open Scene path-field hit region escaped visible Object Details.'
+    }
+
+    $filterOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($path.X + ($path.Width * 0.5)) `
+        -Y ($path.Y + ($path.Height * 0.5))
+    Send-HenkaAutomationText `
+        -EventPath $Context.AutomationInputPath `
+        -Text $FilterText
+    $filterPattern = 'scene_path_editor_controls visible=1 mode=open .* relative_path_empty=0 relative_path=' +
+        [Regex]::Escape($FilterText) +
+        ' catalog_count=1 catalog_page=0 catalog_page_count=1 catalog_result=0 catalog_stale=0 '
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern $filterPattern `
+            -StartingOffset $filterOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'The real Open Scene path-field input did not produce the expected single filtered catalog entry.'
+    }
+
+    $filtered = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
+    if ($null -eq $filtered -or $filtered.Result -ne 0 -or $filtered.Stale -ne 0 -or
+        $filtered.Count -ne 1 -or $filtered.Page -ne 0 -or $filtered.PageCount -ne 1 -or
+        -not [string]::Equals(
+            $filtered.Rows[0].Path,
+            $ExpectedPath,
+            [System.StringComparison]::Ordinal)) {
+        throw "Open Scene filter state did not resolve to the expected canonical catalog entry '$ExpectedPath'."
+    }
+    return $filtered
+}
+
 function Invoke-SceneOpenCatalogSelection {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Context,
@@ -159,6 +223,8 @@ function Invoke-SceneOpenCatalogSelection {
                     $row.Path,
                     $RelativePath,
                     [System.StringComparison]::OrdinalIgnoreCase)) {
+                $selectedFromPage = $catalog.Page
+                $selectedFromPageCount = $catalog.PageCount
                 if ($row.Width -le 0.0 -or $row.Height -le 0.0 -or
                     $row.X -lt ($Panel.X - 0.5) -or
                     $row.Y -lt ($Panel.Y - 0.5) -or
@@ -188,6 +254,10 @@ function Invoke-SceneOpenCatalogSelection {
                         [System.StringComparison]::OrdinalIgnoreCase)) {
                     throw "The Open Scene path state did not match the clicked catalog entry."
                 }
+                $selected | Add-Member -NotePropertyName SelectedFromPage `
+                    -NotePropertyValue $selectedFromPage
+                $selected | Add-Member -NotePropertyName SelectedFromPageCount `
+                    -NotePropertyValue $selectedFromPageCount
                 return $selected
             }
         }
@@ -710,12 +780,8 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         $initialCatalog.Count -lt 4 -or $initialCatalog.PageCount -lt 2) {
         throw 'The real Open Scene catalog did not expose at least two current, populated pages.'
     }
-    $initialPagePaths = @($initialCatalog.Rows | ForEach-Object { $_.Path })
-    foreach ($fixtureName in $fixtureNames) {
-        if ($initialPagePaths -notcontains $fixtureName) {
-            throw "The first product catalog page did not expose its fixture scene: $fixtureName"
-        }
-    }
+    $unfilteredCatalogCount = $initialCatalog.Count
+    $unfilteredCatalogPageCount = $initialCatalog.PageCount
     $pathRects = @(
         [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value },
         [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value },
@@ -729,6 +795,120 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     $openRelativePath = 'sandbox3d_scene.hscene'
     $formScreenshot = Join-Path $Context.RuntimeDirectory "open-scene-form.png"
     $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description "Packaged Open Scene catalog" -DestinationPath $formScreenshot
+
+    $null = Invoke-SceneOpenCatalogFilter `
+        -Context $Context `
+        -FilterText $openRelativePath.ToUpperInvariant() `
+        -ExpectedPath $openRelativePath `
+        -Panel $panel
+    $filteredScreenshot = Join-Path $Context.RuntimeDirectory "open-scene-filtered-catalog.png"
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description "Packaged Open Scene filtered catalog" -DestinationPath $filteredScreenshot
+    $filteredSelection = Invoke-SceneOpenCatalogSelection `
+        -Context $Context `
+        -RelativePath $openRelativePath `
+        -Panel $panel
+    if ($filteredSelection.Count -ne 1 -or $filteredSelection.Page -ne 0 -or
+        $filteredSelection.PageCount -ne 1 -or
+        $filteredSelection.RelativePath -ne $openRelativePath) {
+        throw 'The filtered Open Scene row click did not select the intended canonical scene path.'
+    }
+
+    $filterCancelControls = Get-SceneOpenControls -Path $Context.StdoutPath
+    if ($null -eq $filterCancelControls) {
+        throw 'Current Open Scene Cancel geometry was unavailable after filtered selection.'
+    }
+    $filterCancel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $filterCancelControls.Groups['cancel_x'].Value
+        Y = Convert-HenkaAutomationNumber $filterCancelControls.Groups['cancel_y'].Value
+        Width = Convert-HenkaAutomationNumber $filterCancelControls.Groups['cancel_width'].Value
+        Height = Convert-HenkaAutomationNumber $filterCancelControls.Groups['cancel_height'].Value
+    }
+    if ($filterCancel.Width -le 0.0 -or $filterCancel.Height -le 0.0 -or
+        $filterCancel.X -lt ($panel.X - 0.5) -or $filterCancel.Y -lt ($panel.Y - 0.5) -or
+        ($filterCancel.X + $filterCancel.Width) -gt ($panel.X + $panel.Width + 0.5) -or
+        ($filterCancel.Y + $filterCancel.Height) -gt ($panel.Y + $panel.Height + 0.5)) {
+        throw 'The current Open Scene Cancel hit region escaped visible Object Details.'
+    }
+    $filterCancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($filterCancel.X + ($filterCancel.Width * 0.5)) `
+        -Y ($filterCancel.Y + ($filterCancel.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern 'scene_path_editor_transition action=cancel mode=open open=0 relative_path_empty=1 catalog_page=0\.' `
+            -StartingOffset $filterCancelOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'The real Open Scene Cancel action did not publish its completed reset state.'
+    }
+
+    $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
+    $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $actions -or $null -eq $panelMatch) {
+        throw 'Fresh Open Scene and Object Details geometry was unavailable after canceling the filter dialog.'
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+    }
+    $openButton = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $actions.Groups['open_scene_x'].Value
+        Y = Convert-HenkaAutomationNumber $actions.Groups['open_scene_y'].Value
+        Width = Convert-HenkaAutomationNumber $actions.Groups['open_scene_width'].Value
+        Height = Convert-HenkaAutomationNumber $actions.Groups['open_scene_height'].Value
+    }
+    if ($openButton.Width -le 0.0 -or $openButton.Height -le 0.0 -or
+        $openButton.X -lt ($panel.X - 0.5) -or $openButton.Y -lt ($panel.Y - 0.5) -or
+        ($openButton.X + $openButton.Width) -gt ($panel.X + $panel.Width + 0.5) -or
+        ($openButton.Y + $openButton.Height) -gt ($panel.Y + $panel.Height + 0.5)) {
+        throw 'The refreshed Open Scene action escaped visible Object Details.'
+    }
+    $reopenOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($openButton.X + ($openButton.Width * 0.5)) `
+        -Y ($openButton.Y + ($openButton.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern $emptyOpenFormPattern `
+            -StartingOffset $reopenOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'Open Scene did not reopen with a fresh empty path after the filter dialog was canceled.'
+    }
+    $initialCatalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
+    if ($null -eq $initialCatalog -or $initialCatalog.Result -ne 0 -or
+        $initialCatalog.Stale -ne 0 -or
+        $initialCatalog.Count -ne $unfilteredCatalogCount -or
+        $initialCatalog.Page -ne 0 -or
+        $initialCatalog.PageCount -ne $unfilteredCatalogPageCount -or
+        $initialCatalog.RelativePathEmpty -ne 1 -or
+        $initialCatalog.RelativePath -ne '') {
+        throw 'Cancel/reopen did not restore the complete, unfiltered Open Scene catalog.'
+    }
+    $initialPagePaths = @($initialCatalog.Rows | ForEach-Object { $_.Path })
+    foreach ($fixtureName in $fixtureNames) {
+        if ($initialPagePaths -notcontains $fixtureName) {
+            throw "The reopened product catalog did not expose its expected scene: $fixtureName"
+        }
+    }
+
+    $null = Invoke-SceneOpenCatalogPage `
+        -Context $Context `
+        -Panel $panel `
+        -Direction 'next'
+    $returnedToFirstPage = Invoke-SceneOpenCatalogPage `
+        -Context $Context `
+        -Panel $panel `
+        -Direction 'previous'
+    if ($returnedToFirstPage.Page -ne 0 -or
+        $returnedToFirstPage.RelativePathEmpty -ne 1 -or
+        $returnedToFirstPage.RelativePath -ne '') {
+        throw 'The real Open Scene Previous control did not restore the first unfiltered page.'
+    }
+    Write-Output '[pass] Packaged Open Scene traversed Previous and Next on the live unfiltered catalog.'
+
     $catalogSelection = Invoke-SceneOpenCatalogSelection `
         -Context $Context `
         -RelativePath $openRelativePath `
@@ -743,26 +923,11 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         $catalogSelection.RelativePath -ne $openRelativePath) {
         throw "The selected catalog entry did not populate the Open Scene path field."
     }
-    if ($catalogSelection.Page -ne 1 -or $catalogSelection.PageCount -lt 2) {
+    if ($catalogSelection.SelectedFromPage -ne 1 -or
+        $catalogSelection.SelectedFromPageCount -lt 2 -or
+        $catalogSelection.Page -ne 0 -or $catalogSelection.PageCount -ne 1) {
         throw 'The target packaged scene was not selected from the product-reachable second catalog page.'
     }
-    $returnedToFirstPage = Invoke-SceneOpenCatalogPage `
-        -Context $Context `
-        -Panel $panel `
-        -Direction 'previous'
-    if ($returnedToFirstPage.Page -ne 0 -or
-        $returnedToFirstPage.RelativePath -ne $openRelativePath) {
-        throw 'The real Open Scene Previous control did not return to page one while preserving the selected path.'
-    }
-    $returnedToSecondPage = Invoke-SceneOpenCatalogPage `
-        -Context $Context `
-        -Panel $panel `
-        -Direction 'next'
-    if ($returnedToSecondPage.Page -ne 1 -or
-        $returnedToSecondPage.RelativePath -ne $openRelativePath) {
-        throw 'The real Open Scene Next control did not restore page two while preserving the selected path.'
-    }
-    Write-Output '[pass] Packaged Open Scene traversed Previous and Next through live product rectangles on a multi-page catalog.'
     $openRect = [pscustomobject]@{
         X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value
         Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value
