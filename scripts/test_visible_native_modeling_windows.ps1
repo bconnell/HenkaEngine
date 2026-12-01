@@ -1210,6 +1210,8 @@ try {
         -Path $stdoutPath `
         -Pattern 'Native authoring disclosure: name=(?<name>.+?) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28.0 expanded=0\.'
     $authoringName = $disclosure.Groups["name"].Value
+    $faceModePattern = 'Native authoring face controls: name=(?<name>' + [Regex]::Escape($authoringName) + ') face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.'
+    $faceModeInitialMatchCount = Get-LogMatchCount -Path $stdoutPath -Pattern $faceModePattern
     Click-LoggedControl `
         -LogPath $stdoutPath `
         -EventPath $automationInputPath `
@@ -1218,13 +1220,15 @@ try {
     if (-not (Wait-FileContains -Path $stdoutPath -Pattern ("Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' .* expanded=1\.') -TimeoutMilliseconds 5000)) {
         throw "The visible native authoring disclosure did not expand for the new asset."
     }
-    $faceMode = Get-LastMatch `
-        -Path $stdoutPath `
-        -Pattern ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.')
+    $faceMode = Ensure-VisibleDetailsAuthoringControl `
+        -ObjectName $authoringName `
+        -ControlPattern $faceModePattern `
+        -ControlDescription "Face selection controls" `
+        -InitialMatchCount $faceModeInitialMatchCount
     Click-LoggedControl `
         -LogPath $stdoutPath `
         -EventPath $automationInputPath `
-        -Pattern ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') `
+        -Pattern $faceModePattern `
         -XGroup "x" -YGroup "y"
     if (-not (Wait-FileContains `
             -Path $stdoutPath `
