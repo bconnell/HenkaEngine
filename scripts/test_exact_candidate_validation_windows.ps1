@@ -76,7 +76,6 @@ exit 0
 
     $wrapperArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $candidate,
@@ -107,7 +106,6 @@ exit 0
     $externalDependencyProbe = Join-Path $env:SystemDrive ("henka-exact-dependency-negative-" + [guid]::NewGuid().ToString("N"))
     $externalDependencyArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $candidate,
@@ -129,7 +127,6 @@ exit 0
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "henka_script_common.ps1") -Destination (Join-Path $nestedCandidateScripts "henka_script_common.ps1")
     $nestedCandidateArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $nestedCandidate,
@@ -146,7 +143,6 @@ exit 0
 
     $focusedWrapperArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $candidate,
@@ -173,7 +169,6 @@ exit 0
 
     $targetAwareArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $candidate,
@@ -202,7 +197,6 @@ exit 0
 
     $invalidTargetArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $wrapper,
         "-RepositoryRoot", $repoRoot,
         "-CandidatePath", $candidate,

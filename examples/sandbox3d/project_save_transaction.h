@@ -19,4 +19,13 @@ henka_result sandbox3d_project_save_transaction(
     const char* manifest_relative_path,
     bool allow_scene_replace);
 
+/* Relocates a saved project file and optionally publishes a replacement
+ * manifest. The source is restored if manifest publication fails. */
+henka_result sandbox3d_project_move_scene_transaction(
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path,
+    const char* manifest_relative_path,
+    const henka_settings* candidate_manifest);
+
 #endif

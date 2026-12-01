@@ -3,7 +3,9 @@ param(
     [switch]$IncludeTypographyComparisonFonts,
 
     [ValidateSet("Debug", "Release")]
-    [string]$Configuration = "Debug"
+    [string]$Configuration = "Debug",
+
+    [string]$BuildRoot = ""
 )
 
 Set-StrictMode -Version Latest
@@ -15,7 +17,11 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..")))
 $git = Get-HenkaGitPath
-$buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+$buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
+    Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+} else {
+    Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $BuildRoot
+}
 $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaSandbox3D"
 $outRoot = Split-Path -Parent $packageRoot
 $packageUserDir = Join-Path $packageRoot "user"

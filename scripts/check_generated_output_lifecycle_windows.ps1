@@ -68,10 +68,10 @@ Assert-HenkaGeneratedRoot `
 
 if ($RunExternalTemplateTwice) {
     $script = Join-Path $PSScriptRoot "test_external_game_template_windows.ps1"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -NoLocalProviders
+    & powershell.exe -NoProfile -File $script -NoLocalProviders
     if ($LASTEXITCODE -ne 0) { throw "The first external-template lifecycle run failed." }
     $first = Get-HenkaTreeStats -Path (Join-Path $buildRoot "tv\external_game_minimal")
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -NoLocalProviders
+    & powershell.exe -NoProfile -File $script -NoLocalProviders
     if ($LASTEXITCODE -ne 0) { throw "The second external-template lifecycle run failed." }
     $second = Get-HenkaTreeStats -Path (Join-Path $buildRoot "tv\external_game_minimal")
     if ($second.Bytes -gt 2 * $first.Bytes -or $second.Files -gt 2 * $first.Files) {

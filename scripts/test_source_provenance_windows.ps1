@@ -58,7 +58,7 @@ $identity = Get-HenkaSourceIdentity -RepoRoot $RepoRoot
 Write-Output ("{0}|{1}|{2}" -f $identity.commit_sha,$identity.source_state,$identity.source_identity)
 '@
     $crossShellOutput = @(
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $crossShellScript `
+        & powershell.exe -NoProfile -File $crossShellScript `
             -RepoRoot $repoRoot `
             -CommonPath (Join-Path $PSScriptRoot "henka_script_common.ps1") 2>&1 |
             ForEach-Object { [string]$_ }
@@ -80,7 +80,6 @@ Write-Output ("{0}|{1}|{2}" -f $identity.commit_sha,$identity.source_state,$iden
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $crossShellScript,
             "-RepoRoot", $repoRoot,
             "-CommonPath", (Join-Path $PSScriptRoot "henka_script_common.ps1")) `
@@ -102,7 +101,6 @@ Write-Output ("{0}|{1}|{2}" -f $identity.commit_sha,$identity.source_state,$iden
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $crossShellScript,
             "-RepoRoot", $repoRoot,
             "-CommonPath", (Join-Path $PSScriptRoot "henka_script_common.ps1")) `

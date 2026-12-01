@@ -13,29 +13,30 @@ endif()
 if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
     add_test(
         NAME henka_process_window_policy_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_process_window_policy_windows.ps1
-            -RepositoryRoot ${CMAKE_SOURCE_DIR})
+            -RepositoryRoot ${CMAKE_SOURCE_DIR}
+            -BuildDirectory ${CMAKE_BINARY_DIR})
 
     add_test(
         NAME henka_ctest_working_directory_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ctest_working_directory_windows.ps1
             -BuildDirectory ${CMAKE_BINARY_DIR})
 
     add_test(
         NAME henka_editor_typography_package_policy_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_editor_typography_package_policy_windows.ps1)
 
     add_test(
         NAME henka_editor_typography_capture_policy_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_editor_typography_capture_policy_windows.ps1)
 
     add_test(
         NAME henka_ui_automation_helpers_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_automation_helpers_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 endif()
@@ -306,6 +307,7 @@ add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/script_editor_model.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/scene_name_editor.c
     test_sandbox3d_game_authoring.c
@@ -344,6 +346,7 @@ add_executable(henka_sandbox3d_game_authoring_camera_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_camera.c
 )
@@ -364,6 +367,7 @@ add_executable(henka_sandbox3d_game_authoring_hierarchy_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_hierarchy.c
 )
@@ -384,6 +388,7 @@ add_executable(henka_sandbox3d_project_manifest_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_project_manifest.c
 )
@@ -402,6 +407,7 @@ add_test(
 
 if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
     add_executable(henka_sandbox3d_project_scene_catalog_tests
+        ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_scene_catalog.c
         ../examples/sandbox3d/scene_path_editor.c
         test_sandbox3d_project_scene_catalog.c
@@ -448,6 +454,7 @@ add_executable(henka_sandbox3d_game_authoring_identity_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_identity.c
 )
@@ -488,27 +495,27 @@ endif()
 if(WIN32)
     add_test(
         NAME henka_showcase_generation_cache_contract_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/tests/test_showcase_generation_cache_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_fullscreen_presentation_mapping_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_fullscreen_presentation_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     if(TARGET henka_sandbox3d)
         add_test(
             NAME henka_showcase_asset_generator_tests
-            COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+            COMMAND powershell.exe -NoProfile -File
                 ${CMAKE_SOURCE_DIR}/scripts/test_showcase_assets_windows.ps1
                 -OutputDirectory ${CMAKE_BINARY_DIR}/showcase_asset_test
                 -BaselineDirectory $<TARGET_FILE_DIR:henka_sandbox3d>/assets/models)
 
         add_test(
             NAME henka_showcase_asset_cache_reuse_tests
-            COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+            COMMAND powershell.exe -NoProfile -File
                 ${CMAKE_SOURCE_DIR}/scripts/test_showcase_assets_windows.ps1
                 -OutputDirectory ${CMAKE_BINARY_DIR}/showcase_asset_test
                 -BaselineDirectory $<TARGET_FILE_DIR:henka_sandbox3d>/assets/models
@@ -526,234 +533,234 @@ if(WIN32)
 
     add_test(
         NAME henka_branding_asset_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_branding_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_ssr_roughness_buffer_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ssr_roughness_buffer_windows.ps1)
 
     add_test(
         NAME henka_ssgi_reference_visual_evidence_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ssgi_reference_visual_evidence_windows.ps1)
 
     add_test(
         NAME henka_ssgi_motion_reference_visual_evidence_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ssgi_motion_reference_visual_evidence_windows.ps1)
 
     add_test(
         NAME henka_ssgi_performance_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ssgi_performance_reference_windows.ps1)
 
     add_test(
         NAME henka_ssgi_probe_readiness_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ssgi_probe_readiness_windows.ps1)
 
     add_test(
         NAME henka_subsurface_reference_visual_evidence_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_subsurface_reference_visual_evidence_windows.ps1)
 
     add_test(
         NAME henka_terrain_visual_evidence_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_terrain_visual_evidence_windows.ps1)
 
     add_test(
         NAME henka_ibl_prefilter_lod_authority_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ibl_prefilter_lod_authority_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_reflection_probe_blending_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_reflection_probe_blending_windows.ps1)
 
     add_test(
         NAME henka_pbr_ibl_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_ibl_reference_windows.ps1)
 
     add_test(
         NAME henka_pbr_color_space_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_color_space_reference_windows.ps1)
 
     add_test(
         NAME henka_pbr_energy_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_energy_reference_windows.ps1)
 
     add_test(
         NAME henka_realism_reference_visual_evidence_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_realism_reference_visual_evidence_windows.ps1)
 
     add_test(
         NAME henka_pbr_normal_map_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_normal_map_reference_windows.ps1)
 
     add_test(
         NAME henka_pbr_clearcoat_response_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_clearcoat_response_windows.ps1)
 
     add_test(
         NAME henka_pbr_reference_lighting_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_pbr_reference_lighting_windows.ps1)
 
     add_test(
         NAME henka_lighting_shadow_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_lighting_shadow_reference_windows.ps1)
 
     add_test(
         NAME henka_scene_probe_diffuse_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_scene_probe_diffuse_windows.ps1)
 
     add_test(
         NAME henka_scene_probe_reference_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_scene_probe_reference_windows.ps1)
 
     add_test(
         NAME henka_ibl_diagnostic_control_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ibl_diagnostic_controls_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_ibl_environment_fresnel_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ibl_environment_fresnel_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_ibl_fractional_lod_control_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_ibl_fractional_lod_controls_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_reflection_probe_capture_revision_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_reflection_probe_capture_revision_windows.ps1)
 
     add_test(
         NAME henka_renderer_reflection_probe_capture_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_reflection_probe_capture_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_packaged_startup_readiness_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_packaged_startup_readiness_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_texture_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_texture_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_texture_upload_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_texture_upload_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_mesh_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_mesh_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_terrain_weight_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_terrain_weight_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_resource_context_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_resource_context_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_target_failure_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_target_failure_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_ibl_failure_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_ibl_failure_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_reflection_probe_prefilter_texture_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_reflection_probe_prefilter_texture_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_framebuffer_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_framebuffer_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_frame_abort_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_frame_abort_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_frame_capture_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_frame_capture_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_frame_capture_read_state_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_frame_capture_read_state_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_material_preview_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_material_preview_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_scene_target_retry_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_scene_target_retry_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_temporal_failure_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_temporal_failure_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_renderer_scene_target_limit_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_renderer_scene_target_limits_windows.ps1)
 endif()
 
@@ -1277,72 +1284,72 @@ add_test(
 if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
     add_test(
         NAME henka_packaged_log_wait_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_packaged_log_wait_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_sandbox3d_mcp_stdio_smoke
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
             -SandboxPath $<TARGET_FILE:henka_sandbox3d>
             -CandidateIdentity mcp-ctest-candidate)
 
     add_test(
         NAME henka_sandbox3d_fixture_scope_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_fixture_scope_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_software_opengl_path_resolution_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_software_opengl_path_resolution_windows.ps1)
 
     add_test(
         NAME henka_exact_candidate_lifecycle_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_exact_candidate_lifecycle_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_toolchain_resolution_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_toolchain_resolution_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_local_storage_path_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_local_storage_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_cmake_fetch_content_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_cmake_fetch_content_windows.ps1)
 
     add_test(
         NAME henka_package_user_data_migration_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_package_user_data_migration_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_build_state_lock_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_build_state_lock_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_process_lifetime_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_process_lifetime_windows.ps1
             -RepositoryRoot ${CMAKE_SOURCE_DIR})
 
     add_test(
         NAME henka_validation_throughput_tests
-        COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+        COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_validation_throughput_windows.ps1)
 endif()
 

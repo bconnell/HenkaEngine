@@ -36,7 +36,7 @@ function Invoke-Helper {
         [switch]$Remove
     )
     $arguments = @(
-        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $helper,
+        "-NoProfile", "-File", $helper,
         "-RepositoryRoot", $fixtureRoot, "-CandidatePath", $CandidatePath)
     if ($Remove) { $arguments += "-Remove" }
     $previous = $ErrorActionPreference

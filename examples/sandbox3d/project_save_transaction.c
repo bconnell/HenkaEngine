@@ -1,4 +1,5 @@
 #include "project_save_transaction.h"
+#include "project_path.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -639,6 +640,243 @@ cleanup:
     henka_free(scene_stage_relative);
     henka_free(scene_stage_path);
     henka_free(scene_backup_path);
+    henka_free(manifest_path);
+    henka_free(manifest_stage_path);
+    henka_free(manifest_stage_inner_temp);
+    return result;
+}
+
+henka_result sandbox3d_project_move_scene_transaction(
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path,
+    const char* manifest_relative_path,
+    const henka_settings* candidate_manifest)
+{
+    char* source_path = NULL;
+    char* destination_path = NULL;
+    char* manifest_path = NULL;
+    char* manifest_stage_path = NULL;
+    char* manifest_stage_inner_temp = NULL;
+    bool source_exists = false;
+    bool source_regular = false;
+    bool destination_exists = false;
+    bool destination_regular = false;
+    bool manifest_exists = false;
+    bool manifest_regular = false;
+    bool manifest_stage_reserved = false;
+    bool source_moved = false;
+    henka_result result;
+
+    if (project_root == NULL || project_root[0] == '\0' ||
+        source_relative_path == NULL || source_relative_path[0] == '\0' ||
+        destination_relative_path == NULL ||
+        destination_relative_path[0] == '\0' ||
+        ((manifest_relative_path == NULL) != (candidate_manifest == NULL)) ||
+        (manifest_relative_path != NULL && manifest_relative_path[0] == '\0'))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    result = sandbox3d_project_path_validate_no_reparse_ancestors(
+        project_root, source_relative_path);
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_path_validate_no_reparse_ancestors(
+            project_root, destination_relative_path);
+    }
+    if (result == HENKA_SUCCESS && manifest_relative_path != NULL)
+    {
+        result = sandbox3d_project_path_validate_no_reparse_ancestors(
+            project_root, manifest_relative_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root, source_relative_path, &source_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root, destination_relative_path, &destination_path);
+    }
+    if (result == HENKA_SUCCESS && manifest_relative_path != NULL)
+    {
+        result = henka_path_resolve_confined(
+            project_root, manifest_relative_path, &manifest_path);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_project_save_paths_equal(source_path, destination_path) ||
+        (manifest_path != NULL &&
+         (sandbox3d_project_save_paths_equal(source_path, manifest_path) ||
+          sandbox3d_project_save_paths_equal(destination_path, manifest_path))))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto cleanup;
+    }
+
+    result = sandbox3d_project_save_path_state(
+        source_path, &source_exists, &source_regular);
+    if (result == HENKA_SUCCESS && (!source_exists || !source_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_save_path_state(
+            destination_path, &destination_exists, &destination_regular);
+    }
+    if (result == HENKA_SUCCESS && destination_exists)
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS && manifest_path != NULL)
+    {
+        result = sandbox3d_project_save_path_state(
+            manifest_path, &manifest_exists, &manifest_regular);
+        if (result == HENKA_SUCCESS && manifest_exists && !manifest_regular)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    if (candidate_manifest != NULL)
+    {
+        result = henka_path_resolve_confined(
+            project_root, SANDBOX3D_PROJECT_SAVE_MANIFEST_STAGE_PATH,
+            &manifest_stage_path);
+        if (result == HENKA_SUCCESS)
+        {
+            result = sandbox3d_project_save_append_suffix(
+                manifest_stage_path, ".henka-tmp",
+                &manifest_stage_inner_temp);
+        }
+        if (result == HENKA_SUCCESS &&
+            (sandbox3d_project_save_paths_equal(
+                 manifest_stage_path, source_path) ||
+             sandbox3d_project_save_paths_equal(
+                 manifest_stage_path, destination_path) ||
+             sandbox3d_project_save_paths_equal(
+                 manifest_stage_path, manifest_path) ||
+             sandbox3d_project_save_paths_equal(
+                 manifest_stage_inner_temp, source_path) ||
+             sandbox3d_project_save_paths_equal(
+                 manifest_stage_inner_temp, destination_path) ||
+             sandbox3d_project_save_paths_equal(
+                 manifest_stage_inner_temp, manifest_path)))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (result == HENKA_SUCCESS)
+        {
+            bool exists = false;
+            bool regular = false;
+            result = sandbox3d_project_save_path_state(
+                manifest_stage_inner_temp, &exists, &regular);
+            if (result == HENKA_SUCCESS && exists)
+            {
+                result = HENKA_ERROR_PLATFORM;
+            }
+        }
+        if (result == HENKA_SUCCESS)
+        {
+            bool exists = false;
+            bool regular = false;
+            result = sandbox3d_project_save_path_state(
+                manifest_stage_path, &exists, &regular);
+            if (result == HENKA_SUCCESS && exists)
+            {
+                result = HENKA_ERROR_LIMIT;
+            }
+        }
+        if (result == HENKA_SUCCESS)
+        {
+            result = sandbox3d_project_save_reserve_path(
+                manifest_stage_path);
+            manifest_stage_reserved = result == HENKA_SUCCESS;
+        }
+        if (result == HENKA_SUCCESS)
+        {
+            result = henka_settings_save_file(
+                candidate_manifest, manifest_stage_path);
+        }
+        if (result != HENKA_SUCCESS)
+        {
+            goto cleanup;
+        }
+    }
+
+    /* Recheck both endpoints immediately before the no-replace operation. */
+    result = sandbox3d_project_save_path_state(
+        source_path, &source_exists, &source_regular);
+    if (result == HENKA_SUCCESS && (!source_exists || !source_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_save_path_state(
+            destination_path, &destination_exists, &destination_regular);
+    }
+    if (result == HENKA_SUCCESS && destination_exists)
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS && manifest_path != NULL)
+    {
+        result = sandbox3d_project_save_path_state(
+            manifest_path, &manifest_exists, &manifest_regular);
+        if (result == HENKA_SUCCESS && manifest_exists && !manifest_regular)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_path_move_no_replace(
+            source_path, destination_path);
+        source_moved = result == HENKA_SUCCESS;
+    }
+    if (result == HENKA_SUCCESS && candidate_manifest != NULL)
+    {
+        result = henka_file_atomic_replace(
+            manifest_stage_path, manifest_path);
+        if (result == HENKA_SUCCESS)
+        {
+            manifest_stage_reserved = false;
+        }
+    }
+    if (result != HENKA_SUCCESS && source_moved)
+    {
+        const henka_result rollback_result =
+            sandbox3d_project_path_move_no_replace(
+                destination_path, source_path);
+        if (rollback_result == HENKA_SUCCESS)
+        {
+            source_moved = false;
+        }
+        else
+        {
+            (void)fprintf(stderr,
+                "Scene move failed after relocation; source recovery failed. The scene remains at '%s'.\n",
+                destination_path);
+        }
+    }
+
+cleanup:
+    if (manifest_stage_reserved)
+    {
+        (void)remove(manifest_stage_path);
+    }
+    henka_free(source_path);
+    henka_free(destination_path);
     henka_free(manifest_path);
     henka_free(manifest_stage_path);
     henka_free(manifest_stage_inner_temp);

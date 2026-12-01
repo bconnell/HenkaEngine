@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$ExecutablePath = "",
-    [string]$OutputDirectory = ""
+    [string]$OutputDirectory = "",
+    [string]$BuildRoot = ""
 )
 
 Set-StrictMode -Version Latest
@@ -9,14 +10,18 @@ $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
-$buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+$buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
+    Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+} else {
+    Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $BuildRoot
+}
 $defaultExecutable = Join-Path $buildRoot "examples\sandbox3d\Debug\henka_sandbox3d.exe"
 $executable = if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
     Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $defaultExecutable
 } else {
     Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $ExecutablePath
 }
-$defaultOutput = Join-Path (Get-HenkaTestTemporaryRoot -RepositoryRoot $repoRoot) "editor-native-authoring"
+$defaultOutput = Join-Path (Join-Path $buildRoot "test_tmp") "editor-native-authoring"
 $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $defaultOutput
 } else {
@@ -89,7 +94,8 @@ function Get-SceneDocumentActionControls {
     return ConvertTo-HenkaAutomationGeometryResult -Fields $fields -Line $line.Value `
         -RectangleMappings @(
             'save_rect=save', 'save_as_rect=save_as', 'reload_rect=reload',
-            'new_scene_rect=new_scene', 'open_scene_rect=open_scene')
+            'new_scene_rect=new_scene', 'open_scene_rect=open_scene',
+            'move_scene_rect=move_scene')
 }
 
 function Get-SceneSaveAsControls {
@@ -114,6 +120,25 @@ function Get-SceneOpenControls {
     if ($null -eq $fields) { return $null }
     return ConvertTo-HenkaAutomationGeometryResult -Fields $fields -Line $line.Value `
         -RectangleMappings @('path_rect=path', 'confirm_rect=open', 'cancel_rect=cancel', 'startup_rect=startup')
+}
+
+function Get-SceneMoveControls {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $line = Get-LastLogRegexMatch -Path $Path `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls [^\r\n]*$'
+    if ($null -eq $line) { return $null }
+    $fields = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line $line.Value -Mode 'move'
+    if ($null -eq $fields) { return $null }
+    return ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $fields `
+        -Line $line.Value `
+        -RectangleMappings @(
+            'path_rect=path', 'confirm_rect=move', 'cancel_rect=cancel',
+            'refresh_rect=refresh', 'row0_rect=row0', 'row1_rect=row1',
+            'row2_rect=row2', 'previous_rect=previous', 'page_rect=page',
+            'next_rect=next')
 }
 
 function Save-HenkaProductFramebufferScreenshot {
@@ -749,17 +774,22 @@ try {
     $openSceneY = Convert-HenkaAutomationNumber $sceneActionControls.Groups['open_scene_y'].Value
     $openSceneWidth = Convert-HenkaAutomationNumber $sceneActionControls.Groups['open_scene_width'].Value
     $openSceneHeight = Convert-HenkaAutomationNumber $sceneActionControls.Groups['open_scene_height'].Value
+    $moveSceneX = Convert-HenkaAutomationNumber $sceneActionControls.Groups['move_scene_x'].Value
+    $moveSceneY = Convert-HenkaAutomationNumber $sceneActionControls.Groups['move_scene_y'].Value
+    $moveSceneWidth = Convert-HenkaAutomationNumber $sceneActionControls.Groups['move_scene_width'].Value
+    $moveSceneHeight = Convert-HenkaAutomationNumber $sceneActionControls.Groups['move_scene_height'].Value
     foreach ($actionRect in @(
             [pscustomobject]@{ X = $saveX; Y = $saveY; Width = $saveWidth; Height = $saveHeight },
             [pscustomobject]@{ X = $saveAsX; Y = $saveAsY; Width = $saveAsWidth; Height = $saveAsHeight },
             [pscustomobject]@{ X = $reloadX; Y = $reloadY; Width = $reloadWidth; Height = $reloadHeight },
             [pscustomobject]@{ X = $newSceneX; Y = $newSceneY; Width = $newSceneWidth; Height = $newSceneHeight },
-            [pscustomobject]@{ X = $openSceneX; Y = $openSceneY; Width = $openSceneWidth; Height = $openSceneHeight })) {
+            [pscustomobject]@{ X = $openSceneX; Y = $openSceneY; Width = $openSceneWidth; Height = $openSceneHeight },
+            [pscustomobject]@{ X = $moveSceneX; Y = $moveSceneY; Width = $moveSceneWidth; Height = $moveSceneHeight })) {
         if ($actionRect.Width -le 0.0 -or $actionRect.Height -le 0.0 -or
             $actionRect.X -lt ($detailsX - 0.5) -or $actionRect.Y -lt ($detailsY - 0.5) -or
             ($actionRect.X + $actionRect.Width) -gt ($detailsX + $detailsWidth + 0.5) -or
             ($actionRect.Y + $actionRect.Height) -gt ($detailsY + $detailsHeight + 0.5)) {
-            throw "A New/Open/Save/Save As/Reload control escaped the visible Object Details panel."
+            throw "A New/Open/Save/Save As/Reload/Move control escaped the visible Object Details panel."
         }
     }
     Send-HenkaAutomationClickAt `
@@ -773,11 +803,262 @@ try {
     }
     $savedScenePath = Join-Path $userDataBasePath "sandbox3d_scene.hscene"
     $savedSceneRelativePath = 'sandbox3d_scene.hscene'
-    $savedSceneRelativePath = 'sandbox3d_scene.hscene'
     if (-not (Test-Path -LiteralPath $savedScenePath -PathType Leaf)) {
         throw "The packaged Save Scene action reported success without creating its expected scene document."
     }
     $savedSceneHash = (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash
+    $projectManifestPath = Join-Path $userDataBasePath 'henka.project'
+    $moveSceneRelativePath = 'GoldenPathMovedScene.hscene'
+    $moveScenePath = Join-Path $userDataBasePath $moveSceneRelativePath
+    $moveSceneActions = Get-SceneDocumentActionControls -Path $stdoutPath
+    if ($null -eq $moveSceneActions -or
+        [int]$moveSceneActions.Groups['document_object_count'].Value -lt 1) {
+        throw "The packaged Move proof requires the real saved nonempty Scene Document and current Move control."
+    }
+    $moveSceneObjectCount = [int]$moveSceneActions.Groups['document_object_count'].Value
+    $manifestStartupBeforeMove = ''
+    if (Test-Path -LiteralPath $projectManifestPath -PathType Leaf) {
+        $startupBeforeMove = [Regex]::Match(
+            (Get-Content -LiteralPath $projectManifestPath -Raw),
+            '(?m)^startup_scene=(.*)$')
+        if ($startupBeforeMove.Success) {
+            $manifestStartupBeforeMove = $startupBeforeMove.Groups[1].Value
+        }
+    }
+    $manifestStartupAfterMove = if ([string]::IsNullOrWhiteSpace($manifestStartupBeforeMove) -or
+        $manifestStartupBeforeMove -eq $savedSceneRelativePath) {
+        $moveSceneRelativePath
+    }
+    else {
+        $manifestStartupBeforeMove
+    }
+    $moveOpenOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveSceneActions.Groups['move_scene_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveSceneActions.Groups['move_scene_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveSceneActions.Groups['move_scene_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveSceneActions.Groups['move_scene_height'].Value) * 0.5)) `
+        -Purpose 'Open the real Move Scene control' | Out-Null
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move ' `
+            -StartingOffset $moveOpenOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The real Move Scene control did not open its production catalog and destination editor."
+    }
+
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
+    $moveSourceSelected = $false
+    if ($null -eq $moveControls) {
+        throw "Move Scene did not report current production catalog geometry."
+    }
+    $movePageCount = [int]$moveControls.Groups['catalog_page_count'].Value
+    if ($movePageCount -lt 1 -or
+        $moveControls.Groups['catalog_result'].Value -ne '0' -or
+        $moveControls.Groups['catalog_stale'].Value -ne '0') {
+        throw "Move Scene catalog was not current and ready for the packaged authored-scene operation."
+    }
+    for ($pageAttempt = 0; $pageAttempt -lt $movePageCount -and -not $moveSourceSelected; ++$pageAttempt) {
+        $moveControls = Get-SceneMoveControls -Path $stdoutPath
+        if ($null -eq $moveControls -or
+            $moveControls.Groups['catalog_stale'].Value -ne '0') {
+            throw "Move Scene catalog geometry became unavailable or stale during source selection."
+        }
+        for ($rowIndex = 0; $rowIndex -lt 3; ++$rowIndex) {
+            $rowPathField = "row${rowIndex}_path"
+            if ($moveControls.Groups[$rowPathField].Value -ne $savedSceneRelativePath) {
+                continue
+            }
+            $rowRectPrefix = "row${rowIndex}"
+            $rowX = Convert-HenkaAutomationNumber $moveControls.Groups["${rowRectPrefix}_x"].Value
+            $rowY = Convert-HenkaAutomationNumber $moveControls.Groups["${rowRectPrefix}_y"].Value
+            $rowWidth = Convert-HenkaAutomationNumber $moveControls.Groups["${rowRectPrefix}_width"].Value
+            $rowHeight = Convert-HenkaAutomationNumber $moveControls.Groups["${rowRectPrefix}_height"].Value
+            if ($rowWidth -le 0.0 -or $rowHeight -le 0.0) {
+                throw "Move Scene reported a zero-sized visible catalog row for the saved source scene."
+            }
+            $sourceRowOffset = Get-FileLengthSafe -Path $stdoutPath
+            Send-HenkaObservedAutomationClick `
+                -EventPath $automationInputPath `
+                -StdoutPath $stdoutPath `
+                -X ($rowX + ($rowWidth * 0.5)) `
+                -Y ($rowY + ($rowHeight * 0.5)) `
+                -Purpose 'Select the authored scene from the real Move Scene catalog' | Out-Null
+            $sourceSelectedPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move .* source_selected=1 source_path=' +
+                [Regex]::Escape($savedSceneRelativePath) + ' catalog_count='
+            if (-not (Wait-FileContainsAfterOffset `
+                    -Path $stdoutPath `
+                    -Pattern $sourceSelectedPattern `
+                    -StartingOffset $sourceRowOffset `
+                    -TimeoutMilliseconds 10000)) {
+                throw "The real Move Scene row click did not select the intended canonical scene path."
+            }
+            $moveSourceSelected = $true
+            break
+        }
+        if ($moveSourceSelected) {
+            break
+        }
+        $currentPage = [int]$moveControls.Groups['catalog_page'].Value
+        if (($currentPage + 1) -ge $movePageCount) {
+            break
+        }
+        $nextX = Convert-HenkaAutomationNumber $moveControls.Groups['next_x'].Value
+        $nextY = Convert-HenkaAutomationNumber $moveControls.Groups['next_y'].Value
+        $nextWidth = Convert-HenkaAutomationNumber $moveControls.Groups['next_width'].Value
+        $nextHeight = Convert-HenkaAutomationNumber $moveControls.Groups['next_height'].Value
+        if ($nextWidth -le 0.0 -or $nextHeight -le 0.0) {
+            throw "Move Scene reported another catalog page but no reachable Next control."
+        }
+        $nextPageOffset = Get-FileLengthSafe -Path $stdoutPath
+        Send-HenkaObservedAutomationClick `
+            -EventPath $automationInputPath `
+            -StdoutPath $stdoutPath `
+            -X ($nextX + ($nextWidth * 0.5)) `
+            -Y ($nextY + ($nextHeight * 0.5)) `
+            -Purpose 'Advance the real Move Scene catalog one page' | Out-Null
+        $nextPage = $currentPage + 1
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $stdoutPath `
+                -Pattern ('HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move .* catalog_page=' + $nextPage + ' catalog_page_count=') `
+                -StartingOffset $nextPageOffset `
+                -TimeoutMilliseconds 10000)) {
+            throw "Move Scene catalog did not publish the next page after its real Next-button interaction."
+        }
+    }
+    if (-not $moveSourceSelected) {
+        throw "The saved authored scene was not reachable in the bounded Move Scene catalog pages."
+    }
+
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
+    $movePathOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveControls.Groups['path_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveControls.Groups['path_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_height'].Value) * 0.5)) `
+        -Purpose 'Focus the real Move Scene destination field' | Out-Null
+    Clear-HenkaTextField -EventPath $automationInputPath
+    Send-HenkaAutomationText -EventPath $automationInputPath -Text $moveSceneRelativePath
+    $destinationEditedPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move .* relative_path=' +
+        [Regex]::Escape($moveSceneRelativePath) + ' source_selected=1 source_path=' +
+        [Regex]::Escape($savedSceneRelativePath) + ' catalog_count='
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $destinationEditedPattern `
+            -StartingOffset $movePathOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The Move Scene destination edit did not update authoritative form state while retaining source identity."
+    }
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
+    $moveFormScreenshotPath = Join-Path $runtimeDirectory 'move-scene-ready.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $capturedProcess.Process `
+        -StdoutPath $stdoutPath `
+        -CaptureDirectory $frameCaptureDirectory `
+        -RequestFile $frameCaptureRequestPath `
+        -Description 'Packaged Move Scene with the authored source and new destination' `
+        -DestinationPath $moveFormScreenshotPath
+    $moveApplyOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveControls.Groups['move_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['move_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveControls.Groups['move_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['move_height'].Value) * 0.5)) `
+        -Purpose 'Move the authored scene through the real Move control' | Out-Null
+    $moveSuccessPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=moved result=0 source_path=' +
+        [Regex]::Escape($savedSceneRelativePath) + ' destination_path=' +
+        [Regex]::Escape($moveSceneRelativePath) + ' active_path=' +
+        [Regex]::Escape($moveSceneRelativePath) + ' document_object_count=' + $moveSceneObjectCount + '\.'
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $moveSuccessPattern `
+            -StartingOffset $moveApplyOffset `
+            -TimeoutMilliseconds 15000)) {
+        throw "Move Scene did not commit the selected authored scene and report the exact active destination."
+    }
+    if ((Test-Path -LiteralPath $savedScenePath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $moveScenePath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $moveScenePath -Algorithm SHA256).Hash -ne $savedSceneHash) {
+        throw "Move Scene did not preserve the authored scene bytes at exactly the new path."
+    }
+    if (-not (Test-Path -LiteralPath $projectManifestPath -PathType Leaf) -or
+        (Get-Content -LiteralPath $projectManifestPath -Raw) -notmatch ('(?m)^startup_scene=' + [Regex]::Escape($manifestStartupAfterMove) + '$')) {
+        throw "Move Scene did not preserve or update the project startup-scene setting according to its source identity."
+    }
+    $savedScenePath = $moveScenePath
+    $savedSceneRelativePath = $moveSceneRelativePath
+    # The completed Move event and restored action-row geometry can be emitted
+    # in one product draw frame. Keep the observation window opened before the
+    # confirm click so these adjacent one-shot reports are both observable.
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 ' `
+            -StartingOffset $moveApplyOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "Scene actions did not return after the successful Move Scene transaction."
+    }
+    $movedSceneActions = Get-SceneDocumentActionControls -Path $stdoutPath
+    $movedReloadOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $movedSceneActions.Groups['reload_x'].Value) +
+            ((Convert-HenkaAutomationNumber $movedSceneActions.Groups['reload_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $movedSceneActions.Groups['reload_y'].Value) +
+            ((Convert-HenkaAutomationNumber $movedSceneActions.Groups['reload_height'].Value) * 0.5)) `
+        -Purpose 'Reload the moved authored scene through the real document control' | Out-Null
+    $movedReloadAttemptObserved = Wait-FileContainsAfterOffset `
+        -Path $stdoutPath `
+        -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=reload_attempt result=0\.' `
+        -StartingOffset $movedReloadOffset `
+        -TimeoutMilliseconds 15000
+    if (-not $movedReloadAttemptObserved) {
+        if (Wait-FileContainsAfterOffset `
+                -Path $stdoutPath `
+                -Pattern 'scene_transition_prompt_pending action=reload' `
+                -StartingOffset $movedReloadOffset `
+                -TimeoutMilliseconds 100) {
+            throw "Reload opened an unsaved-change prompt for the clean moved scene."
+        }
+        $capturedProcess.Process.Refresh()
+        if ($capturedProcess.Process.HasExited) {
+            throw "The packaged process exited with code $($capturedProcess.Process.ExitCode) while reloading the moved scene."
+        }
+        throw "The packaged process remained alive, but Reload did not return for the clean moved scene."
+    }
+    if (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern 'scene_transition_prompt_pending action=reload' `
+            -StartingOffset $movedReloadOffset `
+            -TimeoutMilliseconds 100) {
+        throw "Reload opened an unsaved-change prompt for the clean moved scene."
+    }
+    $movedReloadedPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=reloaded name=' +
+        [Regex]::Escape($sceneName) + '\.'
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $movedReloadedPattern `
+            -StartingOffset $movedReloadOffset `
+            -TimeoutMilliseconds 10000) -or
+        (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash -ne $savedSceneHash) {
+        throw "Reload did not restore the moved authored scene from its new location without changing its contents."
+    }
+    $movedSceneScreenshotPath = Join-Path $runtimeDirectory 'moved-scene-reloaded.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $capturedProcess.Process `
+        -StdoutPath $stdoutPath `
+        -CaptureDirectory $frameCaptureDirectory `
+        -RequestFile $frameCaptureRequestPath `
+        -Description 'Packaged authored scene after Move and Reload' `
+        -DestinationPath $movedSceneScreenshotPath
+    Write-Output "[pass] Packaged Move Scene selected the authored document through the live catalog, changed its project-relative path through the product field, preserved its bytes and startup setting, updated the active path, and reloaded it. Screenshots: $moveFormScreenshotPath; $movedSceneScreenshotPath"
 
     $transientSceneName = $sceneName + " Draft"
     $sceneNameControls = Get-SceneNameControls -Path $stdoutPath

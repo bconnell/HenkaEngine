@@ -629,6 +629,80 @@ int main(void)
         }
     }
 
+    sandbox3d_scene_path_editor_reset(&path_editor);
+    if (sandbox3d_scene_path_editor_begin(
+            &path_editor,
+            SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE) != HENKA_SUCCESS ||
+        sandbox3d_scene_path_editor_refresh_catalog(
+            &path_editor, project_root) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "Move/Rename Scene catalog initialization failed\n");
+        goto cleanup;
+    }
+    {
+        const char* visible_path = NULL;
+        char before_selection[
+            HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES * 5U + 192U] = {0};
+        char after_destination[
+            HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES * 5U + 192U] = {0};
+        size_t scene_count = 0U;
+        size_t page_count = 0U;
+        const char* const source_path = "Nested/Beta.HSCENE";
+        const char* const destination_path = "Archive/renamed.hscene";
+
+        if (sandbox3d_scene_path_editor_get_catalog_signature(
+                &path_editor,
+                before_selection,
+                sizeof(before_selection)) != HENKA_SUCCESS ||
+            sandbox3d_scene_path_editor_select_source(
+                &path_editor, source_path) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0 ||
+            sandbox3d_scene_path_editor_get_catalog_signature(
+                &path_editor,
+                after_destination,
+                sizeof(after_destination)) != HENKA_SUCCESS ||
+            strcmp(before_selection, after_destination) == 0)
+        {
+            fprintf(stderr,
+                "Move/Rename Scene did not retain the clicked source identity\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, destination_path,
+            sizeof("Archive/renamed.hscene"));
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor, &scene_count, NULL, &page_count, NULL, NULL);
+        if (scene_count != 4U || page_count != 2U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL ||
+            strcmp(visible_path, "Nested/Beta.HSCENE") != 0 ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, destination_path) != 0)
+        {
+            fprintf(stderr,
+                "Move/Rename destination editing filtered or replaced the selected source\n");
+            goto cleanup;
+        }
+
+        if (sandbox3d_scene_path_editor_select_source(
+                &path_editor, "missing.hscene") !=
+                HENKA_ERROR_INVALID_ARGUMENT ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, destination_path) != 0)
+        {
+            fprintf(stderr,
+                "invalid Move/Rename source changed the existing selection or destination\n");
+            goto cleanup;
+        }
+    }
+
     passed = true;
 
 cleanup:

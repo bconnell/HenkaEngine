@@ -1,5 +1,6 @@
 param(
-    [string]$RepositoryRoot = ""
+    [string]$RepositoryRoot = "",
+    [string]$BuildDirectory = ""
 )
 
 Set-StrictMode -Version Latest
@@ -13,6 +14,54 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
 } else {
     $RepositoryRoot = [System.IO.Path]::GetFullPath($RepositoryRoot)
 }
+
+$powerShellOverridePattern = '(?is)COMMAND\s+powershell(?:\.exe)?(?:(?!\bCOMMAND\s+).){0,512}?-ExecutionPolicy\b'
+$cmakeLaunchSources = @(
+    (Join-Path $RepositoryRoot "tests\CMakeLists.txt"),
+    (Join-Path $RepositoryRoot "examples\sandbox3d\CMakeLists.txt")
+)
+$unsafeLaunchFixture = "add_test(NAME fixture COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File fixture.ps1)"
+if ($unsafeLaunchFixture -notmatch $powerShellOverridePattern) {
+    throw "The CMake launch-policy regression did not detect its deliberate override fixture."
+}
+$policyOverridePattern = '(?i)-ExecutionPolicy(?:"\s*,\s*"|\s+)(?:Bypass|Unrestricted)'
+$unsafeScriptFixture = 'powershell.exe -NoProfile ' + '-ExecutionPolicy Bypass -File fixture.ps1'
+if ($unsafeScriptFixture -notmatch $policyOverridePattern) {
+    throw "The PowerShell script launch-policy regression did not detect its deliberate override fixture."
+}
+$policyScriptDirectory = Join-Path $RepositoryRoot "scripts"
+$policyRegressionPath = [System.IO.Path]::GetFullPath($MyInvocation.MyCommand.Path)
+$powerShellScripts = @(Get-ChildItem -LiteralPath $policyScriptDirectory -Filter "*.ps1" -File -Recurse)
+foreach ($powerShellScript in $powerShellScripts) {
+    $scriptPath = [System.IO.Path]::GetFullPath($powerShellScript.FullName)
+    if ([string]::Equals($scriptPath, $policyRegressionPath, [StringComparison]::OrdinalIgnoreCase)) {
+        continue
+    }
+    $scriptText = [System.IO.File]::ReadAllText($scriptPath)
+    if ($scriptText -match $policyOverridePattern) {
+        throw "A PowerShell helper overrides the configured execution policy: $scriptPath"
+    }
+}
+foreach ($sourcePath in $cmakeLaunchSources) {
+    $sourceText = [System.IO.File]::ReadAllText($sourcePath)
+    if ($sourceText -match $powerShellOverridePattern) {
+        throw "CMake PowerShell launch overrides execution policy: $sourcePath"
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($BuildDirectory)) {
+    $BuildDirectory = [System.IO.Path]::GetFullPath($BuildDirectory)
+    $generatedTestFiles = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter "CTestTestfile.cmake" -File -Recurse)
+    if ($generatedTestFiles.Count -eq 0) {
+        throw "No generated CTest registrations were found under the supplied build directory."
+    }
+    foreach ($generatedTestFile in $generatedTestFiles) {
+        $generatedText = [System.IO.File]::ReadAllText($generatedTestFile.FullName)
+        if ($generatedText -match '(?i)-ExecutionPolicy\b') {
+            throw "Generated CTest command overrides PowerShell execution policy: $($generatedTestFile.FullName)"
+        }
+    }
+}
+Write-Output "[pass] CMake, PowerShell scripts, and generated CTest launchers use the configured execution policy."
 
 $virtualLeft = [HenkaUiAutomationNative]::GetSystemMetrics(76)
 $virtualTop = [HenkaUiAutomationNative]::GetSystemMetrics(77)
@@ -335,7 +384,6 @@ if ($KeepHidden) {
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $fixturePath,
             "-ReadyPath", $readyPath) `
         -WorkingDirectory $RepositoryRoot `
@@ -388,7 +436,6 @@ if ($KeepHidden) {
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $fixturePath,
             "-ReadyPath", $hiddenReadyPath,
             "-KeepHidden") `
@@ -438,7 +485,6 @@ if ($KeepHidden) {
         -FilePath "powershell.exe" `
         -Arguments @( `
             "-NoProfile", `
-            "-ExecutionPolicy", "Bypass", `
             "-File", $fixturePath, `
             "-ReadyPath", $visibleReadyPath) `
         -WorkingDirectory $RepositoryRoot `

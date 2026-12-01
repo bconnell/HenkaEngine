@@ -58,7 +58,7 @@ Write-Output "captured-process-live-log-done"
     $launcherTemplate = @'
 $startInfo = New-Object System.Diagnostics.ProcessStartInfo
 $startInfo.FileName = "cmd.exe"
-$startInfo.Arguments = '/c start "" /b powershell.exe -NoProfile -ExecutionPolicy Bypass -File "__CHILD_SCRIPT__" -MarkerPath "__MARKER_PATH__"'
+$startInfo.Arguments = '/c start "" /b powershell.exe -NoProfile -File "__CHILD_SCRIPT__" -MarkerPath "__MARKER_PATH__"'
 $startInfo.WorkingDirectory = (Get-Location).Path
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
@@ -72,7 +72,7 @@ $child.Dispose()
     Write-HenkaUtf8NoBom -Path $launcherScript -Text $launcherScriptText
 
     $failureLauncherTemplate = @'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "__FAILURE_CHILD_SCRIPT__" -MarkerPath "__FAILURE_MARKER_PATH__" -PidPath "__FAILURE_PID_PATH__"
+& powershell.exe -NoProfile -File "__FAILURE_CHILD_SCRIPT__" -MarkerPath "__FAILURE_MARKER_PATH__" -PidPath "__FAILURE_PID_PATH__"
 exit $LASTEXITCODE
 '@
     $failureLauncherScriptText = $failureLauncherTemplate.Replace(
@@ -86,7 +86,6 @@ exit $LASTEXITCODE
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $launcherScript) `
         -WorkingDirectory $RepositoryRoot `
         -Label "Run owned child process lifetime regression" `
@@ -104,7 +103,6 @@ exit $LASTEXITCODE
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $failureLauncherScript) `
         -WorkingDirectory $RepositoryRoot `
         -Label "Run owned child expected-failure capture regression" `
@@ -130,7 +128,6 @@ exit $LASTEXITCODE
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $liveOutputScript) `
         -WorkingDirectory $RepositoryRoot `
         -StdoutPath $liveOutputPath `

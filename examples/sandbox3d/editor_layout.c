@@ -2220,6 +2220,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
     bool controls_available,
     bool path_editor_open,
     bool path_editor_open_scene,
+    bool path_editor_move_scene,
     sandbox3d_editor_details_scene_actions_layout* out_layout)
 {
     sandbox3d_editor_details_scene_actions_layout candidate = {0};
@@ -2232,8 +2233,8 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
         button_min_width * 2.0 + compact_gap;
     const double three_column_min_width =
         button_min_width * 3.0 + compact_gap * 2.0;
-    const double one_row_min_width =
-        button_min_width * 5.0 + compact_gap * 4.0;
+    const double six_column_min_width =
+        button_min_width * 6.0 + compact_gap * 5.0;
     const double form_path_label_width = 52.0;
     const double form_path_min_width = 80.0;
     const double form_button_min_width = 64.0;
@@ -2272,6 +2273,8 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
         row_y <= (double)FLT_MAX)
     {
         const double row_width = (double)panel_bounds.width - 28.0;
+        const bool path_catalog_visible = path_editor_open_scene ||
+            path_editor_move_scene;
         const bool open_scene_uses_second_button_row =
             path_editor_open_scene &&
             row_width < form_button_min_width * 3.0 + compact_gap * 2.0;
@@ -2290,22 +2293,24 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
         const double catalog_pager_offset =
             open_scene_uses_second_button_row ? 202.0 : 172.0;
         const bool use_compact_grid = path_editor_open ||
-            row_width < one_row_min_width;
+            row_width < six_column_min_width;
         const double scene_catalog_remaining_viewport =
             (double)base_scroll_viewport.height -
                 (row_y + scene_catalog_action_height +
                     scene_catalog_scroll_gap -
                     (double)base_scroll_viewport.y);
-        const bool scene_catalog_fits = !path_editor_open_scene ||
+        const bool scene_catalog_fits = !path_catalog_visible ||
             scene_catalog_remaining_viewport >=
                 scene_catalog_min_remaining_viewport;
-        const size_t button_columns = row_width >= one_row_min_width
-            ? 5U
-            : (row_width >= three_column_min_width ? 3U : 2U);
+        const size_t button_columns = row_width >= six_column_min_width
+            ? 6U
+            : (row_width >= three_column_min_width
+                ? 3U
+                : (row_width >= two_column_min_width ? 2U : 1U));
         const size_t button_rows =
-            (5U + button_columns - 1U) / button_columns;
+            (6U + button_columns - 1U) / button_columns;
         const double action_row_height = path_editor_open
-            ? (path_editor_open_scene
+            ? (path_catalog_visible
                 ? (scene_catalog_fits
                     ? scene_catalog_action_height
                     : compact_scene_catalog_action_height)
@@ -2318,6 +2323,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
 
         candidate.path_editor_open = path_editor_open;
         candidate.path_editor_open_scene = path_editor_open_scene;
+        candidate.path_editor_move_scene = path_editor_move_scene;
         if (row_width >= two_column_min_width &&
             row_bottom <= panel_bottom - 8.0 &&
             row_bottom <= (double)FLT_MAX)
@@ -2403,6 +2409,9 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                                 : second_row_y),
                             (float)startup_button_width,
                             26.0f};
+                    }
+                    if (path_catalog_visible)
+                    {
                         if (scene_catalog_fits)
                         {
                             const double refresh_width = 68.0;
@@ -2478,18 +2487,19 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
             }
             else
             {
-                henka_ui_rect* buttons[5] = {
+                henka_ui_rect* buttons[6] = {
                     &candidate.new_scene_button,
                     &candidate.open_scene_button,
                     &candidate.save_scene_button,
                     &candidate.save_as_button,
-                    &candidate.reload_scene_button};
+                    &candidate.reload_scene_button,
+                    &candidate.move_scene_button};
                 const double button_width = (row_width -
                     compact_gap * (double)(button_columns - 1U)) /
                     (double)button_columns;
                 size_t button_index;
 
-                for (button_index = 0U; button_index < 5U; ++button_index)
+                for (button_index = 0U; button_index < 6U; ++button_index)
                 {
                     const size_t column = button_index % button_columns;
                     const size_t row = button_index / button_columns;
@@ -2557,7 +2567,8 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
             if (candidate.path_editor_available &&
-                candidate.path_editor_open_scene)
+                (candidate.path_editor_open_scene ||
+                 candidate.path_editor_move_scene))
             {
                 henka_ui_rect catalog_controls[13];
                 size_t catalog_control_count = 0U;
@@ -2566,8 +2577,9 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                 size_t catalog_row;
                 if (!sandbox3d_editor_layout_rect_has_area(
                         candidate.path_catalog_status_label) ||
-                    !sandbox3d_editor_layout_rect_has_area(
-                        candidate.path_set_startup_button))
+                    (candidate.path_editor_open_scene &&
+                     !sandbox3d_editor_layout_rect_has_area(
+                        candidate.path_set_startup_button)))
                 {
                     return HENKA_ERROR_NUMERIC_RANGE;
                 }
@@ -2599,8 +2611,11 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                     candidate.path_field;
                 catalog_controls[catalog_control_count++] =
                     candidate.path_confirm_button;
-                catalog_controls[catalog_control_count++] =
-                    candidate.path_set_startup_button;
+                if (candidate.path_editor_open_scene)
+                {
+                    catalog_controls[catalog_control_count++] =
+                        candidate.path_set_startup_button;
+                }
                 catalog_controls[catalog_control_count++] =
                     candidate.path_catalog_status_label;
                 if (candidate.path_catalog_visible_entry_count > 0U)
@@ -2666,7 +2681,9 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                  !sandbox3d_editor_layout_rect_has_area(
                      candidate.save_as_button) ||
                  !sandbox3d_editor_layout_rect_has_area(
-                     candidate.reload_scene_button))
+                     candidate.reload_scene_button) ||
+                  !sandbox3d_editor_layout_rect_has_area(
+                     candidate.move_scene_button))
         {
             return HENKA_ERROR_NUMERIC_RANGE;
         }
@@ -2689,6 +2706,7 @@ henka_result sandbox3d_editor_layout_details_scene_actions(
         controls_available,
         path_editor_open,
         false,
+        false,
         out_layout);
 }
 
@@ -2703,6 +2721,23 @@ henka_result sandbox3d_editor_layout_details_open_scene_catalog(
         base_scroll_viewport,
         controls_available,
         true,
+        true,
+        false,
+        out_layout);
+}
+
+henka_result sandbox3d_editor_layout_details_move_scene_catalog(
+    henka_ui_rect panel_bounds,
+    henka_ui_rect base_scroll_viewport,
+    bool controls_available,
+    sandbox3d_editor_details_scene_actions_layout* out_layout)
+{
+    return sandbox3d_editor_layout_details_scene_actions_internal(
+        panel_bounds,
+        base_scroll_viewport,
+        controls_available,
+        true,
+        false,
         true,
         out_layout);
 }

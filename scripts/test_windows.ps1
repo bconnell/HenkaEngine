@@ -185,7 +185,6 @@ try {
                 -FilePath "powershell.exe" `
                 -Arguments @(
                     "-NoProfile",
-                    "-ExecutionPolicy", "Bypass",
                     "-File", $softwareOpenGLInstaller,
                     "-SourceDirectory", $softwareOpenGLRoot,
                     "-TargetDirectory", $targetDirectory) `
@@ -233,7 +232,6 @@ try {
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-ExecutionPolicy", "Bypass",
             "-File", $provenanceScript,
             "-RepoRoot", $repoRoot,
             "-BuildRoot", $buildRoot,

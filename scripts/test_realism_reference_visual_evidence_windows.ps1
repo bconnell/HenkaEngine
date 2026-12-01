@@ -95,7 +95,7 @@ function Invoke-ReferenceChecker {
     $ErrorActionPreference = 'Continue'
     try {
         $output = @(
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $checker -InputDirectory $Directory 2>&1
+            & powershell.exe -NoProfile -File $checker -InputDirectory $Directory 2>&1
         )
     }
     finally {

@@ -84,7 +84,7 @@ function Start-SmokeProgressFixture {
     [System.IO.Directory]::CreateDirectory($modeRoot) | Out-Null
     return Start-HenkaCapturedProcess `
         -FilePath $powerShellPath `
-        -Arguments @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $fixturePath, $Mode) `
+        -Arguments @("-NoProfile", "-File", $fixturePath, $Mode) `
         -WorkingDirectory $modeRoot `
         -StdoutPath (Join-Path $modeRoot "stdout.log") `
         -StderrPath (Join-Path $modeRoot "stderr.log") `

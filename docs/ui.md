@@ -313,7 +313,7 @@ The Object Details panel can display:
 
 Available actions include:
 
-- scene actions: New, Open, Save, Save As, and Reload;
+- scene actions: New, Open, Move, Save, Save As, and Reload;
 - visibility change;
 - camera focus;
 - transform reset;

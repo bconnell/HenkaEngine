@@ -42,6 +42,10 @@ static bool sandbox3d_scene_path_editor_entry_matches_filter(
         entry->relative_path, sizeof(entry->relative_path));
     size_t start;
 
+    if (editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE)
+    {
+        return true;
+    }
     if (filter_length == 0U)
     {
         return true;
@@ -123,7 +127,8 @@ henka_result sandbox3d_scene_path_editor_begin(
 {
     if (editor == NULL ||
         (mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS &&
-         mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN))
+         mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN &&
+         mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -132,9 +137,11 @@ henka_result sandbox3d_scene_path_editor_begin(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     memset(editor->relative_path, 0, sizeof(editor->relative_path));
+    memset(editor->selected_source_relative_path, 0,
+        sizeof(editor->selected_source_relative_path));
     editor->mode = mode;
     editor->catalog_page = 0U;
-    editor->catalog_result = mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN
+    editor->catalog_result = mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS
         ? HENKA_ERROR_PLATFORM : HENKA_SUCCESS;
     editor->catalog_stale = false;
     editor->open = true;
@@ -149,7 +156,8 @@ henka_result sandbox3d_scene_path_editor_refresh_catalog(
     henka_result result;
 
     if (editor == NULL || !editor->open ||
-        editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN)
+        (editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN &&
+         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -179,7 +187,62 @@ henka_result sandbox3d_scene_path_editor_refresh_catalog(
     editor->catalog_page = 0U;
     editor->catalog_result = HENKA_SUCCESS;
     editor->catalog_stale = false;
+    if (editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE &&
+        editor->selected_source_relative_path[0] != '\0')
+    {
+        size_t index;
+        bool source_found = false;
+        for (index = 0U; index < candidate->count; ++index)
+        {
+            if (strcmp(candidate->entries[index].relative_path,
+                    editor->selected_source_relative_path) == 0)
+            {
+                source_found = true;
+                break;
+            }
+        }
+        if (!source_found)
+        {
+            memset(editor->selected_source_relative_path, 0,
+                sizeof(editor->selected_source_relative_path));
+        }
+    }
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_path_editor_select_source(
+    sandbox3d_scene_path_editor* editor,
+    const char* source_relative_path)
+{
+    size_t source_length;
+    size_t index;
+
+    if (editor == NULL || !editor->open ||
+        editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE ||
+        editor->catalog == NULL || editor->catalog_stale ||
+        editor->catalog_result != HENKA_SUCCESS ||
+        source_relative_path == NULL || source_relative_path[0] == '\0')
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    source_length = strlen(source_relative_path);
+    if (source_length >= sizeof(editor->selected_source_relative_path))
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    for (index = 0U; index < editor->catalog->count; ++index)
+    {
+        if (strcmp(editor->catalog->entries[index].relative_path,
+                source_relative_path) == 0)
+        {
+            memcpy(editor->selected_source_relative_path,
+                source_relative_path, source_length + 1U);
+            memcpy(editor->relative_path,
+                source_relative_path, source_length + 1U);
+            return HENKA_SUCCESS;
+        }
+    }
+    return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
 void sandbox3d_scene_path_editor_get_catalog_state(
@@ -303,13 +366,15 @@ henka_result sandbox3d_scene_path_editor_get_catalog_signature(
     written = snprintf(
         out_signature,
         signature_capacity,
-        "%zu:%zu:%zu:%d:%u:%s",
+        "%d:%zu:%zu:%zu:%d:%u:%s:%s",
+        (int)editor->mode,
         scene_count,
         page,
         page_count,
         (int)refresh_result,
         stale ? 1U : 0U,
-        editor->relative_path);
+        editor->relative_path,
+        editor->selected_source_relative_path);
     if (written < 0 || (size_t)written >= signature_capacity)
     {
         out_signature[0] = '\0';
@@ -351,6 +416,9 @@ henka_result sandbox3d_scene_path_editor_draw(
     bool text_changed = false;
     const bool opening_scene = editor != NULL &&
         editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN;
+    const bool moving_scene = editor != NULL &&
+        editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE;
+    const bool showing_scene_catalog = opening_scene || moving_scene;
     henka_result result;
 
     if (out_action != NULL)
@@ -361,7 +429,8 @@ henka_result sandbox3d_scene_path_editor_draw(
         out_action == NULL || !layout->visible || !layout->path_editor_open ||
         !layout->path_editor_available ||
         (editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS &&
-         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN))
+         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN &&
+         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -371,7 +440,7 @@ henka_result sandbox3d_scene_path_editor_draw(
         layout->path_label.x + 3.0f,
         layout->path_label.y + 5.0f,
         1.0f,
-        "Path");
+        moving_scene ? "To" : "Path");
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -380,7 +449,9 @@ henka_result sandbox3d_scene_path_editor_draw(
         ui,
         opening_scene
             ? "game_authoring_open_scene_relative_path"
-            : "game_authoring_save_as_relative_path",
+            : (moving_scene
+                ? "game_authoring_move_scene_destination_path"
+                : "game_authoring_save_as_relative_path"),
         layout->path_field,
         editor->relative_path,
         sizeof(editor->relative_path),
@@ -389,12 +460,12 @@ henka_result sandbox3d_scene_path_editor_draw(
     {
         return result;
     }
-    if (text_changed)
+    if (text_changed && !moving_scene)
     {
         editor->catalog_page = 0U;
     }
 
-    if (opening_scene)
+    if (showing_scene_catalog)
     {
         size_t scene_count = 0U;
         size_t page = 0U;
@@ -402,7 +473,8 @@ henka_result sandbox3d_scene_path_editor_draw(
         size_t row;
         char status[64];
 
-        if (!layout->path_editor_open_scene ||
+        if ((opening_scene && !layout->path_editor_open_scene) ||
+            (moving_scene && !layout->path_editor_move_scene) ||
             (layout->path_catalog_visible_entry_count != 0U &&
              layout->path_catalog_visible_entry_count !=
                 SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS))
@@ -443,6 +515,17 @@ henka_result sandbox3d_scene_path_editor_draw(
                         ? "Refresh failed; stale list."
                         : "Scene list unavailable.");
             }
+            else if (moving_scene &&
+                editor->selected_source_relative_path[0] != '\0')
+            {
+                (void)snprintf(status, sizeof(status),
+                    "Source selected; enter destination.");
+            }
+            else if (moving_scene)
+            {
+                (void)snprintf(status, sizeof(status),
+                    "Select a source scene to move.");
+            }
             else if (scene_count == 0U && editor->relative_path[0] != '\0')
             {
                 (void)snprintf(status, sizeof(status), "No matching scenes.");
@@ -474,23 +557,54 @@ henka_result sandbox3d_scene_path_editor_draw(
                  ++row)
             {
                 const char* selected_path = NULL;
+                char row_label[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES + 12U];
                 if (sandbox3d_scene_path_editor_get_visible_catalog_entry(
                         editor, row, &selected_path) != HENKA_SUCCESS)
                 {
                     continue;
                 }
+                if (moving_scene &&
+                    strcmp(selected_path,
+                        editor->selected_source_relative_path) == 0)
+                {
+                    (void)snprintf(row_label, sizeof(row_label),
+                        "[Source] %s", selected_path);
+                }
+                else
+                {
+                    (void)snprintf(row_label, sizeof(row_label), "%s",
+                        selected_path);
+                }
                 if (henka_ui_button(
                         ui,
-                        row == 0U
-                            ? "game_authoring_open_scene_catalog_entry_0"
-                            : (row == 1U
-                                ? "game_authoring_open_scene_catalog_entry_1"
-                                : "game_authoring_open_scene_catalog_entry_2"),
+                        moving_scene
+                            ? (row == 0U
+                                ? "game_authoring_move_scene_catalog_entry_0"
+                                : (row == 1U
+                                    ? "game_authoring_move_scene_catalog_entry_1"
+                                    : "game_authoring_move_scene_catalog_entry_2"))
+                            : (row == 0U
+                                ? "game_authoring_open_scene_catalog_entry_0"
+                                : (row == 1U
+                                    ? "game_authoring_open_scene_catalog_entry_1"
+                                    : "game_authoring_open_scene_catalog_entry_2")),
                         layout->path_catalog_entry_buttons[row],
-                        selected_path))
+                        row_label))
                 {
-                    memcpy(editor->relative_path, selected_path,
-                        strlen(selected_path) + 1U);
+                    if (moving_scene)
+                    {
+                        result = sandbox3d_scene_path_editor_select_source(
+                            editor, selected_path);
+                        if (result != HENKA_SUCCESS)
+                        {
+                            return result;
+                        }
+                    }
+                    else
+                    {
+                        memcpy(editor->relative_path, selected_path,
+                            strlen(selected_path) + 1U);
+                    }
                 }
             }
             if (page_count > 1U)
@@ -555,19 +669,25 @@ henka_result sandbox3d_scene_path_editor_draw(
             ui,
             opening_scene
                 ? "game_authoring_open_scene_confirm"
-                : "game_authoring_save_as_confirm",
+                : (moving_scene
+                    ? "game_authoring_move_scene_confirm"
+                    : "game_authoring_save_as_confirm"),
             layout->path_confirm_button,
-            opening_scene ? "Open" : "Save"))
+            opening_scene ? "Open" : (moving_scene ? "Move" : "Save")))
     {
         *out_action = opening_scene
             ? SANDBOX3D_SCENE_PATH_EDITOR_ACTION_OPEN
-            : SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SAVE;
+            : (moving_scene
+                ? SANDBOX3D_SCENE_PATH_EDITOR_ACTION_MOVE
+                : SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SAVE);
     }
     else if (henka_ui_button(
                  ui,
                  opening_scene
                     ? "game_authoring_open_scene_cancel"
-                    : "game_authoring_save_as_cancel",
+                    : (moving_scene
+                        ? "game_authoring_move_scene_cancel"
+                        : "game_authoring_save_as_cancel"),
                  layout->path_cancel_button,
                  "Cancel"))
     {

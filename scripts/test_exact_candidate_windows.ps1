@@ -53,7 +53,6 @@ function Invoke-ExactCandidate {
 
     $arguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $helper,
         "-RepositoryRoot", $fixtureRoot,
         "-CandidatePath", $TargetPath
@@ -149,11 +148,11 @@ Write-Host "[pass] Git-object exact candidate materialization uses staged conten
 }
 finally {
     if (Test-Path -LiteralPath $candidatePath) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper `
+        & powershell.exe -NoProfile -File $helper `
             -RepositoryRoot $fixtureRoot -CandidatePath $candidatePath -Remove
     }
     if (Test-Path -LiteralPath $invalidCandidatePath) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper `
+        & powershell.exe -NoProfile -File $helper `
             -RepositoryRoot $fixtureRoot -CandidatePath $invalidCandidatePath -Remove
     }
     if (Test-Path -LiteralPath $fixtureRoot) {

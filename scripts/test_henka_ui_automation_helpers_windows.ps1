@@ -333,7 +333,7 @@ try {
         throw 'Reordered Save As controls did not preserve their actual fields.'
     }
 
-    $reorderedSceneActionsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls open_scene_rect=810,20,70,28 visible=1 new_scene_rect=650,20,70,28 reload_rect=570,20,70,28 document_object_count=2 save_as_rect=490,20,70,28 selection_present=1 relative_path_empty=0 save_rect=410,20,70,28.'
+    $reorderedSceneActionsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls open_scene_rect=810,20,70,28 visible=1 move_scene_rect=890,20,70,28 new_scene_rect=650,20,70,28 reload_rect=570,20,70,28 document_object_count=2 save_as_rect=490,20,70,28 selection_present=1 relative_path_empty=0 save_rect=410,20,70,28.'
     $reorderedSceneActions = ConvertFrom-HenkaSceneDocumentActionControlsLine `
         -Line $reorderedSceneActionsLine
     if ($null -eq $reorderedSceneActions -or
@@ -344,10 +344,13 @@ try {
     $sceneActionsGeometry = ConvertTo-HenkaAutomationGeometryResult `
         -Fields $reorderedSceneActions `
         -Line $reorderedSceneActionsLine `
-        -RectangleMappings @('save_rect=save', 'open_scene_rect=open_scene')
+        -RectangleMappings @(
+            'save_rect=save', 'open_scene_rect=open_scene',
+            'move_scene_rect=move_scene')
     if ($null -eq $sceneActionsGeometry -or
         $sceneActionsGeometry.Groups['save_x'].Value -ne '410' -or
-        $sceneActionsGeometry.Groups['open_scene_width'].Value -ne '70') {
+        $sceneActionsGeometry.Groups['open_scene_width'].Value -ne '70' -or
+        $sceneActionsGeometry.Groups['move_scene_x'].Value -ne '890') {
         throw 'Field-based Scene Document geometry did not map the current product rectangles.'
     }
     if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
@@ -391,6 +394,46 @@ try {
             -Line $missingStartupControlLine -Mode 'open')) {
         throw 'Open Scene did not require and preserve the actual Set Startup hit rectangle.'
     }
+    $saveAsEmptyPathLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=save_as path_rect=902.0,54.0,348.0,26.0 confirm_rect=950.0,84.0,96.0,26.0 cancel_rect=1050.0,84.0,96.0,26.0 startup_rect=0.0,0.0,0.0,0.0 relative_path_empty=1 relative_path=<empty> source_selected=0 source_path=<none> catalog_count=0 catalog_page=0 catalog_page_count=0 catalog_result=0 catalog_stale=0 refresh_rect=0.0,0.0,0.0,0.0 row0_rect=0.0,0.0,0.0,0.0 row0_path=<none> row1_rect=0.0,0.0,0.0,0.0 row1_path=<none> row2_rect=0.0,0.0,0.0,0.0 previous_rect=0.0,0.0,0.0,0.0 page_rect=0.0,0.0,0.0,0.0 next_rect=0.0,0.0,0.0,0.0.'
+    $saveAsEmptyPathPattern = New-HenkaScenePathEditorStatePattern `
+        -Mode 'save_as' `
+        -RelativePath ''
+    if (-not [Regex]::IsMatch($saveAsEmptyPathLine, $saveAsEmptyPathPattern) -or
+        [Regex]::IsMatch($saveAsEmptyPathLine, (New-HenkaScenePathEditorStatePattern `
+            -Mode 'open' -RelativePath '')) -or
+        [Regex]::IsMatch(($saveAsEmptyPathLine -replace ' catalog_count=0', ' catalog_count=missing'), $saveAsEmptyPathPattern)) {
+        throw 'Scene path state matching must accept current field order and reject wrong mode or malformed catalog state.'
+    }
+    $movePathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/Renamed Scene.hscene source_selected=0 source_path= catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
+    $movePathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line $movePathControlsLine `
+        -Mode 'move'
+    $movePathControlGeometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $movePathControls `
+        -Line $movePathControlsLine `
+        -RectangleMappings @(
+            'path_rect=path', 'confirm_rect=move', 'cancel_rect=cancel',
+            'refresh_rect=refresh', 'row0_rect=row0', 'next_rect=next')
+    $selectedMovePathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line ($movePathControlsLine -replace 'source_selected=0 source_path=',
+            'source_selected=1 source_path=Scenes/Folder With Spaces/First Scene.hscene') `
+        -Mode 'move'
+    if ($null -eq $movePathControls -or
+        $movePathControls.source_selected -ne '0' -or
+        $movePathControls.source_path -ne '' -or
+        $null -eq $movePathControlGeometry -or
+        $movePathControlGeometry.Groups['move_x'].Value -ne '10' -or
+        $movePathControls.row0_path -ne 'Scenes/Folder With Spaces/First Scene.hscene' -or
+        $null -eq $selectedMovePathControls -or
+        $selectedMovePathControls.source_selected -ne '1' -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line ($movePathControlsLine -replace 'source_selected=0 source_path= catalog_count=',
+                'source_selected=1 catalog_count=') -Mode 'move') -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line ($movePathControlsLine -replace 'source_selected=0 source_path=',
+                'source_selected=2 source_path=') -Mode 'move')) {
+        throw 'Move Scene telemetry must preserve source selection, catalog identity, and real control geometry.'
+    }
     $startupResultLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene current_scene_path=Scenes/Current Scene.hscene relative_path=Scenes/Chosen Startup.hscene result=0 action=set pending=1.'
     $startupResultFields = @('action', 'result', 'relative_path', 'current_scene_path', 'pending')
     $startupResult = ConvertFrom-HenkaAutomationDiagnosticFields `
@@ -428,7 +471,10 @@ try {
         throw 'Open Scene control parsing dropped the selected relative path needed by the packaged workflow.'
     }
     $catalogTelemetryPath = Join-Path $testDirectory 'scene-open-catalog.log'
-    Set-Content -LiteralPath $catalogTelemetryPath -Value $catalogPathControlsLine -Encoding UTF8
+    $openCatalogWithSourceFieldsLine = $catalogPathControlsLine -replace `
+        ' catalog_count=',
+        ' source_selected=0 source_path=<none> catalog_count='
+    Set-Content -LiteralPath $catalogTelemetryPath -Value $openCatalogWithSourceFieldsLine -Encoding UTF8
     $parsedCatalog = Get-SceneOpenCatalogControls -Path $catalogTelemetryPath
     if ($null -eq $parsedCatalog -or
         -not ($parsedCatalog.PSObject.Properties.Name -contains 'Previous') -or
@@ -436,9 +482,20 @@ try {
         $parsedCatalog.Previous.Y -ne 196.0 -or
         $parsedCatalog.Previous.Width -ne 52.0 -or
         $parsedCatalog.Previous.Height -ne 24.0 -or
+        $parsedCatalog.RelativePath -ne 'Scenes/Folder With Spaces/First Scene.hscene' -or
+        $parsedCatalog.Rows[0].Path -ne 'Scenes/Folder With Spaces/First Scene.hscene' -or
+        $parsedCatalog.Count -ne 7 -or
         $parsedCatalog.Page -ne 1 -or
-        $parsedCatalog.PageCount -ne 3) {
+        $parsedCatalog.PageCount -ne 3 -or
+        $parsedCatalog.Line -ne $openCatalogWithSourceFieldsLine) {
         throw 'The packaged Open Scene catalog parser did not preserve its product-owned Previous page hit rectangle.'
+    }
+    $missingCatalogTelemetryPath = Join-Path $testDirectory 'scene-open-catalog-missing-count.log'
+    Set-Content -LiteralPath $missingCatalogTelemetryPath `
+        -Value ($openCatalogWithSourceFieldsLine -replace ' catalog_count=7', '') `
+        -Encoding UTF8
+    if ($null -ne (Get-SceneOpenCatalogControls -Path $missingCatalogTelemetryPath)) {
+        throw 'The packaged Open Scene catalog parser accepted telemetry without its required catalog count.'
     }
     $catalogOpenPathPattern = New-HenkaScenePathEditorStatePattern `
         -Mode 'open' `
@@ -451,6 +508,7 @@ try {
         -RelativePath ''
     $legacyEmptyOpenLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 relative_path_empty=1.'
     if (-not [Regex]::IsMatch($catalogPathControlsLine, $catalogOpenPathPattern) -or
+        -not [Regex]::IsMatch($openCatalogWithSourceFieldsLine, $catalogOpenPathPattern) -or
         -not [Regex]::IsMatch($emptyCatalogLine, $emptyOpenPathPattern) -or
         [Regex]::IsMatch($legacyEmptyOpenLine, $emptyOpenPathPattern) -or
         [Regex]::IsMatch($catalogPathControlsLine, $emptyOpenPathPattern)) {

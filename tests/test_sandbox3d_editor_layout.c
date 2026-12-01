@@ -27,6 +27,37 @@ static bool henka_test_rect_is_contained(henka_ui_rect outer, henka_ui_rect inne
          inner.y + inner.height <= outer.y + outer.height + 0.01f);
 }
 
+static bool henka_test_scene_action_buttons_are_distinct_and_contained(
+    const sandbox3d_editor_details_scene_actions_layout* layout)
+{
+    const henka_ui_rect buttons[6] = {
+        layout->new_scene_button,
+        layout->open_scene_button,
+        layout->save_scene_button,
+        layout->save_as_button,
+        layout->reload_scene_button,
+        layout->move_scene_button};
+    size_t index;
+    size_t prior;
+
+    for (index = 0U; index < sizeof(buttons) / sizeof(buttons[0]); ++index)
+    {
+        if (!henka_test_rect_is_contained(layout->action_row, buttons[index]) ||
+            henka_test_rect_is_empty(buttons[index]))
+        {
+            return false;
+        }
+        for (prior = 0U; prior < index; ++prior)
+        {
+            if (henka_test_rects_overlap(buttons[index], buttons[prior]))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void henka_test_sandbox3d_editor_layout(void)
 {
     sandbox3d_editor_layout_metrics metrics;
@@ -107,6 +138,9 @@ void henka_test_sandbox3d_editor_layout(void)
                 false,
                 &scene_actions) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_actions.visible);
+        HENKA_TEST_ASSERT(
+            henka_test_scene_action_buttons_are_distinct_and_contained(
+                &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_actions.action_row.x, 114.0f, 0.01f);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
@@ -162,6 +196,9 @@ void henka_test_sandbox3d_editor_layout(void)
                 &scene_actions) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_actions.visible);
         HENKA_TEST_ASSERT(scene_actions.compact);
+        HENKA_TEST_ASSERT(
+            henka_test_scene_action_buttons_are_distinct_and_contained(
+                &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_actions.action_row.height, 56.0f, 0.01f);
         HENKA_TEST_ASSERT(scene_actions.new_scene_button.width >= 56.0f);
@@ -258,13 +295,16 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
-                (henka_ui_rect){100.0f, 40.0f, 380.0f, 250.0f},
-                (henka_ui_rect){114.0f, 80.0f, 352.0f, 200.0f},
+                (henka_ui_rect){100.0f, 40.0f, 384.0f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 356.0f, 200.0f},
                 true,
                 false,
                 &scene_actions) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_actions.visible);
         HENKA_TEST_ASSERT(!scene_actions.compact);
+        HENKA_TEST_ASSERT(
+            henka_test_scene_action_buttons_are_distinct_and_contained(
+                &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_actions.action_row.height, 26.0f, 0.01f);
         HENKA_TEST_ASSERT(henka_test_rect_is_contained(
@@ -284,6 +324,26 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                (henka_ui_rect){100.0f, 40.0f, 380.0f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 352.0f, 200.0f},
+                true,
+                false,
+                &scene_actions) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_actions.visible);
+        HENKA_TEST_ASSERT(scene_actions.compact);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.action_row.height, 56.0f, 0.01f);
+        HENKA_TEST_ASSERT(
+            henka_test_scene_action_buttons_are_distinct_and_contained(
+                &scene_actions));
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.move_scene_button.y,
+            scene_actions.new_scene_button.y + 30.0f,
+            0.01f);
+        HENKA_TEST_ASSERT(scene_actions.move_scene_button.width >= 56.0f);
+
+        HENKA_TEST_ASSERT(
+            sandbox3d_editor_layout_details_scene_actions(
                 (henka_ui_rect){100.0f, 40.0f, 180.0f, 260.0f},
                 (henka_ui_rect){114.0f, 80.0f, 152.0f, 210.0f},
                 true,
@@ -291,6 +351,9 @@ void henka_test_sandbox3d_editor_layout(void)
                 &scene_actions) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_actions.visible);
         HENKA_TEST_ASSERT(scene_actions.compact);
+        HENKA_TEST_ASSERT(
+            henka_test_scene_action_buttons_are_distinct_and_contained(
+                &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_actions.action_row.height, 86.0f, 0.01f);
         HENKA_TEST_ASSERT(henka_test_rect_is_contained(
@@ -2072,6 +2135,84 @@ void henka_test_sandbox3d_editor_layout(void)
                     catalog_layout.path_catalog_entry_buttons[2].y,
                     catalog_layout.path_catalog_entry_buttons[1].y + 28.0f,
                     0.001f);
+
+                {
+                    sandbox3d_editor_details_scene_actions_layout move_layout =
+                        {0};
+                    henka_ui_rect move_controls[12];
+                    size_t move_control_count = 0U;
+                    size_t move_control_index;
+                    size_t prior_move_control_index;
+
+                    HENKA_TEST_ASSERT(
+                        sandbox3d_editor_layout_details_move_scene_catalog(
+                            panel,
+                            scroll_viewport,
+                            true,
+                            &move_layout) == HENKA_SUCCESS);
+                    HENKA_TEST_ASSERT(move_layout.visible);
+                    HENKA_TEST_ASSERT(move_layout.path_editor_available);
+                    HENKA_TEST_ASSERT(!move_layout.path_editor_open_scene);
+                    HENKA_TEST_ASSERT(move_layout.path_editor_move_scene);
+                    HENKA_TEST_ASSERT(
+                        move_layout.path_catalog_visible_entry_count == 3U);
+                    HENKA_TEST_ASSERT(henka_test_rect_is_empty(
+                        move_layout.path_set_startup_button));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                        panel, move_layout.action_row));
+
+                    move_controls[move_control_count++] =
+                        move_layout.path_label;
+                    move_controls[move_control_count++] =
+                        move_layout.path_field;
+                    move_controls[move_control_count++] =
+                        move_layout.path_confirm_button;
+                    move_controls[move_control_count++] =
+                        move_layout.path_cancel_button;
+                    move_controls[move_control_count++] =
+                        move_layout.path_refresh_catalog_button;
+                    move_controls[move_control_count++] =
+                        move_layout.path_catalog_status_label;
+                    for (move_control_index = 0U;
+                         move_control_index < 3U;
+                         ++move_control_index)
+                    {
+                        move_controls[move_control_count++] =
+                            move_layout.path_catalog_entry_buttons[
+                                move_control_index];
+                    }
+                    move_controls[move_control_count++] =
+                        move_layout.path_catalog_previous_button;
+                    move_controls[move_control_count++] =
+                        move_layout.path_catalog_page_label;
+                    move_controls[move_control_count++] =
+                        move_layout.path_catalog_next_button;
+                    HENKA_TEST_ASSERT(move_control_count == 12U);
+                    for (move_control_index = 0U;
+                         move_control_index < move_control_count;
+                         ++move_control_index)
+                    {
+                        HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                            move_layout.action_row,
+                            move_controls[move_control_index]));
+                        for (prior_move_control_index = 0U;
+                             prior_move_control_index < move_control_index;
+                             ++prior_move_control_index)
+                        {
+                            HENKA_TEST_ASSERT(!henka_test_rects_overlap(
+                                move_controls[prior_move_control_index],
+                                move_controls[move_control_index]));
+                        }
+                    }
+                    HENKA_TEST_ASSERT_FLOAT_CLOSE(
+                        move_layout.path_catalog_entry_buttons[1].y,
+                        move_layout.path_catalog_entry_buttons[0].y + 28.0f,
+                        0.001f);
+                    HENKA_TEST_ASSERT_FLOAT_CLOSE(
+                        move_layout.path_catalog_entry_buttons[2].y,
+                        move_layout.path_catalog_entry_buttons[1].y + 28.0f,
+                        0.001f);
+                }
             }
 
             {
@@ -2108,6 +2249,39 @@ void henka_test_sandbox3d_editor_layout(void)
                 HENKA_TEST_ASSERT(!henka_test_rects_overlap(
                     narrow_layout.path_set_startup_button,
                     narrow_layout.path_catalog_status_label));
+
+                {
+                    sandbox3d_editor_details_scene_actions_layout
+                        narrow_move_layout = {0};
+                    HENKA_TEST_ASSERT(
+                        sandbox3d_editor_layout_details_move_scene_catalog(
+                            narrow_panel,
+                            narrow_scroll_viewport,
+                            true,
+                            &narrow_move_layout) == HENKA_SUCCESS);
+                    HENKA_TEST_ASSERT(narrow_move_layout.visible);
+                    HENKA_TEST_ASSERT(
+                        narrow_move_layout.path_editor_available);
+                    HENKA_TEST_ASSERT(
+                        narrow_move_layout.path_editor_move_scene);
+                    HENKA_TEST_ASSERT(
+                        narrow_move_layout.path_catalog_visible_entry_count ==
+                            3U);
+                    HENKA_TEST_ASSERT(henka_test_rect_is_empty(
+                        narrow_move_layout.path_set_startup_button));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                        narrow_move_layout.action_row,
+                        narrow_move_layout.path_field));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                        narrow_move_layout.action_row,
+                        narrow_move_layout.path_confirm_button));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                        narrow_move_layout.action_row,
+                        narrow_move_layout.path_cancel_button));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                        narrow_move_layout.action_row,
+                        narrow_move_layout.path_catalog_entry_buttons[0]));
+                }
             }
 
             {

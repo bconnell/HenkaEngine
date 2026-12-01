@@ -96,7 +96,6 @@ if (-not (Test-Path -LiteralPath $candidateTestTemporaryRoot -PathType Container
 
 $buildArguments = @(
     "-NoProfile",
-    "-ExecutionPolicy", "Bypass",
     "-Configuration", $Configuration,
     "-DependencyRoot", $dependency
 )
@@ -106,7 +105,6 @@ if (-not [string]::IsNullOrWhiteSpace($BuildTarget)) {
 
 $testArguments = @(
     "-NoProfile",
-    "-ExecutionPolicy", "Bypass",
     "-Configuration", $Configuration,
     "-DependencyRoot", $dependency
 )

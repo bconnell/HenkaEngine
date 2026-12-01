@@ -207,6 +207,13 @@ project's startup-scene choice distinct from the currently open scene.
 13. Select a different **Startup** scene and choose Save from the transition or
     close prompt; relaunch the project and confirm the selected scene opens as
     startup.
+14. Use **Move** to relocate a saved non-startup scene to a new project-relative
+    path. Confirm the source disappears, the destination opens through the scene
+    catalog, and the startup-scene choice is unchanged. Confirm an occupied
+    destination is rejected without overwriting its contents.
+15. Move the active startup scene to a new path while it has an unsaved edit.
+    Confirm the active path and startup selection follow the move, the edit
+    remains available to save, and closing/reopening loads the moved scene.
 
 ## Physics QA Verification
 

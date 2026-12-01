@@ -3559,12 +3559,25 @@ cleanup:
 
 static bool test_load_allocation_failure_is_transactional(void)
 {
-    const char* relative_path =
-        "build/test_tmp/game_authoring_load_allocation_transaction.hscene";
+    char relative_path[160];
+    int relative_path_length;
+    const char* failure_stage = "creating an isolated scene path";
     bool observed_out_of_memory = false;
     bool observed_success = false;
     bool success = true;
     size_t failure_budget;
+
+    relative_path_length = snprintf(
+        relative_path,
+        sizeof(relative_path),
+        "build/test_tmp/game_authoring_load_allocation_transaction_%lu.hscene",
+        (unsigned long)sandbox3d_test_process_id());
+    if (relative_path_length < 0 ||
+        (size_t)relative_path_length >= sizeof(relative_path))
+    {
+        fprintf(stderr, "could not construct isolated allocation-test scene path\n");
+        return false;
+    }
 
     for (failure_budget = 0U; failure_budget < 512U; ++failure_budget)
     {
@@ -3592,6 +3605,7 @@ static bool test_load_allocation_failure_is_transactional(void)
         uint64_t content_revision_before;
         henka_result result;
 
+        failure_stage = "creating the baseline scene and authoring state";
         camera = henka_camera_create_perspective(
             60.0f * HENKA_DEG_TO_RAD,
             16.0f / 9.0f,
@@ -3607,6 +3621,7 @@ static bool test_load_allocation_failure_is_transactional(void)
             success = false;
             goto iteration_cleanup;
         }
+        failure_stage = "creating and registering the test entities";
         parent = henka_scene_create_entity_named(scene, "Allocation Parent");
         child = henka_scene_create_entity_named(scene, "Allocation Child");
         if (parent == HENKA_INVALID_ENTITY ||
@@ -3625,6 +3640,7 @@ static bool test_load_allocation_failure_is_transactional(void)
             goto iteration_cleanup;
         }
 
+        failure_stage = "constructing the serialized candidate document";
         parent_object = henka_scene_document_object_default();
         child_object = henka_scene_document_object_default();
         if (henka_scene_document_add_object(
@@ -3677,6 +3693,7 @@ static bool test_load_allocation_failure_is_transactional(void)
             "%s",
             "Inspect loaded child");
         child_object.parent_id = candidate_parent_id;
+        failure_stage = "saving the candidate and capturing baseline state";
         if (henka_scene_document_set_object(
                 candidate_document,
                 &parent_object) != HENKA_SUCCESS ||
@@ -3715,9 +3732,11 @@ static bool test_load_allocation_failure_is_transactional(void)
         content_revision_before = scene->content_revision;
 
         henka_memory_test_fail_after(failure_budget);
+        failure_stage = "loading with the requested allocation-failure budget";
         result = sandbox3d_game_authoring_load(authoring, ".");
         henka_memory_test_disable_failures();
 
+        failure_stage = "checking authoritative state after load";
         if (sandbox3d_game_authoring_get_object_for_entity(
                 authoring,
                 parent,
@@ -3752,6 +3771,7 @@ static bool test_load_allocation_failure_is_transactional(void)
         if (result == HENKA_ERROR_OUT_OF_MEMORY)
         {
             observed_out_of_memory = true;
+            failure_stage = "checking state preservation after allocation failure";
             if (strcmp(loaded_parent.name, "Allocation Parent") != 0 ||
                 strcmp(loaded_child.name, "Allocation Child") != 0 ||
                 strcmp(henka_scene_get_entity_name(scene, parent),
@@ -3790,6 +3810,7 @@ static bool test_load_allocation_failure_is_transactional(void)
         else if (result == HENKA_SUCCESS)
         {
             observed_success = true;
+            failure_stage = "checking the successful load result";
             if (strcmp(loaded_parent.name, "Loaded Allocation Parent") != 0 ||
                 strcmp(loaded_child.name, "Loaded Allocation Child") != 0 ||
                 strcmp(henka_scene_get_entity_name(scene, parent),
@@ -3844,6 +3865,14 @@ static bool test_load_allocation_failure_is_transactional(void)
         }
 
 iteration_cleanup:
+        if (!success)
+        {
+            fprintf(
+                stderr,
+                "allocation-failure load test failed while %s at budget %zu\n",
+                failure_stage,
+                failure_budget);
+        }
         henka_memory_test_disable_failures();
         henka_scene_document_destroy(candidate_document);
         sandbox3d_game_authoring_destroy(authoring);
