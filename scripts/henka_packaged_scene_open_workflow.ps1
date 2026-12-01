@@ -1,5 +1,59 @@
 . (Join-Path $PSScriptRoot 'henka_packaged_script_editor_workflow.ps1')
 
+function Test-HenkaDuplicateSceneEditorStatePreserved {
+    param(
+        [Parameter(Mandatory = $true)][pscustomobject]$BeforeActionFields,
+        [Parameter(Mandatory = $true)][pscustomobject]$ResultFields,
+        [Parameter(Mandatory = $true)][pscustomobject]$AfterActionFields
+    )
+
+    foreach ($fieldName in @(
+            'active_path', 'relative_path_empty', 'document_object_count',
+            'selection_present', 'selected_entity')) {
+        if ($null -eq $BeforeActionFields.PSObject.Properties[$fieldName] -or
+            $null -eq $AfterActionFields.PSObject.Properties[$fieldName]) {
+            return $false
+        }
+    }
+    foreach ($fieldName in @('active_path', 'document_object_count')) {
+        if ($null -eq $ResultFields.PSObject.Properties[$fieldName]) {
+            return $false
+        }
+    }
+
+    $beforePath = [string]$BeforeActionFields.active_path
+    $afterPath = [string]$AfterActionFields.active_path
+    $resultPath = [string]$ResultFields.active_path
+    $beforePathEmpty = [string]$BeforeActionFields.relative_path_empty
+    $afterPathEmpty = [string]$AfterActionFields.relative_path_empty
+    if ($beforePathEmpty -notin @('0', '1') -or
+        $afterPathEmpty -notin @('0', '1') -or
+        ($beforePathEmpty -eq '1' -and $beforePath -ne '<unsaved>') -or
+        ($beforePathEmpty -eq '0' -and
+            ([string]::IsNullOrWhiteSpace($beforePath) -or $beforePath -eq '<unsaved>'))) {
+        return $false
+    }
+
+    $beforeCount = 0
+    $resultCount = 0
+    $afterCount = 0
+    if (-not [int]::TryParse([string]$BeforeActionFields.document_object_count, [ref]$beforeCount) -or
+        -not [int]::TryParse([string]$ResultFields.document_object_count, [ref]$resultCount) -or
+        -not [int]::TryParse([string]$AfterActionFields.document_object_count, [ref]$afterCount)) {
+        return $false
+    }
+
+    return [bool](
+        [string]::Equals($beforePath, $resultPath, [StringComparison]::Ordinal) -and
+        [string]::Equals($beforePath, $afterPath, [StringComparison]::Ordinal) -and
+        $beforePathEmpty -eq $afterPathEmpty -and
+        $beforeCount -eq $resultCount -and $beforeCount -eq $afterCount -and
+        [string]$BeforeActionFields.selection_present -eq
+            [string]$AfterActionFields.selection_present -and
+        [string]$BeforeActionFields.selected_entity -ceq
+            [string]$AfterActionFields.selected_entity)
+}
+
 function Get-GameAuthoringPlayControls {
     param([Parameter(Mandatory = $true)][string]$Path)
 
@@ -15,14 +69,17 @@ function Get-GameAuthoringPlayControls {
 }
 
 function Get-SceneOpenCatalogControls {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [ValidateSet('open', 'duplicate')][string]$Mode = 'open'
+    )
 
     $lineMatch = Get-LastLogRegexMatch -Path $Path `
         -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls [^\r\n]*$'
     if ($null -eq $lineMatch) { return $null }
 
     $line = [string]$lineMatch.Value
-    $fields = ConvertFrom-HenkaScenePathEditorControlsLine -Line $line -Mode 'open'
+    $fields = ConvertFrom-HenkaScenePathEditorControlsLine -Line $line -Mode $Mode
     if ($null -eq $fields) { return $null }
 
     $requiredFields = @(
@@ -62,6 +119,7 @@ function Get-SceneOpenCatalogControls {
     }
 
     $rectangleFields = @(
+        'path_rect', 'confirm_rect', 'cancel_rect', 'startup_rect',
         'refresh_rect', 'row0_rect', 'row1_rect', 'row2_rect',
         'previous_rect', 'page_rect', 'next_rect')
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -87,6 +145,8 @@ function Get-SceneOpenCatalogControls {
         -Fields $fields `
         -Line $line `
         -RectangleMappings @(
+            'path_rect=path', 'confirm_rect=confirm', 'cancel_rect=cancel',
+            'startup_rect=startup',
             'refresh_rect=refresh', 'row0_rect=row0', 'row1_rect=row1',
             'row2_rect=row2', 'previous_rect=previous', 'page_rect=page',
             'next_rect=next')
@@ -106,14 +166,35 @@ function Get-SceneOpenCatalogControls {
     )
     $relativePathValue = if ($relativePathEmpty -eq '1') { '' } else { $relativePath }
     return [pscustomobject]@{
+        Mode = $Mode
         RelativePath = $relativePathValue
         RelativePathEmpty = [int]$relativePathEmpty
+        SourceSelected = [int]$fields.source_selected
+        SourcePath = [string]$fields.source_path
         Count = $count
         Page = $page
         PageCount = $pageCount
         Result = $result
         Stale = [int]$stale
         Rows = $rows
+        Path = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $geometry.Groups['path_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['path_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['path_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['path_height'].Value
+        }
+        Confirm = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $geometry.Groups['confirm_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['confirm_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['confirm_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['confirm_height'].Value
+        }
+        Cancel = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $geometry.Groups['cancel_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['cancel_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['cancel_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['cancel_height'].Value
+        }
         Previous = [pscustomobject]@{
             X = Convert-HenkaAutomationNumber $geometry.Groups['previous_x'].Value
             Y = Convert-HenkaAutomationNumber $geometry.Groups['previous_y'].Value
@@ -153,12 +234,13 @@ function Invoke-SceneOpenCatalogPage {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Context,
         [Parameter(Mandatory = $true)][pscustomobject]$Panel,
-        [Parameter(Mandatory = $true)][ValidateSet('previous', 'next')][string]$Direction
+        [Parameter(Mandatory = $true)][ValidateSet('previous', 'next')][string]$Direction,
+        [ValidateSet('open', 'duplicate')][string]$Mode = 'open'
     )
 
-    $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
+    $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode $Mode
     if ($null -eq $catalog -or $catalog.Result -ne 0 -or $catalog.Stale -ne 0) {
-        throw 'The product did not expose a current, successful Open Scene catalog before page navigation.'
+        throw "The product did not expose a current, successful $Mode scene catalog before page navigation."
     }
     $pageDelta = if ($Direction -eq 'next') { 1 } else { -1 }
     $expectedPage = $catalog.Page + $pageDelta
@@ -171,7 +253,7 @@ function Invoke-SceneOpenCatalogPage {
         $control.Y -lt ($Panel.Y - 0.5) -or
         ($control.X + $control.Width) -gt ($Panel.X + $Panel.Width + 0.5) -or
         ($control.Y + $control.Height) -gt ($Panel.Y + $Panel.Height + 0.5)) {
-        throw "The product-reported Open Scene $Direction control was outside visible Object Details."
+        throw "The product-reported $Mode scene $Direction control was outside visible Object Details."
     }
 
     $pageOffset = Get-FileLengthSafe -Path $Context.StdoutPath
@@ -184,15 +266,17 @@ function Invoke-SceneOpenCatalogPage {
             -Pattern ('catalog_page=' + $expectedPage + '\b') `
             -StartingOffset $pageOffset `
             -TimeoutMilliseconds 10000)) {
-        throw "The real Open Scene $Direction control did not advance the catalog page."
+        throw "The real $Mode scene $Direction control did not advance the catalog page."
     }
 
-    $updated = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
+    $updated = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode $Mode
     if ($null -eq $updated -or $updated.Result -ne 0 -or $updated.Stale -ne 0 -or
         $updated.Page -ne $expectedPage -or $updated.PageCount -ne $catalog.PageCount -or
         $updated.RelativePathEmpty -ne $catalog.RelativePathEmpty -or
-        $updated.RelativePath -ne $catalog.RelativePath) {
-        throw "Open Scene $Direction changed the page without preserving the current catalog/path state."
+        $updated.RelativePath -ne $catalog.RelativePath -or
+        $updated.SourceSelected -ne $catalog.SourceSelected -or
+        $updated.SourcePath -ne $catalog.SourcePath) {
+        throw "$Mode scene $Direction changed the page without preserving the current catalog/path/source state."
     }
     return $updated
 }
@@ -260,14 +344,15 @@ function Invoke-SceneOpenCatalogSelection {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Context,
         [Parameter(Mandatory = $true)][string]$RelativePath,
-        [Parameter(Mandatory = $true)][pscustomobject]$Panel
+        [Parameter(Mandatory = $true)][pscustomobject]$Panel,
+        [ValidateSet('open', 'duplicate')][string]$Mode = 'open'
     )
 
     for ($pageAttempt = 0; $pageAttempt -lt 43; $pageAttempt++) {
-        $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
+        $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode $Mode
         if ($null -eq $catalog -or $catalog.Count -le 0 -or
             $catalog.Result -ne 0 -or $catalog.Stale -ne 0) {
-            throw "The product did not expose a current, successful Open Scene catalog."
+            throw "The product did not expose a current, successful $Mode scene catalog."
         }
         foreach ($row in $catalog.Rows) {
             if ([string]::Equals(
@@ -281,30 +366,46 @@ function Invoke-SceneOpenCatalogSelection {
                     $row.Y -lt ($Panel.Y - 0.5) -or
                     ($row.X + $row.Width) -gt ($Panel.X + $Panel.Width + 0.5) -or
                     ($row.Y + $row.Height) -gt ($Panel.Y + $Panel.Height + 0.5)) {
-                    throw "The selected Open Scene catalog row was outside visible Object Details."
+                    throw "The selected $Mode scene catalog row was outside visible Object Details."
                 }
                 $selectionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
                 Send-HenkaAutomationClickAt `
                     -EventPath $Context.AutomationInputPath `
                     -X ($row.X + ($row.Width * 0.5)) `
                     -Y ($row.Y + ($row.Height * 0.5))
-                $selectedPathPattern = New-HenkaScenePathEditorStatePattern `
-                    -Mode 'open' `
-                    -RelativePath $RelativePath
+                $selectedPathPattern = if ($Mode -eq 'open') {
+                    New-HenkaScenePathEditorStatePattern `
+                        -Mode 'open' `
+                        -RelativePath $RelativePath
+                }
+                else {
+                    '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls ' +
+                    '(?=[^\r\n]*\bvisible=1(?:\s|$))' +
+                    '(?=[^\r\n]*\bmode=duplicate(?:\s|$))' +
+                    '(?=[^\r\n]*\bsource_selected=1(?:\s|$))' +
+                    '(?=[^\r\n]*\bsource_path=' + [Regex]::Escape($RelativePath) + '(?:\s|$))' +
+                    '[^\r\n]*$'
+                }
                 if (-not (Wait-FileContainsAfterOffset `
                         -Path $Context.StdoutPath `
                         -Pattern $selectedPathPattern `
                         -StartingOffset $selectionOffset `
                         -TimeoutMilliseconds 10000)) {
-                    throw "A real catalog-row click did not publish the selected canonical scene path."
+                    throw "A real catalog-row click did not publish the selected canonical $Mode scene path."
                 }
-                $selected = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
-                if ($null -eq $selected -or
+                $selected = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode $Mode
+                if ($null -eq $selected -or ($Mode -eq 'open' -and
                     -not [string]::Equals(
                         $selected.RelativePath,
                         $RelativePath,
-                        [System.StringComparison]::OrdinalIgnoreCase)) {
-                    throw "The Open Scene path state did not match the clicked catalog entry."
+                        [System.StringComparison]::OrdinalIgnoreCase)) -or
+                    ($Mode -eq 'duplicate' -and
+                        ($selected.SourceSelected -ne 1 -or
+                         -not [string]::Equals(
+                             $selected.SourcePath,
+                             $RelativePath,
+                             [System.StringComparison]::Ordinal)))) {
+                    throw "The $Mode scene path state did not match the clicked catalog entry."
                 }
                 $selected | Add-Member -NotePropertyName SelectedFromPage `
                     -NotePropertyValue $selectedFromPage
@@ -321,9 +422,262 @@ function Invoke-SceneOpenCatalogSelection {
         $catalog = Invoke-SceneOpenCatalogPage `
             -Context $Context `
             -Panel $Panel `
-            -Direction 'next'
+            -Direction 'next' `
+            -Mode $Mode
     }
-    throw "The packaged Open Scene catalog did not contain the required saved scene '$RelativePath'."
+    throw "The packaged $Mode scene catalog did not contain the required saved scene '$RelativePath'."
+}
+
+function Test-HenkaSceneWorkflowRectInsidePanel {
+    param(
+        [Parameter(Mandatory = $true)][pscustomobject]$Rectangle,
+        [Parameter(Mandatory = $true)][pscustomobject]$Panel
+    )
+
+    return $Rectangle.Width -gt 0.0 -and $Rectangle.Height -gt 0.0 -and
+        $Rectangle.X -ge ($Panel.X - 0.5) -and
+        $Rectangle.Y -ge ($Panel.Y - 0.5) -and
+        ($Rectangle.X + $Rectangle.Width) -le ($Panel.X + $Panel.Width + 0.5) -and
+        ($Rectangle.Y + $Rectangle.Height) -le ($Panel.Y + $Panel.Height + 0.5)
+}
+
+function Invoke-HenkaPackagedDuplicateSceneWorkflow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][hashtable]$Context)
+
+    $runtimeRoot = [System.IO.Path]::GetFullPath([string]$Context.RuntimeDirectory).TrimEnd('\') + '\'
+    $projectManifestPath = [System.IO.Path]::GetFullPath([string]$Context.ProjectManifestPath)
+    $projectRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $projectManifestPath))
+    $projectPrefix = $projectRoot.TrimEnd('\') + '\'
+    $savedScenePath = [System.IO.Path]::GetFullPath([string]$Context.SavedScenePath)
+    $savedSceneRelativePath = [string]$Context.SavedSceneRelativePath
+    if ([string]::IsNullOrWhiteSpace($savedSceneRelativePath) -or
+        -not $projectManifestPath.StartsWith($runtimeRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $savedScenePath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The Duplicate Scene source or project manifest was outside the owned packaged project.'
+    }
+
+    $sourceFullPath = [System.IO.Path]::GetFullPath((Join-Path $projectRoot ($savedSceneRelativePath -replace '/', '\')))
+    if (-not [string]::Equals(
+            $sourceFullPath,
+            $savedScenePath,
+            [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $projectManifestPath -PathType Leaf)) {
+        throw 'The Duplicate Scene relative source did not resolve to the saved scene in the owned project.'
+    }
+
+    $sourceHash = (Get-FileHash -LiteralPath $sourceFullPath -Algorithm SHA256).Hash
+    $manifestHash = (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash
+    if ($sourceHash -ne [string]$Context.SavedSceneHash -or
+        $manifestHash -ne [string]$Context.ProjectManifestHash) {
+        throw 'The saved source or project manifest changed before packaged Duplicate Scene validation.'
+    }
+
+    $destinationRelativePath = 'GoldenPathDuplicateScene.hscene'
+    $destinationFullPath = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $destinationRelativePath))
+    if (-not $destinationFullPath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $destinationFullPath)) {
+        throw 'The Duplicate Scene destination was outside the project or already existed; no overwrite is permitted.'
+    }
+
+    $actionLineMatch = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls [^\r\n]*$'
+    if ($null -eq $actionLineMatch) {
+        throw 'Current Scene Document actions were unavailable before packaged Duplicate Scene.'
+    }
+    $beforeActionFields = ConvertFrom-HenkaSceneDocumentActionControlsLine -Line $actionLineMatch.Value
+    $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
+    $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $beforeActionFields -or $null -eq $actions -or $null -eq $panelMatch) {
+        throw 'Current Duplicate Scene action or visible Object Details geometry was invalid.'
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+    }
+    $duplicateButton = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $actions.Groups['duplicate_scene_x'].Value
+        Y = Convert-HenkaAutomationNumber $actions.Groups['duplicate_scene_y'].Value
+        Width = Convert-HenkaAutomationNumber $actions.Groups['duplicate_scene_width'].Value
+        Height = Convert-HenkaAutomationNumber $actions.Groups['duplicate_scene_height'].Value
+    }
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $duplicateButton -Panel $panel)) {
+        throw 'The product-reported Duplicate Scene control was outside visible Object Details.'
+    }
+
+    $openOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($duplicateButton.X + ($duplicateButton.Width * 0.5)) `
+        -Y ($duplicateButton.Y + ($duplicateButton.Height * 0.5))
+    $duplicateFormPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls ' +
+        '(?=[^\r\n]*\bvisible=1(?:\s|$))(?=[^\r\n]*\bmode=duplicate(?:\s|$))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern $duplicateFormPattern `
+            -StartingOffset $openOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'The real Duplicate Scene control did not open the duplicate path editor.'
+    }
+
+    $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode 'duplicate'
+    $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $catalog -or $catalog.Result -ne 0 -or $catalog.Stale -ne 0 -or
+        $catalog.Count -le 0 -or $catalog.PageCount -le 0 -or
+        $catalog.Page -lt 0 -or $catalog.Page -ge $catalog.PageCount -or
+        $null -eq $panelMatch) {
+        throw 'The real Duplicate Scene catalog did not provide a current valid source list.'
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+    }
+    foreach ($control in @($catalog.Path, $catalog.Confirm, $catalog.Cancel)) {
+        if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $control -Panel $panel)) {
+            throw 'A Duplicate Scene path-editor control escaped visible Object Details.'
+        }
+    }
+
+    $formScreenshot = Join-Path $Context.RuntimeDirectory 'duplicate-scene-source-picker.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath `
+        -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Duplicate Scene source picker' `
+        -DestinationPath $formScreenshot
+
+    $selectedSource = Invoke-SceneOpenCatalogSelection `
+        -Context $Context `
+        -RelativePath $savedSceneRelativePath `
+        -Panel $panel `
+        -Mode 'duplicate'
+    if ($selectedSource.SourceSelected -ne 1 -or
+        -not [string]::Equals(
+            $selectedSource.SourcePath,
+            $savedSceneRelativePath,
+            [System.StringComparison]::Ordinal)) {
+        throw 'A real Duplicate Scene row click did not select the saved source scene.'
+    }
+    $selectedScreenshot = Join-Path $Context.RuntimeDirectory 'duplicate-scene-selected-source.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath `
+        -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Duplicate Scene selected source' `
+        -DestinationPath $selectedScreenshot
+
+    $pathField = $selectedSource.Path
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $pathField -Panel $panel)) {
+        throw 'The product-reported Duplicate Scene destination field was outside visible Object Details.'
+    }
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($pathField.X + ($pathField.Width * 0.5)) `
+        -Y ($pathField.Y + ($pathField.Height * 0.5))
+    Clear-HenkaTextField -EventPath $Context.AutomationInputPath
+    $destinationInputOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationText `
+        -EventPath $Context.AutomationInputPath `
+        -Text $destinationRelativePath
+    $destinationPattern = New-HenkaScenePathEditorStatePattern `
+        -Mode 'duplicate' `
+        -RelativePath $destinationRelativePath
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern $destinationPattern `
+            -StartingOffset $destinationInputOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'The packaged Duplicate Scene destination field did not consume the requested project-relative path.'
+    }
+    $readyCatalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode 'duplicate'
+    if ($null -eq $readyCatalog -or $readyCatalog.RelativePath -ne $destinationRelativePath -or
+        $readyCatalog.SourceSelected -ne 1 -or
+        $readyCatalog.SourcePath -ne $savedSceneRelativePath -or
+        -not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $readyCatalog.Confirm -Panel $panel)) {
+        throw 'Duplicate Scene lost its selected source, destination, or visible Copy action before commit.'
+    }
+
+    if ((Get-FileHash -LiteralPath $sourceFullPath -Algorithm SHA256).Hash -ne $sourceHash -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash -or
+        (Test-Path -LiteralPath $destinationFullPath)) {
+        throw 'Duplicate Scene preflight detected changed source/manifest state or an occupied destination.'
+    }
+    $copyOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt `
+        -EventPath $Context.AutomationInputPath `
+        -X ($readyCatalog.Confirm.X + ($readyCatalog.Confirm.Width * 0.5)) `
+        -Y ($readyCatalog.Confirm.Y + ($readyCatalog.Confirm.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=duplicated result=0 [^\r\n]*$' `
+            -StartingOffset $copyOffset `
+            -TimeoutMilliseconds 15000)) {
+        throw 'The real Duplicate Scene Copy action did not report a successful persistence result.'
+    }
+
+    $resultLineMatch = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=duplicated [^\r\n]*$'
+    $resultFieldNames = @(
+        'action', 'result', 'source_path', 'destination_path',
+        'active_path', 'document_object_count')
+    $resultFields = if ($null -ne $resultLineMatch) {
+        ConvertFrom-HenkaAutomationDiagnosticFields `
+            -Line $resultLineMatch.Value `
+            -EventName 'scene_document_persistence' `
+            -FieldNames $resultFieldNames `
+            -RequiredFieldNames $resultFieldNames
+    }
+    else { $null }
+    if ($null -eq $resultFields -or
+        $resultFields.action -ne 'duplicated' -or $resultFields.result -ne '0' -or
+        $resultFields.source_path -ne $savedSceneRelativePath -or
+        $resultFields.destination_path -ne $destinationRelativePath) {
+        throw 'Duplicate Scene did not report the selected source and destination in product-owned result telemetry.'
+    }
+    if (-not (Test-Path -LiteralPath $destinationFullPath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $sourceFullPath -Algorithm SHA256).Hash -ne $sourceHash -or
+        (Get-FileHash -LiteralPath $destinationFullPath -Algorithm SHA256).Hash -ne $sourceHash -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash) {
+        throw 'The copied scene bytes, original source, or project manifest did not match the pre-operation state.'
+    }
+
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $Context.StdoutPath `
+            -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*$' `
+            -StartingOffset $copyOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw 'The editor did not return to the Scene Document actions after Duplicate Scene completed.'
+    }
+    $afterActionLine = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*$'
+    $afterActionFields = if ($null -ne $afterActionLine) {
+        ConvertFrom-HenkaSceneDocumentActionControlsLine -Line $afterActionLine.Value
+    }
+    else { $null }
+    if ($null -eq $afterActionFields -or
+        -not (Test-HenkaDuplicateSceneEditorStatePreserved `
+            -BeforeActionFields $beforeActionFields `
+            -ResultFields $resultFields `
+            -AfterActionFields $afterActionFields)) {
+        throw 'The duplicate operation changed the active scene path, document count, selection identity, or saved-path state.'
+    }
+
+    $completeScreenshot = Join-Path $Context.RuntimeDirectory 'duplicate-scene-complete.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath `
+        -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Duplicate Scene completed with the active scene preserved' `
+        -DestinationPath $completeScreenshot
+    Write-Output '[pass] Packaged Duplicate Scene copied the selected saved scene through the real editor; active document, source bytes, and manifest remained unchanged.'
 }
 
 function Get-GameAuthoringPhysicsDisclosureControls {
@@ -802,6 +1156,19 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
         Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
     }
+    Invoke-HenkaPackagedDuplicateSceneWorkflow -Context $Context
+
+    $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
+    $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $actions -or $null -eq $panelMatch) {
+        throw 'Fresh Scene Document and Object Details geometry was unavailable after Duplicate Scene completed.'
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $panelMatch.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $panelMatch.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $panelMatch.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
+    }
     $openButton = [pscustomobject]@{
         X = Convert-HenkaAutomationNumber $actions.Groups['open_scene_x'].Value
         Y = Convert-HenkaAutomationNumber $actions.Groups['open_scene_y'].Value
@@ -834,6 +1201,13 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     $unfilteredCatalogCount = $initialCatalog.Count
     $unfilteredCatalogPageCount = $initialCatalog.PageCount
+    $unfilteredFirstPagePaths = @(
+        $initialCatalog.Rows |
+            Where-Object { $_.Path -and $_.Path -ne '<none>' } |
+            ForEach-Object { [string]$_.Path })
+    if ($unfilteredFirstPagePaths.Count -eq 0) {
+        throw 'The initial unfiltered Open Scene page contained no identifiable scene rows.'
+    }
     $pathRects = @(
         [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['path_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['path_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['path_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['path_height'].Value },
         [pscustomobject]@{ X = Convert-HenkaAutomationNumber $pathControls.Groups['open_x'].Value; Y = Convert-HenkaAutomationNumber $pathControls.Groups['open_y'].Value; Width = Convert-HenkaAutomationNumber $pathControls.Groups['open_width'].Value; Height = Convert-HenkaAutomationNumber $pathControls.Groups['open_height'].Value },
@@ -940,8 +1314,10 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw 'Cancel/reopen did not restore the complete, unfiltered Open Scene catalog.'
     }
     $initialPagePaths = @($initialCatalog.Rows | ForEach-Object { $_.Path })
-    if ($initialPagePaths -notcontains $fixtureNames[0]) {
-        throw "The reopened product catalog did not expose its first-page scene: $($fixtureNames[0])"
+    if ($initialPagePaths.Count -ne $unfilteredFirstPagePaths.Count -or
+        [string]::Join("`n", [string[]]$initialPagePaths) -cne
+            [string]::Join("`n", [string[]]$unfilteredFirstPagePaths)) {
+        throw 'Cancel/reopen changed the visible first-page scene membership or order.'
     }
 
     $secondCatalogPage = Invoke-SceneOpenCatalogPage `
@@ -949,17 +1325,24 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         -Panel $panel `
         -Direction 'next'
     $secondPagePaths = @($secondCatalogPage.Rows | ForEach-Object { $_.Path })
+    $visibleCatalogPaths = @($initialPagePaths + $secondPagePaths | Where-Object { $_ -and $_ -ne '<none>' })
+    $uniqueVisibleCatalogPaths = @($visibleCatalogPaths | Select-Object -Unique)
     if ($secondCatalogPage.Page -ne 1 -or
-        $secondPagePaths -notcontains $fixtureNames[-1]) {
-        throw "The reopened product catalog did not expose its second-page scene: $($fixtureNames[-1])"
+        $uniqueVisibleCatalogPaths.Count -ne $initialCatalog.Count -or
+        @($fixtureNames | Where-Object { $visibleCatalogPaths -notcontains $_ }).Count -ne 0) {
+        throw 'The reopened product catalog did not expose every scene, including both pagination fixtures, across its current pages.'
     }
     $returnedToFirstPage = Invoke-SceneOpenCatalogPage `
         -Context $Context `
         -Panel $panel `
         -Direction 'previous'
+    $returnedFirstPagePaths = @($returnedToFirstPage.Rows | ForEach-Object { $_.Path })
     if ($returnedToFirstPage.Page -ne 0 -or
         $returnedToFirstPage.RelativePathEmpty -ne 1 -or
-        $returnedToFirstPage.RelativePath -ne '') {
+        $returnedToFirstPage.RelativePath -ne '' -or
+        $returnedFirstPagePaths.Count -ne $unfilteredFirstPagePaths.Count -or
+        [string]::Join("`n", [string[]]$returnedFirstPagePaths) -cne
+            [string]::Join("`n", [string[]]$unfilteredFirstPagePaths)) {
         throw 'The real Open Scene Previous control did not restore the first unfiltered page.'
     }
     Write-Output '[pass] Packaged Open Scene traversed Previous and Next on the live unfiltered catalog.'
@@ -1307,10 +1690,65 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
 
     $focusControlPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_focus_camera_control entity=' +
         $rowEntity + ' label=Focus_Camera x=(?<x>-?(?:\d+(?:\.\d*)?|\.\d+)) y=(?<y>-?(?:\d+(?:\.\d*)?|\.\d+)) width=(?<width>-?(?:\d+(?:\.\d*)?|\.\d+)) height=(?<height>-?(?:\d+(?:\.\d*)?|\.\d+))\.'
-    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $focusControlPattern -StartingOffset $focusControlStartOffset -TimeoutMilliseconds 10000)) {
-        throw "Selecting the opened-scene entity did not expose the real Focus Camera control."
+    $focusControl = $null
+    $focusControlScrollCount = 0
+    for ($focusScrollAttempt = 0;
+         $focusScrollAttempt -lt 12 -and $null -eq $focusControl;
+         ++$focusScrollAttempt) {
+        if (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $focusControlPattern `
+                -StartingOffset $focusControlStartOffset `
+                -TimeoutMilliseconds 300) {
+            $focusControl = Get-LastLogRegexMatch `
+                -Path $Context.StdoutPath `
+                -Pattern $focusControlPattern
+            if ($null -ne $focusControl) {
+                break
+            }
+        }
+
+        $detailsMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+        if ($null -eq $detailsMatch) {
+            throw "The selected object's visible Object Details viewport was unavailable while navigating to Focus Camera."
+        }
+        $detailsX = Convert-HenkaAutomationNumber $detailsMatch.Groups['x'].Value
+        $detailsY = Convert-HenkaAutomationNumber $detailsMatch.Groups['y'].Value
+        $detailsWidth = Convert-HenkaAutomationNumber $detailsMatch.Groups['width'].Value
+        $detailsHeight = Convert-HenkaAutomationNumber $detailsMatch.Groups['height'].Value
+        if ($detailsWidth -le 0.0 -or $detailsHeight -le 0.0) {
+            throw "The selected object's Object Details viewport has no usable scroll area for Focus Camera."
+        }
+
+        $focusScrollOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+        Send-HenkaAutomationScroll `
+            -EventPath $Context.AutomationInputPath `
+            -X ($detailsX + ($detailsWidth * 0.5)) `
+            -Y ($detailsY + ($detailsHeight * 0.55)) `
+            -WheelDelta -1.0
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $Context.StdoutPath `
+                -Pattern $detailsScrollPattern `
+                -StartingOffset $focusScrollOffset `
+                -TimeoutMilliseconds 5000)) {
+            throw "The product did not report consumption of the Object Details scroll used to reach Focus Camera."
+        }
+        $focusScroll = Get-LastLogRegexMatch `
+            -Path $Context.StdoutPath `
+            -Pattern $detailsScrollPattern
+        if ($null -eq $focusScroll -or $focusScroll.Groups['handled'].Value -ne '1') {
+            throw "The visible Object Details region did not own the scroll input needed to reach Focus Camera."
+        }
+        $focusScrollBefore = Convert-HenkaAutomationNumber $focusScroll.Groups['before'].Value
+        $focusScrollAfter = Convert-HenkaAutomationNumber $focusScroll.Groups['after'].Value
+        if ($focusScrollAfter -le ($focusScrollBefore + 0.01)) {
+            throw "Object Details reached its current scroll boundary before exposing the real Focus Camera control."
+        }
+        $focusControlScrollCount++
     }
-    $focusControl = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $focusControlPattern
+    if ($null -eq $focusControl) {
+        throw "Bounded normal Object Details scrolling did not expose the real Focus Camera control."
+    }
     $detailsMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath
     if ($null -eq $focusControl -or $null -eq $detailsMatch) {
         throw "Focus Camera geometry or its visible Object Details panel was unavailable."
@@ -1343,6 +1781,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
     }
     $focusScreenshot = Join-Path $Context.RuntimeDirectory "open-scene-camera-focused.png"
     $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description "Packaged Open Scene camera focused on selected entity" -DestinationPath $focusScreenshot
+    Write-Output "[pass] Packaged Focus Camera was reached through $focusControlScrollCount consumed Object Details scroll event(s) and changed the selected entity's camera framing."
 
     $expectedLiveCount = [int]$openedAttempt.ActiveDocumentObjectCount + 1
     $actionsPattern = 'scene_document_action_controls visible=1 document_object_count=' + $expectedLiveCount + ' selection_present=1 relative_path_empty=0 .* open_scene_rect='

@@ -174,6 +174,12 @@ path without discarding unsaved in-memory edits. If manifest replacement fails,
 the scene file is moved back and the active path and authoring state remain
 unchanged; a later retry can complete after the failure is removed.
 
+**Duplicate Scene** copies a selected saved `.hscene` to a new project-relative
+path. It never replaces an existing destination and does not change the active
+scene, project startup-scene selection, or current authoring state. When the
+active scene has unsaved edits, the copy contains the last saved file and those
+in-memory edits remain only in the active scene.
+
 The Open Scene form also lists project-relative `.hscene` files in a bounded,
 deterministically sorted catalog with refresh and page navigation. Typing in
 the path field filters the catalog; selecting an entry fills the field, and

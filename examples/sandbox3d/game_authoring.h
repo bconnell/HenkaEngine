@@ -316,6 +316,13 @@ henka_result sandbox3d_game_authoring_move_scene(
     const char* project_root,
     const char* source_relative_path,
     const char* destination_relative_path);
+/* Copies the last saved version of a project scene to a new path without
+ * changing the active document, its dirty state, or startup-scene settings. */
+henka_result sandbox3d_game_authoring_duplicate_scene(
+    sandbox3d_game_authoring* authoring,
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path);
 /* Reports whether the live scene differs from the last successfully saved or
  * loaded scene. The comparison uses the same live-state synchronization and
  * canonical document encoding as Save; an untitled scene is unsaved. */

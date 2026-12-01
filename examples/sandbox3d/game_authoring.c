@@ -1422,6 +1422,62 @@ cleanup:
     return result;
 }
 
+henka_result sandbox3d_game_authoring_duplicate_scene(
+    sandbox3d_game_authoring* authoring,
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path)
+{
+    bool paths_equal = false;
+    henka_result result;
+
+    if (authoring == NULL || project_root == NULL || project_root[0] == '\0' ||
+        source_relative_path == NULL || source_relative_path[0] == '\0' ||
+        destination_relative_path == NULL ||
+        destination_relative_path[0] == '\0' ||
+        sandbox3d_game_authoring_is_play_locked(authoring))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(project_root) >= sizeof(authoring->project_root) ||
+        strlen(source_relative_path) >= sizeof(authoring->relative_path) ||
+        strlen(destination_relative_path) >= sizeof(authoring->relative_path))
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    if (authoring->project_settings_loaded &&
+        strcmp(authoring->project_root, project_root) != 0)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    if (!sandbox3d_game_authoring_path_has_suffix(
+            source_relative_path, ".hscene") ||
+        !sandbox3d_game_authoring_path_has_suffix(
+            destination_relative_path, ".hscene"))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    result = sandbox3d_project_path_equal(
+        source_relative_path, destination_relative_path, &paths_equal);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (paths_equal)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    result = sandbox3d_game_authoring_validate_scene_document_path(
+        project_root, source_relative_path);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    return sandbox3d_project_duplicate_scene_transaction(
+        project_root, source_relative_path, destination_relative_path);
+}
+
 static henka_result sandbox3d_game_authoring_materialize_texture_overrides(
     henka_asset_manager* assets,
     const henka_scene_document_renderer* renderer,

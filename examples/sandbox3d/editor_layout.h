@@ -350,6 +350,7 @@ typedef struct sandbox3d_editor_details_scene_actions_layout
     henka_ui_rect save_as_button;
     henka_ui_rect reload_scene_button;
     henka_ui_rect move_scene_button;
+    henka_ui_rect duplicate_scene_button;
     henka_ui_rect path_label;
     henka_ui_rect path_field;
     henka_ui_rect path_confirm_button;
@@ -368,6 +369,7 @@ typedef struct sandbox3d_editor_details_scene_actions_layout
     bool path_editor_open;
     bool path_editor_open_scene;
     bool path_editor_move_scene;
+    bool path_editor_duplicate_scene;
     bool path_editor_available;
     bool visible;
 } sandbox3d_editor_details_scene_actions_layout;
@@ -388,6 +390,11 @@ henka_result sandbox3d_editor_layout_details_open_scene_catalog(
     bool controls_available,
     sandbox3d_editor_details_scene_actions_layout* out_layout);
 henka_result sandbox3d_editor_layout_details_move_scene_catalog(
+    henka_ui_rect panel_bounds,
+    henka_ui_rect base_scroll_viewport,
+    bool controls_available,
+    sandbox3d_editor_details_scene_actions_layout* out_layout);
+henka_result sandbox3d_editor_layout_details_duplicate_scene_catalog(
     henka_ui_rect panel_bounds,
     henka_ui_rect base_scroll_viewport,
     bool controls_available,

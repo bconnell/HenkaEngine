@@ -28,4 +28,12 @@ henka_result sandbox3d_project_move_scene_transaction(
     const char* manifest_relative_path,
     const henka_settings* candidate_manifest);
 
+/* Copies a saved scene file to a new confined project path. The source and
+ * project manifest remain unchanged; the destination is published atomically
+ * and is never replaced. */
+henka_result sandbox3d_project_duplicate_scene_transaction(
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path);
+
 #endif

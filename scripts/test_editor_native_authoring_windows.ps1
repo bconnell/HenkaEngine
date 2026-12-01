@@ -95,7 +95,7 @@ function Get-SceneDocumentActionControls {
         -RectangleMappings @(
             'save_rect=save', 'save_as_rect=save_as', 'reload_rect=reload',
             'new_scene_rect=new_scene', 'open_scene_rect=open_scene',
-            'move_scene_rect=move_scene')
+            'move_scene_rect=move_scene', 'duplicate_scene_rect=duplicate_scene')
 }
 
 function Get-SceneSaveAsControls {
@@ -2080,6 +2080,7 @@ try {
             SceneName = $sceneName
             SavedScenePath = $savedScenePath
             SavedSceneHash = $savedSceneHash
+            SavedSceneRelativePath = $savedSceneRelativePath
             ProjectManifestPath = $projectManifestPath
             ProjectManifestHash = (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash
         }

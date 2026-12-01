@@ -1533,8 +1533,9 @@ function ConvertFrom-HenkaSceneDocumentActionControlsLine {
 
     $fieldNames = @(
         'visible', 'document_object_count', 'selection_present',
-        'relative_path_empty', 'save_rect', 'save_as_rect', 'reload_rect',
-        'new_scene_rect', 'open_scene_rect', 'move_scene_rect')
+        'relative_path_empty', 'selected_entity', 'save_rect', 'save_as_rect', 'reload_rect',
+        'new_scene_rect', 'open_scene_rect', 'move_scene_rect',
+        'duplicate_scene_rect', 'active_path')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_document_action_controls' `
@@ -1549,7 +1550,7 @@ function ConvertFrom-HenkaSceneDocumentActionControlsLine {
 function ConvertFrom-HenkaScenePathEditorControlsLine {
     param(
         [Parameter(Mandatory = $true)][string]$Line,
-        [Parameter(Mandatory = $true)][ValidateSet('open', 'save_as', 'move')][string]$Mode
+        [Parameter(Mandatory = $true)][ValidateSet('open', 'save_as', 'move', 'duplicate')][string]$Mode
     )
 
     $fieldNames = @(
@@ -1565,7 +1566,7 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
     if ($Mode -eq 'open') {
         $requiredFieldNames += 'startup_rect'
     }
-    if ($Mode -eq 'move') {
+    if ($Mode -in @('move', 'duplicate')) {
         $requiredFieldNames += 'source_selected'
     }
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
@@ -1577,7 +1578,7 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
         $fields.mode -ne $Mode) {
         return $null
     }
-    if ($Mode -eq 'move' -and
+    if ($Mode -in @('move', 'duplicate') -and
         (($fields.source_selected -ne '0' -and
             $fields.source_selected -ne '1') -or
             $null -eq $fields.PSObject.Properties['source_path'] -or
@@ -1591,7 +1592,7 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
 function New-HenkaScenePathEditorStatePattern {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('open', 'save_as', 'move')]
+        [ValidateSet('open', 'save_as', 'move', 'duplicate')]
         [string]$Mode,
         [Parameter(Mandatory = $true)]
         [AllowEmptyString()]

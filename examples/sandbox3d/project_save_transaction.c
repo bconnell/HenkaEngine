@@ -882,3 +882,135 @@ cleanup:
     henka_free(manifest_stage_inner_temp);
     return result;
 }
+
+henka_result sandbox3d_project_duplicate_scene_transaction(
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path)
+{
+    char* source_path = NULL;
+    char* destination_path = NULL;
+    char* stage_relative_path = NULL;
+    char* stage_path = NULL;
+    bool source_exists = false;
+    bool source_regular = false;
+    bool destination_exists = false;
+    bool destination_regular = false;
+    bool stage_reserved = false;
+    henka_result result;
+
+    if (project_root == NULL || project_root[0] == '\0' ||
+        source_relative_path == NULL || source_relative_path[0] == '\0' ||
+        destination_relative_path == NULL ||
+        destination_relative_path[0] == '\0')
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    result = sandbox3d_project_path_validate_no_reparse_ancestors(
+        project_root, source_relative_path);
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_path_validate_no_reparse_ancestors(
+            project_root, destination_relative_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root, source_relative_path, &source_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root, destination_relative_path, &destination_path);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_project_save_paths_equal(source_path, destination_path))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto cleanup;
+    }
+
+    result = sandbox3d_project_save_path_state(
+        source_path, &source_exists, &source_regular);
+    if (result == HENKA_SUCCESS && (!source_exists || !source_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_save_path_state(
+            destination_path, &destination_exists, &destination_regular);
+    }
+    if (result == HENKA_SUCCESS && destination_exists)
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    result = sandbox3d_project_save_reserve_scene_stage(
+        project_root,
+        destination_relative_path,
+        &stage_relative_path,
+        &stage_path);
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    stage_reserved = true;
+    if (sandbox3d_project_save_paths_equal(stage_path, source_path) ||
+        sandbox3d_project_save_paths_equal(stage_path, destination_path))
+    {
+        result = HENKA_ERROR_INVALID_STATE;
+        goto cleanup;
+    }
+
+    result = sandbox3d_project_save_copy_file(source_path, stage_path);
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    /* Recheck the source and destination immediately before publication. */
+    result = sandbox3d_project_save_path_state(
+        source_path, &source_exists, &source_regular);
+    if (result == HENKA_SUCCESS && (!source_exists || !source_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_save_path_state(
+            destination_path, &destination_exists, &destination_regular);
+    }
+    if (result == HENKA_SUCCESS && destination_exists)
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_path_move_no_replace(
+            stage_path, destination_path);
+        if (result == HENKA_SUCCESS)
+        {
+            stage_reserved = false;
+        }
+    }
+
+cleanup:
+    if (stage_reserved)
+    {
+        (void)remove(stage_path);
+    }
+    henka_free(source_path);
+    henka_free(destination_path);
+    henka_free(stage_relative_path);
+    henka_free(stage_path);
+    return result;
+}
