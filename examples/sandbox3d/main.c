@@ -43,6 +43,7 @@
 #include "terrain_scene_transition.h"
 #include "physics_tools.h"
 #include "game_authoring.h"
+#include "project_path.h"
 #include "document_transition.h"
 #include "scene_name_editor.h"
 #include "scene_path_editor.h"
@@ -32414,6 +32415,43 @@ static void sandbox3d_draw_scene_transition_modal(
     }
 }
 
+static void sandbox3d_report_scene_path_move_diagnostic(
+    sandbox3d_state* state,
+    const char* action,
+    const char* reason,
+    henka_result result,
+    const char* source_relative_path,
+    const char* destination_relative_path)
+{
+    const char* active_relative_path;
+    char panel_status[64] = {0};
+    henka_result panel_status_result;
+
+    if (!sandbox3d_automation_input_is_owned())
+    {
+        return;
+    }
+    active_relative_path = sandbox3d_game_authoring_get_relative_path(
+        state->game_authoring);
+    panel_status_result = sandbox3d_scene_path_editor_format_catalog_status(
+        &state->scene_path_editor, panel_status, sizeof(panel_status));
+    printf(
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=%s reason=%s result=%d source_path=%s destination_path=%s active_path=%s document_object_count=%zu panel_status_result=%d panel_status=\"%s\" status_message=\"%s\".\n",
+        action,
+        reason,
+        (int)result,
+        source_relative_path,
+        destination_relative_path,
+        active_relative_path != NULL && active_relative_path[0] != '\0'
+            ? active_relative_path
+            : "<unsaved>",
+        sandbox3d_game_authoring_get_object_count(state->game_authoring),
+        (int)panel_status_result,
+        panel_status_result == HENKA_SUCCESS ? panel_status : "<unavailable>",
+        state->status_message);
+    fflush(stdout);
+}
+
 static void sandbox3d_draw_game_authoring_scene_controls(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -32690,6 +32728,8 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 state->scene_path_editor.selected_source_relative_path;
             const char* destination_relative_path =
                 state->scene_path_editor.relative_path;
+            bool destination_path_equal = false;
+            const char* rejection_reason = NULL;
             if (!moving_scene || source_relative_path[0] == '\0')
             {
                 sandbox3d_set_status(
@@ -32698,13 +32738,45 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     "Select a scene from the list before choosing Move.");
                 return;
             }
-            if (destination_relative_path[0] == '\0' ||
-                strcmp(source_relative_path, destination_relative_path) == 0)
+            if (destination_relative_path[0] == '\0')
             {
                 sandbox3d_set_status(
                     state,
                     true,
                     "Choose a different project-relative .hscene destination.");
+                return;
+            }
+            result = sandbox3d_project_path_equal(
+                source_relative_path,
+                destination_relative_path,
+                &destination_path_equal);
+            if (result != HENKA_SUCCESS)
+            {
+                sandbox3d_set_statusf(
+                    state,
+                    true,
+                    false,
+                    "Move Scene could not compare the selected paths: %s.",
+                    henka_result_to_string(result));
+                rejection_reason = "path_identity_failed";
+            }
+            else if (destination_path_equal)
+            {
+                sandbox3d_set_status(
+                    state,
+                    true,
+                    "Choose a different project-relative .hscene destination.");
+                rejection_reason = "same_path";
+            }
+            if (rejection_reason != NULL)
+            {
+                sandbox3d_report_scene_path_move_diagnostic(
+                    state,
+                    "move_rejected",
+                    rejection_reason,
+                    result,
+                    source_relative_path,
+                    destination_relative_path);
                 return;
             }
             result = sandbox3d_game_authoring_move_scene(
@@ -32718,18 +32790,15 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state,
                     true,
                     false,
-                    "Could not move the selected scene; it remains at its original path: %s.",
+                    "Move Scene could not complete: %s. Check the scene list before retrying.",
                     henka_result_to_string(result));
-                if (sandbox3d_automation_input_is_owned())
-                {
-                    printf(
-                        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=move_failed result=%d source_path=%s destination_path=%s editor_open=%u.\n",
-                        (int)result,
-                        source_relative_path,
-                        destination_relative_path,
-                        state->scene_path_editor.open ? 1U : 0U);
-                    fflush(stdout);
-                }
+                sandbox3d_report_scene_path_move_diagnostic(
+                    state,
+                    "move_failed",
+                    "transaction_failed",
+                    result,
+                    source_relative_path,
+                    destination_relative_path);
                 return;
             }
             if (sandbox3d_automation_input_is_owned())

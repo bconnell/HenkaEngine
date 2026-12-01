@@ -119,8 +119,10 @@ Write-Output ("{0}|{1}|{2}" -f $identity.commit_sha,$identity.source_state,$iden
     Invoke-TestGit -WorkingDirectory $repoA -Arguments @("init", "--quiet") | Out-Null
     Invoke-TestGit -WorkingDirectory $repoA -Arguments @("config", "user.name", "Henka provenance test") | Out-Null
     Invoke-TestGit -WorkingDirectory $repoA -Arguments @("config", "user.email", "henka-provenance@example.invalid") | Out-Null
+    [System.IO.Directory]::CreateDirectory((Join-Path $repoA "scripts")) | Out-Null
     Set-Content -LiteralPath (Join-Path $repoA "source.txt") -Value "base" -NoNewline
-    Invoke-TestGit -WorkingDirectory $repoA -Arguments @("add", "source.txt") | Out-Null
+    Set-Content -LiteralPath (Join-Path $repoA "scripts\checker.ps1") -Value "checker-base" -NoNewline
+    Invoke-TestGit -WorkingDirectory $repoA -Arguments @("add", "source.txt", "scripts/checker.ps1") | Out-Null
     Invoke-TestGit -WorkingDirectory $repoA -Arguments @(
         "-c", "user.name=Henka provenance test",
         "-c", "user.email=henka-provenance@example.invalid",
@@ -135,6 +137,35 @@ Write-Output ("{0}|{1}|{2}" -f $identity.commit_sha,$identity.source_state,$iden
         "Cloned provenance fixtures must share the same HEAD."
     Assert-Test ($cleanA.source_identity -eq $cleanB.source_identity) `
         "Equivalent clean source trees must share a source identity."
+
+    $checkerPath = Join-Path $repoA "scripts\checker.ps1"
+    $buildProvenance = [pscustomobject]@{
+        commit_sha = $cleanA.commit_sha
+        source_state = $cleanA.source_state
+        source_identity = $cleanA.source_identity
+    }
+    $exactRelationship = Get-HenkaValidationSourceRelationship `
+        -RepoRoot $repoA -BuildProvenance $buildProvenance -CheckerPaths @($checkerPath)
+    Assert-Test ($exactRelationship.compatible -and $exactRelationship.classification -eq "EXACT_SOURCE") `
+        "An unchanged product and checker must retain exact-source provenance."
+
+    Set-Content -LiteralPath $checkerPath -Value "checker-revised" -NoNewline
+    $checkerOnlyRelationship = Get-HenkaValidationSourceRelationship `
+        -RepoRoot $repoA -BuildProvenance $buildProvenance -CheckerPaths @($checkerPath)
+    Assert-Test ($checkerOnlyRelationship.compatible -and
+        $checkerOnlyRelationship.classification -eq "CHECKER_ONLY" -and
+        $checkerOnlyRelationship.changed_checker_paths.Count -eq 1 -and
+        $checkerOnlyRelationship.changed_checker_paths[0] -eq "scripts/checker.ps1") `
+        "A same-HEAD clean product build may pair with a changed, explicitly enumerated checker."
+
+    Set-Content -LiteralPath (Join-Path $repoA "source.txt") -Value "product-revised" -NoNewline
+    $changedProductRelationship = Get-HenkaValidationSourceRelationship `
+        -RepoRoot $repoA -BuildProvenance $buildProvenance -CheckerPaths @($checkerPath)
+    Assert-Test (-not $changedProductRelationship.compatible -and
+        $changedProductRelationship.classification -eq "NON_CHECKER_SOURCE_CHANGE") `
+        "A production-source change must not be certified by the checker-only exception."
+    Set-Content -LiteralPath (Join-Path $repoA "source.txt") -Value "base" -NoNewline
+    Set-Content -LiteralPath $checkerPath -Value "checker-base" -NoNewline
 
     Set-Content -LiteralPath (Join-Path $repoA "source.txt") -Value "dirty-a" -NoNewline
     Set-Content -LiteralPath (Join-Path $repoB "source.txt") -Value "dirty-b" -NoNewline

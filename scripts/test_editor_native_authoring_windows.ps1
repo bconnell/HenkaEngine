@@ -441,6 +441,15 @@ try {
         throw "The selected Sandbox build provenance is missing its required identity fields."
     }
     $currentSourceIdentity = Get-HenkaSourceIdentity -RepoRoot $repoRoot
+    $checkerPaths = @(
+        $PSCommandPath,
+        (Join-Path $repoRoot "scripts\henka_script_common.ps1"),
+        (Join-Path $repoRoot "scripts\henka_ui_automation_helpers.ps1"),
+        (Join-Path $repoRoot "scripts\henka_packaged_startup_readiness.ps1"),
+        (Join-Path $repoRoot "scripts\henka_packaged_scene_open_workflow.ps1"),
+        (Join-Path $repoRoot "scripts\henka_packaged_script_editor_workflow.ps1"),
+        (Join-Path $repoRoot "scripts\test_source_provenance_windows.ps1")
+    )
     $buildRootPrefix = [System.IO.Path]::GetFullPath($buildRoot).TrimEnd('\') + '\'
     $executableFullPath = [System.IO.Path]::GetFullPath($executable)
     $buildExecutableRelativePath = [string]$buildProvenance.executable_relative_path
@@ -460,11 +469,13 @@ try {
         $executableFullPath,
         $buildExecutableFullPath,
         [System.StringComparison]::OrdinalIgnoreCase)
-    if ([string]$buildProvenance.commit_sha -ne [string]$currentSourceIdentity.commit_sha -or
-        [string]$buildProvenance.source_state -ne [string]$currentSourceIdentity.source_state -or
-        [string]$buildProvenance.source_identity -ne [string]$currentSourceIdentity.source_identity -or
+    $sourceRelationship = Get-HenkaValidationSourceRelationship `
+        -RepoRoot $repoRoot `
+        -BuildProvenance $buildProvenance `
+        -CheckerPaths $checkerPaths
+    if (-not $sourceRelationship.compatible -or
         [string]$buildProvenance.executable_sha256 -ne $buildExecutableHash) {
-        throw "Canonical build provenance does not match the current source and recorded executable."
+        throw "Canonical product provenance cannot be paired with this checker candidate ($($sourceRelationship.classification)): $($sourceRelationship.reason)"
     }
     if ($isBuildExecutable -and $buildExecutableHash -ne $inputExecutableHash.ToLowerInvariant()) {
         throw "The selected build executable does not match canonical build provenance."
@@ -489,9 +500,9 @@ try {
         }
         $expectedPackageFields = [ordered]@{
             'Package schema' = '5'
-            'Source commit' = [string]$currentSourceIdentity.commit_sha
-            'Source state' = [string]$currentSourceIdentity.source_state
-            'Source identity' = [string]$currentSourceIdentity.source_identity
+            'Source commit' = [string]$buildProvenance.commit_sha
+            'Source state' = [string]$buildProvenance.source_state
+            'Source identity' = [string]$buildProvenance.source_identity
             'Build configuration' = [string]$buildProvenance.configuration
             'Source executable' = ([string]$buildProvenance.executable_relative_path).Replace('\', '/')
             'Source executable SHA-256' = $buildExecutableHash
@@ -506,14 +517,6 @@ try {
             }
         }
     }
-    $checkerPaths = @(
-        $PSCommandPath,
-        (Join-Path $repoRoot "scripts\henka_script_common.ps1"),
-        (Join-Path $repoRoot "scripts\henka_ui_automation_helpers.ps1"),
-        (Join-Path $repoRoot "scripts\henka_packaged_startup_readiness.ps1"),
-        (Join-Path $repoRoot "scripts\henka_packaged_scene_open_workflow.ps1"),
-        (Join-Path $repoRoot "scripts\henka_packaged_script_editor_workflow.ps1")
-    )
     $checkerFiles = @(
         foreach ($checkerPath in $checkerPaths) {
             if (-not (Test-Path -LiteralPath $checkerPath -PathType Leaf)) {
@@ -526,7 +529,7 @@ try {
         }
     )
     $validationProvenance = [ordered]@{
-        schema_version = 2
+        schema_version = 3
         run_id = $runId
         recorded_utc = (Get-Date).ToUniversalTime().ToString("o")
         product = [ordered]@{
@@ -542,6 +545,7 @@ try {
             build_configuration = $buildProvenance.configuration
             build_executable_relative_path = $buildProvenance.executable_relative_path
             build_executable_sha256 = $buildProvenance.executable_sha256
+            executable_sha256 = $inputExecutableHash
             package_info_path = if ($null -ne $packageInfoText) { $packageInfoPath } else { $null }
             package_info_sha256 = if ($null -ne $packageInfoText) { (Get-FileHash -LiteralPath $packageInfoPath -Algorithm SHA256).Hash } else { $null }
             package_info_text = $packageInfoText
@@ -550,6 +554,9 @@ try {
             commit_sha = $currentSourceIdentity.commit_sha
             source_state = $currentSourceIdentity.source_state
             source_identity = $currentSourceIdentity.source_identity
+            product_source_relationship = $sourceRelationship.classification
+            product_source_unchanged = $sourceRelationship.compatible
+            changed_checker_paths = @($sourceRelationship.changed_checker_paths)
         }
         checker = [ordered]@{
             entry_script = $PSCommandPath
@@ -955,6 +962,113 @@ try {
         throw "The Move Scene destination edit did not update authoritative form state while retaining source identity."
     }
     $moveControls = Get-SceneMoveControls -Path $stdoutPath
+
+    # A case-only spelling is the same project path on Windows. Exercise the
+    # real form and Move button so the editor's early validation uses the same
+    # canonical path identity rule as the authoring transaction.
+    $samePathDestination = $savedSceneRelativePath.ToUpperInvariant()
+    $samePathFieldOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveControls.Groups['path_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveControls.Groups['path_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_height'].Value) * 0.5)) `
+        -Purpose 'Focus the Move Scene field for the same-path negative control' | Out-Null
+    Clear-HenkaTextField -EventPath $automationInputPath
+    Send-HenkaAutomationText -EventPath $automationInputPath -Text $samePathDestination
+    $samePathEditedPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=move .* relative_path=' +
+        [Regex]::Escape($samePathDestination) + ' source_selected=1 source_path=' +
+        [Regex]::Escape($savedSceneRelativePath) + ' catalog_count='
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $samePathEditedPattern `
+            -StartingOffset $samePathFieldOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The Move Scene form did not accept the case-equivalent path for its rejection test."
+    }
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
+    $manifestHashBeforeSamePath = if (Test-Path -LiteralPath $projectManifestPath -PathType Leaf) {
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash
+    }
+    else {
+        ''
+    }
+    $samePathApplyOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveControls.Groups['move_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['move_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveControls.Groups['move_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['move_height'].Value) * 0.5)) `
+        -Purpose 'Reject the case-equivalent destination through the real Move control' | Out-Null
+    $moveSamePathObserved = Wait-FileContainsAfterOffset `
+        -Path $stdoutPath `
+        -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=move_(?:rejected|failed) ' `
+        -StartingOffset $samePathApplyOffset `
+        -TimeoutMilliseconds 10000
+    if (-not $moveSamePathObserved) {
+        throw "The real Move control produced no bounded result for the equivalent-path rejection."
+    }
+    $moveSamePathOutcome = Get-LastLogRegexMatch -Path $stdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=move_(?<outcome>rejected|failed) [^\r\n]*$'
+    if ($null -eq $moveSamePathOutcome) {
+        throw "The equivalent-path Move result was not available in current product diagnostics."
+    }
+    if (-not (Test-Path -LiteralPath $savedScenePath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash -ne $savedSceneHash -or
+        (Test-Path -LiteralPath $moveScenePath -PathType Leaf)) {
+        throw "The equivalent-path Move attempt changed or removed the authored scene file."
+    }
+    $manifestHashAfterSamePath = if (Test-Path -LiteralPath $projectManifestPath -PathType Leaf) {
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash
+    }
+    else {
+        ''
+    }
+    if ($manifestHashAfterSamePath -ne $manifestHashBeforeSamePath) {
+        throw "The equivalent-path Move attempt changed the project manifest."
+    }
+    if ($moveSamePathOutcome.Groups['outcome'].Value -ne 'rejected' -or
+        $moveSamePathOutcome.Value -notmatch ('source_path=' + [Regex]::Escape($savedSceneRelativePath) +
+            ' destination_path=' + [Regex]::Escape($samePathDestination) +
+            ' active_path=' + [Regex]::Escape($savedSceneRelativePath) +
+            ' document_object_count=' + $moveSceneObjectCount +
+            ' panel_status_result=0 panel_status="' + [Regex]::Escape('Choose a different project-relative .hscene destination.') + '"' +
+            ' status_message="' + [Regex]::Escape('Choose a different project-relative .hscene destination.') + '"\.')) {
+        throw "The editor did not reject the equivalent path with the specific same-destination message; the current result was: $($moveSamePathOutcome.Value)"
+    }
+    $moveSamePathScreenshotPath = Join-Path $runtimeDirectory 'move-same-path-rejected.png'
+    $null = Save-HenkaProductFramebufferScreenshot `
+        -Process $capturedProcess.Process `
+        -StdoutPath $stdoutPath `
+        -CaptureDirectory $frameCaptureDirectory `
+        -RequestFile $frameCaptureRequestPath `
+        -Description 'Packaged Move Scene rejection of a case-equivalent destination' `
+        -DestinationPath $moveSamePathScreenshotPath
+
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
+    $restoreDestinationOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaObservedAutomationClick `
+        -EventPath $automationInputPath `
+        -StdoutPath $stdoutPath `
+        -X ((Convert-HenkaAutomationNumber $moveControls.Groups['path_x'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_width'].Value) * 0.5)) `
+        -Y ((Convert-HenkaAutomationNumber $moveControls.Groups['path_y'].Value) +
+            ((Convert-HenkaAutomationNumber $moveControls.Groups['path_height'].Value) * 0.5)) `
+        -Purpose 'Restore the valid Move Scene destination after the negative control' | Out-Null
+    Clear-HenkaTextField -EventPath $automationInputPath
+    Send-HenkaAutomationText -EventPath $automationInputPath -Text $moveSceneRelativePath
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $destinationEditedPattern `
+            -StartingOffset $restoreDestinationOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The Move Scene form did not restore the valid destination after the negative control."
+    }
+    $moveControls = Get-SceneMoveControls -Path $stdoutPath
     $moveFormScreenshotPath = Join-Path $runtimeDirectory 'move-scene-ready.png'
     $null = Save-HenkaProductFramebufferScreenshot `
         -Process $capturedProcess.Process `
@@ -1058,7 +1172,7 @@ try {
         -RequestFile $frameCaptureRequestPath `
         -Description 'Packaged authored scene after Move and Reload' `
         -DestinationPath $movedSceneScreenshotPath
-    Write-Output "[pass] Packaged Move Scene selected the authored document through the live catalog, changed its project-relative path through the product field, preserved its bytes and startup setting, updated the active path, and reloaded it. Screenshots: $moveFormScreenshotPath; $movedSceneScreenshotPath"
+    Write-Output "[pass] Packaged Move Scene selected the authored document through the live catalog, rejected a case-equivalent destination without changing the scene or project manifest, changed its project-relative path through the product field, preserved its bytes and startup setting, updated the active path, and reloaded it. Screenshots: $moveSamePathScreenshotPath; $moveFormScreenshotPath; $movedSceneScreenshotPath"
 
     $transientSceneName = $sceneName + " Draft"
     $sceneNameControls = Get-SceneNameControls -Path $stdoutPath

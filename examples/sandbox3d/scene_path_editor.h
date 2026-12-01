@@ -66,6 +66,10 @@ henka_result sandbox3d_scene_path_editor_get_catalog_signature(
     const sandbox3d_scene_path_editor* editor,
     char* out_signature,
     size_t signature_capacity);
+henka_result sandbox3d_scene_path_editor_format_catalog_status(
+    const sandbox3d_scene_path_editor* editor,
+    char* out_status,
+    size_t status_capacity);
 henka_result sandbox3d_scene_path_editor_draw(
     sandbox3d_scene_path_editor* editor,
     henka_ui_context* ui,

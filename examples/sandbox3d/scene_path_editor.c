@@ -1,4 +1,5 @@
 #include "scene_path_editor.h"
+#include "project_path.h"
 
 #include <stdio.h>
 #include <stdint.h>
@@ -406,6 +407,116 @@ henka_result sandbox3d_scene_path_editor_get_catalog_signature(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_scene_path_editor_format_catalog_status(
+    const sandbox3d_scene_path_editor* editor,
+    char* out_status,
+    size_t status_capacity)
+{
+    const char* status = NULL;
+    size_t scene_count = 0U;
+    size_t source_length;
+    size_t destination_length;
+    henka_result refresh_result = HENKA_SUCCESS;
+    bool stale = false;
+    int written;
+
+    if (editor == NULL || out_status == NULL || status_capacity == 0U ||
+        (editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN &&
+         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    out_status[0] = '\0';
+    sandbox3d_scene_path_editor_get_catalog_state(
+        editor, &scene_count, NULL, NULL, &refresh_result, &stale);
+
+    if (refresh_result != HENKA_SUCCESS)
+    {
+        status = stale
+            ? "Refresh failed; stale list."
+            : "Scene list unavailable.";
+    }
+    else if (editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE)
+    {
+        source_length = sandbox3d_scene_path_editor_bounded_length(
+            editor->selected_source_relative_path,
+            sizeof(editor->selected_source_relative_path));
+        destination_length = sandbox3d_scene_path_editor_bounded_length(
+            editor->relative_path, sizeof(editor->relative_path));
+
+        if (source_length == 0U)
+        {
+            status = "Select a source scene to move.";
+        }
+        else if (source_length >=
+                     sizeof(editor->selected_source_relative_path) ||
+                 destination_length >= sizeof(editor->relative_path))
+        {
+            status = "Destination path could not be compared.";
+        }
+        else if (destination_length == 0U)
+        {
+            status = "Source selected; enter destination.";
+        }
+        else
+        {
+            bool same_path = false;
+            const henka_result compare_result = sandbox3d_project_path_equal(
+                editor->selected_source_relative_path,
+                editor->relative_path,
+                &same_path);
+            if (compare_result != HENKA_SUCCESS)
+            {
+                status = "Destination path could not be compared.";
+            }
+            else if (same_path)
+            {
+                status = "Choose a different project-relative .hscene destination.";
+            }
+            else
+            {
+                status = "Destination ready; choose Move.";
+            }
+        }
+    }
+    else if (scene_count == 0U && editor->relative_path[0] != '\0')
+    {
+        status = "No matching scenes.";
+    }
+    else if (scene_count == 0U)
+    {
+        status = "No scenes found.";
+    }
+    else if (editor->relative_path[0] != '\0')
+    {
+        written = snprintf(out_status, status_capacity, "%zu matches", scene_count);
+        if (written < 0 || (size_t)written >= status_capacity)
+        {
+            out_status[0] = '\0';
+            return HENKA_ERROR_LIMIT;
+        }
+        return HENKA_SUCCESS;
+    }
+    else
+    {
+        written = snprintf(out_status, status_capacity, "%zu scenes", scene_count);
+        if (written < 0 || (size_t)written >= status_capacity)
+        {
+            out_status[0] = '\0';
+            return HENKA_ERROR_LIMIT;
+        }
+        return HENKA_SUCCESS;
+    }
+
+    written = snprintf(out_status, status_capacity, "%s", status);
+    if (written < 0 || (size_t)written >= status_capacity)
+    {
+        out_status[0] = '\0';
+        return HENKA_ERROR_LIMIT;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_scene_path_editor_draw(
     sandbox3d_scene_path_editor* editor,
     henka_ui_context* ui,
@@ -508,39 +619,11 @@ henka_result sandbox3d_scene_path_editor_draw(
             sandbox3d_scene_path_editor_get_catalog_state(
                 editor, &scene_count, &page, &page_count, NULL, NULL);
             editor->catalog_page = page;
-            if (editor->catalog_result != HENKA_SUCCESS)
+            result = sandbox3d_scene_path_editor_format_catalog_status(
+                editor, status, sizeof(status));
+            if (result != HENKA_SUCCESS)
             {
-                (void)snprintf(status, sizeof(status),
-                    editor->catalog_stale
-                        ? "Refresh failed; stale list."
-                        : "Scene list unavailable.");
-            }
-            else if (moving_scene &&
-                editor->selected_source_relative_path[0] != '\0')
-            {
-                (void)snprintf(status, sizeof(status),
-                    "Source selected; enter destination.");
-            }
-            else if (moving_scene)
-            {
-                (void)snprintf(status, sizeof(status),
-                    "Select a source scene to move.");
-            }
-            else if (scene_count == 0U && editor->relative_path[0] != '\0')
-            {
-                (void)snprintf(status, sizeof(status), "No matching scenes.");
-            }
-            else if (scene_count == 0U)
-            {
-                (void)snprintf(status, sizeof(status), "No scenes found.");
-            }
-            else if (editor->relative_path[0] != '\0')
-            {
-                (void)snprintf(status, sizeof(status), "%zu matches", scene_count);
-            }
-            else
-            {
-                (void)snprintf(status, sizeof(status), "%zu scenes", scene_count);
+                return result;
             }
             result = henka_ui_label(
                 ui,

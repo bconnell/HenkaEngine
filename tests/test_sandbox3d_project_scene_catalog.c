@@ -649,6 +649,7 @@ int main(void)
         size_t page_count = 0U;
         const char* const source_path = "Nested/Beta.HSCENE";
         const char* const destination_path = "Archive/renamed.hscene";
+        char panel_status[96] = {0};
 
         if (sandbox3d_scene_path_editor_get_catalog_signature(
                 &path_editor,
@@ -670,10 +671,59 @@ int main(void)
             goto cleanup;
         }
 
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status,
+                "Choose a different project-relative .hscene destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify its source-equal destination\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Source selected; enter destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify the missing destination\n");
+            goto cleanup;
+        }
+        memcpy(path_editor.relative_path, destination_path,
+            sizeof("Archive/renamed.hscene"));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Destination ready; choose Move.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify a distinct ready destination\n");
+            goto cleanup;
+        }
+#if defined(_WIN32)
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, "nested\\beta.hscene",
+            sizeof("nested\\beta.hscene"));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status,
+                "Choose a different project-relative .hscene destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel disagreed with Windows path identity\n");
+            goto cleanup;
+        }
         memset(path_editor.relative_path, 0,
             sizeof(path_editor.relative_path));
         memcpy(path_editor.relative_path, destination_path,
             sizeof("Archive/renamed.hscene"));
+#endif
         sandbox3d_scene_path_editor_get_catalog_state(
             &path_editor, &scene_count, NULL, &page_count, NULL, NULL);
         if (scene_count != 4U || page_count != 2U ||
