@@ -27112,6 +27112,16 @@ static henka_result sandbox3d_details_scene_actions_layout_for_state(
             state->game_authoring != NULL,
             out_layout);
     }
+    if (state->scene_path_editor.open &&
+        state->scene_path_editor.mode ==
+            SANDBOX3D_SCENE_PATH_EDITOR_MODE_DUPLICATE)
+    {
+        return sandbox3d_editor_layout_details_duplicate_scene_catalog(
+            layout->object_details_panel,
+            sandbox3d_details_base_content_bounds(state, layout),
+            state->game_authoring != NULL,
+            out_layout);
+    }
     return sandbox3d_editor_layout_details_scene_actions(
         layout->object_details_panel,
         sandbox3d_details_base_content_bounds(state, layout),
@@ -32478,8 +32488,11 @@ static void sandbox3d_draw_game_authoring_scene_controls(
             SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN;
         const bool moving_scene = state->scene_path_editor.mode ==
             SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE;
-        const char* path_editor_mode = moving_scene
-            ? "move" : (opening_scene ? "open" : "save_as");
+        const bool duplicating_scene = state->scene_path_editor.mode ==
+            SANDBOX3D_SCENE_PATH_EDITOR_MODE_DUPLICATE;
+        const char* path_editor_mode = duplicating_scene
+            ? "duplicate" : (moving_scene
+                ? "move" : (opening_scene ? "open" : "save_as"));
         sandbox3d_scene_path_editor_action path_action =
             SANDBOX3D_SCENE_PATH_EDITOR_ACTION_NONE;
 
@@ -32825,18 +32838,116 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 state, false, "Scene moved to the selected project path.");
             return;
         }
+        if (path_action ==
+            SANDBOX3D_SCENE_PATH_EDITOR_ACTION_DUPLICATE)
+        {
+            const char* source_relative_path =
+                state->scene_path_editor.selected_source_relative_path;
+            const char* destination_relative_path =
+                state->scene_path_editor.relative_path;
+            bool destination_path_equal = false;
+
+            if (!duplicating_scene || source_relative_path[0] == '\0')
+            {
+                sandbox3d_set_status(
+                    state,
+                    true,
+                    "Select a saved scene from the list before choosing Copy.");
+                return;
+            }
+            if (destination_relative_path[0] == '\0')
+            {
+                sandbox3d_set_status(
+                    state,
+                    true,
+                    "Choose a project-relative .hscene destination for the copy.");
+                return;
+            }
+            result = sandbox3d_project_path_equal(
+                source_relative_path,
+                destination_relative_path,
+                &destination_path_equal);
+            if (result != HENKA_SUCCESS)
+            {
+                sandbox3d_set_statusf(
+                    state,
+                    true,
+                    false,
+                    "Copy Scene could not compare the selected paths: %s.",
+                    henka_result_to_string(result));
+                return;
+            }
+            if (destination_path_equal)
+            {
+                sandbox3d_set_status(
+                    state,
+                    true,
+                    "Choose a different destination so the saved scene remains unchanged.");
+                return;
+            }
+            result = sandbox3d_game_authoring_duplicate_scene(
+                state->game_authoring,
+                henka_engine_get_user_data_base_path(engine),
+                source_relative_path,
+                destination_relative_path);
+            if (result != HENKA_SUCCESS)
+            {
+                sandbox3d_set_statusf(
+                    state,
+                    true,
+                    false,
+                    "Scene copy could not complete: %s. The active scene remains unchanged.",
+                    henka_result_to_string(result));
+                if (sandbox3d_automation_input_is_owned())
+                {
+                    printf(
+                        "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=duplicate_failed result=%d source_path=%s destination_path=%s.\n",
+                        (int)result,
+                        source_relative_path,
+                        destination_relative_path);
+                    fflush(stdout);
+                }
+                return;
+            }
+            if (sandbox3d_automation_input_is_owned())
+            {
+                const char* active_relative_path =
+                    sandbox3d_game_authoring_get_relative_path(
+                        state->game_authoring);
+                printf(
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=duplicated result=0 source_path=%s destination_path=%s active_path=%s document_object_count=%zu.\n",
+                    source_relative_path,
+                    destination_relative_path,
+                    active_relative_path != NULL &&
+                            active_relative_path[0] != '\0'
+                        ? active_relative_path
+                        : "<unsaved>",
+                    sandbox3d_game_authoring_get_object_count(
+                        state->game_authoring));
+                fflush(stdout);
+            }
+            sandbox3d_scene_path_editor_reset(&state->scene_path_editor);
+            memset(&state->game_authoring_scene_actions_report, 0,
+                sizeof(state->game_authoring_scene_actions_report));
+            sandbox3d_set_status(
+                state, false,
+                "Scene copy created; the active scene remains unchanged.");
+            return;
+        }
         if (path_action == SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SAVE)
         {
             const char* relative_path;
 
-            if (opening_scene || moving_scene)
+            if (opening_scene || moving_scene || duplicating_scene)
             {
                 sandbox3d_set_status(
                     state,
                     true,
                     opening_scene
                         ? "The Open Scene form cannot save a scene."
-                        : "The Move Scene form cannot save a scene.");
+                        : (moving_scene
+                            ? "The Move Scene form cannot save a scene."
+                            : "The Duplicate Scene form cannot save the active scene."));
                 return;
             }
             result = sandbox3d_game_authoring_save_as(
@@ -32906,6 +33017,8 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 actions_layout->reload_scene_button;
             const henka_ui_rect move_scene_bounds =
                 actions_layout->move_scene_button;
+            const henka_ui_rect duplicate_scene_bounds =
+                actions_layout->duplicate_scene_button;
             const henka_entity selected_entity =
                 sandbox3d_get_real_selected_entity(state);
             const char* scene_relative_path =
@@ -32939,12 +33052,13 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     action_state_signature))
             {
                 printf(
-                    "HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 document_object_count=%zu selection_present=%u relative_path_empty=%u save_rect=%.1f,%.1f,%.1f,%.1f save_as_rect=%.1f,%.1f,%.1f,%.1f reload_rect=%.1f,%.1f,%.1f,%.1f new_scene_rect=%.1f,%.1f,%.1f,%.1f open_scene_rect=%.1f,%.1f,%.1f,%.1f move_scene_rect=%.1f,%.1f,%.1f,%.1f.\n",
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 document_object_count=%zu selection_present=%u relative_path_empty=%u selected_entity=%llu save_rect=%.1f,%.1f,%.1f,%.1f save_as_rect=%.1f,%.1f,%.1f,%.1f reload_rect=%.1f,%.1f,%.1f,%.1f new_scene_rect=%.1f,%.1f,%.1f,%.1f open_scene_rect=%.1f,%.1f,%.1f,%.1f move_scene_rect=%.1f,%.1f,%.1f,%.1f duplicate_scene_rect=%.1f,%.1f,%.1f,%.1f active_path=%s.\n",
                     document_object_count,
                     selected_entity != HENKA_INVALID_ENTITY ? 1U : 0U,
                     scene_relative_path != NULL && scene_relative_path[0] == '\0'
                         ? 1U
                         : 0U,
+                    (unsigned long long)selected_entity,
                     save_bounds.x,
                     save_bounds.y,
                     save_bounds.width,
@@ -32968,7 +33082,14 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     move_scene_bounds.x,
                     move_scene_bounds.y,
                     move_scene_bounds.width,
-                    move_scene_bounds.height);
+                    move_scene_bounds.height,
+                    duplicate_scene_bounds.x,
+                    duplicate_scene_bounds.y,
+                    duplicate_scene_bounds.width,
+                    duplicate_scene_bounds.height,
+                    scene_relative_path != NULL && scene_relative_path[0] != '\0'
+                        ? scene_relative_path
+                        : "<unsaved>");
                 fflush(stdout);
             }
             if (henka_ui_button(
@@ -33158,6 +33279,51 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                         sandbox3d_set_statusf(
                             state,
                             false,
+                            false,
+                            "Scene list unavailable; refresh it before choosing a source: %s.",
+                            henka_result_to_string(catalog_result));
+                    }
+                }
+            }
+            if (henka_ui_button(
+                    state->ui,
+                    "game_authoring_duplicate_scene",
+                    duplicate_scene_bounds,
+                    "Duplicate"))
+            {
+                if (sandbox3d_game_authoring_is_play_locked(
+                        state->game_authoring))
+                {
+                    sandbox3d_set_status(
+                        state,
+                        true,
+                        "Stop Play before duplicating a saved scene.");
+                }
+                else if (sandbox3d_scene_path_editor_begin(
+                             &state->scene_path_editor,
+                             SANDBOX3D_SCENE_PATH_EDITOR_MODE_DUPLICATE) ==
+                    HENKA_SUCCESS)
+                {
+                    const henka_result catalog_result =
+                        sandbox3d_scene_path_editor_refresh_catalog(
+                            &state->scene_path_editor,
+                            henka_engine_get_user_data_base_path(engine));
+                    memset(
+                        &state->game_authoring_scene_actions_report,
+                        0,
+                        sizeof(state->game_authoring_scene_actions_report));
+                    if (catalog_result == HENKA_SUCCESS)
+                    {
+                        sandbox3d_set_status(
+                            state,
+                            false,
+                            "Select a saved scene, then choose a destination for its copy.");
+                    }
+                    else
+                    {
+                        sandbox3d_set_statusf(
+                            state,
+                            true,
                             false,
                             "Scene list unavailable; refresh it before choosing a source: %s.",
                             henka_result_to_string(catalog_result));

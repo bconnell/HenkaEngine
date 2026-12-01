@@ -333,12 +333,14 @@ try {
         throw 'Reordered Save As controls did not preserve their actual fields.'
     }
 
-    $reorderedSceneActionsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls open_scene_rect=810,20,70,28 visible=1 move_scene_rect=890,20,70,28 new_scene_rect=650,20,70,28 reload_rect=570,20,70,28 document_object_count=2 save_as_rect=490,20,70,28 selection_present=1 relative_path_empty=0 save_rect=410,20,70,28.'
+    $reorderedSceneActionsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls open_scene_rect=810,20,70,28 visible=1 move_scene_rect=890,20,70,28 duplicate_scene_rect=970,20,70,28 new_scene_rect=650,20,70,28 reload_rect=570,20,70,28 document_object_count=2 save_as_rect=490,20,70,28 selection_present=1 relative_path_empty=0 selected_entity=4242 save_rect=410,20,70,28 active_path=Project Scenes\Current Scene.hscene.'
     $reorderedSceneActions = ConvertFrom-HenkaSceneDocumentActionControlsLine `
         -Line $reorderedSceneActionsLine
     if ($null -eq $reorderedSceneActions -or
         $reorderedSceneActions.document_object_count -ne '2' -or
-        $reorderedSceneActions.selection_present -ne '1') {
+        $reorderedSceneActions.selection_present -ne '1' -or
+        $reorderedSceneActions.selected_entity -ne '4242' -or
+        $reorderedSceneActions.active_path -ne 'Project Scenes\Current Scene.hscene') {
         throw 'Reordered Scene Document action controls lost their authoritative fixture state.'
     }
     $sceneActionsGeometry = ConvertTo-HenkaAutomationGeometryResult `
@@ -346,11 +348,13 @@ try {
         -Line $reorderedSceneActionsLine `
         -RectangleMappings @(
             'save_rect=save', 'open_scene_rect=open_scene',
-            'move_scene_rect=move_scene')
+            'move_scene_rect=move_scene',
+            'duplicate_scene_rect=duplicate_scene')
     if ($null -eq $sceneActionsGeometry -or
         $sceneActionsGeometry.Groups['save_x'].Value -ne '410' -or
         $sceneActionsGeometry.Groups['open_scene_width'].Value -ne '70' -or
-        $sceneActionsGeometry.Groups['move_scene_x'].Value -ne '890') {
+        $sceneActionsGeometry.Groups['move_scene_x'].Value -ne '890' -or
+        $sceneActionsGeometry.Groups['duplicate_scene_x'].Value -ne '970') {
         throw 'Field-based Scene Document geometry did not map the current product rectangles.'
     }
     if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
@@ -358,6 +362,55 @@ try {
         $null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
             -Line ($reorderedSceneActionsLine -replace 'open_scene_rect=[^ ]+ ', ''))) {
         throw 'Scene Document controls accepted duplicate or incomplete state.'
+    }
+    if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
+            -Line ($reorderedSceneActionsLine -replace ' duplicate_scene_rect=[^ ]+', ''))) {
+        throw 'Scene Document controls accepted missing Duplicate Scene geometry.'
+    }
+    if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
+            -Line ($reorderedSceneActionsLine -replace ' selected_entity=4242', ''))) {
+        throw 'Scene Document controls accepted missing canonical selection identity.'
+    }
+    if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
+            -Line ($reorderedSceneActionsLine -replace ' active_path=[^\.]+\.hscene', ''))) {
+        throw 'Scene Document controls accepted missing active-scene identity.'
+    }
+
+    $duplicateBefore = [pscustomobject]@{
+        active_path = 'Project Scenes\Current Scene.hscene'
+        relative_path_empty = '0'
+        document_object_count = '2'
+        selection_present = '1'
+        selected_entity = '4242'
+    }
+    $duplicateResult = [pscustomobject]@{
+        action = 'duplicated'
+        source_path = 'Project Scenes\Copy Source.hscene'
+        active_path = 'Project Scenes\Current Scene.hscene'
+        document_object_count = '2'
+    }
+    $duplicateAfter = [pscustomobject]@{
+        active_path = 'Project Scenes\Current Scene.hscene'
+        relative_path_empty = '0'
+        document_object_count = '2'
+        selection_present = '1'
+        selected_entity = '4242'
+    }
+    if (-not (Test-HenkaDuplicateSceneEditorStatePreserved `
+            -BeforeActionFields $duplicateBefore `
+            -ResultFields $duplicateResult `
+            -AfterActionFields $duplicateAfter)) {
+        throw 'Duplicate Scene rejected a copied source that differs from the unchanged active scene.'
+    }
+    $duplicateSourceBecameActive = $duplicateResult.PSObject.Copy()
+    $duplicateSourceBecameActive.active_path = $duplicateResult.source_path
+    $duplicateAfterSourceActive = $duplicateAfter.PSObject.Copy()
+    $duplicateAfterSourceActive.active_path = $duplicateResult.source_path
+    if (Test-HenkaDuplicateSceneEditorStatePreserved `
+            -BeforeActionFields $duplicateBefore `
+            -ResultFields $duplicateSourceBecameActive `
+            -AfterActionFields $duplicateAfterSourceActive) {
+        throw 'Duplicate Scene accepted an unintended active-scene switch to the selected copy source.'
     }
 
     $reorderedPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls relative_path_empty=0 cancel_rect=220,70,120,40 confirm_rect=80,70,120,40 mode=save_as path_rect=80,20,260,36 visible=1.'
@@ -433,6 +486,29 @@ try {
             -Line ($movePathControlsLine -replace 'source_selected=0 source_path=',
                 'source_selected=2 source_path=') -Mode 'move')) {
         throw 'Move Scene telemetry must preserve source selection, catalog identity, and real control geometry.'
+    }
+    $duplicatePathControlsLine = $movePathControlsLine `
+        -replace 'mode=move', 'mode=duplicate' `
+        -replace 'relative_path=Scenes/Folder With Spaces/Renamed Scene.hscene', 'relative_path=First_Scene_copy.hscene'
+    $duplicatePathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line $duplicatePathControlsLine `
+        -Mode 'duplicate'
+    $selectedDuplicatePathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
+        -Line ($duplicatePathControlsLine -replace 'source_selected=0 source_path= catalog_count=',
+            'source_selected=1 source_path=Scenes/Folder With Spaces/Renamed Scene.hscene catalog_count=') `
+        -Mode 'duplicate'
+    if ($null -eq $duplicatePathControls -or
+        $duplicatePathControls.mode -ne 'duplicate' -or
+        $null -eq $selectedDuplicatePathControls -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line ($duplicatePathControlsLine -replace 'source_selected=0 source_path= catalog_count=',
+                'source_selected=1 source_path= catalog_count=') -Mode 'duplicate') -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line ($duplicatePathControlsLine -replace 'source_selected=0 source_path= catalog_count=',
+                'source_selected=2 source_path=Scenes/Folder With Spaces/Renamed Scene.hscene catalog_count=') -Mode 'duplicate') -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line ($duplicatePathControlsLine -replace ' source_selected=0', '') -Mode 'duplicate')) {
+        throw 'Duplicate Scene telemetry must require a valid selected source and preserve its independent destination path.'
     }
     $startupResultLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_startup_scene current_scene_path=Scenes/Current Scene.hscene relative_path=Scenes/Chosen Startup.hscene result=0 action=set pending=1.'
     $startupResultFields = @('action', 'result', 'relative_path', 'current_scene_path', 'pending')

@@ -23,6 +23,7 @@
 #include <henka/assets.h>
 
 #include "../examples/sandbox3d/game_authoring.h"
+#include "../examples/sandbox3d/project_save_transaction.h"
 
 static int test_float_close(float left, float right)
 {
@@ -2256,6 +2257,226 @@ cleanup:
     return success;
 }
 
+static int test_scene_duplicate_transaction_is_atomic(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_duplicate_transaction_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_duplicate_transaction_root/Scenes";
+    const char* source_relative_path = "Scenes/source.hscene";
+    const char* destination_relative_path = "Scenes/copy.hscene";
+    const char* missing_relative_path = "Scenes/missing.hscene";
+    const char* source_path =
+        "build/test_tmp/project_scene_duplicate_transaction_root/Scenes/source.hscene";
+    const char* destination_path =
+        "build/test_tmp/project_scene_duplicate_transaction_root/Scenes/copy.hscene";
+    const char* manifest_path =
+        "build/test_tmp/project_scene_duplicate_transaction_root/henka.project";
+    const char* source_snapshot_path =
+        "build/test_tmp/project_scene_duplicate_transaction_root/source.before";
+    const char* manifest_snapshot_path =
+        "build/test_tmp/project_scene_duplicate_transaction_root/manifest.before";
+    int success = 0;
+    int fixture_owned = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr, "scene duplicate fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory) ||
+        !test_write_file(source_path, "valid-bytes-owned-by-duplicate-test\n") ||
+        !test_write_file(manifest_path, "schema_version=1\nstartup_scene=Scenes/source.hscene\n") ||
+        !test_copy_file(source_path, source_snapshot_path) ||
+        !test_copy_file(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr, "scene duplicate fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_project_duplicate_scene_transaction(
+            project_root, source_relative_path, destination_relative_path) !=
+            HENKA_SUCCESS ||
+        !test_files_equal(source_snapshot_path, source_path) ||
+        !test_files_equal(source_snapshot_path, destination_path) ||
+        !test_files_equal(manifest_snapshot_path, manifest_path) ||
+        !test_scene_move_temporary_files_are_cleaned(
+            project_root, scenes_directory))
+    {
+        fprintf(stderr, "scene duplicate did not publish an exact independent copy\n");
+        goto cleanup;
+    }
+
+    if (!test_write_file(destination_path, "preexisting destination must survive\n") ||
+        sandbox3d_project_duplicate_scene_transaction(
+            project_root, source_relative_path, destination_relative_path) ==
+            HENKA_SUCCESS ||
+        !test_file_matches_text(
+            destination_path, "preexisting destination must survive\n") ||
+        sandbox3d_project_duplicate_scene_transaction(
+            project_root, source_relative_path, source_relative_path) ==
+            HENKA_SUCCESS ||
+        sandbox3d_project_duplicate_scene_transaction(
+            project_root, missing_relative_path, "Scenes/missing-copy.hscene") ==
+            HENKA_SUCCESS ||
+        !test_files_equal(source_snapshot_path, source_path) ||
+        !test_files_equal(manifest_snapshot_path, manifest_path) ||
+        !test_scene_move_temporary_files_are_cleaned(
+            project_root, scenes_directory))
+    {
+        fprintf(stderr, "scene duplicate rejection changed protected files or leaked staging data\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    if (fixture_owned)
+    {
+        (void)remove(source_path);
+        (void)remove(destination_path);
+        (void)remove(manifest_path);
+        (void)remove(source_snapshot_path);
+        (void)remove(manifest_snapshot_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
+static int test_game_authoring_duplicate_preserves_live_state(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_duplicate_authoring_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_duplicate_authoring_root/Scenes";
+    const char* source_relative_path = "Scenes/source.hscene";
+    const char* destination_relative_path = "Scenes/copy.hscene";
+    const char* source_path =
+        "build/test_tmp/project_scene_duplicate_authoring_root/Scenes/source.hscene";
+    const char* destination_path =
+        "build/test_tmp/project_scene_duplicate_authoring_root/Scenes/copy.hscene";
+    const char* manifest_path =
+        "build/test_tmp/project_scene_duplicate_authoring_root/henka.project";
+    const char* source_snapshot_path =
+        "build/test_tmp/project_scene_duplicate_authoring_root/source.before";
+    const char* manifest_snapshot_path =
+        "build/test_tmp/project_scene_duplicate_authoring_root/manifest.before";
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_entity observed_entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_camera camera;
+    henka_transform saved_transform = henka_transform_identity();
+    henka_transform dirty_transform = henka_transform_identity();
+    henka_transform observed_transform = henka_transform_identity();
+    char startup_scene[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES] = {0};
+    bool has_unsaved_changes = false;
+    int success = 0;
+    int fixture_owned = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr, "scene duplicate authoring fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory))
+    {
+        goto cleanup;
+    }
+
+    camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
+    saved_transform.position.x = 2.0f;
+    dirty_transform.position.x = 5.0f;
+    if (henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        (entity = henka_scene_create_entity_named(
+            scene, "Duplicate Source Object")) == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_transform(
+            scene, entity, saved_transform) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_create(
+            scene, source_relative_path, &authoring) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_register_entity(
+            authoring, entity, &document_id) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_save(authoring, project_root) != HENKA_SUCCESS ||
+        !test_copy_file(source_path, source_snapshot_path) ||
+        !test_copy_file(manifest_path, manifest_snapshot_path) ||
+        henka_scene_set_entity_transform(
+            scene, entity, dirty_transform) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        !has_unsaved_changes ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, source_relative_path) != 0)
+    {
+        fprintf(stderr, "scene duplicate authoring fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_duplicate_scene(
+            authoring,
+            project_root,
+            source_relative_path,
+            destination_relative_path) != HENKA_SUCCESS ||
+        !test_files_equal(source_snapshot_path, source_path) ||
+        !test_files_equal(source_snapshot_path, destination_path) ||
+        !test_files_equal(manifest_snapshot_path, manifest_path) ||
+        strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
+            source_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, source_relative_path) != 0 ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        !has_unsaved_changes ||
+        henka_scene_get_entity_transform(
+            scene, entity, &observed_transform) != HENKA_SUCCESS ||
+        !test_transform_close(&observed_transform, &dirty_transform) ||
+        sandbox3d_game_authoring_get_entity_for_document_id(
+            authoring, document_id, &observed_entity) != HENKA_SUCCESS ||
+        observed_entity != entity ||
+        sandbox3d_game_authoring_validate_scene_document_path(
+            project_root, destination_relative_path) != HENKA_SUCCESS ||
+        !test_scene_move_temporary_files_are_cleaned(
+            project_root, scenes_directory))
+    {
+        fprintf(stderr, "scene duplicate changed the active draft or failed to create a loadable copy\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    if (fixture_owned)
+    {
+        (void)remove(source_path);
+        (void)remove(destination_path);
+        (void)remove(manifest_path);
+        (void)remove(source_snapshot_path);
+        (void)remove(manifest_snapshot_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
 int main(void)
 {
     const char* project_root = "build/test_tmp/project_manifest_root";
@@ -2443,6 +2664,16 @@ int main(void)
     if (!test_scene_move_rolls_back_manifest_commit_failure())
     {
         fprintf(stderr, "project scene move did not roll back after manifest commit failure\n");
+        goto cleanup;
+    }
+    if (!test_scene_duplicate_transaction_is_atomic())
+    {
+        fprintf(stderr, "project scene duplicate transaction violated its copy contract\n");
+        goto cleanup;
+    }
+    if (!test_game_authoring_duplicate_preserves_live_state())
+    {
+        fprintf(stderr, "project scene duplicate changed active Game Authoring state\n");
         goto cleanup;
     }
     if (!test_save_rejects_manifest_failure_without_scene_mutation())

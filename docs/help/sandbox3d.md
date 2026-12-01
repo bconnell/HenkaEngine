@@ -18,6 +18,7 @@
 - [New Scene](#new-scene)
 - [Open Scene](#open-scene)
 - [Move Scene](#move-scene)
+- [Duplicate Scene](#duplicate-scene)
 - [Unsaved scene changes](#unsaved-scene-changes)
 - [Scripting source panel](#scripting-source-panel)
 - [Physics QA](#physics-qa)
@@ -624,6 +625,16 @@ active scene, the editor keeps its current in-memory edits and switches the
 active path after the move succeeds. A manifest replacement failure restores
 the original file and active path while preserving the authoring state, so the
 operation can be retried after the failure is resolved.
+
+### Duplicate Scene
+
+In Game Authoring, choose **Duplicate** from the Actions group. Select a saved
+scene, then enter or choose a new project-relative `.hscene` path. Choose
+**Copy** to create the duplicate. An existing destination is never replaced.
+The operation copies the saved file; if the active scene has unsaved edits,
+those edits remain in the active scene and are not included in the copy. The
+active scene, project startup-scene selection, and current authoring state do
+not change.
 
 ### Scene save/reload
 

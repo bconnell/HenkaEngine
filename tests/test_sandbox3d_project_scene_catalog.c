@@ -812,6 +812,89 @@ int main(void)
         }
     }
 
+    sandbox3d_scene_path_editor_reset(&path_editor);
+    if (sandbox3d_scene_path_editor_begin(
+            &path_editor,
+            SANDBOX3D_SCENE_PATH_EDITOR_MODE_DUPLICATE) != HENKA_SUCCESS ||
+        sandbox3d_scene_path_editor_refresh_catalog(
+            &path_editor, project_root) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "Duplicate Scene catalog initialization failed\n");
+        goto cleanup;
+    }
+    {
+        const char* visible_path = NULL;
+        const char* const source_path = "Nested/Beta.HSCENE";
+        const char* const proposed_path = "Nested/Beta_copy.hscene";
+        const char* const edited_path = "Archive/Beta_copy.hscene";
+        char panel_status[96] = {0};
+        size_t scene_count = 0U;
+        size_t page_count = 0U;
+
+        if (sandbox3d_scene_path_editor_select_source(
+                &path_editor, source_path) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path, source_path) !=
+                0 ||
+            strcmp(path_editor.relative_path, proposed_path) != 0 ||
+            sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Destination ready; choose Copy.") != 0)
+        {
+            fprintf(stderr,
+                "Duplicate Scene did not retain source identity and propose a sibling copy path\n");
+            goto cleanup;
+        }
+
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor, &scene_count, NULL, &page_count, NULL, NULL);
+        if (scene_count != 4U || page_count != 2U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL || strcmp(visible_path, source_path) != 0)
+        {
+            fprintf(stderr,
+                "Duplicate Scene destination text filtered or replaced the source catalog\n");
+            goto cleanup;
+        }
+
+        memcpy(path_editor.relative_path, source_path,
+            strlen(source_path) + 1U);
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status,
+                "Choose a different project-relative .hscene destination.") != 0)
+        {
+            fprintf(stderr,
+                "Duplicate Scene allowed the source path to appear ready as its own destination\n");
+            goto cleanup;
+        }
+
+        memcpy(path_editor.relative_path, edited_path,
+            strlen(edited_path) + 1U);
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Destination ready; choose Copy.") != 0 ||
+            sandbox3d_scene_path_editor_refresh_catalog(
+                &path_editor, project_root) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, edited_path) != 0 ||
+            sandbox3d_scene_path_editor_select_source(
+                &path_editor, "missing.hscene") !=
+                HENKA_ERROR_INVALID_ARGUMENT ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, edited_path) != 0)
+        {
+            fprintf(stderr,
+                "Duplicate Scene refresh or invalid source changed the current source/destination selection\n");
+            goto cleanup;
+        }
+    }
+
     passed = true;
 
 cleanup:

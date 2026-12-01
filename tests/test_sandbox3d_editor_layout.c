@@ -30,13 +30,14 @@ static bool henka_test_rect_is_contained(henka_ui_rect outer, henka_ui_rect inne
 static bool henka_test_scene_action_buttons_are_distinct_and_contained(
     const sandbox3d_editor_details_scene_actions_layout* layout)
 {
-    const henka_ui_rect buttons[6] = {
+    const henka_ui_rect buttons[7] = {
         layout->new_scene_button,
         layout->open_scene_button,
         layout->save_scene_button,
         layout->save_as_button,
         layout->reload_scene_button,
-        layout->move_scene_button};
+        layout->move_scene_button,
+        layout->duplicate_scene_button};
     size_t index;
     size_t prior;
 
@@ -200,7 +201,7 @@ void henka_test_sandbox3d_editor_layout(void)
             henka_test_scene_action_buttons_are_distinct_and_contained(
                 &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
-            scene_actions.action_row.height, 56.0f, 0.01f);
+            scene_actions.action_row.height, 86.0f, 0.01f);
         HENKA_TEST_ASSERT(scene_actions.new_scene_button.width >= 56.0f);
         HENKA_TEST_ASSERT(scene_actions.open_scene_button.width >= 56.0f);
         HENKA_TEST_ASSERT(scene_actions.save_scene_button.width >= 56.0f);
@@ -216,6 +217,10 @@ void henka_test_sandbox3d_editor_layout(void)
             scene_actions.save_as_button.y,
             scene_actions.new_scene_button.y + 30.0f,
             0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.duplicate_scene_button.y,
+            scene_actions.new_scene_button.y + 60.0f,
+            0.01f);
         HENKA_TEST_ASSERT(!henka_test_rects_overlap(
             scene_actions.new_scene_button,
             scene_actions.open_scene_button));
@@ -228,7 +233,9 @@ void henka_test_sandbox3d_editor_layout(void)
         HENKA_TEST_ASSERT(henka_test_rect_is_contained(
             compact_panel, scene_actions.action_row));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
-            scene_actions.scroll_viewport.y, 112.0f, 0.01f);
+            scene_actions.scroll_viewport.y,
+            scene_actions.action_row.y + scene_actions.action_row.height + 6.0f,
+            0.01f);
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
@@ -301,12 +308,19 @@ void henka_test_sandbox3d_editor_layout(void)
                 false,
                 &scene_actions) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_actions.visible);
-        HENKA_TEST_ASSERT(!scene_actions.compact);
+        HENKA_TEST_ASSERT(scene_actions.compact);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.action_row.height, 56.0f, 0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.duplicate_scene_button.y,
+            scene_actions.move_scene_button.y,
+            0.01f);
+        HENKA_TEST_ASSERT(
+            scene_actions.duplicate_scene_button.x >
+                scene_actions.move_scene_button.x);
         HENKA_TEST_ASSERT(
             henka_test_scene_action_buttons_are_distinct_and_contained(
                 &scene_actions));
-        HENKA_TEST_ASSERT_FLOAT_CLOSE(
-            scene_actions.action_row.height, 26.0f, 0.01f);
         HENKA_TEST_ASSERT(henka_test_rect_is_contained(
             scene_actions.action_row, scene_actions.open_scene_button));
         HENKA_TEST_ASSERT(!henka_test_rects_overlap(
@@ -322,6 +336,43 @@ void henka_test_sandbox3d_editor_layout(void)
             scene_actions.save_as_button,
             scene_actions.reload_scene_button));
 
+        HENKA_TEST_ASSERT(
+            sandbox3d_editor_layout_details_scene_actions(
+                (henka_ui_rect){100.0f, 40.0f, 443.9f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 415.9f, 200.0f},
+                true,
+                false,
+                &scene_actions) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_actions.visible);
+        HENKA_TEST_ASSERT(scene_actions.compact);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.action_row.height, 56.0f, 0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.duplicate_scene_button.y,
+            scene_actions.move_scene_button.y,
+            0.01f);
+        HENKA_TEST_ASSERT(
+            scene_actions.duplicate_scene_button.x >
+                scene_actions.move_scene_button.x);
+
+        HENKA_TEST_ASSERT(
+            sandbox3d_editor_layout_details_scene_actions(
+                (henka_ui_rect){100.0f, 40.0f, 444.0f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 416.0f, 200.0f},
+                true,
+                false,
+                &scene_actions) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_actions.visible);
+        HENKA_TEST_ASSERT(!scene_actions.compact);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.action_row.height, 26.0f, 0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.duplicate_scene_button.y,
+            scene_actions.new_scene_button.y,
+            0.01f);
+        HENKA_TEST_ASSERT(
+            scene_actions.duplicate_scene_button.x >
+                scene_actions.move_scene_button.x);
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
                 (henka_ui_rect){100.0f, 40.0f, 380.0f, 250.0f},
@@ -355,7 +406,11 @@ void henka_test_sandbox3d_editor_layout(void)
             henka_test_scene_action_buttons_are_distinct_and_contained(
                 &scene_actions));
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
-            scene_actions.action_row.height, 86.0f, 0.01f);
+            scene_actions.action_row.height, 116.0f, 0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(
+            scene_actions.duplicate_scene_button.y,
+            scene_actions.new_scene_button.y + 90.0f,
+            0.01f);
         HENKA_TEST_ASSERT(henka_test_rect_is_contained(
             scene_actions.action_row, scene_actions.open_scene_button));
         HENKA_TEST_ASSERT(!henka_test_rects_overlap(
@@ -2212,6 +2267,81 @@ void henka_test_sandbox3d_editor_layout(void)
                         move_layout.path_catalog_entry_buttons[2].y,
                         move_layout.path_catalog_entry_buttons[1].y + 28.0f,
                         0.001f);
+                }
+
+                {
+                    sandbox3d_editor_details_scene_actions_layout
+                        duplicate_layout = {0};
+                    henka_ui_rect duplicate_controls[12];
+                    size_t duplicate_control_count = 0U;
+                    size_t duplicate_control_index;
+                    size_t prior_duplicate_control_index;
+
+                    HENKA_TEST_ASSERT(
+                        sandbox3d_editor_layout_details_duplicate_scene_catalog(
+                            panel,
+                            scroll_viewport,
+                            true,
+                            &duplicate_layout) == HENKA_SUCCESS);
+                    HENKA_TEST_ASSERT(duplicate_layout.visible);
+                    HENKA_TEST_ASSERT(
+                        duplicate_layout.path_editor_available);
+                    HENKA_TEST_ASSERT(
+                        duplicate_layout.path_editor_duplicate_scene);
+                    HENKA_TEST_ASSERT(
+                        !duplicate_layout.path_editor_move_scene);
+                    HENKA_TEST_ASSERT(
+                        duplicate_layout.path_catalog_visible_entry_count ==
+                            3U);
+                    HENKA_TEST_ASSERT(henka_test_rect_is_empty(
+                        duplicate_layout.path_set_startup_button));
+
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_label;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_field;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_confirm_button;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_cancel_button;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_refresh_catalog_button;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_catalog_status_label;
+                    for (duplicate_control_index = 0U;
+                         duplicate_control_index < 3U;
+                         ++duplicate_control_index)
+                    {
+                        duplicate_controls[duplicate_control_count++] =
+                            duplicate_layout.path_catalog_entry_buttons[
+                                duplicate_control_index];
+                    }
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_catalog_previous_button;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_catalog_page_label;
+                    duplicate_controls[duplicate_control_count++] =
+                        duplicate_layout.path_catalog_next_button;
+                    HENKA_TEST_ASSERT(duplicate_control_count == 12U);
+                    for (duplicate_control_index = 0U;
+                         duplicate_control_index < duplicate_control_count;
+                         ++duplicate_control_index)
+                    {
+                        HENKA_TEST_ASSERT(henka_test_rect_is_contained(
+                            duplicate_layout.action_row,
+                            duplicate_controls[duplicate_control_index]));
+                        for (prior_duplicate_control_index = 0U;
+                             prior_duplicate_control_index <
+                                duplicate_control_index;
+                             ++prior_duplicate_control_index)
+                        {
+                            HENKA_TEST_ASSERT(!henka_test_rects_overlap(
+                                duplicate_controls[
+                                    prior_duplicate_control_index],
+                                duplicate_controls[
+                                    duplicate_control_index]));
+                        }
+                    }
                 }
             }
 
