@@ -1144,6 +1144,164 @@ cleanup:
     return success;
 }
 
+static int test_project_scene_move_matches_windows_path_identity(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_move_windows_identity_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_move_windows_identity_root/Scenes";
+    const char* archive_directory =
+        "build/test_tmp/project_scene_move_windows_identity_root/Archive";
+    const char* saved_relative_path = "Scenes\\entry.hscene";
+    const char* catalog_relative_path = "scenes/ENTRY.hscene";
+    const char* moved_relative_path = "Archive/entry.hscene";
+    const char* source_path =
+        "build/test_tmp/project_scene_move_windows_identity_root/Scenes/entry.hscene";
+    const char* moved_path =
+        "build/test_tmp/project_scene_move_windows_identity_root/Archive/entry.hscene";
+    const char* manifest_path =
+        "build/test_tmp/project_scene_move_windows_identity_root/henka.project";
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    henka_settings* manifest = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_entity observed_entity = HENKA_INVALID_ENTITY;
+    henka_camera camera;
+    bool has_unsaved_changes = false;
+    char startup_scene[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES] = {0};
+    int success = 0;
+    int fixture_owned = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr, "Windows path identity fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory) ||
+        !test_create_directory(archive_directory))
+    {
+        goto cleanup;
+    }
+
+    camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
+    if (henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        (entity = henka_scene_create_entity_named(
+            scene, "Windows Path Identity Object")) == HENKA_INVALID_ENTITY ||
+        sandbox3d_game_authoring_create(
+            scene, saved_relative_path, &authoring) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_register_entity(
+            authoring, entity, &document_id) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_save(authoring, project_root) != HENKA_SUCCESS ||
+        !test_file_exists(source_path) || !test_file_exists(manifest_path))
+    {
+        fprintf(stderr, "Windows path identity fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_set_startup_scene(
+            authoring, project_root, catalog_relative_path) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, saved_relative_path) != 0 ||
+        sandbox3d_game_authoring_has_unsaved_project_settings(authoring) ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        has_unsaved_changes)
+    {
+        fprintf(stderr, "equivalent Windows startup path was treated as a project edit\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_move_scene(
+            authoring,
+            project_root,
+            saved_relative_path,
+            catalog_relative_path) != HENKA_ERROR_INVALID_ARGUMENT ||
+        !test_file_exists(source_path) || test_file_exists(moved_path) ||
+        strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
+            saved_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, saved_relative_path) != 0 ||
+        henka_settings_create(&manifest) != HENKA_SUCCESS ||
+        henka_settings_load_file(manifest, manifest_path) != HENKA_SUCCESS ||
+        strcmp(henka_settings_get_string(
+            manifest, "startup_scene", ""), saved_relative_path) != 0)
+    {
+        fprintf(stderr, "equivalent Windows paths were not rejected without mutation\n");
+        goto cleanup;
+    }
+    henka_settings_destroy(manifest);
+    manifest = NULL;
+
+    if (sandbox3d_game_authoring_move_scene(
+            authoring,
+            project_root,
+            catalog_relative_path,
+            moved_relative_path) != HENKA_SUCCESS ||
+        test_file_exists(source_path) || !test_file_exists(moved_path) ||
+        strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
+            moved_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, moved_relative_path) != 0 ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        has_unsaved_changes ||
+        sandbox3d_game_authoring_get_entity_for_document_id(
+            authoring, document_id, &observed_entity) != HENKA_SUCCESS ||
+        observed_entity != entity ||
+        henka_settings_create(&manifest) != HENKA_SUCCESS ||
+        henka_settings_load_file(manifest, manifest_path) != HENKA_SUCCESS ||
+        strcmp(henka_settings_get_string(
+            manifest, "startup_scene", ""), moved_relative_path) != 0)
+    {
+        fprintf(stderr, "Move Scene did not reconcile slash/case-equivalent Windows paths\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_save(authoring, project_root) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_reload(authoring, project_root) != HENKA_SUCCESS ||
+        strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
+            moved_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, moved_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_entity_for_document_id(
+            authoring, document_id, &observed_entity) != HENKA_SUCCESS ||
+        observed_entity != entity)
+    {
+        fprintf(stderr, "moved Windows-path scene did not remain reloadable\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    henka_settings_destroy(manifest);
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    if (fixture_owned)
+    {
+        (void)remove(source_path);
+        (void)remove(moved_path);
+        (void)remove(manifest_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(archive_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
 static int test_scene_move_rolls_back_manifest_commit_failure(void)
 {
 #if defined(_WIN32)
@@ -2275,6 +2433,11 @@ int main(void)
     if (!test_project_scene_move_preserves_authoring_state())
     {
         fprintf(stderr, "project scene move did not preserve document state\n");
+        goto cleanup;
+    }
+    if (!test_project_scene_move_matches_windows_path_identity())
+    {
+        fprintf(stderr, "project scene move did not normalize Windows path identity\n");
         goto cleanup;
     }
     if (!test_scene_move_rolls_back_manifest_commit_failure())

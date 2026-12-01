@@ -5,6 +5,14 @@
 
 #include <henka/result.h>
 
+/* Compares bounded UTF-8 project-relative paths using the editor's path
+ * identity policy: Windows ignores slash direction and case; other platforms
+ * compare the stored path bytes exactly. */
+henka_result sandbox3d_project_path_equal(
+    const char* left_path,
+    const char* right_path,
+    bool* out_equal);
+
 henka_result sandbox3d_project_path_is_reparse_point(
     const char* path,
     bool* out_is_reparse_point);

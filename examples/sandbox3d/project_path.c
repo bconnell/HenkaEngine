@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -20,6 +21,85 @@
 #include <henka/memory.h>
 #include <henka/persistence.h>
 #include <henka/scene_document.h>
+
+henka_result sandbox3d_project_path_equal(
+    const char* left_path,
+    const char* right_path,
+    bool* out_equal)
+{
+    if (left_path == NULL || right_path == NULL || out_equal == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *out_equal = false;
+    if (strlen(left_path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES ||
+        strlen(right_path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+#if defined(_WIN32)
+    {
+        int left_length;
+        int right_length;
+        wchar_t left_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        wchar_t right_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        wchar_t* path_character;
+        int comparison;
+
+        left_length = MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, left_path, -1, NULL, 0);
+        right_length = MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, right_path, -1, NULL, 0);
+        if (left_length <= 0 || right_length <= 0)
+        {
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (left_length > (int)(sizeof(left_wide) / sizeof(left_wide[0])) ||
+            right_length > (int)(sizeof(right_wide) / sizeof(right_wide[0])))
+        {
+            return HENKA_ERROR_LIMIT;
+        }
+        if (MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, left_path, -1,
+                left_wide, left_length) <= 0 ||
+            MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, right_path, -1,
+                right_wide, right_length) <= 0)
+        {
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+
+        for (path_character = left_wide; *path_character != L'\0';
+             ++path_character)
+        {
+            if (*path_character == L'\\')
+            {
+                *path_character = L'/';
+            }
+        }
+        for (path_character = right_wide; *path_character != L'\0';
+             ++path_character)
+        {
+            if (*path_character == L'\\')
+            {
+                *path_character = L'/';
+            }
+        }
+
+        comparison = CompareStringOrdinal(
+            left_wide, -1, right_wide, -1, TRUE);
+        if (comparison == 0)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        *out_equal = comparison == CSTR_EQUAL;
+    }
+#else
+    *out_equal = strcmp(left_path, right_path) == 0;
+#endif
+    return HENKA_SUCCESS;
+}
 
 henka_result sandbox3d_project_path_is_reparse_point(
     const char* path,
