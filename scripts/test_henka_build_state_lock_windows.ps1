@@ -61,7 +61,6 @@ $workerProcess = $null
 try {
     $workerArguments = @(
         "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
         "-File", $PSCommandPath,
         "-RepositoryRoot", $RepositoryRoot,
         "-Worker",
@@ -91,7 +90,6 @@ try {
             -FilePath "powershell.exe" `
             -Arguments @(
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
                 "-File", $PSCommandPath,
                 "-RepositoryRoot", $RepositoryRoot,
                 "-Worker",

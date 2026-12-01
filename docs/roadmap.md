@@ -28,7 +28,7 @@ Henka Engine is an early-stage open source C17 game engine and integrated develo
 
 ## Current focus
 
-Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
+Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, Move Scene with manifest rollback, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
 
 The remaining 3D roadmap covers:
 
@@ -358,6 +358,9 @@ The Sandbox has a bounded Game Authoring V1 slice sharing Scene Document, runtim
 6. Bounded Inspector creation and transactional attachment of Lua/HenkaScript behavior templates.
 7. A bounded compiler-backed source editor with Edit, Save, Revert, and Reload actions plus compiler/backend diagnostics.
 8. Candidate-first transactional behavior reload at the Play-session seam.
+9. Move a saved scene to an unused project-relative path; update the startup
+   manifest when moving the startup scene, preserve active in-memory edits,
+   and roll back the file move if manifest replacement fails.
 
 ### In Progress
 

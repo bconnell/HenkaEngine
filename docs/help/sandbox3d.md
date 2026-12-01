@@ -17,6 +17,7 @@
 - [Game authoring and Play](#game-authoring-and-play)
 - [New Scene](#new-scene)
 - [Open Scene](#open-scene)
+- [Move Scene](#move-scene)
 - [Unsaved scene changes](#unsaved-scene-changes)
 - [Scripting source panel](#scripting-source-panel)
 - [Physics QA](#physics-qa)
@@ -611,6 +612,18 @@ Discard restores the saved selection, and Cancel keeps the pending selection.
 **Open** changes only the active document and leaves the startup selection
 unchanged. **Save As** also selects the newly saved scene as the project startup
 scene.
+
+### Move Scene
+
+In Game Authoring, choose **Move** from the Actions group. Select a saved scene
+from the project catalog, then enter or choose a different project-relative
+path that does not already exist. Confirm moves the scene file; it does not
+overwrite an existing destination. If the scene is the project's startup
+scene, the startup path is updated in the same transaction. If it is the
+active scene, the editor keeps its current in-memory edits and switches the
+active path after the move succeeds. A manifest replacement failure restores
+the original file and active path while preserving the authoring state, so the
+operation can be retried after the failure is resolved.
 
 ### Scene save/reload
 

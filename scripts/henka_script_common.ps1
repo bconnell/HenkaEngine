@@ -1487,6 +1487,124 @@ function Get-HenkaSourceIdentity {
     }
 }
 
+function Get-HenkaValidationSourceRelationship {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory = $true)]
+        [object]$BuildProvenance,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$CheckerPaths
+    )
+
+    $repoPath = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([char[]]@("\", "/"))
+    $current = Get-HenkaSourceIdentity -RepoRoot $repoPath
+    $buildCommit = [string]$BuildProvenance.commit_sha
+    $buildState = [string]$BuildProvenance.source_state
+    $buildIdentity = [string]$BuildProvenance.source_identity
+    if ([string]::IsNullOrWhiteSpace($buildCommit) -or
+        [string]::IsNullOrWhiteSpace($buildState) -or
+        [string]::IsNullOrWhiteSpace($buildIdentity)) {
+        return [pscustomobject]@{
+            compatible = $false
+            classification = "INVALID_BUILD_PROVENANCE"
+            changed_checker_paths = @()
+            reason = "Build provenance is missing source identity fields."
+        }
+    }
+
+    if ($buildCommit -eq $current.commit_sha -and
+        $buildState -eq $current.source_state -and
+        $buildIdentity -eq $current.source_identity) {
+        return [pscustomobject]@{
+            compatible = $true
+            classification = "EXACT_SOURCE"
+            changed_checker_paths = @()
+            reason = "Product and validation source identities match exactly."
+        }
+    }
+
+    if ($buildCommit -ne $current.commit_sha -or $buildState -ne "clean") {
+        return [pscustomobject]@{
+            compatible = $false
+            classification = "SOURCE_MISMATCH"
+            changed_checker_paths = @()
+            reason = "A checker-only relationship requires the same HEAD and a clean product build."
+        }
+    }
+
+    $allowedCheckerPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($checkerPath in $CheckerPaths) {
+        $fullCheckerPath = [System.IO.Path]::GetFullPath($checkerPath)
+        $repoPrefix = $repoPath + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $fullCheckerPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $fullCheckerPath -PathType Leaf)) {
+            return [pscustomobject]@{
+                compatible = $false
+                classification = "INVALID_CHECKER_INPUT"
+                changed_checker_paths = @()
+                reason = "A declared checker input is missing or outside the repository."
+            }
+        }
+        [void]$allowedCheckerPaths.Add($fullCheckerPath.Substring($repoPrefix.Length).Replace("\", "/"))
+    }
+
+    $git = Get-HenkaGitPath
+    $statusLines = @(& $git -C $repoPath status --porcelain=v1 --untracked-files=all --no-renames 2>$null)
+    $statusExitCode = $LASTEXITCODE
+    if ($statusExitCode -ne 0) {
+        return [pscustomobject]@{
+            compatible = $false
+            classification = "STATUS_QUERY_FAILED"
+            changed_checker_paths = @()
+            reason = "Git could not verify the current source delta."
+        }
+    }
+
+    $changedCheckerPaths = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($statusLineValue in $statusLines) {
+        $statusLine = [string]$statusLineValue
+        if ($statusLine.Length -lt 4 -or $statusLine.Substring(0, 2) -notmatch '^[ M]{2}$') {
+            return [pscustomobject]@{
+                compatible = $false
+                classification = "NON_CHECKER_SOURCE_CHANGE"
+                changed_checker_paths = @($changedCheckerPaths)
+                reason = "The worktree contains an addition, deletion, rename, conflict, or unsupported Git state."
+            }
+        }
+        $relativePath = $statusLine.Substring(3).Replace("\", "/")
+        if (-not $allowedCheckerPaths.Contains($relativePath)) {
+            return [pscustomobject]@{
+                compatible = $false
+                classification = "NON_CHECKER_SOURCE_CHANGE"
+                changed_checker_paths = @($changedCheckerPaths)
+                reason = "A source change is outside the declared checker inputs: $relativePath"
+            }
+        }
+        if ($statusLine.Substring(0, 2).Contains("M")) {
+            [void]$changedCheckerPaths.Add($relativePath)
+        }
+    }
+
+    if ($changedCheckerPaths.Count -eq 0 -or $buildIdentity -notmatch '^[0-9a-fA-F]{64}$') {
+        return [pscustomobject]@{
+            compatible = $false
+            classification = "SOURCE_MISMATCH"
+            changed_checker_paths = @($changedCheckerPaths)
+            reason = "No valid checker-only source delta explains the provenance mismatch."
+        }
+    }
+
+    return [pscustomobject]@{
+        compatible = $true
+        classification = "CHECKER_ONLY"
+        changed_checker_paths = @($changedCheckerPaths)
+        reason = "HEAD and clean build identity match; every worktree change is an enumerated checker input."
+    }
+}
+
 function Write-HenkaUtf8NoBom {
     param(
         [Parameter(Mandatory = $true)]

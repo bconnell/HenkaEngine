@@ -67,7 +67,7 @@ function Invoke-Manager {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
-        $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ManagerScript @Arguments 2>&1)
+        $output = @(& powershell.exe -NoProfile -File $ManagerScript @Arguments 2>&1)
         return [pscustomobject]@{
             ExitCode = $LASTEXITCODE
             Output = (($output | ForEach-Object { [string]$_ }) -join "`n")
@@ -406,7 +406,7 @@ try {
         # PowerShell instead of promoting it to a terminating native-command
         # exception before the assertions below can run.
         $ErrorActionPreference = "Continue"
-        $captureOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $captureScript `
+        $captureOutput = @(& powershell.exe -NoProfile -File $captureScript `
             -ExecutablePath $captureExecutable `
             -EvidenceProfile "FULL_SHOWCASE" `
             -OutputDirectory $testRoot 2>&1)

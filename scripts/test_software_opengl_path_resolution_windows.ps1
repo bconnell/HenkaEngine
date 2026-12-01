@@ -43,7 +43,7 @@ try {
     }
 
     $global:LASTEXITCODE = 0
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer `
+    & powershell.exe -NoProfile -File $installer `
         -SourceDirectory $sourceRelative `
         -TargetDirectory $targetRelative
 

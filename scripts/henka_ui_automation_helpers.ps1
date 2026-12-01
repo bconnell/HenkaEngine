@@ -1534,7 +1534,7 @@ function ConvertFrom-HenkaSceneDocumentActionControlsLine {
     $fieldNames = @(
         'visible', 'document_object_count', 'selection_present',
         'relative_path_empty', 'save_rect', 'save_as_rect', 'reload_rect',
-        'new_scene_rect', 'open_scene_rect')
+        'new_scene_rect', 'open_scene_rect', 'move_scene_rect')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_document_action_controls' `
@@ -1549,17 +1549,24 @@ function ConvertFrom-HenkaSceneDocumentActionControlsLine {
 function ConvertFrom-HenkaScenePathEditorControlsLine {
     param(
         [Parameter(Mandatory = $true)][string]$Line,
-        [Parameter(Mandatory = $true)][ValidateSet('open', 'save_as')][string]$Mode
+        [Parameter(Mandatory = $true)][ValidateSet('open', 'save_as', 'move')][string]$Mode
     )
 
     $fieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
-        'startup_rect', 'relative_path_empty', 'relative_path')
+        'startup_rect', 'relative_path_empty', 'relative_path',
+        'source_selected', 'source_path', 'catalog_count', 'catalog_page',
+        'catalog_page_count', 'catalog_result', 'catalog_stale',
+        'refresh_rect', 'row0_rect', 'row0_path', 'row1_rect', 'row1_path',
+        'row2_rect', 'row2_path', 'previous_rect', 'page_rect', 'next_rect')
     $requiredFieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
         'relative_path_empty')
     if ($Mode -eq 'open') {
         $requiredFieldNames += 'startup_rect'
+    }
+    if ($Mode -eq 'move') {
+        $requiredFieldNames += 'source_selected'
     }
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
@@ -1570,13 +1577,21 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
         $fields.mode -ne $Mode) {
         return $null
     }
+    if ($Mode -eq 'move' -and
+        (($fields.source_selected -ne '0' -and
+            $fields.source_selected -ne '1') -or
+            $null -eq $fields.PSObject.Properties['source_path'] -or
+            ($fields.source_selected -eq '1' -and
+                [string]::IsNullOrWhiteSpace($fields.source_path)))) {
+        return $null
+    }
     return $fields
 }
 
 function New-HenkaScenePathEditorStatePattern {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('open', 'save_as')]
+        [ValidateSet('open', 'save_as', 'move')]
         [string]$Mode,
         [Parameter(Mandatory = $true)]
         [AllowEmptyString()]
@@ -1591,9 +1606,11 @@ function New-HenkaScenePathEditorStatePattern {
         [Regex]::Escape($RelativePath)
     }
     $emptyState = if ($pathIsEmpty) { '1' } else { '0' }
-    return 'scene_path_editor_controls visible=1 mode=' + $Mode +
-        ' .* relative_path_empty=' + $emptyState +
-        ' relative_path=' + $pathState + ' catalog_count=\d+'
+    return 'scene_path_editor_controls (?=[^\r\n]*\bvisible=1(?:\s|$))' +
+        '(?=[^\r\n]*\bmode=' + [Regex]::Escape($Mode) + '(?:\s|$))' +
+        '(?=[^\r\n]*\brelative_path_empty=' + $emptyState + '(?:\s|$))' +
+        '(?=[^\r\n]*\brelative_path=' + $pathState + '(?:\s|$))' +
+        '(?=[^\r\n]*\bcatalog_count=\d+(?:\s|$))[^\r\n]*'
 }
 
 function ConvertFrom-HenkaSceneTransitionControlsLine {

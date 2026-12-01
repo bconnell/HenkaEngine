@@ -308,6 +308,14 @@ henka_result sandbox3d_game_authoring_save_as(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
     const char* relative_path);
+/* Moves or renames an existing project scene without replacing another file.
+ * If the moved scene is the active document, its save path follows the move;
+ * if it is the persisted startup scene, the project setting follows it too. */
+henka_result sandbox3d_game_authoring_move_scene(
+    sandbox3d_game_authoring* authoring,
+    const char* project_root,
+    const char* source_relative_path,
+    const char* destination_relative_path);
 /* Reports whether the live scene differs from the last successfully saved or
  * loaded scene. The comparison uses the same live-state synchronization and
  * canonical document encoding as Save; an untitled scene is unsaved. */

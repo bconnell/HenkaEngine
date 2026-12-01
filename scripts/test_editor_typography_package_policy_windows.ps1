@@ -98,7 +98,7 @@ finally {
             -CleanupCondition 'proof_consumed' `
             -Configuration 'Debug'
         $cleanupOutput = @(
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cleanupManager `
+            & powershell.exe -NoProfile -File $cleanupManager `
                 -Mode Cleanup -ConfirmNoActiveProcess -CandidatePath $scratchRoot 2>&1)
         $cleanupExitCode = $LASTEXITCODE
         if ($cleanupExitCode -ne 0 -or (Test-Path -LiteralPath $scratchRoot)) {

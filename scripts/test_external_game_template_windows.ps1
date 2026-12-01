@@ -178,7 +178,7 @@ foreach ($runtimeAsset in @(
 $softwareOpenGLRoot = [string]$env:HENKA_CI_SOFTWARE_OPENGL_ROOT
 if (-not [string]::IsNullOrWhiteSpace($softwareOpenGLRoot)) {
     $softwareOpenGLInstaller = Join-Path $repoRoot "scripts\install_windows_software_opengl.ps1"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $softwareOpenGLInstaller `
+    & powershell.exe -NoProfile -File $softwareOpenGLInstaller `
         -SourceDirectory $softwareOpenGLRoot -TargetDirectory (Split-Path -Parent $templateExe)
     if ($LASTEXITCODE -ne 0) {
         throw "The CI-only OpenGL runtime could not be installed into the external game-template runtime."

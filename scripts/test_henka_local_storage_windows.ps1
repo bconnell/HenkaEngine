@@ -29,7 +29,7 @@ function Invoke-ArtifactLifecycleManager {
     $previousPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
-        $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $manager @Arguments 2>&1)
+        $output = @(& powershell.exe -NoProfile -File $manager @Arguments 2>&1)
         return [pscustomobject]@{
             ExitCode = $LASTEXITCODE
             Output = (($output | ForEach-Object { [string]$_ }) -join "`n")
@@ -48,7 +48,7 @@ function Invoke-StorageProbeScript {
     $previousPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
-        $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments 2>&1)
+        $output = @(& powershell.exe -NoProfile -File $ScriptPath @Arguments 2>&1)
         return [pscustomobject]@{
             ExitCode = $LASTEXITCODE
             Output = (($output | ForEach-Object { [string]$_ }) -join "`n")

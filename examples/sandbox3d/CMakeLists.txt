@@ -37,6 +37,7 @@ add_executable(henka_sandbox3d
     scene_document_bridge.c
     play_session.c
     game_authoring.c
+    project_path.c
     project_save_transaction.c
     scene_name_editor.c
     scene_path_editor.c
@@ -96,7 +97,7 @@ list(APPEND HENKA_SHOWCASE_ASSET_OUTPUTS "${HENKA_SHOWCASE_ASSET_MANIFEST}")
 add_custom_command(OUTPUT ${HENKA_SHOWCASE_ASSET_OUTPUTS}
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${HENKA_SHOWCASE_ASSET_OUTPUT_DIRECTORY}"
-    COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+    COMMAND powershell.exe -NoProfile -File
         ${CMAKE_SOURCE_DIR}/scripts/generate_showcase_assets.ps1
         -OutputDirectory "${HENKA_SHOWCASE_ASSET_OUTPUT_DIRECTORY}"
         -ReuseVerifiedOutput
@@ -131,7 +132,7 @@ add_custom_command(TARGET henka_sandbox3d POST_BUILD
 # of ordinary Sandbox3D builds and generate them only when the package/stress
 # validation target is explicitly requested.
 add_custom_target(henka_sandbox3d_residency_fixtures
-    COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+    COMMAND powershell.exe -NoProfile -File
         ${CMAKE_SOURCE_DIR}/scripts/generate_residency_fixtures_windows.ps1
         -OutputDirectory $<TARGET_FILE_DIR:henka_sandbox3d>/assets/textures/residency
     DEPENDS henka_sandbox3d

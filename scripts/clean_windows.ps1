@@ -21,7 +21,7 @@ if (Test-Path -LiteralPath $buildRoot -PathType Container) {
     if (-not $ConfirmNoActiveProcess) {
         throw "Refusing to remove the canonical build root without explicit -ConfirmNoActiveProcess confirmation that no build, test, or Sandbox process is using it: $buildRoot"
     }
-    $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $manager `
+    $output = @(& powershell.exe -NoProfile -File $manager `
         -Mode Cleanup -ConfirmNoActiveProcess -CandidatePath $buildRoot 2>&1)
     if ($LASTEXITCODE -ne 0) {
         throw "The exact canonical build root was not safely retired. Output: $(($output | ForEach-Object { [string]$_ }) -join "`n")"

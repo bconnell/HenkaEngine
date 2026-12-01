@@ -629,6 +629,189 @@ int main(void)
         }
     }
 
+    sandbox3d_scene_path_editor_reset(&path_editor);
+    if (sandbox3d_scene_path_editor_begin(
+            &path_editor,
+            SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE) != HENKA_SUCCESS ||
+        sandbox3d_scene_path_editor_refresh_catalog(
+            &path_editor, project_root) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "Move/Rename Scene catalog initialization failed\n");
+        goto cleanup;
+    }
+    {
+        const char* visible_path = NULL;
+        char before_selection[
+            HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES * 5U + 192U] = {0};
+        char after_destination[
+            HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES * 5U + 192U] = {0};
+        size_t scene_count = 0U;
+        size_t page_count = 0U;
+        const char* const source_path = "Nested/Beta.HSCENE";
+        const char* const destination_path = "Archive/renamed.hscene";
+        char panel_status[96] = {0};
+
+        if (sandbox3d_scene_path_editor_get_catalog_signature(
+                &path_editor,
+                before_selection,
+                sizeof(before_selection)) != HENKA_SUCCESS ||
+            sandbox3d_scene_path_editor_select_source(
+                &path_editor, source_path) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0 ||
+            sandbox3d_scene_path_editor_get_catalog_signature(
+                &path_editor,
+                after_destination,
+                sizeof(after_destination)) != HENKA_SUCCESS ||
+            strcmp(before_selection, after_destination) == 0)
+        {
+            fprintf(stderr,
+                "Move/Rename Scene did not retain the clicked source identity\n");
+            goto cleanup;
+        }
+
+#if defined(_WIN32)
+        if (sandbox3d_scene_path_editor_select_source(
+                &path_editor, "nested\\beta.hscene") != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0)
+        {
+            fprintf(stderr,
+                "Windows-equivalent Move Scene source did not select its catalog entry\n");
+            goto cleanup;
+        }
+        memset(path_editor.selected_source_relative_path, 0,
+            sizeof(path_editor.selected_source_relative_path));
+        memcpy(path_editor.selected_source_relative_path,
+            "nested\\beta.hscene", sizeof("nested\\beta.hscene"));
+        if (sandbox3d_scene_path_editor_refresh_catalog(
+                &path_editor, project_root) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0)
+        {
+            fprintf(stderr,
+                "Move Scene refresh discarded an equivalent Windows source path\n");
+            goto cleanup;
+        }
+        {
+            sandbox3d_project_scene_catalog* const previous_catalog =
+                path_editor.catalog;
+            const unsigned char invalid_utf8[] = {255U, 0U};
+            memcpy(path_editor.selected_source_relative_path, invalid_utf8,
+                sizeof(invalid_utf8));
+            if (sandbox3d_scene_path_editor_refresh_catalog(
+                    &path_editor, project_root) !=
+                    HENKA_ERROR_INVALID_ARGUMENT ||
+                path_editor.catalog != previous_catalog ||
+                !path_editor.catalog_stale ||
+                path_editor.catalog_result != HENKA_ERROR_INVALID_ARGUMENT ||
+                (unsigned char)path_editor.selected_source_relative_path[0] !=
+                    0xFFU ||
+                strcmp(path_editor.relative_path, source_path) != 0)
+            {
+                fprintf(stderr,
+                    "Move Scene refresh did not preserve prior selection/catalog after invalid UTF-8\n");
+                goto cleanup;
+            }
+            memcpy(path_editor.selected_source_relative_path,
+                source_path, strlen(source_path) + 1U);
+            if (sandbox3d_scene_path_editor_refresh_catalog(
+                    &path_editor, project_root) != HENKA_SUCCESS ||
+                strcmp(path_editor.selected_source_relative_path,
+                    source_path) != 0 || path_editor.catalog_stale)
+            {
+                fprintf(stderr,
+                    "Move Scene catalog did not recover after invalid path input was corrected\n");
+                goto cleanup;
+            }
+        }
+#endif
+
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status,
+                "Choose a different project-relative .hscene destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify its source-equal destination\n");
+            goto cleanup;
+        }
+
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Source selected; enter destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify the missing destination\n");
+            goto cleanup;
+        }
+        memcpy(path_editor.relative_path, destination_path,
+            sizeof("Archive/renamed.hscene"));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status, "Destination ready; choose Move.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel did not identify a distinct ready destination\n");
+            goto cleanup;
+        }
+#if defined(_WIN32)
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, "nested\\beta.hscene",
+            sizeof("nested\\beta.hscene"));
+        if (sandbox3d_scene_path_editor_format_catalog_status(
+                &path_editor, panel_status, sizeof(panel_status)) !=
+                HENKA_SUCCESS ||
+            strcmp(panel_status,
+                "Choose a different project-relative .hscene destination.") != 0)
+        {
+            fprintf(stderr,
+                "Move Scene panel disagreed with Windows path identity\n");
+            goto cleanup;
+        }
+        memset(path_editor.relative_path, 0,
+            sizeof(path_editor.relative_path));
+        memcpy(path_editor.relative_path, destination_path,
+            sizeof("Archive/renamed.hscene"));
+#endif
+        sandbox3d_scene_path_editor_get_catalog_state(
+            &path_editor, &scene_count, NULL, &page_count, NULL, NULL);
+        if (scene_count != 4U || page_count != 2U ||
+            sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                &path_editor, 0U, &visible_path) != HENKA_SUCCESS ||
+            visible_path == NULL ||
+            strcmp(visible_path, "Nested/Beta.HSCENE") != 0 ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, destination_path) != 0)
+        {
+            fprintf(stderr,
+                "Move/Rename destination editing filtered or replaced the selected source\n");
+            goto cleanup;
+        }
+
+        if (sandbox3d_scene_path_editor_select_source(
+                &path_editor, "missing.hscene") !=
+                HENKA_ERROR_INVALID_ARGUMENT ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, destination_path) != 0)
+        {
+            fprintf(stderr,
+                "invalid Move/Rename source changed the existing selection or destination\n");
+            goto cleanup;
+        }
+    }
+
     passed = true;
 
 cleanup:

@@ -12,12 +12,14 @@
 typedef enum sandbox3d_scene_path_editor_mode
 {
     SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS = 0,
-    SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN
+    SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN,
+    SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE
 } sandbox3d_scene_path_editor_mode;
 
 typedef struct sandbox3d_scene_path_editor
 {
     char relative_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char selected_source_relative_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     sandbox3d_project_scene_catalog* catalog;
     sandbox3d_scene_path_editor_mode mode;
     size_t catalog_page;
@@ -32,7 +34,8 @@ typedef enum sandbox3d_scene_path_editor_action
     SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SAVE,
     SANDBOX3D_SCENE_PATH_EDITOR_ACTION_OPEN,
     SANDBOX3D_SCENE_PATH_EDITOR_ACTION_SET_STARTUP,
-    SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL
+    SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL,
+    SANDBOX3D_SCENE_PATH_EDITOR_ACTION_MOVE
 } sandbox3d_scene_path_editor_action;
 
 void sandbox3d_scene_path_editor_reset(
@@ -43,6 +46,11 @@ henka_result sandbox3d_scene_path_editor_begin(
 henka_result sandbox3d_scene_path_editor_refresh_catalog(
     sandbox3d_scene_path_editor* editor,
     const char* project_root);
+/* Selects only an exact entry in the current Move/Rename catalog. The
+ * destination field is initialized to that source but remains independent. */
+henka_result sandbox3d_scene_path_editor_select_source(
+    sandbox3d_scene_path_editor* editor,
+    const char* source_relative_path);
 void sandbox3d_scene_path_editor_get_catalog_state(
     const sandbox3d_scene_path_editor* editor,
     size_t* out_scene_count,
@@ -58,6 +66,10 @@ henka_result sandbox3d_scene_path_editor_get_catalog_signature(
     const sandbox3d_scene_path_editor* editor,
     char* out_signature,
     size_t signature_capacity);
+henka_result sandbox3d_scene_path_editor_format_catalog_status(
+    const sandbox3d_scene_path_editor* editor,
+    char* out_status,
+    size_t status_capacity);
 henka_result sandbox3d_scene_path_editor_draw(
     sandbox3d_scene_path_editor* editor,
     henka_ui_context* ui,

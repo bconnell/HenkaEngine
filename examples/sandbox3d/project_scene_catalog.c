@@ -1,4 +1,5 @@
 #include "project_scene_catalog.h"
+#include "project_path.h"
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -6,18 +7,6 @@
 #include <string.h>
 
 #include <SDL3/SDL_filesystem.h>
-
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <sys/stat.h>
-#endif
 
 #define SANDBOX3D_PROJECT_SCENE_CATALOG_MAX_ABSOLUTE_PATH_BYTES 4096U
 
@@ -134,52 +123,6 @@ static henka_result sandbox3d_project_scene_catalog_join_directory(
     return HENKA_SUCCESS;
 }
 
-static henka_result sandbox3d_project_scene_catalog_is_reparse_point(
-    const char* path,
-    bool* out_is_reparse_point)
-{
-    if (path == NULL || path[0] == '\0' || out_is_reparse_point == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-#if defined(_WIN32)
-    {
-        wchar_t wide_path[SANDBOX3D_PROJECT_SCENE_CATALOG_MAX_ABSOLUTE_PATH_BYTES];
-        const int wide_length = MultiByteToWideChar(
-            CP_UTF8,
-            MB_ERR_INVALID_CHARS,
-            path,
-            -1,
-            wide_path,
-            (int)(sizeof(wide_path) / sizeof(wide_path[0])));
-        DWORD attributes;
-
-        if (wide_length <= 0)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        attributes = GetFileAttributesW(wide_path);
-        if (attributes == INVALID_FILE_ATTRIBUTES)
-        {
-            return HENKA_ERROR_PLATFORM;
-        }
-        *out_is_reparse_point =
-            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U;
-    }
-#else
-    {
-        struct stat path_status;
-        if (lstat(path, &path_status) != 0)
-        {
-            return HENKA_ERROR_PLATFORM;
-        }
-        *out_is_reparse_point = S_ISLNK(path_status.st_mode) != 0;
-    }
-#endif
-    return HENKA_SUCCESS;
-}
-
 static bool sandbox3d_project_scene_catalog_has_scene_extension(
     const char* path)
 {
@@ -253,7 +196,7 @@ static SDL_EnumerationResult SDLCALL sandbox3d_project_scene_catalog_visit(
         return SDL_ENUM_FAILURE;
     }
 
-    scan->failure = sandbox3d_project_scene_catalog_is_reparse_point(
+    scan->failure = sandbox3d_project_path_is_reparse_point(
         full_path,
         &is_reparse_point);
     if (scan->failure != HENKA_SUCCESS)

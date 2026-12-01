@@ -17,67 +17,116 @@ function Get-GameAuthoringPlayControls {
 function Get-SceneOpenCatalogControls {
     param([Parameter(Mandatory = $true)][string]$Path)
 
-    $number = '[-+]?\d+(?:\.\d+)?'
-    $rectangle = {
-        param([string]$Prefix)
-        return "(?<${Prefix}_x>$number),(?<${Prefix}_y>$number),(?<${Prefix}_width>$number),(?<${Prefix}_height>$number)"
+    $lineMatch = Get-LastLogRegexMatch -Path $Path `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls [^\r\n]*$'
+    if ($null -eq $lineMatch) { return $null }
+
+    $line = [string]$lineMatch.Value
+    $fields = ConvertFrom-HenkaScenePathEditorControlsLine -Line $line -Mode 'open'
+    if ($null -eq $fields) { return $null }
+
+    $requiredFields = @(
+        'relative_path_empty', 'relative_path', 'catalog_count', 'catalog_page',
+        'catalog_page_count', 'catalog_result', 'catalog_stale', 'refresh_rect',
+        'row0_rect', 'row0_path', 'row1_rect', 'row1_path', 'row2_rect',
+        'row2_path', 'previous_rect', 'page_rect', 'next_rect')
+    foreach ($fieldName in $requiredFields) {
+        $property = $fields.PSObject.Properties[$fieldName]
+        if ($null -eq $property -or [string]::IsNullOrWhiteSpace([string]$property.Value)) {
+            return $null
+        }
     }
-    $pattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls ' +
-        '[^\r\n]*?mode=open[^\r\n]*?relative_path_empty=(?<relative_path_empty>[01]) ' +
-        'relative_path=(?<relative_path>.*?) catalog_count=(?<count>\d+) ' +
-        'catalog_page=(?<page>\d+) catalog_page_count=(?<page_count>\d+) ' +
-        'catalog_result=(?<result>-?\d+) catalog_stale=(?<stale>[01]) ' +
-        'refresh_rect=' + (& $rectangle 'refresh') + ' row0_rect=' +
-        (& $rectangle 'row0') + ' row0_path=(?<row0_path>.*?) ' +
-        'row1_rect=' + (& $rectangle 'row1') +
-        ' row1_path=(?<row1_path>.*?) row2_rect=' + (& $rectangle 'row2') +
-        ' row2_path=(?<row2_path>.*?) previous_rect=' +
-        (& $rectangle 'previous') + ' page_rect=' + (& $rectangle 'page') +
-        ' next_rect=' + (& $rectangle 'next') + '\.'
-    $line = Get-LastLogRegexMatch -Path $Path -Pattern $pattern
-    if ($null -eq $line) { return $null }
+
+    $relativePathEmpty = [string]$fields.relative_path_empty
+    if ($relativePathEmpty -notin @('0', '1')) { return $null }
+    $relativePath = [string]$fields.relative_path
+    if (($relativePathEmpty -eq '1' -and $relativePath -ne '<empty>') -or
+        ($relativePathEmpty -eq '0' -and [string]::IsNullOrWhiteSpace($relativePath))) {
+        return $null
+    }
+
+    $count = 0
+    $page = 0
+    $pageCount = 0
+    $result = 0
+    $stale = [string]$fields.catalog_stale
+    if (-not [int]::TryParse([string]$fields.catalog_count, [ref]$count) -or
+        -not [int]::TryParse([string]$fields.catalog_page, [ref]$page) -or
+        -not [int]::TryParse([string]$fields.catalog_page_count, [ref]$pageCount) -or
+        -not [int]::TryParse([string]$fields.catalog_result, [ref]$result) -or
+        $count -lt 0 -or $page -lt 0 -or $pageCount -lt 0 -or
+        $stale -notin @('0', '1') -or
+        ($pageCount -eq 0 -and $page -ne 0) -or
+        ($pageCount -gt 0 -and $page -ge $pageCount)) {
+        return $null
+    }
+
+    $rectangleFields = @(
+        'refresh_rect', 'row0_rect', 'row1_rect', 'row2_rect',
+        'previous_rect', 'page_rect', 'next_rect')
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    $numberStyles = [System.Globalization.NumberStyles]::Float
+    foreach ($fieldName in $rectangleFields) {
+        $coordinates = ([string]$fields.$fieldName).Split(',')
+        if ($coordinates.Count -ne 4) { return $null }
+        foreach ($coordinate in $coordinates) {
+            $parsedCoordinate = 0.0
+            if (-not [double]::TryParse(
+                    $coordinate,
+                    $numberStyles,
+                    $culture,
+                    [ref]$parsedCoordinate) -or
+                [double]::IsNaN($parsedCoordinate) -or
+                [double]::IsInfinity($parsedCoordinate)) {
+                return $null
+            }
+        }
+    }
+
+    $geometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $fields `
+        -Line $line `
+        -RectangleMappings @(
+            'refresh_rect=refresh', 'row0_rect=row0', 'row1_rect=row1',
+            'row2_rect=row2', 'previous_rect=previous', 'page_rect=page',
+            'next_rect=next')
+    if ($null -eq $geometry) { return $null }
 
     $rows = @(
         foreach ($rowIndex in 0..2) {
             $prefix = "row$rowIndex"
             [pscustomobject]@{
-                Path = [string]$line.Groups["${prefix}_path"].Value
-                X = Convert-HenkaAutomationNumber $line.Groups["${prefix}_x"].Value
-                Y = Convert-HenkaAutomationNumber $line.Groups["${prefix}_y"].Value
-                Width = Convert-HenkaAutomationNumber $line.Groups["${prefix}_width"].Value
-                Height = Convert-HenkaAutomationNumber $line.Groups["${prefix}_height"].Value
+                Path = [string]$fields."${prefix}_path"
+                X = Convert-HenkaAutomationNumber $geometry.Groups["${prefix}_x"].Value
+                Y = Convert-HenkaAutomationNumber $geometry.Groups["${prefix}_y"].Value
+                Width = Convert-HenkaAutomationNumber $geometry.Groups["${prefix}_width"].Value
+                Height = Convert-HenkaAutomationNumber $geometry.Groups["${prefix}_height"].Value
             }
         }
     )
-    $relativePathEmpty = [int]$line.Groups['relative_path_empty'].Value
-    $relativePath = if ($relativePathEmpty -eq 1) {
-        ''
-    }
-    else {
-        [string]$line.Groups['relative_path'].Value
-    }
+    $relativePathValue = if ($relativePathEmpty -eq '1') { '' } else { $relativePath }
     return [pscustomobject]@{
-        RelativePath = $relativePath
-        RelativePathEmpty = $relativePathEmpty
-        Count = [int]$line.Groups['count'].Value
-        Page = [int]$line.Groups['page'].Value
-        PageCount = [int]$line.Groups['page_count'].Value
-        Result = [int]$line.Groups['result'].Value
-        Stale = [int]$line.Groups['stale'].Value
+        RelativePath = $relativePathValue
+        RelativePathEmpty = [int]$relativePathEmpty
+        Count = $count
+        Page = $page
+        PageCount = $pageCount
+        Result = $result
+        Stale = [int]$stale
         Rows = $rows
         Previous = [pscustomobject]@{
-            X = Convert-HenkaAutomationNumber $line.Groups['previous_x'].Value
-            Y = Convert-HenkaAutomationNumber $line.Groups['previous_y'].Value
-            Width = Convert-HenkaAutomationNumber $line.Groups['previous_width'].Value
-            Height = Convert-HenkaAutomationNumber $line.Groups['previous_height'].Value
+            X = Convert-HenkaAutomationNumber $geometry.Groups['previous_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['previous_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['previous_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['previous_height'].Value
         }
         Next = [pscustomobject]@{
-            X = Convert-HenkaAutomationNumber $line.Groups['next_x'].Value
-            Y = Convert-HenkaAutomationNumber $line.Groups['next_y'].Value
-            Width = Convert-HenkaAutomationNumber $line.Groups['next_width'].Value
-            Height = Convert-HenkaAutomationNumber $line.Groups['next_height'].Value
+            X = Convert-HenkaAutomationNumber $geometry.Groups['next_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['next_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['next_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['next_height'].Value
         }
-        Line = $line.Value
+        Line = $line
     }
 }
 
@@ -182,9 +231,9 @@ function Invoke-SceneOpenCatalogFilter {
     Send-HenkaAutomationText `
         -EventPath $Context.AutomationInputPath `
         -Text $FilterText
-    $filterPattern = 'scene_path_editor_controls visible=1 mode=open .* relative_path_empty=0 relative_path=' +
-        [Regex]::Escape($FilterText) +
-        ' catalog_count=1 catalog_page=0 catalog_page_count=1 catalog_result=0 catalog_stale=0 '
+    $filterPattern = New-HenkaScenePathEditorStatePattern `
+        -Mode 'open' `
+        -RelativePath $FilterText
     if (-not (Wait-FileContainsAfterOffset `
             -Path $Context.StdoutPath `
             -Pattern $filterPattern `
@@ -194,7 +243,9 @@ function Invoke-SceneOpenCatalogFilter {
     }
 
     $filtered = Get-SceneOpenCatalogControls -Path $Context.StdoutPath
-    if ($null -eq $filtered -or $filtered.Result -ne 0 -or $filtered.Stale -ne 0 -or
+    if ($null -eq $filtered -or $filtered.RelativePathEmpty -ne 0 -or
+        $filtered.RelativePath -ne $FilterText -or
+        $filtered.Result -ne 0 -or $filtered.Stale -ne 0 -or
         $filtered.Count -ne 1 -or $filtered.Page -ne 0 -or $filtered.PageCount -ne 1 -or
         -not [string]::Equals(
             $filtered.Rows[0].Path,
@@ -237,8 +288,9 @@ function Invoke-SceneOpenCatalogSelection {
                     -EventPath $Context.AutomationInputPath `
                     -X ($row.X + ($row.Width * 0.5)) `
                     -Y ($row.Y + ($row.Height * 0.5))
-                $selectedPathPattern = 'scene_path_editor_controls .* relative_path_empty=0 relative_path=' +
-                    [Regex]::Escape($RelativePath) + ' catalog_count='
+                $selectedPathPattern = New-HenkaScenePathEditorStatePattern `
+                    -Mode 'open' `
+                    -RelativePath $RelativePath
                 if (-not (Wait-FileContainsAfterOffset `
                         -Path $Context.StdoutPath `
                         -Pattern $selectedPathPattern `
@@ -792,7 +844,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         }
     }
 
-    $openRelativePath = 'sandbox3d_scene.hscene'
+    $openRelativePath = [string]$fixtureNames[-1]
     $formScreenshot = Join-Path $Context.RuntimeDirectory "open-scene-form.png"
     $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory -RequestFile $Context.FrameCaptureRequestPath -Description "Packaged Open Scene catalog" -DestinationPath $formScreenshot
 
@@ -888,16 +940,19 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw 'Cancel/reopen did not restore the complete, unfiltered Open Scene catalog.'
     }
     $initialPagePaths = @($initialCatalog.Rows | ForEach-Object { $_.Path })
-    foreach ($fixtureName in $fixtureNames) {
-        if ($initialPagePaths -notcontains $fixtureName) {
-            throw "The reopened product catalog did not expose its expected scene: $fixtureName"
-        }
+    if ($initialPagePaths -notcontains $fixtureNames[0]) {
+        throw "The reopened product catalog did not expose its first-page scene: $($fixtureNames[0])"
     }
 
-    $null = Invoke-SceneOpenCatalogPage `
+    $secondCatalogPage = Invoke-SceneOpenCatalogPage `
         -Context $Context `
         -Panel $panel `
         -Direction 'next'
+    $secondPagePaths = @($secondCatalogPage.Rows | ForEach-Object { $_.Path })
+    if ($secondCatalogPage.Page -ne 1 -or
+        $secondPagePaths -notcontains $fixtureNames[-1]) {
+        throw "The reopened product catalog did not expose its second-page scene: $($fixtureNames[-1])"
+    }
     $returnedToFirstPage = Invoke-SceneOpenCatalogPage `
         -Context $Context `
         -Panel $panel `
@@ -1343,16 +1398,32 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         throw "The project manifest did not expose its startup scene before the ordinary Save action."
     }
     $startupSceneBeforeFixtureSave = $fixtureStartupBeforeSave.Groups['path'].Value
-    $sceneHashBeforeFixtureSave = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
+    $activeSceneRelativePath = [string]$openedAttempt.ActiveRelativePath
+    if ($activeSceneRelativePath -ne $openRelativePath) {
+        throw "The Save regression precondition expected '$openRelativePath' but the active document is '$activeSceneRelativePath'."
+    }
+    $activeScenePath = [System.IO.Path]::GetFullPath((Join-Path $sceneDirectory $activeSceneRelativePath))
+    $sceneDirectoryPrefix = $sceneDirectory + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $activeScenePath.StartsWith($sceneDirectoryPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $activeScenePath -PathType Leaf)) {
+        throw "The active scene Save regression target escaped the owned project scene directory: $activeSceneRelativePath"
+    }
+    $sceneHashBeforeFixtureSave = (Get-FileHash -LiteralPath $activeScenePath -Algorithm SHA256).Hash
+    $sourceSceneHashBeforeFixtureSave = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
     $fixtureSaveOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath -X ($saveButton.X + ($saveButton.Width * 0.5)) -Y ($saveButton.Y + ($saveButton.Height * 0.5))
     $fixtureSavedPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=saved name=' + [Regex]::Escape($Context.SceneName) + '\.'
     if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $fixtureSavedPattern -StartingOffset $fixtureSaveOffset -TimeoutMilliseconds 15000)) {
         throw "The active edited scene was not saved through the real Save control before the clean-scene invalid-path check."
     }
-    $Context.SavedSceneHash = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
-    if ($Context.SavedSceneHash -eq $sceneHashBeforeFixtureSave) {
-        throw "Saving the product-authored Cube did not update the saved scene fixture."
+    $activeSceneHashAfterFixtureSave = (Get-FileHash -LiteralPath $activeScenePath -Algorithm SHA256).Hash
+    if ($activeSceneHashAfterFixtureSave -eq $sceneHashBeforeFixtureSave) {
+        throw "Saving the product-authored Cube did not update the active scene fixture: $activeSceneRelativePath"
+    }
+    $sourceSceneHashAfterFixtureSave = (Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash
+    if ($sourceSceneHashAfterFixtureSave -ne $sourceSceneHashBeforeFixtureSave -or
+        $sourceSceneHashAfterFixtureSave -ne $Context.SavedSceneHash) {
+        throw "Saving the active scene changed the preserved source fixture: $($Context.SavedScenePath)"
     }
     $fixtureManifestText = Get-Content -LiteralPath $Context.ProjectManifestPath -Raw
     $fixtureStartupScene = [Regex]::Match($fixtureManifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
@@ -2379,8 +2450,15 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         [int]$closedResult.ObjectCount -ne $loadedCount) {
         throw "[PRODUCT/STATE] Saving before close did not complete the normal editor-close transition."
     }
-    if (-not $Context.Process.WaitForExit(15000) -or $Context.Process.ExitCode -ne 0) {
-        throw "The packaged editor did not exit successfully after its saved close transition."
+    $processExitedWithinWindow = $Context.Process.WaitForExit(15000)
+    $Context.Process.Refresh()
+    $processExitCode = if ($Context.Process.HasExited) {
+        [string]$Context.Process.ExitCode
+    } else {
+        'still-running'
+    }
+    if (-not $processExitedWithinWindow -or $processExitCode -ne '0') {
+        throw "[PRODUCT/LIFECYCLE] Packaged editor shutdown did not complete cleanly after saved close (waited=$processExitedWithinWindow, exit=$processExitCode)."
     }
     if ((Get-FileHash -LiteralPath $Context.SavedScenePath -Algorithm SHA256).Hash -ne $savedSceneHashBeforeClose) {
         throw "Close Save unexpectedly changed the already-saved scene while persisting only the dirty script."
