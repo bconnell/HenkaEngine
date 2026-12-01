@@ -671,6 +671,65 @@ int main(void)
             goto cleanup;
         }
 
+#if defined(_WIN32)
+        if (sandbox3d_scene_path_editor_select_source(
+                &path_editor, "nested\\beta.hscene") != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0)
+        {
+            fprintf(stderr,
+                "Windows-equivalent Move Scene source did not select its catalog entry\n");
+            goto cleanup;
+        }
+        memset(path_editor.selected_source_relative_path, 0,
+            sizeof(path_editor.selected_source_relative_path));
+        memcpy(path_editor.selected_source_relative_path,
+            "nested\\beta.hscene", sizeof("nested\\beta.hscene"));
+        if (sandbox3d_scene_path_editor_refresh_catalog(
+                &path_editor, project_root) != HENKA_SUCCESS ||
+            strcmp(path_editor.selected_source_relative_path,
+                source_path) != 0 ||
+            strcmp(path_editor.relative_path, source_path) != 0)
+        {
+            fprintf(stderr,
+                "Move Scene refresh discarded an equivalent Windows source path\n");
+            goto cleanup;
+        }
+        {
+            sandbox3d_project_scene_catalog* const previous_catalog =
+                path_editor.catalog;
+            const unsigned char invalid_utf8[] = {255U, 0U};
+            memcpy(path_editor.selected_source_relative_path, invalid_utf8,
+                sizeof(invalid_utf8));
+            if (sandbox3d_scene_path_editor_refresh_catalog(
+                    &path_editor, project_root) !=
+                    HENKA_ERROR_INVALID_ARGUMENT ||
+                path_editor.catalog != previous_catalog ||
+                !path_editor.catalog_stale ||
+                path_editor.catalog_result != HENKA_ERROR_INVALID_ARGUMENT ||
+                (unsigned char)path_editor.selected_source_relative_path[0] !=
+                    0xFFU ||
+                strcmp(path_editor.relative_path, source_path) != 0)
+            {
+                fprintf(stderr,
+                    "Move Scene refresh did not preserve prior selection/catalog after invalid UTF-8\n");
+                goto cleanup;
+            }
+            memcpy(path_editor.selected_source_relative_path,
+                source_path, strlen(source_path) + 1U);
+            if (sandbox3d_scene_path_editor_refresh_catalog(
+                    &path_editor, project_root) != HENKA_SUCCESS ||
+                strcmp(path_editor.selected_source_relative_path,
+                    source_path) != 0 || path_editor.catalog_stale)
+            {
+                fprintf(stderr,
+                    "Move Scene catalog did not recover after invalid path input was corrected\n");
+                goto cleanup;
+            }
+        }
+#endif
+
         if (sandbox3d_scene_path_editor_format_catalog_status(
                 &path_editor, panel_status, sizeof(panel_status)) !=
                 HENKA_SUCCESS ||

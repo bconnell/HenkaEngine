@@ -183,29 +183,63 @@ henka_result sandbox3d_scene_path_editor_refresh_catalog(
         editor->catalog_stale = editor->catalog != NULL;
         return result;
     }
-    free(editor->catalog);
-    editor->catalog = candidate;
-    editor->catalog_page = 0U;
-    editor->catalog_result = HENKA_SUCCESS;
-    editor->catalog_stale = false;
-    if (editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE &&
-        editor->selected_source_relative_path[0] != '\0')
     {
-        size_t index;
-        bool source_found = false;
-        for (index = 0U; index < candidate->count; ++index)
+        const bool source_selected =
+            editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE &&
+            editor->selected_source_relative_path[0] != '\0';
+        const char* selected_source_match = NULL;
+        if (source_selected)
         {
-            if (strcmp(candidate->entries[index].relative_path,
-                    editor->selected_source_relative_path) == 0)
+            size_t index;
+            for (index = 0U; index < candidate->count; ++index)
             {
-                source_found = true;
-                break;
+                bool same_path = false;
+                result = sandbox3d_project_path_equal(
+                    candidate->entries[index].relative_path,
+                    editor->selected_source_relative_path,
+                    &same_path);
+                if (result != HENKA_SUCCESS)
+                {
+                    free(candidate);
+                    editor->catalog_result = result;
+                    editor->catalog_stale = editor->catalog != NULL;
+                    return result;
+                }
+                if (same_path)
+                {
+                    selected_source_match =
+                        candidate->entries[index].relative_path;
+                    if (strlen(selected_source_match) >=
+                        sizeof(editor->selected_source_relative_path))
+                    {
+                        free(candidate);
+                        editor->catalog_result = HENKA_ERROR_LIMIT;
+                        editor->catalog_stale = editor->catalog != NULL;
+                        return HENKA_ERROR_LIMIT;
+                    }
+                    break;
+                }
             }
         }
-        if (!source_found)
+
+        free(editor->catalog);
+        editor->catalog = candidate;
+        editor->catalog_page = 0U;
+        editor->catalog_result = HENKA_SUCCESS;
+        editor->catalog_stale = false;
+        if (source_selected)
         {
-            memset(editor->selected_source_relative_path, 0,
-                sizeof(editor->selected_source_relative_path));
+            if (selected_source_match != NULL)
+            {
+                const size_t source_length = strlen(selected_source_match);
+                memcpy(editor->selected_source_relative_path,
+                    selected_source_match, source_length + 1U);
+            }
+            else
+            {
+                memset(editor->selected_source_relative_path, 0,
+                    sizeof(editor->selected_source_relative_path));
+            }
         }
     }
     return HENKA_SUCCESS;
@@ -217,6 +251,7 @@ henka_result sandbox3d_scene_path_editor_select_source(
 {
     size_t source_length;
     size_t index;
+    henka_result result;
 
     if (editor == NULL || !editor->open ||
         editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE ||
@@ -233,13 +268,29 @@ henka_result sandbox3d_scene_path_editor_select_source(
     }
     for (index = 0U; index < editor->catalog->count; ++index)
     {
-        if (strcmp(editor->catalog->entries[index].relative_path,
-                source_relative_path) == 0)
+        bool same_path = false;
+        result = sandbox3d_project_path_equal(
+            editor->catalog->entries[index].relative_path,
+            source_relative_path,
+            &same_path);
+        if (result != HENKA_SUCCESS)
         {
+            return result;
+        }
+        if (same_path)
+        {
+            const char* const catalog_path =
+                editor->catalog->entries[index].relative_path;
+            const size_t catalog_path_length = strlen(catalog_path);
+            if (catalog_path_length >=
+                sizeof(editor->selected_source_relative_path))
+            {
+                return HENKA_ERROR_LIMIT;
+            }
             memcpy(editor->selected_source_relative_path,
-                source_relative_path, source_length + 1U);
+                catalog_path, catalog_path_length + 1U);
             memcpy(editor->relative_path,
-                source_relative_path, source_length + 1U);
+                catalog_path, catalog_path_length + 1U);
             return HENKA_SUCCESS;
         }
     }
