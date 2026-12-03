@@ -218,7 +218,7 @@ undo/redo history; UV state persists through the HAMS source path.
 
 In Edge mode, the Sandbox exposes a transactional Toggle UV Seam operation for
 the selected edges. It supports preview, Cancel, Apply, and authoring undo/redo;
-the explicit seam state is persisted through HAMS v7. The Sandbox Face-mode
+the explicit seam state is persisted through HAMS v8. The Sandbox Face-mode
 panel also provides transactional planar-chart unwrap. It projects each
 seam-delimited planar island on its dominant geometric axis and packs the charts
 into a padded unit-square grid. Degenerate or non-planar islands are rejected
@@ -710,7 +710,7 @@ The authoring representation supports explicit loose vertices and standalone wir
 - stable logical IDs;
 - bounded physical storage;
 - deterministic endpoint ordering;
-- HAMS v7 transactional persistence with explicit seam metadata.
+- HAMS v8 transactional persistence with explicit seam metadata.
 
 A standalone edge connects two distinct active vertices. It has zero incident faces until a face consumes that endpoint pair. It can be removed explicitly while face-less.
 
@@ -835,7 +835,7 @@ This keeps shading basis generation in the shared renderer path while preserving
 
 ## HAMS file format
 
-`henka_authoring_mesh_save_file` writes HAMS v7 using explicit little-endian 32-bit integers and IEEE-754 float bit patterns.
+`henka_authoring_mesh_save_file` writes HAMS v8 using explicit little-endian 32-bit integers and IEEE-754 float bit patterns.
 
 Each save:
 
@@ -851,7 +851,10 @@ HAMS v6 retains that loose-topology contract and adds one explicit seam byte to
 each modern active-edge record. HAMS v7 retains the v6 record layout and
 supports configured face-corner capacities above the former 32-corner limit,
 up to the hard vertex bound. The seam state is independent of hard-edge intent
-and is used as an island boundary by UV authoring and topology analysis.
+and is used as an island boundary by UV authoring and topology analysis. HAMS
+v8 retains the v7 capacity and seam behavior and adds the material-slot table
+and stable region-to-slot assignments. Region identities remain separate from
+material identities.
 
 ### OBJ source export
 

@@ -10,6 +10,7 @@
 #include <henka/assets.h>
 
 #include "../engine/src/core/memory_internal.h"
+#include "../engine/src/henka_internal.h"
 #include "../engine/src/scene/scene_internal.h"
 #include "../examples/sandbox3d/modeling_operator.h"
 #include "../examples/sandbox3d/modeling_selection_commands.h"
@@ -6357,12 +6358,16 @@ static void henka_test_sandbox3d_object_authoring_face_material_bindings(void)
     henka_entity entity;
     henka_mesh* render_before_rejected_assignment = NULL;
     henka_mesh* render_after_rejected_assignment = NULL;
+    henka_mesh* published_mesh = NULL;
     henka_authoring_material_slot_id red_slot = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_material_slot_id blue_slot = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_material_slot_id actual_slot = HENKA_AUTHORING_INVALID_ID;
     const char* actual_path = NULL;
     uint64_t material_revision = 0U;
     bool instance_material_overridden = true;
+    bool found_red_draw_section = false;
+    bool found_blue_draw_section = false;
+    size_t draw_section_index;
     const char* red_path = "build/test_tmp/authoring-region-red.material";
     const char* blue_path = "build/test_tmp/authoring-region-blue.material";
     const char* mesh_path = "build/test_tmp/authoring-region-materials.hams";
@@ -6448,6 +6453,25 @@ static void henka_test_sandbox3d_object_authoring_face_material_bindings(void)
     HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_path(
         sandbox3d_authoring_object_get_mesh(object), blue_slot, &actual_path) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(actual_path != NULL && strcmp(actual_path, blue_path) == 0);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, entity, &published_mesh) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(published_mesh != NULL && published_mesh->part_count > 0U &&
+        published_mesh->parts[0].draw_sections != NULL);
+    for (draw_section_index = 0U;
+         draw_section_index < published_mesh->parts[0].draw_section_count;
+         ++draw_section_index)
+    {
+        const henka_mesh_draw_section* section =
+            &published_mesh->parts[0].draw_sections[draw_section_index];
+        if (section->material_slot_id == red_slot && section->material_asset == red_asset)
+        {
+            found_red_draw_section = true;
+        }
+        if (section->material_slot_id == blue_slot && section->material_asset == blue_asset)
+        {
+            found_blue_draw_section = true;
+        }
+    }
+    HENKA_TEST_ASSERT(found_red_draw_section && found_blue_draw_section);
 
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(
         object, 3U, false) == HENKA_SUCCESS);

@@ -286,6 +286,127 @@ static bool authoring_material_reserve(
     return true;
 }
 
+static henka_result authoring_copy_material_assignments(
+    const henka_authoring_mesh* source,
+    henka_authoring_mesh* destination)
+{
+    authoring_material_slot_entry* slots = NULL;
+    authoring_region_material_binding* region_bindings = NULL;
+    size_t slot_bytes = 0U;
+    size_t binding_bytes = 0U;
+    size_t index;
+
+    if (source == NULL || destination == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (source == destination)
+    {
+        return HENKA_SUCCESS;
+    }
+    if ((source->material_slot_count > 0U && source->material_slots == NULL) ||
+        (source->region_material_binding_count > 0U &&
+         source->region_material_bindings == NULL))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (source->material_slot_count > 0U)
+    {
+        if (!henka_checked_size_multiply(
+                source->material_slot_count, sizeof(*slots), &slot_bytes))
+        {
+            return HENKA_ERROR_LIMIT;
+        }
+        slots = henka_malloc(slot_bytes);
+        if (slots != NULL) memset(slots, 0, slot_bytes);
+        if (slots == NULL)
+        {
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        }
+        for (index = 0U; index < source->material_slot_count; ++index)
+        {
+            const authoring_material_slot_entry* source_slot =
+                &source->material_slots[index];
+            slots[index].id = source_slot->id;
+            if (source_slot->asset_path != NULL)
+            {
+                size_t path_bytes;
+                if (!henka_checked_size_add(
+                        strlen(source_slot->asset_path), 1U, &path_bytes))
+                {
+                    goto limit_failure;
+                }
+                slots[index].asset_path = henka_malloc(path_bytes);
+                if (slots[index].asset_path == NULL)
+                {
+                    goto allocation_failure;
+                }
+                memcpy(slots[index].asset_path, source_slot->asset_path, path_bytes);
+            }
+        }
+    }
+    if (source->region_material_binding_count > 0U)
+    {
+        if (!henka_checked_size_multiply(
+                source->region_material_binding_count,
+                sizeof(*region_bindings),
+                &binding_bytes))
+        {
+            goto limit_failure;
+        }
+        region_bindings = henka_malloc(binding_bytes);
+        if (region_bindings == NULL)
+        {
+            goto allocation_failure;
+        }
+        memcpy(
+            region_bindings,
+            source->region_material_bindings,
+            binding_bytes);
+    }
+
+    for (index = 0U; index < destination->material_slot_count; ++index)
+    {
+        henka_free(destination->material_slots[index].asset_path);
+    }
+    henka_free(destination->material_slots);
+    henka_free(destination->region_material_bindings);
+    destination->material_slots = slots;
+    destination->material_slot_count = source->material_slot_count;
+    destination->material_slot_capacity = source->material_slot_count;
+    destination->region_material_bindings = region_bindings;
+    destination->region_material_binding_count =
+        source->region_material_binding_count;
+    destination->region_material_binding_capacity =
+        source->region_material_binding_count;
+    destination->next_material_slot_id = source->next_material_slot_id;
+    return HENKA_SUCCESS;
+
+limit_failure:
+    if (slots != NULL)
+    {
+        for (index = 0U; index < source->material_slot_count; ++index)
+        {
+            henka_free(slots[index].asset_path);
+        }
+    }
+    henka_free(slots);
+    henka_free(region_bindings);
+    return HENKA_ERROR_LIMIT;
+
+allocation_failure:
+    if (slots != NULL)
+    {
+        for (index = 0U; index < source->material_slot_count; ++index)
+        {
+            henka_free(slots[index].asset_path);
+        }
+    }
+    henka_free(slots);
+    henka_free(region_bindings);
+    return HENKA_ERROR_OUT_OF_MEMORY;
+}
+
 static bool authoring_finite_vec2(henka_vec2 value)
 {
     return isfinite(value.x) && isfinite(value.y);
@@ -3131,58 +3252,11 @@ static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* so
     clone->next_edge_id = source->next_edge_id;
     clone->next_face_id = source->next_face_id;
     clone->lineage_id = source->lineage_id;
-    clone->material_slot_count = 0U;
-    if (!authoring_material_reserve(
-            (void**)&clone->material_slots,
-            &clone->material_slot_capacity,
-            clone->material_slot_count,
-            source->material_slot_count,
-            sizeof(*clone->material_slots)))
+    result = authoring_copy_material_assignments(source, clone);
+    if (result != HENKA_SUCCESS)
     {
         henka_authoring_mesh_destroy(clone);
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    for (index = 0U; index < source->material_slot_count; ++index)
-    {
-        const authoring_material_slot_entry* source_slot =
-            &source->material_slots[index];
-        authoring_material_slot_entry* clone_slot =
-            &clone->material_slots[index];
-        char* asset_path = NULL;
-        if (source_slot->asset_path != NULL)
-        {
-            const size_t path_length = strlen(source_slot->asset_path);
-            asset_path = henka_malloc(path_length + 1U);
-            if (asset_path == NULL)
-            {
-                henka_authoring_mesh_destroy(clone);
-                return HENKA_ERROR_OUT_OF_MEMORY;
-            }
-            memcpy(asset_path, source_slot->asset_path, path_length + 1U);
-        }
-        *clone_slot = (authoring_material_slot_entry){source_slot->id, asset_path};
-        clone->material_slot_count += 1U;
-    }
-    clone->next_material_slot_id = source->next_material_slot_id;
-    if (!authoring_material_reserve(
-            (void**)&clone->region_material_bindings,
-            &clone->region_material_binding_capacity,
-            clone->region_material_binding_count,
-            source->region_material_binding_count,
-            sizeof(*clone->region_material_bindings)))
-    {
-        henka_authoring_mesh_destroy(clone);
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    if (source->region_material_binding_count > 0U)
-    {
-        memcpy(
-            clone->region_material_bindings,
-            source->region_material_bindings,
-            source->region_material_binding_count *
-                sizeof(*clone->region_material_bindings));
-        clone->region_material_binding_count =
-            source->region_material_binding_count;
+        return result;
     }
     memcpy(clone->vertices, source->vertices, source->desc.max_vertices * sizeof(*source->vertices));
     memcpy(clone->edges, source->edges, source->desc.max_edges * sizeof(*source->edges));
@@ -3721,6 +3795,11 @@ henka_result henka_authoring_mesh_recover_quads(
         &mesh->desc,
         &replacement);
 
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    result = authoring_copy_material_assignments(mesh, replacement);
     if (result != HENKA_SUCCESS)
     {
         goto cleanup;

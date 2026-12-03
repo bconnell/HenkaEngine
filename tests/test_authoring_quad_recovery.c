@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <henka/authoring_mesh.h>
 
@@ -132,14 +133,21 @@ static void test_recovers_square_quad(void)
     henka_authoring_mesh* mesh = NULL;
     henka_authoring_mesh_counts counts;
     size_t merged = 0U;
+    henka_authoring_material_slot_id material_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id observed_slot = HENKA_AUTHORING_INVALID_ID;
     const henka_authoring_face* recovered = NULL;
     henka_authoring_render_vertex render_vertices[8];
     uint32_t render_indices[12];
     henka_authoring_render_data render_data = {0};
     henka_authoring_mesh_desc desc;
     size_t physical_slot;
+    const char* material_path = NULL;
 
     HENKA_TEST_ASSERT(make_two_triangle_quad(false, &mesh) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_material_slot(
+        mesh, "materials/tiles/stone.material", &material_slot) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_set_region_material_slot(
+        mesh, 0U, material_slot) == HENKA_SUCCESS);
 
     HENKA_TEST_ASSERT(henka_authoring_mesh_recover_quads(
         mesh,
@@ -168,6 +176,13 @@ static void test_recovers_square_quad(void)
 
     HENKA_TEST_ASSERT(recovered != NULL);
     HENKA_TEST_ASSERT(recovered->corner_count == 4U);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_count(mesh) == 2U);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        mesh, 0U, &observed_slot) == HENKA_SUCCESS && observed_slot == material_slot);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_path(
+        mesh, material_slot, &material_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(material_path != NULL &&
+        strcmp(material_path, "materials/tiles/stone.material") == 0);
 
     render_data.vertices = render_vertices;
     render_data.vertex_capacity =

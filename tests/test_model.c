@@ -1016,6 +1016,125 @@ static void henka_test_authoring_mesh_renderer_bridge(void)
     engine = NULL;
 }
 
+static bool henka_test_transparent_lod_sections_are_scheduled(
+    henka_engine* engine,
+    henka_asset_manager* manager,
+    henka_shader* shader,
+    henka_mesh* base_mesh)
+{
+    const henka_authoring_mesh_desc desc = {3U, 3U, 1U, 3U};
+    const henka_vec3 positions[3] = {
+        {-0.5f, -0.5f, 0.0f}, {0.5f, -0.5f, 0.0f}, {0.0f, 0.5f, 0.0f}};
+    henka_material material = henka_material_default();
+    henka_material_asset* material_asset = NULL;
+    henka_authoring_mesh* source = NULL;
+    henka_mesh* lod_mesh = NULL;
+    henka_scene* scene = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_authoring_vertex_id vertices[3];
+    henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id material_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_scene_lod_desc lod = {0};
+    henka_camera camera;
+    uint32_t draw_calls = 0U;
+    bool frame_started = false;
+    bool passed = false;
+
+    if (engine == NULL || manager == NULL || shader == NULL || base_mesh == NULL)
+    {
+        return false;
+    }
+    material.shader = shader;
+    material.name = "Runtime Transparent LOD Section";
+    material.type = HENKA_MATERIAL_TYPE_UNLIT;
+    material.use_lighting = false;
+    material.alpha_mode = HENKA_MATERIAL_ALPHA_BLENDED;
+    material.base_color = (henka_vec4){0.25f, 0.75f, 0.95f, 0.5f};
+    if (henka_assets_adopt_runtime_material(
+            manager,
+            "materials/runtime/transparent-lod.material",
+            &material,
+            &material_asset) != HENKA_SUCCESS ||
+        material_asset == NULL ||
+        henka_authoring_mesh_create(&desc, &source) != HENKA_SUCCESS || source == NULL)
+    {
+        goto cleanup;
+    }
+    for (size_t index = 0U; index < 3U; ++index)
+    {
+        if (henka_authoring_mesh_add_vertex(
+                source, positions[index], (henka_vec2){0.0f, 0.0f}, 0U,
+                &vertices[index]) != HENKA_SUCCESS)
+        {
+            goto cleanup;
+        }
+    }
+    if (henka_authoring_mesh_add_face(
+            source, vertices, 3U, 73U, false, &face_id) != HENKA_SUCCESS ||
+        face_id == HENKA_AUTHORING_INVALID_ID ||
+        henka_authoring_mesh_add_material_slot(
+            source, "materials/runtime/transparent-lod.material", &material_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(
+            source, 73U, material_slot) != HENKA_SUCCESS ||
+        henka_mesh_create_from_authoring_mesh(engine, source, &lod_mesh) != HENKA_SUCCESS ||
+        lod_mesh == NULL || henka_scene_create(&scene) != HENKA_SUCCESS || scene == NULL)
+    {
+        goto cleanup;
+    }
+    entity = henka_scene_create_entity_named(scene, "Transparent LOD Test");
+    if (entity == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_mesh(scene, entity, base_mesh) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    lod.level_count = 1U;
+    lod.meshes[0] = lod_mesh;
+    lod.max_distances[0] = 10.0f;
+    if (henka_scene_set_entity_lod(scene, entity, lod) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 4.0f / 3.0f, 0.1f, 100.0f);
+    camera.position = (henka_vec3){0.0f, 0.0f, 4.0f};
+    if (!henka_camera_look_at(&camera, (henka_vec3){0.0f, 0.0f, 0.0f}) ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_engine_set_viewport_shading_mode(
+            engine, HENKA_VIEWPORT_SHADING_RENDERED) != HENKA_SUCCESS ||
+        henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    frame_started = true;
+    henka_renderer_clear_frame(engine->renderer);
+    if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    henka_opengl_renderer_get_scene_diagnostics(
+        engine->renderer,
+        &draw_calls,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL);
+    if (henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        frame_started = false;
+        goto cleanup;
+    }
+    frame_started = false;
+    passed = draw_calls == 1U;
+
+cleanup:
+    if (frame_started)
+    {
+        (void)henka_renderer_abort_frame(engine->renderer);
+    }
+    henka_scene_destroy(scene);
+    henka_mesh_destroy(lod_mesh);
+    henka_authoring_mesh_destroy(source);
+    return passed;
+}
+
 static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(void)
 {
     const char* capture_path = "build/test_tmp/authoring-material-regions.bmp";
@@ -1040,6 +1159,7 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
     henka_mesh* missing_mesh = NULL;
     henka_scene* scene = NULL;
     henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_entity second_entity = HENKA_INVALID_ENTITY;
     henka_camera camera;
     uint32_t point_light_index = UINT32_MAX;
     const henka_scene_light_desc point_light = {
@@ -1066,6 +1186,8 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
     henka_authoring_material_slot_id missing_slot = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_material_slot_id observed_slot = HENKA_AUTHORING_INVALID_ID;
     uint32_t draw_calls = 0U;
+    uint32_t instanced_draw_calls = 0U;
+    uint32_t instanced_entities = 0U;
     unsigned char left_pixel[3] = {0U, 0U, 0U};
     unsigned char right_pixel[3] = {0U, 0U, 0U};
     bool frame_started = false;
@@ -1181,12 +1303,22 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
     stage = "render distinct region materials through the scene renderer";
     if (henka_scene_create(&scene) != HENKA_SUCCESS || scene == NULL ||
         (entity = henka_scene_create_entity_named(scene, "Two Material Region Test")) == HENKA_INVALID_ENTITY ||
-        henka_scene_set_entity_mesh(scene, entity, mesh) != HENKA_SUCCESS)
+        henka_scene_set_entity_mesh(scene, entity, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_material(scene, entity, red_material) != HENKA_SUCCESS ||
+        (second_entity = henka_scene_create_entity_named(scene, "Second Two Material Region Test")) ==
+            HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_mesh(scene, second_entity, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_material(scene, second_entity, red_material) != HENKA_SUCCESS)
     {
         goto cleanup;
     }
     camera = henka_camera_create_perspective(60.0f * HENKA_DEG_TO_RAD, 4.0f / 3.0f, 0.1f, 100.0f);
     camera.position = (henka_vec3){0.0f, 0.0f, 4.0f};
+    stage = "schedule blended material sections selected through an LOD mesh";
+    if (!henka_test_transparent_lod_sections_are_scheduled(engine, manager, shader, mesh))
+    {
+        goto cleanup;
+    }
     if (!henka_camera_look_at(&camera, (henka_vec3){0.0f, 0.0f, 0.0f}) ||
         henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
         henka_engine_set_viewport_shading_mode(
@@ -1206,11 +1338,12 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
     henka_opengl_renderer_get_scene_diagnostics(
         engine->renderer,
         &draw_calls,
-        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-        NULL, NULL, NULL, NULL);
-    if (draw_calls != 2U)
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        &instanced_draw_calls, &instanced_entities,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    if (draw_calls != 4U || instanced_draw_calls != 0U || instanced_entities != 0U)
     {
-        stage = "renderer issues one visible draw for each distinct material region";
+        stage = "renderer draws both material regions for both entities without cross-section instancing";
         goto cleanup;
     }
     if (henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS)
@@ -1240,6 +1373,36 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
     {
         goto cleanup;
     }
+    stage = "preserve later entities when section materials span opaque and transparent passes";
+    blue_asset->material.alpha_mode = HENKA_MATERIAL_ALPHA_BLENDED;
+    if (henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    frame_started = true;
+    henka_renderer_clear_frame(engine->renderer);
+    if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    henka_opengl_renderer_get_scene_diagnostics(
+        engine->renderer,
+        &draw_calls,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL);
+    if (henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        frame_started = false;
+        goto cleanup;
+    }
+    frame_started = false;
+    blue_asset->material.alpha_mode = HENKA_MATERIAL_ALPHA_OPAQUE;
+    if (draw_calls != 4U)
+    {
+        stage = "both entities contribute both material regions across opaque and transparent passes";
+        goto cleanup;
+    }
+
     for (size_t shadow_state_index = 0U; shadow_state_index < 3U; ++shadow_state_index)
     {
         red_asset->material.cast_shadows = shadow_state_casts[shadow_state_index][0];

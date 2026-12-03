@@ -5324,30 +5324,24 @@ static bool henka_opengl_mesh_get_draw_item(
     return false;
 }
 
-static bool henka_opengl_entity_has_blended_draw_material(
-    const henka_scene_entity_record* entity)
+static bool henka_opengl_mesh_has_blended_draw_material(
+    const henka_mesh* mesh,
+    const henka_material* fallback_material)
 {
     uint32_t part_index;
 
-    if (entity == NULL || !entity->active || !entity->visible ||
-        !entity->renderer_enabled || entity->mesh == NULL)
+    if (mesh == NULL || fallback_material == NULL)
     {
         return false;
     }
-    if (entity->material_asset_overridden ||
-        !henka_opengl_mesh_requires_material_sections(entity->mesh))
+    for (part_index = 0U; part_index < mesh->part_count; ++part_index)
     {
-        return entity->material.shader != NULL &&
-            entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED;
-    }
-    for (part_index = 0U; part_index < entity->mesh->part_count; ++part_index)
-    {
-        const henka_mesh_part* part = &entity->mesh->parts[part_index];
+        const henka_mesh_part* part = &mesh->parts[part_index];
         size_t section_index;
         if (part->draw_sections == NULL || part->draw_section_count == 0U)
         {
-            if (entity->material.shader != NULL &&
-                entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED)
+            if (fallback_material->shader != NULL &&
+                fallback_material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED)
             {
                 return true;
             }
@@ -5358,7 +5352,7 @@ static bool henka_opengl_entity_has_blended_draw_material(
             const henka_material_asset* material_asset =
                 part->draw_sections[section_index].material_asset;
             const henka_material* material = material_asset != NULL ?
-                &material_asset->material : &entity->material;
+                &material_asset->material : fallback_material;
             if (material->shader != NULL &&
                 material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED)
             {
@@ -5369,6 +5363,38 @@ static bool henka_opengl_entity_has_blended_draw_material(
     return false;
 }
 
+static bool henka_opengl_entity_has_blended_draw_material(
+    const henka_scene_entity_record* entity)
+{
+    uint32_t lod_index;
+    const uint32_t lod_count = entity != NULL &&
+        entity->lod.level_count < HENKA_SCENE_MAX_LOD_LEVELS ?
+        entity->lod.level_count : HENKA_SCENE_MAX_LOD_LEVELS;
+
+    if (entity == NULL || !entity->active || !entity->visible ||
+        !entity->renderer_enabled || entity->mesh == NULL)
+    {
+        return false;
+    }
+    if (entity->material_asset_overridden)
+    {
+        return entity->material.shader != NULL &&
+            entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED;
+    }
+    if (henka_opengl_mesh_has_blended_draw_material(entity->mesh, &entity->material))
+    {
+        return true;
+    }
+    for (lod_index = 0U; lod_index < lod_count; ++lod_index)
+    {
+        if (henka_opengl_mesh_has_blended_draw_material(
+                entity->lod.meshes[lod_index], &entity->material))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 static void henka_opengl_prepare_transparent_sort(
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
@@ -7041,6 +7067,7 @@ henka_result henka_opengl_renderer_draw_scene(
         previous_model = entity->previous_transform_valid ?
             henka_transform_to_mat4(entity->previous_transform) : model;
         if (state->instancing_available &&
+            !material_sections_active &&
             pass == 0U &&
             selected_mesh->part_count == 1U &&
             entity->lod.level_count == 0U &&
