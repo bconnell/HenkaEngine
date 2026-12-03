@@ -135,7 +135,7 @@ static void test_recovers_square_quad(void)
     const henka_authoring_face* recovered = NULL;
     henka_authoring_render_vertex render_vertices[8];
     uint32_t render_indices[12];
-    henka_authoring_render_data render_data;
+    henka_authoring_render_data render_data = {0};
     henka_authoring_mesh_desc desc;
     size_t physical_slot;
 

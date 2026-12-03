@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -19,7 +20,6 @@
 #include <henka/persistence.h>
 
 #include "../engine/src/core/memory_internal.h"
-
 
 /* Red-test seam for the next bounded modeling operation.  The public
  * declaration is added only after this test proves the current API is
@@ -446,6 +446,51 @@ static int test_patch_hams_u32_at(const char* path, long offset, uint32_t value)
 static int test_patch_hams_version(const char* path, uint32_t version)
 {
     return test_patch_hams_u32_at(path, 4L, version);
+}
+
+static int test_remove_hams_default_material_footer(const char* path)
+{
+    static const unsigned char default_footer[20] = {
+        1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1U, 0U,
+        0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    FILE* file = test_open_file(path, "rb");
+    unsigned char* contents = NULL;
+    long file_length;
+    int ok = 0;
+
+    if (file == NULL || fseek(file, 0L, SEEK_END) != 0 ||
+        (file_length = ftell(file)) < (long)sizeof(default_footer) ||
+        fseek(file, 0L, SEEK_SET) != 0)
+    {
+        if (file != NULL) fclose(file);
+        return 0;
+    }
+    contents = malloc((size_t)file_length);
+    if (contents == NULL ||
+        fread(contents, 1U, (size_t)file_length, file) != (size_t)file_length ||
+        memcmp(contents + file_length - (long)sizeof(default_footer),
+            default_footer, sizeof(default_footer)) != 0)
+    {
+        goto cleanup;
+    }
+    if (fclose(file) != 0)
+    {
+        file = NULL;
+        goto cleanup;
+    }
+    file = test_open_file(path, "wb");
+    if (file == NULL ||
+        fwrite(contents, 1U, (size_t)file_length - sizeof(default_footer), file) !=
+            (size_t)file_length - sizeof(default_footer))
+    {
+        goto cleanup;
+    }
+    ok = 1;
+
+cleanup:
+    if (file != NULL && fclose(file) != 0) ok = 0;
+    free(contents);
+    return ok;
 }
 
 static int test_topology_and_evaluation(void)
@@ -1406,7 +1451,7 @@ static int test_history_and_persistence(void)
         goto cleanup;
     }
     saved = NULL;
-    if (memcmp(header, "HAMS\x07\0\0\0", sizeof(header)) != 0)
+    if (memcmp(header, "HAMS\x08\0\0\0", sizeof(header)) != 0)
     {
         goto cleanup;
     }
@@ -3798,7 +3843,7 @@ static int test_authoring_operations_above_32_corners(void)
     if (henka_authoring_mesh_save_file(mesh, path) != HENKA_SUCCESS ||
         (file = test_open_file(path, "rb")) == NULL ||
         fread(header, sizeof(header), 1U, file) != 1U ||
-        memcmp(header, "HAMS\x07\0\0\0", sizeof(header)) != 0)
+        memcmp(header, "HAMS\x08\0\0\0", sizeof(header)) != 0)
     {
         goto cleanup;
     }
@@ -4252,7 +4297,7 @@ static int test_authoring_operations_above_32_corners(void)
     if (henka_authoring_mesh_save_file(mesh, path) != HENKA_SUCCESS ||
         (file = test_open_file(path, "rb")) == NULL ||
         fread(header, sizeof(header), 1U, file) != 1U ||
-        memcmp(header, "HAMS\x07\0\0\0", sizeof(header)) != 0)
+        memcmp(header, "HAMS\x08\0\0\0", sizeof(header)) != 0)
     {
         goto cleanup;
     }
@@ -14828,6 +14873,7 @@ static int test_hams_loose_topology_versioning(void)
     henka_authoring_vertex_id loose_isolated = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_edge_id loose_edge = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_face_id surface_face = HENKA_AUTHORING_INVALID_ID;
+    uint32_t region_slot = HENKA_AUTHORING_INVALID_ID;
     FILE* file = NULL;
     unsigned char header[8] = {0U};
     const henka_authoring_vertex* vertex;
@@ -14885,6 +14931,7 @@ static int test_hams_loose_topology_versioning(void)
 
     stage = "v6 surface compatibility save";
     if (henka_authoring_mesh_save_file(surface, path) != HENKA_SUCCESS ||
+        !test_remove_hams_default_material_footer(path) ||
         !test_patch_hams_version(path, 6U) ||
         henka_authoring_mesh_load_file(destination, path) != HENKA_SUCCESS ||
         henka_authoring_mesh_get_counts(destination).faces != 1U ||
@@ -14935,10 +14982,10 @@ static int test_hams_loose_topology_versioning(void)
     {
         goto cleanup;
     }
-    stage = "v7 header";
+    stage = "v8 header";
     file = test_open_file(path, "rb");
     if (file == NULL || fread(header, sizeof(header), 1U, file) != 1U ||
-        memcmp(header, "HAMS\x07\0\0\0", sizeof(header)) != 0)
+        memcmp(header, "HAMS\x08\0\0\0", sizeof(header)) != 0)
     {
         if (file != NULL) fclose(file);
         file = NULL;
@@ -14950,7 +14997,7 @@ static int test_hams_loose_topology_versioning(void)
         goto cleanup;
     }
     file = NULL;
-    stage = "v7 loose load";
+    stage = "v8 loose load";
     if (henka_authoring_mesh_load_file_new(path, &loaded) != HENKA_SUCCESS ||
         loaded == NULL ||
         henka_authoring_mesh_get_edge_face_count(loaded, loose_edge) != 0U ||
@@ -14966,6 +15013,23 @@ static int test_hams_loose_topology_versioning(void)
             7U,
             &destination_vertex) != HENKA_SUCCESS ||
         destination_vertex <= loose_second)
+    {
+        goto cleanup;
+    }
+
+    stage = "v7 material-binding compatibility";
+    henka_authoring_mesh_destroy(loaded);
+    loaded = NULL;
+    if (!test_remove_hams_default_material_footer(path) ||
+        !test_patch_hams_version(path, 7U) ||
+        henka_authoring_mesh_load_file_new(path, &loaded) != HENKA_SUCCESS ||
+        loaded == NULL ||
+        henka_authoring_mesh_get_material_slot_count(loaded) != 1U ||
+        henka_authoring_mesh_get_region_material_slot(loaded, 7U, &region_slot) != HENKA_SUCCESS ||
+        region_slot != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID ||
+        henka_authoring_mesh_get_edge_face_count(loaded, loose_edge) != 0U ||
+        !henka_authoring_mesh_edge_is_seam(loaded, loose_edge) ||
+        !henka_authoring_mesh_validate(loaded))
     {
         goto cleanup;
     }
@@ -16671,6 +16735,301 @@ cleanup:
     return result ? 1 : fail("vertex face rip batch");
 }
 
+static int test_material_region_bindings_roundtrip_and_history(void)
+{
+    const char* path = "build/test_tmp/material_region_bindings_roundtrip.hams";
+    const henka_authoring_mesh_desc desc = {6U, 6U, 2U, 3U};
+    const henka_vec3 positions[6] = {
+        {-1.0f, 0.0f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {-0.75f, 0.5f, 0.0f},
+        {0.5f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.75f, 0.5f, 0.0f}};
+    const henka_authoring_vertex_id first_face_vertices[3] = {1U, 2U, 3U};
+    const henka_authoring_vertex_id second_face_vertices[3] = {4U, 5U, 6U};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_mesh* loaded = NULL;
+    henka_authoring_mesh_history* history = NULL;
+    uint32_t first_slot = HENKA_AUTHORING_INVALID_ID;
+    uint32_t second_slot = HENKA_AUTHORING_INVALID_ID;
+    uint32_t actual_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_face_id first_face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_face_id second_face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot default_slot;
+    size_t index;
+    const char* stage = "mesh create";
+    bool ok = false;
+
+    if (henka_authoring_mesh_create(&desc, &mesh) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    for (index = 0U; index < 6U; ++index)
+    {
+        henka_authoring_vertex_id vertex_id = HENKA_AUTHORING_INVALID_ID;
+        if (henka_authoring_mesh_add_vertex(
+                mesh, positions[index], (henka_vec2){0.0f, 0.0f}, 0U,
+                &vertex_id) != HENKA_SUCCESS ||
+            vertex_id != (henka_authoring_vertex_id)(index + 1U))
+        {
+            goto cleanup;
+        }
+    }
+    stage = "add first region face";
+    if (henka_authoring_mesh_add_face(
+            mesh, first_face_vertices, 3U, 17U, false, &first_face_id) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    stage = "add second region face";
+    if (henka_authoring_mesh_add_face(
+            mesh, second_face_vertices, 3U, 29U, false, &second_face_id) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    stage = "add distinct material asset slots";
+    if (henka_authoring_mesh_add_material_slot(
+            mesh, "materials/paint/finish.material", &first_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_material_slot(
+            mesh, "materials/metal/finish.material", &second_slot) != HENKA_SUCCESS ||
+        first_slot == second_slot || first_slot == 0U || second_slot == 0U ||
+        henka_authoring_mesh_get_material_slot_count(mesh) != 3U)
+    {
+        goto cleanup;
+    }
+
+    stage = "default material slot";
+    if (
+        henka_authoring_mesh_get_material_slot_at(mesh, 0U, &default_slot) != HENKA_SUCCESS ||
+        default_slot.id != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID ||
+        default_slot.material_asset_path == NULL || default_slot.material_asset_path[0] != '\0' ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 91U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID)
+    {
+        goto cleanup;
+    }
+
+    stage = "region material binding";
+    if (henka_authoring_mesh_set_region_material_slot(mesh, 17U, first_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(mesh, 29U, second_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 17U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != first_slot ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 29U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != second_slot)
+    {
+        goto cleanup;
+    }
+
+    stage = "invalid slot rejection";
+    if (
+        henka_authoring_mesh_set_region_material_slot(
+            mesh, 17U, HENKA_AUTHORING_INVALID_ID) != HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 17U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != first_slot)
+    {
+        goto cleanup;
+    }
+
+    stage = "history clone/undo/redo";
+    if (henka_authoring_mesh_history_create(mesh, 4U, &history) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(mesh, 17U, second_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_history_checkpoint(history, mesh) != HENKA_SUCCESS ||
+        henka_authoring_mesh_history_undo(history, mesh) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 17U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != first_slot ||
+        henka_authoring_mesh_history_redo(history, mesh) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_region_material_slot(mesh, 17U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != second_slot)
+    {
+        goto cleanup;
+    }
+
+    stage = "save/load roundtrip";
+    if (henka_authoring_mesh_set_region_material_slot(mesh, 17U, first_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_save_file(mesh, path) != HENKA_SUCCESS ||
+        henka_authoring_mesh_load_file_new(path, &loaded) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_material_slot_count(loaded) != 3U ||
+        henka_authoring_mesh_get_region_material_slot(loaded, 17U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != first_slot ||
+        henka_authoring_mesh_get_region_material_slot(loaded, 29U, &actual_slot) != HENKA_SUCCESS ||
+        actual_slot != second_slot)
+    {
+        goto cleanup;
+    }
+    stage = "asset paths";
+    {
+        const char* first_path = NULL;
+        const char* second_path = NULL;
+        if (henka_authoring_mesh_get_material_slot_path(
+                loaded, first_slot, &first_path) != HENKA_SUCCESS ||
+            henka_authoring_mesh_get_material_slot_path(
+                loaded, second_slot, &second_path) != HENKA_SUCCESS ||
+            first_path == NULL || second_path == NULL ||
+            strcmp(first_path, "materials/paint/finish.material") != 0 ||
+            strcmp(second_path, "materials/metal/finish.material") != 0)
+        {
+            goto cleanup;
+        }
+    }
+    ok = henka_authoring_mesh_validate(loaded);
+
+cleanup:
+    henka_authoring_mesh_history_destroy(history);
+    henka_authoring_mesh_destroy(loaded);
+    henka_authoring_mesh_destroy(mesh);
+    return ok ? 1 : fail(stage);
+}
+
+static bool test_hams_v7_loads_with_implicit_default_material_slot(void)
+{
+    const char* path = "build/test_tmp/material_region_bindings_legacy_v7.hams";
+    const henka_authoring_mesh_desc desc = {6U, 6U, 2U, 3U};
+    FILE* file = test_open_file(path, "wb");
+    henka_authoring_mesh* loaded = NULL;
+    uint32_t slot_id = HENKA_AUTHORING_INVALID_ID;
+    const bool fixture_written = file != NULL &&
+        fwrite("HAMS", 4U, 1U, file) == 1U &&
+        test_write_u32(file, 7U) &&
+        test_write_u32(file, (uint32_t)desc.max_vertices) &&
+        test_write_u32(file, (uint32_t)desc.max_edges) &&
+        test_write_u32(file, (uint32_t)desc.max_faces) &&
+        test_write_u32(file, (uint32_t)desc.max_face_corners) &&
+        test_write_u32(file, 0U) && test_write_u32(file, 0U) &&
+        test_write_u32(file, 0U) &&
+        test_write_u32(file, 1U) && test_write_u32(file, 1U) &&
+        test_write_u32(file, 1U);
+    bool ok = fixture_written;
+
+    if (file != NULL && fclose(file) != 0)
+    {
+        ok = false;
+    }
+    if (!ok ||
+        henka_authoring_mesh_load_file_new(path, &loaded) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_material_slot_count(loaded) != 1U ||
+        henka_authoring_mesh_get_region_material_slot(loaded, 17U, &slot_id) != HENKA_SUCCESS ||
+        slot_id != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID ||
+        !henka_authoring_mesh_validate(loaded))
+    {
+        ok = false;
+    }
+    henka_authoring_mesh_destroy(loaded);
+    return ok ? 1 : fail("HAMS v7 implicit default material slot");
+}
+
+static int test_render_sections_follow_material_slot_bindings(void)
+{
+    const henka_authoring_mesh_desc desc = {4U, 5U, 2U, 3U};
+    const henka_vec3 positions[4] = {
+        {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+    const size_t first_corners[3] = {0U, 1U, 2U};
+    const size_t second_corners[3] = {0U, 2U, 3U};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_vertex_id vertices[4];
+    henka_authoring_face_id face_id;
+    henka_authoring_render_vertex render_vertices[6];
+    uint32_t indices[6];
+    henka_authoring_render_section sections[2];
+    henka_authoring_render_data render;
+    henka_authoring_material_slot_id first_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id second_slot = HENKA_AUTHORING_INVALID_ID;
+    size_t index;
+    int ok = 0;
+
+    memset(&render, 0, sizeof(render));
+    render.vertices = render_vertices;
+    render.vertex_capacity = sizeof(render_vertices) / sizeof(render_vertices[0]);
+    render.indices = indices;
+    render.index_capacity = sizeof(indices) / sizeof(indices[0]);
+    render.sections = sections;
+    render.section_capacity = sizeof(sections) / sizeof(sections[0]);
+
+    if (henka_authoring_mesh_create(&desc, &mesh) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    for (index = 0U; index < 4U; ++index)
+    {
+        if (henka_authoring_mesh_add_vertex(
+                mesh,
+                positions[index],
+                (henka_vec2){0.0f, 0.0f},
+                0U,
+                &vertices[index]) != HENKA_SUCCESS)
+        {
+            goto cleanup;
+        }
+    }
+    {
+        henka_authoring_vertex_id first_face[3];
+        henka_authoring_vertex_id second_face[3];
+        for (index = 0U; index < 3U; ++index)
+        {
+            first_face[index] = vertices[first_corners[index]];
+            second_face[index] = vertices[second_corners[index]];
+        }
+        if (henka_authoring_mesh_add_face(
+                mesh, first_face, 3U, 29U, false, &face_id) != HENKA_SUCCESS ||
+            henka_authoring_mesh_add_face(
+                mesh, second_face, 3U, 17U, false, &face_id) != HENKA_SUCCESS ||
+            henka_authoring_mesh_add_material_slot(
+                mesh, "materials/paint/red.material", &first_slot) != HENKA_SUCCESS ||
+            henka_authoring_mesh_add_material_slot(
+                mesh, "materials/metal/blue.material", &second_slot) != HENKA_SUCCESS ||
+            henka_authoring_mesh_set_region_material_slot(mesh, 17U, first_slot) != HENKA_SUCCESS ||
+            henka_authoring_mesh_set_region_material_slot(mesh, 29U, second_slot) != HENKA_SUCCESS ||
+            henka_authoring_mesh_evaluate(mesh, &render) != HENKA_SUCCESS)
+        {
+            goto cleanup;
+        }
+    }
+
+    if (render.vertex_count != 6U || render.index_count != 6U ||
+        render.section_count != 2U ||
+        sections[0].material_slot_id != first_slot ||
+        sections[0].first_index != 0U || sections[0].index_count != 3U ||
+        sections[1].material_slot_id != second_slot ||
+        sections[1].first_index != 3U || sections[1].index_count != 3U)
+    {
+        goto cleanup;
+    }
+    for (index = 0U; index < render.index_count; ++index)
+    {
+        const uint32_t expected_region = index < 3U ? 17U : 29U;
+        if (indices[index] >= render.vertex_count ||
+            render_vertices[indices[index]].material_region != expected_region)
+        {
+            goto cleanup;
+        }
+    }
+
+    {
+        henka_authoring_render_vertex vertices_before[6];
+        uint32_t indices_before[6];
+        henka_authoring_render_section sections_before[2];
+        memcpy(vertices_before, render_vertices, sizeof(vertices_before));
+        memcpy(indices_before, indices, sizeof(indices_before));
+        memcpy(sections_before, sections, sizeof(sections_before));
+        render.vertex_count = 101U;
+        render.index_count = 103U;
+        render.section_count = 107U;
+        render.section_capacity = 1U;
+        if (henka_authoring_mesh_evaluate(mesh, &render) != HENKA_ERROR_LIMIT ||
+            render.vertex_count != 0U || render.index_count != 0U ||
+            render.section_count != 0U ||
+            memcmp(vertices_before, render_vertices, sizeof(vertices_before)) != 0 ||
+            memcmp(indices_before, indices, sizeof(indices_before)) != 0 ||
+            memcmp(sections_before, sections, sizeof(sections_before)) != 0)
+        {
+            goto cleanup;
+        }
+    }
+    ok = 1;
+
+cleanup:
+    henka_authoring_mesh_destroy(mesh);
+    return ok ? 1 : fail("render sections follow canonical material slot bindings");
+}
+
 int main(void)
 {
     return test_dissolve_vertex_on_large_face_operation() &&
@@ -16801,5 +17160,8 @@ int main(void)
         test_save_propagates_parent_directory_errors() &&
         test_persistence_versions_and_malformed() &&
         test_loose_component_representation_and_persistence() &&
-        test_hams_loose_topology_versioning() ? 0 : 1;
+        test_hams_loose_topology_versioning() &&
+        test_material_region_bindings_roundtrip_and_history() &&
+        test_hams_v7_loads_with_implicit_default_material_slot() &&
+        test_render_sections_follow_material_slot_bindings() ? 0 : 1;
 }

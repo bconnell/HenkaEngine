@@ -1906,3 +1906,75 @@ function Get-HenkaSceneTransitionTerrainSaveAfterOffset {
     if ($null -eq $saveMatch) { return $null }
     return ConvertFrom-HenkaSceneTransitionTerrainSaveLine -Line $saveMatch.Value
 }
+
+function Get-HenkaFreshVisibleControlMatch {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$LogText,
+        [Parameter(Mandatory = $true)][string]$Pattern,
+        [Parameter(Mandatory = $true)][double]$PanelX,
+        [Parameter(Mandatory = $true)][double]$PanelY,
+        [Parameter(Mandatory = $true)][double]$PanelWidth,
+        [Parameter(Mandatory = $true)][double]$PanelHeight
+    )
+
+    if ([double]::IsNaN($PanelX) -or [double]::IsInfinity($PanelX) -or
+        [double]::IsNaN($PanelY) -or [double]::IsInfinity($PanelY) -or
+        [double]::IsNaN($PanelWidth) -or [double]::IsInfinity($PanelWidth) -or
+        [double]::IsNaN($PanelHeight) -or [double]::IsInfinity($PanelHeight) -or
+        $PanelWidth -le 0.0 -or $PanelHeight -le 0.0) {
+        throw "The visible-control panel bounds were invalid."
+    }
+
+    $controlMatches = [Regex]::Matches($LogText, $Pattern)
+    if ($controlMatches.Count -eq 0) {
+        return $null
+    }
+    $controlMatch = $controlMatches[$controlMatches.Count - 1]
+
+    # A current product report that explicitly marks a control hidden
+    # supersedes an older visible rectangle even when no user scroll occurred.
+    $visibleGroup = $controlMatch.Groups['visible']
+    if ($visibleGroup.Success -and $visibleGroup.Value -ne '1') {
+        return $null
+    }
+
+    # Product geometry remains in stdout after scrolling. Reject a match when
+    # a later consumed scroll changed the panel content offset; a no-op scroll
+    # at a boundary does not invalidate current geometry.
+    $scrollPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b.*$'
+    $scrollMatches = [Regex]::Matches($LogText, $scrollPattern)
+    foreach ($scrollMatch in $scrollMatches) {
+        if ($scrollMatch.Index -le $controlMatch.Index) {
+            continue
+        }
+        $before = [double]::Parse(
+            $scrollMatch.Groups['before'].Value,
+            [Globalization.CultureInfo]::InvariantCulture)
+        $after = [double]::Parse(
+            $scrollMatch.Groups['after'].Value,
+            [Globalization.CultureInfo]::InvariantCulture)
+        if ([Math]::Abs($after - $before) -gt 0.001) {
+            return $null
+        }
+    }
+
+    foreach ($groupName in @('x', 'y')) {
+        if (-not $controlMatch.Groups[$groupName].Success) {
+            throw "The visible-control geometry pattern must expose named x and y groups."
+        }
+    }
+    $x = [double]::Parse(
+        $controlMatch.Groups['x'].Value,
+        [Globalization.CultureInfo]::InvariantCulture)
+    $y = [double]::Parse(
+        $controlMatch.Groups['y'].Value,
+        [Globalization.CultureInfo]::InvariantCulture)
+    if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or
+        [double]::IsNaN($y) -or [double]::IsInfinity($y) -or
+        $x -lt $PanelX -or $x -gt ($PanelX + $PanelWidth) -or
+        $y -lt $PanelY -or $y -gt ($PanelY + $PanelHeight)) {
+        return $null
+    }
+
+    return $controlMatch
+}

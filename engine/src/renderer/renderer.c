@@ -571,6 +571,19 @@ henka_result henka_renderer_create_mesh_from_data(
 
 void henka_renderer_destroy_mesh(struct henka_mesh* mesh)
 {
+    uint32_t part_index;
+
+    if (mesh != NULL)
+    {
+        for (part_index = 0U;
+             part_index < mesh->part_count && part_index < HENKA_MESH_MAX_PRIMITIVE_PARTS;
+             ++part_index)
+        {
+            henka_free(mesh->parts[part_index].draw_sections);
+            mesh->parts[part_index].draw_sections = NULL;
+            mesh->parts[part_index].draw_section_count = 0U;
+        }
+    }
     henka_opengl_renderer_destroy_mesh(mesh);
 }
 

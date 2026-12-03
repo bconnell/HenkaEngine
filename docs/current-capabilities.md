@@ -514,6 +514,7 @@ The authoring mesh API provides:
 - stable vertex/edge/face identities;
 - connectivity and boundary queries;
 - material regions;
+- per-mesh material slots bound to authored regions, rendered as material-specific draw sections and persisted in HAMS v8;
 - per-corner UV metadata;
 - smoothing and hard-edge intent;
 - fail-closed polygon validation;

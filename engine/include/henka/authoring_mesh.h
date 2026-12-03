@@ -27,8 +27,20 @@
 typedef uint32_t henka_authoring_vertex_id;
 typedef uint32_t henka_authoring_edge_id;
 typedef uint32_t henka_authoring_face_id;
+typedef uint32_t henka_authoring_material_slot_id;
 
 #define HENKA_AUTHORING_INVALID_ID UINT32_MAX
+#define HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID 0U
+#define HENKA_AUTHORING_MATERIAL_ASSET_PATH_BYTES 4096U
+
+typedef struct henka_authoring_material_slot
+{
+    henka_authoring_material_slot_id id;
+    /* Empty only for the default slot, which uses the instance/default
+     * material. Other paths identify manager-owned material assets. The
+     * returned path is borrowed and remains valid until the mesh is mutated. */
+    const char* material_asset_path;
+} henka_authoring_material_slot;
 
 typedef struct henka_authoring_mesh henka_authoring_mesh;
 typedef struct henka_authoring_mesh_history henka_authoring_mesh_history;
@@ -89,6 +101,13 @@ typedef struct henka_authoring_render_vertex
     uint32_t material_region;
 } henka_authoring_render_vertex;
 
+typedef struct henka_authoring_render_section
+{
+    henka_authoring_material_slot_id material_slot_id;
+    size_t first_index;
+    size_t index_count;
+} henka_authoring_render_section;
+
 typedef struct henka_authoring_render_data
 {
     henka_authoring_render_vertex* vertices;
@@ -97,6 +116,12 @@ typedef struct henka_authoring_render_data
     uint32_t* indices;
     size_t index_capacity;
     size_t index_count;
+    /* Optional derived draw grouping. When omitted, evaluation preserves the
+     * legacy face-order output. When provided, indices are grouped by stable
+     * material slot ID and sections address contiguous index ranges. */
+    henka_authoring_render_section* sections;
+    size_t section_capacity;
+    size_t section_count;
 } henka_authoring_render_data;
 
 henka_authoring_mesh_desc henka_authoring_mesh_desc_default(void);
@@ -175,6 +200,32 @@ henka_result henka_authoring_mesh_set_face_material_region(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id id,
     uint32_t material_region);
+/* Material-region IDs identify authored geometry surfaces. Stable material
+ * slot IDs are a separate mesh-owned mapping to material asset paths. New
+ * meshes begin with default slot 0, whose empty path uses the object's normal
+ * instance/default material. Unassigned regions resolve to slot 0. */
+henka_result henka_authoring_mesh_add_material_slot(
+    henka_authoring_mesh* mesh,
+    const char* material_asset_path,
+    henka_authoring_material_slot_id* out_slot_id);
+size_t henka_authoring_mesh_get_material_slot_count(
+    const henka_authoring_mesh* mesh);
+henka_result henka_authoring_mesh_get_material_slot_at(
+    const henka_authoring_mesh* mesh,
+    size_t ordinal,
+    henka_authoring_material_slot* out_slot);
+henka_result henka_authoring_mesh_get_material_slot_path(
+    const henka_authoring_mesh* mesh,
+    henka_authoring_material_slot_id slot_id,
+    const char** out_material_asset_path);
+henka_result henka_authoring_mesh_set_region_material_slot(
+    henka_authoring_mesh* mesh,
+    uint32_t material_region,
+    henka_authoring_material_slot_id slot_id);
+henka_result henka_authoring_mesh_get_region_material_slot(
+    const henka_authoring_mesh* mesh,
+    uint32_t material_region,
+    henka_authoring_material_slot_id* out_slot_id);
 henka_result henka_authoring_mesh_set_face_smoothing(henka_authoring_mesh* mesh, henka_authoring_face_id id, bool smooth);
 henka_result henka_authoring_mesh_set_face_corner_uv(henka_authoring_mesh* mesh, henka_authoring_face_id id, size_t corner, henka_vec2 uv);
 henka_result henka_authoring_mesh_get_face_corner_uv(const henka_authoring_mesh* mesh, henka_authoring_face_id id, size_t corner, henka_vec2* out_uv);

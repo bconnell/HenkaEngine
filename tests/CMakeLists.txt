@@ -1351,6 +1351,11 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
         NAME henka_validation_throughput_tests
         COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_validation_throughput_windows.ps1)
+
+    add_test(
+        NAME henka_ui_control_freshness_tests
+        COMMAND powershell.exe -NoProfile -File
+            ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_control_freshness_windows.ps1)
 endif()
 
 # Source-relative test resources are mirrored into the generated CTest root so

@@ -1,6 +1,7 @@
 #include "test_suite.h"
 
 #include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,6 +22,85 @@ static void henka_test_write_u32(unsigned char* destination, uint32_t value)
     destination[1] = (unsigned char)((value >> 8U) & 0xffU);
     destination[2] = (unsigned char)((value >> 16U) & 0xffU);
     destination[3] = (unsigned char)((value >> 24U) & 0xffU);
+}
+
+static uint32_t henka_test_read_u32_le(const unsigned char* source)
+{
+    return (uint32_t)source[0] |
+        ((uint32_t)source[1] << 8U) |
+        ((uint32_t)source[2] << 16U) |
+        ((uint32_t)source[3] << 24U);
+}
+
+static bool henka_test_read_bmp_pixel_rgb(
+    const char* path,
+    uint32_t x,
+    uint32_t y,
+    unsigned char out_rgb[3])
+{
+    FILE* file = NULL;
+    unsigned char header[54];
+    unsigned char bgr[3];
+    uint32_t width;
+    int32_t signed_height;
+    uint32_t height;
+    size_t row_stride;
+    size_t pixel_offset;
+    bool success = false;
+
+    if (path == NULL || out_rgb == NULL)
+    {
+        return false;
+    }
+#if defined(_WIN32)
+    if (fopen_s(&file, path, "rb") != 0)
+    {
+        file = NULL;
+    }
+#else
+    file = fopen(path, "rb");
+#endif
+    if (file == NULL)
+    {
+        return false;
+    }
+    if (fread(header, 1U, sizeof(header), file) != sizeof(header) ||
+        header[0] != 'B' || header[1] != 'M' ||
+        henka_test_read_u32_le(&header[10]) != sizeof(header) ||
+        henka_test_read_u32_le(&header[28]) != 24U)
+    {
+        goto cleanup;
+    }
+    width = henka_test_read_u32_le(&header[18]);
+    signed_height = (int32_t)henka_test_read_u32_le(&header[22]);
+    if (signed_height >= 0 || signed_height == INT32_MIN || width == 0U)
+    {
+        goto cleanup;
+    }
+    height = (uint32_t)(-signed_height);
+    if (x >= width || y >= height || (size_t)width > (SIZE_MAX - 3U) / 3U)
+    {
+        goto cleanup;
+    }
+    row_stride = ((size_t)width * 3U + 3U) & ~(size_t)3U;
+    if ((size_t)y > (SIZE_MAX - sizeof(header)) / row_stride)
+    {
+        goto cleanup;
+    }
+    pixel_offset = sizeof(header) + (size_t)y * row_stride + (size_t)x * 3U;
+    if (pixel_offset > LONG_MAX || fseek(file, (long)pixel_offset, SEEK_SET) != 0 ||
+        fread(bgr, 1U, sizeof(bgr), file) != sizeof(bgr))
+    {
+        goto cleanup;
+    }
+    out_rgb[0] = bgr[2];
+    out_rgb[1] = bgr[1];
+    out_rgb[2] = bgr[0];
+    success = true;
+
+cleanup:
+    (void)fclose(file);
+    return success;
 }
 
 static bool henka_test_write_f32_le(
@@ -934,6 +1014,324 @@ static void henka_test_authoring_mesh_renderer_bridge(void)
     source = NULL;
     henka_engine_destroy(engine);
     engine = NULL;
+}
+
+static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(void)
+{
+    const char* capture_path = "build/test_tmp/authoring-material-regions.bmp";
+    const char* authoring_path = "build/test_tmp/authoring-material-regions.hams";
+    henka_engine_config config = {0};
+    const henka_authoring_mesh_desc desc = {6U, 6U, 2U, 3U};
+    const henka_vec3 positions[6] = {
+        {-1.0f, 0.0f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {-0.75f, 0.5f, 0.0f},
+        {0.5f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.75f, 0.5f, 0.0f}};
+    const henka_authoring_mesh_desc missing_desc = {3U, 3U, 1U, 3U};
+    henka_engine* engine = NULL;
+    henka_asset_manager* manager = NULL;
+    henka_shader* shader = NULL;
+    henka_material_asset* red_asset = NULL;
+    henka_material_asset* blue_asset = NULL;
+    henka_material red_material;
+    henka_material blue_material;
+    henka_authoring_mesh* source = NULL;
+    henka_authoring_mesh* reopened_source = NULL;
+    henka_authoring_mesh* missing_source = NULL;
+    henka_mesh* mesh = NULL;
+    henka_mesh* missing_mesh = NULL;
+    henka_scene* scene = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_camera camera;
+    uint32_t point_light_index = UINT32_MAX;
+    const henka_scene_light_desc point_light = {
+        HENKA_SCENE_LIGHT_POINT,
+        {0.0f, 2.0f, 2.0f},
+        {0.0f, -1.0f, -1.0f},
+        {1.0f, 1.0f, 1.0f},
+        12.0f,
+        12.0f,
+        1.0f,
+        0.5f,
+        true};
+    const bool shadow_state_casts[3][2] = {
+        {false, false},
+        {true, false},
+        {true, true}};
+    uint64_t directional_shadow_draw_calls[3] = {0U, 0U, 0U};
+    uint64_t point_shadow_draw_calls[3] = {0U, 0U, 0U};
+    henka_authoring_vertex_id vertices[6];
+    henka_authoring_vertex_id missing_vertices[3];
+    henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id red_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id blue_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id missing_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id observed_slot = HENKA_AUTHORING_INVALID_ID;
+    uint32_t draw_calls = 0U;
+    unsigned char left_pixel[3] = {0U, 0U, 0U};
+    unsigned char right_pixel[3] = {0U, 0U, 0U};
+    bool frame_started = false;
+    bool passed = false;
+    const char* stage = "engine create";
+
+    config.application_name = "Henka Multi-Region Material Runtime Bridge Test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.enable_vsync = false;
+    config.asset_base_path = ".";
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS || engine == NULL)
+    {
+        goto cleanup;
+    }
+    manager = henka_engine_get_asset_manager(engine);
+    if (manager == NULL || henka_assets_load_shader(
+            manager,
+            "assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag",
+            &shader) != HENKA_SUCCESS || shader == NULL)
+    {
+        stage = "load shared material shader";
+        goto cleanup;
+    }
+
+    red_material = henka_material_default();
+    red_material.shader = shader;
+    red_material.name = "Runtime Red Slot";
+    red_material.type = HENKA_MATERIAL_TYPE_UNLIT;
+    red_material.use_lighting = false;
+    red_material.base_color = (henka_vec4){0.85f, 0.12f, 0.08f, 1.0f};
+    blue_material = henka_material_default();
+    blue_material.shader = shader;
+    blue_material.name = "Runtime Blue Slot";
+    blue_material.type = HENKA_MATERIAL_TYPE_UNLIT;
+    blue_material.use_lighting = false;
+    blue_material.base_color = (henka_vec4){0.08f, 0.22f, 0.9f, 1.0f};
+    red_material.cast_shadows = true;
+    blue_material.cast_shadows = false;
+    if (henka_assets_adopt_runtime_material(
+            manager, "materials/paint/red.material", &red_material, &red_asset) != HENKA_SUCCESS ||
+        henka_assets_adopt_runtime_material(
+            manager, "materials/metal/blue.material", &blue_material, &blue_asset) != HENKA_SUCCESS ||
+        red_asset == NULL || blue_asset == NULL || red_asset == blue_asset)
+    {
+        stage = "adopt distinct manager-owned materials";
+        goto cleanup;
+    }
+
+    stage = "create two-region authored source";
+    if (henka_authoring_mesh_create(&desc, &source) != HENKA_SUCCESS || source == NULL)
+    {
+        goto cleanup;
+    }
+    for (size_t index = 0U; index < 6U; ++index)
+    {
+        if (henka_authoring_mesh_add_vertex(
+                source, positions[index], (henka_vec2){0.0f, 0.0f}, 0U,
+                &vertices[index]) != HENKA_SUCCESS)
+        {
+            stage = "add source vertices";
+            goto cleanup;
+        }
+    }
+    if (henka_authoring_mesh_add_face(
+            source, &vertices[0], 3U, 29U, false, &face_id) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_face(
+            source, &vertices[3], 3U, 17U, false, &face_id) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_material_slot(
+            source, "materials/paint/red.material", &red_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_material_slot(
+            source, "materials/metal/blue.material", &blue_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(source, 17U, red_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(source, 29U, blue_slot) != HENKA_SUCCESS)
+    {
+        stage = "assign distinct materials to stable regions";
+        goto cleanup;
+    }
+
+    stage = "save and reopen canonical region material bindings";
+    if (henka_authoring_mesh_save_file(source, authoring_path) != HENKA_SUCCESS ||
+        henka_authoring_mesh_load_file_new(authoring_path, &reopened_source) != HENKA_SUCCESS ||
+        reopened_source == NULL ||
+        henka_authoring_mesh_get_region_material_slot(
+            reopened_source, 17U, &observed_slot) != HENKA_SUCCESS || observed_slot != red_slot ||
+        henka_authoring_mesh_get_region_material_slot(
+            reopened_source, 29U, &observed_slot) != HENKA_SUCCESS || observed_slot != blue_slot)
+    {
+        goto cleanup;
+    }
+    henka_authoring_mesh_destroy(source);
+    source = reopened_source;
+    reopened_source = NULL;
+
+    stage = "materialize runtime draw sections";
+    if (henka_mesh_create_from_authoring_mesh(engine, source, &mesh) != HENKA_SUCCESS ||
+        mesh == NULL || mesh->part_count != 1U || mesh->parts[0].draw_section_count != 2U ||
+        mesh->parts[0].draw_sections == NULL ||
+        mesh->parts[0].draw_sections[0].material_slot_id != red_slot ||
+        mesh->parts[0].draw_sections[0].first_index != 0U ||
+        mesh->parts[0].draw_sections[0].index_count != 3U ||
+        mesh->parts[0].draw_sections[0].material_asset != red_asset ||
+        mesh->parts[0].draw_sections[1].material_slot_id != blue_slot ||
+        mesh->parts[0].draw_sections[1].first_index != 3U ||
+        mesh->parts[0].draw_sections[1].index_count != 3U ||
+        mesh->parts[0].draw_sections[1].material_asset != blue_asset)
+    {
+        stage = "runtime section identities and ranges match canonical bindings";
+        goto cleanup;
+    }
+
+    stage = "render distinct region materials through the scene renderer";
+    if (henka_scene_create(&scene) != HENKA_SUCCESS || scene == NULL ||
+        (entity = henka_scene_create_entity_named(scene, "Two Material Region Test")) == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_mesh(scene, entity, mesh) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    camera = henka_camera_create_perspective(60.0f * HENKA_DEG_TO_RAD, 4.0f / 3.0f, 0.1f, 100.0f);
+    camera.position = (henka_vec3){0.0f, 0.0f, 4.0f};
+    if (!henka_camera_look_at(&camera, (henka_vec3){0.0f, 0.0f, 0.0f}) ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_engine_set_viewport_shading_mode(
+            engine, HENKA_VIEWPORT_SHADING_MATERIAL_PREVIEW) != HENKA_SUCCESS ||
+        henka_engine_request_frame_capture(engine, capture_path) != HENKA_SUCCESS ||
+        henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    frame_started = true;
+    henka_renderer_clear_frame(engine->renderer);
+    if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS)
+    {
+        stage = "draw material-bound scene";
+        goto cleanup;
+    }
+    henka_opengl_renderer_get_scene_diagnostics(
+        engine->renderer,
+        &draw_calls,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL);
+    if (draw_calls != 2U)
+    {
+        stage = "renderer issues one visible draw for each distinct material region";
+        goto cleanup;
+    }
+    if (henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS)
+    {
+        frame_started = false;
+        stage = "finish material-bound scene frame";
+        goto cleanup;
+    }
+    frame_started = false;
+    if (!henka_test_read_bmp_pixel_rgb(capture_path, 121U, 112U, left_pixel) ||
+        !henka_test_read_bmp_pixel_rgb(capture_path, 199U, 112U, right_pixel) ||
+        left_pixel[2] <= left_pixel[0] + 40U || left_pixel[2] <= left_pixel[1] + 20U ||
+        right_pixel[0] <= right_pixel[2] + 40U || right_pixel[0] <= right_pixel[1] + 20U)
+    {
+        stage = "frame capture shows blue and red assigned to their respective regions";
+        goto cleanup;
+    }
+
+    stage = "add point light for per-region shadow coverage";
+    if (henka_scene_add_light(scene, point_light, &point_light_index) != HENKA_SUCCESS ||
+        point_light_index >= HENKA_SCENE_MAX_LOCAL_LIGHTS)
+    {
+        goto cleanup;
+    }
+    stage = "select Rendered mode for per-region shadow coverage";
+    if (henka_engine_set_viewport_shading_mode(engine, HENKA_VIEWPORT_SHADING_RENDERED) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    for (size_t shadow_state_index = 0U; shadow_state_index < 3U; ++shadow_state_index)
+    {
+        red_asset->material.cast_shadows = shadow_state_casts[shadow_state_index][0];
+        blue_asset->material.cast_shadows = shadow_state_casts[shadow_state_index][1];
+        if (henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS)
+        {
+            stage = "begin material-region shadow frame";
+            goto cleanup;
+        }
+        frame_started = true;
+        henka_renderer_clear_frame(engine->renderer);
+        if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS)
+        {
+            stage = "render material-region shadow frame";
+            goto cleanup;
+        }
+        henka_opengl_renderer_get_shadow_draw_diagnostics(
+            engine->renderer,
+            &directional_shadow_draw_calls[shadow_state_index],
+            &point_shadow_draw_calls[shadow_state_index]);
+        if (henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS)
+        {
+            frame_started = false;
+            stage = "finish material-region shadow frame";
+            goto cleanup;
+        }
+        frame_started = false;
+    }
+    if (directional_shadow_draw_calls[0] != 0U || point_shadow_draw_calls[0] != 0U ||
+        directional_shadow_draw_calls[1] == 0U || point_shadow_draw_calls[1] == 0U ||
+        directional_shadow_draw_calls[2] != directional_shadow_draw_calls[1] * 2U ||
+        point_shadow_draw_calls[2] != point_shadow_draw_calls[1] * 2U)
+    {
+        fprintf(stderr,
+            "per-region shadow GL draw calls (none/one/both): directional %llu/%llu/%llu; point %llu/%llu/%llu\n",
+            (unsigned long long)directional_shadow_draw_calls[0],
+            (unsigned long long)directional_shadow_draw_calls[1],
+            (unsigned long long)directional_shadow_draw_calls[2],
+            (unsigned long long)point_shadow_draw_calls[0],
+            (unsigned long long)point_shadow_draw_calls[1],
+            (unsigned long long)point_shadow_draw_calls[2]);
+        stage = "directional and point shadow passes draw only enabled material regions";
+        goto cleanup;
+    }
+
+    stage = "reject unresolved referenced material without changing authored ownership";
+    if (henka_authoring_mesh_create(&missing_desc, &missing_source) != HENKA_SUCCESS ||
+        missing_source == NULL ||
+        henka_authoring_mesh_add_vertex(
+            missing_source, (henka_vec3){0.0f, 0.0f, 0.0f},
+            (henka_vec2){0.0f, 0.0f}, 0U, &missing_vertices[0]) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_vertex(
+            missing_source, (henka_vec3){1.0f, 0.0f, 0.0f},
+            (henka_vec2){1.0f, 0.0f}, 0U, &missing_vertices[1]) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_vertex(
+            missing_source, (henka_vec3){0.0f, 1.0f, 0.0f},
+            (henka_vec2){0.0f, 1.0f}, 0U, &missing_vertices[2]) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_face(
+            missing_source, missing_vertices, 3U, 41U, false, &face_id) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_material_slot(
+            missing_source, "materials/missing/gold.material", &missing_slot) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_region_material_slot(
+            missing_source, 41U, missing_slot) != HENKA_SUCCESS ||
+        henka_mesh_create_from_authoring_mesh(engine, missing_source, &missing_mesh) != HENKA_ERROR_UNKNOWN ||
+        missing_mesh != NULL ||
+        henka_authoring_mesh_get_region_material_slot(
+            missing_source, 41U, &observed_slot) != HENKA_SUCCESS ||
+        observed_slot != missing_slot)
+    {
+        goto cleanup;
+    }
+    passed = true;
+
+cleanup:
+    (void)remove(capture_path);
+    (void)remove(authoring_path);
+    if (frame_started)
+    {
+        (void)henka_renderer_abort_frame(engine->renderer);
+    }
+    henka_mesh_destroy(missing_mesh);
+    henka_scene_destroy(scene);
+    henka_mesh_destroy(mesh);
+    henka_authoring_mesh_destroy(missing_source);
+    henka_authoring_mesh_destroy(reopened_source);
+    henka_authoring_mesh_destroy(source);
+    henka_engine_destroy(engine);
+    if (!passed)
+    {
+        fprintf(stderr, "multi-region runtime material test failed at: %s\n", stage);
+        ++g_henka_test_failures;
+    }
 }
 
 static void henka_test_mesh_creation_preserves_nonempty_output(void)
@@ -2038,6 +2436,7 @@ void henka_test_model(void)
     henka_test_gltf_external_interleaved_position_file_load();
     henka_test_gltf_external_image_file_load();
     henka_test_authoring_mesh_renderer_bridge();
+    henka_test_authoring_mesh_material_regions_reach_runtime_sections();
     henka_test_mesh_creation_preserves_nonempty_output();
     henka_test_loose_authoring_renderer_bridge();
     henka_test_mixed_loose_authoring_renderer_bridge();

@@ -865,7 +865,8 @@ HAMS source path.
 
 The loader accepts:
 
-- current HAMS v7;
+- current HAMS v8;
+- HAMS v7, with material regions migrated to the implicit default slot;
 - HAMS v6, including loose topology and explicit seam state;
 - loose-topology HAMS v5, with explicit seam state defaulting to false;
 - repository-supported surface-only HAMS v2;
@@ -878,13 +879,14 @@ A legacy v4 file containing a loose edge is rejected. Legacy files are validated
 
 ## Material-region behavior
 
-Material regions retain editable numeric metadata. Evaluated model-to-render upload retains the bounded minimum/maximum region range for diagnostics.
+Material regions are stable authored surface identities, separate from material identity. Each authoring mesh owns a material-slot table; region-to-slot bindings refer to relative material asset paths, while unbound regions use the implicit default slot. Runtime materialization resolves those paths through the asset manager and derives deterministic renderer draw sections from the mesh bindings. A missing non-default material fails materialization without erasing the saved region or binding.
 
-Multiple shared material-instance selection from authoring material regions is not implemented yet. The current material authority remains the existing asset/material system.
+Object Details can bind the selected face's existing region to a material asset. HAMS v8 persists slots and bindings; HAMS v2-v7 load with the default slot and retain their existing region metadata. The assignment survives save/reopen and continued editing. An entity-level material override remains separate and takes precedence over mesh sections while active. OBJ export retains its documented HAMS-only limitation for these assignments.
 
 Additional connected work is still needed for:
 
 - material-instance assignment across broader authoring cases;
+- combining separate mesh objects while preserving and remapping their material-slot bindings;
 - texture dependencies;
 - general collision integration beyond the bound box contract;
 - package ownership;

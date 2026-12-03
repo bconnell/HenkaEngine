@@ -7,6 +7,7 @@
 
 #include <henka/memory.h>
 #include <henka/model.h>
+#include <henka/assets.h>
 
 #include "../engine/src/core/memory_internal.h"
 #include "../engine/src/scene/scene_internal.h"
@@ -6320,6 +6321,202 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);
 }
+
+#define HENKA_TEST_ASSERT_CLEANUP(condition)                                                             \
+    do                                                                                                  \
+    {                                                                                                   \
+        if (!(condition))                                                                               \
+        {                                                                                               \
+            fprintf(stderr, "assertion failed at %s:%d: %s\n", __FILE__, __LINE__, #condition);      \
+            ++g_henka_test_failures;                                                                    \
+            goto cleanup;                                                                               \
+        }                                                                                               \
+    } while (0)
+
+/* This test owns engine and filesystem resources, so every failed assertion
+ * must pass through its cleanup path instead of returning from the test. */
+#undef HENKA_TEST_ASSERT
+#define HENKA_TEST_ASSERT(condition) HENKA_TEST_ASSERT_CLEANUP(condition)
+
+static void henka_test_sandbox3d_object_authoring_face_material_bindings(void)
+{
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_asset_manager* assets = NULL;
+    henka_shader* shader = NULL;
+    henka_scene* scene = NULL;
+    sandbox3d_authoring_object* object = NULL;
+    henka_material red = henka_material_default();
+    henka_material blue = henka_material_default();
+    henka_material transient = henka_material_default();
+    henka_material resolved_red;
+    henka_material resolved_blue;
+    henka_material_asset* red_asset = NULL;
+    henka_material_asset* blue_asset = NULL;
+    henka_material_asset* runtime_asset = NULL;
+    henka_entity entity;
+    henka_mesh* render_before_rejected_assignment = NULL;
+    henka_mesh* render_after_rejected_assignment = NULL;
+    henka_authoring_material_slot_id red_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id blue_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id actual_slot = HENKA_AUTHORING_INVALID_ID;
+    const char* actual_path = NULL;
+    uint64_t material_revision = 0U;
+    bool instance_material_overridden = true;
+    const char* red_path = "build/test_tmp/authoring-region-red.material";
+    const char* blue_path = "build/test_tmp/authoring-region-blue.material";
+    const char* mesh_path = "build/test_tmp/authoring-region-materials.hams";
+
+    config.application_name = "Henka Authoring Region Material Test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.enable_vsync = false;
+    config.asset_base_path = ".";
+    HENKA_TEST_ASSERT(henka_engine_create(&config, &engine) == HENKA_SUCCESS);
+    assets = henka_engine_get_asset_manager(engine);
+    HENKA_TEST_ASSERT(assets != NULL);
+    HENKA_TEST_ASSERT(henka_assets_load_shader(
+        assets,
+        "assets/shaders/basic_lit.vert",
+        "assets/shaders/basic_lit.frag",
+        &shader) == HENKA_SUCCESS);
+
+    red.shader = shader;
+    red.name = "Shared Region Material Name";
+    red.base_color = (henka_vec4){0.9f, 0.12f, 0.08f, 1.0f};
+    blue.shader = shader;
+    blue.name = "Shared Region Material Name";
+    blue.base_color = (henka_vec4){0.08f, 0.2f, 0.92f, 1.0f};
+    transient = red;
+    HENKA_TEST_ASSERT(henka_assets_save_native_material_file(
+        assets, ".", red_path, &red) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_save_native_material_file(
+        assets, ".", blue_path, &blue) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_load_native_material_asset(
+        assets, ".", red_path, &red, &red_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_load_native_material_asset(
+        assets, ".", blue_path, &blue, &blue_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_adopt_runtime_material(
+        assets, "session-only-region-material", &transient, &runtime_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_get_material_asset_material(
+        red_asset, &resolved_red) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_get_material_asset_material(
+        blue_asset, &resolved_blue) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(resolved_red.name != NULL && resolved_blue.name != NULL &&
+        strcmp(resolved_red.name, resolved_blue.name) == 0);
+
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    entity = henka_scene_create_entity_named(scene, "Multi Material Authoring Mesh");
+    HENKA_TEST_ASSERT(entity != HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_box(
+        engine, scene, entity, 1.0f, 1.0f, 1.0f, NULL, 8U, &object) == HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(
+        object, SANDBOX3D_AUTHORING_SELECTION_FACE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(
+        object, 1U, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_region(
+        object, 17U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(
+        scene, entity, &render_before_rejected_assignment) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_asset(
+        object, runtime_asset) == HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object) == 1U);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(
+        scene, entity, &render_after_rejected_assignment) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(render_after_rejected_assignment == render_before_rejected_assignment);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 17U, &actual_slot) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual_slot == HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID);
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_asset(
+        object, red_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 17U, &red_slot) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(red_slot != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_path(
+        sandbox3d_authoring_object_get_mesh(object), red_slot, &actual_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual_path != NULL && strcmp(actual_path, red_path) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(
+        object, 2U, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_region(
+        object, 29U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_asset(
+        object, blue_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 29U, &blue_slot) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(blue_slot != red_slot);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_path(
+        sandbox3d_authoring_object_get_mesh(object), blue_slot, &actual_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual_path != NULL && strcmp(actual_path, blue_path) == 0);
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(
+        object, 3U, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_region(
+        object, 31U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_asset(
+        object, red_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 31U, &actual_slot) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual_slot == red_slot);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_count(
+        sandbox3d_authoring_object_get_mesh(object)) == 3U);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_material_asset_state(
+        scene, entity, &material_revision, &instance_material_overridden) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!instance_material_overridden);
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_source(object, mesh_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_reload_source(object, mesh_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 17U, &actual_slot) == HENKA_SUCCESS &&
+        actual_slot == red_slot);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 29U, &actual_slot) == HENKA_SUCCESS &&
+        actual_slot == blue_slot);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_material_slot_count(
+        sandbox3d_authoring_object_get_mesh(object)) == 3U);
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(
+        object, 4U, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_region(
+        object, 41U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_asset(
+        object, blue_asset) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 41U, &actual_slot) == HENKA_SUCCESS &&
+        actual_slot == blue_slot);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 41U, &actual_slot) == HENKA_SUCCESS &&
+        actual_slot == HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_region_material_slot(
+        sandbox3d_authoring_object_get_mesh(object), 41U, &actual_slot) == HENKA_SUCCESS &&
+        actual_slot == blue_slot);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_material_asset_state(
+        scene, entity, &material_revision, &instance_material_overridden) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!instance_material_overridden);
+
+cleanup:
+    if (object != NULL) sandbox3d_authoring_object_destroy(object);
+    if (scene != NULL) henka_scene_destroy(scene);
+    if (engine != NULL) henka_engine_destroy(engine);
+    (void)remove(red_path);
+    (void)remove(blue_path);
+    (void)remove(mesh_path);
+}
+
+#undef HENKA_TEST_ASSERT
+#define HENKA_TEST_ASSERT(condition)                                                                    \
+    do                                                                                                  \
+    {                                                                                                   \
+        if (!(condition))                                                                               \
+        {                                                                                               \
+            fprintf(stderr, "assertion failed at %s:%d: %s\n", __FILE__, __LINE__, #condition);       \
+            ++g_henka_test_failures;                                                                    \
+            return;                                                                                     \
+        }                                                                                               \
+    } while (0)
+#undef HENKA_TEST_ASSERT_CLEANUP
 
 static void henka_test_sandbox3d_object_authoring_clone_bridge(void)
 {
@@ -13192,6 +13389,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_object_authoring_quad_recovery_workflow();
     henka_test_sandbox3d_object_authoring_duplicate();
     henka_test_sandbox3d_object_authoring_source_persistence();
+    henka_test_sandbox3d_object_authoring_face_material_bindings();
     henka_test_sandbox3d_object_authoring_clone_bridge();
     henka_test_sandbox3d_object_authoring_large_face_render_bridge();
     henka_test_sandbox3d_object_authoring_large_face_interactions();

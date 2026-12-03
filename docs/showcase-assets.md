@@ -208,7 +208,7 @@ The bounded `.material` sidecar persists:
 
 Native runtime detail-normal and metallic-roughness textures are recreated from bounded recipes on reload.
 
-Texture painting, native-authored source export, and native multi-material binding remain future work.
+Editable meshes support per-region material bindings through the normal authoring and HAMS save/reopen paths. OBJ export still does not include those bindings. Texture painting and native-authored source export remain future work.
 
 ## Native authored assets
 
@@ -448,7 +448,6 @@ Before writing either generated asset, the generator rejects:
 The showcase system currently leaves the following work open:
 
 - broader generic user-directed modeling;
-- native multi-material binding;
 - complete production authoring workspace;
 - texture painting;
 - native-authored source export;

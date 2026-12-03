@@ -1,0 +1,67 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "henka_ui_automation_helpers.ps1")
+
+if (-not (Get-Command -Name Get-HenkaFreshVisibleControlMatch -ErrorAction SilentlyContinue)) {
+    throw "The UI automation helpers do not expose a freshness-aware visible-control selector."
+}
+
+$controlPattern = 'Native authoring face material region controls: name=Test face=(?<face>\d+) region=(?<region>\d+) increase_x=(?<x>[-0-9.]+) decrease_x=(?<decrease>[-0-9.]+) y=(?<y>[-0-9.]+) width=58.0 height=24.0\.'
+$historyPattern = 'Native authoring face material history controls: name=Test entity=(?<entity>\d+) visible=(?<visible>[01]) undo_x=(?<x>[-0-9.]+) redo_x=(?<redo>[-0-9.]+) y=(?<y>[-0-9.]+) row_x=(?<rowx>[-0-9.]+) row_width=(?<rowwidth>[-0-9.]+) width=140.0 height=24\.0\.'
+$panel = @{
+    PanelX = 1000.0
+    PanelY = 80.0
+    PanelWidth = 280.0
+    PanelHeight = 420.0
+}
+
+function Assert-ControlMatch {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$LogText,
+        [Parameter(Mandatory = $true)][bool]$ExpectedMatch,
+        [Parameter(Mandatory = $true)][string]$Reason
+    )
+
+    $match = Get-HenkaFreshVisibleControlMatch `
+        -LogText $LogText `
+        -Pattern $controlPattern `
+        -PanelX $panel.PanelX -PanelY $panel.PanelY `
+        -PanelWidth $panel.PanelWidth -PanelHeight $panel.PanelHeight
+    if (($null -ne $match) -ne $ExpectedMatch) {
+        throw $Reason
+    }
+    return $match
+}
+
+$control = 'Native authoring face material region controls: name=Test face=394 region=0 increase_x=1145.0 decrease_x=1207.0 y=100.0 width=58.0 height=24.0.'
+$scrollMoved = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=12 point=(1048.0,228.9) content=3054.0 viewport=339.9 delta=48.0 offset=1248.0->1296.0 handled=1 authored=1 document=3'
+$scrollAtBoundary = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=13 point=(1048.0,228.9) content=3054.0 viewport=339.9 delta=48.0 offset=1296.0->1296.0 handled=1 authored=1 document=3'
+
+$null = Assert-ControlMatch -LogText "$control`n$scrollMoved" -ExpectedMatch $false `
+    -Reason "A control position logged before a later content scroll was accepted as current."
+$null = Assert-ControlMatch -LogText "$control`n$scrollMoved`n$scrollAtBoundary" -ExpectedMatch $false `
+    -Reason "A no-op boundary scroll incorrectly revived geometry made stale by an earlier content scroll."
+$fresh = Assert-ControlMatch -LogText "$scrollMoved`n$control" -ExpectedMatch $true `
+    -Reason "Freshly reported control geometry after the content scroll was rejected."
+if ([int]$fresh.Groups['face'].Value -ne 394 -or [int]$fresh.Groups['region'].Value -ne 0) {
+    throw "The fresh control selector returned a different face/region identity."
+}
+$freshAtBoundary = Assert-ControlMatch -LogText "$scrollMoved`n$control`n$scrollAtBoundary" -ExpectedMatch $true `
+    -Reason "A no-op scroll at the boundary invalidated unchanged, current control geometry."
+$historyVisible = 'Native authoring face material history controls: name=Test entity=17 visible=1 undo_x=1080.0 redo_x=1228.0 y=120.0 row_x=1010.0 row_width=400.0 width=140.0 height=24.0.'
+$historyHidden = $historyVisible -replace 'visible=1', 'visible=0'
+$visibleHistoryMatch = Get-HenkaFreshVisibleControlMatch -LogText $historyVisible -Pattern $historyPattern -PanelX $panel.PanelX -PanelY $panel.PanelY -PanelWidth $panel.PanelWidth -PanelHeight $panel.PanelHeight
+if ($null -eq $visibleHistoryMatch -or $visibleHistoryMatch.Groups['visible'].Value -ne '1') {
+    throw "Current visible history-control geometry was rejected."
+}
+$staleHistoryMatch = Get-HenkaFreshVisibleControlMatch -LogText ($historyVisible + [Environment]::NewLine + $historyHidden) -Pattern $historyPattern -PanelX $panel.PanelX -PanelY $panel.PanelY -PanelWidth $panel.PanelWidth -PanelHeight $panel.PanelHeight
+if ($null -ne $staleHistoryMatch) {
+    throw "A prior visible history rectangle survived a newer product report that the control is hidden."
+}
+
+$outsidePanelControl = $control -replace 'increase_x=1145\.0', 'increase_x=1300.0'
+$null = Assert-ControlMatch -LogText $outsidePanelControl -ExpectedMatch $false `
+    -Reason "A control centered outside the visible panel was accepted."
+
+Write-Output "[pass] UI control telemetry rejects stale geometry after real scrolling, preserves current geometry at a no-op boundary, rejects hidden-state geometry and enforces visible panel bounds."

@@ -1806,6 +1806,8 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
 {
     henka_authoring_render_vertex* render_vertices = NULL;
     uint32_t* render_indices = NULL;
+    henka_authoring_render_section* render_sections = NULL;
+    henka_mesh_draw_section* draw_sections = NULL;
     henka_model_vertex* model_vertices = NULL;
     uint32_t* model_indices = NULL;
     henka_authoring_render_data render;
@@ -1815,6 +1817,8 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
     size_t face_slot;
     size_t vertex_index;
     size_t index;
+    size_t section_index;
+    size_t expected_first_index;
     henka_result result;
     henka_authoring_mesh_counts counts;
 
@@ -1868,20 +1872,27 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
 
     render_vertices = henka_calloc(vertex_count, sizeof(*render_vertices));
     render_indices = henka_calloc(index_count, sizeof(*render_indices));
+    render_sections = henka_calloc(counts.faces, sizeof(*render_sections));
     model_vertices = henka_calloc(vertex_count, sizeof(*model_vertices));
     model_indices = henka_calloc(index_count, sizeof(*model_indices));
-    if (render_vertices == NULL || render_indices == NULL ||
+    if (render_vertices == NULL || render_indices == NULL || render_sections == NULL ||
         model_vertices == NULL || model_indices == NULL)
     {
         result = HENKA_ERROR_OUT_OF_MEMORY;
         goto cleanup;
     }
 
-    render = (henka_authoring_render_data){
-        render_vertices, vertex_count, 0U, render_indices, index_count, 0U};
+    memset(&render, 0, sizeof(render));
+    render.vertices = render_vertices;
+    render.vertex_capacity = vertex_count;
+    render.indices = render_indices;
+    render.index_capacity = index_count;
+    render.sections = render_sections;
+    render.section_capacity = counts.faces;
     result = henka_authoring_mesh_evaluate(source, &render);
     if (result != HENKA_SUCCESS || render.vertex_count == 0U || render.index_count == 0U ||
-        render.vertex_count > UINT32_MAX || render.index_count > UINT32_MAX)
+        render.vertex_count > UINT32_MAX || render.index_count > UINT32_MAX ||
+        render.section_count == 0U || render.section_count > counts.faces)
     {
         if (result == HENKA_SUCCESS)
         {
@@ -1923,6 +1934,63 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
         }
         model_indices[index] = render.indices[index];
     }
+
+    draw_sections = henka_calloc(render.section_count, sizeof(*draw_sections));
+    if (draw_sections == NULL)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    expected_first_index = 0U;
+    for (section_index = 0U; section_index < render.section_count; ++section_index)
+    {
+        const henka_authoring_render_section* source_section = &render.sections[section_index];
+        const char* material_path = NULL;
+        const henka_material_asset* material_asset = NULL;
+
+        if (source_section->index_count == 0U ||
+            source_section->first_index != expected_first_index ||
+            source_section->first_index > render.index_count ||
+            source_section->index_count > render.index_count - source_section->first_index ||
+            henka_authoring_mesh_get_material_slot_path(
+                source, source_section->material_slot_id, &material_path) != HENKA_SUCCESS ||
+            material_path == NULL)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        if (material_path[0] != '\0')
+        {
+            result = henka_assets_get_material_asset_for_path(
+                henka_engine_get_asset_manager(engine), material_path, &material_asset);
+            if (result != HENKA_SUCCESS || material_asset == NULL)
+            {
+                if (result == HENKA_SUCCESS)
+                {
+                    result = HENKA_ERROR_UNKNOWN;
+                }
+                goto cleanup;
+            }
+        }
+        else if (source_section->material_slot_id != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+
+        draw_sections[section_index] = (henka_mesh_draw_section){
+            source_section->material_slot_id,
+            source_section->first_index,
+            source_section->index_count,
+            material_asset};
+        expected_first_index += source_section->index_count;
+    }
+    if (expected_first_index != render.index_count)
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto cleanup;
+    }
+
     model.vertices = model_vertices;
     model.vertex_count = (uint32_t)render.vertex_count;
     model.indices = model_indices;
@@ -1932,6 +2000,17 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
         result = henka_mesh_create_from_model_data(engine, &model, &candidate);
         if (result == HENKA_SUCCESS)
         {
+            if (candidate == NULL || candidate->part_count != 1U ||
+                candidate->parts[0].primitive != HENKA_MESH_PRIMITIVE_TRIANGLES ||
+                candidate->parts[0].index_count != (int)render.index_count)
+            {
+                henka_mesh_destroy(candidate);
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                goto cleanup;
+            }
+            candidate->parts[0].draw_sections = draw_sections;
+            candidate->parts[0].draw_section_count = render.section_count;
+            draw_sections = NULL;
             *out_mesh = candidate;
         }
         else if (candidate != NULL)
@@ -1941,8 +2020,10 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
     }
 
 cleanup:
+    henka_free(draw_sections);
     henka_free(model_indices);
     henka_free(model_vertices);
+    henka_free(render_sections);
     henka_free(render_indices);
     henka_free(render_vertices);
     return result;
@@ -1986,6 +2067,8 @@ static henka_result henka_mesh_compose_authoring_parts(
         composite->parts[index].backend_data = parts[index]->backend_data;
         parts[index]->backend_data = NULL;
         parts[index]->parts[0].backend_data = NULL;
+        parts[index]->parts[0].draw_sections = NULL;
+        parts[index]->parts[0].draw_section_count = 0U;
         henka_free(parts[index]);
         parts[index] = NULL;
     }

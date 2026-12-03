@@ -489,6 +489,13 @@ henka_result sandbox3d_authoring_object_flip_selected_face(
 henka_result sandbox3d_authoring_object_set_selected_face_material_region(
     sandbox3d_authoring_object* object,
     uint32_t material_region);
+/* Binds the selected face's existing material region to a reloadable,
+ * manager-owned material asset through the mesh's canonical slot mapping.
+ * The asset's source identity is persisted; runtime-only definitions are
+ * rejected because they cannot survive reload. */
+henka_result sandbox3d_authoring_object_set_selected_face_material_asset(
+    sandbox3d_authoring_object* object,
+    const henka_material_asset* material_asset);
 /* Applies one smooth/flat shading state to every selected face through the
  * canonical source/render/bounds/physics/history transaction. */
 henka_result sandbox3d_authoring_object_set_selected_faces_smoothing(

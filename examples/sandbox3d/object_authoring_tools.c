@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <henka/assets.h>
 #include <henka/memory.h>
 #include <henka/model.h>
 #include <henka/persistence.h>
@@ -7407,6 +7408,114 @@ henka_result sandbox3d_authoring_object_set_selected_face_material_region(
     {
         result = henka_authoring_mesh_set_face_material_region(
             candidate, object->selected_face, material_region);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_authoring_publish_candidate(
+            object, candidate, true, object->selected_face);
+        if (result != HENKA_SUCCESS)
+        {
+            henka_authoring_mesh_destroy(candidate);
+        }
+    }
+    else
+    {
+        henka_authoring_mesh_destroy(candidate);
+    }
+    return result;
+}
+
+henka_result sandbox3d_authoring_object_set_selected_face_material_asset(
+    sandbox3d_authoring_object* object,
+    const henka_material_asset* material_asset)
+{
+    henka_asset_manager* assets;
+    henka_asset_metadata metadata = {0};
+    henka_authoring_material_slot slot = {HENKA_AUTHORING_INVALID_ID, NULL};
+    henka_authoring_mesh* candidate = NULL;
+    const henka_authoring_face* selected_face;
+    const char* current_material_path = NULL;
+    size_t slot_count;
+    size_t index;
+    uint32_t material_region;
+    henka_authoring_material_slot_id current_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id target_slot = HENKA_AUTHORING_INVALID_ID;
+    bool target_slot_found = false;
+    henka_result result;
+
+    if (object == NULL || material_asset == NULL || object->engine == NULL ||
+        object->mesh == NULL ||
+        object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    selected_face = henka_authoring_mesh_get_face(object->mesh, object->selected_face);
+    if (selected_face == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    assets = henka_engine_get_asset_manager(object->engine);
+    if (assets == NULL ||
+        henka_assets_get_material_metadata(assets, material_asset, &metadata) != HENKA_SUCCESS ||
+        !metadata.loaded || metadata.fallback || !metadata.reload_supported ||
+        metadata.source_path == NULL || metadata.source_path[0] == '\0')
+    {
+        /* A mesh slot persists a source identity, not a borrowed runtime
+         * pointer. Runtime-only and embedded materials cannot be reconstructed
+         * after save/reopen, so reject them before candidate mutation. */
+        return HENKA_ERROR_ASSET_SOURCE;
+    }
+
+    material_region = selected_face->material_region;
+    result = henka_authoring_mesh_get_region_material_slot(
+        object->mesh, material_region, &current_slot);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_authoring_mesh_get_material_slot_path(
+            object->mesh, current_slot, &current_material_path);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (current_material_path != NULL &&
+        strcmp(current_material_path, metadata.source_path) == 0)
+    {
+        return HENKA_SUCCESS;
+    }
+
+    result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+
+    slot_count = henka_authoring_mesh_get_material_slot_count(candidate);
+    for (index = 0U; index < slot_count; ++index)
+    {
+        result = henka_authoring_mesh_get_material_slot_at(candidate, index, &slot);
+        if (result != HENKA_SUCCESS)
+        {
+            break;
+        }
+        if (slot.material_asset_path != NULL &&
+            strcmp(slot.material_asset_path, metadata.source_path) == 0)
+        {
+            target_slot = slot.id;
+            target_slot_found = true;
+            break;
+        }
+    }
+    if (result == HENKA_SUCCESS && !target_slot_found)
+    {
+        result = henka_authoring_mesh_add_material_slot(
+            candidate, metadata.source_path, &target_slot);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_authoring_mesh_set_region_material_slot(
+            candidate, material_region, target_slot);
     }
     if (result == HENKA_SUCCESS)
     {
