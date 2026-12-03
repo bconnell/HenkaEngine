@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <henka/assets.h>
 #include <henka/memory.h>
 #include <henka/model.h>
 #include <henka/persistence.h>
@@ -271,169 +272,43 @@ static henka_result sandbox3d_authoring_evaluate_render(
     henka_mesh** out_render_mesh,
     henka_bounds* out_bounds)
 {
-    henka_authoring_render_vertex* render_vertices = NULL;
-    uint32_t* render_indices = NULL;
-    henka_model_vertex* model_vertices = NULL;
-    uint32_t* model_indices = NULL;
-    henka_authoring_render_data render;
-    henka_model_data model;
-    size_t vertex_count = 0U;
-    size_t index_count = 0U;
-    henka_authoring_mesh_desc desc;
-    size_t face_slot;
-    size_t vertex_index;
-    size_t index;
-    henka_vec3 minimum = {0.0f, 0.0f, 0.0f};
-    henka_vec3 maximum = {0.0f, 0.0f, 0.0f};
-    henka_authoring_mesh_counts counts;
+    henka_vec3 center;
+    henka_vec3 extents;
     henka_result result;
 
-    if (object == NULL || source == NULL || out_render_mesh == NULL || out_bounds == NULL)
+    if (object == NULL || object->engine == NULL || source == NULL ||
+        out_render_mesh == NULL || out_bounds == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    memset(&model, 0, sizeof(model));
     *out_render_mesh = NULL;
     if (!henka_authoring_mesh_validate(source))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    counts = henka_authoring_mesh_get_counts(source);
-    if (counts.faces == 0U)
+    result = henka_mesh_create_from_authoring_mesh(
+        object->engine, source, out_render_mesh);
+    if (result != HENKA_SUCCESS)
     {
-        henka_vec3 center;
-        henka_vec3 extents;
-
-        result = henka_mesh_create_from_authoring_mesh(
-            object->engine, source, out_render_mesh);
-        if (result != HENKA_SUCCESS)
-        {
-            return result;
-        }
-        result = henka_authoring_mesh_get_bounds(source, &center, &extents);
-        if (result != HENKA_SUCCESS)
+        if (*out_render_mesh != NULL)
         {
             henka_mesh_destroy(*out_render_mesh);
             *out_render_mesh = NULL;
-            return result;
         }
-        out_bounds->center = center;
-        out_bounds->extents = extents;
-        return HENKA_SUCCESS;
+        return result;
     }
-
-    desc = henka_authoring_mesh_get_desc(source);
-    for (face_slot = 0U; face_slot < desc.max_faces; ++face_slot)
-    {
-        henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
-        const henka_authoring_face* face;
-        size_t face_index_count;
-
-        if (henka_authoring_mesh_get_face_id_at(source, face_slot, &face_id) != HENKA_SUCCESS)
-        {
-            continue;
-        }
-        face = henka_authoring_mesh_get_face(source, face_id);
-        if (face == NULL || face->corner_count < 3U ||
-            face->corner_count > desc.max_face_corners ||
-            !henka_checked_size_add(vertex_count, face->corner_count, &vertex_count) ||
-            !henka_checked_size_multiply(face->corner_count - 2U, 3U, &face_index_count) ||
-            !henka_checked_size_add(index_count, face_index_count, &index_count))
-        {
-            return HENKA_ERROR_LIMIT;
-        }
-    }
-    if (vertex_count == 0U || index_count == 0U ||
-        vertex_count > UINT32_MAX || index_count > UINT32_MAX)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-
-    render_vertices = henka_calloc(vertex_count, sizeof(*render_vertices));
-    render_indices = henka_calloc(index_count, sizeof(*render_indices));
-    model_vertices = henka_calloc(vertex_count, sizeof(*model_vertices));
-    model_indices = henka_calloc(index_count, sizeof(*model_indices));
-    if (render_vertices == NULL || render_indices == NULL ||
-        model_vertices == NULL || model_indices == NULL)
-    {
-        result = HENKA_ERROR_OUT_OF_MEMORY;
-        goto cleanup;
-    }
-
-    render = (henka_authoring_render_data){
-        render_vertices, vertex_count, 0U, render_indices, index_count, 0U};
-    result = henka_authoring_mesh_evaluate(source, &render);
+    result = henka_authoring_mesh_get_bounds(source, &center, &extents);
     if (result != HENKA_SUCCESS)
     {
-        goto cleanup;
+        henka_mesh_destroy(*out_render_mesh);
+        *out_render_mesh = NULL;
+        return result;
     }
-    for (vertex_index = 0U; vertex_index < render.vertex_count; ++vertex_index)
-    {
-        const henka_authoring_render_vertex* vertex = &render.vertices[vertex_index];
-        if (!sandbox3d_authoring_finite_vec3(vertex->position) ||
-            !sandbox3d_authoring_finite_vec3(vertex->normal) ||
-            !isfinite(vertex->uv.x) || !isfinite(vertex->uv.y))
-        {
-            result = HENKA_ERROR_INVALID_ARGUMENT;
-            goto cleanup;
-        }
-        if (vertex_index == 0U)
-        {
-            minimum = vertex->position;
-            maximum = vertex->position;
-        }
-        else
-        {
-            minimum.x = fminf(minimum.x, vertex->position.x);
-            minimum.y = fminf(minimum.y, vertex->position.y);
-            minimum.z = fminf(minimum.z, vertex->position.z);
-            maximum.x = fmaxf(maximum.x, vertex->position.x);
-            maximum.y = fmaxf(maximum.y, vertex->position.y);
-            maximum.z = fmaxf(maximum.z, vertex->position.z);
-        }
-        model_vertices[vertex_index].position = vertex->position;
-        model_vertices[vertex_index].normal = vertex->normal;
-        model_vertices[vertex_index].uv = vertex->uv;
-        model_vertices[vertex_index].color = (henka_vec4){1.0f, 1.0f, 1.0f, 1.0f};
-        model_vertices[vertex_index].tangent = vertex->tangent;
-        model_vertices[vertex_index].tangent_valid = false;
-        model_vertices[vertex_index].material_region = vertex->material_region;
-    }
-    for (index = 0U; index < render.index_count; ++index)
-    {
-        if (render.indices[index] >= render.vertex_count)
-        {
-            result = HENKA_ERROR_INVALID_ARGUMENT;
-            goto cleanup;
-        }
-        model_indices[index] = render.indices[index];
-    }
-    model.vertices = model_vertices;
-    model.vertex_count = (uint32_t)render.vertex_count;
-    model.indices = model_indices;
-    model.index_count = (uint32_t)render.index_count;
-    result = henka_mesh_create_from_model_data(object->engine, &model, out_render_mesh);
-    if (result == HENKA_SUCCESS)
-    {
-        out_bounds->center = (henka_vec3){
-            (minimum.x + maximum.x) * 0.5f,
-            (minimum.y + maximum.y) * 0.5f,
-            (minimum.z + maximum.z) * 0.5f};
-        out_bounds->extents = (henka_vec3){
-            (maximum.x - minimum.x) * 0.5f,
-            (maximum.y - minimum.y) * 0.5f,
-            (maximum.z - minimum.z) * 0.5f};
-    }
-
-cleanup:
-    henka_free(model_indices);
-    henka_free(model_vertices);
-    henka_free(render_indices);
-    henka_free(render_vertices);
-    return result;
+    out_bounds->center = center;
+    out_bounds->extents = extents;
+    return HENKA_SUCCESS;
 }
-
 static henka_result sandbox3d_authoring_component_slot(
     const henka_authoring_mesh* mesh,
     sandbox3d_authoring_selection_mode mode,
@@ -7407,6 +7282,114 @@ henka_result sandbox3d_authoring_object_set_selected_face_material_region(
     {
         result = henka_authoring_mesh_set_face_material_region(
             candidate, object->selected_face, material_region);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_authoring_publish_candidate(
+            object, candidate, true, object->selected_face);
+        if (result != HENKA_SUCCESS)
+        {
+            henka_authoring_mesh_destroy(candidate);
+        }
+    }
+    else
+    {
+        henka_authoring_mesh_destroy(candidate);
+    }
+    return result;
+}
+
+henka_result sandbox3d_authoring_object_set_selected_face_material_asset(
+    sandbox3d_authoring_object* object,
+    const henka_material_asset* material_asset)
+{
+    henka_asset_manager* assets;
+    henka_asset_metadata metadata = {0};
+    henka_authoring_material_slot slot = {HENKA_AUTHORING_INVALID_ID, NULL};
+    henka_authoring_mesh* candidate = NULL;
+    const henka_authoring_face* selected_face;
+    const char* current_material_path = NULL;
+    size_t slot_count;
+    size_t index;
+    uint32_t material_region;
+    henka_authoring_material_slot_id current_slot = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_material_slot_id target_slot = HENKA_AUTHORING_INVALID_ID;
+    bool target_slot_found = false;
+    henka_result result;
+
+    if (object == NULL || material_asset == NULL || object->engine == NULL ||
+        object->mesh == NULL ||
+        object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    selected_face = henka_authoring_mesh_get_face(object->mesh, object->selected_face);
+    if (selected_face == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    assets = henka_engine_get_asset_manager(object->engine);
+    if (assets == NULL ||
+        henka_assets_get_material_metadata(assets, material_asset, &metadata) != HENKA_SUCCESS ||
+        !metadata.loaded || metadata.fallback || !metadata.reload_supported ||
+        metadata.source_path == NULL || metadata.source_path[0] == '\0')
+    {
+        /* A mesh slot persists a source identity, not a borrowed runtime
+         * pointer. Runtime-only and embedded materials cannot be reconstructed
+         * after save/reopen, so reject them before candidate mutation. */
+        return HENKA_ERROR_ASSET_SOURCE;
+    }
+
+    material_region = selected_face->material_region;
+    result = henka_authoring_mesh_get_region_material_slot(
+        object->mesh, material_region, &current_slot);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_authoring_mesh_get_material_slot_path(
+            object->mesh, current_slot, &current_material_path);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (current_material_path != NULL &&
+        strcmp(current_material_path, metadata.source_path) == 0)
+    {
+        return HENKA_SUCCESS;
+    }
+
+    result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+
+    slot_count = henka_authoring_mesh_get_material_slot_count(candidate);
+    for (index = 0U; index < slot_count; ++index)
+    {
+        result = henka_authoring_mesh_get_material_slot_at(candidate, index, &slot);
+        if (result != HENKA_SUCCESS)
+        {
+            break;
+        }
+        if (slot.material_asset_path != NULL &&
+            strcmp(slot.material_asset_path, metadata.source_path) == 0)
+        {
+            target_slot = slot.id;
+            target_slot_found = true;
+            break;
+        }
+    }
+    if (result == HENKA_SUCCESS && !target_slot_found)
+    {
+        result = henka_authoring_mesh_add_material_slot(
+            candidate, metadata.source_path, &target_slot);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_authoring_mesh_set_region_material_slot(
+            candidate, material_region, target_slot);
     }
     if (result == HENKA_SUCCESS)
     {

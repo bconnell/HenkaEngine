@@ -442,6 +442,16 @@ struct henka_renderer
 
 #define HENKA_MESH_MAX_PRIMITIVE_PARTS 3U
 
+typedef struct henka_mesh_draw_section
+{
+    uint32_t material_slot_id;
+    size_t first_index;
+    size_t index_count;
+    /* Derived borrowed projection of the authored slot path. The asset
+     * manager remains the material-definition owner. */
+    const henka_material_asset* material_asset;
+} henka_mesh_draw_section;
+
 typedef struct henka_mesh_part
 {
     henka_mesh_primitive primitive;
@@ -449,6 +459,8 @@ typedef struct henka_mesh_part
     int index_count;
     uint32_t material_region_min;
     uint32_t material_region_max;
+    henka_mesh_draw_section* draw_sections;
+    size_t draw_section_count;
     void* backend_data;
 } henka_mesh_part;
 
@@ -789,6 +801,10 @@ void henka_opengl_renderer_get_point_shadow_diagnostics(
     bool* out_complete,
     char* out_failure,
     size_t failure_capacity);
+void henka_opengl_renderer_get_shadow_draw_diagnostics(
+    const struct henka_renderer* renderer,
+    uint64_t* out_directional_draw_calls,
+    uint64_t* out_point_draw_calls);
 void henka_opengl_renderer_get_bloom_diagnostics(
     const struct henka_renderer* renderer,
     int* out_width,

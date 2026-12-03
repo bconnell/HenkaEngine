@@ -15,6 +15,7 @@
 
 #include <henka/log.h>
 #include <henka/memory.h>
+#include <henka/authoring_mesh.h>
 
 #include "../core/checked.h"
 #include "../ui/ui_internal.h"
@@ -300,6 +301,8 @@ typedef struct henka_opengl_renderer_state
     uint32_t scene_draw_calls;
     uint32_t scene_terrain_draw_calls;
     uint32_t scene_terrain_shadow_draw_calls;
+    uint64_t scene_shadow_draw_calls;
+    uint64_t scene_point_shadow_draw_calls;
     uint32_t scene_terrain_pass_flags;
     uint32_t scene_visible_entities;
     uint32_t scene_culled_entities;
@@ -4076,6 +4079,8 @@ static henka_mat4 henka_opengl_get_spot_light_matrix(const henka_scene_light_des
             up));
 }
 
+static bool henka_opengl_mesh_requires_material_sections(const henka_mesh* mesh);
+
 static void henka_opengl_draw_shadow_pass(
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
@@ -4100,12 +4105,10 @@ static void henka_opengl_draw_shadow_pass(
     {
         const henka_scene_entity_record* entity = &scene->entities[index];
         uint32_t part_index;
+        bool material_sections_active;
+        bool terrain_shadow_drawn = false;
 
-        if (!entity->active || !entity->visible || !entity->renderer_enabled || entity->mesh == NULL ||
-            !entity->material.cast_shadows ||
-            entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
-            ((entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U &&
-                !entity->material.terrain_layers_enabled))
+        if (!entity->active || !entity->visible || !entity->renderer_enabled || entity->mesh == NULL)
         {
             continue;
         }
@@ -4113,45 +4116,104 @@ static void henka_opengl_draw_shadow_pass(
         {
             continue;
         }
-        if (entity->material.double_sided)
-        {
-            glDisable(GL_CULL_FACE);
-        }
-        else
-        {
-            glEnable(GL_CULL_FACE);
-            glCullFace(GL_FRONT);
-        }
+        material_sections_active = !entity->material_asset_overridden &&
+            henka_opengl_mesh_requires_material_sections(entity->mesh);
         henka_set_uniform_mat4_owned(
             state->shadow_program,
             &state->shadow_shader_data,
             "model",
             henka_transform_to_mat4(entity->transform));
         henka_set_uniform_mat4_owned(state->shadow_program, &state->shadow_shader_data, "lightMatrix", light_matrix);
-        henka_set_uniform_vec4_owned(state->shadow_program, &state->shadow_shader_data, "baseColor", entity->material.base_color);
-        henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data, "baseColorTexture", 0);
-        henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data, "baseColorUvSet", entity->material.base_color_uv_set);
-        henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data, "useTexture",
-            entity->material.use_texture && entity->material.base_color_texture != NULL &&
-            entity->material.base_color_texture->backend_data != NULL);
-        henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data, "alphaMode", (int)entity->material.alpha_mode);
-        henka_set_uniform_float_owned(state->shadow_program, &state->shadow_shader_data, "alphaCutoff", entity->material.alpha_cutoff);
-        g_gl.ActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D,
-            entity->material.base_color_texture != NULL && entity->material.base_color_texture->backend_data != NULL ?
-            ((const henka_opengl_texture_data*)entity->material.base_color_texture->backend_data)->texture_id : 0U);
         for (part_index = 0U; part_index < henka_mesh_get_part_count(entity->mesh); ++part_index)
         {
+            const henka_mesh_part* part = &entity->mesh->parts[part_index];
             const henka_opengl_mesh_data* mesh_data =
-                (const henka_opengl_mesh_data*)entity->mesh->parts[part_index].backend_data;
+                (const henka_opengl_mesh_data*)part->backend_data;
+            const size_t section_count = material_sections_active && part->draw_sections != NULL &&
+                part->draw_section_count > 0U ? part->draw_section_count : 1U;
+            size_t section_index;
+
             if (mesh_data == NULL)
             {
                 continue;
             }
-            g_gl.BindVertexArray(mesh_data->vao);
-            glDrawElements(mesh_data->primitive_mode, mesh_data->index_count, GL_UNSIGNED_INT, 0);
+            if (mesh_data->index_count <= 0)
+            {
+                continue;
+            }
+            for (section_index = 0U; section_index < section_count; ++section_index)
+            {
+                const henka_mesh_draw_section* section = material_sections_active &&
+                    part->draw_sections != NULL && part->draw_section_count > 0U ?
+                    &part->draw_sections[section_index] : NULL;
+                const henka_material* material = &entity->material;
+                size_t first_index = 0U;
+                size_t index_count = (size_t)mesh_data->index_count;
+
+                if (section != NULL)
+                {
+                    if (section->material_asset != NULL)
+                    {
+                        material = &section->material_asset->material;
+                    }
+                    if (section->first_index > (size_t)mesh_data->index_count ||
+                        section->index_count > (size_t)mesh_data->index_count - section->first_index ||
+                        section->index_count > (size_t)INT_MAX ||
+                        section->first_index > (size_t)(UINTPTR_MAX / sizeof(uint32_t)))
+                    {
+                        continue;
+                    }
+                    first_index = section->first_index;
+                    index_count = section->index_count;
+                }
+                if (!material->cast_shadows || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
+                    ((entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U &&
+                        !material->terrain_layers_enabled) || index_count == 0U)
+                {
+                    continue;
+                }
+                if (material->double_sided)
+                {
+                    glDisable(GL_CULL_FACE);
+                }
+                else
+                {
+                    glEnable(GL_CULL_FACE);
+                    glCullFace(GL_FRONT);
+                }
+                henka_set_uniform_vec4_owned(
+                    state->shadow_program, &state->shadow_shader_data, "baseColor", material->base_color);
+                henka_set_uniform_int_owned(
+                    state->shadow_program, &state->shadow_shader_data, "baseColorTexture", 0);
+                henka_set_uniform_int_owned(
+                    state->shadow_program, &state->shadow_shader_data, "baseColorUvSet", material->base_color_uv_set);
+                henka_set_uniform_bool_owned(
+                    state->shadow_program, &state->shadow_shader_data, "useTexture",
+                    material->use_texture && material->base_color_texture != NULL &&
+                        material->base_color_texture->backend_data != NULL);
+                henka_set_uniform_int_owned(
+                    state->shadow_program, &state->shadow_shader_data, "alphaMode", (int)material->alpha_mode);
+                henka_set_uniform_float_owned(
+                    state->shadow_program, &state->shadow_shader_data, "alphaCutoff", material->alpha_cutoff);
+                g_gl.ActiveTexture(GL_TEXTURE0);
+                glBindTexture(
+                    GL_TEXTURE_2D,
+                    material->base_color_texture != NULL && material->base_color_texture->backend_data != NULL ?
+                        ((const henka_opengl_texture_data*)material->base_color_texture->backend_data)->texture_id : 0U);
+                g_gl.BindVertexArray(mesh_data->vao);
+                glDrawElements(
+                    mesh_data->primitive_mode,
+                    (GLsizei)index_count,
+                    GL_UNSIGNED_INT,
+                    (const void*)(uintptr_t)(first_index * sizeof(uint32_t)));
+                if (state->scene_shadow_draw_calls < UINT64_MAX)
+                {
+                    state->scene_shadow_draw_calls += 1U;
+                }
+                terrain_shadow_drawn = terrain_shadow_drawn || material->terrain_layers_enabled;
+            }
         }
-        if (!state->reflection_probe_capture_active && entity->material.terrain_layers_enabled)
+        if (!state->reflection_probe_capture_active && terrain_shadow_drawn)
         {
             state->scene_terrain_shadow_draw_calls += 1U;
             state->scene_terrain_pass_flags |= HENKA_RENDERED_TERRAIN_PASS_SHADOW;
@@ -4206,53 +4268,102 @@ static void henka_opengl_draw_point_shadow_pass(
         {
             const henka_scene_entity_record* entity = &scene->entities[index];
             uint32_t part_index;
+            bool material_sections_active;
             if (!entity->active || !entity->visible || !entity->renderer_enabled || entity->mesh == NULL ||
-                !entity->material.cast_shadows ||
-                entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
                 (entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U)
             {
                 continue;
             }
             if (henka_mesh_get_part_count(entity->mesh) == 0U) continue;
-            if (entity->material.double_sided) glDisable(GL_CULL_FACE);
-            else { glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); }
+            material_sections_active = !entity->material_asset_overridden &&
+                henka_opengl_mesh_requires_material_sections(entity->mesh);
             henka_set_uniform_mat4_owned(state->shadow_program, &state->shadow_shader_data,
                 "model", henka_transform_to_mat4(entity->transform));
             henka_set_uniform_mat4_owned(state->shadow_program, &state->shadow_shader_data,
                 "lightMatrix", light_matrix);
-            henka_set_uniform_vec4_owned(state->shadow_program, &state->shadow_shader_data,
-                "baseColor", entity->material.base_color);
-            henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
-                "baseColorTexture", 0);
-            henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
-                "baseColorUvSet", entity->material.base_color_uv_set);
-            henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data,
-                "useTexture", entity->material.use_texture && entity->material.base_color_texture != NULL &&
-                entity->material.base_color_texture->backend_data != NULL);
-            henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
-                "alphaMode", (int)entity->material.alpha_mode);
-            henka_set_uniform_float_owned(state->shadow_program, &state->shadow_shader_data,
-                "alphaCutoff", entity->material.alpha_cutoff);
             henka_set_uniform_vec3_owned(state->shadow_program, &state->shadow_shader_data,
                 "pointLightPosition", light->position);
             henka_set_uniform_float_owned(state->shadow_program, &state->shadow_shader_data,
                 "pointLightFarPlane", far_plane);
             henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data,
                 "pointShadowPass", true);
-            g_gl.ActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D,
-                entity->material.base_color_texture != NULL && entity->material.base_color_texture->backend_data != NULL ?
-                ((const henka_opengl_texture_data*)entity->material.base_color_texture->backend_data)->texture_id : 0U);
             for (part_index = 0U; part_index < henka_mesh_get_part_count(entity->mesh); ++part_index)
             {
+                const henka_mesh_part* part = &entity->mesh->parts[part_index];
                 const henka_opengl_mesh_data* mesh_data =
-                    (const henka_opengl_mesh_data*)entity->mesh->parts[part_index].backend_data;
+                    (const henka_opengl_mesh_data*)part->backend_data;
+                const size_t section_count = material_sections_active && part->draw_sections != NULL &&
+                    part->draw_section_count > 0U ? part->draw_section_count : 1U;
+                size_t section_index;
+
                 if (mesh_data == NULL)
                 {
                     continue;
                 }
-                g_gl.BindVertexArray(mesh_data->vao);
-                glDrawElements(mesh_data->primitive_mode, mesh_data->index_count, GL_UNSIGNED_INT, 0);
+                if (mesh_data->index_count <= 0)
+                {
+                    continue;
+                }
+                for (section_index = 0U; section_index < section_count; ++section_index)
+                {
+                    const henka_mesh_draw_section* section = material_sections_active &&
+                        part->draw_sections != NULL && part->draw_section_count > 0U ?
+                        &part->draw_sections[section_index] : NULL;
+                    const henka_material* material = &entity->material;
+                    size_t first_index = 0U;
+                    size_t index_count = (size_t)mesh_data->index_count;
+
+                    if (section != NULL)
+                    {
+                        if (section->material_asset != NULL)
+                        {
+                            material = &section->material_asset->material;
+                        }
+                        if (section->first_index > (size_t)mesh_data->index_count ||
+                            section->index_count > (size_t)mesh_data->index_count - section->first_index ||
+                            section->index_count > (size_t)INT_MAX ||
+                            section->first_index > (size_t)(UINTPTR_MAX / sizeof(uint32_t)))
+                        {
+                            continue;
+                        }
+                        first_index = section->first_index;
+                        index_count = section->index_count;
+                    }
+                    if (!material->cast_shadows || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
+                        index_count == 0U)
+                    {
+                        continue;
+                    }
+                    if (material->double_sided) glDisable(GL_CULL_FACE);
+                    else { glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); }
+                    henka_set_uniform_vec4_owned(state->shadow_program, &state->shadow_shader_data,
+                        "baseColor", material->base_color);
+                    henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
+                        "baseColorTexture", 0);
+                    henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
+                        "baseColorUvSet", material->base_color_uv_set);
+                    henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data,
+                        "useTexture", material->use_texture && material->base_color_texture != NULL &&
+                        material->base_color_texture->backend_data != NULL);
+                    henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
+                        "alphaMode", (int)material->alpha_mode);
+                    henka_set_uniform_float_owned(state->shadow_program, &state->shadow_shader_data,
+                        "alphaCutoff", material->alpha_cutoff);
+                    g_gl.ActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D,
+                        material->base_color_texture != NULL && material->base_color_texture->backend_data != NULL ?
+                        ((const henka_opengl_texture_data*)material->base_color_texture->backend_data)->texture_id : 0U);
+                    g_gl.BindVertexArray(mesh_data->vao);
+                    glDrawElements(
+                        mesh_data->primitive_mode,
+                        (GLsizei)index_count,
+                        GL_UNSIGNED_INT,
+                        (const void*)(uintptr_t)(first_index * sizeof(uint32_t)));
+                    if (state->scene_point_shadow_draw_calls < UINT64_MAX)
+                    {
+                        state->scene_point_shadow_draw_calls += 1U;
+                    }
+                }
             }
         }
     }
@@ -5121,6 +5232,169 @@ static void henka_opengl_sort_transparent_items(
     }
 }
 
+static bool henka_opengl_mesh_requires_material_sections(const henka_mesh* mesh)
+{
+    uint32_t part_index;
+
+    if (mesh == NULL)
+    {
+        return false;
+    }
+    for (part_index = 0U; part_index < mesh->part_count; ++part_index)
+    {
+        const henka_mesh_part* part = &mesh->parts[part_index];
+        size_t section_index;
+        for (section_index = 0U;
+             part->draw_sections != NULL && section_index < part->draw_section_count;
+             ++section_index)
+        {
+            const henka_mesh_draw_section* section = &part->draw_sections[section_index];
+            /* Default-only import metadata does not need section-scoped draws.
+             * Keep the existing whole-mesh path (including occlusion queries)
+             * unless a section actually selects a non-default material. */
+            if (section->material_slot_id != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID ||
+                section->material_asset != NULL)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static size_t henka_opengl_mesh_draw_item_count(const henka_mesh* mesh)
+{
+    size_t draw_item_count = 0U;
+    uint32_t part_index;
+
+    if (mesh == NULL)
+    {
+        return 0U;
+    }
+    for (part_index = 0U; part_index < mesh->part_count; ++part_index)
+    {
+        const henka_mesh_part* part = &mesh->parts[part_index];
+        const size_t part_draw_item_count = part->draw_sections != NULL &&
+            part->draw_section_count > 0U ? part->draw_section_count : 1U;
+        if (part_draw_item_count > SIZE_MAX - draw_item_count)
+        {
+            return 0U;
+        }
+        draw_item_count += part_draw_item_count;
+    }
+    return draw_item_count;
+}
+
+static bool henka_opengl_mesh_get_draw_item(
+    const henka_mesh* mesh,
+    size_t draw_item_index,
+    uint32_t* out_part_index,
+    const henka_mesh_draw_section** out_section)
+{
+    uint32_t part_index;
+
+    if (out_part_index != NULL)
+    {
+        *out_part_index = UINT32_MAX;
+    }
+    if (out_section != NULL)
+    {
+        *out_section = NULL;
+    }
+    if (mesh == NULL || out_part_index == NULL || out_section == NULL)
+    {
+        return false;
+    }
+    for (part_index = 0U; part_index < mesh->part_count; ++part_index)
+    {
+        const henka_mesh_part* part = &mesh->parts[part_index];
+        const size_t part_draw_item_count = part->draw_sections != NULL &&
+            part->draw_section_count > 0U ? part->draw_section_count : 1U;
+        if (draw_item_index < part_draw_item_count)
+        {
+            *out_part_index = part_index;
+            if (part->draw_sections != NULL && part->draw_section_count > 0U)
+            {
+                *out_section = &part->draw_sections[draw_item_index];
+            }
+            return true;
+        }
+        draw_item_index -= part_draw_item_count;
+    }
+    return false;
+}
+
+static bool henka_opengl_mesh_has_blended_draw_material(
+    const henka_mesh* mesh,
+    const henka_material* fallback_material)
+{
+    uint32_t part_index;
+
+    if (mesh == NULL || fallback_material == NULL)
+    {
+        return false;
+    }
+    for (part_index = 0U; part_index < mesh->part_count; ++part_index)
+    {
+        const henka_mesh_part* part = &mesh->parts[part_index];
+        size_t section_index;
+        if (part->draw_sections == NULL || part->draw_section_count == 0U)
+        {
+            if (fallback_material->shader != NULL &&
+                fallback_material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED)
+            {
+                return true;
+            }
+            continue;
+        }
+        for (section_index = 0U; section_index < part->draw_section_count; ++section_index)
+        {
+            const henka_material_asset* material_asset =
+                part->draw_sections[section_index].material_asset;
+            const henka_material* material = material_asset != NULL ?
+                &material_asset->material : fallback_material;
+            if (material->shader != NULL &&
+                material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool henka_opengl_entity_has_blended_draw_material(
+    const henka_scene_entity_record* entity)
+{
+    uint32_t lod_index;
+    const uint32_t lod_count = entity != NULL &&
+        entity->lod.level_count < HENKA_SCENE_MAX_LOD_LEVELS ?
+        entity->lod.level_count : HENKA_SCENE_MAX_LOD_LEVELS;
+
+    if (entity == NULL || !entity->active || !entity->visible ||
+        !entity->renderer_enabled || entity->mesh == NULL)
+    {
+        return false;
+    }
+    if (entity->material_asset_overridden)
+    {
+        return entity->material.shader != NULL &&
+            entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED;
+    }
+    if (henka_opengl_mesh_has_blended_draw_material(entity->mesh, &entity->material))
+    {
+        return true;
+    }
+    for (lod_index = 0U; lod_index < lod_count; ++lod_index)
+    {
+        if (henka_opengl_mesh_has_blended_draw_material(
+                entity->lod.meshes[lod_index], &entity->material))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 static void henka_opengl_prepare_transparent_sort(
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
@@ -5135,9 +5409,7 @@ static void henka_opengl_prepare_transparent_sort(
     {
         const henka_scene_entity_record* entity = &scene->entities[index];
 
-        if (!entity->active || !entity->visible || !entity->renderer_enabled || entity->mesh == NULL ||
-            entity->material.shader == NULL ||
-            entity->material.alpha_mode != HENKA_MATERIAL_ALPHA_BLENDED)
+        if (!henka_opengl_entity_has_blended_draw_material(entity))
         {
             continue;
         }
@@ -6170,6 +6442,8 @@ henka_result henka_opengl_renderer_draw_scene(
         state->scene_draw_calls = 0U;
         state->scene_terrain_draw_calls = 0U;
         state->scene_terrain_shadow_draw_calls = 0U;
+        state->scene_shadow_draw_calls = 0U;
+        state->scene_point_shadow_draw_calls = 0U;
         state->scene_terrain_pass_flags = 0U;
         state->scene_visible_entities = 0U;
         state->scene_culled_entities = 0U;
@@ -6417,6 +6691,7 @@ henka_result henka_opengl_renderer_draw_scene(
         size_t draw_index = pass == 0U || !state->transparent_sort_enabled ? index :
             state->transparent_sort_items[index].entity_index;
         const henka_scene_entity_record* entity;
+        const henka_scene_entity_record* source_entity;
         const henka_opengl_mesh_data* mesh_data;
         const henka_opengl_shader_data* shader_data;
         const henka_opengl_texture_data* texture_data;
@@ -6458,21 +6733,20 @@ henka_result henka_opengl_renderer_draw_scene(
         float ibl_prefilter_max_lod;
         float reflection_probe_blend_weight = 0.0f;
         size_t instance_count = 1U;
+        size_t material_draw_item_count;
+        size_t material_draw_item_index;
+        size_t batch_advance = 1U;
+        bool material_sections_active;
+        bool visible_entity_counted = false;
          bool occlusion_query_active = false;
          uint32_t part_index;
 
         entity = &scene->entities[draw_index];
+        source_entity = entity;
         if (!entity->active ||
             !entity->visible ||
             !entity->renderer_enabled ||
-            entity->mesh == NULL ||
-            entity->material.shader == NULL)
-        {
-            continue;
-        }
-
-        if ((pass == 0U && entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED) ||
-            (pass == 1U && entity->material.alpha_mode != HENKA_MATERIAL_ALPHA_BLENDED))
+            entity->mesh == NULL)
         {
             continue;
         }
@@ -6518,7 +6792,16 @@ henka_result henka_opengl_renderer_draw_scene(
             }
         }
 
-        if (pass == 0U && entity->lod.level_count == 0U &&
+        material_sections_active = !source_entity->material_asset_overridden &&
+            henka_opengl_mesh_requires_material_sections(selected_mesh);
+        material_draw_item_count = material_sections_active ?
+            henka_opengl_mesh_draw_item_count(selected_mesh) : 1U;
+        if (material_draw_item_count == 0U)
+        {
+            continue;
+        }
+
+        if (pass == 0U && !material_sections_active && entity->lod.level_count == 0U &&
             (entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) == 0U &&
             draw_index < HENKA_OPENGL_OCCLUSION_QUERY_CAPACITY &&
             henka_opengl_can_reuse_occlusion_result(
@@ -6555,11 +6838,64 @@ henka_result henka_opengl_renderer_draw_scene(
             continue;
         }
 
-        mesh_data = (const henka_opengl_mesh_data*)selected_mesh->parts[0].backend_data;
+        for (material_draw_item_index = 0U;
+             material_draw_item_index < material_draw_item_count;
+             ++material_draw_item_index)
+        {
+        henka_scene_entity_record effective_entity;
+        const henka_mesh_draw_section* draw_section = NULL;
+        uint32_t draw_part_index = 0U;
+        bool draw_part_scoped = false;
+
+        entity = source_entity;
+        instance_count = 1U;
+        occlusion_query_active = false;
+        if (state->scene_draw_calls >= HENKA_OPENGL_SCENE_DRAW_BUDGET)
+        {
+            if (state->scene_budget_dropped_entities < UINT32_MAX)
+            {
+                ++state->scene_budget_dropped_entities;
+            }
+            break;
+        }
+        if (material_sections_active)
+        {
+            if (!henka_opengl_mesh_get_draw_item(
+                    selected_mesh,
+                    material_draw_item_index,
+                    &draw_part_index,
+                    &draw_section))
+            {
+                continue;
+            }
+            draw_part_scoped = true;
+        }
+        effective_entity = *source_entity;
+        if (draw_section != NULL && draw_section->material_asset != NULL)
+        {
+            effective_entity.material = draw_section->material_asset->material;
+        }
+        entity = &effective_entity;
+        if (entity->material.shader == NULL ||
+            (pass == 0U && entity->material.alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED) ||
+            (pass == 1U && entity->material.alpha_mode != HENKA_MATERIAL_ALPHA_BLENDED))
+        {
+            continue;
+        }
+
+        mesh_data = (const henka_opengl_mesh_data*)selected_mesh->parts[draw_part_index].backend_data;
         shader_data =
             (const henka_opengl_shader_data*)
                 entity->material.shader->backend_data;
         if (mesh_data == NULL || shader_data == NULL)
+        {
+            continue;
+        }
+        if (draw_section != NULL &&
+            (draw_section->first_index > (size_t)mesh_data->index_count ||
+             draw_section->index_count >
+                (size_t)mesh_data->index_count - draw_section->first_index ||
+             draw_section->index_count > (size_t)INT_MAX))
         {
             continue;
         }
@@ -6731,6 +7067,7 @@ henka_result henka_opengl_renderer_draw_scene(
         previous_model = entity->previous_transform_valid ?
             henka_transform_to_mat4(entity->previous_transform) : model;
         if (state->instancing_available &&
+            !material_sections_active &&
             pass == 0U &&
             selected_mesh->part_count == 1U &&
             entity->lod.level_count == 0U &&
@@ -7261,7 +7598,7 @@ henka_result henka_opengl_renderer_draw_scene(
             }
         }
         g_gl.ActiveTexture(GL_TEXTURE0);
-        if (instance_count == 1U && pass == 0U && !helper_entity &&
+        if (!material_sections_active && instance_count == 1U && pass == 0U && !helper_entity &&
             draw_index < HENKA_OPENGL_OCCLUSION_QUERY_CAPACITY &&
             state->occlusion_queries[draw_index] != 0U)
         {
@@ -7280,32 +7617,72 @@ henka_result henka_opengl_renderer_draw_scene(
                 GL_STREAM_DRAW);
             henka_opengl_prepare_instance_attributes(state, mesh_data);
             henka_set_uniform_bool_owned(program, shader_data, "useInstancing", true);
-            g_gl.DrawElementsInstanced(
-                mesh_data->primitive_mode,
-                mesh_data->index_count,
-                GL_UNSIGNED_INT,
-                0,
-                (GLsizei)instance_count);
+            if (draw_part_scoped && draw_section != NULL)
+            {
+                g_gl.DrawElementsInstanced(
+                    mesh_data->primitive_mode,
+                    (GLsizei)draw_section->index_count,
+                    GL_UNSIGNED_INT,
+                    (const void*)(uintptr_t)(draw_section->first_index * sizeof(uint32_t)),
+                    (GLsizei)instance_count);
+            }
+            else
+            {
+                g_gl.DrawElementsInstanced(
+                    mesh_data->primitive_mode,
+                    mesh_data->index_count,
+                    GL_UNSIGNED_INT,
+                    0,
+                    (GLsizei)instance_count);
+            }
             henka_opengl_reset_instance_attributes(mesh_data);
             state->scene_instanced_draw_calls += 1U;
             state->scene_instanced_entities += (uint32_t)instance_count;
         }
         else
         {
-            for (part_index = 0U; part_index < henka_mesh_get_part_count(selected_mesh); ++part_index)
+            if (draw_part_scoped)
             {
-                const henka_opengl_mesh_data* part_mesh_data =
-                    (const henka_opengl_mesh_data*)selected_mesh->parts[part_index].backend_data;
+                const henka_opengl_mesh_data* part_mesh_data = mesh_data;
                 if (part_mesh_data == NULL)
                 {
                     continue;
                 }
                 g_gl.BindVertexArray(part_mesh_data->vao);
-                glDrawElements(
-                    part_mesh_data->primitive_mode,
-                    part_mesh_data->index_count,
-                    GL_UNSIGNED_INT,
-                    0);
+                if (draw_section != NULL)
+                {
+                    glDrawElements(
+                        part_mesh_data->primitive_mode,
+                        (GLsizei)draw_section->index_count,
+                        GL_UNSIGNED_INT,
+                        (const void*)(uintptr_t)(draw_section->first_index * sizeof(uint32_t)));
+                }
+                else
+                {
+                    glDrawElements(
+                        part_mesh_data->primitive_mode,
+                        part_mesh_data->index_count,
+                        GL_UNSIGNED_INT,
+                        0);
+                }
+            }
+            else
+            {
+                for (part_index = 0U; part_index < henka_mesh_get_part_count(selected_mesh); ++part_index)
+                {
+                    const henka_opengl_mesh_data* part_mesh_data =
+                        (const henka_opengl_mesh_data*)selected_mesh->parts[part_index].backend_data;
+                    if (part_mesh_data == NULL)
+                    {
+                        continue;
+                    }
+                    g_gl.BindVertexArray(part_mesh_data->vao);
+                    glDrawElements(
+                        part_mesh_data->primitive_mode,
+                        part_mesh_data->index_count,
+                        GL_UNSIGNED_INT,
+                        0);
+                }
             }
         }
         if (occlusion_query_active)
@@ -7331,10 +7708,20 @@ henka_result henka_opengl_renderer_draw_scene(
                     state->scene_terrain_pass_flags |= HENKA_RENDERED_TERRAIN_PASS_FOG;
             }
         }
-        state->scene_visible_entities += (uint32_t)instance_count;
-        if (pass == 0U && instance_count > 1U)
+        if (!visible_entity_counted)
         {
-            index += instance_count - 1U;
+            state->scene_visible_entities += (uint32_t)instance_count;
+            visible_entity_counted = true;
+        }
+        if (pass == 0U && instance_count > batch_advance)
+        {
+            batch_advance = instance_count;
+        }
+        }
+        entity = source_entity;
+        if (pass == 0U && batch_advance > 1U)
+        {
+            index += batch_advance - 1U;
         }
         }
     }
@@ -8943,6 +9330,24 @@ void henka_opengl_renderer_get_point_shadow_diagnostics(
             "%s",
             state != NULL && state->point_shadow_failure_reason[0] != '\0' ?
                 state->point_shadow_failure_reason : "");
+    }
+}
+
+void henka_opengl_renderer_get_shadow_draw_diagnostics(
+    const struct henka_renderer* renderer,
+    uint64_t* out_directional_draw_calls,
+    uint64_t* out_point_draw_calls)
+{
+    const henka_opengl_renderer_state* state = renderer != NULL && renderer->backend_state != NULL ?
+        (const henka_opengl_renderer_state*)renderer->backend_state : NULL;
+
+    if (out_directional_draw_calls != NULL)
+    {
+        *out_directional_draw_calls = state != NULL ? state->scene_shadow_draw_calls : 0U;
+    }
+    if (out_point_draw_calls != NULL)
+    {
+        *out_point_draw_calls = state != NULL ? state->scene_point_shadow_draw_calls : 0U;
     }
 }
 

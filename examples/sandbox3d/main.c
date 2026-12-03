@@ -759,6 +759,25 @@ typedef struct sandbox3d_state
     bool automation_diagnostic_modeling_toolbar_snap_enabled;
     bool automation_diagnostic_modeling_toolbar_xray_enabled;
     size_t automation_diagnostic_modeling_toolbar_selected_count;
+    bool automation_diagnostic_face_material_state_reported;
+    henka_entity automation_diagnostic_face_material_entity;
+    uint32_t automation_diagnostic_face_material_face;
+    uint32_t automation_diagnostic_face_material_region;
+    henka_authoring_material_slot_id automation_diagnostic_face_material_slot;
+    const henka_material_asset* automation_diagnostic_face_material_selected;
+    float automation_diagnostic_face_material_x;
+    float automation_diagnostic_face_material_y;
+    float automation_diagnostic_face_material_width;
+    bool automation_diagnostic_face_material_bind_visible;
+    bool automation_diagnostic_face_material_region_reported;
+    uint32_t automation_diagnostic_face_material_region_id;
+    float automation_diagnostic_face_material_region_y;
+    bool automation_diagnostic_face_material_history_reported;
+    bool automation_diagnostic_face_material_history_visible;
+    henka_entity automation_diagnostic_face_material_history_entity;
+    float automation_diagnostic_face_material_history_x;
+    float automation_diagnostic_face_material_history_y;
+    float automation_diagnostic_face_material_history_width;
     henka_texture* asset_browser_selected_texture;
     const henka_material_asset* asset_browser_selected_material;
     const henka_prefab* asset_browser_selected_prefab;
@@ -24292,6 +24311,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             authoring_entity = sandbox3d_authoring_object_get_entity(state->authoring_object);
             state->native_authoring_move_reported = false;
             state->native_authoring_move_reported_y = -FLT_MAX;
+            state->automation_diagnostic_face_material_state_reported = false;
             printf(
                 "Native authoring component picked: name=%s visual=%s mode=%s active=%u selected=%zu source_state=HENKA_NATIVE_EDITABLE_SOURCE.\n",
                 sandbox3d_safe_entity_name(state, selected_entity, "object"),
@@ -24403,6 +24423,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
                 authoring_component_hit = true;
                 state->native_authoring_move_reported = false;
                 state->native_authoring_move_reported_y = -FLT_MAX;
+                state->automation_diagnostic_face_material_state_reported = false;
                 printf(
                     "Native authoring component picked: name=%s visual=%s mode=%s active=%u selected=%zu source_state=HENKA_NATIVE_EDITABLE_SOURCE.\n",
                     sandbox3d_safe_entity_name(state, picked_entity, "object"),
@@ -40173,6 +40194,83 @@ details_group_authoring:
                     state->ui, row.x, row.y, row.width,
                     "Face tools", "Switch to Face mode to edit a polygon");
             }
+            {
+                const henka_authoring_mesh* selected_mesh =
+                    sandbox3d_authoring_object_get_mesh(state->authoring_object);
+                const henka_authoring_face_id selected_face_id =
+                    sandbox3d_authoring_object_get_selected_face(state->authoring_object);
+                const henka_authoring_face* selected_face =
+                    henka_authoring_mesh_get_face(selected_mesh, selected_face_id);
+                const henka_entity authoring_entity =
+                    sandbox3d_authoring_object_get_entity(state->authoring_object);
+                const uint32_t selected_material_region =
+                    selected_face != NULL ? selected_face->material_region : 0U;
+                henka_authoring_material_slot_id material_slot_id =
+                    HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID;
+                const char* material_asset_path = NULL;
+                char diagnostics_value[8];
+                bool diagnostics_enabled;
+                bool material_state_valid = selected_face != NULL &&
+                    henka_authoring_mesh_get_region_material_slot(
+                        selected_mesh,
+                        selected_material_region,
+                        &material_slot_id) == HENKA_SUCCESS &&
+                    henka_authoring_mesh_get_material_slot_path(
+                        selected_mesh,
+                        material_slot_id,
+                        &material_asset_path) == HENKA_SUCCESS;
+
+                diagnostics_enabled = sandbox3d_copy_environment_value(
+                    "HENKA_AUTOMATION_DIAGNOSTICS",
+                    diagnostics_value,
+                    sizeof(diagnostics_value)) &&
+                    strcmp(diagnostics_value, "1") == 0;
+                if (diagnostics_enabled && selected_face != NULL &&
+                    (!state->automation_diagnostic_face_material_state_reported ||
+                     state->automation_diagnostic_face_material_entity != authoring_entity ||
+                     state->automation_diagnostic_face_material_face != (uint32_t)selected_face_id ||
+                     state->automation_diagnostic_face_material_region != selected_material_region ||
+                     state->automation_diagnostic_face_material_slot != material_slot_id ||
+                     state->automation_diagnostic_face_material_selected !=
+                         state->asset_browser_selected_material))
+                {
+                    if (!material_state_valid)
+                    {
+                        printf(
+                            "Native authoring face material state: name=%s face=%u region=%u slot=invalid assignment=unresolved.\n",
+                            display_name,
+                            (unsigned int)selected_face_id,
+                            (unsigned int)selected_material_region);
+                    }
+                    else if (material_asset_path == NULL || material_asset_path[0] == '\0')
+                    {
+                        printf(
+                            "Native authoring face material state: name=%s face=%u region=%u slot=%u assignment=object-material.\n",
+                            display_name,
+                            (unsigned int)selected_face_id,
+                            (unsigned int)selected_material_region,
+                            (unsigned int)material_slot_id);
+                    }
+                    else
+                    {
+                        printf(
+                            "Native authoring face material state: name=%s face=%u region=%u slot=%u assignment=manager-material source=%s.\n",
+                            display_name,
+                            (unsigned int)selected_face_id,
+                            (unsigned int)selected_material_region,
+                            (unsigned int)material_slot_id,
+                            material_asset_path);
+                    }
+                    fflush(stdout);
+                    state->automation_diagnostic_face_material_state_reported = true;
+                    state->automation_diagnostic_face_material_entity = authoring_entity;
+                    state->automation_diagnostic_face_material_face = (uint32_t)selected_face_id;
+                    state->automation_diagnostic_face_material_region = selected_material_region;
+                    state->automation_diagnostic_face_material_slot = material_slot_id;
+                    state->automation_diagnostic_face_material_selected =
+                        state->asset_browser_selected_material;
+                }
+            }
             if (sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) && row.width >= 290.0f)
             {
                 const henka_authoring_face* selected_face = henka_authoring_mesh_get_face(
@@ -40182,6 +40280,11 @@ details_group_authoring:
                 const uint32_t selected_material_region =
                     has_selected_face ? selected_face->material_region : 0U;
                 char material_region_text[32];
+                char diagnostics_value[8];
+                bool diagnostics_enabled;
+                bool region_up_clicked = false;
+                const henka_ui_rect region_up_bounds =
+                    {row.x + row.width - 122.0f, row.y, 58.0f, 24.0f};
                 snprintf(
                     material_region_text,
                     sizeof(material_region_text),
@@ -40190,17 +40293,98 @@ details_group_authoring:
                 sandbox3d_draw_value_row(
                     state->ui, row.x, row.y, row.width - 128.0f,
                     "Material Region", material_region_text);
-                if (has_selected_face &&
-                    henka_ui_button(
+                diagnostics_enabled = sandbox3d_copy_environment_value(
+                    "HENKA_AUTOMATION_DIAGNOSTICS",
+                    diagnostics_value,
+                    sizeof(diagnostics_value)) &&
+                    strcmp(diagnostics_value, "1") == 0;
+                if (selected_face != NULL && diagnostics_enabled &&
+                    (!state->automation_diagnostic_face_material_region_reported ||
+                     state->automation_diagnostic_face_material_region_id !=
+                         selected_material_region ||
+                     fabsf(state->automation_diagnostic_face_material_region_y - row.y) > 0.01f))
+                {
+                    printf(
+                        "Native authoring face material region controls: name=%s face=%u region=%u increase_x=%.1f decrease_x=%.1f y=%.1f width=58.0 height=24.0.\n",
+                        display_name,
+                        (unsigned int)sandbox3d_authoring_object_get_selected_face(
+                            state->authoring_object),
+                        (unsigned int)selected_material_region,
+                        row.x + row.width - 93.0f,
+                        row.x + row.width - 31.0f,
+                        row.y + 12.0f);
+                    fflush(stdout);
+                    state->automation_diagnostic_face_material_region_reported = true;
+                    state->automation_diagnostic_face_material_region_id = selected_material_region;
+                    state->automation_diagnostic_face_material_region_y = row.y;
+                }
+                if (has_selected_face)
+                {
+                    region_up_clicked = henka_ui_button(
                         state->ui,
                         "authoring_material_region_up",
-                        (henka_ui_rect){row.x + row.width - 122.0f, row.y, 58.0f, 24.0f},
-                        "Region +") &&
-                    selected_material_region < UINT32_MAX &&
-                    sandbox3d_authoring_object_set_selected_face_material_region(
-                        state->authoring_object, selected_material_region + 1U) == HENKA_SUCCESS)
+                        region_up_bounds,
+                        "Region +");
+                }
+                if (diagnostics_enabled && has_selected_face &&
+                    (henka_input_was_mouse_button_pressed(
+                         engine, HENKA_MOUSE_BUTTON_LEFT) ||
+                     henka_input_was_mouse_button_released(
+                         engine, HENKA_MOUSE_BUTTON_LEFT)))
                 {
-                    sandbox3d_set_status(state, false, "Selected face material region updated and evaluated.");
+                    henka_vec2 diagnostic_mouse = henka_input_get_mouse_position(engine);
+                    const bool mouse_framebuffer_valid =
+                        sandbox3d_try_get_mouse_framebuffer_position(engine, &diagnostic_mouse);
+                    const bool pointer_inside = mouse_framebuffer_valid &&
+                        diagnostic_mouse.x >= region_up_bounds.x &&
+                        diagnostic_mouse.x <= region_up_bounds.x + region_up_bounds.width &&
+                        diagnostic_mouse.y >= region_up_bounds.y &&
+                        diagnostic_mouse.y <= region_up_bounds.y + region_up_bounds.height;
+                    if (pointer_inside)
+                    {
+                        printf(
+                            "HENKA_AUTOMATION_DIAGNOSTIC face-material-region input face=%u region=%u pointer=(%.1f,%.1f) pressed=%u released=%u button_clicked=%u.\n",
+                            (unsigned int)sandbox3d_authoring_object_get_selected_face(
+                                state->authoring_object),
+                            (unsigned int)selected_material_region,
+                            diagnostic_mouse.x,
+                            diagnostic_mouse.y,
+                            henka_input_was_mouse_button_pressed(
+                                engine, HENKA_MOUSE_BUTTON_LEFT) ? 1U : 0U,
+                            henka_input_was_mouse_button_released(
+                                engine, HENKA_MOUSE_BUTTON_LEFT) ? 1U : 0U,
+                            region_up_clicked ? 1U : 0U);
+                        fflush(stdout);
+                    }
+                }
+                if (region_up_clicked && selected_material_region < UINT32_MAX)
+                {
+                    const henka_authoring_face_id selected_face_id =
+                        sandbox3d_authoring_object_get_selected_face(state->authoring_object);
+                    const henka_result region_result =
+                        sandbox3d_authoring_object_set_selected_face_material_region(
+                            state->authoring_object, selected_material_region + 1U);
+                    const henka_authoring_face* updated_face = henka_authoring_mesh_get_face(
+                        sandbox3d_authoring_object_get_mesh(state->authoring_object),
+                        selected_face_id);
+                    if (diagnostics_enabled)
+                    {
+                        printf(
+                            "HENKA_AUTOMATION_DIAGNOSTIC face-material-region action=increment face=%u before=%u requested=%u result=%s after=%u.\n",
+                            (unsigned int)selected_face_id,
+                            (unsigned int)selected_material_region,
+                            (unsigned int)(selected_material_region + 1U),
+                            henka_result_to_string(region_result),
+                            updated_face != NULL
+                                ? (unsigned int)updated_face->material_region
+                                : HENKA_AUTHORING_INVALID_ID);
+                        fflush(stdout);
+                    }
+                    if (region_result == HENKA_SUCCESS)
+                    {
+                        sandbox3d_set_status(
+                            state, false, "Selected face material region updated and evaluated.");
+                    }
                 }
                 if (has_selected_face &&
                     henka_ui_button(
@@ -40247,19 +40431,255 @@ details_group_authoring:
                     "Evaluated Regions",
                     evaluated_material_region_text);
             }
-            if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE &&
-                sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
-                row.width >= 290.0f)
+            if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
             {
-                if (henka_ui_button(state->ui, "authoring_undo", (henka_ui_rect){row.x, row.y, 140.0f, 24.0f}, "Undo") &&
-                    sandbox3d_authoring_object_undo(state->authoring_object) == HENKA_SUCCESS)
+                const henka_authoring_mesh* selected_mesh =
+                    sandbox3d_authoring_object_get_mesh(state->authoring_object);
+                const henka_authoring_face_id selected_face_id =
+                    sandbox3d_authoring_object_get_selected_face(state->authoring_object);
+                const henka_authoring_face* selected_face =
+                    henka_authoring_mesh_get_face(selected_mesh, selected_face_id);
+                const uint32_t selected_material_region =
+                    selected_face != NULL ? selected_face->material_region : 0U;
+                henka_authoring_material_slot_id material_slot_id =
+                    HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID;
+                const char* material_asset_path = NULL;
+                char material_binding_text[128];
+                char diagnostics_value[8];
+                bool material_binding_valid = selected_face != NULL &&
+                    henka_authoring_mesh_get_region_material_slot(
+                        selected_mesh,
+                        selected_material_region,
+                        &material_slot_id) == HENKA_SUCCESS &&
+                    henka_authoring_mesh_get_material_slot_path(
+                        selected_mesh,
+                        material_slot_id,
+                        &material_asset_path) == HENKA_SUCCESS;
+
+                if (!material_binding_valid)
                 {
-                    sandbox3d_set_status(state, false, "Authoring mesh undo restored the scene render.");
+                    (void)snprintf(
+                        material_binding_text,
+                        sizeof(material_binding_text),
+                        selected_face != NULL ? "Unresolved binding" : "Select a face first");
                 }
-                if (henka_ui_button(state->ui, "authoring_redo", (henka_ui_rect){row.x + 148.0f, row.y, 140.0f, 24.0f}, "Redo") &&
-                    sandbox3d_authoring_object_redo(state->authoring_object) == HENKA_SUCCESS)
+                else if (material_asset_path == NULL || material_asset_path[0] == '\0')
                 {
-                    sandbox3d_set_status(state, false, "Authoring mesh redo restored the scene render.");
+                    (void)snprintf(
+                        material_binding_text,
+                        sizeof(material_binding_text),
+                        "Region %u -> Object material (slot 0)",
+                        (unsigned int)selected_material_region);
+                }
+                else
+                {
+                    henka_asset_metadata material_metadata = {0};
+                    const henka_asset_manager* asset_manager =
+                        henka_engine_get_asset_manager(engine);
+                    if (asset_manager != NULL &&
+                        henka_assets_get_material_metadata_for_path(
+                            asset_manager,
+                            material_asset_path,
+                            &material_metadata) == HENKA_SUCCESS &&
+                        material_metadata.loaded && !material_metadata.fallback &&
+                        material_metadata.display_name != NULL)
+                    {
+                        (void)snprintf(
+                            material_binding_text,
+                            sizeof(material_binding_text),
+                            "Region %u -> Slot %u: %.48s",
+                            (unsigned int)selected_material_region,
+                            (unsigned int)material_slot_id,
+                            material_metadata.display_name);
+                    }
+                    else
+                    {
+                        (void)snprintf(
+                            material_binding_text,
+                            sizeof(material_binding_text),
+                            "Region %u -> Slot %u: Missing source",
+                            (unsigned int)selected_material_region,
+                            (unsigned int)material_slot_id);
+                    }
+                }
+                if (sandbox3d_details_flow_next_row(
+                        state, flow_desc.bounds, 22.0f, 1U, &row))
+                {
+                    sandbox3d_draw_value_row(
+                        state->ui,
+                        row.x,
+                        row.y,
+                        row.width,
+                        "Face Material",
+                        material_binding_text);
+                }
+                if (sandbox3d_details_flow_next_row(
+                        state, flow_desc.bounds, 28.0f, 1U, &row))
+                {
+                    if (selected_face == NULL)
+                    {
+                        henka_ui_label(
+                            state->ui,
+                            row.x,
+                            row.y + 4.0f,
+                            1.0f,
+                            "Select a face before assigning a material.");
+                    }
+                    else if (state->asset_browser_selected_material == NULL)
+                    {
+                        henka_ui_label(
+                            state->ui,
+                            row.x,
+                            row.y + 4.0f,
+                            1.0f,
+                            "Select a material in Utility > Assets first.");
+                    }
+                    else if (row.width >= 220.0f)
+                    {
+                        if (sandbox3d_copy_environment_value(
+                                "HENKA_AUTOMATION_DIAGNOSTICS",
+                                diagnostics_value,
+                                sizeof(diagnostics_value)) &&
+                            strcmp(diagnostics_value, "1") == 0 &&
+                            (!state->automation_diagnostic_face_material_bind_visible ||
+                             fabsf(state->automation_diagnostic_face_material_x -
+                                   (row.x + 110.0f)) > 0.01f ||
+                             fabsf(state->automation_diagnostic_face_material_y -
+                                   (row.y + 12.0f)) > 0.01f ||
+                             fabsf(state->automation_diagnostic_face_material_width -
+                                   220.0f) > 0.01f))
+                        {
+                            printf(
+                                "Native authoring face material bind control: name=%s x=%.1f y=%.1f width=220.0 height=24.0 visible=1 face=%u region=%u.\n",
+                                display_name,
+                                row.x + 110.0f,
+                                row.y + 12.0f,
+                                (unsigned int)selected_face_id,
+                                (unsigned int)selected_material_region);
+                            fflush(stdout);
+                            state->automation_diagnostic_face_material_bind_visible = true;
+                            state->automation_diagnostic_face_material_x = row.x + 110.0f;
+                            state->automation_diagnostic_face_material_y = row.y + 12.0f;
+                            state->automation_diagnostic_face_material_width = 220.0f;
+                        }
+                        if (henka_ui_button(
+                                state->ui,
+                                "authoring_bind_selected_face_material",
+                                (henka_ui_rect){row.x, row.y, 220.0f, 24.0f},
+                                "Bind Selected Material"))
+                        {
+                            const henka_result bind_result =
+                                sandbox3d_authoring_object_set_selected_face_material_asset(
+                                    state->authoring_object,
+                                    state->asset_browser_selected_material);
+                            if (bind_result == HENKA_SUCCESS)
+                            {
+                                sandbox3d_mark_generic_modeling_applied(
+                                    state,
+                                    sandbox3d_authoring_object_get_entity(
+                                        state->authoring_object));
+                                sandbox3d_set_status(
+                                    state,
+                                    false,
+                                    "Selected face region now uses the chosen material; object instance material remains separate.");
+                            }
+                            else
+                            {
+                                sandbox3d_set_statusf(
+                                    state,
+                                    true,
+                                    false,
+                                    "Face material assignment rejected: %s.",
+                                    henka_result_to_string(bind_result));
+                            }
+                            if (sandbox3d_copy_environment_value(
+                                    "HENKA_AUTOMATION_DIAGNOSTICS",
+                                    diagnostics_value,
+                                    sizeof(diagnostics_value)) &&
+                                strcmp(diagnostics_value, "1") == 0)
+                            {
+                                printf(
+                                    "Native authoring face material binding: action=assign name=%s face=%u region=%u result=%s.\n",
+                                    display_name,
+                                    (unsigned int)selected_face_id,
+                                    (unsigned int)selected_material_region,
+                                    henka_result_to_string(bind_result));
+                                fflush(stdout);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        henka_ui_label(
+                            state->ui,
+                            row.x,
+                            row.y + 4.0f,
+                            1.0f,
+                            "Widen Object Details to bind a material.");
+                    }
+                }
+            }
+            if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
+            {
+                bool history_row_visible = false;
+
+                if (sandbox3d_details_flow_reserve_row(
+                        state,
+                        flow_desc.bounds,
+                        28.0f,
+                        1U,
+                        &row,
+                        &history_row_visible))
+                {
+                    bool controls_visible = history_row_visible && row.width >= 290.0f;
+                    henka_entity history_entity =
+                        sandbox3d_authoring_object_get_entity(state->authoring_object);
+                    char diagnostics_value[8];
+
+                    if (sandbox3d_copy_environment_value(
+                            "HENKA_AUTOMATION_DIAGNOSTICS",
+                            diagnostics_value,
+                            sizeof(diagnostics_value)) &&
+                        strcmp(diagnostics_value, "1") == 0 &&
+                        (!state->automation_diagnostic_face_material_history_reported ||
+                         state->automation_diagnostic_face_material_history_visible != controls_visible ||
+                         state->automation_diagnostic_face_material_history_entity != history_entity ||
+                         fabsf(state->automation_diagnostic_face_material_history_x - row.x) > 0.01f ||
+                         fabsf(state->automation_diagnostic_face_material_history_y - row.y) > 0.01f ||
+                         fabsf(state->automation_diagnostic_face_material_history_width - row.width) > 0.01f))
+                    {
+                        printf(
+                            "Native authoring face material history controls: name=%s entity=%u visible=%u undo_x=%.1f redo_x=%.1f y=%.1f row_x=%.1f row_width=%.1f width=140.0 height=24.0.\n",
+                            display_name,
+                            (unsigned int)history_entity,
+                            controls_visible ? 1U : 0U,
+                            row.x + 70.0f,
+                            row.x + 218.0f,
+                            row.y + 12.0f,
+                            row.x,
+                            row.width);
+                        fflush(stdout);
+                        state->automation_diagnostic_face_material_history_reported = true;
+                        state->automation_diagnostic_face_material_history_visible = controls_visible;
+                        state->automation_diagnostic_face_material_history_entity = history_entity;
+                        state->automation_diagnostic_face_material_history_x = row.x;
+                        state->automation_diagnostic_face_material_history_y = row.y;
+                        state->automation_diagnostic_face_material_history_width = row.width;
+                    }
+
+                    if (controls_visible)
+                    {
+                        if (henka_ui_button(state->ui, "authoring_undo", (henka_ui_rect){row.x, row.y, 140.0f, 24.0f}, "Undo") &&
+                            sandbox3d_authoring_object_undo(state->authoring_object) == HENKA_SUCCESS)
+                        {
+                            sandbox3d_set_status(state, false, "Authoring mesh undo restored the scene render.");
+                        }
+                        if (henka_ui_button(state->ui, "authoring_redo", (henka_ui_rect){row.x + 148.0f, row.y, 140.0f, 24.0f}, "Redo") &&
+                            sandbox3d_authoring_object_redo(state->authoring_object) == HENKA_SUCCESS)
+                        {
+                            sandbox3d_set_status(state, false, "Authoring mesh redo restored the scene render.");
+                        }
+                    }
                 }
             }
             if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE &&
@@ -42360,22 +42780,6 @@ static void sandbox3d_draw_utility_panel(
             bool asset_filter_changed = false;
             henka_result asset_type_tab_layout_result = HENKA_SUCCESS;
 
-            if (state->asset_browser_type == HENKA_ASSET_TYPE_MATERIAL)
-            {
-                type_label = "Materials";
-            }
-            else if (state->asset_browser_type == HENKA_ASSET_TYPE_MESH)
-            {
-                type_label = "Meshes";
-            }
-            else if (state->asset_browser_type == HENKA_ASSET_TYPE_PREFAB)
-            {
-                type_label = "Prefabs";
-            }
-            else
-            {
-                type_label = "Textures";
-            }
             if (!texture_pick_active)
             {
                 sandbox3d_draw_section_heading(
@@ -42582,6 +42986,27 @@ static void sandbox3d_draw_utility_panel(
                     state->asset_browser_selected_material = NULL;
                     state->asset_browser_selected_prefab = NULL;
                 }
+            }
+            /*
+             * Asset-type tabs can change the authoritative page during this
+             * frame. Resolve the label after consuming that interaction so
+             * diagnostics describe the same type used by collection below.
+             */
+            if (state->asset_browser_type == HENKA_ASSET_TYPE_MATERIAL)
+            {
+                type_label = "Materials";
+            }
+            else if (state->asset_browser_type == HENKA_ASSET_TYPE_MESH)
+            {
+                type_label = "Meshes";
+            }
+            else if (state->asset_browser_type == HENKA_ASSET_TYPE_PREFAB)
+            {
+                type_label = "Prefabs";
+            }
+            else
+            {
+                type_label = "Textures";
             }
             if (asset_filter_rect.width >= 72.0f)
             {

@@ -31,11 +31,19 @@ $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $stdoutPath = Join-Path $runtimeDirectory "stdout.log"
 $stderrPath = Join-Path $runtimeDirectory "stderr.log"
 $automationInputPath = Join-Path $runtimeDirectory "automation-input.events"
+$automationCaptureDirectory = Join-Path $runtimeDirectory "frame-captures"
+$automationCaptureRequestPath = Join-Path $runtimeDirectory "frame-capture.request"
 $assetName = "VisibleModel_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12))
+# The product-native Quad Sphere fixture assigns this stable face identity;
+# projection remains product-owned and current-frame driven.
+$expectedQuadSphereFaceId = 394
 $capturedProcess = $null
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
 $previousAutomationDiagnostics = $env:HENKA_AUTOMATION_DIAGNOSTICS
+$previousAutomationDiagnosticFaceId = $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID
+$previousAutomationCaptureDirectory = $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY
+$previousAutomationCaptureRequest = $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE
 $automationRecordProgressPattern = 'HENKA_AUTOMATION_DIAGNOSTIC input record=\d+ type='
 
 . (Join-Path $repoRoot "scripts\henka_ui_automation_helpers.ps1")
@@ -308,71 +316,122 @@ function Save-ProbeWindowScreenshot {
     )
 
     Add-Type -AssemblyName System.Drawing
-    if (-not ("HenkaVisibleProbeNative" -as [type])) {
-        Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-
-public static class HenkaVisibleProbeNative
-{
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
+    if ($Handle -eq [System.IntPtr]::Zero) {
+        throw "The packaged Sandbox window handle is unavailable; no desktop capture was attempted."
+    }
+    if ([string]::IsNullOrWhiteSpace($automationCaptureDirectory) -or
+        [string]::IsNullOrWhiteSpace($automationCaptureRequestPath) -or
+        -not (Test-Path -LiteralPath $automationCaptureDirectory -PathType Container)) {
+        throw "The product-owned framebuffer capture channel is not configured."
+    }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        throw "Refusing to overwrite existing screenshot evidence: $Path"
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool IsWindowVisible(IntPtr hWnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool IsIconic(IntPtr hWnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
-}
-"@
+    $label = [IO.Path]::GetFileNameWithoutExtension($Path)
+    $label = [Regex]::Replace($label, '[^A-Za-z0-9_-]', '-')
+    $label = [Regex]::Replace($label, '-{2,}', '-')
+    $label = $label.Trim([char[]]@('-', '_'))
+    if ([string]::IsNullOrWhiteSpace($label)) {
+        $label = "editor-frame"
+    }
+    if ($label.Length -gt 47) {
+        $label = $label.Substring(0, 47)
     }
 
-    if (-not [HenkaVisibleProbeNative]::IsWindowVisible($Handle) -or
-        [HenkaVisibleProbeNative]::IsIconic($Handle)) {
-        throw "The visible authoring probe window is hidden or minimized; no focus change was attempted."
+    $escapedLabel = [Regex]::Escape($label)
+    $requestPattern = "(?m)^HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested sequence=(?<sequence>\d+) label=$escapedLabel\s*$"
+    $logBefore = Read-SharedLogText -Path $stdoutPath
+    $requestCountBefore = [Regex]::Matches($logBefore, $requestPattern).Count
+    if (Test-Path -LiteralPath $automationCaptureRequestPath -PathType Leaf) {
+        throw "A previous product framebuffer request is still pending."
     }
-    $rect = New-Object HenkaVisibleProbeNative+RECT
-    if (-not [HenkaVisibleProbeNative]::GetWindowRect($Handle, [ref]$rect)) {
-        throw "The visible authoring probe window bounds could not be read."
-    }
-    $width = $rect.Right - $rect.Left
-    $height = $rect.Bottom - $rect.Top
-    if ($width -le 0 -or $height -le 0) {
-        throw "The visible authoring probe window bounds are invalid."
-    }
-    $bitmap = New-Object System.Drawing.Bitmap -ArgumentList $width, $height
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+
+    $temporaryRequestPath = $automationCaptureRequestPath + ".tmp"
+    $framePath = $null
+    $image = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
     try {
-        $deviceContext = $graphics.GetHdc()
-        try {
-            if (-not [HenkaVisibleProbeNative]::PrintWindow($Handle, $deviceContext, 2)) {
-                throw "The visible authoring probe window did not render through background-safe PrintWindow; no focus change was attempted."
+        [IO.File]::WriteAllText(
+            $temporaryRequestPath,
+            $label + [Environment]::NewLine,
+            [Text.Encoding]::ASCII)
+        [IO.File]::Move($temporaryRequestPath, $automationCaptureRequestPath)
+
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $logText = Read-SharedLogText -Path $stdoutPath
+            $requests = [Regex]::Matches($logText, $requestPattern)
+            if ($requests.Count -gt $requestCountBefore) {
+                $sequence = [UInt32]::Parse(
+                    $requests[$requests.Count - 1].Groups['sequence'].Value,
+                    [Globalization.CultureInfo]::InvariantCulture)
+                $candidateFramePath = Join-Path $automationCaptureDirectory (
+                    "frame-{0:D4}-{1}.bmp" -f $sequence, $label)
+                if (Test-Path -LiteralPath $candidateFramePath -PathType Leaf) {
+                    try {
+                        $image = [System.Drawing.Image]::FromFile($candidateFramePath)
+                        if ($image.Width -lt 640 -or $image.Height -lt 480) {
+                            throw "The product framebuffer capture is smaller than the supported packaged review surface."
+                        }
+                        $distinctColors = @{}
+                        for ($sampleY = 0; $sampleY -lt 9; $sampleY++) {
+                            for ($sampleX = 0; $sampleX -lt 16; $sampleX++) {
+                                $pixelX = [int][Math]::Min($image.Width - 1, (($sampleX + 1) * $image.Width) / 17)
+                                $pixelY = [int][Math]::Min($image.Height - 1, (($sampleY + 1) * $image.Height) / 10)
+                                $distinctColors[$image.GetPixel($pixelX, $pixelY).ToArgb()] = $true
+                            }
+                        }
+                        if ($distinctColors.Count -lt 8) {
+                            throw "The product framebuffer capture is blank or visually uniform; refusing to accept it as screenshot evidence."
+                        }
+                        $image.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+                        $framePath = $candidateFramePath
+                        break
+                    }
+                    catch {
+                        if ($_.Exception.Message -like "The product framebuffer capture is smaller*") {
+                            throw
+                        }
+                        if ($_.Exception.Message -like "The product framebuffer capture is blank*") {
+                            throw
+                        }
+                        if ($null -ne $image) {
+                            $image.Dispose()
+                            $image = $null
+                        }
+                    }
+                    finally {
+                        if ($null -ne $image) {
+                            $image.Dispose()
+                            $image = $null
+                        }
+                    }
+                }
             }
+            if ($null -ne $capturedProcess -and $capturedProcess.Process.HasExited) {
+                throw "The packaged Sandbox exited before its requested framebuffer capture completed."
+            }
+            Start-Sleep -Milliseconds 100
         }
-        finally {
-            $graphics.ReleaseHdc($deviceContext) | Out-Null
+        if ($null -eq $framePath) {
+            $stderrText = Read-SharedLogText -Path $stderrPath
+            $failure = [Regex]::Match(
+                $stderrText,
+                'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=request_failed[^\r\n]*')
+            if ($failure.Success) {
+                throw "The product-owned framebuffer capture failed: $($failure.Value)"
+            }
+            throw "The product-owned framebuffer capture did not complete for '$label' within 15 seconds."
         }
-        $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+        Remove-Item -LiteralPath $framePath -Force
     }
     finally {
-        $graphics.Dispose()
-        $bitmap.Dispose()
+        if (Test-Path -LiteralPath $temporaryRequestPath -PathType Leaf) {
+            Remove-Item -LiteralPath $temporaryRequestPath -Force
+        }
+        if ($null -ne $image) {
+            $image.Dispose()
+        }
     }
 }
 
@@ -392,6 +451,50 @@ function Click-LoggedControl {
         -EventPath $EventPath `
         -X ([double]$match.Groups[$XGroup].Value + $XOffset) `
         -Y ([double]$match.Groups[$YGroup].Value + $YOffset)
+}
+
+function Find-VisibleDetailsControl {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [Parameter(Mandatory = $true)][string]$EventPath,
+        [Parameter(Mandatory = $true)][string]$Pattern,
+        [Parameter(Mandatory = $true)][double]$PanelX,
+        [Parameter(Mandatory = $true)][double]$PanelY,
+        [Parameter(Mandatory = $true)][double]$PanelWidth,
+        [Parameter(Mandatory = $true)][double]$PanelHeight,
+        [int]$AttemptsPerDirection = 48
+    )
+
+    $scrollProgressPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b.*$'
+    foreach ($wheelDelta in @(1.0, -1.0)) {
+        for ($attempt = 0; $attempt -lt $AttemptsPerDirection; ++$attempt) {
+            $logText = Read-SharedLogText -Path $LogPath
+            $match = Get-HenkaFreshVisibleControlMatch `
+                -LogText $logText -Pattern $Pattern `
+                -PanelX $PanelX -PanelY $PanelY `
+                -PanelWidth $PanelWidth -PanelHeight $PanelHeight
+            if ($null -ne $match) {
+                return $match
+            }
+
+            # Move one scroll event at a time. The application's own details-
+            # scroll record is the acknowledgement; do not queue additional
+            # navigation based on geometry that may still be in flight.
+            $scrollCount = [Regex]::Matches($logText, $scrollProgressPattern).Count
+            Send-HenkaAutomationScroll `
+                -EventPath $EventPath `
+                -X ($PanelX + $PanelWidth * 0.5) `
+                -Y ($PanelY + $PanelHeight * 0.5) `
+                -WheelDelta $wheelDelta
+            if (-not (Wait-LogMatchCountIncrease `
+                    -Path $LogPath -InitialCount $scrollCount `
+                    -Pattern $scrollProgressPattern -TimeoutMilliseconds 5000)) {
+                throw ("The Sandbox did not acknowledge Object Details scrolling " +
+                    "(direction={0}, attempt={1})." -f $wheelDelta, ($attempt + 1))
+            }
+        }
+    }
+    return $null
 }
 
 function Test-AssetRetryRowInsidePanel {
@@ -749,6 +852,7 @@ try {
     }
     Write-Output "[pass] Progress-aware UI waits accept consumed input progress, reject unrelated frame heartbeats, detect stalls, and enforce the hard limit."
     Write-Output "[pass] Startup readiness requires the actual first completed product render; UI setup and unrelated later frames do not satisfy it."
+    & (Join-Path $PSScriptRoot "test_henka_ui_control_freshness_windows.ps1")
 
     $interactionToolsPath = Join-Path $repoRoot "examples\sandbox3d\interaction_tools.h"
     $sandboxSourcePath = Join-Path $repoRoot "examples\sandbox3d\main.c"
@@ -792,17 +896,20 @@ try {
         }
     }
     New-Item -ItemType File -Path $automationInputPath -Force | Out-Null
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $automationCaptureDirectory
 
     $env:HENKA_AUTOMATION_INPUT_OWNED = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
+    $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID = [string]$expectedQuadSphereFaceId
+    $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY = $automationCaptureDirectory
+    $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE = $automationCaptureRequestPath
     # This gate uses the explicit engineering gallery so its manager-owned
     # texture fixture is available; default-scene cleanliness is independently
     # asserted by the packaged startup gate.
-    # This is the bounded exception for the real visible-authoring gate:
-    # PrintWindow and the native UI interaction proof require a visible,
-    # non-minimized render surface. Ordinary automated validation keeps
-    # the shared default minimized/background-safe policy.
+    # This is the bounded exception for real native-window interaction: the
+    # SDL surface stays visible and non-minimized but is placed offscreen
+    # without activation. Image evidence comes from the product framebuffer.
     $capturedProcess = Start-HenkaCapturedProcess `
         -FilePath $runtimeExecutable `
         -Arguments @('--primitive-gallery') `
@@ -1470,6 +1577,17 @@ try {
     if (-not $picked) {
         throw "The visible editor could not pick a component on the new native mesh."
     }
+
+    $faceMaterialStatePattern =
+        'Native authoring face material state: name=' + [Regex]::Escape($authoringName) +
+        ' face=\d+ region=\d+ slot=0 assignment=object-material\.'
+    if (-not (Wait-FileContains `
+            -Path $stdoutPath `
+            -Pattern $faceMaterialStatePattern `
+            -TimeoutMilliseconds 5000)) {
+        throw "The selected authored face did not project its canonical default region-to-slot assignment in Object Details."
+    }
+    Write-Output "[pass] Selected-face material projection reports the canonical object-material slot separately from the material-region identity."
 
     # Exercise the real direct-modeling operator through its visible hotkey and
     # bounded numeric input path. The operation remains generic component move
@@ -2200,6 +2318,198 @@ try {
     }
     Write-Output "[pass] Asset Browser Tools state is cleared when a material picker returns to Assets after a utility change."
 
+    # Bind a manager-owned material to an authored face region through the
+    # visible Object Details and Asset Browser controls. The mesh-level tests
+    # already prove that distinct source identities remain distinct slots;
+    # this workflow proves the ordinary editor path, history, and persistence.
+    $detailsGeometry = Get-LastMatch `
+        -Path $stdoutPath `
+        -Pattern 'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
+    $detailsX = [double]::Parse($detailsGeometry.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $detailsY = [double]::Parse($detailsGeometry.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $detailsWidth = [double]::Parse($detailsGeometry.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $detailsHeight = [double]::Parse($detailsGeometry.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $faceMaterialRegionPattern =
+        'Native authoring face material region controls: name=' + [Regex]::Escape($authoringName) +
+        ' face=(?<face>\d+) region=(?<region>\d+) increase_x=(?<x>[-0-9.]+) decrease_x=(?<decrease>[-0-9.]+) y=(?<y>[-0-9.]+) width=58.0 height=24.0\.'
+    $regionControl = Find-VisibleDetailsControl `
+        -LogPath $stdoutPath -EventPath $automationInputPath `
+        -Pattern $faceMaterialRegionPattern `
+        -PanelX $detailsX -PanelY $detailsY -PanelWidth $detailsWidth -PanelHeight $detailsHeight
+    if ($null -eq $regionControl) {
+        throw "The selected face's material-region control was not reachable within Object Details."
+    }
+    if ([int]$regionControl.Groups['region'].Value -ne 0) {
+        throw "The native authored face did not begin in the expected default region 0."
+    }
+    $boundFaceId = [int]$regionControl.Groups['face'].Value
+    if ($boundFaceId -ne $expectedQuadSphereFaceId) {
+        throw "The product-native Quad Sphere fixture face identity changed: expected $expectedQuadSphereFaceId, observed $boundFaceId."
+    }
+    $regionOneDefaultPattern =
+        'Native authoring face material state: name=' + [Regex]::Escape($authoringName) +
+        ' face=' + $boundFaceId + ' region=1 slot=0 assignment=object-material\.'
+    $regionOneStateCount = Get-LogMatchCount -Path $stdoutPath -Pattern $regionOneDefaultPattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$regionControl.Groups['x'].Value) `
+        -Y ([double]$regionControl.Groups['y'].Value)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $regionOneStateCount `
+            -Pattern $regionOneDefaultPattern -TimeoutMilliseconds 5000)) {
+        throw "Region + did not create region 1 while preserving its default object-material slot assignment."
+    }
+    Write-Output "[pass] The authored face keeps its region identity separate from its default material slot."
+
+    $utilityAssetTab = Get-LastMatch `
+        -Path $stdoutPath `
+        -Pattern 'Utility Assets tab: x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=24\.0\.'
+    $textureLayoutPattern = 'Asset Browser layout: type=Textures page='
+    $assetBrowserLayoutCount = Get-LogMatchCount -Path $stdoutPath -Pattern 'Asset Browser layout: type='
+    $materialTabPattern =
+        'HENKA_AUTOMATION_DIAGNOSTIC asset_type_tabs action_seq=\d+ frame=\d+ utility_tabs_visible=0 active_assets=1 status=available count=4 materials_x=(?<x>[-0-9.]+) materials_y=(?<y>[-0-9.]+) materials_width=(?<width>[-0-9.]+) materials_height=(?<height>[-0-9.]+)'
+    $materialTabCount = Get-LogMatchCount -Path $stdoutPath -Pattern $materialTabPattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$utilityAssetTab.Groups['x'].Value + ([double]$utilityAssetTab.Groups['width'].Value * 0.5)) `
+        -Y ([double]$utilityAssetTab.Groups['y'].Value + 12.0)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $assetBrowserLayoutCount `
+            -Pattern 'Asset Browser layout: type=' -TimeoutMilliseconds 5000)) {
+        throw "The Utility Assets tab did not restore the Asset Browser for face-material assignment."
+    }
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $materialTabCount `
+            -Pattern $materialTabPattern -TimeoutMilliseconds 5000)) {
+        throw "The settled Assets view did not report current Materials category geometry."
+    }
+    $materialTab = Get-LastMatch -Path $stdoutPath -Pattern $materialTabPattern
+    $materialsLayoutPattern =
+        'Asset Browser layout: type=Materials page=(?<page>\d+)/(?<pageCount>\d+) panel=(?<panelX>[-0-9.]+),(?<panelY>[-0-9.]+),(?<panelWidth>[-0-9.]+),(?<panelHeight>[-0-9.]+) row_start=(?<rowStart>[-0-9.]+) navigation_x=(?<nextX>[-0-9.]+) navigation_y=(?<navigationY>[-0-9.]+) navigation_next_enabled=(?<nextEnabled>[01]) rows=(?<rows>\d+)\.'
+    $materialLayoutCount = Get-LogMatchCount -Path $stdoutPath -Pattern $materialsLayoutPattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$materialTab.Groups['x'].Value + ([double]$materialTab.Groups['width'].Value * 0.5)) `
+        -Y ([double]$materialTab.Groups['y'].Value + ([double]$materialTab.Groups['height'].Value * 0.5))
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $materialLayoutCount `
+            -Pattern $materialsLayoutPattern -TimeoutMilliseconds 5000)) {
+        throw "The visible Materials category did not become the Asset Browser's authoritative page."
+    }
+    $materialSourcePath = 'assets/models/henka_marker.gltf'
+    $materialRowPattern =
+        'Asset Browser row: path=' + [Regex]::Escape($materialSourcePath) +
+        ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) name_width=(?<nameWidth>[-0-9.]+)'
+    $materialRow = $null
+    for ($pageAttempt = 0; $pageAttempt -lt 64 -and $null -eq $materialRow; ++$pageAttempt) {
+        if ((Get-LogMatchCount -Path $stdoutPath -Pattern $materialRowPattern) -gt 0) {
+            $materialRow = Get-LastMatch -Path $stdoutPath -Pattern $materialRowPattern
+            break
+        }
+        $page = Get-LastMatch -Path $stdoutPath -Pattern $materialsLayoutPattern
+        if ($page.Groups['nextEnabled'].Value -ne '1') {
+            break
+        }
+        $expectedPage = [int]$page.Groups['page'].Value + 1
+        $expectedPagePattern = $materialsLayoutPattern.Replace(
+            '(?<page>\d+)',
+            "(?<page>$expectedPage)")
+        $pageCount = Get-LogMatchCount -Path $stdoutPath -Pattern $expectedPagePattern
+        Send-HenkaAutomationClick `
+            -EventPath $automationInputPath `
+            -X ([double]$page.Groups['nextX'].Value) `
+            -Y ([double]$page.Groups['navigationY'].Value + 12.0)
+        if (-not (Wait-LogMatchCountIncrease `
+                -Path $stdoutPath -InitialCount $pageCount `
+                -Pattern $expectedPagePattern -TimeoutMilliseconds 5000)) {
+            throw "The Materials page transition failed before the known source material was found."
+        }
+    }
+    if ($null -eq $materialRow) {
+        throw "The manager-owned $materialSourcePath material was not reachable in Utility > Assets > Materials."
+    }
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$materialRow.Groups['x'].Value + 40.0) `
+        -Y ([double]$materialRow.Groups['y'].Value + 12.0)
+    if (-not (Wait-FileContains `
+            -Path $stdoutPath `
+            -Pattern ('Selected manager material: ' + [Regex]::Escape($materialSourcePath)) `
+            -TimeoutMilliseconds 5000)) {
+        throw "The Materials list row did not resolve to its manager-owned source asset."
+    }
+
+    $faceMaterialBindPattern =
+        'Native authoring face material bind control: name=' + [Regex]::Escape($authoringName) +
+        ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=220.0 height=24.0 visible=1 face=' + $boundFaceId + ' region=1\.'
+    $bindControl = Find-VisibleDetailsControl `
+        -LogPath $stdoutPath -EventPath $automationInputPath `
+        -Pattern $faceMaterialBindPattern `
+        -PanelX $detailsX -PanelY $detailsY -PanelWidth $detailsWidth -PanelHeight $detailsHeight
+    if ($null -eq $bindControl) {
+        throw "The visible face-material binding action was not reachable within Object Details."
+    }
+    $assignmentPattern =
+        'Native authoring face material binding: action=assign name=' + [Regex]::Escape($authoringName) +
+        ' face=' + $boundFaceId + ' region=1 result=success\.'
+    $assignmentCount = Get-LogMatchCount -Path $stdoutPath -Pattern $assignmentPattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$bindControl.Groups['x'].Value) `
+        -Y ([double]$bindControl.Groups['y'].Value)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $assignmentCount `
+            -Pattern $assignmentPattern -TimeoutMilliseconds 5000)) {
+        throw "The real Object Details action did not bind the selected manager material to the selected face region."
+    }
+    $assignedMaterialStatePattern =
+        'Native authoring face material state: name=' + [Regex]::Escape($authoringName) +
+        ' face=' + $boundFaceId + ' region=1 slot=(?<slot>[1-9]\d*) assignment=manager-material source=' +
+        [Regex]::Escape($materialSourcePath) + '\.'
+    if (-not (Wait-FileContains -Path $stdoutPath -Pattern $assignedMaterialStatePattern -TimeoutMilliseconds 5000)) {
+        throw "The selected face did not expose the committed non-default manager-material slot identity."
+    }
+    $assignedSlot = [int](Get-LastMatch -Path $stdoutPath -Pattern $assignedMaterialStatePattern).Groups['slot'].Value
+    Save-ProbeWindowScreenshot `
+        -Handle $capturedProcess.Process.MainWindowHandle `
+        -Path (Join-Path $runtimeDirectory 'authored-face-region-distinct-material.png')
+    Write-Output "[pass] The visible renderer/editor path assigned $materialSourcePath to region 1 in distinct slot $assignedSlot, separate from the entity instance material."
+
+    $faceMaterialHistoryPattern =
+        'Native authoring face material history controls: name=' + [Regex]::Escape($authoringName) +
+        ' entity=(?<entity>\d+) visible=(?<visible>[01]) undo_x=(?<x>[-0-9.]+) redo_x=(?<redo>[-0-9.]+) y=(?<y>[-0-9.]+) row_x=(?<rowX>[-0-9.]+) row_width=(?<rowWidth>[-0-9.]+) width=140.0 height=24.0\.'
+    $historyControl = Find-VisibleDetailsControl `
+        -LogPath $stdoutPath -EventPath $automationInputPath `
+        -Pattern $faceMaterialHistoryPattern `
+        -PanelX $detailsX -PanelY $detailsY -PanelWidth $detailsWidth -PanelHeight $detailsHeight
+    if ($null -eq $historyControl) {
+        throw "The face-material assignment could not reach the authoring Undo/Redo controls."
+    }
+    $undoDefaultCount = Get-LogMatchCount -Path $stdoutPath -Pattern $regionOneDefaultPattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$historyControl.Groups['x'].Value) `
+        -Y ([double]$historyControl.Groups['y'].Value)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $undoDefaultCount `
+            -Pattern $regionOneDefaultPattern -TimeoutMilliseconds 5000)) {
+        throw "Undo did not restore region 1 to its exact prior default material-slot binding."
+    }
+    $redoAssignedCount = Get-LogMatchCount -Path $stdoutPath -Pattern $assignedMaterialStatePattern
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$historyControl.Groups['redo'].Value) `
+        -Y ([double]$historyControl.Groups['y'].Value)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $redoAssignedCount `
+            -Pattern $assignedMaterialStatePattern -TimeoutMilliseconds 5000)) {
+        throw "Redo did not restore the same manager-material identity to region 1."
+    }
+    Save-ProbeWindowScreenshot `
+        -Handle $capturedProcess.Process.MainWindowHandle `
+        -Path (Join-Path $runtimeDirectory 'authored-face-region-material-redo.png')
+    Write-Output "[pass] One Undo and Redo preserve the exact face-region-to-manager-material slot mapping."
+
     $projectControls = Get-LastMatch `
         -Path $stdoutPath `
         -Pattern ("Native authoring project controls: name=" + [Regex]::Escape($authoringName) + ' save_x=(?<saveX>[-0-9.]+) save_y=(?<saveY>[-0-9.]+) reload_x=(?<reloadX>[-0-9.]+) reload_y=(?<reloadY>[-0-9.]+) width=(?<width>[-0-9.]+) height=24.0\.')
@@ -2267,24 +2577,79 @@ try {
         -XGroup "x" -YGroup "y"
     Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "F"
     Start-Sleep -Milliseconds 450
-    $reopenedPickPattern = "Native authoring component picked: name=" + [Regex]::Escape($authoringName) + ' .* mode=face .* selected=1'
-    $reopenedPicked = $false
-    for ($xStep = 5; $xStep -le 6 -and -not $reopenedPicked; $xStep += 1) {
-        for ($yStep = 3; $yStep -le 4 -and -not $reopenedPicked; $yStep += 1) {
-            $reopenedPickCount = Get-LogMatchCount -Path $stdoutPath -Pattern $reopenedPickPattern
-            $reopenedPickX = [double]($viewportX + $viewportWidth * ([double]$xStep / 10.0))
-            $reopenedPickY = [double]($viewportY + $viewportHeight * ([double]$yStep / 10.0))
-            Send-HenkaAutomationClick -EventPath $automationInputPath -X $reopenedPickX -Y $reopenedPickY
-            $reopenedPicked = Wait-LogMatchCountIncrease `
-                -Path $stdoutPath `
-                -InitialCount $reopenedPickCount `
-                -Pattern $reopenedPickPattern `
-                -TimeoutMilliseconds 750
-        }
+    $reopenedPickPattern =
+        'Native authoring component picked: name=' + [Regex]::Escape($authoringName) +
+        ' .* mode=face active=(?<face>\d+) selected=1'
+    $faceProjectionPattern =
+        'HENKA_AUTOMATION_DIAGNOSTIC face_projection id=' + $expectedQuadSphereFaceId +
+        ' status=projected .* framebuffer_x=(?<x>[-0-9.]+) framebuffer_y=(?<y>[-0-9.]+)' +
+        ' depth=(?<depth>[-0-9.]+) viewport=(?<left>\d+),(?<top>\d+),(?<width>\d+),(?<height>\d+)'
+    $projectionCountBeforeFrame = Get-LogMatchCount -Path $stdoutPath -Pattern $faceProjectionPattern
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "F"
+    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $projectionCountBeforeFrame -Pattern $faceProjectionPattern -TimeoutMilliseconds 5000)) {
+        throw "Henka did not report a fresh product projection for authored face $expectedQuadSphereFaceId after framing it."
     }
-    if (-not $reopenedPicked) {
-        throw "The visible reopened asset did not produce a fresh selected face before re-edit."
+    $faceProjection = Get-LastMatch -Path $stdoutPath -Pattern $faceProjectionPattern
+    $reopenedPickX = [double]::Parse($faceProjection.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $reopenedPickY = [double]::Parse($faceProjection.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $projectedViewportLeft = [double]::Parse($faceProjection.Groups['left'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $projectedViewportTop = [double]::Parse($faceProjection.Groups['top'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $projectedViewportWidth = [double]::Parse($faceProjection.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    $projectedViewportHeight = [double]::Parse($faceProjection.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    if ($projectedViewportWidth -le 0.0 -or $projectedViewportHeight -le 0.0 -or
+        $reopenedPickX -lt $projectedViewportLeft -or
+        $reopenedPickX -ge ($projectedViewportLeft + $projectedViewportWidth) -or
+        $reopenedPickY -lt $projectedViewportTop -or
+        $reopenedPickY -ge ($projectedViewportTop + $projectedViewportHeight)) {
+        throw "Henka projected authored face $expectedQuadSphereFaceId outside the current Scene View bounds."
     }
+    Save-ProbeWindowScreenshot -Handle $capturedProcess.Process.MainWindowHandle -Path (Join-Path $runtimeDirectory 'face-region-material-before-reopen-pick.png')
+    $reopenedPickCount = Get-LogMatchCount -Path $stdoutPath -Pattern $reopenedPickPattern
+    $reopenedAssignmentCountBeforeTargetClick = Get-LogMatchCount -Path $stdoutPath -Pattern $assignedMaterialStatePattern
+    Send-HenkaAutomationClick -EventPath $automationInputPath -X $reopenedPickX -Y $reopenedPickY
+    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $reopenedPickCount -Pattern $reopenedPickPattern -TimeoutMilliseconds 5000)) {
+        throw "A real viewport click at Henka's current projection did not select the reopened authored face $boundFaceId."
+    }
+    $reopenedPick = Get-LastMatch -Path $stdoutPath -Pattern $reopenedPickPattern
+    $pickedFace = [int]$reopenedPick.Groups['face'].Value
+    if ($pickedFace -ne $boundFaceId) {
+        throw "The current projected click selected face $pickedFace; expected persisted authored face $boundFaceId."
+    }
+    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $reopenedAssignmentCountBeforeTargetClick -Pattern $assignedMaterialStatePattern -TimeoutMilliseconds 5000)) {
+        throw "Reopened face $boundFaceId did not restore region 1, slot $assignedSlot, and $materialSourcePath in authoritative editor state."
+    }
+    $reopenedLogLines = @(Get-Content -LiteralPath $stdoutPath)
+    $lastReopenedPickLine = -1
+    $lastReopenedAssignmentLine = -1
+    for ($lineIndex = $reopenedLogLines.Length - 1; $lineIndex -ge 0; $lineIndex -= 1) {
+        if ($lastReopenedPickLine -lt 0 -and $reopenedLogLines[$lineIndex] -match $reopenedPickPattern) { $lastReopenedPickLine = $lineIndex }
+        if ($lastReopenedAssignmentLine -lt 0 -and $reopenedLogLines[$lineIndex] -match $assignedMaterialStatePattern) { $lastReopenedAssignmentLine = $lineIndex }
+        if ($lastReopenedPickLine -ge 0 -and $lastReopenedAssignmentLine -ge 0) { break }
+    }
+    if ($lastReopenedPickLine -lt 0 -or $lastReopenedAssignmentLine -le $lastReopenedPickLine) {
+        throw 'The post-reopen material assignment report did not follow the real face-selection event.'
+    }
+    # Switch through the normal Scene View shading control after reopen so the
+    # accepted image shows the renderer consuming the restored region binding.
+    $materialViewControl = Get-LastMatch `
+        -Path $stdoutPath `
+        -Pattern 'Viewport shading control: mode=Material Preview x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
+    $materialViewCount = Get-LogMatchCount -Path $stdoutPath -Pattern 'Viewport shading: Material Preview\.'
+    Send-HenkaAutomationClick `
+        -EventPath $automationInputPath `
+        -X ([double]$materialViewControl.Groups['x'].Value + [double]$materialViewControl.Groups['width'].Value * 0.5) `
+        -Y ([double]$materialViewControl.Groups['y'].Value + [double]$materialViewControl.Groups['height'].Value * 0.5)
+    if (-not (Wait-LogMatchCountIncrease `
+            -Path $stdoutPath -InitialCount $materialViewCount `
+            -Pattern 'Viewport shading: Material Preview\.' -TimeoutMilliseconds 5000)) {
+        throw 'The packaged editor did not enter Material Preview view through its real shading control after reopening the authored mesh.'
+    }
+    Save-ProbeWindowScreenshot `
+        -Handle $capturedProcess.Process.MainWindowHandle `
+        -Path (Join-Path $runtimeDirectory 'face-region-material-preview-after-reopen.png')
+    Write-Output '[pass] The reopened authored mesh rendered its persisted region/material binding in the real Material viewport mode.'
+    Save-ProbeWindowScreenshot -Handle $capturedProcess.Process.MainWindowHandle -Path (Join-Path $runtimeDirectory 'face-region-material-after-reopen.png')
+    Write-Output "[pass] The real viewport reselected face $boundFaceId after reopen and restored region 1, slot $assignedSlot, and $materialSourcePath."
     $null = Ensure-VisibleDetailsAuthoringControl -ObjectName $authoringName
     Invoke-VisibleFaceExtrude `
         -Pattern 'Native authoring face edit tools: name=(?<name>.+?) extrude_x=(?<x>[-0-9.]+) inset_x=(?<inset>[-0-9.]+) y=(?<y>[-0-9.]+) width=' `
@@ -2329,6 +2694,24 @@ finally {
     }
     else {
         $env:HENKA_AUTOMATION_INPUT_FILE = $previousAutomationFile
+    }
+    if ($null -eq $previousAutomationDiagnosticFaceId) {
+        Remove-Item Env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID = $previousAutomationDiagnosticFaceId
+    }
+    if ($null -eq $previousAutomationCaptureDirectory) {
+        Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY = $previousAutomationCaptureDirectory
+    }
+    if ($null -eq $previousAutomationCaptureRequest) {
+        Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE = $previousAutomationCaptureRequest
     }
     if ($null -ne $capturedProcess) {
         Close-HenkaCapturedProcess -CapturedProcess $capturedProcess

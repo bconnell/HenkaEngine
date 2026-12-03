@@ -1,5 +1,6 @@
 #include "test_suite.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -37,6 +38,26 @@ static bool henka_test_write_file(
     success = fwrite(data, 1U, size, file) == size;
     if (fclose(file) != 0) success = false;
     return success;
+}
+
+static bool henka_test_file_is_absent(const char* path)
+{
+    FILE* file = NULL;
+    int open_result;
+
+    if (path == NULL) return false;
+#if defined(_WIN32)
+    open_result = fopen_s(&file, path, "rb");
+#else
+    file = fopen(path, "rb");
+    open_result = file == NULL ? errno : 0;
+#endif
+    if (file != NULL)
+    {
+        fclose(file);
+        return false;
+    }
+    return open_result == ENOENT;
 }
 
 static void henka_test_prefab_asset_manager_registration(void)
@@ -1598,6 +1619,117 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
     henka_scene_destroy(target);
 }
 
+static void henka_test_gltf_scene_material_partitions_survive_reimport(void)
+{
+    static const char* initial_scene =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"materials\":[{\"name\":\"Import Red\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.1,0.1,1.0]}},"
+        "{\"name\":\"Import Blue\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.2,0.9,1.0]}}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0},"
+        "{\"attributes\":{\"POSITION\":0},\"material\":1}]}],"
+        "\"nodes\":[{\"name\":\"Partitioned Mesh\",\"mesh\":0}],"
+        "\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+    static const char* reimported_scene =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"materials\":[{\"name\":\"Import Red\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.8,0.2,1.0]}},"
+        "{\"name\":\"Import Blue\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.1,0.7,1.0]}}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0},"
+        "{\"attributes\":{\"POSITION\":0},\"material\":1}]}],"
+        "\"nodes\":[{\"name\":\"Partitioned Mesh\",\"mesh\":0}],"
+        "\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+    const char* path = "build/test_tmp/gltf-scene-material-partitions.gltf";
+    const char* stage = "create engine";
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_asset_manager* manager;
+    henka_shader* shader = NULL;
+    henka_gltf_scene_asset* asset = NULL;
+    henka_scene* initial_runtime = NULL;
+    henka_scene* reimported_runtime = NULL;
+    size_t entity_count = 0U;
+    bool passed = false;
+    bool fixture_owned = false;
+    size_t material_index;
+
+    config.application_name = "Henka glTF Material Partition Reimport Test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.enable_vsync = false;
+    config.asset_base_path = ".";
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS) goto cleanup;
+    manager = henka_engine_get_asset_manager(engine);
+    if (manager == NULL) goto cleanup;
+    stage = "check temporary fixture ownership";
+    if (!henka_test_file_is_absent(path)) goto cleanup;
+    fixture_owned = true;
+    stage = "write initial two-material scene";
+    if (!henka_test_write_file(path, initial_scene, strlen(initial_scene))) goto cleanup;
+    stage = "load and preserve separate imported material partitions";
+    if (henka_assets_load_shader(manager, "assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS ||
+        henka_assets_load_gltf_scene_asset(manager, path, shader, &asset) != HENKA_SUCCESS ||
+        asset == NULL || asset->data.primitive_count != 2U || asset->data.material_count != 2U ||
+        asset->data.primitives[0].material_index != 0 ||
+        asset->data.primitives[1].material_index != 1 ||
+        !asset->material_ready[0] || !asset->material_ready[1]) goto cleanup;
+    stage = "instantiate distinct source materials through the imported scene path";
+    if (henka_scene_create(&initial_runtime) != HENKA_SUCCESS ||
+        henka_assets_instantiate_gltf_scene(manager, asset, initial_runtime,
+            "Imported ", &entity_count) != HENKA_SUCCESS || entity_count != 2U) goto cleanup;
+    for (material_index = 0U; material_index < 2U; ++material_index)
+    {
+        henka_entity entity = henka_scene_get_entity_at_index(initial_runtime, material_index);
+        const henka_material_asset* bound_asset = NULL;
+        if (entity == HENKA_INVALID_ENTITY ||
+            henka_scene_get_entity_material_asset(initial_runtime, entity, &bound_asset) != HENKA_SUCCESS ||
+            bound_asset != &asset->material_assets[material_index]) goto cleanup;
+    }
+    stage = "rewrite source materials before reimport";
+    if (!henka_test_write_file(path, reimported_scene, strlen(reimported_scene))) goto cleanup;
+    stage = "reimport retains partition identity and updates source materials";
+    if (henka_assets_reload_gltf_scene_asset(manager, path, &asset) != HENKA_SUCCESS ||
+        asset == NULL || asset->data.primitive_count != 2U || asset->data.material_count != 2U ||
+        asset->data.primitives[0].material_index != 0 ||
+        asset->data.primitives[1].material_index != 1 ||
+        asset->materials[0].base_color.y < 0.79f ||
+        asset->materials[1].base_color.z < 0.69f) goto cleanup;
+    stage = "instantiate reimported partitions with their updated materials";
+    entity_count = 0U;
+    if (henka_scene_create(&reimported_runtime) != HENKA_SUCCESS ||
+        henka_assets_instantiate_gltf_scene(manager, asset, reimported_runtime,
+            "Reimported ", &entity_count) != HENKA_SUCCESS || entity_count != 2U) goto cleanup;
+    for (material_index = 0U; material_index < 2U; ++material_index)
+    {
+        henka_entity entity = henka_scene_get_entity_at_index(reimported_runtime, material_index);
+        const henka_material_asset* bound_asset = NULL;
+        henka_material material;
+        if (entity == HENKA_INVALID_ENTITY ||
+            henka_scene_get_entity_material_asset(reimported_runtime, entity, &bound_asset) != HENKA_SUCCESS ||
+            bound_asset != &asset->material_assets[material_index] ||
+            henka_scene_get_entity_material(reimported_runtime, entity, &material) != HENKA_SUCCESS ||
+            (material_index == 0U && material.base_color.y < 0.79f) ||
+            (material_index == 1U && material.base_color.z < 0.69f)) goto cleanup;
+    }
+    passed = true;
+
+cleanup:
+    if (reimported_runtime != NULL) henka_scene_destroy(reimported_runtime);
+    if (initial_runtime != NULL) henka_scene_destroy(initial_runtime);
+    if (engine != NULL) henka_engine_destroy(engine);
+    if (fixture_owned && remove(path) != 0 && !henka_test_file_is_absent(path))
+    {
+        passed = false;
+        stage = "remove owned temporary fixture";
+    }
+    if (!passed) fprintf(stderr, "glTF material partition reimport test failed at: %s\n", stage);
+    HENKA_TEST_ASSERT(passed);
+}
 static void henka_test_real_gltf_scene_asset_production_path(void)
 {
     henka_engine_config config = {0};
@@ -2793,6 +2925,7 @@ void henka_test_assets(void)
     henka_test_gltf_scene_instantiation_preserves_mutator_errors();
     henka_test_gltf_scene_instantiation_preserves_global_bindings();
     henka_test_gltf_scene_instantiation_revision_limit_is_transactional();
+    henka_test_gltf_scene_material_partitions_survive_reimport();
     henka_test_real_gltf_scene_asset_production_path();
     henka_test_mesh_loader_preserves_nonempty_output();
     henka_test_mesh_source_failure_requires_fallback();
