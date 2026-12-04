@@ -42389,6 +42389,7 @@ static void sandbox3d_draw_utility_panel(
     henka_ui_rect panel_bounds;
     henka_ui_rect utility_tab_rects[SANDBOX3D_UTILITY_COUNT - 1U];
     size_t utility_navigation_row_count;
+    static bool terrain_tab_reported_visible = false;
     float utility_navigation_row_height;
     henka_terrain_world_stats terrain_world_stats;
     henka_terrain_stream_stats terrain_stream_stats;
@@ -42441,6 +42442,7 @@ static void sandbox3d_draw_utility_panel(
     if (!utility_navigation_rows_visible)
     {
         state->automation_diagnostic_terrain_utility_tabs_visible = false;
+        terrain_tab_reported_visible = false;
     }
     if (utility_navigation_rows_visible)
     {
@@ -42492,7 +42494,7 @@ static void sandbox3d_draw_utility_panel(
                         -1.0f, -1.0f, -1.0f, -1.0f};
                     const henka_ui_rect terrain_tab =
                         utility_tab_rects[tab_index];
-                    if (!state->automation_diagnostic_terrain_utility_tabs_visible ||
+                    if (!terrain_tab_reported_visible ||
                         fabsf(terrain_tab.x - last_terrain_tab.x) > 0.01f ||
                         fabsf(terrain_tab.y - last_terrain_tab.y) > 0.01f ||
                         fabsf(terrain_tab.width - last_terrain_tab.width) > 0.01f ||
@@ -42507,6 +42509,7 @@ static void sandbox3d_draw_utility_panel(
                         fflush(stdout);
                         last_terrain_tab = terrain_tab;
                     }
+                    terrain_tab_reported_visible = true;
                     state->automation_diagnostic_terrain_utility_tabs_visible = true;
                 }
                 else if (tab_index == 4U)
@@ -42542,6 +42545,7 @@ static void sandbox3d_draw_utility_panel(
         else
         {
             utility_navigation_row_count = 0U;
+            terrain_tab_reported_visible = false;
         }
     }
     else

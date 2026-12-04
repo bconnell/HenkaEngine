@@ -825,6 +825,14 @@ else()
     endif()
 endif()
 
+string(FIND
+    "${main_source}"
+    "if (!state->automation_diagnostic_terrain_utility_tabs_visible ||"
+    terrain_tab_per_frame_visibility_gate_position)
+if(NOT terrain_tab_per_frame_visibility_gate_position EQUAL -1)
+    list(APPEND violations "Terrain tab geometry reporting must be driven by geometry changes, not the per-frame visibility reset")
+endif()
+
 if(violations)
     list(JOIN violations "\n  " formatted_violations)
     message(FATAL_ERROR "Sandbox3D editor typography integration is incomplete:\n  ${formatted_violations}")

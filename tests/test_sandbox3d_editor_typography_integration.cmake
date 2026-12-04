@@ -187,6 +187,37 @@ endif()
 
 set(candidate_main "${main_source}")
 string(REPLACE
+    "if (!terrain_tab_reported_visible ||"
+    "if (!state->automation_diagnostic_terrain_utility_tabs_visible ||"
+    candidate_main "${candidate_main}")
+if(candidate_main STREQUAL main_source)
+    file(REMOVE_RECURSE "${probe_dir}")
+    message(FATAL_ERROR "Could not construct the per-frame Terrain telemetry negative control")
+endif()
+file(WRITE "${probe_dir}/main.c" "${candidate_main}")
+
+execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+        "-DSANDBOX3D_SOURCE_DIR=${SANDBOX3D_SOURCE_DIR}"
+        "-DSANDBOX3D_MAIN_SOURCE=${probe_dir}/main.c"
+        -P "${TYPOGRAPHY_CHECKER}"
+    RESULT_VARIABLE terrain_telemetry_negative_result
+    OUTPUT_VARIABLE terrain_telemetry_negative_stdout
+    ERROR_VARIABLE terrain_telemetry_negative_stderr)
+set(terrain_telemetry_negative_output "${terrain_telemetry_negative_stdout}\n${terrain_telemetry_negative_stderr}")
+if("${terrain_telemetry_negative_result}" STREQUAL "0")
+    file(REMOVE_RECURSE "${probe_dir}")
+    message(FATAL_ERROR "Typography integration checker accepted per-frame Terrain telemetry")
+endif()
+if(NOT terrain_telemetry_negative_output MATCHES "Terrain tab geometry reporting must be driven by geometry changes")
+    file(REMOVE_RECURSE "${probe_dir}")
+    message(FATAL_ERROR
+        "Terrain telemetry negative control failed for an unexpected reason.\n"
+        "result=${terrain_telemetry_negative_result}\noutput:\n${terrain_telemetry_negative_output}")
+endif()
+
+set(candidate_main "${main_source}")
+string(REPLACE
     "sandbox3d_editor_typography_runtime_initialize("
     "sandbox3d_editor_typography_runtime_startup_removed("
     candidate_main "${candidate_main}")
