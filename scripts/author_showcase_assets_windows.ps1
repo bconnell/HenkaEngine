@@ -29,7 +29,7 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
     -Purpose "showcase authoring test output" -RetentionClass "SCRATCH" -Active $true `
-    -CleanupEligible $true -CleanupCondition "the owning authoring validation is terminal and any required output has been classified"
+    -CleanupEligible $false -CleanupCondition "validation_in_progress"
 $runtimeDirectory = Join-Path $outputRoot ("runtime-" + [Guid]::NewGuid().ToString("N"))
 $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $stdoutPath = Join-Path $runtimeDirectory "stdout.log"
@@ -37,6 +37,7 @@ $stderrPath = Join-Path $runtimeDirectory "stderr.log"
 $automationInputPath = Join-Path $runtimeDirectory "automation-input.events"
 $assetName = "Cheeky" + $Asset
 $capturedProcess = $null
+$validationPassed = $false
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
 $previousStartHidden = $env:HENKA_AUTOMATION_START_HIDDEN
@@ -424,8 +425,7 @@ try {
         Write-Output "[pass] Published only the editor-produced asset files to $publishRoot"
     }
 
-    Write-Output "[pass] Visible $Asset showcase workflow: single mesh primitive, component modeling, material ownership, save, close, reopen, re-edit, and visual captures completed."
-    Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
+    $validationPassed = $true
 }
 finally {
     if ($null -eq $previousAutomationOwned) {
@@ -452,7 +452,9 @@ finally {
     else {
         $env:HENKA_AUTOMATION_TOOL_WINDOWS_START_HIDDEN = $previousToolWindowsStartHidden
     }
-    if ($null -ne $capturedProcess) {
-        Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
-    }
+    Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
+    $outcome = if ($validationPassed) { "PASSED" } else { "FAILED" }
+    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot -Outcome $outcome -OwningProcessTerminated | Out-Null
 }
+Write-Output "[pass] Visible $Asset showcase workflow: single mesh primitive, component modeling, material ownership, save, close, reopen, re-edit, and visual captures completed."
+Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"

@@ -7,7 +7,9 @@ param(
 
     [string]$CandidatePath = "",
 
-    [switch]$ConfirmNoActiveProcess
+    [switch]$ConfirmNoActiveProcess,
+
+    [switch]$ConfirmTerminalLifecycle
 )
 
 Set-StrictMode -Version Latest
@@ -42,6 +44,7 @@ function Get-ApprovedRoots {
         [System.IO.Path]::GetFullPath((Join-Path $localRoot "test-data")).TrimEnd("\"),
         # Legacy locations remain cleanup-only. New markers and generated roots
         # are accepted exclusively beneath the canonical project-owned root.
+        [System.IO.Path]::GetFullPath((Join-Path $localRoot "test_tmp")).TrimEnd("\"),
         [System.IO.Path]::GetFullPath((Join-Path $repoRoot "build")).TrimEnd("\"),
         [System.IO.Path]::GetFullPath((Join-Path $repoRoot "out")).TrimEnd("\")
     )
@@ -448,31 +451,50 @@ function Read-GeneratedMarker {
 }
 
 function Assert-GeneratedMarker {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$ConfirmTerminalLifecycle
+    )
 
     $marker = Read-GeneratedMarker -Path $Path
-    if ([bool]$marker.active) {
+    $retention = ([string]$marker.retention_class).ToUpperInvariant()
+    $cleanupCondition = ([string]$marker.cleanup_condition).Trim().ToLowerInvariant()
+    $legacyTerminalCondition = "the owning authoring validation is terminal and any required output has been classified"
+    $isUnfinalizedLegacyAuthoringMarker = [bool]$marker.active -and
+        [bool]$marker.cleanup_eligible -and
+        $retention -eq "SCRATCH" -and
+        [string]$marker.purpose -ceq "editor native authoring test output" -and
+        [string]$marker.cleanup_condition -ceq $legacyTerminalCondition -and
+        $marker.PSObject.Properties.Name -notcontains "lifecycle_outcome" -and
+        $marker.PSObject.Properties.Name -notcontains "completed_utc"
+    if ([bool]$marker.active -and
+        (-not $ConfirmTerminalLifecycle -or -not $isUnfinalizedLegacyAuthoringMarker)) {
         throw "Generated artifact is marked active; refusing cleanup: $Path"
     }
-    $retention = ([string]$marker.retention_class).ToUpperInvariant()
+    if ([bool]$marker.active -and -not [bool]$marker.cleanup_eligible) {
+        throw "Generated artifact is marked active and cannot be cleanup-eligible: $Path"
+    }
     if ($allowedRetentionClasses -notcontains $retention) {
         throw "Generated artifact retention class '$retention' is not cleanup-eligible: $(Join-Path $Path $markerName)"
     }
     if (-not [bool]$marker.cleanup_eligible) {
         throw "Generated artifact is not cleanup-eligible: $Path"
     }
-    $cleanupCondition = ([string]$marker.cleanup_condition).Trim().ToLowerInvariant()
     $legacyRebuildableCondition = "source inputs are preserved and no validation process is using this build root"
     $conditionIsSupported = $cleanupCondition -in @("proof_consumed", "superseded", "rebuildable") -or
-        ($retention -eq "REBUILDABLE" -and $cleanupCondition -ceq $legacyRebuildableCondition)
+        ($retention -eq "REBUILDABLE" -and $cleanupCondition -ceq $legacyRebuildableCondition) -or
+        ($isUnfinalizedLegacyAuthoringMarker -and $cleanupCondition -ceq $legacyTerminalCondition.ToLowerInvariant())
     if (-not $conditionIsSupported) {
         throw "Generated artifact cleanup condition is not an approved retirement condition: $(Join-Path $Path $markerName)"
     }
-    return $marker
+    return [pscustomobject]@{ Value = $marker; StaleActiveMarker = [bool]$marker.active }
 }
 
 function Assert-CandidateSafe {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$ConfirmTerminalLifecycle
+    )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
         throw "Generated artifact candidate is not a directory: $Path"
@@ -486,7 +508,8 @@ function Assert-CandidateSafe {
     }
     Assert-NoReparseChain -Root $root -Path $Path
     Assert-ContainsNoTrackedFiles -Path $Path
-    $marker = Assert-GeneratedMarker -Path $Path
+    $markerResult = Assert-GeneratedMarker -Path $Path -ConfirmTerminalLifecycle:$ConfirmTerminalLifecycle
+    $marker = $markerResult.Value
     $stats = Get-HenkaTreeStats -Path $Path
     if ($stats.ReparseEntries -ne 0) {
         throw "Generated artifact contains reparse entries; refusing cleanup: $Path"
@@ -507,6 +530,7 @@ function Assert-CandidateSafe {
     return [pscustomobject]@{
         Root = $root
         Marker = $marker
+        StaleActiveMarker = $markerResult.StaleActiveMarker
         Stats = $stats
         VerifiedFetchContentProviders = $verifiedFetchContentProviders
     }
@@ -561,13 +585,16 @@ if (-not $ConfirmNoActiveProcess.IsPresent -and $Mode -eq "Cleanup") {
 }
 
 $candidate = Get-AbsolutePath -Path $CandidatePath
-$candidateInfo = Assert-CandidateSafe -Path $candidate
+$candidateInfo = Assert-CandidateSafe -Path $candidate -ConfirmTerminalLifecycle:$ConfirmTerminalLifecycle
+if ($candidateInfo.StaleActiveMarker -and -not $ConfirmNoActiveProcess) {
+    throw "A legacy active marker requires -ConfirmNoActiveProcess and terminal-output classification before it can be retired: $candidate"
+}
 if ($Mode -eq "DryRun") {
-    Write-Output ("CLEANUP_PLAN|cleanup_eligible=True|retention_class={0}|bytes={1}|files={2}|git_metadata_entries={3}|mirrored_fetchcontent_repositories={4}|path={5}" -f $candidateInfo.Marker.retention_class, $candidateInfo.Stats.Bytes, $candidateInfo.Stats.Files, $candidateInfo.Stats.GitMetadataEntries, $candidateInfo.VerifiedFetchContentProviders.Count, $candidate)
+    Write-Output ("CLEANUP_PLAN|cleanup_eligible=True|stale_active_marker={0}|retention_class={1}|bytes={2}|files={3}|git_metadata_entries={4}|mirrored_fetchcontent_repositories={5}|path={6}" -f $candidateInfo.StaleActiveMarker, $candidateInfo.Marker.retention_class, $candidateInfo.Stats.Bytes, $candidateInfo.Stats.Files, $candidateInfo.Stats.GitMetadataEntries, $candidateInfo.VerifiedFetchContentProviders.Count, $candidate)
     exit 0
 }
 
-Write-Output ("CLEANUP_BEGIN|retention_class={0}|bytes={1}|path={2}" -f $candidateInfo.Marker.retention_class, $candidateInfo.Stats.Bytes, $candidate)
+Write-Output ("CLEANUP_BEGIN|stale_active_marker={0}|retention_class={1}|bytes={2}|path={3}" -f $candidateInfo.StaleActiveMarker, $candidateInfo.Marker.retention_class, $candidateInfo.Stats.Bytes, $candidate)
 Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction Stop
 if (Test-Path -LiteralPath $candidate) {
     throw "Exact generated artifact cleanup did not remove the candidate: $candidate"

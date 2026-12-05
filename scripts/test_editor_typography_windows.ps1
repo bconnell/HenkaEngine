@@ -1798,17 +1798,15 @@ function Remove-TypographyScratch {
     if ($marker.owner -ne "Henka repository validation" -or
         $marker.purpose -ne "editor-typography-comparison" -or
         $marker.active -ne $true -or
-        $marker.cleanup_eligible -ne $true) {
+        $marker.cleanup_eligible -ne $false -or
+        $marker.cleanup_condition -cne "validation_in_progress") {
         throw "Refusing to retire typography scratch with unexpected lifecycle ownership: $root"
     }
-    [void](Write-HenkaGeneratedRootMarker `
+    Complete-HenkaGeneratedRootMarker `
         -RepoRoot $repoRoot `
         -Path $root `
-        -Purpose "editor-typography-comparison" `
-        -RetentionClass "PROOF_CONSUMED" `
-        -Active $false `
-        -CleanupEligible $true `
-        -CleanupCondition "comparison manifest and screenshots were written; all owned Sandbox processes were closed")
+        -Outcome "PASSED" `
+        -OwningProcessTerminated | Out-Null
     foreach ($item in @(Get-Item -LiteralPath $root -Force) + @(Get-ChildItem -LiteralPath $root -Force -Recurse -ErrorAction Stop)) {
         if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
             throw "Refusing to remove typography scratch containing a reparse point: $($item.FullName)"

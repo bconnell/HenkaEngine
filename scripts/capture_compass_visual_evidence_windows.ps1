@@ -24,7 +24,7 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot | Out-Null
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
     -Purpose "compass visual evidence" -RetentionClass "SCRATCH" -Active $true `
-    -CleanupEligible $true -CleanupCondition "the visual classification is complete and no active review depends on these captures"
+    -CleanupEligible $false -CleanupCondition "validation_in_progress"
 
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "The packaged Compass executable was not found: $executable"
@@ -80,6 +80,7 @@ $stderrPath = Join-Path $outputRoot "stderr.log"
 $eventPath = Join-Path $outputRoot "automation-input.events"
 $process = $null
 $capturedProcess = $null
+$validationPassed = $false
 $handle = [System.IntPtr]::Zero
 $previousOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousFile = $env:HENKA_AUTOMATION_INPUT_FILE
@@ -215,7 +216,7 @@ try {
 
     Copy-Item -LiteralPath $stdoutPath -Destination (Join-Path $outputRoot "stdout.final.log") -Force
     Copy-Item -LiteralPath $stderrPath -Destination (Join-Path $outputRoot "stderr.final.log") -Force -ErrorAction SilentlyContinue
-    Write-Output ("[pass] Compass packaged visual evidence captured in {0}" -f $outputRoot)
+    $validationPassed = $true
 }
 finally {
     if ($null -eq $previousOwned) {
@@ -242,7 +243,8 @@ finally {
     else {
         $env:HENKA_AUTOMATION_TOOL_WINDOWS_START_HIDDEN = $previousToolWindowsStartHidden
     }
-    if ($null -ne $capturedProcess) {
-        Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
-    }
+    Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
+    $outcome = if ($validationPassed) { "REVIEW_PENDING" } else { "FAILED" }
+    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot -Outcome $outcome -OwningProcessTerminated | Out-Null
 }
+Write-Output ("[pass] Compass packaged visual evidence captured in {0}" -f $outputRoot)
