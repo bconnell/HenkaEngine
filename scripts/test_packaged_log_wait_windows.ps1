@@ -67,6 +67,20 @@ $scaleGizmoAst = [System.Management.Automation.Language.Parser]::ParseFile(
 if ($scaleParseErrors.Count -ne 0) {
     throw "Packaged Scale gizmo helper has PowerShell parse errors: $($scaleParseErrors[0].Message)"
 }
+$transformInspectorHelperPath = Join-Path $RepositoryRoot "scripts\henka_packaged_transform_inspector.ps1"
+if (-not (Test-Path -LiteralPath $transformInspectorHelperPath -PathType Leaf)) {
+    throw "Packaged Transform Inspector validation helper was not found: $transformInspectorHelperPath"
+}
+$transformTokens = $null
+$transformParseErrors = $null
+$transformInspectorAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $transformInspectorHelperPath,
+    [ref]$transformTokens,
+    [ref]$transformParseErrors)
+if ($transformParseErrors.Count -ne 0) {
+    throw "Packaged Transform Inspector helper has PowerShell parse errors: $($transformParseErrors[0].Message)"
+}
+$transformInspectorSource = Get-Content -LiteralPath $transformInspectorHelperPath -Raw
 
 $waitFunction = $automationHelpersAst.Find({
     param($node)
@@ -269,6 +283,47 @@ try {
         throw "The face-ID regression did not reject a route that excludes ProductStartupPrimitiveOnly."
     }
     Write-Output "[pass] Product-startup and Scale-only profiles request the exact face consumed by the packaged Scale workflow; the profile-mismatch negative control is rejected"
+
+    function Test-PackagedTransformActionScrollContract {
+        param([Parameter(Mandatory = $true)][string]$Source)
+
+        $textIndex = $Source.IndexOf(
+            "Send-HenkaAutomationText -EventPath `$EventPath -Text '1.25'",
+            [StringComparison]::Ordinal)
+        if ($textIndex -lt 0) {
+            return $false
+        }
+        $scrollIndex = $Source.IndexOf(
+            "Scroll-FramebufferPointAndWaitForConsumption",
+            $textIndex,
+            [StringComparison]::Ordinal)
+        if ($scrollIndex -le $textIndex) {
+            return $false
+        }
+        $dirtyWaitIndex = $Source.IndexOf(
+            '-Pattern $actionsAnyStatePattern',
+            $scrollIndex,
+            [StringComparison]::Ordinal)
+        if ($dirtyWaitIndex -le $scrollIndex) {
+            return $false
+        }
+        $scrollContract = $Source.Substring($scrollIndex, $dirtyWaitIndex - $scrollIndex)
+        return $scrollContract.Contains('-FramebufferX $detailsScrollX') -and
+            $scrollContract.Contains('-FramebufferY $detailsScrollY') -and
+            $scrollContract.Contains('-WheelDelta 1') -and
+            $scrollContract.Contains('-TimeoutMilliseconds 3000')
+    }
+
+    if (-not (Test-PackagedTransformActionScrollContract -Source $transformInspectorSource)) {
+        throw "The packaged Transform Inspector must scroll the real Object Details panel before waiting for its pending Apply state."
+    }
+    $missingActionScroll = $transformInspectorSource.Replace(
+        'Scroll-FramebufferPointAndWaitForConsumption',
+        'Missing-Action-Scroll')
+    if (Test-PackagedTransformActionScrollContract -Source $missingActionScroll) {
+        throw "The Transform Inspector scroll regression accepted a workflow with the required action-row scroll removed."
+    }
+    Write-Output "[pass] Transform Inspector reaches the real lower action row by consumed Object Details scroll before waiting for pending-edit telemetry; missing-scroll negative control is rejected"
 
     $prefix = "earlier product output`r`n"
     [System.IO.File]::WriteAllText($logPath, $prefix, $encoding)

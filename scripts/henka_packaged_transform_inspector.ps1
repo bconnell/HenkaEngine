@@ -38,6 +38,7 @@ function Invoke-PackagedTransformInspectorWorkflow {
         $number + '),(?<applyWidth>' + $number + '),(?<applyHeight>' + $number +
         ') revert=(?<revertX>' + $number + '),(?<revertY>' + $number +
         '),(?<revertWidth>' + $number + '),(?<revertHeight>' + $number + ')'
+    $actionsAnyStatePattern = $actionsPrefix + '(?<dirty>[01])' + $actionsSuffix
     $dirtyActionsPattern = $actionsPrefix + '1' + $actionsSuffix
     $cleanActionsPattern = $actionsPrefix + '0' + $actionsSuffix
     $detailsScrollX = $DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)
@@ -147,7 +148,6 @@ function Invoke-PackagedTransformInspectorWorkflow {
         }
     }
 
-    $dirtyOffset = Get-FileLengthSafe -Path $StdoutPath
     Click-FramebufferPoint `
         -Handle $Handle `
         -FramebufferWidth $FramebufferWidth `
@@ -158,16 +158,25 @@ function Invoke-PackagedTransformInspectorWorkflow {
         Send-HenkaAutomationKey -EventPath $EventPath -KeyName 'Backspace'
     }
     Send-HenkaAutomationText -EventPath $EventPath -Text '1.25'
+    $actionScrollOffset = Get-FileLengthSafe -Path $StdoutPath
+    Scroll-FramebufferPointAndWaitForConsumption `
+        -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth `
+        -FramebufferHeight $FramebufferHeight `
+        -FramebufferX $detailsScrollX `
+        -FramebufferY $detailsScrollY `
+        -WheelDelta 1 `
+        -TimeoutMilliseconds 3000
     if (-not (Wait-FileContainsAfterOffset `
             -Path $StdoutPath `
-            -Pattern $dirtyActionsPattern `
-            -StartingOffset $dirtyOffset `
+            -Pattern $actionsAnyStatePattern `
+            -StartingOffset $actionScrollOffset `
             -TimeoutMilliseconds 3000)) {
-        throw "The Position X value was not accepted through the real packaged text field."
+        throw "The consumed Object Details scroll did not expose the product-owned Transform Apply/Revert row."
     }
-    $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $dirtyActionsPattern
-    if ($null -eq $actions) {
-        throw 'The product did not report the pending transform edit and Apply hit region.'
+    $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern
+    if ($null -eq $actions -or $actions.Groups['dirty'].Value -ne '1') {
+        throw 'The packaged Position X text event was consumed, but the visible Transform Inspector did not report a pending edit.'
     }
     Assert-FramebufferRect `
         -Name 'Transform Apply control' `
