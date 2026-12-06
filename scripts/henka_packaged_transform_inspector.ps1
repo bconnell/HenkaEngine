@@ -38,6 +38,7 @@ function Invoke-PackagedTransformInspectorWorkflow {
         $number + '),(?<applyWidth>' + $number + '),(?<applyHeight>' + $number +
         ') revert=(?<revertX>' + $number + '),(?<revertY>' + $number +
         '),(?<revertWidth>' + $number + '),(?<revertHeight>' + $number + ')'
+    $actionsAnyStatePattern = $actionsPrefix + '(?<dirty>[01])' + $actionsSuffix
     $dirtyActionsPattern = $actionsPrefix + '1' + $actionsSuffix
     $cleanActionsPattern = $actionsPrefix + '0' + $actionsSuffix
     $detailsScrollX = $DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)
@@ -147,7 +148,6 @@ function Invoke-PackagedTransformInspectorWorkflow {
         }
     }
 
-    $dirtyOffset = Get-FileLengthSafe -Path $StdoutPath
     Click-FramebufferPoint `
         -Handle $Handle `
         -FramebufferWidth $FramebufferWidth `
@@ -158,16 +158,32 @@ function Invoke-PackagedTransformInspectorWorkflow {
         Send-HenkaAutomationKey -EventPath $EventPath -KeyName 'Backspace'
     }
     Send-HenkaAutomationText -EventPath $EventPath -Text '1.25'
-    if (-not (Wait-FileContainsAfterOffset `
-            -Path $StdoutPath `
-            -Pattern $dirtyActionsPattern `
-            -StartingOffset $dirtyOffset `
-            -TimeoutMilliseconds 3000)) {
-        throw "The Position X value was not accepted through the real packaged text field."
+    $actions = $null
+    $actionScrollAttempt = 0
+    for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt) {
+        $actionScrollOffset = Get-FileLengthSafe -Path $StdoutPath
+        Scroll-FramebufferPointAndWaitForConsumption `
+            -Handle $Handle `
+            -FramebufferWidth $FramebufferWidth `
+            -FramebufferHeight $FramebufferHeight `
+            -FramebufferX $detailsScrollX `
+            -FramebufferY $detailsScrollY `
+            -WheelDelta -1 `
+            -TimeoutMilliseconds 3000
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $StdoutPath `
+                -Pattern $actionsAnyStatePattern `
+                -StartingOffset $actionScrollOffset `
+                -TimeoutMilliseconds 3000)) {
+            continue
+        }
+        $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern
     }
-    $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $dirtyActionsPattern
     if ($null -eq $actions) {
-        throw 'The product did not report the pending transform edit and Apply hit region.'
+        throw "The product-owned Transform Apply/Revert row did not become visible after $actionScrollAttempt consumed Object Details scroll steps."
+    }
+    if ($actions.Groups['dirty'].Value -ne '1') {
+        throw 'The packaged Position X text event was consumed, but the visible Transform Inspector did not report a pending edit.'
     }
     Assert-FramebufferRect `
         -Name 'Transform Apply control' `
@@ -208,10 +224,6 @@ function Invoke-PackagedTransformInspectorWorkflow {
     }
     Write-Output '[pass] Real packaged transform edit changed the canonical live object transform'
 
-    $commitCountBeforeRevert = [Regex]::Matches(
-        [IO.File]::ReadAllText($StdoutPath),
-        '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity,
-        [Text.RegularExpressions.RegexOptions]::Multiline).Count
     $row = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
     if ($null -eq $row) {
         throw 'Transform Position geometry disappeared before the Revert interaction.'
@@ -264,12 +276,13 @@ function Invoke-PackagedTransformInspectorWorkflow {
             -TimeoutMilliseconds 3000)) {
         throw 'A real Revert click did not discard the pending edit and restore the committed value.'
     }
-    $commitCountAfterRevert = [Regex]::Matches(
-        [IO.File]::ReadAllText($StdoutPath),
-        '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity,
-        [Text.RegularExpressions.RegexOptions]::Multiline).Count
-    if ($commitCountAfterRevert -ne $commitCountBeforeRevert) {
-        throw 'Revert unexpectedly published a second canonical transform commit.'
+    $revertCommitPattern = '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity + ' position='
+    if (Wait-FileContainsAfterOffset `
+            -Path $StdoutPath `
+            -Pattern $revertCommitPattern `
+            -StartingOffset $revertOffset `
+            -TimeoutMilliseconds 1000) {
+        throw 'Revert unexpectedly published a new canonical transform commit.'
     }
     Assert-HenkaAutomationBackground -Handle $Handle
     Save-WindowScreenshot `

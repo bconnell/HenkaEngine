@@ -272,7 +272,8 @@ typedef enum sandbox3d_gizmo_handle_type
     SANDBOX3D_GIZMO_HANDLE_MOVE_AXIS,
     SANDBOX3D_GIZMO_HANDLE_MOVE_BOX,
     SANDBOX3D_GIZMO_HANDLE_ROTATE_RING,
-    SANDBOX3D_GIZMO_HANDLE_SCALE_UNIFORM
+    SANDBOX3D_GIZMO_HANDLE_SCALE_UNIFORM,
+    SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS
 } sandbox3d_gizmo_handle_type;
 
 typedef struct sandbox3d_gizmo_state
@@ -759,6 +760,9 @@ typedef struct sandbox3d_state
     bool automation_diagnostic_modeling_toolbar_snap_enabled;
     bool automation_diagnostic_modeling_toolbar_xray_enabled;
     size_t automation_diagnostic_modeling_toolbar_selected_count;
+    uint32_t automation_diagnostic_scale_gizmo_report_count;
+    char automation_diagnostic_scale_gizmo_signature[512];
+    uint32_t automation_diagnostic_scale_gizmo_drag_report_count;
     bool automation_diagnostic_face_material_state_reported;
     henka_entity automation_diagnostic_face_material_entity;
     uint32_t automation_diagnostic_face_material_face;
@@ -7637,6 +7641,26 @@ static const char* sandbox3d_get_gizmo_axis_label(sandbox3d_gizmo_axis axis)
         case SANDBOX3D_GIZMO_AXIS_UNIFORM:
             return "Uniform";
         case SANDBOX3D_GIZMO_AXIS_NONE:
+        default:
+            return "None";
+    }
+}
+
+static const char* sandbox3d_get_gizmo_handle_label(sandbox3d_gizmo_handle_type type)
+{
+    switch (type)
+    {
+        case SANDBOX3D_GIZMO_HANDLE_MOVE_AXIS:
+            return "Move Axis";
+        case SANDBOX3D_GIZMO_HANDLE_MOVE_BOX:
+            return "Move Plane";
+        case SANDBOX3D_GIZMO_HANDLE_ROTATE_RING:
+            return "Rotate Ring";
+        case SANDBOX3D_GIZMO_HANDLE_SCALE_UNIFORM:
+            return "Scale";
+        case SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS:
+            return "Scale Axis";
+        case SANDBOX3D_GIZMO_HANDLE_NONE:
         default:
             return "None";
     }
@@ -22629,6 +22653,144 @@ static bool sandbox3d_handle_workspace_input(
     return false;
 }
 
+static void sandbox3d_report_scale_gizmo_diagnostic(
+    sandbox3d_state* state,
+    const henka_gizmo_model* model)
+{
+    char diagnostics_value[8];
+    char signature[512];
+    bool axis_visible[3] = {false, false, false};
+    float axis_points[3][4] = {{0.0f}};
+    size_t index;
+    int signature_length;
+
+    if (state == NULL || model == NULL || !model->valid ||
+        model->mode != HENKA_GIZMO_MODE_SCALE ||
+        model->target_entity == HENKA_INVALID_ENTITY ||
+        !sandbox3d_automation_input_is_owned() ||
+        !sandbox3d_copy_environment_value(
+            "HENKA_AUTOMATION_DIAGNOSTICS",
+            diagnostics_value,
+            sizeof(diagnostics_value)) ||
+        strcmp(diagnostics_value, "1") != 0)
+    {
+        return;
+    }
+
+    for (index = 0U; index < model->handle_count; ++index)
+    {
+        const henka_gizmo_handle_model* handle = &model->handles[index];
+        size_t axis_index;
+
+        if (!handle->visible || handle->type != HENKA_GIZMO_HANDLE_SCALE_AXIS)
+        {
+            continue;
+        }
+        switch (handle->axis)
+        {
+            case HENKA_GIZMO_AXIS_X:
+                axis_index = 0U;
+                break;
+            case HENKA_GIZMO_AXIS_Y:
+                axis_index = 1U;
+                break;
+            case HENKA_GIZMO_AXIS_Z:
+                axis_index = 2U;
+                break;
+            case HENKA_GIZMO_AXIS_NONE:
+            case HENKA_GIZMO_AXIS_UNIFORM:
+            default:
+                continue;
+        }
+
+        axis_visible[axis_index] = true;
+        axis_points[axis_index][0] = (float)model->viewport.x + handle->screen_start.x;
+        axis_points[axis_index][1] = (float)model->viewport.y + handle->screen_start.y;
+        axis_points[axis_index][2] = (float)model->viewport.x + handle->screen_end.x;
+        axis_points[axis_index][3] = (float)model->viewport.y + handle->screen_end.y;
+    }
+
+    signature_length = snprintf(
+        signature,
+        sizeof(signature),
+        "HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo entity=%u mode=Scale space=Local "
+        "viewport=%.1f,%.1f,%.1f,%.1f center=%.1f,%.1f dead_zone=%.1f "
+        "scale=%.7g,%.7g,%.7g "
+        "axis_x=%u,%.1f,%.1f,%.1f,%.1f "
+        "axis_y=%u,%.1f,%.1f,%.1f,%.1f "
+        "axis_z=%u,%.1f,%.1f,%.1f,%.1f",
+        (unsigned int)model->target_entity,
+        (float)model->viewport.x,
+        (float)model->viewport.y,
+        (float)model->viewport.width,
+        (float)model->viewport.height,
+        (float)model->viewport.x + model->screen_center.x,
+        (float)model->viewport.y + model->screen_center.y,
+        model->dead_zone_radius,
+        model->target_transform.scale.x,
+        model->target_transform.scale.y,
+        model->target_transform.scale.z,
+        axis_visible[0] ? 1U : 0U,
+        axis_points[0][0], axis_points[0][1], axis_points[0][2], axis_points[0][3],
+        axis_visible[1] ? 1U : 0U,
+        axis_points[1][0], axis_points[1][1], axis_points[1][2], axis_points[1][3],
+        axis_visible[2] ? 1U : 0U,
+        axis_points[2][0], axis_points[2][1], axis_points[2][2], axis_points[2][3]);
+    if (signature_length <= 0 || (size_t)signature_length >= sizeof(signature) ||
+        state->automation_diagnostic_scale_gizmo_report_count >= 64U ||
+        strcmp(signature, state->automation_diagnostic_scale_gizmo_signature) == 0)
+    {
+        return;
+    }
+
+    printf("%s\n", signature);
+    fflush(stdout);
+    memcpy(
+        state->automation_diagnostic_scale_gizmo_signature,
+        signature,
+        (size_t)signature_length + 1U);
+    ++state->automation_diagnostic_scale_gizmo_report_count;
+}
+
+static void sandbox3d_report_scale_gizmo_drag_diagnostic(
+    sandbox3d_state* state,
+    const char* status,
+    henka_entity entity,
+    sandbox3d_gizmo_axis axis,
+    sandbox3d_gizmo_handle_type handle_type,
+    henka_vec3 scale,
+    bool dragging)
+{
+    char diagnostics_value[8];
+
+    if (state == NULL || status == NULL || entity == HENKA_INVALID_ENTITY ||
+        axis < SANDBOX3D_GIZMO_AXIS_X || axis > SANDBOX3D_GIZMO_AXIS_Z ||
+        handle_type != SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS ||
+        state->automation_diagnostic_scale_gizmo_drag_report_count >= 24U ||
+        !sandbox3d_automation_input_is_owned() ||
+        !sandbox3d_copy_environment_value(
+            "HENKA_AUTOMATION_DIAGNOSTICS",
+            diagnostics_value,
+            sizeof(diagnostics_value)) ||
+        strcmp(diagnostics_value, "1") != 0)
+    {
+        return;
+    }
+
+    printf(
+        "HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo_drag status=%s entity=%u axis=%s "
+        "handle=ScaleAxis mode=Scale dragging=%u scale=%.9g,%.9g,%.9g\n",
+        status,
+        (unsigned int)entity,
+        sandbox3d_get_gizmo_axis_label(axis),
+        dragging ? 1U : 0U,
+        scale.x,
+        scale.y,
+        scale.z);
+    fflush(stdout);
+    ++state->automation_diagnostic_scale_gizmo_drag_report_count;
+}
+
 static void sandbox3d_refresh_interaction_diagnostics(henka_engine* engine, sandbox3d_state* state)
 {
     henka_bounds bounds;
@@ -22743,6 +22905,7 @@ static void sandbox3d_refresh_interaction_diagnostics(henka_engine* engine, sand
     if (sandbox3d_viewport_tool_mode_uses_gizmo(state->viewport_tool) &&
         sandbox3d_collect_gizmo_overlay_state(engine, state, &model, &overlay, &hover_axis, &hover_type, &in_dead_zone))
     {
+        sandbox3d_report_scale_gizmo_diagnostic(state, &model);
         state->diagnostics.gizmo_model_valid = model.valid;
         state->diagnostics.overlay_primitive_count = overlay.primitive_count;
         if (!state->gizmo.drag.dragging)
@@ -24237,6 +24400,14 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             state->gizmo.hover_axis = gizmo_axis;
             state->gizmo.hover_handle_type = handle_type;
             state->gizmo.active_handle_type = handle_type;
+            sandbox3d_report_scale_gizmo_drag_diagnostic(
+                state,
+                "started",
+                selected_entity,
+                state->gizmo.drag.active_axis,
+                state->gizmo.active_handle_type,
+                state->gizmo.drag.drag_start_transform.scale,
+                true);
             sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
             sandbox3d_record_drag_result(state, "Dragging selected object");
             sandbox3d_record_success_result(
@@ -24650,7 +24821,13 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                 sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
                 sandbox3d_record_drag_result(state, "Scale drag updated object");
                 sandbox3d_record_success_result(state, "Scale drag updated %s", entity_name);
-                sandbox3d_set_statusf(state, false, false, "Scaling %s uniformly.", entity_name);
+                sandbox3d_set_statusf(
+                    state,
+                    false,
+                    false,
+                    "Scaling %s on %s.",
+                    entity_name,
+                    sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
             }
             else
             {
@@ -44909,14 +45086,14 @@ static void sandbox3d_draw_utility_panel(
             sandbox3d_draw_value_row(state->ui, x_left, y_start + 356.0f, panel_bounds.width - 28.0f, "Entity", row_value);
             snprintf(row_value, sizeof(row_value), "%s / %zu", state->diagnostics.gizmo_model_valid ? "Valid" : "Invalid", state->diagnostics.overlay_primitive_count);
             sandbox3d_draw_value_row(state->ui, x_left, y_start + 382.0f, panel_bounds.width - 28.0f, "Gizmo", row_value);
-            snprintf(row_value, sizeof(row_value), "%s / %s", sandbox3d_get_gizmo_axis_label(state->gizmo.hover_axis), state->gizmo.hover_handle_type == SANDBOX3D_GIZMO_HANDLE_NONE ? "None" : (state->gizmo.hover_handle_type == SANDBOX3D_GIZMO_HANDLE_ROTATE_RING ? "Ring" : (state->gizmo.hover_handle_type == SANDBOX3D_GIZMO_HANDLE_SCALE_UNIFORM ? "Scale" : "Handle")));
+            snprintf(row_value, sizeof(row_value), "%s / %s", sandbox3d_get_gizmo_axis_label(state->gizmo.hover_axis), sandbox3d_get_gizmo_handle_label(state->gizmo.hover_handle_type));
             sandbox3d_draw_value_row(state->ui, x_left, y_start + 408.0f, panel_bounds.width - 28.0f, "Hover", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
                 "%s / %s / %u",
                 state->diagnostics.dragging ? "Yes" : "No",
-                state->gizmo.active_handle_type == SANDBOX3D_GIZMO_HANDLE_NONE ? "None" : (state->gizmo.active_handle_type == SANDBOX3D_GIZMO_HANDLE_ROTATE_RING ? "Ring" : (state->gizmo.active_handle_type == SANDBOX3D_GIZMO_HANDLE_SCALE_UNIFORM ? "Scale" : "Handle")),
+                sandbox3d_get_gizmo_handle_label(state->gizmo.active_handle_type),
                 (unsigned int)state->diagnostics.drag_target_entity);
             sandbox3d_draw_value_row(state->ui, x_left, y_start + 382.0f, panel_bounds.width - 28.0f, "Drag", row_value);
             sandbox3d_draw_value_row(state->ui, x_left, y_start + 408.0f, panel_bounds.width - 28.0f, "Reject", sandbox3d_interaction_reject_reason_to_string(state->diagnostics.last_reject_reason));
@@ -50705,6 +50882,29 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
 
         if (!navigation_active && state->gizmo.drag.dragging && !henka_input_is_mouse_button_down(engine, HENKA_MOUSE_BUTTON_LEFT))
         {
+            if (state->gizmo.active_handle_type == SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS)
+            {
+                const henka_entity target_entity = state->gizmo.drag.target_entity;
+                const sandbox3d_gizmo_axis active_axis =
+                    (sandbox3d_gizmo_axis)state->gizmo.drag.active_axis;
+                const sandbox3d_gizmo_handle_type active_handle = state->gizmo.active_handle_type;
+                henka_transform committed_transform;
+
+                if (henka_scene_get_entity_transform(
+                        state->scene,
+                        target_entity,
+                        &committed_transform) == HENKA_SUCCESS)
+                {
+                    sandbox3d_report_scale_gizmo_drag_diagnostic(
+                        state,
+                        "completed",
+                        target_entity,
+                        active_axis,
+                        active_handle,
+                        committed_transform.scale,
+                        false);
+                }
+            }
             sandbox3d_set_statusf(
                 state,
                 false,

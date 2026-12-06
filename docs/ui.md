@@ -615,7 +615,8 @@ Picking and gizmo dragging use viewport-relative coordinates. Docked panel and d
 ## Current limitations
 
 - Text layout is ASCII-oriented and lacks shaping, Unicode layout, and general word wrapping; the bundled editor font supports kerning.
-- Scale gizmo interaction is currently uniform-only in the Sandbox path.
+- Scale gizmo interaction supports uniform scaling from the center handle and
+  independent local-axis scaling from the X, Y, and Z handles.
 - Scene View cannot detach into a native window yet.
 - Broader hierarchy organization and subtree editing remain in progress beyond
   the current bounded parent/unparent/reparent controls.

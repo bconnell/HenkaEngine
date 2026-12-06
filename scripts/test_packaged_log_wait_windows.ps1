@@ -54,6 +54,33 @@ $sceneObjectsAst = [System.Management.Automation.Language.Parser]::ParseFile(
 if ($sceneParseErrors.Count -ne 0) {
     throw "Packaged Scene Objects helper has PowerShell parse errors: $($sceneParseErrors[0].Message)"
 }
+$scaleGizmoHelperPath = Join-Path $RepositoryRoot "scripts\henka_packaged_scale_gizmo.ps1"
+if (-not (Test-Path -LiteralPath $scaleGizmoHelperPath -PathType Leaf)) {
+    throw "Packaged Scale gizmo validation helper was not found: $scaleGizmoHelperPath"
+}
+$scaleTokens = $null
+$scaleParseErrors = $null
+$scaleGizmoAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $scaleGizmoHelperPath,
+    [ref]$scaleTokens,
+    [ref]$scaleParseErrors)
+if ($scaleParseErrors.Count -ne 0) {
+    throw "Packaged Scale gizmo helper has PowerShell parse errors: $($scaleParseErrors[0].Message)"
+}
+$transformInspectorHelperPath = Join-Path $RepositoryRoot "scripts\henka_packaged_transform_inspector.ps1"
+if (-not (Test-Path -LiteralPath $transformInspectorHelperPath -PathType Leaf)) {
+    throw "Packaged Transform Inspector validation helper was not found: $transformInspectorHelperPath"
+}
+$transformTokens = $null
+$transformParseErrors = $null
+$transformInspectorAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $transformInspectorHelperPath,
+    [ref]$transformTokens,
+    [ref]$transformParseErrors)
+if ($transformParseErrors.Count -ne 0) {
+    throw "Packaged Transform Inspector helper has PowerShell parse errors: $($transformParseErrors[0].Message)"
+}
+$transformInspectorSource = Get-Content -LiteralPath $transformInspectorHelperPath -Raw
 
 $waitFunction = $automationHelpersAst.Find({
     param($node)
@@ -159,6 +186,24 @@ if ($null -eq $normalizerFunction) {
 . ([ScriptBlock]::Create($logMatchFunction.Extent.Text))
 . ([ScriptBlock]::Create($fileLengthFunction.Extent.Text))
 . ([ScriptBlock]::Create($framebufferRectFunction.Extent.Text))
+$scaleEventFunction = $scaleGizmoAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Send-PackagedScaleEventAndWaitConsumed"
+}, $true)
+if ($null -eq $scaleEventFunction) {
+    throw "The packaged Scale gizmo helper is missing its consumed-event boundary."
+}
+$scaleFacePickPatternFunction = $scaleGizmoAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Get-PackagedScaleFacePickPattern"
+}, $true)
+if ($null -eq $scaleFacePickPatternFunction) {
+    throw "The packaged Scale gizmo helper is missing its product-identity face-pick contract."
+}
+. ([ScriptBlock]::Create($scaleEventFunction.Extent.Text))
+. ([ScriptBlock]::Create($scaleFacePickPatternFunction.Extent.Text))
 . $sceneObjectsHelperPath
 
 $temporaryRoot = New-HenkaTemporaryDirectory `
@@ -168,6 +213,180 @@ $logPath = Join-Path $temporaryRoot "windows-crlf.log"
 
 try {
     $encoding = [System.Text.UTF8Encoding]::new($false)
+    $scaleFacePickLogPath = Join-Path $temporaryRoot "scale-face-pick-identity.log"
+    $scaleFacePickRows = @(
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=111 name=Decoy display=Decoy lines=1 hidden=0 selected=0 x=10.0 y=20.0 width=100.0 height=28.0.",
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097165 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=30.0 y=20.0 width=100.0 height=28.0."
+    ) -join "`r`n"
+    $scaleFacePickRecord = "Native authoring component picked: name=New Cube visual=New Cube mode=face active=1 selected=1 source_state=HENKA_NATIVE_EDITABLE_SOURCE."
+    [System.IO.File]::WriteAllText(
+        $scaleFacePickLogPath,
+        $scaleFacePickRows + "`r`n" + $scaleFacePickRecord + "`r`n",
+        $encoding)
+    $scaleFacePickPattern = Get-PackagedScaleFacePickPattern `
+        -StdoutPath $scaleFacePickLogPath `
+        -EntityId 2097165 `
+        -FaceId 1
+    if (-not [Regex]::IsMatch($scaleFacePickRecord, $scaleFacePickPattern)) {
+        throw "The Scale gizmo checker rejected the current product-created object's face-pick record."
+    }
+    if ([Regex]::IsMatch(
+            $scaleFacePickRecord.Replace('active=1', 'active=2'),
+            $scaleFacePickPattern) -or
+        [Regex]::IsMatch(
+            $scaleFacePickRecord.Replace('name=New Cube visual=New Cube', 'name=Cube visual=Cube'),
+            $scaleFacePickPattern)) {
+        throw "The Scale gizmo checker accepted a different face or a mismatched object label."
+    }
+    $unselectedFacePickPath = Join-Path $temporaryRoot "scale-face-pick-unselected.log"
+    [System.IO.File]::WriteAllText(
+        $unselectedFacePickPath,
+        $scaleFacePickRows.Replace('selected=1', 'selected=0') + "`r`n" + $scaleFacePickRecord + "`r`n",
+        $encoding)
+    $unselectedRejected = $false
+    try {
+        $null = Get-PackagedScaleFacePickPattern `
+            -StdoutPath $unselectedFacePickPath `
+            -EntityId 2097165 `
+            -FaceId 1
+    }
+    catch {
+        $unselectedRejected = $_.Exception.Message -like '*selected product object row*'
+        if (-not $unselectedRejected) {
+            throw
+        }
+    }
+    if (-not $unselectedRejected) {
+        throw "The Scale gizmo checker accepted identity telemetry for an unselected or absent target entity."
+    }
+    Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
+
+    $scaleFaceIdDefinitionPattern = '(?m)^\s*\$scaleGizmoFaceId\s*=\s*\[uint32\]1\s*$'
+    $startupFaceRoutePattern = '(?s)\$diagnosticFaceId\s*=\s*if\s*\(\$ProductStartupPrimitiveOnly\)\s*\{\s*\$scaleGizmoFaceId\s*\}\s*else\s*\{\s*\$nativeFaceMoveCollapseTargetId\s*\}'
+    if ($checkerSource -notmatch $scaleFaceIdDefinitionPattern -or
+        $checkerSource -notmatch $startupFaceRoutePattern) {
+        throw "Product-startup Scale validation must request its own projected face instead of the unrelated Giraffe face."
+    }
+    $scaleWorkflowStart = $checkerSource.IndexOf('Invoke-PackagedScaleGizmoWorkflow', [StringComparison]::Ordinal)
+    $scaleWorkflowEnd = $checkerSource.IndexOf('Invoke-PackagedProductGameAuthoringWorkflow', $scaleWorkflowStart, [StringComparison]::Ordinal)
+    if ($scaleWorkflowStart -lt 0 -or $scaleWorkflowEnd -le $scaleWorkflowStart) {
+        throw "The packaged Scale workflow call could not be isolated for face-ID authority validation."
+    }
+    $scaleWorkflowSource = $checkerSource.Substring($scaleWorkflowStart, $scaleWorkflowEnd - $scaleWorkflowStart)
+    if ($scaleWorkflowSource -notmatch '(?m)^\s*-FaceId\s+\$scaleGizmoFaceId\s*`?\s*$') {
+        throw "The Scale workflow must consume the same canonical face ID requested from product diagnostics."
+    }
+    $revertedFaceRoute = $checkerSource.Replace(
+        '$diagnosticFaceId = if ($ProductStartupPrimitiveOnly) { $scaleGizmoFaceId } else { $nativeFaceMoveCollapseTargetId }',
+        '$diagnosticFaceId = if ($ScaleGizmoOnly) { $scaleGizmoFaceId } else { $nativeFaceMoveCollapseTargetId }')
+    if ($revertedFaceRoute -match $startupFaceRoutePattern) {
+        throw "The face-ID regression did not reject a route that excludes ProductStartupPrimitiveOnly."
+    }
+    Write-Output "[pass] Product-startup and Scale-only profiles request the exact face consumed by the packaged Scale workflow; the profile-mismatch negative control is rejected"
+
+    function Test-PackagedTransformActionScrollContract {
+        param([Parameter(Mandatory = $true)][string]$Source)
+
+        $textIndex = $Source.IndexOf(
+            "Send-HenkaAutomationText -EventPath `$EventPath -Text '1.25'",
+            [StringComparison]::Ordinal)
+        if ($textIndex -lt 0) {
+            return $false
+        }
+        $loopIndex = $Source.IndexOf(
+            'for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt)',
+            $textIndex,
+            [StringComparison]::Ordinal)
+        if ($loopIndex -le $textIndex) {
+            return $false
+        }
+        $loopEndIndex = $Source.IndexOf(
+            'if ($null -eq $actions)',
+            $loopIndex,
+            [StringComparison]::Ordinal)
+        if ($loopEndIndex -le $loopIndex) {
+            return $false
+        }
+        $loopSource = $Source.Substring($loopIndex, $loopEndIndex - $loopIndex)
+        $scrollIndex = $loopSource.IndexOf(
+            'Scroll-FramebufferPointAndWaitForConsumption',
+            [StringComparison]::Ordinal)
+        if ($scrollIndex -lt 0) {
+            return $false
+        }
+        $dirtyWaitIndex = $Source.IndexOf(
+            '-Pattern $actionsAnyStatePattern',
+            $loopIndex + $scrollIndex,
+            [StringComparison]::Ordinal)
+        if ($dirtyWaitIndex -le ($loopIndex + $scrollIndex)) {
+            return $false
+        }
+        $scrollContract = $Source.Substring($loopIndex + $scrollIndex, $dirtyWaitIndex - ($loopIndex + $scrollIndex))
+        return $scrollContract.Contains('-FramebufferX $detailsScrollX') -and
+            $scrollContract.Contains('-FramebufferY $detailsScrollY') -and
+            $scrollContract.Contains('-WheelDelta -1') -and
+            $scrollContract.Contains('-TimeoutMilliseconds 3000') -and
+            $loopSource.Contains('continue') -and
+            $loopSource.Contains('Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern')
+    }
+
+    if (-not (Test-PackagedTransformActionScrollContract -Source $transformInspectorSource)) {
+        throw "The packaged Transform Inspector must scroll the real Object Details panel before waiting for its pending Apply state."
+    }
+    $missingActionScroll = $transformInspectorSource.Replace(
+        'Scroll-FramebufferPointAndWaitForConsumption',
+        'Missing-Action-Scroll')
+    if (Test-PackagedTransformActionScrollContract -Source $missingActionScroll) {
+        throw "The Transform Inspector scroll regression accepted a workflow with the required action-row scroll removed."
+    }
+    $singleActionScroll = $transformInspectorSource.Replace(
+        'for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt)',
+        'if ($null -eq $actions)')
+    if (Test-PackagedTransformActionScrollContract -Source $singleActionScroll) {
+        throw "The Transform Inspector scroll regression accepted a single-scroll action-row probe without bounded progress observation."
+    }
+    Write-Output "[pass] Transform Inspector reaches the lower action row through bounded, consumption-confirmed Object Details scrolling; missing-scroll and single-scroll negative controls are rejected"
+
+    function Test-PackagedTransformRevertCommitContract {
+        param([Parameter(Mandatory = $true)][string]$Source)
+
+        if ($Source -match '\[(?:System\.)?IO\.File\]::ReadAllText\s*\(\s*\$StdoutPath\s*\)') {
+            return $false
+        }
+        $revertOffsetIndex = $Source.IndexOf(
+            '$revertOffset = Get-FileLengthSafe -Path $StdoutPath',
+            [StringComparison]::Ordinal)
+        if ($revertOffsetIndex -lt 0) {
+            return $false
+        }
+        $revertEndIndex = $Source.IndexOf(
+            'Assert-HenkaAutomationBackground -Handle $Handle',
+            $revertOffsetIndex,
+            [StringComparison]::Ordinal)
+        if ($revertEndIndex -le $revertOffsetIndex) {
+            return $false
+        }
+        $revertSource = $Source.Substring($revertOffsetIndex, $revertEndIndex - $revertOffsetIndex)
+        return $revertSource.Contains('$revertCommitPattern =') -and
+            $revertSource.Contains('transform_commit entity=') -and
+            $revertSource.Contains('Wait-FileContainsAfterOffset') -and
+            $revertSource.Contains('-Pattern $revertCommitPattern') -and
+            $revertSource.Contains('-StartingOffset $revertOffset') -and
+            $revertSource.Contains('-TimeoutMilliseconds 1000') -and
+            $revertSource.Contains('Revert unexpectedly published a new canonical transform commit.')
+    }
+
+    if (-not (Test-PackagedTransformRevertCommitContract -Source $transformInspectorSource)) {
+        throw "The packaged Transform Inspector must verify Revert through the bounded shared log reader, without exclusive whole-file reads while Sandbox is writing."
+    }
+    $missingRevertCommitWait = $transformInspectorSource.Replace(
+        'Wait-FileContainsAfterOffset',
+        'Missing-Revert-Commit-Wait')
+    if (Test-PackagedTransformRevertCommitContract -Source $missingRevertCommitWait) {
+        throw "The Transform Inspector revert-log regression accepted a workflow with the concurrent-safe commit check removed."
+    }
+    Write-Output "[pass] Transform Inspector verifies Revert without exclusive whole-log reads; missing-check negative control is rejected"
+
     $prefix = "earlier product output`r`n"
     [System.IO.File]::WriteAllText($logPath, $prefix, $encoding)
     $startingOffset = (Get-Item -LiteralPath $logPath).Length
@@ -521,6 +740,76 @@ try {
         throw "The pager transition leaked progress output into its return value or failed to click the product-reported control center."
     }
     Write-Output "[pass] Pager transition returns only the new page authority and clicks the reported control center"
+
+    $script:scaleTestStdoutPath = Join-Path $temporaryRoot "scale-event-consumption.log"
+    $script:scaleTestEmitCleanFrame = $true
+    function Send-HenkaAutomationEvent {
+        param(
+            [Parameter(Mandatory = $true)][string]$EventPath,
+            [Parameter(Mandatory = $true)][string]$EventLine
+        )
+
+        [System.IO.File]::AppendAllText($EventPath, $EventLine + [Environment]::NewLine, $encoding)
+        $record = [System.IO.File]::ReadAllLines($EventPath).Length
+        $parts = $EventLine.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+        if ($parts[0] -eq 'button') {
+            $type = if ($parts[2] -eq 'up') { 'button-up' } else { 'button-down' }
+            $button = $parts[1]
+            $releaseConsumed = if ($type -eq 'button-up') { '1' } else { '0' }
+        } else {
+            $type = $parts[0]
+            $button = 'none'
+            $releaseConsumed = '0'
+        }
+
+        $inputRecord = "HENKA_AUTOMATION_DIAGNOSTIC input record=$record type=$type button=$button release_consumed=$releaseConsumed`r`n"
+        [System.IO.File]::AppendAllText($script:scaleTestStdoutPath, $inputRecord, $encoding)
+        if ($script:scaleTestEmitCleanFrame) {
+            $cleanFrame = "HENKA_AUTOMATION_DIAGNOSTIC frame seq=$record phase=events-polled record_available=0 consumed_seq=$record release_consumed=0 input_faulted=0`r`n"
+            [System.IO.File]::AppendAllText($script:scaleTestStdoutPath, $cleanFrame, $encoding)
+        }
+    }
+
+    $scaleEventsPath = Join-Path $temporaryRoot "scale-event-consumption.events"
+    [System.IO.File]::WriteAllText($scaleEventsPath, '', $encoding)
+    [System.IO.File]::WriteAllText($script:scaleTestStdoutPath, '', $encoding)
+    $released = Send-PackagedScaleEventAndWaitConsumed `
+        -EventPath $scaleEventsPath `
+        -StdoutPath $script:scaleTestStdoutPath `
+        -EventLine 'button left up 12 20' `
+        -ExpectedType 'button-up' `
+        -ExpectedButton 'left' `
+        -ExpectedReleaseConsumed '1' `
+        -Description 'release telemetry regression'
+    if ($released.Record -ne 1 -or
+        -not (Select-String -LiteralPath $script:scaleTestStdoutPath -SimpleMatch 'input record=1 type=button-up button=left release_consumed=1' -Quiet) -or
+        -not (Select-String -LiteralPath $script:scaleTestStdoutPath -SimpleMatch 'phase=events-polled record_available=0 consumed_seq=1 release_consumed=0 input_faulted=0' -Quiet)) {
+        throw 'The packaged Scale event check did not distinguish consumed release telemetry from the subsequent clean-frame state.'
+    }
+    Write-Output '[pass] A consumed pointer release accepts its following clean frame with the one-shot release flag cleared'
+
+    $script:scaleTestEmitCleanFrame = $false
+    $cleanFrameWasRequired = $false
+    try {
+        $null = Send-PackagedScaleEventAndWaitConsumed `
+            -EventPath $scaleEventsPath `
+            -StdoutPath $script:scaleTestStdoutPath `
+            -EventLine 'move 13 20' `
+            -ExpectedType 'move' `
+            -ExpectedButton 'none' `
+            -ExpectedReleaseConsumed '0' `
+            -Description 'missing clean-frame negative control'
+    } catch {
+        if ($_.Exception.Message -eq 'The packaged application did not finish a clean event frame after missing clean-frame negative control.') {
+            $cleanFrameWasRequired = $true
+        } else {
+            throw
+        }
+    }
+    if (-not $cleanFrameWasRequired) {
+        throw 'The packaged Scale event check accepted consumed input without a subsequent clean product frame.'
+    }
+    Write-Output '[pass] Packaged Scale event check rejects input consumption without a following clean frame'
 } finally {
     if (Test-Path -LiteralPath $temporaryRoot -PathType Container) {
         Remove-Item -LiteralPath $temporaryRoot -Recurse -Force
