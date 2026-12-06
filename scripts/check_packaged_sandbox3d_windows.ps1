@@ -2019,6 +2019,7 @@ $showcaseAuthoringLaunchArguments = @("--capture-showcase-view", "wide", "solid"
 # mesh/operator regressions own the X+ negative control when a packaged source
 # revision no longer contains this exact logical ID.
 $nativeFaceMoveCollapseTargetId = [uint32]16530
+$scaleGizmoFaceId = [uint32]1
 
 if (-not $NonInteractive) {
     Add-Type -AssemblyName System.Drawing
@@ -2603,7 +2604,7 @@ try {
     $env:HENKA_AUTOMATION_TOOL_WINDOWS_START_HIDDEN = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
-    $diagnosticFaceId = if ($ScaleGizmoOnly) { 1U } else { $nativeFaceMoveCollapseTargetId }
+    $diagnosticFaceId = if ($ProductStartupPrimitiveOnly) { $scaleGizmoFaceId } else { $nativeFaceMoveCollapseTargetId }
     $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID = [string]$diagnosticFaceId
     $env:HENKA_AUTOMATION_USER_DATA_BASE_PATH = $automationUserDataRoot
     $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY = $script:automationFrameCaptureOutputDirectory
@@ -3315,7 +3316,7 @@ try {
                 -EntityId ([uint32]$addCubeReadyMatch.Groups['entity'].Value) `
                 -EventPath $automationInputPath `
                 -StdoutPath $stdoutPath `
-                -FaceId 1 `
+                -FaceId $scaleGizmoFaceId `
                 -BeforeScreenshotPath (Join-Path $logDir 'product-native-scale-gizmo-before.png') `
                 -AfterScreenshotPath (Join-Path $logDir 'product-native-scale-gizmo-after.png')
             if ($ScaleGizmoOnly) {

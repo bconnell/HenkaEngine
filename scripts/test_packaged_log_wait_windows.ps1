@@ -247,6 +247,29 @@ try {
     }
     Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
 
+    $scaleFaceIdDefinitionPattern = '(?m)^\s*\$scaleGizmoFaceId\s*=\s*\[uint32\]1\s*$'
+    $startupFaceRoutePattern = '(?s)\$diagnosticFaceId\s*=\s*if\s*\(\$ProductStartupPrimitiveOnly\)\s*\{\s*\$scaleGizmoFaceId\s*\}\s*else\s*\{\s*\$nativeFaceMoveCollapseTargetId\s*\}'
+    if ($checkerSource -notmatch $scaleFaceIdDefinitionPattern -or
+        $checkerSource -notmatch $startupFaceRoutePattern) {
+        throw "Product-startup Scale validation must request its own projected face instead of the unrelated Giraffe face."
+    }
+    $scaleWorkflowStart = $checkerSource.IndexOf('Invoke-PackagedScaleGizmoWorkflow', [StringComparison]::Ordinal)
+    $scaleWorkflowEnd = $checkerSource.IndexOf('Invoke-PackagedProductGameAuthoringWorkflow', $scaleWorkflowStart, [StringComparison]::Ordinal)
+    if ($scaleWorkflowStart -lt 0 -or $scaleWorkflowEnd -le $scaleWorkflowStart) {
+        throw "The packaged Scale workflow call could not be isolated for face-ID authority validation."
+    }
+    $scaleWorkflowSource = $checkerSource.Substring($scaleWorkflowStart, $scaleWorkflowEnd - $scaleWorkflowStart)
+    if ($scaleWorkflowSource -notmatch '(?m)^\s*-FaceId\s+\$scaleGizmoFaceId\s*`?\s*$') {
+        throw "The Scale workflow must consume the same canonical face ID requested from product diagnostics."
+    }
+    $revertedFaceRoute = $checkerSource.Replace(
+        '$diagnosticFaceId = if ($ProductStartupPrimitiveOnly) { $scaleGizmoFaceId } else { $nativeFaceMoveCollapseTargetId }',
+        '$diagnosticFaceId = if ($ScaleGizmoOnly) { $scaleGizmoFaceId } else { $nativeFaceMoveCollapseTargetId }')
+    if ($revertedFaceRoute -match $startupFaceRoutePattern) {
+        throw "The face-ID regression did not reject a route that excludes ProductStartupPrimitiveOnly."
+    }
+    Write-Output "[pass] Product-startup and Scale-only profiles request the exact face consumed by the packaged Scale workflow; the profile-mismatch negative control is rejected"
+
     $prefix = "earlier product output`r`n"
     [System.IO.File]::WriteAllText($logPath, $prefix, $encoding)
     $startingOffset = (Get-Item -LiteralPath $logPath).Length
