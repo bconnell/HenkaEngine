@@ -158,24 +158,31 @@ function Invoke-PackagedTransformInspectorWorkflow {
         Send-HenkaAutomationKey -EventPath $EventPath -KeyName 'Backspace'
     }
     Send-HenkaAutomationText -EventPath $EventPath -Text '1.25'
-    $actionScrollOffset = Get-FileLengthSafe -Path $StdoutPath
-    Scroll-FramebufferPointAndWaitForConsumption `
-        -Handle $Handle `
-        -FramebufferWidth $FramebufferWidth `
-        -FramebufferHeight $FramebufferHeight `
-        -FramebufferX $detailsScrollX `
-        -FramebufferY $detailsScrollY `
-        -WheelDelta -1 `
-        -TimeoutMilliseconds 3000
-    if (-not (Wait-FileContainsAfterOffset `
-            -Path $StdoutPath `
-            -Pattern $actionsAnyStatePattern `
-            -StartingOffset $actionScrollOffset `
-            -TimeoutMilliseconds 3000)) {
-        throw "The consumed Object Details scroll did not expose the product-owned Transform Apply/Revert row."
+    $actions = $null
+    $actionScrollAttempt = 0
+    for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt) {
+        $actionScrollOffset = Get-FileLengthSafe -Path $StdoutPath
+        Scroll-FramebufferPointAndWaitForConsumption `
+            -Handle $Handle `
+            -FramebufferWidth $FramebufferWidth `
+            -FramebufferHeight $FramebufferHeight `
+            -FramebufferX $detailsScrollX `
+            -FramebufferY $detailsScrollY `
+            -WheelDelta -1 `
+            -TimeoutMilliseconds 3000
+        if (-not (Wait-FileContainsAfterOffset `
+                -Path $StdoutPath `
+                -Pattern $actionsAnyStatePattern `
+                -StartingOffset $actionScrollOffset `
+                -TimeoutMilliseconds 3000)) {
+            continue
+        }
+        $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern
     }
-    $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern
-    if ($null -eq $actions -or $actions.Groups['dirty'].Value -ne '1') {
+    if ($null -eq $actions) {
+        throw "The product-owned Transform Apply/Revert row did not become visible after $actionScrollAttempt consumed Object Details scroll steps."
+    }
+    if ($actions.Groups['dirty'].Value -ne '1') {
         throw 'The packaged Position X text event was consumed, but the visible Transform Inspector did not report a pending edit.'
     }
     Assert-FramebufferRect `

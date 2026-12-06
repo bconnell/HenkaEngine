@@ -293,25 +293,41 @@ try {
         if ($textIndex -lt 0) {
             return $false
         }
-        $scrollIndex = $Source.IndexOf(
-            "Scroll-FramebufferPointAndWaitForConsumption",
+        $loopIndex = $Source.IndexOf(
+            'for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt)',
             $textIndex,
             [StringComparison]::Ordinal)
-        if ($scrollIndex -le $textIndex) {
+        if ($loopIndex -le $textIndex) {
+            return $false
+        }
+        $loopEndIndex = $Source.IndexOf(
+            'if ($null -eq $actions)',
+            $loopIndex,
+            [StringComparison]::Ordinal)
+        if ($loopEndIndex -le $loopIndex) {
+            return $false
+        }
+        $loopSource = $Source.Substring($loopIndex, $loopEndIndex - $loopIndex)
+        $scrollIndex = $loopSource.IndexOf(
+            'Scroll-FramebufferPointAndWaitForConsumption',
+            [StringComparison]::Ordinal)
+        if ($scrollIndex -lt 0) {
             return $false
         }
         $dirtyWaitIndex = $Source.IndexOf(
             '-Pattern $actionsAnyStatePattern',
-            $scrollIndex,
+            $loopIndex + $scrollIndex,
             [StringComparison]::Ordinal)
-        if ($dirtyWaitIndex -le $scrollIndex) {
+        if ($dirtyWaitIndex -le ($loopIndex + $scrollIndex)) {
             return $false
         }
-        $scrollContract = $Source.Substring($scrollIndex, $dirtyWaitIndex - $scrollIndex)
+        $scrollContract = $Source.Substring($loopIndex + $scrollIndex, $dirtyWaitIndex - ($loopIndex + $scrollIndex))
         return $scrollContract.Contains('-FramebufferX $detailsScrollX') -and
             $scrollContract.Contains('-FramebufferY $detailsScrollY') -and
             $scrollContract.Contains('-WheelDelta -1') -and
-            $scrollContract.Contains('-TimeoutMilliseconds 3000')
+            $scrollContract.Contains('-TimeoutMilliseconds 3000') -and
+            $loopSource.Contains('continue') -and
+            $loopSource.Contains('Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsAnyStatePattern')
     }
 
     if (-not (Test-PackagedTransformActionScrollContract -Source $transformInspectorSource)) {
@@ -323,7 +339,13 @@ try {
     if (Test-PackagedTransformActionScrollContract -Source $missingActionScroll) {
         throw "The Transform Inspector scroll regression accepted a workflow with the required action-row scroll removed."
     }
-    Write-Output "[pass] Transform Inspector reaches the real lower action row by consumed Object Details scroll before waiting for pending-edit telemetry; missing-scroll negative control is rejected"
+    $singleActionScroll = $transformInspectorSource.Replace(
+        'for (; $null -eq $actions -and $actionScrollAttempt -lt 8; ++$actionScrollAttempt)',
+        'if ($null -eq $actions)')
+    if (Test-PackagedTransformActionScrollContract -Source $singleActionScroll) {
+        throw "The Transform Inspector scroll regression accepted a single-scroll action-row probe without bounded progress observation."
+    }
+    Write-Output "[pass] Transform Inspector reaches the lower action row through bounded, consumption-confirmed Object Details scrolling; missing-scroll and single-scroll negative controls are rejected"
 
     $prefix = "earlier product output`r`n"
     [System.IO.File]::WriteAllText($logPath, $prefix, $encoding)
