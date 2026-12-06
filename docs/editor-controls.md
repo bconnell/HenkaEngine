@@ -25,7 +25,9 @@ Current defaults are:
 
 - Move starts on the X axis until constrained.
 - Rotate starts on the Y axis until constrained.
-- Scale starts as uniform scaling.
+- Scale keeps the center square for uniform scaling and adds X, Y, and Z axis
+  handles for changing only the corresponding local scale component. The axis
+  handles follow the selected object's orientation.
 
 ## Numeric World Transform Inspector
 

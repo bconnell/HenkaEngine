@@ -5,7 +5,9 @@ param(
 
     [switch]$TerrainStartupOnly,
 
-    [switch]$ProductStartupPrimitiveOnly
+    [switch]$ProductStartupPrimitiveOnly,
+
+    [switch]$ScaleGizmoOnly
 
 )
 
@@ -15,12 +17,19 @@ $ErrorActionPreference = "Stop"
 if ($ContractOnly -and -not $NonInteractive) {
     throw "ContractOnly requires NonInteractive."
 }
+if ($ScaleGizmoOnly -and $NonInteractive) {
+    throw "ScaleGizmoOnly requires the packaged UI interaction path and cannot run NonInteractive."
+}
+if ($ScaleGizmoOnly) {
+    $ProductStartupPrimitiveOnly = $true
+}
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 . (Join-Path $PSScriptRoot "henka_ui_automation_helpers.ps1")
 . (Join-Path $PSScriptRoot "henka_packaged_startup_readiness.ps1")
 . (Join-Path $PSScriptRoot "henka_packaged_scene_objects.ps1")
 . (Join-Path $PSScriptRoot "henka_packaged_transform_inspector.ps1")
+. (Join-Path $PSScriptRoot "henka_packaged_scale_gizmo.ps1")
 . (Join-Path $PSScriptRoot "henka_typography_package_policy.ps1")
 
 Write-Output "[safe] Packaged UI validation never activates or foregrounds the Sandbox window."
@@ -2485,7 +2494,8 @@ try {
     $env:HENKA_AUTOMATION_TOOL_WINDOWS_START_HIDDEN = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
-    $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID = [string]$nativeFaceMoveCollapseTargetId
+    $diagnosticFaceId = if ($ScaleGizmoOnly) { 1U } else { $nativeFaceMoveCollapseTargetId }
+    $env:HENKA_AUTOMATION_DIAGNOSTIC_FACE_ID = [string]$diagnosticFaceId
     $env:HENKA_AUTOMATION_USER_DATA_BASE_PATH = $automationUserDataRoot
     $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY = $script:automationFrameCaptureOutputDirectory
     $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE = $script:automationFrameCaptureRequestFile
@@ -3171,19 +3181,39 @@ try {
             if ($null -eq $addCubeReadyMatch) {
                 throw "The packaged Add Cube workflow did not retain its canonical entity identity for Transform Inspector proof."
             }
-            Invoke-PackagedTransformInspectorWorkflow `
+            if ($ScaleGizmoOnly) {
+                Write-Output "[skip] Transform Inspector is outside the targeted Scale gizmo profile; the full packaged workflow still validates it."
+            }
+            else {
+                Invoke-PackagedTransformInspectorWorkflow `
+                    -Handle $mainWindowHandle `
+                    -FramebufferWidth $framebufferWidth `
+                    -FramebufferHeight $framebufferHeight `
+                    -DetailsX $detailsX `
+                    -DetailsY $detailsY `
+                    -DetailsWidth $detailsWidth `
+                    -DetailsHeight $detailsHeight `
+                    -EntityId ([uint32]$addCubeReadyMatch.Groups['entity'].Value) `
+                    -EventPath $automationInputPath `
+                    -StdoutPath $stdoutPath `
+                    -ScreenshotPath $productStartupTransformInspectorScreenshotPath
+                Write-Output "[pass] Packaged Transform Inspector edited, applied, and reverted the product-native Add Cube"
+            }
+            Invoke-PackagedScaleGizmoWorkflow `
                 -Handle $mainWindowHandle `
                 -FramebufferWidth $framebufferWidth `
                 -FramebufferHeight $framebufferHeight `
-                -DetailsX $detailsX `
-                -DetailsY $detailsY `
-                -DetailsWidth $detailsWidth `
-                -DetailsHeight $detailsHeight `
                 -EntityId ([uint32]$addCubeReadyMatch.Groups['entity'].Value) `
                 -EventPath $automationInputPath `
                 -StdoutPath $stdoutPath `
-                -ScreenshotPath $productStartupTransformInspectorScreenshotPath
-            Write-Output "[pass] Packaged Transform Inspector edited, applied, and reverted the product-native Add Cube"
+                -FaceId 1 `
+                -BeforeScreenshotPath (Join-Path $logDir 'product-native-scale-gizmo-before.png') `
+                -AfterScreenshotPath (Join-Path $logDir 'product-native-scale-gizmo-after.png')
+            if ($ScaleGizmoOnly) {
+                Write-Output "[pass] Packaged Scale-only profile completed after product-native X/Y/Z axis interactions."
+                $packagedCheckSucceeded = $true
+                return
+            }
             Invoke-PackagedProductGameAuthoringWorkflow `
                 -Handle $mainWindowHandle `
                 -FramebufferWidth $framebufferWidth `

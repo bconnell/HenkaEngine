@@ -12,6 +12,7 @@ void henka_test_gizmo(void)
     henka_action_request request;
     henka_action_result action_result;
     henka_camera camera;
+    henka_camera scale_camera;
     float distance;
     henka_gizmo_drag_state drag;
     henka_gizmo_handle_hit hit;
@@ -22,6 +23,8 @@ void henka_test_gizmo(void)
     float snapped;
     henka_transform transform;
     henka_transform transformed;
+    henka_vec3 expected_axis_direction;
+    henka_vec3 actual_axis_direction;
     henka_entity cube;
     float value;
     henka_gizmo_axis axis;
@@ -354,6 +357,325 @@ void henka_test_gizmo(void)
     HENKA_TEST_ASSERT(action_result.success);
 
     HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene, cube, &transform) == HENKA_SUCCESS);
+    scale_camera = camera;
+    scale_camera.position = (henka_vec3){3.0f, 3.0f, 4.5f};
+    HENKA_TEST_ASSERT(henka_camera_look_at(&scale_camera, transform.position));
+    for (axis = HENKA_GIZMO_AXIS_X; axis <= HENKA_GIZMO_AXIS_Z; ++axis)
+    {
+        size_t axis_handle_index;
+        size_t scale_overlay_index;
+        bool found_axis_overlay;
+
+        HENKA_TEST_ASSERT(henka_gizmo_build_model(
+            &scale_camera,
+            viewport,
+            cube,
+            transform,
+            HENKA_GIZMO_MODE_SCALE,
+            (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+            1.0f,
+            &model) == HENKA_SUCCESS);
+        for (axis_handle_index = 0U;
+             axis_handle_index < model.handle_count &&
+                 (model.handles[axis_handle_index].type != HENKA_GIZMO_HANDLE_SCALE_AXIS ||
+                  model.handles[axis_handle_index].axis != axis);
+             ++axis_handle_index)
+        {
+        }
+        HENKA_TEST_ASSERT(axis_handle_index < model.handle_count);
+        HENKA_TEST_ASSERT(model.handles[axis_handle_index].visible);
+        screen_point = (henka_vec2){
+            (model.handles[axis_handle_index].screen_start.x +
+                model.handles[axis_handle_index].screen_end.x) * 0.5f,
+            (model.handles[axis_handle_index].screen_start.y +
+                model.handles[axis_handle_index].screen_end.y) * 0.5f};
+        HENKA_TEST_ASSERT(henka_gizmo_build_model(
+            &scale_camera,
+            viewport,
+            cube,
+            transform,
+            HENKA_GIZMO_MODE_SCALE,
+            (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+            1.0f,
+            &model) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit);
+        HENKA_TEST_ASSERT(hit.type == HENKA_GIZMO_HANDLE_SCALE_AXIS);
+        HENKA_TEST_ASSERT(hit.axis == axis);
+        HENKA_TEST_ASSERT(henka_gizmo_build_overlay_model(&model, &overlay) == HENKA_SUCCESS);
+        found_axis_overlay = false;
+        for (scale_overlay_index = 0U; scale_overlay_index < overlay.primitive_count; ++scale_overlay_index)
+        {
+            if (overlay.primitives[scale_overlay_index].visible &&
+                overlay.primitives[scale_overlay_index].handle_type == HENKA_GIZMO_HANDLE_SCALE_AXIS &&
+                overlay.primitives[scale_overlay_index].axis == axis)
+            {
+                found_axis_overlay = true;
+                break;
+            }
+        }
+        HENKA_TEST_ASSERT(found_axis_overlay);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+        transformed = transform;
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &drag,
+            (henka_vec2){
+                drag.drag_start_mouse_local.x + drag.drag_axis_screen_direction.x * 20.0f,
+                drag.drag_start_mouse_local.y + drag.drag_axis_screen_direction.y * 20.0f},
+            &snap,
+            &transformed) == HENKA_SUCCESS);
+        if (axis == HENKA_GIZMO_AXIS_X)
+        {
+            HENKA_TEST_ASSERT(transformed.scale.x != transform.scale.x);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, transform.scale.y, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, transform.scale.z, 0.0001f);
+        }
+        else if (axis == HENKA_GIZMO_AXIS_Y)
+        {
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, transform.scale.x, 0.0001f);
+            HENKA_TEST_ASSERT(transformed.scale.y != transform.scale.y);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, transform.scale.z, 0.0001f);
+        }
+        else
+        {
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, transform.scale.x, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, transform.scale.y, 0.0001f);
+            HENKA_TEST_ASSERT(transformed.scale.z != transform.scale.z);
+        }
+
+        memset(&request, 0, sizeof(request));
+        request.command = HENKA_ACTION_COMMAND_SET_SCALE;
+        request.params.set_scale.entity = cube;
+        request.params.set_scale.scale = transformed.scale;
+        HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &action_result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(action_result.success);
+        HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene, cube, &transform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.scale.x, transformed.scale.x, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.scale.y, transformed.scale.y, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.scale.z, transformed.scale.z, 0.0001f);
+    }
+
+    transform.rotation = henka_quat_from_axis_angle(
+        (henka_vec3){0.0f, 0.0f, 1.0f},
+        90.0f * HENKA_DEG_TO_RAD);
+    HENKA_TEST_ASSERT(henka_gizmo_build_model(
+        &scale_camera,
+        viewport,
+        cube,
+        transform,
+        HENKA_GIZMO_MODE_SCALE,
+        (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+        1.0f,
+        &model) == HENKA_SUCCESS);
+    for (handle_index = 0U; handle_index < model.handle_count; ++handle_index)
+    {
+        if (model.handles[handle_index].type == HENKA_GIZMO_HANDLE_SCALE_AXIS &&
+            model.handles[handle_index].axis == HENKA_GIZMO_AXIS_X)
+        {
+            break;
+        }
+    }
+    HENKA_TEST_ASSERT(handle_index < model.handle_count);
+    expected_axis_direction = henka_quat_rotate_vec3(
+        transform.rotation,
+        (henka_vec3){1.0f, 0.0f, 0.0f});
+    actual_axis_direction = henka_vec3_normalize(henka_vec3_subtract(
+        model.handles[handle_index].world_end,
+        model.handles[handle_index].world_start));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(actual_axis_direction.x, expected_axis_direction.x, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(actual_axis_direction.y, expected_axis_direction.y, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(actual_axis_direction.z, expected_axis_direction.z, 0.0001f);
+
+    {
+        henka_gizmo_axis rotated_axis;
+        henka_gizmo_snap_settings unsnapped = snap;
+        henka_transform rotated_transform = transform;
+
+        rotated_transform.scale = (henka_vec3){1.25f, 0.75f, 1.5f};
+        unsnapped.enabled = false;
+        for (rotated_axis = HENKA_GIZMO_AXIS_X;
+             rotated_axis <= HENKA_GIZMO_AXIS_Z;
+             rotated_axis = (henka_gizmo_axis)(rotated_axis + 1))
+        {
+            size_t rotated_handle_index;
+            henka_vec2 rotated_handle_center;
+
+            HENKA_TEST_ASSERT(henka_gizmo_build_model(
+                &scale_camera,
+                viewport,
+                cube,
+                rotated_transform,
+                HENKA_GIZMO_MODE_SCALE,
+                (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+                1.0f,
+                &model) == HENKA_SUCCESS);
+            for (rotated_handle_index = 0U;
+                 rotated_handle_index < model.handle_count &&
+                     (model.handles[rotated_handle_index].type != HENKA_GIZMO_HANDLE_SCALE_AXIS ||
+                      model.handles[rotated_handle_index].axis != rotated_axis);
+                 ++rotated_handle_index)
+            {
+            }
+            HENKA_TEST_ASSERT(rotated_handle_index < model.handle_count);
+            rotated_handle_center = (henka_vec2){
+                (model.handles[rotated_handle_index].screen_start.x +
+                    model.handles[rotated_handle_index].screen_end.x) * 0.5f,
+                (model.handles[rotated_handle_index].screen_start.y +
+                    model.handles[rotated_handle_index].screen_end.y) * 0.5f};
+            HENKA_TEST_ASSERT(henka_gizmo_build_model(
+                &scale_camera,
+                viewport,
+                cube,
+                rotated_transform,
+                HENKA_GIZMO_MODE_SCALE,
+                (henka_vec2){
+                    (float)viewport.x + rotated_handle_center.x,
+                    (float)viewport.y + rotated_handle_center.y},
+                1.0f,
+                &model) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(hit.hit && hit.type == HENKA_GIZMO_HANDLE_SCALE_AXIS);
+            HENKA_TEST_ASSERT(hit.axis == rotated_axis);
+            HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+
+            transformed = rotated_transform;
+            HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+                &drag,
+                (henka_vec2){
+                    drag.drag_start_mouse_local.x + drag.drag_axis_screen_direction.x * 20.0f,
+                    drag.drag_start_mouse_local.y + drag.drag_axis_screen_direction.y * 20.0f},
+                &unsnapped,
+                &transformed) == HENKA_SUCCESS);
+            if (rotated_axis == HENKA_GIZMO_AXIS_X)
+            {
+                HENKA_TEST_ASSERT(transformed.scale.x != rotated_transform.scale.x);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, rotated_transform.scale.y, 0.0001f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, rotated_transform.scale.z, 0.0001f);
+            }
+            else if (rotated_axis == HENKA_GIZMO_AXIS_Y)
+            {
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, rotated_transform.scale.x, 0.0001f);
+                HENKA_TEST_ASSERT(transformed.scale.y != rotated_transform.scale.y);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, rotated_transform.scale.z, 0.0001f);
+            }
+            else
+            {
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, rotated_transform.scale.x, 0.0001f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, rotated_transform.scale.y, 0.0001f);
+                HENKA_TEST_ASSERT(transformed.scale.z != rotated_transform.scale.z);
+            }
+        }
+    }
+
+    {
+        henka_transform small_negative_transform = transform;
+        henka_gizmo_snap_settings unsnapped = snap;
+        henka_vec2 small_scale_pointer;
+        size_t scale_axis_index;
+
+        small_negative_transform.scale.x = -0.1f;
+        HENKA_TEST_ASSERT(henka_gizmo_build_model(
+            &scale_camera,
+            viewport,
+            cube,
+            small_negative_transform,
+            HENKA_GIZMO_MODE_SCALE,
+            (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+            1.0f,
+            &model) == HENKA_SUCCESS);
+        for (scale_axis_index = 0U; scale_axis_index < model.handle_count; ++scale_axis_index)
+        {
+            if (model.handles[scale_axis_index].type == HENKA_GIZMO_HANDLE_SCALE_AXIS &&
+                model.handles[scale_axis_index].axis == HENKA_GIZMO_AXIS_X)
+            {
+                break;
+            }
+        }
+        HENKA_TEST_ASSERT(scale_axis_index < model.handle_count);
+        screen_point = (henka_vec2){
+            (model.handles[scale_axis_index].screen_start.x +
+                model.handles[scale_axis_index].screen_end.x) * 0.5f,
+            (model.handles[scale_axis_index].screen_start.y +
+                model.handles[scale_axis_index].screen_end.y) * 0.5f};
+        HENKA_TEST_ASSERT(henka_gizmo_build_model(
+            &scale_camera,
+            viewport,
+            cube,
+            small_negative_transform,
+            HENKA_GIZMO_MODE_SCALE,
+            (henka_vec2){(float)viewport.x + screen_point.x, (float)viewport.y + screen_point.y},
+            1.0f,
+            &model) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.type == HENKA_GIZMO_HANDLE_SCALE_AXIS);
+        HENKA_TEST_ASSERT(hit.axis == HENKA_GIZMO_AXIS_X);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+        unsnapped.enabled = false;
+        small_scale_pointer = (henka_vec2){
+            drag.drag_center_screen.x +
+                drag.drag_axis_screen_direction.x * drag.drag_start_projection * 0.01f,
+            drag.drag_center_screen.y +
+                drag.drag_axis_screen_direction.y * drag.drag_start_projection * 0.01f};
+        transformed = small_negative_transform;
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &drag,
+            small_scale_pointer,
+            &unsnapped,
+            &transformed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, -0.01f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, small_negative_transform.scale.y, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, small_negative_transform.scale.z, 0.0001f);
+    }
+
+    {
+        henka_gizmo_drag_state overflow_drag;
+        henka_transform overflow_transform = henka_transform_identity();
+        henka_transform unchanged_transform = henka_transform_identity();
+
+        memset(&overflow_drag, 0, sizeof(overflow_drag));
+        overflow_drag.dragging = true;
+        overflow_drag.active_mode = HENKA_GIZMO_MODE_SCALE;
+        overflow_drag.active_axis = HENKA_GIZMO_AXIS_X;
+        overflow_drag.drag_start_transform = overflow_transform;
+        overflow_drag.drag_start_transform.scale.x = 3.0e38f;
+        overflow_drag.drag_axis_screen_direction = (henka_vec2){1.0f, 0.0f};
+        overflow_drag.drag_start_projection = 1.0f;
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &overflow_drag,
+            (henka_vec2){2.0f, 0.0f},
+            NULL,
+            &unchanged_transform) == HENKA_ERROR_NUMERIC_RANGE);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.x, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.y, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.z, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.x, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.y, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.z, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.w, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.x, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.y, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.z, 1.0f, 0.0001f);
+
+        overflow_drag.active_axis = HENKA_GIZMO_AXIS_UNIFORM;
+        overflow_drag.drag_start_transform.scale = (henka_vec3){3.0e38f, 3.0e38f, 3.0e38f};
+        unchanged_transform = henka_transform_identity();
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &overflow_drag,
+            (henka_vec2){2.0f, 0.0f},
+            NULL,
+            &unchanged_transform) == HENKA_ERROR_NUMERIC_RANGE);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.x, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.y, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.position.z, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.x, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.y, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.z, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.rotation.w, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.x, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.y, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(unchanged_transform.scale.z, 1.0f, 0.0001f);
+    }
+
     HENKA_TEST_ASSERT(henka_gizmo_build_model(
         &camera,
         viewport,
