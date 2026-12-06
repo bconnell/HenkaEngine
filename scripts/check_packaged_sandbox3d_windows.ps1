@@ -7372,6 +7372,13 @@ try {
         if ($restoreWindow -eq [System.IntPtr]::Zero) {
             throw "The persisted-authoring relaunch did not expose its own native editor window for background close interaction."
         }
+        $restoreWindowGeometry = Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow
+        Assert-HenkaAutomationBackground -Handle $restoreWindow
+        Write-Output ("[pass] Persisted-authoring relaunch window is visible outside the virtual desktop at {0},{1} ({2}x{3}) without foreground activation" -f `
+            $restoreWindowGeometry.X,
+            $restoreWindowGeometry.Y,
+            $restoreWindowGeometry.Width,
+            $restoreWindowGeometry.Height)
         Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess -Handle $restoreWindow -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -Description "Persisted native authoring relaunch"
         Close-HenkaCapturedProcess -CapturedProcess $startupRestoreCapture
         $startupRestoreCapture = $null

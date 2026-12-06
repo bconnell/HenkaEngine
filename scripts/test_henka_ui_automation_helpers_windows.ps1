@@ -208,6 +208,12 @@ try {
             throw "The persisted-authoring relaunch omitted required fresh-stream/real-close contract text: $requiredRelaunchContract"
         }
     }
+    $restoreOffscreenPlacement = $restoreBlock.IndexOf('Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow')
+    $restoreCloseInteraction = $restoreBlock.IndexOf('Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess')
+    if ($restoreOffscreenPlacement -lt 0 -or
+        $restoreCloseInteraction -le $restoreOffscreenPlacement) {
+        throw 'The persisted-authoring relaunch must place its own window outside the virtual desktop before background interaction.'
+    }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
     $reorderedTransition = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $reorderedTransitionLine
     if ($null -eq $reorderedTransition -or
