@@ -1237,6 +1237,7 @@ endif()
 henka_enable_project_warnings(henka_tests)
 
 add_test(NAME henka_tests COMMAND henka_tests)
+add_test(NAME henka_gizmo_tests COMMAND henka_tests --group gizmo)
 add_test(NAME henka_ui_font_tests COMMAND henka_tests --group ui_font)
 add_test(NAME henka_sandbox3d_editor_font_bootstrap_tests COMMAND henka_tests --group sandbox3d_editor_font_bootstrap)
 add_test(NAME henka_sandbox3d_automation_frame_capture_tests COMMAND henka_tests --group sandbox3d_automation_frame_capture)

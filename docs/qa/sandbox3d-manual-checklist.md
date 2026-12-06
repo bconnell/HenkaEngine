@@ -388,6 +388,8 @@ Mark each item as `Pass`, `Needs Review`, or `Fail`.
 - Viewport rotate gizmo works
 - Viewport scale gizmo works
 - Viewport uniform scale handle works
+- Viewport X, Y, and Z scale handles change only their matching local scale
+  component and follow the selected object's orientation
 - Visible handle and mouse alignment feel correct
 - Snap affects transform dragging
 - UI print object info works

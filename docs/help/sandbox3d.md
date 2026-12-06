@@ -429,7 +429,9 @@ The Viewport Tool section exposes:
 
 **Rotate** rotates the selected object around a world axis.
 
-**Scale** uses the center square for uniform scale in the current Sandbox path.
+**Scale** keeps the center square for uniform scale. Its X, Y, and Z axis
+handles change only the matching local scale component and follow the selected
+object's orientation.
 
 The Tools panel also provides snapping state and current move, rotate, and scale snap values.
 
@@ -442,6 +444,8 @@ In Select mode, dragging empty Scene View space beyond the small drag threshold 
 The transform gizmo:
 
 - uses viewport-relative framebuffer coordinates;
+- keeps the center scale handle for uniform scaling and provides local-axis X,
+  Y, and Z handles for per-component scale;
 - uses the same projected handle model for drawing and hit testing;
 - stays clipped to Scene View;
 - stops safely if the selected object becomes hidden or invalid;
@@ -1124,8 +1128,8 @@ progress.
 
 - Production panels can detach into native windows.
 - Scene View is not detachable yet.
-- Current viewport gizmo scope covers world-axis move, rotate, and uniform scale.
-- Per-axis scale handles remain unavailable.
+- Move and Rotate use world axes. Scale keeps its uniform center handle and
+  offers X, Y, and Z handles aligned to the selected object's local axes.
 - Manual desktop QA remains required for gizmo feel, hover clarity, orbit/pan feel, detached-window interaction, and general viewport ergonomics.
 
 ### Physics limits
