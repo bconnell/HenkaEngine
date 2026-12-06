@@ -933,6 +933,112 @@ function Send-HenkaBackgroundFramebufferClickAndWait {
     }
 }
 
+function Invoke-HenkaPackagedDirtySceneDiscardClose {
+    param(
+        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process,
+        [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$StderrPath,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+
+    if ($Handle -eq [System.IntPtr]::Zero -or $Process.HasExited) {
+        throw "$Description cannot close because its owned editor process or window is unavailable."
+    }
+    Assert-HenkaAutomationBackground -Handle $Handle
+    $closeRequestOffset = Get-FileLengthSafe -Path $StdoutPath
+    $closePosted = [NativeMethods]::PostMessage(
+        $Handle,
+        0x0010,
+        [System.IntPtr]::Zero,
+        [System.IntPtr]::Zero)
+    if (-not $closePosted) {
+        throw "$Description could not post WM_CLOSE to its owned editor window."
+    }
+
+    $closeDialogPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_dialog (?=[^\r\n]*(?<!\S)action=close(?=\s|\.))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $closeDialogPattern -StartingOffset $closeRequestOffset -TimeoutMilliseconds 10000)) {
+        throw "$Description did not expose the current product-owned close-confirmation dialog."
+    }
+    $closeDialogMatch = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $closeDialogPattern
+    $closeDialog = if ($null -eq $closeDialogMatch) {
+        $null
+    }
+    else {
+        ConvertFrom-HenkaSceneTransitionControlsLine -Line $closeDialogMatch.Value -EventName 'scene_transition_dialog' -Action 'close'
+    }
+    if ($null -eq $closeDialog -or
+        $closeDialog.scene_dirty -ne '1' -or
+        $closeDialog.action -ne 'close' -or
+        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_path) -or
+        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_name)) {
+        throw "$Description did not report the current dirty test scene in its close-confirmation dialog."
+    }
+
+    $closeContentWidth = [int]$closeDialog.content_width
+    $closeContentHeight = [int]$closeDialog.content_height
+    $closeDiscard = [PSCustomObject]@{
+        X = Convert-HenkaAutomationNumber $closeDialog.discard_x
+        Y = Convert-HenkaAutomationNumber $closeDialog.discard_y
+        Width = Convert-HenkaAutomationNumber $closeDialog.discard_width
+        Height = Convert-HenkaAutomationNumber $closeDialog.discard_height
+    }
+    if ($closeContentWidth -le 0 -or $closeContentHeight -le 0 -or
+        $closeDiscard.X -lt 0.0 -or $closeDiscard.Y -lt 0.0 -or
+        $closeDiscard.Width -le 0.0 -or $closeDiscard.Height -le 0.0 -or
+        ($closeDiscard.X + $closeDiscard.Width) -gt $closeContentWidth -or
+        ($closeDiscard.Y + $closeDiscard.Height) -gt $closeContentHeight) {
+        throw "$Description received a Discard target outside the visible packaged client area."
+    }
+
+    Assert-HenkaAutomationBackground -Handle $Handle
+    $closeDecisionOffset = Get-FileLengthSafe -Path $StdoutPath
+    Send-HenkaBackgroundFramebufferClickAndWait -Handle $Handle -FramebufferWidth $closeContentWidth -FramebufferHeight $closeContentHeight -FramebufferX ($closeDiscard.X + $closeDiscard.Width * 0.5) -FramebufferY ($closeDiscard.Y + $closeDiscard.Height * 0.5) -StdoutPath $StdoutPath -Description "$Description through its real close dialog"
+    $closeDecisionPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision (?=[^\r\n]*(?<!\S)action=close(?=\s|\.|$))(?=[^\r\n]*(?<!\S)choice=discard(?=\s|\.|$))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $closeDecisionPattern -StartingOffset $closeDecisionOffset -TimeoutMilliseconds 10000)) {
+        throw "$Description did not produce a fresh product-owned Discard decision."
+    }
+    $closeDecisionMatch = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $closeDecisionPattern
+    $closeDecisionFields = if ($null -eq $closeDecisionMatch) {
+        $null
+    }
+    else {
+        ConvertFrom-HenkaAutomationDiagnosticFields -Line $closeDecisionMatch.Value -EventName 'scene_transition_decision' -FieldNames @('action', 'choice') -RequiredFieldNames @('action', 'choice')
+    }
+    $closeDecision = if ($null -eq $closeDecisionFields) {
+        $null
+    }
+    else {
+        [pscustomobject]@{
+            Action = $closeDecisionFields.action
+            Choice = $closeDecisionFields.choice
+        }
+    }
+    Assert-HenkaStructuredState -Description "$Description selected Discard through the product confirmation" -Actual $closeDecision -Expected ([ordered]@{ Action = 'close'; Choice = 'discard' })
+
+    $closeResult = Get-HenkaSceneTransitionResultAfterOffset -Path $StdoutPath -Action 'close' -StartingOffset $closeDecisionOffset -TimeoutMilliseconds 10000
+    $expectedCloseResult = [ordered]@{
+        Action = 'close'
+        Result = '0'
+        ActiveName = $closeDialog.active_name
+        ActivePath = $closeDialog.active_path
+        ObjectCount = $closeDialog.object_count
+        SelectedEntity = $closeDialog.selected_entity
+    }
+    Assert-HenkaStructuredState -Description "$Description closed the exact scene shown in its confirmation" -Actual $closeResult -Expected $expectedCloseResult
+
+    if (-not $Process.WaitForExit(10000)) {
+        Stop-HenkaProcessTree -ProcessId $Process.Id
+        throw "$Description did not exit after its real Discard action; its owned process tree was terminated."
+    }
+    if ($Process.ExitCode -ne 0) {
+        throw "$Description exited with code $($Process.ExitCode) after its close-confirmation action."
+    }
+    Assert-FileContains -Path $StderrPath -Pattern 'leaving engine run loop' -Description "$Description run-loop shutdown"
+    Assert-FileContains -Path $StderrPath -Pattern 'memory shutdown clean: no active allocations tracked' -Description "$Description clean engine shutdown"
+    Write-Output "[pass] $Description resolved the real unsaved-scene prompt and shut down cleanly"
+}
+
 function Send-HenkaBackgroundFramebufferDrag {
     param(
         [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
@@ -7202,115 +7308,7 @@ try {
         -Description "Packaged generic native authoring visual proof"
 
     Write-Step "Checking clean close-window shutdown"
-    $closeRequestOffset = Get-FileLengthSafe -Path $stdoutPath
-    [NativeMethods]::PostMessage($mainWindowHandle, 0x0010, [System.IntPtr]::Zero, [System.IntPtr]::Zero) | Out-Null
-    $closeDialogPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_dialog (?=[^\r\n]*(?<!\S)action=close(?=\s|\.))[^\r\n]*$'
-    if (-not (Wait-FileContainsAfterOffset `
-            -Path $stdoutPath `
-            -Pattern $closeDialogPattern `
-            -StartingOffset $closeRequestOffset `
-            -TimeoutMilliseconds 10000)) {
-        throw "The real window-close request did not expose its current product-owned close-confirmation dialog."
-    }
-    $closeDialogMatch = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $closeDialogPattern
-    $closeDialog = if ($null -eq $closeDialogMatch) {
-        $null
-    }
-    else {
-        ConvertFrom-HenkaSceneTransitionControlsLine `
-            -Line $closeDialogMatch.Value `
-            -EventName 'scene_transition_dialog' `
-            -Action 'close'
-    }
-    if ($null -eq $closeDialog -or
-        $closeDialog.scene_dirty -ne '1' -or
-        $closeDialog.action -ne 'close' -or
-        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_path) -or
-        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_name)) {
-        throw "The close-confirmation dialog did not report the current dirty packaged test scene."
-    }
-    $closeContentWidth = [int]$closeDialog.content_width
-    $closeContentHeight = [int]$closeDialog.content_height
-    $closeDiscard = [PSCustomObject]@{
-        X = Convert-HenkaAutomationNumber $closeDialog.discard_x
-        Y = Convert-HenkaAutomationNumber $closeDialog.discard_y
-        Width = Convert-HenkaAutomationNumber $closeDialog.discard_width
-        Height = Convert-HenkaAutomationNumber $closeDialog.discard_height
-    }
-    if ($closeContentWidth -le 0 -or $closeContentHeight -le 0 -or
-        $closeDiscard.X -lt 0.0 -or $closeDiscard.Y -lt 0.0 -or
-        $closeDiscard.Width -le 0.0 -or $closeDiscard.Height -le 0.0 -or
-        ($closeDiscard.X + $closeDiscard.Width) -gt $closeContentWidth -or
-        ($closeDiscard.Y + $closeDiscard.Height) -gt $closeContentHeight) {
-        throw "The product-owned close-dialog Discard control is outside the visible packaged client area."
-    }
-    $closeDecisionOffset = Get-FileLengthSafe -Path $stdoutPath
-    Send-HenkaBackgroundFramebufferClickAndWait `
-        -Handle $mainWindowHandle `
-        -FramebufferWidth $closeContentWidth `
-        -FramebufferHeight $closeContentHeight `
-        -FramebufferX ($closeDiscard.X + $closeDiscard.Width * 0.5) `
-        -FramebufferY ($closeDiscard.Y + $closeDiscard.Height * 0.5) `
-        -StdoutPath $stdoutPath `
-        -Description "Discarding only the packaged test-owned unsaved scene through its real close dialog"
-    $closeDecisionPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision (?=[^\r\n]*(?<!\S)action=close(?=\s|\.|$))(?=[^\r\n]*(?<!\S)choice=discard(?=\s|\.|$))[^\r\n]*$'
-    if (-not (Wait-FileContainsAfterOffset `
-            -Path $stdoutPath `
-            -Pattern $closeDecisionPattern `
-            -StartingOffset $closeDecisionOffset `
-            -TimeoutMilliseconds 10000)) {
-        throw "The real close-dialog click did not produce a fresh product-owned discard decision."
-    }
-    $closeDecisionMatch = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $closeDecisionPattern
-    $closeDecisionFields = if ($null -eq $closeDecisionMatch) {
-        $null
-    }
-    else {
-        ConvertFrom-HenkaAutomationDiagnosticFields `
-            -Line $closeDecisionMatch.Value `
-            -EventName 'scene_transition_decision' `
-            -FieldNames @('action', 'choice') `
-            -RequiredFieldNames @('action', 'choice')
-    }
-    $closeDecision = if ($null -eq $closeDecisionFields) {
-        $null
-    }
-    else {
-        [pscustomobject]@{
-            Action = $closeDecisionFields.action
-            Choice = $closeDecisionFields.choice
-        }
-    }
-    Assert-HenkaStructuredState `
-        -Description "Packaged close confirmation selected its test-owned scene's Discard action" `
-        -Actual $closeDecision `
-        -Expected ([ordered]@{ Action = 'close'; Choice = 'discard' })
-    $closeResult = Get-HenkaSceneTransitionResultAfterOffset `
-        -Path $stdoutPath `
-        -Action 'close' `
-        -StartingOffset $closeDecisionOffset `
-        -TimeoutMilliseconds 10000
-    $expectedCloseResult = [ordered]@{
-        Action = 'close'
-        Result = '0'
-        ActiveName = $closeDialog.active_name
-        ActivePath = $closeDialog.active_path
-        ObjectCount = $closeDialog.object_count
-        SelectedEntity = $closeDialog.selected_entity
-    }
-    Assert-HenkaStructuredState `
-        -Description "Packaged close completed successfully for the scene shown in its confirmation" `
-        -Actual $closeResult `
-        -Expected $expectedCloseResult
-    if (-not $process.WaitForExit(10000)) {
-        Stop-HenkaProcessTree -ProcessId $process.Id
-        throw "The packaged sandbox did not exit within the expected time; its process tree was terminated."
-    }
-    if ($process.ExitCode -ne 0) {
-        throw "The packaged sandbox exited with code $($process.ExitCode) after its close-confirmation action."
-    }
-    Assert-FileContains -Path $stderrPath -Pattern "leaving engine run loop" -Description "Run loop shutdown log"
-    Assert-FileContains -Path $stderrPath -Pattern "memory shutdown clean: no active allocations tracked" -Description "Clean engine memory shutdown"
+    Invoke-HenkaPackagedDirtySceneDiscardClose -Process $process -Handle $mainWindowHandle -StdoutPath $stdoutPath -StderrPath $stderrPath -Description "Packaged Sandbox"
     if (-not (Try-AssertPathExists -Path $settingsPath -Description "Packaged settings file")) {
         Write-Output "[warn] Automated packaged close did not leave behind a settings file in this run. Manual packaged persistence QA is still needed."
     }
@@ -7320,70 +7318,87 @@ try {
     # relaunch must restore the same source context rather than expect the clean
     # default scene to recreate that entity implicitly.
     Write-Step "Checking persisted native authoring relaunch with the same showcase source"
-    $startupRestoreCapture = Start-HenkaCapturedProcess `
-        -FilePath $packagedExe `
-        -WorkingDirectory $packageRoot `
-        -Arguments $showcaseAuthoringLaunchArguments `
-        -StdoutPath $startupRestoreStdoutPath `
-        -StderrPath $startupRestoreStderrPath
-    $startupRestoreProcess = $startupRestoreCapture.Process
-    if (-not (Wait-FileContains `
-            -Path $startupRestoreStdoutPath `
-            -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated' `
-            -TimeoutMilliseconds 10000)) {
-        throw "The persisted-authoring relaunch did not use the isolated automation user-data authority."
-    }
-    if (-not (Wait-FileContains `
-            -Path $startupRestoreStdoutPath `
-            -Pattern "Native authoring startup restore: name=" `
-            -TimeoutMilliseconds 15000)) {
-        $restoreWindow = [NativeMethods]::FindProcessWindow(
-            [uint32]$startupRestoreProcess.Id,
-            "Henka Engine Sandbox 3D")
-        if ($restoreWindow -ne [System.IntPtr]::Zero) {
-            [NativeMethods]::PostMessage(
-                $restoreWindow,
-                0x0010,
-                [System.IntPtr]::Zero,
-                [System.IntPtr]::Zero) | Out-Null
+    $savedAutomationInputPath = $automationInputPath
+    $savedAutomationInputFile = $env:HENKA_AUTOMATION_INPUT_FILE
+    $savedCaptureOutputDirectory = $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY
+    $savedCaptureRequestFile = $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE
+    $startupRestoreAutomationPath = Join-Path $logDir ("startup-restore-automation-" + [guid]::NewGuid().ToString("N") + ".events")
+    try {
+        $restoreLogRoot = Get-Item -LiteralPath $logDir -Force -ErrorAction Stop
+        $restoreLogRootFull = [IO.Path]::GetFullPath($logDir).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        if (($restoreLogRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            (Test-Path -LiteralPath $startupRestoreAutomationPath)) {
+            throw "The persisted-authoring relaunch input root is redirected or its unique stream already exists."
         }
-        throw "A relaunch with the same showcase source did not restore the saved native source."
-    }
-    if (-not (Wait-FileContains `
-            -Path $startupRestoreStdoutPath `
-            -Pattern "Native authoring startup restore: material state restored.*pbr_state=restored" `
-            -TimeoutMilliseconds 3000)) {
-        $restoreWindow = [NativeMethods]::FindProcessWindow(
-            [uint32]$startupRestoreProcess.Id,
-            "Henka Engine Sandbox 3D")
-        if ($restoreWindow -ne [System.IntPtr]::Zero) {
-            [NativeMethods]::PostMessage(
-                $restoreWindow,
-                0x0010,
-                [System.IntPtr]::Zero,
-                [System.IntPtr]::Zero) | Out-Null
+        $restoreInputStream = [IO.File]::Open($startupRestoreAutomationPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+        $restoreInputStream.Dispose()
+        $restoreInputItem = Get-Item -LiteralPath $startupRestoreAutomationPath -Force -ErrorAction Stop
+        $restoreInputParent = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($startupRestoreAutomationPath)).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        if (($restoreInputItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            $restoreInputParent -ine $restoreLogRootFull -or
+            $restoreInputItem.Length -ne 0) {
+            throw "The persisted-authoring relaunch input stream is not a fresh, empty, direct child of its owned test root."
         }
-        throw "A relaunch with the same showcase source did not restore the saved native material sidecar."
-    }
-    $restoreWindow = [NativeMethods]::FindProcessWindow(
-        [uint32]$startupRestoreProcess.Id,
-        "Henka Engine Sandbox 3D")
-    if ($restoreWindow -ne [System.IntPtr]::Zero) {
-        [NativeMethods]::PostMessage(
-            $restoreWindow,
-            0x0010,
-            [System.IntPtr]::Zero,
-            [System.IntPtr]::Zero) | Out-Null
-    }
-    if (-not $startupRestoreProcess.WaitForExit(10000)) {
-        Stop-HenkaProcessTree -ProcessId $startupRestoreProcess.Id
-        throw "The persisted native authoring relaunch did not close cleanly; its process tree was terminated."
-    }
-    Close-HenkaCapturedProcess -CapturedProcess $startupRestoreCapture
-    $startupRestoreCapture = $null
-    $startupRestoreProcess = $null
-    Write-Output "[pass] Persisted native source and owned material restored after relaunch with the same showcase source"
 
+        $automationInputPath = $startupRestoreAutomationPath
+        $env:HENKA_AUTOMATION_INPUT_FILE = $startupRestoreAutomationPath
+        Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY -ErrorAction SilentlyContinue
+        Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
+        $startupRestoreCapture = Start-HenkaCapturedProcess -FilePath $packagedExe -WorkingDirectory $packageRoot -Arguments $showcaseAuthoringLaunchArguments -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath
+        $startupRestoreProcess = $startupRestoreCapture.Process
+        if (-not (Wait-FileContains -Path $startupRestoreStdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated' -TimeoutMilliseconds 10000)) {
+            throw "The persisted-authoring relaunch did not use the isolated automation user-data authority."
+        }
+        if (-not (Wait-FileContains -Path $startupRestoreStdoutPath -Pattern "Native authoring startup restore: name=" -TimeoutMilliseconds 15000)) {
+            throw "The packaged relaunch did not restore its persisted native authoring source."
+        }
+        if (-not (Wait-FileContains -Path $startupRestoreStdoutPath -Pattern "Native authoring startup restore: material state restored.*pbr_state=restored" -TimeoutMilliseconds 3000)) {
+            throw "The packaged relaunch did not restore its persisted native material sidecar."
+        }
+        if (Select-String -LiteralPath $startupRestoreStdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC input record=' -Quiet -ErrorAction SilentlyContinue) {
+            throw "The persisted-authoring relaunch consumed input before the checker sent a new close action."
+        }
+
+        $restoreWindow = [System.IntPtr]::Zero
+        for ($restoreWindowAttempt = 0; $restoreWindowAttempt -lt 50 -and $restoreWindow -eq [System.IntPtr]::Zero; ++$restoreWindowAttempt) {
+            if ($startupRestoreProcess.HasExited) {
+                throw "The persisted-authoring editor exited before its close-confirmation interaction."
+            }
+            $restoreWindow = [NativeMethods]::FindProcessWindow([uint32]$startupRestoreProcess.Id, "Henka Engine Sandbox 3D")
+            if ($restoreWindow -eq [System.IntPtr]::Zero) {
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if ($restoreWindow -eq [System.IntPtr]::Zero) {
+            throw "The persisted-authoring relaunch did not expose its own native editor window for background close interaction."
+        }
+        Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess -Handle $restoreWindow -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -Description "Persisted native authoring relaunch"
+        Close-HenkaCapturedProcess -CapturedProcess $startupRestoreCapture
+        $startupRestoreCapture = $null
+        $startupRestoreProcess = $null
+        Write-Output "[pass] Persisted native source and owned material restored after relaunch; the fresh input stream contained no replayed events"
+    }
+    finally {
+        $automationInputPath = $savedAutomationInputPath
+        if ($null -eq $savedAutomationInputFile) {
+            Remove-Item Env:HENKA_AUTOMATION_INPUT_FILE -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:HENKA_AUTOMATION_INPUT_FILE = $savedAutomationInputFile
+        }
+        if ($null -eq $savedCaptureOutputDirectory) {
+            Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY = $savedCaptureOutputDirectory
+        }
+        if ($null -eq $savedCaptureRequestFile) {
+            Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE = $savedCaptureRequestFile
+        }
+    }
     Write-Step "Checking persisted live workspace settings recovery"
     $persistenceSmoke = Invoke-HenkaNativeCapture `
         -FilePath $packagedExe `

@@ -185,6 +185,29 @@ try {
         $null -ne $ambiguousCompactCloseDiscard) {
         throw 'The compact close/discard decision was not parsed, or ambiguous decision state was accepted.'
     }
+    $packagedCheckerPath = Join-Path $RepositoryRoot 'scripts/check_packaged_sandbox3d_windows.ps1'
+    $packagedCheckerSource = [IO.File]::ReadAllText($packagedCheckerPath)
+    $closeHelperDefinitionCount = [regex]::Matches($packagedCheckerSource, '(?m)^function Invoke-HenkaPackagedDirtySceneDiscardClose \{').Count
+    $closeHelperCallCount = [regex]::Matches($packagedCheckerSource, '(?m)^\s+Invoke-HenkaPackagedDirtySceneDiscardClose\s+-Process').Count
+    $restoreBlockStart = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted native authoring relaunch with the same showcase source"')
+    $restoreBlockEnd = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted live workspace settings recovery"', $restoreBlockStart)
+    if ($closeHelperDefinitionCount -ne 1 -or $closeHelperCallCount -ne 2 -or
+        $restoreBlockStart -lt 0 -or $restoreBlockEnd -le $restoreBlockStart) {
+        throw 'Both packaged editor sessions must use the one canonical dirty-scene close workflow.'
+    }
+    $restoreBlock = $packagedCheckerSource.Substring($restoreBlockStart, $restoreBlockEnd - $restoreBlockStart)
+    foreach ($requiredRelaunchContract in @(
+        'startup-restore-automation-',
+        '$env:HENKA_AUTOMATION_INPUT_FILE = $startupRestoreAutomationPath',
+        'Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY',
+        'Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE',
+        'input record=',
+        'Invoke-HenkaPackagedDirtySceneDiscardClose'
+    )) {
+        if (-not $restoreBlock.Contains($requiredRelaunchContract)) {
+            throw "The persisted-authoring relaunch omitted required fresh-stream/real-close contract text: $requiredRelaunchContract"
+        }
+    }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
     $reorderedTransition = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $reorderedTransitionLine
     if ($null -eq $reorderedTransition -or
