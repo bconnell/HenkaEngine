@@ -168,6 +168,78 @@ try {
         $transitionDecision.ScriptAssetPath -ne 'Scripts/Close Draft.hks') {
         throw 'The scene-transition decision parser did not preserve the actual packaged cancellation state.'
     }
+    $compactCloseDiscardLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=close choice=discard.'
+    $compactCloseDiscard = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $compactCloseDiscardLine `
+        -EventName 'scene_transition_decision' `
+        -FieldNames @('action', 'choice') `
+        -RequiredFieldNames @('action', 'choice')
+    $ambiguousCompactCloseDiscard = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=close choice=discard choice=save.' `
+        -EventName 'scene_transition_decision' `
+        -FieldNames @('action', 'choice') `
+        -RequiredFieldNames @('action', 'choice')
+    if ($null -eq $compactCloseDiscard -or
+        $compactCloseDiscard.action -ne 'close' -or
+        $compactCloseDiscard.choice -ne 'discard' -or
+        $null -ne $ambiguousCompactCloseDiscard) {
+        throw 'The compact close/discard decision was not parsed, or ambiguous decision state was accepted.'
+    }
+    $packagedCheckerPath = Join-Path $RepositoryRoot 'scripts/check_packaged_sandbox3d_windows.ps1'
+    $packagedCheckerSource = [IO.File]::ReadAllText($packagedCheckerPath)
+    $closeHelperDefinitionCount = [regex]::Matches($packagedCheckerSource, '(?m)^function Invoke-HenkaPackagedDirtySceneDiscardClose \{').Count
+    $closeHelperCallCount = [regex]::Matches($packagedCheckerSource, '(?m)^\s+Invoke-HenkaPackagedDirtySceneDiscardClose\s+-CapturedProcess').Count
+    $restoreBlockStart = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted native authoring relaunch with the same showcase source"')
+    $restoreBlockEnd = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted live workspace settings recovery"', $restoreBlockStart)
+    $closeHelperStart = $packagedCheckerSource.IndexOf('function Invoke-HenkaPackagedDirtySceneDiscardClose {')
+    $closeHelperEnd = $packagedCheckerSource.IndexOf('function Send-HenkaBackgroundFramebufferDrag {', $closeHelperStart)
+    if ($closeHelperDefinitionCount -ne 1 -or $closeHelperCallCount -ne 2 -or
+        $restoreBlockStart -lt 0 -or $restoreBlockEnd -le $restoreBlockStart -or
+        $closeHelperStart -lt 0 -or $closeHelperEnd -le $closeHelperStart) {
+        throw 'Both packaged editor sessions must use the one canonical dirty-scene close workflow.'
+    }
+    $closeHelperBlock = $packagedCheckerSource.Substring($closeHelperStart, $closeHelperEnd - $closeHelperStart)
+    $closeWaitForDrain = $closeHelperBlock.IndexOf('$CapturedProcess.WaitForExit(10000)')
+    $closeShutdownDiagnostic = $closeHelperBlock.IndexOf("Assert-FileContains -Path `$StderrPath -Pattern 'leaving engine run loop'")
+    if (-not $closeHelperBlock.Contains('[object]$CapturedProcess') -or
+        $closeWaitForDrain -lt 0 -or
+        $closeHelperBlock.Contains('$Process.WaitForExit(') -or
+        $closeShutdownDiagnostic -le $closeWaitForDrain) {
+        throw 'Packaged close must drain the captured process asynchronous output before asserting final shutdown diagnostics.'
+    }
+    $restoreBlock = $packagedCheckerSource.Substring($restoreBlockStart, $restoreBlockEnd - $restoreBlockStart)
+    foreach ($requiredRelaunchContract in @(
+        'startup-restore-automation-',
+        '$env:HENKA_AUTOMATION_INPUT_FILE = $startupRestoreAutomationPath',
+        'Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY',
+        'Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE',
+        'input record=',
+        'Invoke-HenkaPackagedDirtySceneDiscardClose'
+    )) {
+        if (-not $restoreBlock.Contains($requiredRelaunchContract)) {
+            throw "The persisted-authoring relaunch omitted required fresh-stream/real-close contract text: $requiredRelaunchContract"
+        }
+    }
+    $restoreLaunchMatch = [regex]::Match($restoreBlock, '(?m)^\s*\$startupRestoreCapture = Start-HenkaCapturedProcess[^\r\n]*')
+    if (-not $restoreLaunchMatch.Success -or
+        $restoreLaunchMatch.Value -notmatch '(?:^|\s)-StartHidden(?:\s|$)') {
+        throw 'The persisted-authoring relaunch must use the captured-process hidden mode so its already-hidden SDL window is not shown minimized.'
+    }
+    $restoreHiddenStartup = $restoreBlock.IndexOf('window_start_hidden=1')
+    $restoreWindowLookup = $restoreBlock.IndexOf('[NativeMethods]::FindProcessWindow')
+    $restoreBackgroundAssertion = $restoreBlock.IndexOf('Assert-HenkaAutomationBackground -Handle $restoreWindow')
+    $restoreWindowShow = $restoreBlock.IndexOf('Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow')
+    $restoreStartupWait = $restoreBlock.IndexOf('Wait-FileContains -Path $startupRestoreStdoutPath')
+    $restoreCloseInteraction = $restoreBlock.IndexOf('Invoke-HenkaPackagedDirtySceneDiscardClose -CapturedProcess $startupRestoreCapture')
+    if ($restoreHiddenStartup -lt 0 -or
+        $restoreWindowLookup -lt 0 -or
+        $restoreHiddenStartup -ge $restoreWindowLookup -or
+        $restoreBackgroundAssertion -le $restoreWindowLookup -or
+        $restoreWindowShow -ge 0 -or
+        $restoreStartupWait -le $restoreBackgroundAssertion -or
+        $restoreCloseInteraction -le $restoreBackgroundAssertion) {
+        throw 'The persisted-authoring relaunch must confirm hidden startup, retain background ownership, and close through application-local input without showing or activating its window.'
+    }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
     $reorderedTransition = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $reorderedTransitionLine
     if ($null -eq $reorderedTransition -or
