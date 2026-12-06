@@ -208,6 +208,11 @@ try {
             throw "The persisted-authoring relaunch omitted required fresh-stream/real-close contract text: $requiredRelaunchContract"
         }
     }
+    $restoreLaunchMatch = [regex]::Match($restoreBlock, '(?m)^\s*\$startupRestoreCapture = Start-HenkaCapturedProcess[^\r\n]*')
+    if (-not $restoreLaunchMatch.Success -or
+        $restoreLaunchMatch.Value -notmatch '(?:^|\s)-StartHidden(?:\s|$)') {
+        throw 'The persisted-authoring relaunch must use the captured-process hidden mode so its already-hidden SDL window is not shown minimized.'
+    }
     $restoreHiddenStartup = $restoreBlock.IndexOf('window_start_hidden=1')
     $restoreWindowLookup = $restoreBlock.IndexOf('[NativeMethods]::FindProcessWindow')
     $restoreBackgroundAssertion = $restoreBlock.IndexOf('Assert-HenkaAutomationBackground -Handle $restoreWindow')

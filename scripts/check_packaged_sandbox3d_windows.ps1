@@ -7344,7 +7344,7 @@ try {
         $env:HENKA_AUTOMATION_INPUT_FILE = $startupRestoreAutomationPath
         Remove-Item Env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY -ErrorAction SilentlyContinue
         Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
-        $startupRestoreCapture = Start-HenkaCapturedProcess -FilePath $packagedExe -WorkingDirectory $packageRoot -Arguments $showcaseAuthoringLaunchArguments -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath
+        $startupRestoreCapture = Start-HenkaCapturedProcess -FilePath $packagedExe -WorkingDirectory $packageRoot -Arguments $showcaseAuthoringLaunchArguments -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -StartHidden
         $startupRestoreProcess = $startupRestoreCapture.Process
         if (-not (Wait-FileContains `
                 -Path $startupRestoreStdoutPath `
