@@ -165,7 +165,7 @@ function Invoke-PackagedTransformInspectorWorkflow {
         -FramebufferHeight $FramebufferHeight `
         -FramebufferX $detailsScrollX `
         -FramebufferY $detailsScrollY `
-        -WheelDelta 1 `
+        -WheelDelta -1 `
         -TimeoutMilliseconds 3000
     if (-not (Wait-FileContainsAfterOffset `
             -Path $StdoutPath `

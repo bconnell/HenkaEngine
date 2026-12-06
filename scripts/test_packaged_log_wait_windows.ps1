@@ -310,7 +310,7 @@ try {
         $scrollContract = $Source.Substring($scrollIndex, $dirtyWaitIndex - $scrollIndex)
         return $scrollContract.Contains('-FramebufferX $detailsScrollX') -and
             $scrollContract.Contains('-FramebufferY $detailsScrollY') -and
-            $scrollContract.Contains('-WheelDelta 1') -and
+            $scrollContract.Contains('-WheelDelta -1') -and
             $scrollContract.Contains('-TimeoutMilliseconds 3000')
     }
 
