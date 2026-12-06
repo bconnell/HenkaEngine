@@ -224,10 +224,6 @@ function Invoke-PackagedTransformInspectorWorkflow {
     }
     Write-Output '[pass] Real packaged transform edit changed the canonical live object transform'
 
-    $commitCountBeforeRevert = [Regex]::Matches(
-        [IO.File]::ReadAllText($StdoutPath),
-        '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity,
-        [Text.RegularExpressions.RegexOptions]::Multiline).Count
     $row = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
     if ($null -eq $row) {
         throw 'Transform Position geometry disappeared before the Revert interaction.'
@@ -280,12 +276,13 @@ function Invoke-PackagedTransformInspectorWorkflow {
             -TimeoutMilliseconds 3000)) {
         throw 'A real Revert click did not discard the pending edit and restore the committed value.'
     }
-    $commitCountAfterRevert = [Regex]::Matches(
-        [IO.File]::ReadAllText($StdoutPath),
-        '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity,
-        [Text.RegularExpressions.RegexOptions]::Multiline).Count
-    if ($commitCountAfterRevert -ne $commitCountBeforeRevert) {
-        throw 'Revert unexpectedly published a second canonical transform commit.'
+    $revertCommitPattern = '^HENKA_AUTOMATION_DIAGNOSTIC transform_commit entity=' + $entity + ' position='
+    if (Wait-FileContainsAfterOffset `
+            -Path $StdoutPath `
+            -Pattern $revertCommitPattern `
+            -StartingOffset $revertOffset `
+            -TimeoutMilliseconds 1000) {
+        throw 'Revert unexpectedly published a new canonical transform commit.'
     }
     Assert-HenkaAutomationBackground -Handle $Handle
     Save-WindowScreenshot `

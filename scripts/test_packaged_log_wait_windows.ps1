@@ -347,6 +347,46 @@ try {
     }
     Write-Output "[pass] Transform Inspector reaches the lower action row through bounded, consumption-confirmed Object Details scrolling; missing-scroll and single-scroll negative controls are rejected"
 
+    function Test-PackagedTransformRevertCommitContract {
+        param([Parameter(Mandatory = $true)][string]$Source)
+
+        if ($Source -match '\[(?:System\.)?IO\.File\]::ReadAllText\s*\(\s*\$StdoutPath\s*\)') {
+            return $false
+        }
+        $revertOffsetIndex = $Source.IndexOf(
+            '$revertOffset = Get-FileLengthSafe -Path $StdoutPath',
+            [StringComparison]::Ordinal)
+        if ($revertOffsetIndex -lt 0) {
+            return $false
+        }
+        $revertEndIndex = $Source.IndexOf(
+            'Assert-HenkaAutomationBackground -Handle $Handle',
+            $revertOffsetIndex,
+            [StringComparison]::Ordinal)
+        if ($revertEndIndex -le $revertOffsetIndex) {
+            return $false
+        }
+        $revertSource = $Source.Substring($revertOffsetIndex, $revertEndIndex - $revertOffsetIndex)
+        return $revertSource.Contains('$revertCommitPattern =') -and
+            $revertSource.Contains('transform_commit entity=') -and
+            $revertSource.Contains('Wait-FileContainsAfterOffset') -and
+            $revertSource.Contains('-Pattern $revertCommitPattern') -and
+            $revertSource.Contains('-StartingOffset $revertOffset') -and
+            $revertSource.Contains('-TimeoutMilliseconds 1000') -and
+            $revertSource.Contains('Revert unexpectedly published a new canonical transform commit.')
+    }
+
+    if (-not (Test-PackagedTransformRevertCommitContract -Source $transformInspectorSource)) {
+        throw "The packaged Transform Inspector must verify Revert through the bounded shared log reader, without exclusive whole-file reads while Sandbox is writing."
+    }
+    $missingRevertCommitWait = $transformInspectorSource.Replace(
+        'Wait-FileContainsAfterOffset',
+        'Missing-Revert-Commit-Wait')
+    if (Test-PackagedTransformRevertCommitContract -Source $missingRevertCommitWait) {
+        throw "The Transform Inspector revert-log regression accepted a workflow with the concurrent-safe commit check removed."
+    }
+    Write-Output "[pass] Transform Inspector verifies Revert without exclusive whole-log reads; missing-check negative control is rejected"
+
     $prefix = "earlier product output`r`n"
     [System.IO.File]::WriteAllText($logPath, $prefix, $encoding)
     $startingOffset = (Get-Item -LiteralPath $logPath).Length
