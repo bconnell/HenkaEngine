@@ -7346,6 +7346,26 @@ try {
         Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
         $startupRestoreCapture = Start-HenkaCapturedProcess -FilePath $packagedExe -WorkingDirectory $packageRoot -Arguments $showcaseAuthoringLaunchArguments -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath
         $startupRestoreProcess = $startupRestoreCapture.Process
+        $restoreWindow = [System.IntPtr]::Zero
+        for ($restoreWindowAttempt = 0; $restoreWindowAttempt -lt 50 -and $restoreWindow -eq [System.IntPtr]::Zero; ++$restoreWindowAttempt) {
+            if ($startupRestoreProcess.HasExited) {
+                throw "The persisted-authoring editor exited before exposing its native window for background placement."
+            }
+            $restoreWindow = [NativeMethods]::FindProcessWindow([uint32]$startupRestoreProcess.Id, "Henka Engine Sandbox 3D")
+            if ($restoreWindow -eq [System.IntPtr]::Zero) {
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if ($restoreWindow -eq [System.IntPtr]::Zero) {
+            throw "The persisted-authoring relaunch did not expose its own native editor window for background placement."
+        }
+        $restoreWindowGeometry = Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow
+        Assert-HenkaAutomationBackground -Handle $restoreWindow
+        Write-Output ("[pass] Persisted-authoring relaunch window is visible outside the virtual desktop at {0},{1} ({2}x{3}) without foreground activation" -f `
+            $restoreWindowGeometry.X,
+            $restoreWindowGeometry.Y,
+            $restoreWindowGeometry.Width,
+            $restoreWindowGeometry.Height)
         if (-not (Wait-FileContains -Path $startupRestoreStdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated' -TimeoutMilliseconds 10000)) {
             throw "The persisted-authoring relaunch did not use the isolated automation user-data authority."
         }
@@ -7359,26 +7379,6 @@ try {
             throw "The persisted-authoring relaunch consumed input before the checker sent a new close action."
         }
 
-        $restoreWindow = [System.IntPtr]::Zero
-        for ($restoreWindowAttempt = 0; $restoreWindowAttempt -lt 50 -and $restoreWindow -eq [System.IntPtr]::Zero; ++$restoreWindowAttempt) {
-            if ($startupRestoreProcess.HasExited) {
-                throw "The persisted-authoring editor exited before its close-confirmation interaction."
-            }
-            $restoreWindow = [NativeMethods]::FindProcessWindow([uint32]$startupRestoreProcess.Id, "Henka Engine Sandbox 3D")
-            if ($restoreWindow -eq [System.IntPtr]::Zero) {
-                Start-Sleep -Milliseconds 100
-            }
-        }
-        if ($restoreWindow -eq [System.IntPtr]::Zero) {
-            throw "The persisted-authoring relaunch did not expose its own native editor window for background close interaction."
-        }
-        $restoreWindowGeometry = Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow
-        Assert-HenkaAutomationBackground -Handle $restoreWindow
-        Write-Output ("[pass] Persisted-authoring relaunch window is visible outside the virtual desktop at {0},{1} ({2}x{3}) without foreground activation" -f `
-            $restoreWindowGeometry.X,
-            $restoreWindowGeometry.Y,
-            $restoreWindowGeometry.Width,
-            $restoreWindowGeometry.Height)
         Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess -Handle $restoreWindow -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -Description "Persisted native authoring relaunch"
         Close-HenkaCapturedProcess -CapturedProcess $startupRestoreCapture
         $startupRestoreCapture = $null
