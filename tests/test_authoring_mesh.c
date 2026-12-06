@@ -4856,6 +4856,72 @@ cleanup:
     return result ? 1 : fail("face-region extrusion");
 }
 
+static int test_face_region_extrude_allocation_tracks_selected_corners(void)
+{
+    const henka_authoring_mesh_desc desc = {
+        8U, 16U, 8U, HENKA_AUTHORING_MESH_HARD_MAX_VERTICES};
+    const size_t max_workspace_request_bytes =
+        ((size_t)desc.max_face_corners * sizeof(henka_vec2)) / 2U;
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_mesh* baseline = NULL;
+    henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_modeling_report report;
+    henka_authoring_mesh_counts before;
+    henka_authoring_mesh_counts after;
+    henka_result operation_result;
+
+    if (henka_authoring_mesh_create_plane(&desc, 2.0f, 2.0f, &mesh) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_id_at(mesh, 0U, &face_id) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    before = henka_authoring_mesh_get_counts(mesh);
+    /* This is below one maximum-capacity UV array, but above one quad's workspace. */
+    henka_memory_test_fail_larger_than(max_workspace_request_bytes);
+    operation_result = henka_authoring_mesh_extrude_face_region(
+        mesh, &face_id, 1U, 0.5f, &report);
+    henka_memory_test_disable_failures();
+    after = henka_authoring_mesh_get_counts(mesh);
+    if (operation_result != HENKA_SUCCESS || !report.changed ||
+        after.vertices != before.vertices + 4U ||
+        after.faces != before.faces + 5U ||
+        !henka_authoring_mesh_validate(mesh))
+    {
+        goto cleanup;
+    }
+
+    henka_authoring_mesh_destroy(mesh);
+    mesh = NULL;
+    if (henka_authoring_mesh_create_plane(&desc, 2.0f, 2.0f, &mesh) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_id_at(mesh, 0U, &face_id) != HENKA_SUCCESS ||
+        henka_authoring_mesh_clone(mesh, &baseline) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    before = henka_authoring_mesh_get_counts(mesh);
+    henka_memory_test_fail_larger_than(1U);
+    operation_result = henka_authoring_mesh_extrude_face_region(
+        mesh, &face_id, 1U, 0.5f, &report);
+    henka_memory_test_disable_failures();
+    after = henka_authoring_mesh_get_counts(mesh);
+    if (operation_result != HENKA_ERROR_OUT_OF_MEMORY || report.changed ||
+        memcmp(&before, &after, sizeof(before)) != 0 ||
+        !test_authoring_mesh_content_equal(mesh, baseline))
+    {
+        goto cleanup;
+    }
+
+    henka_authoring_mesh_destroy(baseline);
+    henka_authoring_mesh_destroy(mesh);
+    return 1;
+
+cleanup:
+    henka_memory_test_disable_failures();
+    henka_authoring_mesh_destroy(baseline);
+    henka_authoring_mesh_destroy(mesh);
+    return fail("face-region extrusion allocation follows selected corners");
+}
+
 static int test_face_flip_operation(void)
 {
     henka_authoring_mesh_desc desc = henka_authoring_mesh_desc_default();
@@ -17053,7 +17119,9 @@ int main(void)
         test_rejection_and_tombstones() &&
         test_history_and_persistence() && test_modeling_operations() && test_face_flip_operation() &&
         test_face_flip_batch_operation() &&
-        test_face_region_extrude_operation() && test_poke_face_operation() &&
+        test_face_region_extrude_operation() &&
+        test_face_region_extrude_allocation_tracks_selected_corners() &&
+        test_poke_face_operation() &&
         test_poke_faces_operation() &&
         test_triangulate_face_operation() &&
         test_triangulate_face_on_closed_mesh_operation() &&

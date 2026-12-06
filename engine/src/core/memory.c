@@ -21,6 +21,7 @@ typedef _Atomic(size_t) henka_memory_counter;
 
 static henka_memory_counter g_allocation_count = 0U;
 static henka_memory_counter g_test_allocations_before_failure = SIZE_MAX;
+static henka_memory_counter g_test_maximum_allocation_bytes = SIZE_MAX;
 
 static size_t henka_memory_counter_load(const henka_memory_counter* counter)
 {
@@ -96,8 +97,14 @@ static void henka_memory_decrement_allocation_count(void)
     }
 }
 
-static int henka_memory_test_should_fail(void)
+static int henka_memory_test_should_fail(size_t requested_bytes)
 {
+    if (requested_bytes > henka_memory_counter_load(
+            &g_test_maximum_allocation_bytes))
+    {
+        return 1;
+    }
+
     size_t remaining = henka_memory_counter_load(
         &g_test_allocations_before_failure);
 
@@ -128,10 +135,20 @@ void henka_memory_test_fail_after(size_t successful_allocations)
         successful_allocations);
 }
 
+void henka_memory_test_fail_larger_than(size_t maximum_request_bytes)
+{
+    henka_memory_counter_store(
+        &g_test_maximum_allocation_bytes,
+        maximum_request_bytes);
+}
+
 void henka_memory_test_disable_failures(void)
 {
     henka_memory_counter_store(
         &g_test_allocations_before_failure,
+        SIZE_MAX);
+    henka_memory_counter_store(
+        &g_test_maximum_allocation_bytes,
         SIZE_MAX);
 }
 
@@ -139,7 +156,7 @@ void* henka_malloc(size_t size)
 {
     void* pointer;
 
-    if (henka_memory_test_should_fail())
+    if (henka_memory_test_should_fail(size))
     {
         return NULL;
     }
@@ -156,8 +173,10 @@ void* henka_malloc(size_t size)
 void* henka_calloc(size_t count, size_t size)
 {
     void* pointer;
+    const size_t requested_bytes =
+        size != 0U && count > SIZE_MAX / size ? SIZE_MAX : count * size;
 
-    if (henka_memory_test_should_fail())
+    if (henka_memory_test_should_fail(requested_bytes))
     {
         return NULL;
     }
@@ -175,7 +194,7 @@ void* henka_realloc(void* pointer, size_t size)
 {
     void* resized;
 
-    if (size > 0U && henka_memory_test_should_fail())
+    if (size > 0U && henka_memory_test_should_fail(size))
     {
         return NULL;
     }
