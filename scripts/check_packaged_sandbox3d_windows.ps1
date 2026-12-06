@@ -935,14 +935,15 @@ function Send-HenkaBackgroundFramebufferClickAndWait {
 
 function Invoke-HenkaPackagedDirtySceneDiscardClose {
     param(
-        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process,
+        [Parameter(Mandatory = $true)][object]$CapturedProcess,
         [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
         [Parameter(Mandatory = $true)][string]$StdoutPath,
         [Parameter(Mandatory = $true)][string]$StderrPath,
         [Parameter(Mandatory = $true)][string]$Description
     )
 
-    if ($Handle -eq [System.IntPtr]::Zero -or $Process.HasExited) {
+    $Process = if ($null -eq $CapturedProcess) { $null } else { $CapturedProcess.Process }
+    if ($null -eq $Process -or $Handle -eq [System.IntPtr]::Zero -or $Process.HasExited) {
         throw "$Description cannot close because its owned editor process or window is unavailable."
     }
     Assert-HenkaAutomationBackground -Handle $Handle
@@ -1027,9 +1028,11 @@ function Invoke-HenkaPackagedDirtySceneDiscardClose {
     }
     Assert-HenkaStructuredState -Description "$Description closed the exact scene shown in its confirmation" -Actual $closeResult -Expected $expectedCloseResult
 
-    if (-not $Process.WaitForExit(10000)) {
+    if (-not $CapturedProcess.WaitForExit(10000)) {
         Stop-HenkaProcessTree -ProcessId $Process.Id
-        throw "$Description did not exit after its real Discard action; its owned process tree was terminated."
+        if (-not $CapturedProcess.WaitForExit(5000)) {
+            throw "$Description did not exit after its real Discard action; its owned process tree was terminated."
+        }
     }
     if ($Process.ExitCode -ne 0) {
         throw "$Description exited with code $($Process.ExitCode) after its close-confirmation action."
@@ -7308,7 +7311,7 @@ try {
         -Description "Packaged generic native authoring visual proof"
 
     Write-Step "Checking clean close-window shutdown"
-    Invoke-HenkaPackagedDirtySceneDiscardClose -Process $process -Handle $mainWindowHandle -StdoutPath $stdoutPath -StderrPath $stderrPath -Description "Packaged Sandbox"
+    Invoke-HenkaPackagedDirtySceneDiscardClose -CapturedProcess $capturedProcess -Handle $mainWindowHandle -StdoutPath $stdoutPath -StderrPath $stderrPath -Description "Packaged Sandbox"
     if (-not (Try-AssertPathExists -Path $settingsPath -Description "Packaged settings file")) {
         Write-Output "[warn] Automated packaged close did not leave behind a settings file in this run. Manual packaged persistence QA is still needed."
     }
@@ -7380,7 +7383,7 @@ try {
             throw "The persisted-authoring relaunch consumed input before the checker sent a new close action."
         }
 
-        Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess -Handle $restoreWindow -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -Description "Persisted native authoring relaunch"
+        Invoke-HenkaPackagedDirtySceneDiscardClose -CapturedProcess $startupRestoreCapture -Handle $restoreWindow -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath -Description "Persisted native authoring relaunch"
         Close-HenkaCapturedProcess -CapturedProcess $startupRestoreCapture
         $startupRestoreCapture = $null
         $startupRestoreProcess = $null

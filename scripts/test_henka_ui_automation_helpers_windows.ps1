@@ -188,12 +188,24 @@ try {
     $packagedCheckerPath = Join-Path $RepositoryRoot 'scripts/check_packaged_sandbox3d_windows.ps1'
     $packagedCheckerSource = [IO.File]::ReadAllText($packagedCheckerPath)
     $closeHelperDefinitionCount = [regex]::Matches($packagedCheckerSource, '(?m)^function Invoke-HenkaPackagedDirtySceneDiscardClose \{').Count
-    $closeHelperCallCount = [regex]::Matches($packagedCheckerSource, '(?m)^\s+Invoke-HenkaPackagedDirtySceneDiscardClose\s+-Process').Count
+    $closeHelperCallCount = [regex]::Matches($packagedCheckerSource, '(?m)^\s+Invoke-HenkaPackagedDirtySceneDiscardClose\s+-CapturedProcess').Count
     $restoreBlockStart = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted native authoring relaunch with the same showcase source"')
     $restoreBlockEnd = $packagedCheckerSource.IndexOf('Write-Step "Checking persisted live workspace settings recovery"', $restoreBlockStart)
+    $closeHelperStart = $packagedCheckerSource.IndexOf('function Invoke-HenkaPackagedDirtySceneDiscardClose {')
+    $closeHelperEnd = $packagedCheckerSource.IndexOf('function Send-HenkaBackgroundFramebufferDrag {', $closeHelperStart)
     if ($closeHelperDefinitionCount -ne 1 -or $closeHelperCallCount -ne 2 -or
-        $restoreBlockStart -lt 0 -or $restoreBlockEnd -le $restoreBlockStart) {
+        $restoreBlockStart -lt 0 -or $restoreBlockEnd -le $restoreBlockStart -or
+        $closeHelperStart -lt 0 -or $closeHelperEnd -le $closeHelperStart) {
         throw 'Both packaged editor sessions must use the one canonical dirty-scene close workflow.'
+    }
+    $closeHelperBlock = $packagedCheckerSource.Substring($closeHelperStart, $closeHelperEnd - $closeHelperStart)
+    $closeWaitForDrain = $closeHelperBlock.IndexOf('$CapturedProcess.WaitForExit(10000)')
+    $closeShutdownDiagnostic = $closeHelperBlock.IndexOf("Assert-FileContains -Path `$StderrPath -Pattern 'leaving engine run loop'")
+    if (-not $closeHelperBlock.Contains('[object]$CapturedProcess') -or
+        $closeWaitForDrain -lt 0 -or
+        $closeHelperBlock.Contains('$Process.WaitForExit(') -or
+        $closeShutdownDiagnostic -le $closeWaitForDrain) {
+        throw 'Packaged close must drain the captured process asynchronous output before asserting final shutdown diagnostics.'
     }
     $restoreBlock = $packagedCheckerSource.Substring($restoreBlockStart, $restoreBlockEnd - $restoreBlockStart)
     foreach ($requiredRelaunchContract in @(
@@ -218,7 +230,7 @@ try {
     $restoreBackgroundAssertion = $restoreBlock.IndexOf('Assert-HenkaAutomationBackground -Handle $restoreWindow')
     $restoreWindowShow = $restoreBlock.IndexOf('Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow')
     $restoreStartupWait = $restoreBlock.IndexOf('Wait-FileContains -Path $startupRestoreStdoutPath')
-    $restoreCloseInteraction = $restoreBlock.IndexOf('Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess')
+    $restoreCloseInteraction = $restoreBlock.IndexOf('Invoke-HenkaPackagedDirtySceneDiscardClose -CapturedProcess $startupRestoreCapture')
     if ($restoreHiddenStartup -lt 0 -or
         $restoreWindowLookup -lt 0 -or
         $restoreHiddenStartup -ge $restoreWindowLookup -or
