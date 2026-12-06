@@ -208,14 +208,20 @@ try {
             throw "The persisted-authoring relaunch omitted required fresh-stream/real-close contract text: $requiredRelaunchContract"
         }
     }
-    $restoreOffscreenPlacement = $restoreBlock.IndexOf('Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow')
+    $restoreHiddenStartup = $restoreBlock.IndexOf('window_start_hidden=1')
+    $restoreWindowLookup = $restoreBlock.IndexOf('[NativeMethods]::FindProcessWindow')
+    $restoreBackgroundAssertion = $restoreBlock.IndexOf('Assert-HenkaAutomationBackground -Handle $restoreWindow')
+    $restoreWindowShow = $restoreBlock.IndexOf('Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow')
     $restoreStartupWait = $restoreBlock.IndexOf('Wait-FileContains -Path $startupRestoreStdoutPath')
     $restoreCloseInteraction = $restoreBlock.IndexOf('Invoke-HenkaPackagedDirtySceneDiscardClose -Process $startupRestoreProcess')
-    if ($restoreOffscreenPlacement -lt 0 -or
-        $restoreStartupWait -lt 0 -or
-        $restoreOffscreenPlacement -ge $restoreStartupWait -or
-        $restoreCloseInteraction -le $restoreOffscreenPlacement) {
-        throw 'The persisted-authoring relaunch must place its own window outside the virtual desktop before startup waits and background interaction.'
+    if ($restoreHiddenStartup -lt 0 -or
+        $restoreWindowLookup -lt 0 -or
+        $restoreHiddenStartup -ge $restoreWindowLookup -or
+        $restoreBackgroundAssertion -le $restoreWindowLookup -or
+        $restoreWindowShow -ge 0 -or
+        $restoreStartupWait -le $restoreBackgroundAssertion -or
+        $restoreCloseInteraction -le $restoreBackgroundAssertion) {
+        throw 'The persisted-authoring relaunch must confirm hidden startup, retain background ownership, and close through application-local input without showing or activating its window.'
     }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
     $reorderedTransition = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $reorderedTransitionLine

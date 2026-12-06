@@ -7346,10 +7346,16 @@ try {
         Remove-Item Env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE -ErrorAction SilentlyContinue
         $startupRestoreCapture = Start-HenkaCapturedProcess -FilePath $packagedExe -WorkingDirectory $packageRoot -Arguments $showcaseAuthoringLaunchArguments -StdoutPath $startupRestoreStdoutPath -StderrPath $startupRestoreStderrPath
         $startupRestoreProcess = $startupRestoreCapture.Process
+        if (-not (Wait-FileContains `
+                -Path $startupRestoreStdoutPath `
+                -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC window_start_hidden=1' `
+                -TimeoutMilliseconds 10000)) {
+            throw "The persisted-authoring relaunch did not confirm its hidden-window startup policy."
+        }
         $restoreWindow = [System.IntPtr]::Zero
         for ($restoreWindowAttempt = 0; $restoreWindowAttempt -lt 50 -and $restoreWindow -eq [System.IntPtr]::Zero; ++$restoreWindowAttempt) {
             if ($startupRestoreProcess.HasExited) {
-                throw "The persisted-authoring editor exited before exposing its native window for background placement."
+                throw "The persisted-authoring editor exited before exposing its native window for background-state verification."
             }
             $restoreWindow = [NativeMethods]::FindProcessWindow([uint32]$startupRestoreProcess.Id, "Henka Engine Sandbox 3D")
             if ($restoreWindow -eq [System.IntPtr]::Zero) {
@@ -7357,15 +7363,10 @@ try {
             }
         }
         if ($restoreWindow -eq [System.IntPtr]::Zero) {
-            throw "The persisted-authoring relaunch did not expose its own native editor window for background placement."
+            throw "The persisted-authoring relaunch did not expose its own native editor window for background-state verification."
         }
-        $restoreWindowGeometry = Show-HenkaAutomationWindowOffscreen -Handle $restoreWindow
         Assert-HenkaAutomationBackground -Handle $restoreWindow
-        Write-Output ("[pass] Persisted-authoring relaunch window is visible outside the virtual desktop at {0},{1} ({2}x{3}) without foreground activation" -f `
-            $restoreWindowGeometry.X,
-            $restoreWindowGeometry.Y,
-            $restoreWindowGeometry.Width,
-            $restoreWindowGeometry.Height)
+        Write-Output "[pass] Persisted-authoring relaunch retained hidden or wholly offscreen, nonforeground window state."
         if (-not (Wait-FileContains -Path $startupRestoreStdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated' -TimeoutMilliseconds 10000)) {
             throw "The persisted-authoring relaunch did not use the isolated automation user-data authority."
         }
