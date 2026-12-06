@@ -1,3 +1,8 @@
+param(
+    [switch]$SkipVisualCaptureRuntimeCleanupRegression,
+    [switch]$SkipFetchContentCleanupRegressions
+)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -9,12 +14,16 @@ $captureScript = Join-Path $PSScriptRoot "capture_visual_evidence_windows.ps1"
 $buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
 $localRoot = Get-HenkaLocalRoot -RepositoryRoot $repoRoot
 $testTemporaryRoot = Get-HenkaTestTemporaryRoot -RepositoryRoot $repoRoot
+$legacyTestTemporaryRoot = Join-Path $localRoot "test_tmp"
+$legacyTestCandidate = Join-Path $legacyTestTemporaryRoot ("gal-legacy-" + [Guid]::NewGuid().ToString("N"))
 $captureExecutable = Join-Path $buildRoot "examples\sandbox3d\Debug\henka_sandbox3d.exe"
 $captureRuntimeRoot = $testTemporaryRoot
 $testRoot = Join-Path $testTemporaryRoot ("gal-" + [Guid]::NewGuid().ToString("N"))
 $outside = Join-Path $localRoot ("generated-artifact-lifecycle-outside-" + [Guid]::NewGuid().ToString("N"))
 $junction = Join-Path $testRoot "junction"
 $captureProbeNewPaths = @()
+$cleanupFailures = New-Object 'System.Collections.Generic.List[string]'
+$ownedTestRepositories = New-Object 'System.Collections.Generic.List[string]'
 
 function Get-VisualCaptureRuntimePaths {
     if (-not (Test-Path -LiteralPath $captureRuntimeRoot -PathType Container)) {
@@ -195,6 +204,7 @@ function New-CMakeFetchContentCleanupCandidate {
 
     & $gitPath clone --quiet --local --no-hardlinks $resolvedDependency $dependencyClone
     if ($LASTEXITCODE -ne 0) { throw "Could not clone the shared pinned ENet dependency into the generated CMake fixture." }
+    $ownedTestRepositories.Add([System.IO.Path]::GetFullPath($dependencyClone))
     $fixtureOrigin = [string]$fetchContentPin.Repository
     if ($WrongOrigin.IsPresent) {
         $fixtureOrigin = $resolvedDependency
@@ -257,6 +267,7 @@ function New-MissingSharedMirrorCleanupFixture {
     $gitPath = Get-HenkaGitPath
     & $gitPath -C $fixtureRepository init --quiet
     if ($LASTEXITCODE -ne 0) { throw "Could not initialize the isolated cleanup-manager regression repository." }
+    $ownedTestRepositories.Add([System.IO.Path]::GetFullPath($fixtureRepository))
     & $gitPath -C $fixtureRepository config user.name "Henka lifecycle regression"
     if ($LASTEXITCODE -ne 0) { throw "Could not configure the isolated regression repository identity." }
     & $gitPath -C $fixtureRepository config user.email "henka-lifecycle-regression@example.invalid"
@@ -272,6 +283,7 @@ function New-MissingSharedMirrorCleanupFixture {
 
     & $gitPath clone --quiet --local --no-hardlinks $DependencySource $candidateDependency
     if ($LASTEXITCODE -ne 0) { throw "Could not clone the pinned ENet source into the missing-mirror regression candidate." }
+    $ownedTestRepositories.Add([System.IO.Path]::GetFullPath($candidateDependency))
     & $gitPath -C $candidateDependency remote set-url origin $PinnedRepository
     if ($LASTEXITCODE -ne 0) { throw "Could not set the pinned origin for the missing-mirror regression candidate." }
     $dependencyValidation = Test-HenkaPinnedFetchContentSource `
@@ -302,7 +314,11 @@ try {
     $legacyBuild = Join-Path $testRoot "legacy-rebuildable"
     $unknownCondition = Join-Path $testRoot "unknown-cleanup-condition"
     $commonMarkerRoot = Join-Path $testRoot "common-marker"
-    New-Item -ItemType Directory -Path $eligible,$active,$unmarked,$legacyBuild,$unknownCondition,$outside -Force | Out-Null
+    $finalizedPass = Join-Path $testRoot "finalized-pass"
+    $finalizedFailure = Join-Path $testRoot "finalized-failure"
+    $reviewPending = Join-Path $testRoot "review-pending"
+    $legacyActive = Join-Path $testRoot "legacy-active-marker"
+    New-Item -ItemType Directory -Path $eligible,$active,$unmarked,$legacyBuild,$unknownCondition,$outside,$finalizedPass,$finalizedFailure,$reviewPending,$legacyActive -Force | Out-Null
     New-Item -ItemType Directory -Path $commonMarkerRoot -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $eligible "evidence.txt") -Value "eligible"
     Set-Content -LiteralPath (Join-Path $active "evidence.txt") -Value "active"
@@ -322,6 +338,162 @@ try {
     if (-not (Test-Path -LiteralPath $commonMarkerPath -PathType Leaf)) {
         throw "The common generated-root marker helper did not write its marker."
     }
+    $activeEligibleRejected = $false
+    try {
+        Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $commonMarkerRoot `
+            -Purpose "invalid active cleanup eligibility regression" -RetentionClass "SCRATCH" `
+            -Active $true -CleanupEligible $true -CleanupCondition "proof_consumed" -Configuration "Debug" | Out-Null
+    }
+    catch {
+        $activeEligibleRejected = $_.Exception.Message -match "active generated root cannot be cleanup-eligible"
+    }
+    if (-not $activeEligibleRejected) {
+        throw "The shared marker writer accepted an active root as cleanup-eligible."
+    }
+
+    $finalizedPassMarker = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $finalizedPass `
+        -Purpose "generated-root terminal lifecycle regression" `
+        -RetentionClass "SCRATCH" `
+        -Active $true `
+        -CleanupEligible $false `
+        -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $passMarkerBefore = Get-Content -LiteralPath $finalizedPassMarker -Raw | ConvertFrom-Json
+    $prematureCompletionRejected = $false
+    try {
+        Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $finalizedPass -Outcome "PASSED"
+    }
+    catch {
+        $prematureCompletionRejected = $true
+    }
+    if (-not $prematureCompletionRejected) {
+        throw "Generated-root lifecycle completion accepted an operation without process-termination confirmation."
+    }
+    $null = Complete-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $finalizedPass `
+        -Outcome "PASSED" `
+        -OwningProcessTerminated
+    $passMarkerAfter = Get-Content -LiteralPath $finalizedPassMarker -Raw | ConvertFrom-Json
+    if ([bool]$passMarkerAfter.active -or
+        -not [bool]$passMarkerAfter.cleanup_eligible -or
+        [string]$passMarkerAfter.retention_class -cne "PROOF_CONSUMED" -or
+        [string]$passMarkerAfter.cleanup_condition -cne "proof_consumed" -or
+        [string]$passMarkerAfter.lifecycle_outcome -cne "passed" -or
+        [string]$passMarkerAfter.source_sha -cne [string]$passMarkerBefore.source_sha -or
+        [string]$passMarkerAfter.created_utc -cne [string]$passMarkerBefore.created_utc -or
+        [string]::IsNullOrWhiteSpace([string]$passMarkerAfter.completed_utc)) {
+        throw "Successful generated-root completion did not preserve provenance and publish the terminal cleanup state."
+    }
+
+    Set-Content -LiteralPath (Join-Path $finalizedFailure "failure-evidence.txt") -Value "retain until classified"
+    $finalizedFailureMarker = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $finalizedFailure `
+        -Purpose "generated-root failed-evidence lifecycle regression" `
+        -RetentionClass "SCRATCH" `
+        -Active $true `
+        -CleanupEligible $false `
+        -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $null = Complete-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $finalizedFailure `
+        -Outcome "FAILED" `
+        -OwningProcessTerminated
+    $failureMarkerAfter = Get-Content -LiteralPath $finalizedFailureMarker -Raw | ConvertFrom-Json
+    if ([bool]$failureMarkerAfter.active -or
+        [bool]$failureMarkerAfter.cleanup_eligible -or
+        [string]$failureMarkerAfter.retention_class -cne "SCRATCH" -or
+        [string]$failureMarkerAfter.cleanup_condition -cne "failed_validation_evidence_preserved" -or
+        [string]$failureMarkerAfter.lifecycle_outcome -cne "failed" -or
+        (Get-Content -LiteralPath (Join-Path $finalizedFailure "failure-evidence.txt") -Raw).Trim() -cne "retain until classified") {
+        throw "Failed generated-root completion did not preserve the failure evidence in a protected terminal state."
+    }
+
+    $runScopedContainer = Join-Path $testRoot "run-scoped-container"
+    $failedRun = Join-Path $runScopedContainer "runtime-failed"
+    $passedRun = Join-Path $runScopedContainer "runtime-passed"
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $runScopedContainer
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $failedRun
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $passedRun
+    Set-Content -LiteralPath (Join-Path $failedRun "failure-evidence.txt") -Value "preserve this run"
+    $containerMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $runScopedContainer `
+        -Purpose "run-scoped lifecycle container regression" -RetentionClass "SCRATCH" `
+        -Active $false -CleanupEligible $false `
+        -CleanupCondition "run_scoped_children_own_lifecycle" -Configuration "Debug"
+    $failedRunMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $failedRun `
+        -Purpose "failed sibling run regression" -RetentionClass "SCRATCH" `
+        -Active $true -CleanupEligible $false -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $passedRunMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $passedRun `
+        -Purpose "successful sibling run regression" -RetentionClass "SCRATCH" `
+        -Active $true -CleanupEligible $false -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $null = Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $failedRun `
+        -Outcome "FAILED" -OwningProcessTerminated
+    $null = Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $passedRun `
+        -Outcome "PASSED" -OwningProcessTerminated
+    $containerState = Get-Content -LiteralPath $containerMarkerPath -Raw | ConvertFrom-Json
+    $failedRunState = Get-Content -LiteralPath $failedRunMarkerPath -Raw | ConvertFrom-Json
+    $passedRunState = Get-Content -LiteralPath $passedRunMarkerPath -Raw | ConvertFrom-Json
+    if ([bool]$containerState.active -or [bool]$containerState.cleanup_eligible -or
+        [string]$containerState.cleanup_condition -cne "run_scoped_children_own_lifecycle" -or
+        [bool]$failedRunState.cleanup_eligible -or
+        [string]$failedRunState.cleanup_condition -cne "failed_validation_evidence_preserved" -or
+        -not [bool]$passedRunState.cleanup_eligible -or
+        [string]$passedRunState.lifecycle_outcome -cne "passed") {
+        throw "A successful run did not remain isolated from a failed sibling's lifecycle state."
+    }
+    Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $runScopedContainer) -ExpectedText "not cleanup-eligible"
+    Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $failedRun) -ExpectedText "not cleanup-eligible"
+    $passedRunCleanup = Invoke-Manager -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $passedRun)
+    if ($passedRunCleanup.ExitCode -ne 0 -or
+        (Test-Path -LiteralPath $passedRun) -or
+        -not (Test-Path -LiteralPath $failedRun -PathType Container) -or
+        (Get-Content -LiteralPath (Join-Path $failedRun "failure-evidence.txt") -Raw).Trim() -cne "preserve this run") {
+        throw "Cleaning a successful run removed or damaged the failed sibling's retained evidence. Output: $($passedRunCleanup.Output)"
+    }
+
+    $runScopedWorkflows = @(
+        "test_editor_native_authoring_windows.ps1",
+        "author_showcase_assets_windows.ps1",
+        "test_visible_native_modeling_windows.ps1"
+    )
+    foreach ($workflowName in $runScopedWorkflows) {
+        $workflowPath = Join-Path $PSScriptRoot $workflowName
+        $workflowSource = Get-Content -LiteralPath $workflowPath -Raw
+        $sharedContainerPattern = '(?s)Write-HenkaGeneratedRootMarker.*?-Path \$outputRoot(?:(?!Write-HenkaGeneratedRootMarker).)*?-Active \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupEligible \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupCondition "run_scoped_children_own_lifecycle"'
+        $runMarkerPattern = '(?s)Write-HenkaGeneratedRootMarker.*?-Path \$runtimeDirectory(?:(?!Write-HenkaGeneratedRootMarker).)*?-Active \$true(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupEligible \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupCondition "validation_in_progress"'
+        if (-not [regex]::IsMatch($workflowSource, $sharedContainerPattern) -or
+            -not [regex]::IsMatch($workflowSource, $runMarkerPattern) -or
+            -not [regex]::IsMatch($workflowSource, '(?s)Complete-HenkaGeneratedRootMarker.*?-Path \$runtimeDirectory') -or
+            [regex]::IsMatch($workflowSource, '(?s)Complete-HenkaGeneratedRootMarker.*?-Path \$outputRoot')) {
+            throw "Validation caller '$workflowName' does not keep shared output protected and finalize only its run-scoped runtime directory."
+        }
+    }
+    Write-Output "[pass] Shared validation containers remain protected; completed sibling runs retain independent cleanup lifecycles."
+
+    $reviewPendingMarker = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $reviewPending `
+        -Purpose "visual evidence awaiting classification regression" `
+        -RetentionClass "SCRATCH" -Active $true -CleanupEligible $false `
+        -CleanupCondition "validation_in_progress" -Configuration "Debug"
+    $null = Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $reviewPending `
+        -Outcome "REVIEW_PENDING" -OwningProcessTerminated
+    $reviewPendingState = Get-Content -LiteralPath $reviewPendingMarker -Raw | ConvertFrom-Json
+    if ([bool]$reviewPendingState.active -or [bool]$reviewPendingState.cleanup_eligible -or
+        [string]$reviewPendingState.retention_class -cne "SCRATCH" -or
+        [string]$reviewPendingState.cleanup_condition -cne "visual_classification_pending" -or
+        [string]$reviewPendingState.lifecycle_outcome -cne "review_pending") {
+        throw "Visual evidence awaiting review was incorrectly made disposable."
+    }
+
     Write-TestMarker -Path $eligible -RetentionClass "PROOF_CONSUMED" -Active $false -CleanupEligible $true
     Write-TestMarker -Path $active -RetentionClass "ACTIVE_CANDIDATE" -Active $true -CleanupEligible $false
     Write-TestMarker -Path $legacyBuild -RetentionClass "REBUILDABLE" -Active $false -CleanupEligible $true `
@@ -329,16 +501,56 @@ try {
     Write-TestMarker -Path $unknownCondition -RetentionClass "REBUILDABLE" -Active $false -CleanupEligible $true `
         -CleanupCondition "old directory; assume it can be deleted"
 
+    Write-TestMarker -Path $legacyActive -RetentionClass "SCRATCH" -Active $true -CleanupEligible $true `
+        -CleanupCondition "the owning authoring validation is terminal and any required output has been classified" `
+        -Purpose "editor native authoring test output"
+    Assert-ManagerFailure -Arguments @("-Mode", "DryRun", "-CandidatePath", $legacyActive) -ExpectedText "marked active"
+    Assert-ManagerFailure -Arguments @("-Mode", "DryRun", "-ConfirmTerminalLifecycle", "-CandidatePath", $legacyActive) -ExpectedText "requires -ConfirmNoActiveProcess"
+    Assert-ManagerFailure -Arguments @("-Mode", "DryRun", "-ConfirmNoActiveProcess", "-CandidatePath", $legacyActive) -ExpectedText "marked active"
+    $legacyActivePlan = Invoke-Manager -Arguments @(
+        "-Mode", "DryRun", "-ConfirmNoActiveProcess", "-ConfirmTerminalLifecycle", "-CandidatePath", $legacyActive
+    )
+    if ($legacyActivePlan.ExitCode -ne 0 -or $legacyActivePlan.Output -notmatch "stale_active_marker=True") {
+        throw "The explicit legacy terminal-state plan did not identify its stale active marker. Output: $($legacyActivePlan.Output)"
+    }
+    $legacyActiveCleanup = Invoke-Manager -Arguments @(
+        "-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-ConfirmTerminalLifecycle", "-CandidatePath", $legacyActive
+    )
+    if ($legacyActiveCleanup.ExitCode -ne 0 -or (Test-Path -LiteralPath $legacyActive)) {
+        throw "The explicitly confirmed exact legacy test output was not retired. Output: $($legacyActiveCleanup.Output)"
+    }
+
+    if ($SkipFetchContentCleanupRegressions) {
+        Write-Output "[skip] FetchContent cleanup contracts require the pinned dependency mirrors used by the configured build."
+    }
+    else {
     $enetPins = Get-HenkaCMakeDependencyPins -RepositoryRoot $repoRoot -Providers @("ENET")
     $enetPin = [string]$enetPins.ENET
     if ($enetPin -notmatch "^[0-9a-f]{40}$") {
         throw "The lifecycle regression could not read Henka's pinned ENet revision."
     }
     $fetchContentPins = Get-HenkaCMakeFetchContentPins -PinSourceRoot $repoRoot
+    $missingMirrorDependencyResolution = Resolve-HenkaBuildDependencyRoot `
+        -RepositoryRoot $repoRoot -BuildRoot $buildRoot -Providers @("ENET")
+    if ($null -eq $missingMirrorDependencyResolution) {
+        throw "The canonical Henka dependency resolver found no exact pinned ENet source for the missing-mirror regression."
+    }
+    $missingMirrorDependencyRoot = switch ([string]$missingMirrorDependencyResolution.Mode) {
+        "build-local" { [string]$missingMirrorDependencyResolution.Root; break }
+        "shared" { Get-HenkaCMakeSharedDependencyRoot -RepositoryRoot $repoRoot; break }
+        default { "" }
+    }
+    if ([string]::IsNullOrWhiteSpace($missingMirrorDependencyRoot)) {
+        throw "The ENet dependency resolver returned unsupported mode '$($missingMirrorDependencyResolution.Mode)'."
+    }
+    $missingMirrorEnetSource = Join-Path $missingMirrorDependencyRoot "enet-src"
+    if (-not (Test-Path -LiteralPath $missingMirrorEnetSource -PathType Container)) {
+        throw "The resolved pinned ENet source is unavailable: $missingMirrorEnetSource"
+    }
     $missingSharedMirror = New-MissingSharedMirrorCleanupFixture `
         -PinnedRevision $enetPin `
         -PinnedRepository ([string]$fetchContentPins["ENET"].Repository) `
-        -DependencySource (Join-Path (Join-Path $buildRoot "_deps") "enet-src")
+        -DependencySource $missingMirrorEnetSource
     Assert-ManagerFailure -ManagerScript $missingSharedMirror.ManagerScript -Arguments @(
         "-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $missingSharedMirror.Candidate
     ) -ExpectedText "Canonical shared pinned dependency is missing for provider ENET"
@@ -393,35 +605,42 @@ try {
     Assert-ManagerFailure -Arguments @(
         "-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $unexpectedFetchContent.Candidate
     ) -ExpectedText "Git metadata is outside a recognized CMake FetchContent source"
+    }
 
-    if (-not (Test-Path -LiteralPath $captureExecutable -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $captureExecutable) "assets") -PathType Container)) {
-        throw "The capture-runtime cleanup regression requires the built Debug Sandbox3D and its assets."
+    if ($SkipVisualCaptureRuntimeCleanupRegression) {
+        Write-Output "[skip] Visual capture cleanup negative control requires a built Debug Sandbox3D and assets."
     }
-    $captureBefore = @(Get-VisualCaptureRuntimePaths)
-    $captureErrorActionPreference = $ErrorActionPreference
-    try {
-        # This subprocess is expected to fail its deliberate FULL_SHOWCASE
-        # precondition. Keep the nonzero result inspectable on hosted Windows
-        # PowerShell instead of promoting it to a terminating native-command
-        # exception before the assertions below can run.
-        $ErrorActionPreference = "Continue"
-        $captureOutput = @(& powershell.exe -NoProfile -File $captureScript `
-            -ExecutablePath $captureExecutable `
-            -EvidenceProfile "FULL_SHOWCASE" `
-            -OutputDirectory $testRoot 2>&1)
-        $captureExitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $captureErrorActionPreference
-    }
-    $captureAfter = @(Get-VisualCaptureRuntimePaths)
-    $captureProbeNewPaths = @($captureAfter | Where-Object { $captureBefore -notcontains $_ })
-    $captureOutputText = (($captureOutput | ForEach-Object { [string]$_ }) -join "`n")
-    if ($captureExitCode -eq 0 -or
-        $captureOutputText -notmatch "FULL_SHOWCASE evidence requires" -or
-        $captureProbeNewPaths.Count -ne 0) {
-        throw "Visual capture runtime cleanup regression failed. Exit=$captureExitCode; NewPaths=$($captureProbeNewPaths -join ', '); Output=$captureOutputText"
+    else {
+        if (-not (Test-Path -LiteralPath $captureExecutable -PathType Leaf) -or
+            -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $captureExecutable) "assets") -PathType Container)) {
+            throw "The capture-runtime cleanup regression requires the built Debug Sandbox3D and its assets."
+        }
+        $captureBefore = @(Get-VisualCaptureRuntimePaths)
+        $captureErrorActionPreference = $ErrorActionPreference
+        try {
+            # This subprocess is expected to fail its deliberate FULL_SHOWCASE
+            # precondition. Keep the nonzero result inspectable on hosted Windows
+            # PowerShell instead of promoting it to a terminating native-command
+            # exception before the assertions below can run.
+            $ErrorActionPreference = "Continue"
+            $captureOutput = @(& powershell.exe -NoProfile -File $captureScript `
+                -ExecutablePath $captureExecutable `
+                -EvidenceProfile "FULL_SHOWCASE" `
+                -OutputDirectory $testRoot 2>&1)
+            $captureExitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $captureErrorActionPreference
+        }
+        $captureAfter = @(Get-VisualCaptureRuntimePaths)
+        $captureProbeNewPaths = @($captureAfter | Where-Object { $captureBefore -notcontains $_ })
+        $captureOutputText = (($captureOutput | ForEach-Object { [string]$_ }) -join "`n")
+        if ($captureExitCode -eq 0 -or
+            $captureOutputText -notmatch "FULL_SHOWCASE evidence requires" -or
+            $captureProbeNewPaths.Count -ne 0) {
+            throw "Visual capture runtime cleanup regression failed. Exit=$captureExitCode; NewPaths=$($captureProbeNewPaths -join ', '); Output=$captureOutputText"
+        }
+        Write-Output "[pass] Visual capture cleanup negative control rejected invalid evidence without creating a runtime root."
     }
 
     $dryRun = Invoke-Manager -Arguments @("-Mode", "DryRun", "-CandidatePath", $eligible)
@@ -455,6 +674,45 @@ try {
     if ($legacyCleanup.ExitCode -ne 0 -or (Test-Path -LiteralPath $legacyBuild)) {
         throw "Recognized legacy rebuildable output was not retired by exact cleanup. Output: $($legacyCleanup.Output)"
     }
+
+    $passDryRun = Invoke-Manager -Arguments @("-Mode", "DryRun", "-CandidatePath", $finalizedPass)
+    if ($passDryRun.ExitCode -ne 0 -or $passDryRun.Output -notmatch "cleanup_eligible=True") {
+        throw "A completed successful generated root was not eligible for exact cleanup. Output: $($passDryRun.Output)"
+    }
+    $passCleanup = Invoke-Manager -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $finalizedPass)
+    if ($passCleanup.ExitCode -ne 0 -or (Test-Path -LiteralPath $finalizedPass)) {
+        throw "A completed successful generated root was not retired by exact cleanup. Output: $($passCleanup.Output)"
+    }
+    Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $finalizedFailure) -ExpectedText "not cleanup-eligible"
+
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $legacyTestTemporaryRoot
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $legacyTestCandidate
+    Set-Content -LiteralPath (Join-Path $legacyTestCandidate "owned-fixture.txt") -Value "legacy cleanup root regression"
+    $null = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $legacyTestCandidate `
+        -Purpose "legacy test temporary root cleanup regression" `
+        -RetentionClass "SCRATCH" `
+        -Active $true `
+        -CleanupEligible $false `
+        -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $null = Complete-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot `
+        -Path $legacyTestCandidate `
+        -Outcome "PASSED" `
+        -OwningProcessTerminated
+    $legacyTemporaryDryRun = Invoke-Manager -Arguments @("-Mode", "DryRun", "-CandidatePath", $legacyTestCandidate)
+    if ($legacyTemporaryDryRun.ExitCode -ne 0 -or $legacyTemporaryDryRun.Output -notmatch "cleanup_eligible=True") {
+        throw "A marked child under the legacy _local/test_tmp root was not accepted. Output: $($legacyTemporaryDryRun.Output)"
+    }
+    $legacyTemporaryCleanup = Invoke-Manager -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $legacyTestCandidate)
+    if ($legacyTemporaryCleanup.ExitCode -ne 0 -or
+        (Test-Path -LiteralPath $legacyTestCandidate) -or
+        -not (Test-Path -LiteralPath $legacyTestTemporaryRoot -PathType Container)) {
+        throw "Exact legacy test_tmp child cleanup failed or removed its protected parent. Output: $($legacyTemporaryCleanup.Output)"
+    }
+
     if (-not (Test-Path -LiteralPath $active -PathType Container) -or
         -not (Test-Path -LiteralPath $unmarked -PathType Container) -or
         -not (Test-Path -LiteralPath $unknownCondition -PathType Container) -or
@@ -477,8 +735,6 @@ try {
         Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $junction) -ExpectedText "reparse"
     }
 
-    Write-Output "Visual capture runtime cleanup regression passed."
-    Write-Output "Generated artifact lifecycle regression tests passed."
 }
 finally {
     $previousErrorActionPreference = $ErrorActionPreference
@@ -500,26 +756,83 @@ finally {
                 }
             }
         }
-        if (Test-Path -LiteralPath $testRoot) {
-            foreach ($ownedFile in @(Get-ChildItem -LiteralPath $testRoot -File -Force -Recurse -ErrorAction SilentlyContinue)) {
-                if (($ownedFile.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
-                    ($ownedFile.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
-                    [System.IO.File]::SetAttributes(
-                        $ownedFile.FullName,
-                        $ownedFile.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
-                    )
+        try {
+            if (Test-Path -LiteralPath $testRoot) {
+                $testRootItem = Get-Item -LiteralPath $testRoot -Force
+                $testRootDescendants = @(Get-ChildItem -LiteralPath $testRoot -Force -Recurse -ErrorAction Stop)
+                $ownedTestGitMetadata = @($ownedTestRepositories | ForEach-Object { Join-Path $_ ".git" })
+                $unsafeTestRootDescendant = @($testRootDescendants | Where-Object {
+                    ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                    $_.Name -eq ".gitworktree" -or
+                    ($_.Name -eq ".git" -and $ownedTestGitMetadata -notcontains $_.FullName)
+                })
+                if (($testRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                    $unsafeTestRootDescendant.Count -ne 0) {
+                    throw "Generated lifecycle test root contains a reparse point or repository descendant."
                 }
+                foreach ($ownedFile in @($testRootDescendants | Where-Object { -not $_.PSIsContainer })) {
+                    if (($ownedFile.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+                        [System.IO.File]::SetAttributes(
+                            $ownedFile.FullName,
+                            $ownedFile.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
+                        )
+                    }
+                }
+                [System.IO.Directory]::Delete($testRoot, $true)
             }
-            [System.IO.Directory]::Delete($testRoot, $true)
         }
-        if (Test-Path -LiteralPath $outside) {
-            [System.IO.Directory]::Delete($outside, $true)
+        catch {
+            $cleanupFailures.Add("test root $testRoot : $($_.Exception.Message)")
+        }
+        try {
+            if (Test-Path -LiteralPath $outside) {
+                $outsideFullPath = [System.IO.Path]::GetFullPath($outside)
+                $localRootFullPath = [System.IO.Path]::GetFullPath($localRoot).TrimEnd("\")
+                $localRootPrefix = $localRootFullPath + [System.IO.Path]::DirectorySeparatorChar
+                if (-not $outsideFullPath.StartsWith($localRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Negative-control cleanup path is outside the exact local-root child boundary."
+                }
+                $outsideItem = Get-Item -LiteralPath $outsideFullPath -Force
+                $outsideDescendants = @(Get-ChildItem -LiteralPath $outsideFullPath -Force -Recurse -ErrorAction Stop)
+                $unsafeOutsideDescendant = @($outsideDescendants | Where-Object {
+                    ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                    $_.Name -eq ".git" -or $_.Name -eq ".gitworktree"
+                })
+                if (($outsideItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                    $unsafeOutsideDescendant.Count -ne 0) {
+                    throw "Negative-control cleanup target contains a reparse point or repository descendant."
+                }
+                [System.IO.Directory]::Delete($outsideFullPath, $true)
+            }
+        }
+        catch {
+            $cleanupFailures.Add("negative-control output $outside : $($_.Exception.Message)")
+        }
+        if (Test-Path -LiteralPath $legacyTestCandidate -PathType Container) {
+            $legacyCandidateItem = Get-Item -LiteralPath $legacyTestCandidate -Force
+            $legacyCandidateDescendants = @(Get-ChildItem -LiteralPath $legacyTestCandidate -Force -Recurse -ErrorAction Stop)
+            $legacyUnsafeDescendant = @($legacyCandidateDescendants | Where-Object {
+                ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                $_.Name -eq ".git" -or $_.Name -eq ".gitworktree"
+            })
+            if (($legacyCandidateItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                $legacyUnsafeDescendant.Count -eq 0) {
+                [System.IO.Directory]::Delete($legacyTestCandidate, $true)
+            }
+            else {
+                Write-Warning "Preserved legacy lifecycle test output because its descendant boundary changed: $legacyTestCandidate"
+            }
         }
     }
     finally {
         $ErrorActionPreference = $previousErrorActionPreference
     }
 }
+
+if ($cleanupFailures.Count -gt 0) {
+    throw "Generated artifact lifecycle regression cleanup failed: $($cleanupFailures -join '; ')"
+}
+Write-Output "Generated artifact lifecycle regression tests passed."
 
 # Expected negative-control subprocesses leave a non-zero LASTEXITCODE in the
 # hosting PowerShell session.  The regression itself is green only after its

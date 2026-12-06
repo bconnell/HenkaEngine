@@ -24,6 +24,8 @@ $failurePidPath = Join-Path $fixtureRoot "failure-child.pid"
 $liveOutputScript = Join-Path $fixtureRoot "live-output-child.ps1"
 $liveOutputPath = Join-Path $fixtureRoot "live-output.stdout.log"
 $liveErrorPath = Join-Path $fixtureRoot "live-output.stderr.log"
+$closeChildScript = Join-Path $fixtureRoot "close-child.ps1"
+$closeReadyPath = Join-Path $fixtureRoot "close-child-ready.txt"
 New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
 
 try {
@@ -54,6 +56,13 @@ Start-Sleep -Milliseconds 1200
 Write-Output "captured-process-live-log-done"
 '@
     Write-HenkaUtf8NoBom -Path $liveOutputScript -Text $liveOutputScriptText
+
+    $closeChildScriptText = @'
+param([Parameter(Mandatory = $true)][string]$ReadyPath)
+[System.IO.File]::WriteAllText($ReadyPath, "close-child-ready" + [Environment]::NewLine)
+Start-Sleep -Seconds 30
+'@
+    Write-HenkaUtf8NoBom -Path $closeChildScript -Text $closeChildScriptText
 
     $launcherTemplate = @'
 $startInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -162,6 +171,57 @@ exit $LASTEXITCODE
         Close-HenkaCapturedProcess -CapturedProcess $liveCapture
     }
     Write-Output "[pass] Captured-process stdout is readable while the owned producer is still active."
+
+    $closeCapture = Start-HenkaCapturedProcess `
+        -FilePath "powershell.exe" `
+        -Arguments @("-NoProfile", "-File", $closeChildScript, "-ReadyPath", $closeReadyPath) `
+        -WorkingDirectory $RepositoryRoot `
+        -StdoutPath (Join-Path $fixtureRoot "close-child.stdout.log") `
+        -StderrPath (Join-Path $fixtureRoot "close-child.stderr.log") `
+        -CreateNoWindow
+    $closeChildProcessId = $closeCapture.Process.Id
+    $closeChildFailure = $null
+    $closeAttempted = $false
+    try {
+        $closeChildDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (-not (Test-Path -LiteralPath $closeReadyPath -PathType Leaf) -and
+            [DateTime]::UtcNow -lt $closeChildDeadline) {
+            if ($closeCapture.Process.HasExited) {
+                throw "The controlled close-helper child exited before its ready marker was written."
+            }
+            Start-Sleep -Milliseconds 40
+        }
+        if (-not (Test-Path -LiteralPath $closeReadyPath -PathType Leaf)) {
+            throw "The controlled close-helper child did not become ready within its bound."
+        }
+        $closeAttempted = $true
+        Close-HenkaCapturedProcess -CapturedProcess $closeCapture
+        if (Get-Process -Id $closeChildProcessId -ErrorAction SilentlyContinue) {
+            throw "Close-HenkaCapturedProcess returned while its owned child remained alive: $closeChildProcessId."
+        }
+    }
+    catch {
+        $closeChildFailure = $_
+    }
+    finally {
+        if (-not $closeAttempted -and $null -ne $closeCapture) {
+            $closeAttempted = $true
+            try {
+                Close-HenkaCapturedProcess -CapturedProcess $closeCapture
+            }
+            catch {
+                if ($null -eq $closeChildFailure) { $closeChildFailure = $_ }
+            }
+        }
+        if (Get-Process -Id $closeChildProcessId -ErrorAction SilentlyContinue) {
+            Stop-HenkaProcessTree -ProcessId $closeChildProcessId
+            $null = Wait-Process -Id $closeChildProcessId -Timeout 5 -ErrorAction SilentlyContinue
+        }
+    }
+    if ($null -ne $closeChildFailure) {
+        throw $closeChildFailure
+    }
+    Write-Output "[pass] Captured-process close verifies termination of the exact owned child."
 
     $timeoutStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $timeoutObserved = $false

@@ -455,8 +455,8 @@ function New-HenkaTemporaryDirectory {
         -Path (Join-Path (Join-Path $localRoot "temporary") ($Purpose + "-" + [Guid]::NewGuid().ToString("N")))
     $null = New-HenkaLocalDirectory -RepositoryRoot $RepositoryRoot -Path $path
     $null = Write-HenkaGeneratedRootMarker -RepoRoot $RepositoryRoot -Path $path `
-        -Purpose $Purpose -RetentionClass "SCRATCH" -Active $true -CleanupEligible $true `
-        -CleanupCondition "the owning command completed or was interrupted and active consumers were checked"
+        -Purpose $Purpose -RetentionClass "SCRATCH" -Active $true -CleanupEligible $false `
+        -CleanupCondition "validation_in_progress"
     return $path
 }
 
@@ -511,6 +511,10 @@ function Write-HenkaGeneratedRootMarker {
         [string]$Configuration = "n/a"
     )
 
+    if ($Active -and $CleanupEligible) {
+        throw "An active generated root cannot be cleanup-eligible: $Path"
+    }
+
     $repo = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd("\")
     $fullPath = Resolve-HenkaLocalPath -RepositoryRoot $repo -Path $Path
     [System.IO.Directory]::CreateDirectory($fullPath) | Out-Null
@@ -543,6 +547,139 @@ function Write-HenkaGeneratedRootMarker {
         (($marker | ConvertTo-Json -Depth 4) + [Environment]::NewLine),
         $encoding)
     return (Join-Path $fullPath ".henka-generated.json")
+}
+
+function Complete-HenkaGeneratedRootMarker {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][ValidateSet("PASSED", "FAILED", "REVIEW_PENDING")][string]$Outcome,
+        [Parameter(Mandatory = $true)][switch]$OwningProcessTerminated
+    )
+
+    $repo = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd("\")
+    $fullPath = Resolve-HenkaLocalPath -RepositoryRoot $repo -Path $Path
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+        throw "Generated artifact root is unavailable during lifecycle completion: $fullPath"
+    }
+    $rootItem = Get-Item -LiteralPath $fullPath -Force
+    if (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Generated artifact root is a reparse point during lifecycle completion: $fullPath"
+    }
+
+    $markerPath = Join-Path $fullPath ".henka-generated.json"
+    if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+        throw "Generated artifact root has no lifecycle marker: $markerPath"
+    }
+    $markerItem = Get-Item -LiteralPath $markerPath -Force
+    if (($markerItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Generated artifact lifecycle marker is a reparse point: $markerPath"
+    }
+
+    try {
+        $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+    }
+    catch {
+        throw "Generated artifact lifecycle marker is not valid JSON: $markerPath"
+    }
+    $requiredFields = @(
+        "schema_version", "owner", "purpose", "source_sha", "configuration",
+        "created_utc", "retention_class", "cleanup_owner", "cleanup_condition",
+        "active", "cleanup_eligible")
+    foreach ($field in $requiredFields) {
+        if ($marker.PSObject.Properties.Name -notcontains $field) {
+            throw "Generated artifact lifecycle marker is missing '$field': $markerPath"
+        }
+    }
+    if ([int]$marker.schema_version -ne 1 -or
+        [string]$marker.owner -cne "Henka repository validation" -or
+        [string]$marker.cleanup_owner -cne "Henka repository validation" -or
+        [string]$marker.retention_class -cne "SCRATCH" -or
+        [string]$marker.cleanup_condition -cne "validation_in_progress" -or
+        -not [bool]$marker.active -or
+        [bool]$marker.cleanup_eligible) {
+        throw "Generated artifact lifecycle marker is not an active validation marker owned by this validator: $markerPath"
+    }
+    if ([string]$marker.source_sha -notmatch "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$") {
+        throw "Generated artifact lifecycle marker has an invalid source identity: $markerPath"
+    }
+
+    $marker.active = $false
+    $lifecycleOutcome = $Outcome.ToLowerInvariant()
+    $completedUtc = [DateTime]::UtcNow.ToString("o")
+    if ($marker.PSObject.Properties.Name -contains "lifecycle_outcome") {
+        $marker.lifecycle_outcome = $lifecycleOutcome
+    }
+    else {
+        $marker | Add-Member -MemberType NoteProperty -Name "lifecycle_outcome" -Value $lifecycleOutcome
+    }
+    if ($marker.PSObject.Properties.Name -contains "completed_utc") {
+        $marker.completed_utc = $completedUtc
+    }
+    else {
+        $marker | Add-Member -MemberType NoteProperty -Name "completed_utc" -Value $completedUtc
+    }
+    if ($Outcome -eq "PASSED") {
+        $marker.retention_class = "PROOF_CONSUMED"
+        $marker.cleanup_condition = "proof_consumed"
+        $marker.cleanup_eligible = $true
+    }
+    elseif ($Outcome -eq "REVIEW_PENDING") {
+        $marker.retention_class = "SCRATCH"
+        $marker.cleanup_condition = "visual_classification_pending"
+        $marker.cleanup_eligible = $false
+    }
+    else {
+        $marker.retention_class = "SCRATCH"
+        $marker.cleanup_condition = "failed_validation_evidence_preserved"
+        $marker.cleanup_eligible = $false
+    }
+
+    $temporaryPath = $markerPath + ".tmp-" + [Guid]::NewGuid().ToString("N")
+    $backupPath = $markerPath + ".backup-" + [Guid]::NewGuid().ToString("N")
+    $replacementPublished = $false
+    try {
+        $encoding = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText(
+            $temporaryPath,
+            (($marker | ConvertTo-Json -Depth 6) + [Environment]::NewLine),
+            $encoding)
+        $temporaryItem = Get-Item -LiteralPath $temporaryPath -Force
+        if (($temporaryItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Generated artifact lifecycle replacement is a reparse point: $temporaryPath"
+        }
+        [System.IO.File]::Replace($temporaryPath, $markerPath, $backupPath)
+        $publishedMarker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+        if ([string]$publishedMarker.lifecycle_outcome -cne $lifecycleOutcome -or
+            [bool]$publishedMarker.active -or
+            [bool]$publishedMarker.cleanup_eligible -ne ($Outcome -eq "PASSED")) {
+            throw "Generated artifact lifecycle replacement did not publish the intended terminal state: $markerPath"
+        }
+        $replacementPublished = $true
+        if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
+            $backupItem = Get-Item -LiteralPath $backupPath -Force
+            if (($backupItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Generated artifact lifecycle backup is a reparse point: $backupPath"
+            }
+            [System.IO.File]::Delete($backupPath)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+            $temporaryItem = Get-Item -LiteralPath $temporaryPath -Force
+            if (($temporaryItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                [System.IO.File]::Delete($temporaryPath)
+            }
+        }
+        if ($replacementPublished -and (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
+            $backupItem = Get-Item -LiteralPath $backupPath -Force
+            if (($backupItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                [System.IO.File]::Delete($backupPath)
+            }
+        }
+    }
+
+    return $markerPath
 }
 
 function Get-HenkaToolVersionLine {
@@ -2237,17 +2374,38 @@ function Close-HenkaCapturedProcess {
         return
     }
 
+    $closeFailure = $null
     try {
-        if ($null -ne $CapturedProcess.Process -and
-            -not $CapturedProcess.Process.HasExited) {
-            Stop-HenkaProcessTree -ProcessId $CapturedProcess.Process.Id
-            [void]$CapturedProcess.WaitForExit(5000)
+        if ($null -ne $CapturedProcess.Process) {
+            $process = $CapturedProcess.Process
+            $process.Refresh()
+            if (-not $process.HasExited) {
+                Stop-HenkaProcessTree -ProcessId $process.Id
+                if (-not $CapturedProcess.WaitForExit(5000)) {
+                    throw "Captured process did not exit within 5000ms after its owned process tree was stopped (pid=$($process.Id))."
+                }
+                $process.Refresh()
+                if (-not $process.HasExited) {
+                    throw "Captured process remained alive after its bounded close attempt (pid=$($process.Id))."
+                }
+            }
         }
     }
     catch {
-        # Disposal below remains the last bounded cleanup attempt.
+        $closeFailure = $_
     }
-    $CapturedProcess.Dispose()
+
+    try {
+        $CapturedProcess.Dispose()
+    }
+    catch {
+        if ($null -eq $closeFailure) {
+            $closeFailure = $_
+        }
+    }
+    if ($null -ne $closeFailure) {
+        throw $closeFailure
+    }
 }
 
 function Stop-HenkaProcessTree {

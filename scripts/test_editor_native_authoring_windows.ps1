@@ -29,10 +29,13 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
-    -Purpose "editor native authoring test output" -RetentionClass "SCRATCH" -Active $true `
-    -CleanupEligible $true -CleanupCondition "the owning authoring validation is terminal and any required output has been classified"
+    -Purpose "editor native authoring shared output container" -RetentionClass "SCRATCH" -Active $false `
+    -CleanupEligible $false -CleanupCondition "run_scoped_children_own_lifecycle"
 $runId = [Guid]::NewGuid().ToString("N")
 $runtimeDirectory = Join-Path $outputRoot ("runtime-" + $runId)
+$null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory `
+    -Purpose "editor native authoring test run" -RetentionClass "SCRATCH" -Active $true `
+    -CleanupEligible $false -CleanupCondition "validation_in_progress"
 $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $userDataBasePath = Join-Path $runtimeDirectory "user"
 $frameCaptureDirectory = Join-Path $runtimeDirectory "frame-captures"
@@ -50,6 +53,7 @@ $previousAutomationStartHidden = $env:HENKA_AUTOMATION_START_HIDDEN
 $previousToolWindowsStartHidden = $env:HENKA_AUTOMATION_TOOL_WINDOWS_START_HIDDEN
 $previousAutomationCaptureOutputDirectory = $env:HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY
 $previousAutomationCaptureRequestFile = $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE
+$validationPassed = $false
 
 . (Join-Path $repoRoot "scripts\henka_ui_automation_helpers.ps1")
 . (Join-Path $repoRoot "scripts\henka_packaged_startup_readiness.ps1")
@@ -2092,8 +2096,7 @@ try {
         throw
     }
 
-    Write-Output "[pass] Editor-owned native authoring UI: create, add, save, close, and reopen completed."
-    Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
+    $validationPassed = $true
 }
 finally {
     if ($null -eq $previousAutomationOwned) {
@@ -2144,7 +2147,45 @@ finally {
     else {
         $env:HENKA_AUTOMATION_CAPTURE_REQUEST_FILE = $previousAutomationCaptureRequestFile
     }
+    $owningProcessTerminated = $null -eq $capturedProcess
+    $processCloseFailure = $null
     if ($null -ne $capturedProcess) {
-        Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
+        try {
+            Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
+            $owningProcessTerminated = $true
+        }
+        catch {
+            $processCloseFailure = $_.Exception.Message
+            Write-Output ("[preserved] Authoring runtime may still be active; generated root marker remains protected: {0}" -f $runtimeDirectory)
+        }
+    }
+
+    $markerCompletionFailure = $null
+    if ($owningProcessTerminated) {
+        try {
+            $outcome = if ($validationPassed) { "PASSED" } else { "FAILED" }
+            Complete-HenkaGeneratedRootMarker `
+                -RepoRoot $repoRoot `
+                -Path $runtimeDirectory `
+                -Outcome $outcome `
+                -OwningProcessTerminated
+        }
+        catch {
+            $markerCompletionFailure = $_.Exception.Message
+            Write-Output ("[preserved] Could not finalize generated-root lifecycle marker: {0}" -f $markerCompletionFailure)
+        }
+    }
+    elseif ($null -eq $processCloseFailure) {
+        $processCloseFailure = "Owning runtime process termination was not established."
+    }
+
+    if ($validationPassed -and $null -ne $processCloseFailure) {
+        throw "Editor native authoring validation could not establish runtime termination: $processCloseFailure"
+    }
+    if ($validationPassed -and $null -ne $markerCompletionFailure) {
+        throw "Editor native authoring validation could not finalize its generated-root lifecycle marker: $markerCompletionFailure"
     }
 }
+
+Write-Output "[pass] Editor-owned native authoring UI: create, add, save, close, and reopen completed."
+Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
