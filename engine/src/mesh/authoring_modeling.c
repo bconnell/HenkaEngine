@@ -9881,7 +9881,8 @@ henka_result henka_authoring_mesh_extrude_face_region(
     henka_vec3 normal_sum = {0.0f, 0.0f, 0.0f};
     henka_vec3 offset;
     size_t face_corner_capacity;
-    size_t flat_corner_count;
+    size_t selected_corner_count = 0U;
+    size_t face_corner_offset = 0U;
     size_t face_ids_bytes;
     size_t faces_bytes;
     size_t vertices_bytes;
@@ -9910,24 +9911,49 @@ henka_result henka_authoring_mesh_extrude_face_region(
         return HENKA_ERROR_LIMIT;
     }
     face_corner_capacity = desc.max_face_corners;
-    if (!henka_checked_size_multiply(face_count, face_corner_capacity, &flat_corner_count))
-    {
-        return HENKA_ERROR_LIMIT;
-    }
     if (!henka_checked_size_multiply(face_count, sizeof(*sorted_face_ids), &face_ids_bytes) ||
         !henka_checked_size_multiply(face_count, sizeof(*faces), &faces_bytes) ||
-        !henka_checked_size_multiply(flat_corner_count, sizeof(*vertices), &vertices_bytes) ||
-        !henka_checked_size_multiply(
-            flat_corner_count, sizeof(*face_vertex_ids), &face_vertex_ids_bytes) ||
-        !henka_checked_size_multiply(
-            flat_corner_count, sizeof(*face_duplicate_ids), &face_duplicate_ids_bytes) ||
-        !henka_checked_size_multiply(flat_corner_count, sizeof(*face_uvs), &face_uvs_bytes) ||
-        !henka_checked_size_multiply(flat_corner_count, sizeof(*boundaries), &boundaries_bytes) ||
         !henka_checked_size_multiply(face_count, sizeof(*updates), &updates_bytes))
     {
         return HENKA_ERROR_LIMIT;
     }
     sorted_face_ids = henka_malloc(face_ids_bytes);
+    if (sorted_face_ids == NULL)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    memcpy(sorted_face_ids, face_ids, face_count * sizeof(*sorted_face_ids));
+    qsort(sorted_face_ids, face_count, sizeof(*sorted_face_ids), modeling_vertex_id_compare);
+    for (face_index = 0U; face_index < face_count; ++face_index)
+    {
+        const henka_authoring_face* source = henka_authoring_mesh_get_face(
+            mesh, sorted_face_ids[face_index]);
+        if (source == NULL || source->corner_count < 3U ||
+            source->corner_count > face_corner_capacity ||
+            (face_index > 0U && sorted_face_ids[face_index] == sorted_face_ids[face_index - 1U]))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        if (source->corner_count > SIZE_MAX - selected_corner_count)
+        {
+            result = HENKA_ERROR_LIMIT;
+            goto cleanup;
+        }
+        selected_corner_count += source->corner_count;
+    }
+    if (!henka_checked_size_multiply(selected_corner_count, sizeof(*vertices), &vertices_bytes) ||
+        !henka_checked_size_multiply(
+            selected_corner_count, sizeof(*face_vertex_ids), &face_vertex_ids_bytes) ||
+        !henka_checked_size_multiply(
+            selected_corner_count, sizeof(*face_duplicate_ids), &face_duplicate_ids_bytes) ||
+        !henka_checked_size_multiply(selected_corner_count, sizeof(*face_uvs), &face_uvs_bytes) ||
+        !henka_checked_size_multiply(selected_corner_count, sizeof(*boundaries), &boundaries_bytes))
+    {
+        result = HENKA_ERROR_LIMIT;
+        goto cleanup;
+    }
     faces = henka_malloc(faces_bytes);
     vertices = henka_malloc(vertices_bytes);
     face_vertex_ids = henka_malloc(face_vertex_ids_bytes);
@@ -9935,9 +9961,8 @@ henka_result henka_authoring_mesh_extrude_face_region(
     face_uvs = henka_malloc(face_uvs_bytes);
     boundaries = henka_malloc(boundaries_bytes);
     updates = henka_malloc(updates_bytes);
-    if (sorted_face_ids == NULL || faces == NULL || vertices == NULL ||
-        face_vertex_ids == NULL || face_duplicate_ids == NULL || face_uvs == NULL ||
-        boundaries == NULL || updates == NULL)
+    if (faces == NULL || vertices == NULL || face_vertex_ids == NULL ||
+        face_duplicate_ids == NULL || face_uvs == NULL || boundaries == NULL || updates == NULL)
     {
         result = HENKA_ERROR_OUT_OF_MEMORY;
         goto cleanup;
@@ -9946,25 +9971,22 @@ henka_result henka_authoring_mesh_extrude_face_region(
     memset(vertices, 0, vertices_bytes);
     memset(boundaries, 0, boundaries_bytes);
     memset(updates, 0, updates_bytes);
-    memcpy(sorted_face_ids, face_ids, face_count * sizeof(*sorted_face_ids));
-    qsort(sorted_face_ids, face_count, sizeof(*sorted_face_ids), modeling_vertex_id_compare);
     for (face_index = 0U; face_index < face_count; ++face_index)
     {
         const henka_authoring_face* source = henka_authoring_mesh_get_face(
             mesh, sorted_face_ids[face_index]);
         size_t corner;
         if (source == NULL || source->corner_count < 3U ||
-            source->corner_count > face_corner_capacity ||
-            (face_index > 0U && sorted_face_ids[face_index] == sorted_face_ids[face_index - 1U]))
+            source->corner_count > face_corner_capacity)
         {
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto cleanup;
         }
         faces[face_index].face_id = source->id;
         faces[face_index].corner_count = source->corner_count;
-        faces[face_index].vertices = &face_vertex_ids[face_index * face_corner_capacity];
-        faces[face_index].duplicate_vertices = &face_duplicate_ids[face_index * face_corner_capacity];
-        faces[face_index].uvs = &face_uvs[face_index * face_corner_capacity];
+        faces[face_index].vertices = &face_vertex_ids[face_corner_offset];
+        faces[face_index].duplicate_vertices = &face_duplicate_ids[face_corner_offset];
+        faces[face_index].uvs = &face_uvs[face_corner_offset];
         faces[face_index].material_region = source->material_region;
         faces[face_index].smooth = source->smooth;
         for (corner = 0U; corner < source->corner_count; ++corner)
@@ -9988,6 +10010,7 @@ henka_result henka_authoring_mesh_extrude_face_region(
                 ++vertex_count;
             }
         }
+        face_corner_offset += source->corner_count;
         normal_sum = henka_vec3_add(normal_sum, modeling_face_normal(mesh, source));
     }
     if (!modeling_finite_vec3(normal_sum) || henka_vec3_length(normal_sum) <= 1.0e-7f)
