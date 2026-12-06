@@ -196,6 +196,9 @@ exit $LASTEXITCODE
         }
         $closeAttempted = $true
         Close-HenkaCapturedProcess -CapturedProcess $closeCapture
+        if (Get-Process -Id $closeChildProcessId -ErrorAction SilentlyContinue) {
+            throw "Close-HenkaCapturedProcess returned while its owned child remained alive: $closeChildProcessId."
+        }
     }
     catch {
         $closeChildFailure = $_
@@ -217,9 +220,6 @@ exit $LASTEXITCODE
     }
     if ($null -ne $closeChildFailure) {
         throw $closeChildFailure
-    }
-    if (Get-Process -Id $closeChildProcessId -ErrorAction SilentlyContinue) {
-        throw "Close-HenkaCapturedProcess returned while its owned child remained alive: $closeChildProcessId."
     }
     Write-Output "[pass] Captured-process close verifies termination of the exact owned child."
 

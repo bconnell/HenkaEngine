@@ -29,10 +29,13 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
-    -Purpose "editor native authoring test output" -RetentionClass "SCRATCH" -Active $true `
-    -CleanupEligible $false -CleanupCondition "validation_in_progress"
+    -Purpose "editor native authoring shared output container" -RetentionClass "SCRATCH" -Active $false `
+    -CleanupEligible $false -CleanupCondition "run_scoped_children_own_lifecycle"
 $runId = [Guid]::NewGuid().ToString("N")
 $runtimeDirectory = Join-Path $outputRoot ("runtime-" + $runId)
+$null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory `
+    -Purpose "editor native authoring test run" -RetentionClass "SCRATCH" -Active $true `
+    -CleanupEligible $false -CleanupCondition "validation_in_progress"
 $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $userDataBasePath = Join-Path $runtimeDirectory "user"
 $frameCaptureDirectory = Join-Path $runtimeDirectory "frame-captures"
@@ -2153,7 +2156,7 @@ finally {
         }
         catch {
             $processCloseFailure = $_.Exception.Message
-            Write-Output ("[preserved] Authoring runtime may still be active; generated root marker remains protected: {0}" -f $outputRoot)
+            Write-Output ("[preserved] Authoring runtime may still be active; generated root marker remains protected: {0}" -f $runtimeDirectory)
         }
     }
 
@@ -2163,7 +2166,7 @@ finally {
             $outcome = if ($validationPassed) { "PASSED" } else { "FAILED" }
             Complete-HenkaGeneratedRootMarker `
                 -RepoRoot $repoRoot `
-                -Path $outputRoot `
+                -Path $runtimeDirectory `
                 -Outcome $outcome `
                 -OwningProcessTerminated
         }

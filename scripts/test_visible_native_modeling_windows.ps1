@@ -24,9 +24,13 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
-    -Purpose "visible native modeling test output" -RetentionClass "SCRATCH" -Active $true `
+    -Purpose "visible native modeling shared output container" -RetentionClass "SCRATCH" -Active $false `
+    -CleanupEligible $false -CleanupCondition "run_scoped_children_own_lifecycle"
+$runId = [Guid]::NewGuid().ToString("N")
+$runtimeDirectory = Join-Path $outputRoot ("runtime-" + $runId)
+$null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory `
+    -Purpose "visible native modeling test run" -RetentionClass "SCRATCH" -Active $true `
     -CleanupEligible $false -CleanupCondition "validation_in_progress"
-$runtimeDirectory = Join-Path $outputRoot ("runtime-" + [Guid]::NewGuid().ToString("N"))
 $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $stdoutPath = Join-Path $runtimeDirectory "stdout.log"
 $stderrPath = Join-Path $runtimeDirectory "stderr.log"
@@ -2714,7 +2718,7 @@ finally {
     }
     Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
     $outcome = if ($validationPassed) { "PASSED" } else { "FAILED" }
-    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot -Outcome $outcome -OwningProcessTerminated | Out-Null
+    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory -Outcome $outcome -OwningProcessTerminated | Out-Null
 }
 Write-Output "[pass] Product-native workflow: in-panel Asset Browser Retry failure/recovery, explicit primitive-gallery startup, authored mesh editing/history/persistence, and slot-targeted texture picker Apply completed."
 Write-Output "[pass] Evidence scope: PRODUCT_NATIVE_GENERIC; the bounded --primitive-gallery fixture supplied the texture sample, with no Giraffe/Rocket showcase dependency."

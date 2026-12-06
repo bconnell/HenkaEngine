@@ -28,9 +28,13 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 }
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $outputRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot `
-    -Purpose "showcase authoring test output" -RetentionClass "SCRATCH" -Active $true `
+    -Purpose "showcase authoring shared output container" -RetentionClass "SCRATCH" -Active $false `
+    -CleanupEligible $false -CleanupCondition "run_scoped_children_own_lifecycle"
+$runId = [Guid]::NewGuid().ToString("N")
+$runtimeDirectory = Join-Path $outputRoot ("runtime-" + $runId)
+$null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory `
+    -Purpose "showcase authoring test run" -RetentionClass "SCRATCH" -Active $true `
     -CleanupEligible $false -CleanupCondition "validation_in_progress"
-$runtimeDirectory = Join-Path $outputRoot ("runtime-" + [Guid]::NewGuid().ToString("N"))
 $runtimeExecutable = Join-Path $runtimeDirectory "henka_sandbox3d.exe"
 $stdoutPath = Join-Path $runtimeDirectory "stdout.log"
 $stderrPath = Join-Path $runtimeDirectory "stderr.log"
@@ -454,7 +458,7 @@ finally {
     }
     Close-HenkaCapturedProcess -CapturedProcess $capturedProcess
     $outcome = if ($validationPassed) { "PASSED" } else { "FAILED" }
-    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $outputRoot -Outcome $outcome -OwningProcessTerminated | Out-Null
+    Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $runtimeDirectory -Outcome $outcome -OwningProcessTerminated | Out-Null
 }
 Write-Output "[pass] Visible $Asset showcase workflow: single mesh primitive, component modeling, material ownership, save, close, reopen, re-edit, and visual captures completed."
 Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"

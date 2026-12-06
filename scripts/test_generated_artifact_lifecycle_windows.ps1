@@ -413,6 +413,72 @@ try {
         throw "Failed generated-root completion did not preserve the failure evidence in a protected terminal state."
     }
 
+    $runScopedContainer = Join-Path $testRoot "run-scoped-container"
+    $failedRun = Join-Path $runScopedContainer "runtime-failed"
+    $passedRun = Join-Path $runScopedContainer "runtime-passed"
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $runScopedContainer
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $failedRun
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $passedRun
+    Set-Content -LiteralPath (Join-Path $failedRun "failure-evidence.txt") -Value "preserve this run"
+    $containerMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $runScopedContainer `
+        -Purpose "run-scoped lifecycle container regression" -RetentionClass "SCRATCH" `
+        -Active $false -CleanupEligible $false `
+        -CleanupCondition "run_scoped_children_own_lifecycle" -Configuration "Debug"
+    $failedRunMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $failedRun `
+        -Purpose "failed sibling run regression" -RetentionClass "SCRATCH" `
+        -Active $true -CleanupEligible $false -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $passedRunMarkerPath = Write-HenkaGeneratedRootMarker `
+        -RepoRoot $repoRoot -Path $passedRun `
+        -Purpose "successful sibling run regression" -RetentionClass "SCRATCH" `
+        -Active $true -CleanupEligible $false -CleanupCondition "validation_in_progress" `
+        -Configuration "Debug"
+    $null = Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $failedRun `
+        -Outcome "FAILED" -OwningProcessTerminated
+    $null = Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $passedRun `
+        -Outcome "PASSED" -OwningProcessTerminated
+    $containerState = Get-Content -LiteralPath $containerMarkerPath -Raw | ConvertFrom-Json
+    $failedRunState = Get-Content -LiteralPath $failedRunMarkerPath -Raw | ConvertFrom-Json
+    $passedRunState = Get-Content -LiteralPath $passedRunMarkerPath -Raw | ConvertFrom-Json
+    if ([bool]$containerState.active -or [bool]$containerState.cleanup_eligible -or
+        [string]$containerState.cleanup_condition -cne "run_scoped_children_own_lifecycle" -or
+        [bool]$failedRunState.cleanup_eligible -or
+        [string]$failedRunState.cleanup_condition -cne "failed_validation_evidence_preserved" -or
+        -not [bool]$passedRunState.cleanup_eligible -or
+        [string]$passedRunState.lifecycle_outcome -cne "passed") {
+        throw "A successful run did not remain isolated from a failed sibling's lifecycle state."
+    }
+    Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $runScopedContainer) -ExpectedText "not cleanup-eligible"
+    Assert-ManagerFailure -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $failedRun) -ExpectedText "not cleanup-eligible"
+    $passedRunCleanup = Invoke-Manager -Arguments @("-Mode", "Cleanup", "-ConfirmNoActiveProcess", "-CandidatePath", $passedRun)
+    if ($passedRunCleanup.ExitCode -ne 0 -or
+        (Test-Path -LiteralPath $passedRun) -or
+        -not (Test-Path -LiteralPath $failedRun -PathType Container) -or
+        (Get-Content -LiteralPath (Join-Path $failedRun "failure-evidence.txt") -Raw).Trim() -cne "preserve this run") {
+        throw "Cleaning a successful run removed or damaged the failed sibling's retained evidence. Output: $($passedRunCleanup.Output)"
+    }
+
+    $runScopedWorkflows = @(
+        "test_editor_native_authoring_windows.ps1",
+        "author_showcase_assets_windows.ps1",
+        "test_visible_native_modeling_windows.ps1"
+    )
+    foreach ($workflowName in $runScopedWorkflows) {
+        $workflowPath = Join-Path $PSScriptRoot $workflowName
+        $workflowSource = Get-Content -LiteralPath $workflowPath -Raw
+        $sharedContainerPattern = '(?s)Write-HenkaGeneratedRootMarker.*?-Path \$outputRoot(?:(?!Write-HenkaGeneratedRootMarker).)*?-Active \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupEligible \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupCondition "run_scoped_children_own_lifecycle"'
+        $runMarkerPattern = '(?s)Write-HenkaGeneratedRootMarker.*?-Path \$runtimeDirectory(?:(?!Write-HenkaGeneratedRootMarker).)*?-Active \$true(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupEligible \$false(?:(?!Write-HenkaGeneratedRootMarker).)*?-CleanupCondition "validation_in_progress"'
+        if (-not [regex]::IsMatch($workflowSource, $sharedContainerPattern) -or
+            -not [regex]::IsMatch($workflowSource, $runMarkerPattern) -or
+            -not [regex]::IsMatch($workflowSource, '(?s)Complete-HenkaGeneratedRootMarker.*?-Path \$runtimeDirectory') -or
+            [regex]::IsMatch($workflowSource, '(?s)Complete-HenkaGeneratedRootMarker.*?-Path \$outputRoot')) {
+            throw "Validation caller '$workflowName' does not keep shared output protected and finalize only its run-scoped runtime directory."
+        }
+    }
+    Write-Output "[pass] Shared validation containers remain protected; completed sibling runs retain independent cleanup lifecycles."
+
     $reviewPendingMarker = Write-HenkaGeneratedRootMarker `
         -RepoRoot $repoRoot -Path $reviewPending `
         -Purpose "visual evidence awaiting classification regression" `
