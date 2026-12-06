@@ -168,6 +168,23 @@ try {
         $transitionDecision.ScriptAssetPath -ne 'Scripts/Close Draft.hks') {
         throw 'The scene-transition decision parser did not preserve the actual packaged cancellation state.'
     }
+    $compactCloseDiscardLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=close choice=discard.'
+    $compactCloseDiscard = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $compactCloseDiscardLine `
+        -EventName 'scene_transition_decision' `
+        -FieldNames @('action', 'choice') `
+        -RequiredFieldNames @('action', 'choice')
+    $ambiguousCompactCloseDiscard = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision action=close choice=discard choice=save.' `
+        -EventName 'scene_transition_decision' `
+        -FieldNames @('action', 'choice') `
+        -RequiredFieldNames @('action', 'choice')
+    if ($null -eq $compactCloseDiscard -or
+        $compactCloseDiscard.action -ne 'close' -or
+        $compactCloseDiscard.choice -ne 'discard' -or
+        $null -ne $ambiguousCompactCloseDiscard) {
+        throw 'The compact close/discard decision was not parsed, or ambiguous decision state was accepted.'
+    }
     $reorderedTransitionLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision terrain_dirty_regions=0 active_path=Projects/Scene One.hscene terrain_active=0 selected_entity=2097153 action=open object_count=2 active_name=Open Draft With Spaces scene_retained=1 scene_dirty=1 script_dirty=0 transform_dirty=0 choice=cancel.'
     $reorderedTransition = ConvertFrom-HenkaSceneTransitionDecisionLine -Line $reorderedTransitionLine
     if ($null -eq $reorderedTransition -or

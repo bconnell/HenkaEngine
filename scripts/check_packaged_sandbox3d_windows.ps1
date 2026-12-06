@@ -7253,40 +7253,64 @@ try {
         -FramebufferY ($closeDiscard.Y + $closeDiscard.Height * 0.5) `
         -StdoutPath $stdoutPath `
         -Description "Discarding only the packaged test-owned unsaved scene through its real close dialog"
-    $closeDecision = Get-HenkaSceneTransitionDecisionAfterOffset `
+    $closeDecisionPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision (?=[^\r\n]*(?<!\S)action=close(?=\s|\.|$))(?=[^\r\n]*(?<!\S)choice=discard(?=\s|\.|$))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $closeDecisionPattern `
+            -StartingOffset $closeDecisionOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The real close-dialog click did not produce a fresh product-owned discard decision."
+    }
+    $closeDecisionMatch = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $closeDecisionPattern
+    $closeDecisionFields = if ($null -eq $closeDecisionMatch) {
+        $null
+    }
+    else {
+        ConvertFrom-HenkaAutomationDiagnosticFields `
+            -Line $closeDecisionMatch.Value `
+            -EventName 'scene_transition_decision' `
+            -FieldNames @('action', 'choice') `
+            -RequiredFieldNames @('action', 'choice')
+    }
+    $closeDecision = if ($null -eq $closeDecisionFields) {
+        $null
+    }
+    else {
+        [pscustomobject]@{
+            Action = $closeDecisionFields.action
+            Choice = $closeDecisionFields.choice
+        }
+    }
+    Assert-HenkaStructuredState `
+        -Description "Packaged close confirmation selected its test-owned scene's Discard action" `
+        -Actual $closeDecision `
+        -Expected ([ordered]@{ Action = 'close'; Choice = 'discard' })
+    $closeResult = Get-HenkaSceneTransitionResultAfterOffset `
         -Path $stdoutPath `
         -Action 'close' `
-        -Choice 'discard' `
         -StartingOffset $closeDecisionOffset `
         -TimeoutMilliseconds 10000
-    $expectedCloseDecision = [ordered]@{
+    $expectedCloseResult = [ordered]@{
         Action = 'close'
-        Choice = 'discard'
-        SceneRetained = '0'
-        SceneDirty = $closeDialog.scene_dirty
-        ScriptDirty = $closeDialog.script_dirty
-        TransformDirty = $closeDialog.transform_dirty
-        TerrainDirtyRegions = $closeDialog.terrain_dirty_regions
+        Result = '0'
         ActiveName = $closeDialog.active_name
         ActivePath = $closeDialog.active_path
         ObjectCount = $closeDialog.object_count
         SelectedEntity = $closeDialog.selected_entity
     }
     Assert-HenkaStructuredState `
-        -Description "Packaged close confirmation discarded only its test-owned scene" `
-        -Actual $closeDecision `
-        -Expected $expectedCloseDecision
+        -Description "Packaged close completed successfully for the scene shown in its confirmation" `
+        -Actual $closeResult `
+        -Expected $expectedCloseResult
     if (-not $process.WaitForExit(10000)) {
         Stop-HenkaProcessTree -ProcessId $process.Id
         throw "The packaged sandbox did not exit within the expected time; its process tree was terminated."
     }
-
-    if (Wait-FileContains -Path $stderrPath -Pattern "leaving engine run loop" -TimeoutMilliseconds 3000) {
-        Assert-FileContains -Path $stderrPath -Pattern "leaving engine run loop" -Description "Run loop shutdown log"
+    if ($process.ExitCode -ne 0) {
+        throw "The packaged sandbox exited with code $($process.ExitCode) after its close-confirmation action."
     }
-    else {
-        Write-Output "[warn] Clean close-window shutdown log output could not be confirmed automatically. Manual packaged shutdown QA is still useful."
-    }
+    Assert-FileContains -Path $stderrPath -Pattern "leaving engine run loop" -Description "Run loop shutdown log"
+    Assert-FileContains -Path $stderrPath -Pattern "memory shutdown clean: no active allocations tracked" -Description "Clean engine memory shutdown"
     if (-not (Try-AssertPathExists -Path $settingsPath -Description "Packaged settings file")) {
         Write-Output "[warn] Automated packaged close did not leave behind a settings file in this run. Manual packaged persistence QA is still needed."
     }
