@@ -7202,7 +7202,80 @@ try {
         -Description "Packaged generic native authoring visual proof"
 
     Write-Step "Checking clean close-window shutdown"
+    $closeRequestOffset = Get-FileLengthSafe -Path $stdoutPath
     [NativeMethods]::PostMessage($mainWindowHandle, 0x0010, [System.IntPtr]::Zero, [System.IntPtr]::Zero) | Out-Null
+    $closeDialogPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_dialog (?=[^\r\n]*(?<!\S)action=close(?=\s|\.))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset `
+            -Path $stdoutPath `
+            -Pattern $closeDialogPattern `
+            -StartingOffset $closeRequestOffset `
+            -TimeoutMilliseconds 10000)) {
+        throw "The real window-close request did not expose its current product-owned close-confirmation dialog."
+    }
+    $closeDialogMatch = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $closeDialogPattern
+    $closeDialog = if ($null -eq $closeDialogMatch) {
+        $null
+    }
+    else {
+        ConvertFrom-HenkaSceneTransitionControlsLine `
+            -Line $closeDialogMatch.Value `
+            -EventName 'scene_transition_dialog' `
+            -Action 'close'
+    }
+    if ($null -eq $closeDialog -or
+        $closeDialog.scene_dirty -ne '1' -or
+        $closeDialog.action -ne 'close' -or
+        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_path) -or
+        [string]::IsNullOrWhiteSpace([string]$closeDialog.active_name)) {
+        throw "The close-confirmation dialog did not report the current dirty packaged test scene."
+    }
+    $closeContentWidth = [int]$closeDialog.content_width
+    $closeContentHeight = [int]$closeDialog.content_height
+    $closeDiscard = [PSCustomObject]@{
+        X = Convert-HenkaAutomationNumber $closeDialog.discard_x
+        Y = Convert-HenkaAutomationNumber $closeDialog.discard_y
+        Width = Convert-HenkaAutomationNumber $closeDialog.discard_width
+        Height = Convert-HenkaAutomationNumber $closeDialog.discard_height
+    }
+    if ($closeContentWidth -le 0 -or $closeContentHeight -le 0 -or
+        $closeDiscard.X -lt 0.0 -or $closeDiscard.Y -lt 0.0 -or
+        $closeDiscard.Width -le 0.0 -or $closeDiscard.Height -le 0.0 -or
+        ($closeDiscard.X + $closeDiscard.Width) -gt $closeContentWidth -or
+        ($closeDiscard.Y + $closeDiscard.Height) -gt $closeContentHeight) {
+        throw "The product-owned close-dialog Discard control is outside the visible packaged client area."
+    }
+    $closeDecisionOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaBackgroundFramebufferClickAndWait `
+        -Handle $mainWindowHandle `
+        -FramebufferWidth $closeContentWidth `
+        -FramebufferHeight $closeContentHeight `
+        -FramebufferX ($closeDiscard.X + $closeDiscard.Width * 0.5) `
+        -FramebufferY ($closeDiscard.Y + $closeDiscard.Height * 0.5) `
+        -StdoutPath $stdoutPath `
+        -Description "Discarding only the packaged test-owned unsaved scene through its real close dialog"
+    $closeDecision = Get-HenkaSceneTransitionDecisionAfterOffset `
+        -Path $stdoutPath `
+        -Action 'close' `
+        -Choice 'discard' `
+        -StartingOffset $closeDecisionOffset `
+        -TimeoutMilliseconds 10000
+    $expectedCloseDecision = [ordered]@{
+        Action = 'close'
+        Choice = 'discard'
+        SceneRetained = '0'
+        SceneDirty = $closeDialog.scene_dirty
+        ScriptDirty = $closeDialog.script_dirty
+        TransformDirty = $closeDialog.transform_dirty
+        TerrainDirtyRegions = $closeDialog.terrain_dirty_regions
+        ActiveName = $closeDialog.active_name
+        ActivePath = $closeDialog.active_path
+        ObjectCount = $closeDialog.object_count
+        SelectedEntity = $closeDialog.selected_entity
+    }
+    Assert-HenkaStructuredState `
+        -Description "Packaged close confirmation discarded only its test-owned scene" `
+        -Actual $closeDecision `
+        -Expected $expectedCloseDecision
     if (-not $process.WaitForExit(10000)) {
         Stop-HenkaProcessTree -ProcessId $process.Id
         throw "The packaged sandbox did not exit within the expected time; its process tree was terminated."
