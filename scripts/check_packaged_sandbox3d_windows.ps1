@@ -5215,18 +5215,72 @@ try {
             throw "The successful Move Y+ edit did not reach the native authoring workflow publication boundary."
         }
         Write-Output "[pass] Move Y+ edited the same selected face through the packaged authoring workflow"
-        if (-not (Wait-FileContainsAfterOffset `
-                -Path $stdoutPath `
-                -Pattern "Native authoring quad repair control:" `
-                -StartingOffset $nativeMoveLogOffset `
-                -TimeoutMilliseconds 3000)) {
-            throw "The converted showcase did not expose the native Quad Repair control."
-        }
-        $nativeProfileMatch = Get-LastLogRegexMatch `
+        $nativeProfilePattern = 'Native authoring quad repair control: name=(.+) x=([-0-9.]+) y=([-0-9.]+) width=180.0 height=24.0\.'
+        $nativeProfileObserved = Wait-FileContainsAfterOffset `
             -Path $stdoutPath `
-            -Pattern 'Native authoring quad repair control: name=(.+) x=([-0-9.]+) y=([-0-9.]+) width=180.0 height=24.0\.'
-        if ($null -eq $nativeProfileMatch) {
-            throw "The native Quad Repair control geometry could not be parsed."
+            -Pattern $nativeProfilePattern `
+            -StartingOffset $nativeMoveYClickLogOffset `
+            -TimeoutMilliseconds 1000
+        $nativeProfileMatch = $null
+        if ($nativeProfileObserved) {
+            $nativeProfileMatch = Get-LastLogRegexMatch `
+                -Path $stdoutPath `
+                -Pattern $nativeProfilePattern
+        }
+        # The product reports the control only when its current row is fully
+        # visible. After Move Y+ the row can fall below the Details viewport;
+        # scroll through the real UI and wait for both consumed input and an
+        # advanced product scroll offset before trusting fresh row geometry.
+        for ($nativeProfileScrollAttempt = 0;
+             $nativeProfileScrollAttempt -lt 6 -and -not $nativeProfileObserved;
+             ++$nativeProfileScrollAttempt) {
+            $nativeProfileScrollLogOffset = Get-FileLengthSafe -Path $stdoutPath
+            Scroll-FramebufferPointAndWaitForConsumption `
+                -Handle $mainWindowHandle `
+                -FramebufferWidth $framebufferWidth `
+                -FramebufferHeight $framebufferHeight `
+                -FramebufferX ($detailsX + [Math]::Min(120.0, [Math]::Max(24.0, $detailsWidth - 80.0))) `
+                -FramebufferY ($detailsY + [Math]::Max(30.0, $detailsHeight * 0.55)) `
+                -WheelDelta -1 `
+                -TimeoutMilliseconds 3000
+            if (-not (Wait-FileContainsAfterOffset `
+                    -Path $stdoutPath `
+                    -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b' `
+                    -StartingOffset $nativeProfileScrollLogOffset `
+                    -TimeoutMilliseconds 1500)) {
+                throw "The packaged Details panel consumed a scroll without reporting its current scroll state while revealing Quad Repair."
+            }
+            $nativeProfileScrollMatch = Get-LastLogRegexMatch `
+                -Path $stdoutPath `
+                -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b'
+            if ($null -eq $nativeProfileScrollMatch) {
+                throw "The packaged Details scroll result could not be parsed while revealing Quad Repair."
+            }
+            $nativeProfileScrollBefore = [double]::Parse(
+                $nativeProfileScrollMatch.Groups['before'].Value,
+                [Globalization.CultureInfo]::InvariantCulture)
+            $nativeProfileScrollAfter = [double]::Parse(
+                $nativeProfileScrollMatch.Groups['after'].Value,
+                [Globalization.CultureInfo]::InvariantCulture)
+            if ([Math]::Abs($nativeProfileScrollAfter - $nativeProfileScrollBefore) -le 0.001) {
+                throw "The packaged Details scroll event was consumed but did not advance the content needed to reveal Quad Repair."
+            }
+            $nativeProfileObserved = Wait-FileContainsAfterOffset `
+                -Path $stdoutPath `
+                -Pattern $nativeProfilePattern `
+                -StartingOffset $nativeProfileScrollLogOffset `
+                -TimeoutMilliseconds 1500
+            if ($nativeProfileObserved) {
+                $nativeProfileMatch = Get-LastLogRegexMatch `
+                    -Path $stdoutPath `
+                    -Pattern $nativeProfilePattern
+            }
+        }
+        if (-not $nativeProfileObserved -or $null -eq $nativeProfileMatch) {
+            throw "The native Quad Repair control did not become fully visible after six consumed Object Details scroll steps."
+        }
+        if ($nativeProfileMatch.Groups[1].Value -ne $nativePickedName) {
+            throw "The current Quad Repair geometry belongs to '$($nativeProfileMatch.Groups[1].Value)', not the actively edited '$nativePickedName'."
         }
         $nativeProfileX = [double]$nativeProfileMatch.Groups[2].Value
         $nativeProfileY = [double]$nativeProfileMatch.Groups[3].Value
