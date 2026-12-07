@@ -451,8 +451,10 @@ try {
         (Join-Path $repoRoot "scripts\henka_ui_automation_helpers.ps1"),
         (Join-Path $repoRoot "scripts\henka_packaged_startup_readiness.ps1"),
         (Join-Path $repoRoot "scripts\henka_packaged_scene_open_workflow.ps1"),
+        (Join-Path $repoRoot "scripts\henka_packaged_scene_objects.ps1"),
         (Join-Path $repoRoot "scripts\henka_packaged_script_editor_workflow.ps1"),
-        (Join-Path $repoRoot "scripts\test_source_provenance_windows.ps1")
+        (Join-Path $repoRoot "scripts\test_source_provenance_windows.ps1"),
+        (Join-Path $repoRoot "scripts\test_henka_ui_automation_helpers_windows.ps1")
     )
     $buildRootPrefix = [System.IO.Path]::GetFullPath($buildRoot).TrimEnd('\') + '\'
     $executableFullPath = [System.IO.Path]::GetFullPath($executable)
