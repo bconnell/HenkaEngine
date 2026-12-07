@@ -1367,6 +1367,13 @@ endif()
 henka_enable_project_warnings(henka_scene2d_tests)
 add_test(NAME henka_scene2d_tests COMMAND henka_scene2d_tests)
 
+if(WIN32 AND HENKA_BUILD_CLIENT)
+    add_executable(henka_sprite2d_mesh_tests test_sprite2d_mesh.c)
+    target_link_libraries(henka_sprite2d_mesh_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_sprite2d_mesh_tests)
+    add_test(NAME henka_sprite2d_mesh_tests COMMAND henka_sprite2d_mesh_tests)
+endif()
+
 # Source-relative test resources are mirrored into the generated CTest root so
 # tests can keep using repository paths while running with a canonical-local
 # binary working directory. Track the source files as configure dependencies
