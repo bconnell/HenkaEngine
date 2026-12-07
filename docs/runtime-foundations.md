@@ -1373,7 +1373,7 @@ The shared environment descriptor supports:
 - headless-safe time-of-day advancement;
 - bounded procedural moon disc;
 - bounded star presentation;
-- shadowless bounded moon direct-light contribution for Rendered PBR materials;
+- bounded moon direct lighting for Rendered PBR materials, with the existing directional cascades assigned to the dominant visible source in procedural scenes;
 - four shared starting presets.
 
 Rendered sky and material environment sampling consume the same descriptor.
@@ -1390,8 +1390,7 @@ path, Rayleigh and directional Mie phase terms, ozone extinction, and a
 solar-elevation transition. Authored atmosphere height, planetary radius,
 anisotropy, density, turbidity, ground albedo, and other scattering parameters
 participate in both background and analytical material sampling. This is an
-artist-controllable approximation, not a multiple-scattering atmospheric
-simulation. Automatic solar direction is evaluated from the scene time, and
+artist-controllable approximation with a bounded second/third-order isotropic closure, not a full multiple-scattering atmospheric simulation. Automatic solar direction is evaluated from the scene time, and
 both sun and moon descriptors use incident-light direction. Visible stars
 rotate in world space. The Material Preview policy retains its independent
 preview lighting and neutral background.
@@ -1412,7 +1411,7 @@ Sandbox Environment settings persist and reload the bounded scalar/celestial des
 
 Future environment work includes:
 
-- dedicated moon shadow maps;
+- simultaneous independent sun and moon shadow maps (dominant-source cascades are supported);
 - arbitrary HDRI/cubemap identity persistence;
 - incremental high-quality GGX convolution for continuously advancing procedural skies (bounded live diffuse and mip reflections are available);
 - editor environment-asset authoring;
@@ -1503,3 +1502,9 @@ The caller-driven `henka_scene_blend_weather()` API applies validated weather en
 ### Live procedural environment lighting
 
 Advancing procedural environments derive a 32×32 radiance cubemap (all six faces, six mip levels) and 8×8 cosine-convolved irradiance cubemap. The renderer updates the complete pair only when the evaluated radiance key changes, using the same procedural sky shader as the background. Twelve draws, one mip generation, 68,592 bytes of RGBA16F texture payload and no readback or repeated texture allocation are required per successful changed-sky update (storage excludes driver overhead). Exact-key reuse requires no convolution work. Scene intensity remains a consumer multiplier. Live roughness uses ordinary cubemap mips, not GGX prefiltering; the full paused IBL path remains distinct. On failure the renderer discards the live pair and uses analytical lighting until a mode change resets the failure latch. Local reflection probes remain disabled during advancing skies. Full incremental GGX convolution, device timing and integrated visual acceptance remain outstanding.
+
+### Higher-order atmospheric approximation and celestial shadows
+
+The shared atmosphere shader adds a bounded isotropic approximation to second and third scattering orders, derived from optical interaction probability and spectral Rayleigh/Mie weighting. It vanishes at zero density and is attenuated by ozone and solar elevation. This is not a physically solved multiple-scattering radiative transfer model. Analytical material fallback includes the same moon disc and halo as the visible sky (stars remain a background/derived-cubemap detail).
+
+In Rendered procedural scenes, the existing near/far directional shadow pair follows whichever is stronger: the primary scene directional light or visible moon, using luminance-weighted intensity and the moon horizon visibility function. Ties retain the primary source. Only the selected contribution samples these maps; the other remains unshadowed. No additional shadow allocations or texture units are needed. Automatic solar direct intensity reaches zero below the horizon; manual directional lighting remains authored. Independent simultaneous celestial shadows and integrated occluder image acceptance are still outstanding.

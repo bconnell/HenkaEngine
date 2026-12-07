@@ -235,6 +235,32 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             goto cleanup;
         }
     }
+    failure = "moon owns night directional shadows";
+    environment.clouds.enabled = false;
+    environment.sun.enabled = true;
+    environment.sun.manual_direction = false;
+    environment.sun.intensity = 3.0f;
+    environment.moon.enabled = true;
+    environment.moon.manual_direction = false;
+    environment.moon.intensity = 0.2f;
+    environment.time_of_day_hours = 0.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    failure = "sun owns daytime directional shadows";
+    environment.time_of_day_hours = 12.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    failure = "disabled moon cannot own directional shadows";
+    environment.time_of_day_hours = 0.0f;
+    environment.moon.enabled = false;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
     environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
     failure = "live IBL mode switch release";
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||

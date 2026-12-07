@@ -293,6 +293,7 @@ typedef struct henka_opengl_renderer_state
     int shadow_resolution;
     uint64_t shadow_generation;
     bool shadow_framebuffer_complete;
+    bool celestial_shadow_moon;
     char shadow_failure_reason[64];
     GLuint cascade_shadow_framebuffer;
     GLuint cascade_shadow_depth_texture;
@@ -1604,7 +1605,7 @@ static void henka_add_optional_shader_locations(
     {
         "iblIrradianceMap", "iblPrefilterMap", "iblBrdfLut", "iblPrefilterMaxLod",
         "iblDiagnosticPrefilterLod", "useIBL",
-        "iblDiagnosticMode", "useDynamicIBL", "environmentAtmosphereOptics", "environmentCloudShape",
+        "iblDiagnosticMode", "useDynamicIBL", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape",
         "environmentCloudMotion", "environmentAerialDensity",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
         "useReflectionProbeBoxProjection", "reflectionProbeMapSecondary",
@@ -4225,7 +4226,18 @@ static henka_result henka_opengl_create_render_programs(
         "    vec3 mieColor = mix(vec3(1.0, 0.58, 0.30), vec3(1.0, 0.91, 0.78),\n"
         "        smoothstep(0.0, 0.45, sunVector.y)) * mie * miePhase * (0.04 + 0.12 * horizon);\n"
         "    float ambientDay = mix(0.18, 1.0, solarDay);\n"
-        "    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor) * ozone * solarDay;\n"
+        "    // Approximate higher scattering orders with a bounded isotropic closure.\n"
+        "    // The interaction probability is zero in vacuum. Escape/absorption\n"
+        "    // weights attenuate subsequent orders instead of summing unbounded energy.\n"
+        "    float rayleighDepth = parameters.x * density * opticalMass;\n"
+        "    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;\n"
+        "    float opticalDepth = clamp(rayleighDepth + mieDepth, 0.0, 32.0);\n"
+        "    float interaction = 1.0 - exp(-opticalDepth);\n"
+        "    float rayleighWeight = rayleighDepth / max(rayleighDepth + mieDepth, 0.000001);\n"
+        "    vec3 meanScatter = mix(vec3(0.82, 0.70, 0.58), vec3(0.24, 0.43, 0.95), rayleighWeight);\n"
+        "    float retention = 0.35 * interaction;\n"
+        "    vec3 higherOrders = meanScatter * interaction * retention * (1.0 + retention);\n"
+        "    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor + higherOrders) * ozone * solarDay;\n"
         "    return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));\n"
         "}\n"
         "// Shared bounded cloud field; periodic in 256 lattice cells.\n"
@@ -4537,13 +4549,29 @@ static void henka_opengl_draw_bloom(
     glEnable(GL_CULL_FACE);
 }
 
+/* Only one directional cascade pair is allocated. Select the dominant
+ * visible source, preferring the primary scene light on ties. */
+static bool henka_opengl_moon_owns_shadow(
+    float primary_intensity, henka_vec3 primary_color,
+    float moon_intensity, henka_vec3 moon_color, float moon_elevation)
+{
+    const float elevation = fmaxf(0.0f, fminf(1.0f, (moon_elevation + 0.02f) / 0.04f));
+    const float visibility = elevation * elevation * (3.0f - 2.0f * elevation);
+    const float primary = fmaxf(primary_intensity, 0.0f) *
+        fmaxf(0.0f, primary_color.x * 0.2126f + primary_color.y * 0.7152f + primary_color.z * 0.0722f);
+    const float moon = fmaxf(moon_intensity, 0.0f) * visibility *
+        fmaxf(0.0f, moon_color.x * 0.2126f + moon_color.y * 0.7152f + moon_color.z * 0.0722f);
+    return moon > 0.000001f && moon > primary;
+}
+
 static henka_mat4 henka_opengl_get_light_matrix(
     const henka_scene* scene,
+    henka_vec3 incident_direction,
     float shadow_extent,
     float shadow_distance,
     int shadow_resolution)
 {
-    henka_vec3 direction = henka_vec3_normalize(scene->light_direction);
+    henka_vec3 direction = henka_vec3_normalize(incident_direction);
     henka_vec3 up = fabsf(direction.y) > 0.94f ?
         (henka_vec3){1.0f, 0.0f, 0.0f} :
         (henka_vec3){0.0f, 1.0f, 0.0f};
@@ -6898,6 +6926,9 @@ henka_result henka_opengl_renderer_draw_scene(
     bool use_temporal_jitter = false;
     bool gpu_query_active = false;
     bool live_ibl_for_scene = false;
+    bool shadow_source_moon = false;
+    bool directional_shadows_for_scene = false;
+    henka_vec3 shadow_direction;
     if (renderer == NULL ||
         scene == NULL ||
         !scene->has_camera)
@@ -7029,10 +7060,23 @@ henka_result henka_opengl_renderer_draw_scene(
 
     rendered = henka_renderer_get_viewport_shading_mode(renderer) ==
         HENKA_VIEWPORT_SHADING_RENDERED;
+    shadow_direction = scene->light_direction;
+    if (rendered && policy.use_scene_environment && policy.use_scene_lighting &&
+        scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
+        scene->environment.moon.enabled)
+    {
+        const henka_vec3 moon_direction = henka_vec3_normalize(scene->environment.moon.direction);
+        shadow_source_moon = henka_opengl_moon_owns_shadow(
+            scene->light_intensity, scene->light_color,
+            scene->environment.moon.intensity, scene->environment.moon.color,
+            -moon_direction.y);
+        if (shadow_source_moon)
+            shadow_direction = moon_direction;
+    }
     light_matrix = henka_opengl_get_light_matrix(
-        scene, 12.0f, 24.0f, state->shadow_resolution);
+        scene, shadow_direction, 12.0f, 24.0f, state->shadow_resolution);
     cascade_shadow_matrix = henka_opengl_get_light_matrix(
-        scene, 72.0f, 96.0f, state->cascade_shadow_resolution);
+        scene, shadow_direction, 72.0f, 96.0f, state->cascade_shadow_resolution);
     local_shadow_matrix = henka_mat4_identity();
     if (local_shadow_light_index >= 0)
     {
@@ -7056,6 +7100,8 @@ henka_result henka_opengl_renderer_draw_scene(
     {
         local_light_outer_type[point_shadow_light_index * 4U + 2U] = 2.0f;
     }
+    if (!state->reflection_probe_capture_active)
+        state->celestial_shadow_moon = false;
     if (policy.use_hdr_presentation && !state->reflection_probe_capture_active)
     {
         henka_viewport scene_viewport = henka_renderer_get_scene_viewport(renderer);
@@ -7075,6 +7121,10 @@ henka_result henka_opengl_renderer_draw_scene(
         }
         if (policy.use_hdr_presentation && rendered)
         {
+            directional_shadows_for_scene = state->shadow_framebuffer_complete &&
+                state->shadow_program != 0U && state->shadow_resolution > 0 &&
+                state->shadow_depth_texture != 0U;
+            state->celestial_shadow_moon = directional_shadows_for_scene && shadow_source_moon;
             henka_opengl_draw_shadow_pass(
                 state, scene, light_matrix,
                 state->shadow_framebuffer, state->shadow_resolution);
@@ -7763,6 +7813,8 @@ henka_result henka_opengl_renderer_draw_scene(
         henka_set_uniform_float(program, "environmentSunAngularRadius", scene->environment.sun.enabled ? scene->environment.sun.angular_radius : 0.00465f);
         henka_set_uniform_vec3(program, "environmentMoonDirection", scene->environment.moon.enabled ? henka_vec3_normalize(scene->environment.moon.direction) : (henka_vec3){0.0f, -1.0f, 0.0f});
         henka_set_uniform_vec3(program, "environmentMoonColor", scene->environment.moon.enabled ? scene->environment.moon.color : (henka_vec3){0.0f, 0.0f, 0.0f});
+        henka_set_uniform_float(program, "environmentMoonAngularRadius",
+            scene->environment.moon.enabled ? scene->environment.moon.angular_radius : 0.0045f);
         henka_set_uniform_float(
             program,
             "environmentMoonIntensity",
@@ -8015,11 +8067,14 @@ henka_result henka_opengl_renderer_draw_scene(
         henka_set_uniform_float(program, "alphaCutoff", entity->material.alpha_cutoff);
         henka_set_uniform_bool(program, "doubleSided", entity->material.double_sided);
         henka_set_uniform_int(program, "shadowMap", 5);
+        henka_set_uniform_bool_owned(program, shader_data, "shadowSourceMoon",
+            directional_shadows_for_scene && shadow_source_moon);
         henka_set_uniform_bool(program, "useShadowMap",
-            rendered && state->shadow_depth_texture != 0U && entity->material.receive_shadows);
+            directional_shadows_for_scene && entity->material.receive_shadows);
         henka_set_uniform_int(program, "cascadeShadowMap", 12);
         henka_set_uniform_bool(program, "useCascadeShadowMap",
-            rendered && state->cascade_shadow_depth_texture != 0U && entity->material.receive_shadows);
+            directional_shadows_for_scene && state->cascade_shadow_framebuffer_complete &&
+            state->cascade_shadow_depth_texture != 0U && entity->material.receive_shadows);
         henka_set_uniform_float(program, "cascadeSplitDistance", 18.0f);
         henka_set_uniform_float(program, "cascadeBlendDistance", 4.0f);
         henka_set_uniform_int(program, "pointShadowMap", 13);
@@ -9958,6 +10013,13 @@ void henka_opengl_renderer_get_ibl_diagnostics(
             "%s",
             state != NULL && state->ibl_failure_reason[0] != '\0' ? state->ibl_failure_reason : "");
     }
+}
+
+bool henka_opengl_renderer_moon_shadow_active(const struct henka_renderer* renderer)
+{
+    const henka_opengl_renderer_state* state = renderer != NULL ?
+        (const henka_opengl_renderer_state*)renderer->backend_state : NULL;
+    return state != NULL && state->celestial_shadow_moon;
 }
 
 void henka_opengl_renderer_get_dynamic_ibl_diagnostics(

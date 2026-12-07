@@ -4270,7 +4270,7 @@ henka_result henka_scene_set_environment(
         scene->light_direction = direction;
         scene->light_color = environment.sun.color;
         scene->light_intensity = environment.sun.intensity *
-            (environment.sun.manual_direction ? 1.0f : fmaxf(elevation, 0.03f));
+            (environment.sun.manual_direction ? 1.0f : fmaxf(elevation, 0.0f));
     }
     if (scene->environment.moon.enabled && !scene->environment.moon.manual_direction)
     {

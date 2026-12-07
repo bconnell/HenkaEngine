@@ -55,6 +55,7 @@ uniform float environmentSunAngularRadius;
 uniform vec3 environmentMoonDirection;
 uniform vec3 environmentMoonColor;
 uniform float environmentMoonIntensity;
+uniform float environmentMoonAngularRadius;
 uniform sampler2D environmentTexture;
 uniform bool useEnvironmentTexture;
 uniform float environmentRotation;
@@ -140,6 +141,7 @@ uniform int alphaMode;
 uniform float alphaCutoff;
 uniform sampler2D shadowMap;
 uniform bool useShadowMap;
+uniform bool shadowSourceMoon;
 uniform sampler2D cascadeShadowMap;
 uniform bool useCascadeShadowMap;
 uniform float cascadeSplitDistance;
@@ -543,7 +545,18 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     vec3 mieColor = mix(vec3(1.0, 0.58, 0.30), vec3(1.0, 0.91, 0.78),
         smoothstep(0.0, 0.45, sunVector.y)) * mie * miePhase * (0.04 + 0.12 * horizon);
     float ambientDay = mix(0.18, 1.0, solarDay);
-    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor) * ozone * solarDay;
+    // Approximate higher scattering orders with a bounded isotropic closure.
+    // The interaction probability is zero in vacuum. Escape/absorption
+    // weights attenuate subsequent orders instead of summing unbounded energy.
+    float rayleighDepth = parameters.x * density * opticalMass;
+    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;
+    float opticalDepth = clamp(rayleighDepth + mieDepth, 0.0, 32.0);
+    float interaction = 1.0 - exp(-opticalDepth);
+    float rayleighWeight = rayleighDepth / max(rayleighDepth + mieDepth, 0.000001);
+    vec3 meanScatter = mix(vec3(0.82, 0.70, 0.58), vec3(0.24, 0.43, 0.95), rayleighWeight);
+    float retention = 0.35 * interaction;
+    vec3 higherOrders = meanScatter * interaction * retention * (1.0 + retention);
+    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor + higherOrders) * ozone * solarDay;
     return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));
 }
 
@@ -651,6 +664,12 @@ vec3 sampleProceduralEnvironment(vec3 direction)
     sky = max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) *
         max(environmentSunColor, vec3(0.0)) * smoothstep(-0.02, 0.02, sunVector.y) *
         smoothstep(-0.01, 0.01, up), vec3(0.0));
+    vec3 moonVector = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
+    float moonChord = 2.0 * sin(max(environmentMoonAngularRadius, 0.0001) * 0.5);
+    float moonDisc = 1.0 - smoothstep(moonChord * 0.8, moonChord * 1.2, length(direction - moonVector));
+    float moonHalo = pow(max(dot(direction, moonVector), 0.0), 24.0) * 0.02;
+    sky += (moonDisc + moonHalo) * max(environmentMoonIntensity, 0.0) *
+        max(environmentMoonColor, vec3(0.0)) * smoothstep(-0.02, 0.02, moonVector.y);
     return cloudComposite(sky, vec3(0.0), direction, sunVector,
         environmentSunColor * environmentSunIntensity,
         safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0)),
@@ -1016,7 +1035,7 @@ void main()
                 surfaceSheenColor * (1.0 - surfaceMetallic) * 0.35;
             baseLayerTransmission *= max(sheenTransmission, vec3(0.0));
         }
-        float shadow = shadowFactor(normal, lightDir);
+        float shadow = shadowSourceMoon ? 1.0 : shadowFactor(normal, lightDir);
         color += (diffuse + specular) * baseLayerTransmission * radiance * nDotL * shadow;
         color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
             subsurfaceDirectProfile(normal, lightDir, viewDirection, surfaceThickness, surfaceCurvature) * radiance * shadow;
@@ -1026,10 +1045,8 @@ void main()
         color += albedo * volumeTransmittance * surfaceTransmission *
             (vec3(1.0) - fresnel) * directTransmission * radiance * shadow * 0.35;
 
-        /* The shared scene moon is a bounded second directional source. It is
-         * intentionally shadowless in this slice: the directional sun shadow
-         * contract remains authoritative, while the moon descriptor now
-         * contributes consistently to Rendered PBR materials. */
+        /* The selected celestial source owns the existing directional
+         * cascades. The other source remains independent and unshadowed. */
         if (useEnvironment && environmentMoonIntensity > 0.0)
         {
             vec3 moonLightDir = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
@@ -1041,6 +1058,8 @@ void main()
             if (useEnvironment && environmentMode == 2 && environmentCloudMotion.w > 0.0)
                 moonRadiance *= mix(1.0, cloudTransmission(fragWorldPosition, moonLightDir,
                     environmentCloudShape, environmentCloudMotion), environmentCloudMotion.w);
+            if (shadowSourceMoon)
+                moonRadiance *= shadowFactor(normal, moonLightDir);
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
             float moonNDotH = saturate(dot(normal, moonHalfVector));
