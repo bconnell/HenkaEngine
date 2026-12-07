@@ -364,6 +364,75 @@ static bool w2_candidate(const henka_world2d_body* a,const henka_world2d_body* b
     return fmin(p.x,q.x)<=r && fmax(p.x,q.x)>=-r &&
         fmin(p.y,q.y)<=r && fmax(p.y,q.y)>=-r;
 }
+
+typedef struct w2_bounds {
+    double min_x,max_x,min_y,max_y;
+    size_t index;
+} w2_bounds;
+/* A row holds all higher-index partners; body IDs are strictly sorted.
+ * Circumscribed radii include arbitrary angular orientation throughout
+ * the sweep. Skin padding is shared across both bodies. */
+typedef struct w2_pair_set {
+    uint64_t rows[HENKA_WORLD2D_MAX_BODIES];
+} w2_pair_set;
+static void w2_build_pairs(const henka_world2d* w,double seconds,w2_pair_set* set)
+{
+    w2_bounds sorted[HENKA_WORLD2D_MAX_BODIES];
+    *set=(w2_pair_set){0};
+    for (size_t i=0U;i<w->body_count;++i)
+    {
+        const henka_world2d_body* b=&w->bodies[i];
+        double radius=w2_radius(&b->shape)+W2_SKIN;
+        double x=b->position.x,y=b->position.y,ex=x+b->velocity.x*seconds,ey=y+b->velocity.y*seconds;
+        w2_bounds next={fmin(x,ex)-radius,fmax(x,ex)+radius,fmin(y,ey)-radius,fmax(y,ey)+radius,i};
+        size_t j=i;
+        while (j>0U && sorted[j-1U].min_x>next.min_x)
+        { sorted[j]=sorted[j-1U]; --j; }
+        sorted[j]=next;
+    }
+    for (size_t i=0U;i<w->body_count;++i)
+        for (size_t j=i+1U;j<w->body_count;++j)
+        {
+            const w2_bounds* a=&sorted[i],*b=&sorted[j];
+            size_t lo,hi;
+            if (b->min_x>a->max_x) break;
+            if (a->min_y>b->max_y || b->min_y>a->max_y ||
+                !w2_selected(&w->bodies[a->index],&w->bodies[b->index])) continue;
+            lo=a->index<b->index ? a->index : b->index;
+            hi=a->index<b->index ? b->index : a->index;
+            set->rows[lo]|=UINT64_C(1)<<hi;
+        }
+}
+static bool w2_pair_present(const w2_pair_set* set,size_t i,size_t j)
+{
+    return (set->rows[i]&(UINT64_C(1)<<j))!=0U;
+}
+henka_result henka_world2d_broadphase(const henka_world2d* w,float seconds,
+    henka_physics2d_pair* pairs,size_t capacity,size_t* required_count)
+{
+    w2_pair_set set;
+    size_t count=0U;
+    if (!w || w->body_count>HENKA_WORLD2D_MAX_BODIES || !required_count ||
+        !isfinite(seconds) || seconds<0.0f || seconds>0.1f ||
+        (!pairs && capacity)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<w->body_count;++i)
+        if (!w2_body_valid(&w->bodies[i]) || (i && w->bodies[i-1U].id>=w->bodies[i].id))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    w2_build_pairs(w,seconds,&set);
+    for (size_t i=0U;i<w->body_count;++i)
+        for (size_t j=i+1U;j<w->body_count;++j)
+            if (w2_pair_present(&set,i,j)) ++count;
+    *required_count=count;
+    if (!pairs) return HENKA_SUCCESS;
+    if (capacity<count) return HENKA_ERROR_LIMIT;
+    count=0U;
+    for (size_t i=0U;i<w->body_count;++i)
+        for (size_t j=i+1U;j<w->body_count;++j)
+            if (w2_pair_present(&set,i,j))
+                pairs[count++]=(henka_physics2d_pair){w->bodies[i].id,w->bodies[j].id};
+    return HENKA_SUCCESS;
+}
+
 static henka_result w2_cast(const henka_world2d_body* a,const henka_world2d_body* b,
     double duration,bool* hit,double* time)
 {
@@ -713,14 +782,17 @@ static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_see
 {
     for (uint32_t pass=0U;pass<c->iterations;++pass)
     {
+        w2_pair_set pairs;
         for (size_t i=0U;i<w->joint_count;++i)
             if (!w2_solve_joint(w,&w->joints[i])) return false;
+        /* Corrections can introduce contacts: rebuild each constraint pass. */
+        w2_build_pairs(w,0,&pairs);
         for (size_t i=0U;i<w->body_count;++i)
             for (size_t k=i+1U;k<w->body_count;++k)
             {
                 henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[k];
                 w2_contact contact;
-                if (!w2_selected(a,b) || !w2_candidate(a,b,0)) continue;
+                if (!w2_pair_present(&pairs,i,k) || !w2_candidate(a,b,0)) continue;
                 contact=w2_measure(a,b,0);
                 if (contact.gap>W2_SKIN) continue;
                 seen[i][k]=true;
@@ -763,6 +835,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
     {
         double travel=remaining;
         bool impact=false;
+        w2_pair_set pairs;
         if (iteration==W2_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
         /* Automatically subdivide large angular travel, within the same
          * bounded impact budget. The next iteration recomputes all casts. */
@@ -771,12 +844,15 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
             double omega=fabs(w->bodies[i].angular_velocity);
             if (omega*travel>0.25) { travel=0.25/omega; impact=true; }
         }
+        /* A longer sweep remains a conservative superset if subsequent
+         * casts shorten travel. Rebuild after every movement/impulse. */
+        w2_build_pairs(w,travel,&pairs);
         for (size_t i=0U;i<w->body_count;++i)
             for (size_t j=i+1U;j<w->body_count;++j)
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 bool hit; double t=0.0; henka_result r;
-                if (!w2_selected(a,b) || a->trigger || b->trigger || !w2_candidate(a,b,travel)) continue;
+                if (!w2_pair_present(&pairs,i,j) || a->trigger || b->trigger || !w2_candidate(a,b,travel)) continue;
                 {
                     w2_contact initial=w2_measure(a,b,0);
                     if (initial.gap<=W2_SKIN)
@@ -803,7 +879,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 bool hit; double t=0.0; henka_result r;
-                if (seen[i][j] || !w2_selected(a,b) || (!a->trigger && !b->trigger)) continue;
+                if (seen[i][j] || !w2_pair_present(&pairs,i,j) || (!a->trigger && !b->trigger)) continue;
                 r=w2_cast(a,b,travel,&hit,&t);
                 if (r!=HENKA_SUCCESS) return r;
                 if (hit) seen[i][j]=true;
@@ -846,6 +922,8 @@ static void w2_union(w2_islands* set,size_t a,size_t b)
 static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* c,w2_islands* set)
 {
     bool anchor[HENKA_WORLD2D_MAX_BODIES]={false};
+    w2_pair_set pairs;
+    w2_build_pairs(w,0,&pairs);
     *set=(w2_islands){0};
     for (size_t i=0U;i<w->body_count;++i) { set->parent[i]=i; set->quiet[i]=true; }
     for (size_t i=0U;i<w->body_count;++i)
@@ -853,7 +931,7 @@ static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* 
         {
             const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
             w2_contact hit;
-            if (a->trigger || b->trigger || !w2_selected(a,b) || !w2_candidate(a,b,0)) continue;
+            if (a->trigger || b->trigger || !w2_pair_present(&pairs,i,j) || !w2_candidate(a,b,0)) continue;
             hit=w2_measure(a,b,0);
             if (hit.gap>W2_SKIN*2.0) continue;
             if (a->inverse_mass>0.0f && b->inverse_mass>0.0f) w2_union(set,i,j);

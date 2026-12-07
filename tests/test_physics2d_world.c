@@ -376,9 +376,68 @@ cleanup:
 #undef LOAD_CHECK
     return result;
 }
+static bool circle_sweep_oracle(const henka_world2d_body* a,const henka_world2d_body* b,float seconds)
+{
+    double ax=a->position.x,ay=a->position.y,bx=b->position.x,by=b->position.y;
+    double ex=ax+(double)a->velocity.x*seconds,ey=ay+(double)a->velocity.y*seconds;
+    double fx=bx+(double)b->velocity.x*seconds,fy=by+(double)b->velocity.y*seconds;
+    double radius=a->shape.radius+b->shape.radius+0.0002;
+    return (a->inverse_mass>0 || b->inverse_mass>0 || a->trigger || b->trigger) &&
+        (a->layer&b->mask)!=0U && (b->layer&a->mask)!=0U &&
+        fmin(ax,ex)-fmax(bx,fx)<=radius && fmin(bx,fx)-fmax(ax,ex)<=radius &&
+        fmin(ay,ey)-fmax(by,fy)<=radius && fmin(by,fy)-fmax(ay,ey)<=radius;
+}
+static int test_convex_broadphase(void)
+{
+    static henka_physics2d_pair pairs[HENKA_WORLD2D_MAX_CONTACTS];
+    size_t count,required;
+    memset(&world,0,sizeof(world)); world.body_count=HENKA_WORLD2D_MAX_BODIES;
+    for (size_t i=0U;i<world.body_count;++i)
+    {
+        henka_world2d_body* b=&world.bodies[i];
+        *b=body((uint64_t)i+1U,(float)((i*37U)%19U)-9,(float)((i*11U)%13U)-6,i%7U ? 1 : 0);
+        if (b->inverse_mass) b->velocity=(henka_vec2){(float)((i*3U)%11U)-5,(float)((i*5U)%9U)-4};
+        if (i%5U==0U) b->mask=0;
+        if (i%3U==0U) b->trigger=true;
+    }
+    for (size_t pass=0U;pass<2U;++pass)
+    {
+        float seconds=pass ? 0.1f : 0.0f;
+        OK(henka_world2d_broadphase(&world,seconds,NULL,0,&required));
+        CHECK(required>0U && required<HENKA_WORLD2D_MAX_CONTACTS);
+        pairs[0]=(henka_physics2d_pair){90,99};
+        CHECK(henka_world2d_broadphase(&world,seconds,pairs,required-1U,&count)==HENKA_ERROR_LIMIT);
+        CHECK(count==required && pairs[0].first_id==90 && pairs[0].second_id==99);
+        OK(henka_world2d_broadphase(&world,seconds,pairs,HENKA_WORLD2D_MAX_CONTACTS,&count));
+        CHECK(count==required);
+        count=0U;
+        for (size_t i=0U;i<world.body_count;++i)
+            for (size_t j=i+1U;j<world.body_count;++j)
+                if (circle_sweep_oracle(&world.bodies[i],&world.bodies[j],seconds))
+                {
+                    CHECK(count<required && pairs[count].first_id==world.bodies[i].id &&
+                        pairs[count].second_id==world.bodies[j].id);
+                    ++count;
+                }
+        CHECK(count==required);
+    }
+    for (size_t i=0U;i<world.body_count;++i) world.bodies[i]=body((uint64_t)i+1U,0,0,1);
+    OK(henka_world2d_broadphase(&world,0,pairs,HENKA_WORLD2D_MAX_CONTACTS,&count));
+    CHECK(count==HENKA_WORLD2D_MAX_CONTACTS && pairs[count-1U].second_id==HENKA_WORLD2D_MAX_BODIES);
+    for (size_t i=0U;i<world.body_count;++i) world.bodies[i].position.x=(float)i*10;
+    OK(henka_world2d_broadphase(&world,0,pairs,HENKA_WORLD2D_MAX_CONTACTS,&count));
+    CHECK(count==0U);
+    world.bodies[0].velocity.x=100;
+    OK(henka_world2d_broadphase(&world,0.1f,pairs,HENKA_WORLD2D_MAX_CONTACTS,&count));
+    CHECK(count==1U && pairs[0].first_id==1 && pairs[0].second_id==2);
+    world.bodies[1].id=1;
+    CHECK(henka_world2d_broadphase(&world,0,pairs,HENKA_WORLD2D_MAX_CONTACTS,&count)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(count==1U && pairs[0].first_id==1 && pairs[0].second_id==2);
+    return 0;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

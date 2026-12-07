@@ -90,6 +90,12 @@ typedef struct henka_world2d_config {
 henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
+/* Conservative swept bounding-circle AABB candidates, including triggers.
+ * Current linear velocities over [0,seconds], no acceleration prediction.
+ * Stable ID order, reciprocal masks, no duplicate pairs. NULL/0 counts;
+ * insufficient capacity reports count without writing pairs. */
+henka_result henka_world2d_broadphase(const henka_world2d* world,float seconds,
+    henka_physics2d_pair* pairs,size_t capacity,size_t* required_count);
 henka_result henka_world2d_wake(henka_world2d* world,uint64_t id);
 /* The world pose is the latest committed snapshot. Offset is a world-space
  * vector relative to the center of mass, not an absolute point.
