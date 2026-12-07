@@ -644,6 +644,66 @@ try {
         $null -ne $outsidePanelRow -or $null -ne $staleRow) {
         throw 'Scene Objects modal-blocking row selection accepted the selected entity, a modal-covered click point, stale row geometry, or a row outside the visible panel.'
     }
+    $sceneObjectsControlsLogPath = Join-Path $testDirectory 'scene-objects-controls.log'
+    $addCubeControlLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_control id=add_cube available=1 asset_open=0 rect=920,450,60,24.'
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        $addCubeControlLine,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $sceneObjectsPanel = [PSCustomObject]@{ X = 900.0; Y = 50.0; Width = 360.0; Height = 500.0 }
+    $addCubeReport = Get-HenkaSceneObjectsControlReport `
+        -Path $sceneObjectsControlsLogPath -Id 'add_cube'
+    if ($null -eq $addCubeReport) {
+        throw 'A valid product-reported Add Cube control was not parsed from the bounded Scene Objects telemetry fixture.'
+    }
+    $addCubeClickPoint = Get-HenkaSceneObjectsControlClickPoint `
+        -Path $sceneObjectsControlsLogPath `
+        -Id 'add_cube' `
+        -ExpectedAssetOpen $false `
+        -SceneObjects $sceneObjectsPanel `
+        -FramebufferWidth 1280 `
+        -FramebufferHeight 720 `
+        -AfterLogIndex -1
+    $staleAddCubeRejected = $false
+    try {
+        $null = Get-HenkaSceneObjectsControlClickPoint `
+            -Path $sceneObjectsControlsLogPath `
+            -Id 'add_cube' `
+            -ExpectedAssetOpen $false `
+            -SceneObjects $sceneObjectsPanel `
+            -FramebufferWidth 1280 `
+            -FramebufferHeight 720 `
+            -AfterLogIndex $addCubeReport.LogIndex
+    }
+    catch { $staleAddCubeRejected = $true }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        ($addCubeControlLine -replace 'rect=920,450,60,24', 'rect=700,450,60,24'),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $outsidePanelAddCubeRejected = $false
+    try {
+        $null = Get-HenkaSceneObjectsControlClickPoint `
+            -Path $sceneObjectsControlsLogPath `
+            -Id 'add_cube' `
+            -ExpectedAssetOpen $false `
+            -SceneObjects $sceneObjectsPanel `
+            -FramebufferWidth 1280 `
+            -FramebufferHeight 720 `
+            -AfterLogIndex -1
+    }
+    catch { $outsidePanelAddCubeRejected = $true }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        ($addCubeControlLine -replace 'rect=920,450,60,24', 'rect=920,450,0,24'),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $zeroWidthAddCubeRejected = $null -eq (Get-HenkaSceneObjectsControlReport `
+        -Path $sceneObjectsControlsLogPath -Id 'add_cube')
+    if (-not $addCubeReport.Available -or $addCubeReport.AssetOpen -or
+        $addCubeClickPoint.X -ne 950.0 -or
+        $addCubeClickPoint.Y -ne 462.0 -or -not $staleAddCubeRejected -or
+        -not $outsidePanelAddCubeRejected -or -not $zeroWidthAddCubeRejected) {
+        throw 'Add Cube modal-blocking targets must use current product geometry inside the Scene Objects panel and framebuffer, and reject stale, malformed, or out-of-panel bounds.'
+    }
     $knownDeleteScenePaths = @(
         'GoldenPathMovedScene.hscene',
         'GoldenPathSaveAs.hscene',
