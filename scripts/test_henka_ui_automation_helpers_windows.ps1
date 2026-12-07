@@ -606,8 +606,19 @@ try {
         $sceneObjectsRowsLog,
         (New-Object System.Text.UTF8Encoding($false)))
     $modalAvoidRect = [pscustomobject]@{ X = 900.0; Y = 160.0; Width = 200.0; Height = 70.0 }
-    $unselectedRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
-        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $sceneObjectsLiveLogWriter = [System.IO.File]::Open(
+        $sceneObjectsRowsLogPath,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::Read)
+    try {
+        $sceneObjectsLiveLogWriter.Position = $sceneObjectsLiveLogWriter.Length
+        $unselectedRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+            -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    }
+    finally {
+        $sceneObjectsLiveLogWriter.Dispose()
+    }
     $rowOutsideModal = Get-HenkaSceneObjectsUnselectedVisibleRow `
         -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect
     $outsidePanelRowsLog = @(

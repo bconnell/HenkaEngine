@@ -87,7 +87,7 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    $text = [System.IO.File]::ReadAllText($Path)
+    $text = Read-HenkaSharedText -Path $Path
     $number = '[-0-9.]+'
     $layoutPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready ' +
         'panel_x=(?<panelX>' + $number + ') panel_y=(?<panelY>' + $number + ') ' +
