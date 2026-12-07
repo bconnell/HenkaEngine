@@ -187,31 +187,36 @@ project's startup-scene choice distinct from the currently open scene.
 6. Make the Scene Document dirty and exercise **Save**, **Discard**, and
    **Cancel** for New, Open, Reload, and window close. Cancel must retain the
    current scene and edits; Save proceeds only after persistence succeeds.
-7. Repeat the transition checks with dirty Terrain state. Confirm both scene
+7. In Open Scene, select an inactive saved scene and choose **Delete**. Cancel
+   the confirmation and verify the file, active scene, selection, and project
+   settings are unchanged. Reopen the confirmation and delete the same target;
+   verify only that scene file is removed and the catalog refreshes. Confirm the
+   active and configured startup scenes cannot be deleted.
+8. Repeat the transition checks with dirty Terrain state. Confirm both scene
    and Terrain changes are saved before a Save transition continues.
-8. Start Play with a dirty authored document and request window close. Save
+9. Start Play with a dirty authored document and request window close. Save
    must stop Play before saving; Cancel must keep the editor open and preserve
    the active state.
-9. Confirm an invalid or missing Open target leaves the previously active
+10. Confirm an invalid or missing Open target leaves the previously active
    scene and selection intact.
-10. Close and relaunch the project from its normal project root; confirm launch
+11. Close and relaunch the project from its normal project root; confirm launch
     loads the manifest-selected startup scene. Use **Open** to change only the
     active document, then choose a different **Startup** scene and confirm the
     pending selection changes without replacing the active document.
 
-11. Select a different **Startup** scene and confirm the active document and its
+12. Select a different **Startup** scene and confirm the active document and its
     saved file remain unchanged. Request a scene transition and choose Cancel;
     confirm both the active document and pending startup selection remain.
-12. Repeat the selection and transition, then choose Discard; confirm the
+13. Repeat the selection and transition, then choose Discard; confirm the
     transition proceeds and the saved `henka.project` startup selection is unchanged.
-13. Select a different **Startup** scene and choose Save from the transition or
+14. Select a different **Startup** scene and choose Save from the transition or
     close prompt; relaunch the project and confirm the selected scene opens as
     startup.
-14. Use **Move** to relocate a saved non-startup scene to a new project-relative
+15. Use **Move** to relocate a saved non-startup scene to a new project-relative
     path. Confirm the source disappears, the destination opens through the scene
     catalog, and the startup-scene choice is unchanged. Confirm an occupied
     destination is rejected without overwriting its contents.
-15. Move the active startup scene to a new path while it has an unsaved edit.
+16. Move the active startup scene to a new path while it has an unsaved edit.
     Confirm the active path and startup selection follow the move, the edit
     remains available to save, and closing/reopening loads the moved scene.
 
