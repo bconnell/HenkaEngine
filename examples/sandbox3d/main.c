@@ -638,6 +638,7 @@ typedef struct sandbox3d_state
     sandbox3d_ui_geometry_report object_details_overview_disclosure_report;
     sandbox3d_ui_geometry_report object_details_actions_disclosure_report;
     sandbox3d_ui_geometry_report game_authoring_scene_actions_report;
+    sandbox3d_ui_geometry_report scene_delete_confirmation_report;
     sandbox3d_ui_geometry_report scene_transition_confirmation_report;
     sandbox3d_ui_geometry_report object_details_script_actions_report;
     sandbox3d_ui_geometry_report script_editor_surface_report;
@@ -1033,6 +1034,8 @@ static void sandbox3d_reset_ui_geometry_reports(sandbox3d_state* state)
         sizeof(state->object_details_actions_disclosure_report));
     memset(&state->game_authoring_scene_actions_report, 0,
         sizeof(state->game_authoring_scene_actions_report));
+    memset(&state->scene_delete_confirmation_report, 0,
+        sizeof(state->scene_delete_confirmation_report));
     memset(&state->scene_transition_confirmation_report, 0,
         sizeof(state->scene_transition_confirmation_report));
     memset(&state->object_details_transform_disclosure_report, 0,
@@ -29564,6 +29567,7 @@ static void sandbox3d_draw_scene_objects_panel(
     float action_scroll_offset;
     size_t* row_line_counts;
     sandbox3d_scene_hierarchy_row* hierarchy_rows;
+    uint64_t scene_objects_state_signature;
     bool has_selection;
     bool scene_name_applied;
     bool scene_objects_layout_report_changed;
@@ -30453,13 +30457,30 @@ static void sandbox3d_draw_scene_objects_panel(
     page_index_int = (int)page_index;
     page_count_int = (int)page_count;
     state->paging.scene_objects_page = page_index_int;
+    scene_objects_state_signature = UINT64_C(14695981039346656037);
+    scene_objects_state_signature = sandbox3d_ui_state_signature_append(
+        scene_objects_state_signature,
+        (uint64_t)sandbox3d_get_real_selected_entity(state));
+    scene_objects_state_signature = sandbox3d_ui_state_signature_append(
+        scene_objects_state_signature,
+        (uint64_t)hierarchy_row_count);
+    for (row_index = 0U; row_index < hierarchy_row_count; ++row_index)
+    {
+        scene_objects_state_signature = sandbox3d_ui_state_signature_append(
+            scene_objects_state_signature,
+            (uint64_t)hierarchy_rows[row_index].entity);
+        scene_objects_state_signature = sandbox3d_ui_state_signature_append(
+            scene_objects_state_signature,
+            (uint64_t)row_line_counts[row_index]);
+    }
     scene_objects_layout_report_changed =
         sandbox3d_automation_input_is_owned() &&
-        sandbox3d_ui_geometry_report_changed(
+        sandbox3d_ui_geometry_report_changed_with_signature(
             &state->scene_objects_layout_report,
             HENKA_INVALID_ENTITY,
             panel_bounds,
-            page_index_int);
+            page_index_int,
+            scene_objects_state_signature);
     if (scene_objects_layout_report_changed)
     {
         printf(
@@ -32623,6 +32644,185 @@ static void sandbox3d_draw_scene_transition_modal(
     }
 }
 
+static void sandbox3d_draw_scene_delete_confirmation_modal(
+    henka_engine* engine,
+    sandbox3d_state* state,
+    int content_width,
+    int content_height)
+{
+    sandbox3d_scene_path_editor_delete_confirmation_layout layout = {0};
+    sandbox3d_scene_path_editor_action action =
+        SANDBOX3D_SCENE_PATH_EDITOR_ACTION_NONE;
+    char target_relative_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES] = {0};
+    char signature_text[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES + 192U] = {0};
+    henka_viewport scene_viewport;
+    henka_entity selected_entity;
+    henka_result result;
+
+    if (engine == NULL || state == NULL || state->game_authoring == NULL ||
+        !state->scene_path_editor.delete_confirmation_active)
+    {
+        return;
+    }
+    result = sandbox3d_scene_path_editor_draw_delete_confirmation(
+        &state->scene_path_editor,
+        state->ui,
+        content_width,
+        content_height,
+        &layout,
+        &action);
+    if (result != HENKA_SUCCESS)
+    {
+        sandbox3d_scene_path_editor_cancel_delete_confirmation(
+            &state->scene_path_editor);
+        sandbox3d_set_statusf(
+            state,
+            true,
+            false,
+            "Scene deletion was canceled because its confirmation could not be shown: %s.",
+            henka_result_to_string(result));
+        return;
+    }
+
+    scene_viewport = state->frame_layout.scene_viewport;
+    selected_entity = sandbox3d_get_real_selected_entity(state);
+    (void)snprintf(
+        signature_text,
+        sizeof(signature_text),
+        "target=%s|confirm=%u|viewport=%d,%d,%d,%d|selected=%llu",
+        state->scene_path_editor.delete_confirmation_relative_path,
+        layout.confirm_available ? 1U : 0U,
+        scene_viewport.x,
+        scene_viewport.y,
+        scene_viewport.width,
+        scene_viewport.height,
+        (unsigned long long)selected_entity);
+    if (sandbox3d_automation_input_is_owned() &&
+        sandbox3d_ui_geometry_report_changed_with_signature(
+            &state->scene_delete_confirmation_report,
+            HENKA_INVALID_ENTITY,
+            layout.panel,
+            91,
+            sandbox3d_ui_state_signature_hash_text(signature_text)))
+    {
+        printf(
+            "HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=%s confirm_available=%u path_lines=%zu panel=%.1f,%.1f,%.1f,%.1f confirm=%.1f,%.1f,%.1f,%.1f keep=%.1f,%.1f,%.1f,%.1f viewport=%.1f,%.1f,%.1f,%.1f selected_entity=%llu.\n",
+            state->scene_path_editor.delete_confirmation_relative_path,
+            layout.confirm_available ? 1U : 0U,
+            layout.path_line_count,
+            layout.panel.x,
+            layout.panel.y,
+            layout.panel.width,
+            layout.panel.height,
+            layout.confirm_button.x,
+            layout.confirm_button.y,
+            layout.confirm_button.width,
+            layout.confirm_button.height,
+            layout.cancel_button.x,
+            layout.cancel_button.y,
+            layout.cancel_button.width,
+            layout.cancel_button.height,
+            (double)scene_viewport.x,
+            (double)scene_viewport.y,
+            (double)scene_viewport.width,
+            (double)scene_viewport.height,
+            (unsigned long long)selected_entity);
+        fflush(stdout);
+    }
+
+    if (action == SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL_DELETE)
+    {
+        memcpy(
+            target_relative_path,
+            state->scene_path_editor.delete_confirmation_relative_path,
+            sizeof(target_relative_path));
+        sandbox3d_scene_path_editor_cancel_delete_confirmation(
+            &state->scene_path_editor);
+        /* Re-emit the occluded picker's geometry before the next action. */
+        state->game_authoring_scene_actions_report.reported = false;
+        sandbox3d_set_status(
+            state, false, "Scene deletion canceled; no scene was changed.");
+        if (sandbox3d_automation_input_is_owned())
+        {
+            printf(
+                "HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=cancel result=0 deleted=0 target=%s active_path=%s object_count=%zu selected_entity=%llu.\n",
+                target_relative_path,
+                sandbox3d_game_authoring_get_relative_path(
+                        state->game_authoring) != NULL
+                    ? sandbox3d_game_authoring_get_relative_path(
+                        state->game_authoring)
+                    : "<unsaved>",
+                sandbox3d_game_authoring_get_object_count(
+                    state->game_authoring),
+                (unsigned long long)sandbox3d_get_real_selected_entity(state));
+            fflush(stdout);
+        }
+        return;
+    }
+    if (action != SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CONFIRM_DELETE)
+    {
+        return;
+    }
+
+    memcpy(
+        target_relative_path,
+        state->scene_path_editor.delete_confirmation_relative_path,
+        sizeof(target_relative_path));
+    result = sandbox3d_game_authoring_delete_scene(
+        state->game_authoring,
+        henka_engine_get_user_data_base_path(engine),
+        target_relative_path,
+        &state->scene_path_editor.delete_confirmation_identity);
+    if (result == HENKA_SUCCESS)
+    {
+        const henka_result refresh_result =
+            sandbox3d_scene_path_editor_finish_delete_confirmation(
+                &state->scene_path_editor,
+                henka_engine_get_user_data_base_path(engine));
+        sandbox3d_set_statusf(
+            state,
+            refresh_result != HENKA_SUCCESS,
+            false,
+            refresh_result == HENKA_SUCCESS
+                ? "Scene '%s' was permanently deleted."
+                : "Scene '%s' was deleted, but the scene list could not refresh: %s.",
+            target_relative_path,
+            henka_result_to_string(refresh_result));
+    }
+    else
+    {
+        sandbox3d_scene_path_editor_cancel_delete_confirmation(
+            &state->scene_path_editor);
+        (void)sandbox3d_scene_path_editor_refresh_catalog(
+            &state->scene_path_editor,
+            henka_engine_get_user_data_base_path(engine));
+        sandbox3d_set_statusf(
+            state,
+            true,
+            false,
+            "Scene was not deleted. Review the scene selection and try again: %s.",
+            henka_result_to_string(result));
+    }
+    state->game_authoring_scene_actions_report.reported = false;
+    if (sandbox3d_automation_input_is_owned())
+    {
+        printf(
+            "HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=confirm result=%d deleted=%u target=%s active_path=%s object_count=%zu selected_entity=%llu.\n",
+            (int)result,
+            result == HENKA_SUCCESS ? 1U : 0U,
+            target_relative_path,
+            sandbox3d_game_authoring_get_relative_path(
+                    state->game_authoring) != NULL
+                ? sandbox3d_game_authoring_get_relative_path(
+                    state->game_authoring)
+                : "<unsaved>",
+            sandbox3d_game_authoring_get_object_count(
+                state->game_authoring),
+            (unsigned long long)sandbox3d_get_real_selected_entity(state));
+        fflush(stdout);
+    }
+}
+
 static void sandbox3d_report_scene_path_move_diagnostic(
     sandbox3d_state* state,
     const char* action,
@@ -32765,7 +32965,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
             (void)snprintf(
                 signature_text,
                 sizeof(signature_text),
-                "catalog=%s source=%s destination=%s",
+                "catalog=%s source=%s destination=%s delete=%.1f,%.1f,%.1f,%.1f confirmation=%u",
                 catalog_signature,
                 state->scene_path_editor.selected_source_relative_path[0] !=
                         '\0'
@@ -32773,7 +32973,12 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     : "<none>",
                 state->scene_path_editor.relative_path[0] != '\0'
                     ? state->scene_path_editor.relative_path
-                    : "<empty>");
+                    : "<empty>",
+                actions_layout->path_delete_button.x,
+                actions_layout->path_delete_button.y,
+                actions_layout->path_delete_button.width,
+                actions_layout->path_delete_button.height,
+                state->scene_path_editor.delete_confirmation_active ? 1U : 0U);
 
             if (sandbox3d_ui_geometry_report_changed_with_signature(
                     &state->game_authoring_scene_actions_report,
@@ -32783,7 +32988,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     sandbox3d_ui_state_signature_hash_text(signature_text)))
             {
                 printf(
-                    "HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=%s path_rect=%.1f,%.1f,%.1f,%.1f confirm_rect=%.1f,%.1f,%.1f,%.1f cancel_rect=%.1f,%.1f,%.1f,%.1f startup_rect=%.1f,%.1f,%.1f,%.1f relative_path_empty=%u relative_path=%s source_selected=%u source_path=%s catalog_count=%zu catalog_page=%zu catalog_page_count=%zu catalog_result=%d catalog_stale=%u refresh_rect=%.1f,%.1f,%.1f,%.1f row0_rect=%.1f,%.1f,%.1f,%.1f row0_path=%s row1_rect=%.1f,%.1f,%.1f,%.1f row1_path=%s row2_rect=%.1f,%.1f,%.1f,%.1f row2_path=%s previous_rect=%.1f,%.1f,%.1f,%.1f page_rect=%.1f,%.1f,%.1f,%.1f next_rect=%.1f,%.1f,%.1f,%.1f.\n",
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=%s path_rect=%.1f,%.1f,%.1f,%.1f confirm_rect=%.1f,%.1f,%.1f,%.1f cancel_rect=%.1f,%.1f,%.1f,%.1f startup_rect=%.1f,%.1f,%.1f,%.1f relative_path_empty=%u relative_path=%s source_selected=%u source_path=%s catalog_count=%zu catalog_page=%zu catalog_page_count=%zu catalog_result=%d catalog_stale=%u refresh_rect=%.1f,%.1f,%.1f,%.1f delete_rect=%.1f,%.1f,%.1f,%.1f row0_rect=%.1f,%.1f,%.1f,%.1f row0_path=%s row1_rect=%.1f,%.1f,%.1f,%.1f row1_path=%s row2_rect=%.1f,%.1f,%.1f,%.1f row2_path=%s previous_rect=%.1f,%.1f,%.1f,%.1f page_rect=%.1f,%.1f,%.1f,%.1f next_rect=%.1f,%.1f,%.1f,%.1f.\n",
                     path_editor_mode,
                     actions_layout->path_field.x,
                     actions_layout->path_field.y,
@@ -32821,6 +33026,10 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     actions_layout->path_refresh_catalog_button.y,
                     actions_layout->path_refresh_catalog_button.width,
                     actions_layout->path_refresh_catalog_button.height,
+                    actions_layout->path_delete_button.x,
+                    actions_layout->path_delete_button.y,
+                    actions_layout->path_delete_button.width,
+                    actions_layout->path_delete_button.height,
                     actions_layout->path_catalog_entry_buttons[0].x,
                     actions_layout->path_catalog_entry_buttons[0].y,
                     actions_layout->path_catalog_entry_buttons[0].width,
@@ -32850,6 +33059,41 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     actions_layout->path_catalog_next_button.height);
                 fflush(stdout);
             }
+        }
+        if (path_action ==
+            SANDBOX3D_SCENE_PATH_EDITOR_ACTION_REQUEST_DELETE)
+        {
+            result = sandbox3d_scene_path_editor_begin_delete_confirmation(
+                &state->scene_path_editor,
+                henka_engine_get_user_data_base_path(engine));
+            if (result == HENKA_SUCCESS)
+            {
+                /* Each modal opening needs its own fresh geometry report. */
+                memset(&state->scene_delete_confirmation_report, 0,
+                    sizeof(state->scene_delete_confirmation_report));
+            }
+            sandbox3d_set_statusf(
+                state,
+                result != HENKA_SUCCESS,
+                false,
+                result == HENKA_SUCCESS
+                    ? "Review the selected scene before permanent deletion."
+                    : "The selected scene could not be prepared for deletion: %s.",
+                henka_result_to_string(result));
+            if (sandbox3d_automation_input_is_owned())
+            {
+                printf(
+                    "HENKA_AUTOMATION_DIAGNOSTIC scene_delete_request result=%d confirmation_active=%u selected_path=%s.\n",
+                    (int)result,
+                    state->scene_path_editor.delete_confirmation_active
+                        ? 1U : 0U,
+                    state->scene_path_editor.selected_catalog_relative_path[0]
+                            != '\0'
+                        ? state->scene_path_editor.selected_catalog_relative_path
+                        : "<none>");
+                fflush(stdout);
+            }
+            return;
         }
         if (path_action == SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL)
         {
@@ -45661,6 +45905,11 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         sandbox3d_draw_scene_transition_modal(
             engine, state, content_width, content_height);
     }
+    else if (state->scene_path_editor.delete_confirmation_active)
+    {
+        sandbox3d_draw_scene_delete_confirmation_modal(
+            engine, state, content_width, content_height);
+    }
     else if (henka_ui_is_visible(state->ui))
     {
         settings_path = NULL;
@@ -49498,16 +49747,47 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     {
         (void)sandbox3d_mcp_server_poll(state->mcp_server);
     }
-    if (state != NULL && state->scene_transition_confirmation !=
-            SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE)
+    if (state != NULL &&
+        (state->scene_transition_confirmation !=
+            SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+         state->scene_path_editor.delete_confirmation_active))
     {
+        const bool delete_confirmation_active_before =
+            state->scene_path_editor.delete_confirmation_active;
         henka_ui_set_visible(state->ui, true);
         if (henka_input_was_key_pressed(engine, HENKA_KEY_ESCAPE))
         {
             henka_input_consume_key_press(engine, HENKA_KEY_ESCAPE);
-            sandbox3d_cancel_scene_transition(state);
+            if (state->scene_transition_confirmation !=
+                SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE)
+            {
+                sandbox3d_cancel_scene_transition(state);
+            }
+            else
+            {
+                sandbox3d_scene_path_editor_cancel_delete_confirmation(
+                    &state->scene_path_editor);
+            }
         }
         sandbox3d_build_ui(engine, state);
+        if (delete_confirmation_active_before &&
+            sandbox3d_automation_input_is_owned() &&
+            (henka_input_was_mouse_button_pressed(
+                 engine, HENKA_MOUSE_BUTTON_LEFT) ||
+             henka_input_was_mouse_button_released(
+                 engine, HENKA_MOUSE_BUTTON_LEFT)))
+        {
+            printf(
+                "HENKA_AUTOMATION_DIAGNOSTIC scene_delete_modal_input frame=%llu active_before=1 active_after=%u left_pressed=%u left_released=%u selected_entity=%llu.\n",
+                (unsigned long long)henka_engine_get_frame_index(engine),
+                state->scene_path_editor.delete_confirmation_active ? 1U : 0U,
+                henka_input_was_mouse_button_pressed(
+                    engine, HENKA_MOUSE_BUTTON_LEFT) ? 1U : 0U,
+                henka_input_was_mouse_button_released(
+                    engine, HENKA_MOUSE_BUTTON_LEFT) ? 1U : 0U,
+                (unsigned long long)sandbox3d_get_real_selected_entity(state));
+            fflush(stdout);
+        }
         return;
     }
     /* Stop destroys the runtime scene during UI dispatch.  Reconcile the

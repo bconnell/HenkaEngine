@@ -128,6 +128,24 @@ void henka_test_camera(void)
         &camera,
         henka_vec3_add(camera.position, forward),
         forward));
+    /* At this float-coordinate boundary, a unit +X view step rounds back
+     * to the camera position. The original -Z view remains representable. */
+    invalid_camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
+    invalid_camera.position = (henka_vec3){16777216.0f, 0.0f, 0.0f};
+    invalid_camera.pitch_radians = 0.0f;
+    HENKA_TEST_ASSERT(henka_camera_is_valid(&invalid_camera));
+    before = invalid_camera;
+    HENKA_TEST_ASSERT(!henka_camera_look_at(
+        &invalid_camera, (henka_vec3){16777232.0f, 0.0f, 0.0f}));
+    HENKA_TEST_ASSERT(memcmp(&before, &invalid_camera, sizeof(before)) == 0);
+    HENKA_TEST_ASSERT(henka_camera_is_valid(&invalid_camera));
+    HENKA_TEST_ASSERT(!henka_camera_look_at_with_up(
+        &invalid_camera,
+        (henka_vec3){16777232.0f, 0.0f, 0.0f},
+        (henka_vec3){0.0f, 1.0f, 0.0f}));
+    HENKA_TEST_ASSERT(memcmp(&before, &invalid_camera, sizeof(before)) == 0);
+    HENKA_TEST_ASSERT(henka_camera_is_valid(&invalid_camera));
     HENKA_TEST_ASSERT(henka_camera_pan_target(&camera, &focus_target, 0.5f, 0.25f));
     HENKA_TEST_ASSERT(henka_camera_dolly_target(&camera, focus_target, -0.75f, 0.5f));
     HENKA_TEST_ASSERT(henka_camera_look_at(&camera, focus_target));
@@ -330,19 +348,25 @@ void henka_test_camera(void)
         invalid_desc = follow_desc;
         invalid_desc.position_lag_seconds = -1.0;
         before = followed_camera;
+        camera_revision = henka_scene_get_render_revision(follow_scene);
         HENKA_TEST_ASSERT(henka_camera_follow_scene_entity(
             follow_scene, follow_target, &invalid_desc, 0.1) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_scene_get_camera(follow_scene, &followed_camera) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(memcmp(&before, &followed_camera, sizeof(before)) == 0);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(follow_scene) == camera_revision);
         HENKA_TEST_ASSERT(henka_camera_follow_scene_entity(
             follow_scene, follow_target, &follow_desc, -0.1) == HENKA_ERROR_INVALID_ARGUMENT);
         HENKA_TEST_ASSERT(henka_scene_get_camera(follow_scene, &followed_camera) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(memcmp(&before, &followed_camera, sizeof(before)) == 0);
 
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(follow_scene) == camera_revision);
         henka_scene_destroy_entity(follow_scene, follow_target);
+        camera_revision = henka_scene_get_render_revision(follow_scene);
         HENKA_TEST_ASSERT(henka_camera_follow_scene_entity(
             follow_scene, follow_target, &follow_desc, 0.1) == HENKA_ERROR_INVALID_ARGUMENT);
         HENKA_TEST_ASSERT(henka_scene_get_camera(follow_scene, &followed_camera) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(memcmp(&before, &followed_camera, sizeof(before)) == 0);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(follow_scene) == camera_revision);
         henka_scene_destroy(follow_scene);
     }
 }

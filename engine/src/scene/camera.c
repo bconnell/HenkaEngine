@@ -574,6 +574,7 @@ void henka_camera_reset(henka_camera* camera, const henka_camera* source)
 
 bool henka_camera_look_at(henka_camera* camera, henka_vec3 target)
 {
+    henka_camera candidate;
     henka_vec3 direction;
     float horizontal_length;
 
@@ -583,16 +584,23 @@ bool henka_camera_look_at(henka_camera* camera, henka_vec3 target)
     }
 
     direction = henka_vec3_subtract(target, camera->position);
-    if (henka_vec3_length(direction) <= 0.0001f)
+    if (!henka_vec3_is_finite(direction) ||
+        henka_vec3_length(direction) <= 0.0001f)
     {
         return false;
     }
 
     direction = henka_vec3_normalize(direction);
     horizontal_length = sqrtf(direction.x * direction.x + direction.z * direction.z);
-    camera->yaw_radians = atan2f(direction.z, direction.x);
-    camera->pitch_radians = henka_clamp_pitch(atan2f(direction.y, horizontal_length));
-    camera->roll_radians = 0.0f;
+    candidate = *camera;
+    candidate.yaw_radians = atan2f(direction.z, direction.x);
+    candidate.pitch_radians = henka_clamp_pitch(atan2f(direction.y, horizontal_length));
+    candidate.roll_radians = 0.0f;
+    if (!henka_camera_is_valid(&candidate))
+    {
+        return false;
+    }
+    *camera = candidate;
     return true;
 }
 
@@ -601,6 +609,7 @@ bool henka_camera_look_at_with_up(
     henka_vec3 target,
     henka_vec3 up)
 {
+    henka_camera candidate;
     henka_vec3 direction;
     henka_vec3 base_right;
     henka_vec3 base_up;
@@ -615,7 +624,8 @@ bool henka_camera_look_at_with_up(
         return false;
     }
     direction = henka_vec3_subtract(target, camera->position);
-    if (henka_vec3_length(direction) <= 0.0001f)
+    if (!henka_vec3_is_finite(direction) ||
+        henka_vec3_length(direction) <= 0.0001f)
     {
         return false;
     }
@@ -635,21 +645,26 @@ bool henka_camera_look_at_with_up(
     }
     desired_up = henka_vec3_normalize(desired_up);
     horizontal_length = sqrtf(direction.x * direction.x + direction.z * direction.z);
-    camera->yaw_radians = atan2f(direction.z, direction.x);
-    camera->pitch_radians = atan2f(direction.y, horizontal_length);
+    candidate = *camera;
+    candidate.yaw_radians = atan2f(direction.z, direction.x);
+    candidate.pitch_radians = atan2f(direction.y, horizontal_length);
     /* Derive the new basis without inheriting a previous camera roll. */
-    camera->roll_radians = 0.0f;
-    base_right = henka_camera_get_right(camera);
+    candidate.roll_radians = 0.0f;
+    base_right = henka_camera_get_right(&candidate);
     base_up = henka_vec3_normalize(henka_vec3_cross(base_right, direction));
     if (!henka_vec3_is_finite(base_up) || henka_vec3_length(base_up) <= 0.0001f)
     {
-        camera->roll_radians = 0.0f;
         return false;
     }
-    camera->roll_radians = atan2f(
+    candidate.roll_radians = atan2f(
         henka_vec3_dot(desired_up, base_right),
         henka_vec3_dot(desired_up, base_up));
-    return henka_camera_is_valid(camera);
+    if (!henka_camera_is_valid(&candidate))
+    {
+        return false;
+    }
+    *camera = candidate;
+    return true;
 }
 
 void henka_camera_move_relative(henka_camera* camera, henka_vec3 local_direction, float distance)
