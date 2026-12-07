@@ -277,9 +277,43 @@ cleanup:
 #undef LINK_CHECK
     return result;
 }
+static int test_clipped_manifold_and_rotation(void)
+{
+    henka_world2d_body a=body(1,0,-1,0),b=body(2,0,0.35f,1);
+    henka_world2d_manifold hit,old;
+    henka_world2d_config c=config();
+    OK(henka_world2d_box((henka_vec2){4,1},&a.shape));
+    OK(henka_world2d_box((henka_vec2){1,0.5f},&b.shape));
+    b.angle=0.1f;
+    OK(henka_world2d_measure_contact(&a,&b,&hit));
+    CHECK(hit.separation<0 && hit.normal.y>0.99f && hit.point_count==2U);
+    CHECK(fabsf(hit.points[0].x-hit.points[1].x)>1.5f);
+    CHECK(fabsf(hit.points[0].y-hit.points[1].y)>0.05f);
+    b.position.y=3; b.velocity.x=NAN; /* pose query ignores velocities */
+    OK(henka_world2d_measure_contact(&a,&b,&hit));
+    CHECK(hit.separation>1 && hit.point_count==0U);
+    old=hit; b.shape.vertices[2]=(henka_vec2){0,0};
+    CHECK(henka_world2d_measure_contact(&a,&b,&hit)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&old,&hit,sizeof(hit))==0);
+    memset(&world,0,sizeof(world)); world.body_count=1;
+    world.bodies[0]=body(1,0,0,1);
+    OK(henka_world2d_box((henka_vec2){1,0.5f},&world.bodies[0].shape));
+    world.bodies[0].angular_velocity=12;
+    world.bodies[0].velocity=(henka_vec2){2,-3};
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].angle-1.2f)<0.001f);
+    CHECK(fabsf(world.bodies[0].position.x-0.2f)<0.001f &&
+        fabsf(world.bodies[0].position.y+0.3f)<0.001f);
+    /* Exhausting the angular subdivision budget remains transactional. */
+    world.bodies[0].angular_velocity=1000;
+    saved=world;
+    CHECK(henka_world2d_step(&world,&scratch,&c)==HENKA_ERROR_LIMIT);
+    CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    return 0;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

@@ -88,6 +88,17 @@ henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
 henka_result henka_world2d_wake(henka_world2d* world,uint64_t id);
+/* Geometry query independent of masks, mass and world membership. The
+ * signed SAT separation is positive when separated and negative on overlap;
+ * normal points from A to B. Points are supplied only within contact skin.
+ * This is not an exact Euclidean distance query for disjoint polygons. */
+typedef struct henka_world2d_manifold {
+    henka_vec2 normal, points[2];
+    float separation;
+    uint32_t point_count;
+} henka_world2d_manifold;
+henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
+    const henka_world2d_body* second,henka_world2d_manifold* out);
 /* Read canonical root poses, simulate, then publish all transforms in one
  * scene transaction. Entity bindings are in body order and must be unique;
  * require unit planar scale and no 3D physics writer or transform locks.

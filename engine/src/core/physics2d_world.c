@@ -86,6 +86,18 @@ static double w2_radius(const henka_world2d_shape* s)
         radius=fmax(radius,w2_length(w2_v(s->vertices[i])));
     return radius;
 }
+static double w2_inner_radius(const henka_world2d_shape* s)
+{
+    double result=DBL_MAX;
+    if (s->kind==HENKA_WORLD2D_CIRCLE) return s->radius;
+    for (size_t i=0U;i<s->vertex_count;++i)
+    {
+        w2_vec p=w2_v(s->vertices[i]);
+        w2_vec edge=w2_sub(w2_v(s->vertices[(i+1U)%s->vertex_count]),p);
+        result=fmin(result,w2_cross(edge,w2_mul(p,-1.0))/w2_length(edge));
+    }
+    return result;
+}
 static bool w2_body_valid(const henka_world2d_body* b)
 {
     return b->id && b->layer && w2_shape_valid(&b->shape) &&
@@ -168,8 +180,13 @@ static bool w2_valid(const henka_world2d* w,const henka_world2d_config* c)
 
 static w2_shape w2_at(const henka_world2d_body* b,double t)
 {
-    w2_shape s={0}; double angle=b->angle+b->angular_velocity*t;
-    s.center=w2_add(w2_v(b->position),w2_mul(w2_v(b->velocity),t));
+    w2_shape s={0}; double angle=b->angle;
+    s.center=w2_v(b->position);
+    if (t!=0.0)
+    {
+        angle+=b->angular_velocity*t;
+        s.center=w2_add(s.center,w2_mul(w2_v(b->velocity),t));
+    }
     s.count=b->shape.kind==HENKA_WORLD2D_POLYGON ? b->shape.vertex_count : 0U;
     s.radius=b->shape.radius;
     for (size_t i=0U;i<s.count;++i)
@@ -219,6 +236,72 @@ static void w2_support(const w2_shape* s,w2_vec n,w2_vec tangent,double* edge,do
         if (*edge-w2_dot(s->vertices[i],n)<=1e-6)
         { double t=w2_dot(s->vertices[i],tangent); *lo=fmin(*lo,t); *hi=fmax(*hi,t); }
 }
+typedef struct w2_edge {
+    w2_vec start,end,normal;
+    double alignment;
+} w2_edge;
+static w2_edge w2_best_edge(const w2_shape* shape,w2_vec direction)
+{
+    w2_edge result={{0,0},{0,0},{1,0},-DBL_MAX};
+    for (size_t i=0U;i<shape->count;++i)
+    {
+        w2_vec p=shape->vertices[i],q=shape->vertices[(i+1U)%shape->count];
+        w2_vec n=w2_unit(w2_mul(w2_perp(w2_sub(q,p)),-1.0));
+        double alignment=w2_dot(n,direction);
+        if (alignment>result.alignment) result=(w2_edge){p,q,n,alignment};
+    }
+    return result;
+}
+/* Reference/incident edge clipping for arbitrary convex polygon angles.
+ * The SAT axis remains the solver normal. Clip along both reference side
+ * planes, then retain incident points within contact skin of the face. */
+static void w2_clip_manifold(const w2_shape* a,const w2_shape* b,w2_contact* c)
+{
+    w2_edge ea=w2_best_edge(a,c->normal),eb=w2_best_edge(b,w2_mul(c->normal,-1.0));
+    bool reference_a=ea.alignment>=eb.alignment-1e-9;
+    w2_edge reference=reference_a ? ea : eb;
+    const w2_shape* other=reference_a ? b : a;
+    w2_edge incident;
+    w2_vec tangent,p,q,edge;
+    double lo,hi,start,end,delta,t0=0.0,t1=1.0;
+    w2_vec points[2]; size_t count=0U;
+    /* In a deep containment case an axis can point toward a vertex rather
+     * than an actual reference edge. Retain the support fallback then. */
+    if (reference.alignment<0.99999) return;
+    incident=w2_best_edge(other,w2_mul(reference.normal,-1.0));
+    tangent=w2_unit(w2_sub(reference.end,reference.start));
+    p=incident.start; q=incident.end; edge=w2_sub(q,p);
+    lo=w2_dot(reference.start,tangent); hi=w2_dot(reference.end,tangent);
+    start=w2_dot(p,tangent); end=w2_dot(q,tangent); delta=end-start;
+    if (fabs(delta)<1e-12)
+    {
+        if (start<lo-1e-7 || start>hi+1e-7) return;
+    }
+    else
+    {
+        double x=(lo-start)/delta,y=(hi-start)/delta;
+        t0=fmax(0.0,fmin(x,y)); t1=fmin(1.0,fmax(x,y));
+        if (t0>t1) return;
+    }
+    for (size_t i=0U;i<2U;++i)
+    {
+        double t=i ? t1 : t0;
+        w2_vec point=w2_add(p,w2_mul(edge,t));
+        double separation=w2_dot(w2_sub(point,reference.start),reference.normal);
+        if (separation>W2_SKIN+1e-7) continue;
+        point=w2_sub(point,w2_mul(reference.normal,separation*0.5));
+        if (count && w2_length(w2_sub(point,points[0]))<=1e-6) continue;
+        points[count++]=point;
+    }
+    if (count)
+    {
+        w2_vec order=w2_perp(c->normal);
+        if (count==2U && w2_dot(points[0],order)>w2_dot(points[1],order))
+        { w2_vec temp=points[0]; points[0]=points[1]; points[1]=temp; }
+        c->point=points[0]; c->two=count==2U;
+        if (c->two) c->second=points[1];
+    }
+}
 /* SAT with the circle/closest-vertex axis. Contact point is the midpoint
  * of opposing support features projected onto their shared tangent. */
 static w2_contact w2_measure(const henka_world2d_body* a,const henka_world2d_body* b,double t)
@@ -230,6 +313,7 @@ static w2_contact w2_measure(const henka_world2d_body* a,const henka_world2d_bod
     if (!x.count && !y.count) w2_axis(&x,&y,w2_sub(y.center,x.center),&c);
     else if (!x.count) w2_axis(&x,&y,w2_sub(w2_nearest_vertex(&y,x.center),x.center),&c);
     else if (!y.count) w2_axis(&x,&y,w2_sub(y.center,w2_nearest_vertex(&x,y.center)),&c);
+    if (c.gap>W2_SKIN*2.0) return c;
     tangent=w2_perp(c.normal);
     w2_support(&x,c.normal,tangent,&ae,&al,&ah);
     w2_support(&y,w2_mul(c.normal,-1.0),tangent,&be,&bl,&bh);
@@ -246,7 +330,29 @@ static w2_contact w2_measure(const henka_world2d_body* a,const henka_world2d_bod
         c.second=w2_add(origin,w2_mul(tangent,fmin(ah,bh)));
         c.two=true;
     }
+    if (x.count && y.count) w2_clip_manifold(&x,&y,&c);
     return c;
+}
+henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
+    const henka_world2d_body* second,henka_world2d_manifold* out)
+{
+    henka_world2d_manifold result={0};
+    w2_contact hit;
+    if (first==NULL || second==NULL || out==NULL ||
+        !w2_shape_valid(&first->shape) || !w2_shape_valid(&second->shape) ||
+        !w2_valid_vec(w2_v(first->position)) || !w2_valid_vec(w2_v(second->position)) ||
+        !isfinite(first->angle) || !isfinite(second->angle) ||
+        fabs(first->angle)>W2_PI+1e-6 || fabs(second->angle)>W2_PI+1e-6)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    hit=w2_measure(first,second,0.0);
+    result.separation=(float)hit.gap; result.normal=w2_float(hit.normal);
+    if (hit.gap<=W2_SKIN)
+    {
+        result.point_count=hit.two ? 2U : 1U;
+        result.points[0]=w2_float(hit.point);
+        if (hit.two) result.points[1]=w2_float(hit.second);
+    }
+    *out=result; return HENKA_SUCCESS;
 }
 /* Circumscribed swept bounds remain conservative under rotation. */
 static bool w2_candidate(const henka_world2d_body* a,const henka_world2d_body* b,double dt)
@@ -590,17 +696,36 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         double travel=remaining;
         bool impact=false;
         if (iteration==W2_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
+        /* Automatically subdivide large angular travel, within the same
+         * bounded impact budget. The next iteration recomputes all casts. */
         for (size_t i=0U;i<w->body_count;++i)
-            if (fabs(w->bodies[i].angular_velocity)*remaining>0.25) return HENKA_ERROR_LIMIT;
+        {
+            double omega=fabs(w->bodies[i].angular_velocity);
+            if (omega*travel>0.25) { travel=0.25/omega; impact=true; }
+        }
         for (size_t i=0U;i<w->body_count;++i)
             for (size_t j=i+1U;j<w->body_count;++j)
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 bool hit; double t=0.0; henka_result r;
                 if (!w2_selected(a,b) || a->trigger || b->trigger || !w2_candidate(a,b,travel)) continue;
-                /* Already touching pairs are resolved by the constraint
-                 * passes; CCD searches only newly approaching pairs. */
-                if (w2_measure(a,b,0).gap<=W2_SKIN) continue;
+                {
+                    w2_contact initial=w2_measure(a,b,0);
+                    if (initial.gap<=W2_SKIN)
+                    {
+                        /* Existing contacts are iteratively constrained.
+                         * Bound inward/rotational support travel by a
+                         * fraction of the thinner inscribed radius to
+                         * avoid a full-body crossing between passes. */
+                        double rate=fmax(0.0,-w2_dot(w2_sub(w2_v(b->velocity),
+                            w2_v(a->velocity)),initial.normal))+
+                            fabs(a->angular_velocity)*w2_radius(&a->shape)+
+                            fabs(b->angular_velocity)*w2_radius(&b->shape);
+                        double bound=0.25*fmin(w2_inner_radius(&a->shape),w2_inner_radius(&b->shape));
+                        if (rate*travel>bound) { travel=bound/rate; impact=true; }
+                        continue;
+                    }
+                }
                 r=w2_cast(a,b,travel,&hit,&t);
                 if (r!=HENKA_SUCCESS) return r;
                 if (hit && t<=travel) { travel=t; impact=true; }
