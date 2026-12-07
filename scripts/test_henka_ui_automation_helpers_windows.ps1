@@ -639,11 +639,76 @@ try {
         (New-Object System.Text.UTF8Encoding($false)))
     $staleRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
         -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $modalAfterRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 100, 'Ground', 1, 0, 910, 175, 340, 920, 179),
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        ($sceneObjectsRowPrefix -f 102, 'Light', 0, 2, 910, 245, 340, 920, 249),
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=DeleteScene.hscene.') -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $modalAfterRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $layoutOffset = $modalAfterRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready',
+        [System.StringComparison]::Ordinal) - 1
+    $freshLayout = Get-HenkaSceneObjectsLayoutReport `
+        -Path $sceneObjectsRowsLogPath -AfterLogIndex $layoutOffset
+    $staleLayout = if ($null -ne $freshLayout) {
+        Get-HenkaSceneObjectsLayoutReport `
+            -Path $sceneObjectsRowsLogPath -AfterLogIndex $freshLayout.LogIndex
+    } else { $null }
+    $retainedLayoutThroughModal = Get-HenkaSceneObjectsLayoutReport -Path $sceneObjectsRowsLogPath
+    $freshRowOffset = $modalAfterRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=101',
+        [System.StringComparison]::Ordinal) - 1
+    $modalRecordIndex = $modalAfterRowsLog.IndexOf('scene_delete_confirmation active=1', [System.StringComparison]::Ordinal)
+    $freshBeforeModalRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+        -AfterLogIndex $freshRowOffset
+    $rowAtModalOffset = if ($null -ne $freshBeforeModalRow) {
+        Get-HenkaSceneObjectsUnselectedVisibleRow `
+            -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+            -AfterLogIndex $freshBeforeModalRow.LogIndex
+    } else { $null }
+    $rowAfterModalOffset = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+        -AfterLogIndex $modalRecordIndex
     if ($null -eq $unselectedRow -or $unselectedRow.Entity -ne '101' -or
         $null -eq $rowOutsideModal -or $rowOutsideModal.Entity -ne '102' -or
-        $null -ne $outsidePanelRow -or $null -ne $staleRow) {
-        throw 'Scene Objects modal-blocking row selection accepted the selected entity, a modal-covered click point, stale row geometry, or a row outside the visible panel.'
+        $null -ne $outsidePanelRow -or $null -ne $staleRow -or
+        $null -eq $freshLayout -or $freshLayout.Panel.X -ne 900.0 -or
+        $freshLayout.Page -ne 0 -or $freshLayout.PageCount -ne 1 -or
+        $null -ne $staleLayout -or
+        $null -eq $retainedLayoutThroughModal -or
+        $retainedLayoutThroughModal.LogIndex -ne $freshLayout.LogIndex -or
+        $retainedLayoutThroughModal.Panel.X -ne $freshLayout.Panel.X -or
+        $retainedLayoutThroughModal.Panel.Width -ne $freshLayout.Panel.Width -or
+        $null -eq $freshBeforeModalRow -or $freshBeforeModalRow.Entity -ne '102' -or
+        $freshBeforeModalRow.LogIndex -le $freshRowOffset -or
+        $freshBeforeModalRow.LogIndex -ge $modalRecordIndex -or
+        $null -ne $rowAtModalOffset -or $null -ne $rowAfterModalOffset) {
+        $freshRowSummary = if ($null -eq $freshBeforeModalRow) { 'null' } else { "$($freshBeforeModalRow.Entity)@$($freshBeforeModalRow.LogIndex)" }
+        $freshLayoutSummary = if ($null -eq $freshLayout) { 'null' } else { "$($freshLayout.Panel.X),$($freshLayout.Panel.Y),$($freshLayout.Panel.Width),$($freshLayout.Panel.Height)@$($freshLayout.LogIndex)" }
+        throw "Scene Objects row selection assertion failed: selected=$($null -ne $unselectedRow)/$($unselectedRow.Entity); outsideModal=$($null -ne $rowOutsideModal)/$($rowOutsideModal.Entity); outsidePanel=$($null -eq $outsidePanelRow); stale=$($null -eq $staleRow); layout=$freshLayoutSummary staleLayout=$($null -eq $staleLayout); freshRow=$freshRowSummary rowOffset=$freshRowOffset modalIndex=$modalRecordIndex rowAtOffset=$($null -ne $rowAtModalOffset) rowAfterModal=$($null -ne $rowAfterModalOffset)."
     }
+    $crlfSceneObjectsRowsLog = $modalAfterRowsLog.Replace([string][char]10, [string][char]13 + [char]10)
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $crlfSceneObjectsRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $crlfLayoutOffset = $crlfSceneObjectsRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready',
+        [System.StringComparison]::Ordinal) - 1
+    $crlfLayout = Get-HenkaSceneObjectsLayoutReport -Path $sceneObjectsRowsLogPath -AfterLogIndex $crlfLayoutOffset
+    $crlfRow = Get-HenkaSceneObjectsUnselectedVisibleRow -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect
+    if ($null -eq $crlfLayout -or $crlfLayout.Panel.X -ne 900.0 -or
+        $crlfLayout.Panel.Height -ne 500.0 -or $crlfLayout.Page -ne 0 -or
+        $crlfLayout.PageCount -ne 1 -or
+        $null -eq $crlfRow -or $crlfRow.Entity -ne '102') {
+        throw 'CRLF Scene Objects layout and row telemetry must resolve the product-owned panel and current row authority.'
+    }
+
     $sceneObjectsControlsLogPath = Join-Path $testDirectory 'scene-objects-controls.log'
     $addCubeControlLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_control id=add_cube available=1 asset_open=0 rect=920,450,60,24.'
     [System.IO.File]::WriteAllText(
@@ -656,6 +721,19 @@ try {
     if ($null -eq $addCubeReport) {
         throw 'A valid product-reported Add Cube control was not parsed from the bounded Scene Objects telemetry fixture.'
     }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        $addCubeControlLine.Replace('.', '.' + [Environment]::NewLine),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $crlfAddCubeReport = Get-HenkaSceneObjectsControlReport -Path $sceneObjectsControlsLogPath -Id 'add_cube'
+    if ($null -eq $crlfAddCubeReport -or
+        $crlfAddCubeReport.Rect.X -ne 920.0 -or
+        $crlfAddCubeReport.Rect.Y -ne 450.0 -or
+        $crlfAddCubeReport.Rect.Width -ne 60.0 -or
+        $crlfAddCubeReport.Rect.Height -ne 24.0) {
+        throw 'CRLF Scene Objects control telemetry must preserve the reported Add Cube rectangle.'
+    }
+    $addCubeReport = $crlfAddCubeReport
     $addCubeClickPoint = Get-HenkaSceneObjectsControlClickPoint `
         -Path $sceneObjectsControlsLogPath `
         -Id 'add_cube' `

@@ -79,11 +79,10 @@ function Get-HenkaSceneObjectsPagerReport {
     }
 }
 
-function Get-HenkaSceneObjectsUnselectedVisibleRow {
+function Get-HenkaSceneObjectsLayoutReport {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$ExcludedEntity,
-        [PSCustomObject]$AvoidRect = $null
+        [long]$AfterLogIndex = -1
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
@@ -92,11 +91,58 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
     $layoutPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready ' +
         'panel_x=(?<panelX>' + $number + ') panel_y=(?<panelY>' + $number + ') ' +
         'panel_width=(?<panelWidth>' + $number + ') panel_height=(?<panelHeight>' + $number + ') ' +
-        '.+ page=(?<page>\d+) page_count=(?<pageCount>\d+) .+\.$'
+        '.+ page=(?<page>\d+) page_count=(?<pageCount>\d+) .+\.\r?$'
     $layoutMatches = [Regex]::Matches(
         $text, $layoutPattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
     if ($layoutMatches.Count -eq 0) { return $null }
     $layout = $layoutMatches[$layoutMatches.Count - 1]
+    if ($layout.Index -le $AfterLogIndex) { return $null }
+
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    try {
+        $panel = [PSCustomObject]@{
+            X = [double]::Parse($layout.Groups['panelX'].Value, $culture)
+            Y = [double]::Parse($layout.Groups['panelY'].Value, $culture)
+            Width = [double]::Parse($layout.Groups['panelWidth'].Value, $culture)
+            Height = [double]::Parse($layout.Groups['panelHeight'].Value, $culture)
+        }
+        $page = [int]::Parse($layout.Groups['page'].Value, $culture)
+        $pageCount = [int]::Parse($layout.Groups['pageCount'].Value, $culture)
+    }
+    catch { return $null }
+
+    foreach ($value in @($panel.X, $panel.Y, $panel.Width, $panel.Height)) {
+        if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) { return $null }
+    }
+    if ($panel.Width -le 0.0 -or $panel.Height -le 0.0 -or
+        $page -lt 0 -or $pageCount -lt 1 -or $page -ge $pageCount) {
+        return $null
+    }
+
+    return [PSCustomObject]@{
+        Panel = $panel
+        Page = $page
+        PageCount = $pageCount
+        LogIndex = $layout.Index
+        Line = $layout.Value
+        Match = $layout
+    }
+}
+
+function Get-HenkaSceneObjectsUnselectedVisibleRow {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ExcludedEntity,
+        [PSCustomObject]$AvoidRect = $null,
+        [long]$AfterLogIndex = -1
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $text = Read-HenkaSharedText -Path $Path
+    $layoutReport = Get-HenkaSceneObjectsLayoutReport -Path $Path
+    if ($null -eq $layoutReport) { return $null }
+    $layout = $layoutReport.Match
+    $number = '[-0-9.]+'
 
     $avoid = $null
     if ($null -ne $AvoidRect) {
@@ -132,7 +178,7 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
         $text, $rowPattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
     $culture = [Globalization.CultureInfo]::InvariantCulture
     foreach ($row in $rowMatches) {
-        if ($row.Index -le $layout.Index -or
+        if ($row.Index -le $layout.Index -or $row.Index -le $AfterLogIndex -or
             $row.Groups['entity'].Value -ceq $ExcludedEntity -or
             $row.Groups['selected'].Value -ne '0' -or
             $row.Groups['page'].Value -ne $layout.Groups['page'].Value -or
@@ -141,12 +187,7 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
         }
 
         try {
-            $panel = [PSCustomObject]@{
-                X = [double]::Parse($layout.Groups['panelX'].Value, $culture)
-                Y = [double]::Parse($layout.Groups['panelY'].Value, $culture)
-                Width = [double]::Parse($layout.Groups['panelWidth'].Value, $culture)
-                Height = [double]::Parse($layout.Groups['panelHeight'].Value, $culture)
-            }
+            $panel = $layoutReport.Panel
             $rect = [PSCustomObject]@{
                 X = [double]::Parse($row.Groups['x'].Value, $culture)
                 Y = [double]::Parse($row.Groups['y'].Value, $culture)

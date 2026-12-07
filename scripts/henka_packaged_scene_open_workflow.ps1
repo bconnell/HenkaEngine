@@ -838,6 +838,32 @@ function Invoke-HenkaPackagedDeleteSceneWorkflow {
         -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene selected target' `
         -DestinationPath $selectionScreenshot
 
+    # Scene Objects layout/control reports are emitted when their authoritative
+    # state changes, not once per frame. Keep the latest report that was visible
+    # in this pre-confirmation capture; opening the Object Details catalog and
+    # confirmation overlays does not invalidate the separate left-dock layout.
+    $sceneObjectsLayout = Get-HenkaSceneObjectsLayoutReport -Path $Context.StdoutPath
+    if ($null -eq $sceneObjectsLayout) {
+        throw '[HARNESS/GEOMETRY] Product-owned Scene Objects panel geometry was not available before the confirmation modal opened.'
+    }
+    $sceneObjectsPanel = $sceneObjectsLayout.Panel
+    $selectedFrame = [System.Drawing.Image]::FromFile($selectionScreenshot)
+    try {
+        $framebufferWidth = $selectedFrame.Width
+        $framebufferHeight = $selectedFrame.Height
+    }
+    finally {
+        $selectedFrame.Dispose()
+    }
+    $addCubePoint = Get-HenkaSceneObjectsControlClickPoint `
+        -Path $Context.StdoutPath `
+        -Id 'add_cube' `
+        -ExpectedAssetOpen $false `
+        -SceneObjects $sceneObjectsPanel `
+        -FramebufferWidth $framebufferWidth `
+        -FramebufferHeight $framebufferHeight `
+        -StateWaitTimeoutMilliseconds 5000
+
     $requestOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
         -X ($selected.Delete.X + ($selected.Delete.Width * 0.5)) `
@@ -869,63 +895,30 @@ function Invoke-HenkaPackagedDeleteSceneWorkflow {
         -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene confirmation' `
         -DestinationPath $confirmScreenshot
 
-    $modalRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
-        -Path $Context.StdoutPath `
-        -ExcludedEntity ([string]$beforeActionFields.selected_entity) `
-        -AvoidRect $confirmation.Panel
-    $modalClickPoint = $null
+    $confirmFrame = [System.Drawing.Image]::FromFile($confirmScreenshot)
+    try {
+        if ($confirmFrame.Width -ne $framebufferWidth -or $confirmFrame.Height -ne $framebufferHeight) {
+            throw '[HARNESS/CAPTURE] The editor framebuffer dimensions changed between the pre-modal target observation and confirmation capture.'
+        }
+    }
+    finally {
+        $confirmFrame.Dispose()
+    }
+    $addCubeRect = $addCubePoint.Rect
+    $modalPanel = $confirmation.Panel
+    $addCubeDisjointFromModal =
+        ($addCubeRect.X + $addCubeRect.Width) -le $modalPanel.X -or
+        $addCubeRect.X -ge ($modalPanel.X + $modalPanel.Width) -or
+        ($addCubeRect.Y + $addCubeRect.Height) -le $modalPanel.Y -or
+        $addCubeRect.Y -ge ($modalPanel.Y + $modalPanel.Height)
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel `
+            -Rectangle $addCubeRect -Panel $sceneObjectsPanel) -or
+        -not $addCubeDisjointFromModal) {
+        throw '[PRODUCT/LAYOUT] The pre-modal Add Cube hit target was not wholly inside the product-reported Scene Objects dock or overlapped the active deletion modal.'
+    }
+    $modalClickPoint = [PSCustomObject]@{ X = $addCubePoint.X; Y = $addCubePoint.Y }
     $modalRowEntity = $null
-    $modalTargetDescription = ''
-    if ($null -ne $modalRow -and $modalRow.LogIndex -gt $confirmationLine.Index) {
-        $modalClickPoint = [PSCustomObject]@{
-            X = $modalRow.Rect.X + ($modalRow.Rect.Width * 0.5)
-            Y = $modalRow.Rect.Y + ($modalRow.Rect.Height * 0.5)
-        }
-        $modalRowEntity = [string]$modalRow.Entity
-        $modalTargetDescription = 'unselected Scene Objects row'
-    }
-    else {
-        $sceneObjectsMatch = Get-SceneObjectsGeometry -Path $Context.StdoutPath
-        if ($null -eq $sceneObjectsMatch) {
-            throw '[HARNESS/GEOMETRY] The current product-reported Scene Objects panel was unavailable for the empty-scene modal-blocking check.'
-        }
-        $sceneObjectsPanel = [PSCustomObject]@{
-            X = Convert-HenkaAutomationNumber $sceneObjectsMatch.Groups['x'].Value
-            Y = Convert-HenkaAutomationNumber $sceneObjectsMatch.Groups['y'].Value
-            Width = Convert-HenkaAutomationNumber $sceneObjectsMatch.Groups['width'].Value
-            Height = Convert-HenkaAutomationNumber $sceneObjectsMatch.Groups['height'].Value
-        }
-        $confirmFrame = [System.Drawing.Image]::FromFile($confirmScreenshot)
-        try {
-            $framebufferWidth = $confirmFrame.Width
-            $framebufferHeight = $confirmFrame.Height
-        }
-        finally {
-            $confirmFrame.Dispose()
-        }
-        $addCubePoint = Get-HenkaSceneObjectsControlClickPoint `
-            -Path $Context.StdoutPath `
-            -Id 'add_cube' `
-            -ExpectedAssetOpen $false `
-            -SceneObjects $sceneObjectsPanel `
-            -FramebufferWidth $framebufferWidth `
-            -FramebufferHeight $framebufferHeight `
-            -AfterLogIndex $confirmationLine.Index `
-            -StateWaitTimeoutMilliseconds 5000
-        $addCubeRect = $addCubePoint.Rect
-        $addCubeCenterOutsideModal =
-            $addCubePoint.X -lt $confirmation.Panel.X -or
-            $addCubePoint.X -gt ($confirmation.Panel.X + $confirmation.Panel.Width) -or
-            $addCubePoint.Y -lt $confirmation.Panel.Y -or
-            $addCubePoint.Y -gt ($confirmation.Panel.Y + $confirmation.Panel.Height)
-        if (-not $addCubeCenterOutsideModal -or
-            -not (Test-HenkaSceneWorkflowRectInsidePanel `
-                -Rectangle $addCubeRect -Panel $confirmation.Viewport)) {
-            throw '[PRODUCT/LAYOUT] The current Add Cube hit target was not wholly visible outside the active deletion modal and inside the product-reported viewport.'
-        }
-        $modalClickPoint = [PSCustomObject]@{ X = $addCubePoint.X; Y = $addCubePoint.Y }
-        $modalTargetDescription = 'Add Cube control'
-    }
+    $modalTargetDescription = 'Add Cube control'
     $modalSelectionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
         -X $modalClickPoint.X `
