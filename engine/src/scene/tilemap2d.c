@@ -117,10 +117,53 @@ henka_result henka_tilemap2d_fill(henka_tilemap2d* map, henka_tilemap2d_rect rec
                 if (!found && ++needed > map->capacity - map->count) return HENKA_ERROR_LIMIT;
             }
     }
-    /* All required chunks were preflighted. Erasure can only free capacity. */
-    for (int32_t y = rect.y; y <= last_y; ++y)
-        for (int32_t x = rect.x; x <= last_x; ++x)
-            (void)write_cell(map,x,y,tile);
+    /* Process each intersecting chunk once. Preflight already established
+     * that every new chunk fits. Erasure never creates a chunk. */
+    for (int32_t cy = chunk_coord(rect.y); cy <= chunk_coord(last_y); ++cy)
+        for (int32_t cx = chunk_coord(rect.x); cx <= chunk_coord(last_x); ++cx)
+        {
+            bool found;
+            size_t index = locate(map,cx,cy,&found);
+            int32_t base_x = cx * HENKA_TILEMAP2D_CHUNK_SIDE;
+            int32_t base_y = cy * HENKA_TILEMAP2D_CHUNK_SIDE;
+            int32_t x0 = rect.x > base_x ? rect.x : base_x;
+            int32_t y0 = rect.y > base_y ? rect.y : base_y;
+            int32_t x1 = last_x < base_x + HENKA_TILEMAP2D_CHUNK_SIDE - 1 ?
+                last_x : base_x + HENKA_TILEMAP2D_CHUNK_SIDE - 1;
+            int32_t y1 = last_y < base_y + HENKA_TILEMAP2D_CHUNK_SIDE - 1 ?
+                last_y : base_y + HENKA_TILEMAP2D_CHUNK_SIDE - 1;
+            henka_tilemap2d_chunk* chunk;
+            if (!found)
+            {
+                if (tile == 0U) continue;
+                if (index < map->count)
+                    memmove(map->chunks + index + 1U,map->chunks + index,
+                        (map->count-index)*sizeof(*map->chunks));
+                chunk = map->chunks + index;
+                memset(chunk,0,sizeof(*chunk));
+                chunk->x = cx;
+                chunk->y = cy;
+                ++map->count;
+            }
+            chunk = map->chunks + index;
+            for (int32_t y = y0; y <= y1; ++y)
+                for (int32_t x = x0; x <= x1; ++x)
+                {
+                    size_t slot = cell_index(x,y,cx,cy);
+                    henka_tile2d_id previous = chunk->tiles[slot];
+                    if (previous == tile) continue;
+                    if (previous == 0U) ++chunk->occupied;
+                    if (tile == 0U) --chunk->occupied;
+                    chunk->tiles[slot] = tile;
+                }
+            if (chunk->occupied == 0U)
+            {
+                if (index + 1U < map->count)
+                    memmove(chunk,chunk+1U,(map->count-index-1U)*sizeof(*chunk));
+                --map->count;
+                memset(map->chunks + map->count,0,sizeof(*chunk));
+            }
+        }
     return HENKA_SUCCESS;
 }
 henka_result henka_tilemap2d_neighbor_mask(const henka_tilemap2d* map, int32_t x, int32_t y, uint8_t* out)
