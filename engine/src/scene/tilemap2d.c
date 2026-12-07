@@ -304,3 +304,169 @@ henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, 
     }
     return HENKA_SUCCESS;
 }
+
+#define TILEMAP_ID_SIDE (UINT64_C(2) * HENKA_TILEMAP2D_COORD_LIMIT + UINT64_C(1))
+#define TILEMAP_ID_SPAN (TILEMAP_ID_SIDE * TILEMAP_ID_SIDE)
+
+static bool layout_valid(henka_tilemap2d_layout layout)
+{
+    return isfinite(layout.origin.x) && isfinite(layout.origin.y) &&
+        isfinite(layout.cell_size.x) && isfinite(layout.cell_size.y) &&
+        layout.cell_size.x > 0.0f && layout.cell_size.y > 0.0f &&
+        layout.id_base != 0U && layout.id_base <= UINT64_MAX - (TILEMAP_ID_SPAN - 1U);
+}
+
+static uint64_t tile_cell_id(henka_tilemap2d_layout layout, int32_t x, int32_t y)
+{
+    return layout.id_base + (uint64_t)(y + HENKA_TILEMAP2D_COORD_LIMIT) * TILEMAP_ID_SIDE +
+        (uint64_t)(x + HENKA_TILEMAP2D_COORD_LIMIT);
+}
+
+static bool definitions_valid(const henka_tilemap2d_definition* defs, size_t count)
+{
+    if (count > HENKA_TILEMAP2D_MAX_RECT_CELLS || (count != 0U && defs == NULL)) return false;
+    for (size_t i = 0U; i < count; ++i)
+        if (defs[i].tile == 0U || (i != 0U && defs[i-1U].tile >= defs[i].tile) ||
+            (defs[i].trigger && defs[i].one_way) ||
+            (defs[i].collision_layer == 0U && (defs[i].trigger || defs[i].one_way))) return false;
+    return true;
+}
+
+static const henka_tilemap2d_definition* find_definition(
+    const henka_tilemap2d_definition* defs, size_t count, henka_tile2d_id tile)
+{
+    size_t lo = 0U, hi = count;
+    while (lo < hi)
+    {
+        size_t mid = lo + (hi-lo)/2U;
+        if (defs[mid].tile < tile) lo = mid + 1U;
+        else hi = mid;
+    }
+    return lo < count && defs[lo].tile == tile ? &defs[lo] : NULL;
+}
+
+static bool cell_center(henka_tilemap2d_layout layout, int32_t x, int32_t y,
+    double limit, henka_vec2* out)
+{
+    double px = layout.origin.x + ((double)x + 0.5) * layout.cell_size.x;
+    double py = layout.origin.y + ((double)y + 0.5) * layout.cell_size.y;
+    double hx = layout.cell_size.x * 0.5, hy = layout.cell_size.y * 0.5;
+    if (fabs(px) + hx > limit || fabs(py) + hy > limit) return false;
+    /* Reject collapsed cells at the precision of the downstream float API. */
+    if ((float)(px-hx) >= (float)(px+hx) || (float)(py-hy) >= (float)(py+hy)) return false;
+    *out = (henka_vec2){(float)px,(float)py};
+    return true;
+}
+
+static henka_result tile_sprite(const henka_tilemap2d_definition* def, henka_tilemap2d_layout layout,
+    int32_t x, int32_t y, float depth, int32_t layer, int32_t order, henka_sprite2d_item* out)
+{
+    henka_sprite2d_quad quad;
+    henka_scene2d_transform transform;
+    henka_sprite2d_item item = {0};
+    if (def->texture_key == 0U || def->region.pivot.x != 0.5f || def->region.pivot.y != 0.5f ||
+        henka_sprite2d_build_quad(&def->region,&quad) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!cell_center(layout,x,y,1000000.0,&transform.position)) return HENKA_ERROR_NUMERIC_RANGE;
+    transform.rotation_radians = 0.0f;
+    transform.depth = depth;
+    transform.scale = (henka_vec2){
+        layout.cell_size.x / (quad.position[1].x - quad.position[0].x),
+        layout.cell_size.y / (quad.position[3].y - quad.position[0].y)};
+    if (henka_scene2d_transform_encode(&transform,&item.world) != HENKA_SUCCESS)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    item.region = def->region;
+    item.tint = (henka_vec4){1.0f,1.0f,1.0f,1.0f};
+    item.entity_id = tile_cell_id(layout,x,y);
+    item.texture_key = def->texture_key;
+    item.material_key = def->material_key;
+    item.layer = layer;
+    item.order = order;
+    item.visible = true;
+    *out = item;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
+    float depth, int32_t layer, int32_t order, henka_sprite2d_item* items, size_t capacity, size_t* out_count)
+{
+    size_t count = 0U;
+    int32_t last_x, last_y;
+    if (!valid_map(map) || !valid_rect(rect) || !layout_valid(layout) ||
+        !definitions_valid(defs,definition_count) || !isfinite(depth) || fabsf(depth) > 1000000.0f ||
+        out_count == NULL || (items == NULL && capacity != 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    last_x = rect.x + (int32_t)rect.width - 1;
+    last_y = rect.y + (int32_t)rect.height - 1;
+    for (unsigned int pass = 0U; pass < 2U; ++pass)
+    {
+        count = 0U;
+        for (int32_t y = rect.y; y <= last_y; ++y)
+            for (int32_t x = rect.x; x <= last_x; ++x)
+            {
+                henka_tile2d_id tile = read_cell(map,x,y);
+                const henka_tilemap2d_definition* def;
+                henka_sprite2d_item item;
+                henka_result result;
+                if (tile == 0U) continue;
+                def = find_definition(defs,definition_count,tile);
+                if (def == NULL) return HENKA_ERROR_ASSET_SOURCE;
+                result = tile_sprite(def,layout,x,y,depth,layer,order,&item);
+                if (result != HENKA_SUCCESS) return result;
+                if (pass == 1U) items[count] = item;
+                ++count;
+            }
+        if (pass == 0U)
+        {
+            *out_count = count;
+            if (items == NULL) return HENKA_SUCCESS;
+            if (capacity < count) return HENKA_ERROR_LIMIT;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
+    henka_physics2d_box* boxes, size_t capacity, size_t* out_count)
+{
+    size_t count = 0U;
+    int32_t last_x, last_y;
+    if (!valid_map(map) || !valid_rect(rect) || !layout_valid(layout) ||
+        !definitions_valid(defs,definition_count) || out_count == NULL ||
+        (boxes == NULL && capacity != 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    last_x = rect.x + (int32_t)rect.width - 1;
+    last_y = rect.y + (int32_t)rect.height - 1;
+    for (unsigned int pass = 0U; pass < 2U; ++pass)
+    {
+        count = 0U;
+        for (int32_t y = rect.y; y <= last_y; ++y)
+            for (int32_t x = rect.x; x <= last_x; ++x)
+            {
+                henka_tile2d_id tile = read_cell(map,x,y);
+                const henka_tilemap2d_definition* def;
+                henka_physics2d_box box = {0};
+                if (tile == 0U) continue;
+                def = find_definition(defs,definition_count,tile);
+                if (def == NULL) return HENKA_ERROR_ASSET_SOURCE;
+                if (def->collision_layer == 0U) continue;
+                box.half = (henka_vec2){layout.cell_size.x * 0.5f,layout.cell_size.y * 0.5f};
+                if (box.half.x < 0.001f || box.half.y < 0.001f ||
+                    !cell_center(layout,x,y,100000.0,&box.center)) return HENKA_ERROR_NUMERIC_RANGE;
+                box.id = tile_cell_id(layout,x,y);
+                box.layer = def->collision_layer;
+                box.trigger = def->trigger;
+                box.one_way = def->one_way;
+                if (pass == 1U) boxes[count] = box;
+                ++count;
+            }
+        if (pass == 0U)
+        {
+            *out_count = count;
+            if (count > HENKA_PHYSICS2D_MAX_OBSTACLES) return HENKA_ERROR_LIMIT;
+            if (boxes == NULL) return HENKA_SUCCESS;
+            if (capacity < count) return HENKA_ERROR_LIMIT;
+        }
+    }
+    return HENKA_SUCCESS;
+}

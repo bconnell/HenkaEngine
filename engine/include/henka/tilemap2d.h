@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <henka/math.h>
 #include <henka/result.h>
+#include <henka/scene2d_runtime.h>
+#include <henka/physics2d.h>
 
 #define HENKA_TILEMAP2D_CHUNK_SIDE 16
 #define HENKA_TILEMAP2D_CHUNK_CELLS 256U
@@ -57,5 +59,32 @@ henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
 /* Replace an initialized layer only after validating the complete payload,
  * canonical ordering, exact size and destination chunk capacity. */
 henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
+
+
+/* Resolved tile definitions are immutable and sorted by unique tile ID.
+ * Collision layer zero means noncolliding; trigger and one-way are mutually
+ * exclusive. A centered atlas pivot is required for cell-filling sprites. */
+typedef struct henka_tilemap2d_definition {
+    henka_tile2d_id tile;
+    henka_sprite2d_region region;
+    uint64_t texture_key, material_key;
+    uint32_t collision_layer;
+    bool trigger, one_way;
+} henka_tilemap2d_definition;
+typedef struct henka_tilemap2d_layout {
+    henka_vec2 origin, cell_size;
+    uint64_t id_base;
+} henka_tilemap2d_layout;
+/* IDs are stable by cell coordinate and caller-provided namespace base.
+ * Reserve a disjoint span of (2*COORD_LIMIT+1)^2 IDs per layer.
+ * Arrays and count must not alias map or definitions. NULL/0 counts only;
+ * invalid input or insufficient capacity never writes partial arrays. */
+henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, henka_physics2d_box* boxes, size_t capacity, size_t* out_count);
 
 #endif
