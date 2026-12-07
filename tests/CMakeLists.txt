@@ -1359,6 +1359,14 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_control_freshness_windows.ps1)
 endif()
 
+add_executable(henka_scene2d_tests test_scene2d.c)
+target_link_libraries(henka_scene2d_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_tests)
+add_test(NAME henka_scene2d_tests COMMAND henka_scene2d_tests)
+
 # Source-relative test resources are mirrored into the generated CTest root so
 # tests can keep using repository paths while running with a canonical-local
 # binary working directory. Track the source files as configure dependencies
