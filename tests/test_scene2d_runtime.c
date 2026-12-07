@@ -103,6 +103,145 @@ static int test_animation(void)
     CHECK(s.elapsed_ticks < frames[s.frame_index].duration_ticks);
     return 0;
 }
+static int test_animation_events(void)
+{
+    const henka_sprite2d_frame frames[] = {{10,2},{20,3},{30,4}};
+    const henka_sprite2d_frame one[] = {{10,1}};
+    const henka_sprite2d_frame invalid[] = {{10,0}};
+    henka_sprite2d_event events[64], saved[64], partition[64];
+    uint64_t n, m;
+    OK(henka_sprite2d_clip_events(frames,3,HENKA_SPRITE2D_PING_PONG,0,12,events,64,&n));
+    CHECK(n == 4 && events[0].tick == 2 && events[0].region_id == 20 &&
+        events[1].tick == 5 && events[1].region_id == 30 &&
+        events[2].tick == 9 && events[2].reverse && events[2].frame_index == 1 &&
+        events[3].tick == 12 && events[3].region_id == 10 && !events[3].reverse);
+    OK(henka_sprite2d_clip_events(frames,3,HENKA_SPRITE2D_ONCE,0,UINT64_MAX,events,64,&n));
+    CHECK(n == 3 && events[2].tick == 9 && events[2].finished && events[2].region_id == 30);
+    OK(henka_sprite2d_clip_events(frames,3,HENKA_SPRITE2D_ONCE,9,UINT64_MAX,events,64,&n));
+    CHECK(n == 0);
+    memset(events,0xa5,sizeof(events));
+    memcpy(saved,events,sizeof(events));
+    CHECK(henka_sprite2d_clip_events(frames,3,HENKA_SPRITE2D_LOOP,0,9,events,2,&n) == HENKA_ERROR_LIMIT);
+    CHECK(n == 3 && memcmp(events,saved,sizeof(events)) == 0);
+    CHECK(henka_sprite2d_clip_events(invalid,1,HENKA_SPRITE2D_LOOP,0,9,events,64,&n) == HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(n == 3 && memcmp(events,saved,sizeof(events)) == 0);
+    CHECK(henka_sprite2d_clip_events(frames,3,HENKA_SPRITE2D_LOOP,9,0,events,64,&n) == HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(n == 3 && memcmp(events,saved,sizeof(events)) == 0);
+    OK(henka_sprite2d_clip_events(one,1,HENKA_SPRITE2D_LOOP,0,UINT64_MAX,NULL,0,&n));
+    CHECK(n == UINT64_MAX);
+    CHECK(henka_sprite2d_clip_events(one,1,HENKA_SPRITE2D_LOOP,0,UINT64_MAX,events,64,&n) == HENKA_ERROR_LIMIT);
+    CHECK(n == UINT64_MAX && memcmp(events,saved,sizeof(events)) == 0);
+    OK(henka_sprite2d_clip_events(one,1,HENKA_SPRITE2D_LOOP,UINT64_MAX-2U,UINT64_MAX,events,64,&n));
+    CHECK(n == 2 && events[0].tick == UINT64_MAX-1U && events[1].tick == UINT64_MAX);
+    /* Independent tick-by-tick oracle, including one and two-frame ping
+     * pong, exact boundaries, partial intervals and one-shot completion. */
+    for (int mode=0; mode<=2; ++mode)
+        for (size_t count=1; count<=3; ++count)
+            for (uint64_t start=0; start<20; ++start)
+                for (uint64_t stop=start; stop<40; ++stop)
+                {
+                    uint64_t expected = 0;
+                    henka_sprite2d_sample before, after;
+                    henka_sprite2d_playback playback = (henka_sprite2d_playback)mode;
+                    OK(henka_sprite2d_clip_events(frames,count,playback,start,stop,events,64,&n));
+                    OK(henka_sprite2d_clip_events(frames,count,playback,start,stop,NULL,0,&m));
+                    CHECK(n == m);
+                    OK(henka_sprite2d_sample_clip(frames,count,playback,start,&before));
+                    for (uint64_t tick=start+1U; tick<=stop; ++tick)
+                    {
+                        OK(henka_sprite2d_sample_clip(frames,count,playback,tick,&after));
+                        if ((!after.finished && after.elapsed_ticks == 0U) ||
+                            (after.finished && !before.finished))
+                        {
+                            CHECK(expected < n && events[expected].tick == tick &&
+                                events[expected].region_id == after.region_id &&
+                                events[expected].frame_index == after.frame_index &&
+                                events[expected].reverse == after.reverse &&
+                                events[expected].finished == after.finished);
+                            ++expected;
+                        }
+                        before = after;
+                    }
+                    CHECK(expected == n);
+                    {
+                        uint64_t left, right, middle = start + (stop-start)/2U;
+                        OK(henka_sprite2d_clip_events(frames,count,playback,start,middle,partition,64,&left));
+                        OK(henka_sprite2d_clip_events(frames,count,playback,middle,stop,partition+(size_t)left,64-(size_t)left,&right));
+                        CHECK(left + right == n);
+                        for (size_t i=0;i<(size_t)n;++i)
+                            CHECK(events[i].tick == partition[i].tick &&
+                                events[i].frame_index == partition[i].frame_index &&
+                                events[i].region_id == partition[i].region_id &&
+                                events[i].reverse == partition[i].reverse &&
+                                events[i].finished == partition[i].finished);
+                    }
+                }
+    return 0;
+}
+
+static int test_animation_graph(void)
+{
+    const henka_sprite2d_frame idle[] = {{10,2},{11,2}};
+    const henka_sprite2d_frame walk[] = {{20,1},{21,1}};
+    const henka_sprite2d_frame attack[] = {{30,2},{31,2}};
+    const henka_animation2d_state_def states[] = {
+        {1,idle,2,HENKA_SPRITE2D_LOOP},{2,walk,2,HENKA_SPRITE2D_LOOP},
+        {3,attack,2,HENKA_SPRITE2D_ONCE}};
+    const henka_animation2d_transition transitions[] = {
+        {1,2,0,1,0,5,false},{1,3,0,2,0,10,false},{1,2,0,2,0,10,false},
+        {2,1,2,0,1,0,false},{3,1,0,0,0,0,true}};
+    const henka_animation2d_graph graph = {states,3,transitions,5};
+    henka_animation2d_state state, next, saved_state;
+    henka_animation2d_step_result step, saved_step;
+    henka_sprite2d_sample sample;
+    henka_sprite2d_event events[8], saved_events[8];
+    uint64_t n;
+    OK(henka_animation2d_start(&graph,1,&state,&sample));
+    CHECK(state.state_id == 1 && state.elapsed_ticks == 0 && sample.region_id == 10);
+    OK(henka_animation2d_step(&graph,&state,3,2,events,8,&n,&next,&step));
+    CHECK(step.transitioned && step.previous_id == 1 && step.current_id == 3 &&
+        step.entry.region_id == 30 && step.sample.region_id == 31 && n == 1 &&
+        events[0].tick == 2 && next.elapsed_ticks == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,2,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && step.sample.finished && n == 1 && events[0].finished);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 1 && next.elapsed_ticks == 1 && n == 0);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,1,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 2 && n == 1);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && next.elapsed_ticks == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,1,1,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && next.state_id == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 1);
+    state = next;
+    memcpy(&saved_state,&next,sizeof(next));
+    memcpy(&saved_step,&step,sizeof(step));
+    memset(events,0xa5,sizeof(events)); memcpy(saved_events,events,sizeof(events));
+    CHECK(henka_animation2d_step(&graph,&state,0,8,events,1,&n,&next,&step) == HENKA_ERROR_LIMIT);
+    CHECK(n == 4 && memcmp(&next,&saved_state,sizeof(next)) == 0 &&
+        memcmp(&step,&saved_step,sizeof(step)) == 0 && memcmp(events,saved_events,sizeof(events)) == 0);
+    OK(henka_animation2d_step(&graph,&state,0,8,NULL,0,&n,&next,&step));
+    CHECK(n == 4 && next.state_id == 1 && next.elapsed_ticks == 9);
+    {
+        const henka_animation2d_transition bad[] = {{1,99,0,0,0,0,false}};
+        const henka_animation2d_graph invalid = {states,3,bad,1};
+        CHECK(henka_animation2d_step(&invalid,&state,0,1,events,8,&n,&next,&step) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(n == 4 && next.elapsed_ticks == 9 && memcmp(events,saved_events,sizeof(events)) == 0);
+    }
+    {
+        const henka_animation2d_state overflow = {1,UINT64_MAX};
+        CHECK(henka_animation2d_step(&graph,&overflow,0,1,events,8,&n,&next,&step) == HENKA_ERROR_NUMERIC_RANGE);
+        CHECK(n == 4 && next.elapsed_ticks == 9);
+    }
+    return 0;
+}
 static henka_sprite2d_item item(uint64_t id, uint64_t texture, int32_t layer, int32_t order, float x, float depth)
 {
     henka_sprite2d_item result = {0};
@@ -155,7 +294,7 @@ static int test_batches(void)
 }
 int main(void)
 {
-    if (test_camera() || test_animation() || test_batches()) return 1;
+    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches()) return 1;
     puts("2D camera, animation and 65536-item render preparation passed");
     return 0;
 }

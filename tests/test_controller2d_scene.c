@@ -116,6 +116,45 @@ int main(void)
         CHECK(!henka_scene_has_entity_sprite2d(scene,entity));
         CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0U);
     }
+
+    {
+        const henka_sprite2d_frame idle_frames[]={{10,2}};
+        const henka_sprite2d_frame run_frames[]={{20,1},{30,2}};
+        const henka_animation2d_state_def states[]={
+            {1,idle_frames,1,HENKA_SPRITE2D_LOOP},{2,run_frames,2,HENKA_SPRITE2D_LOOP}};
+        const henka_animation2d_transition rules[]={{1,2,0,1,0,5,false}};
+        const henka_animation2d_graph graph={states,2,rules,1};
+        const henka_animation2d_region_binding bindings[]={
+            {10,42,{64,64,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false}},
+            {20,42,{64,64,16,0,16,16,16.0f,{0.5f,0.5f},false,false,false}},
+            {30,43,{64,64,32,0,16,16,16.0f,{0.5f,0.5f},false,false,false}}};
+        henka_scene_sprite2d sprite={bindings[0].region,{0.5f,1,1,1},42,0,2,3}, read;
+        henka_animation2d_state current,next;
+        henka_animation2d_step_result step;
+        henka_sprite2d_sample sample;
+        henka_sprite2d_event events[4];
+        henka_sprite2d_item items[1];
+        uint64_t count;
+        size_t n;
+        CHECK(henka_scene_set_entity_sprite2d(scene,entity,&sprite)==HENKA_SUCCESS);
+        CHECK(henka_animation2d_start(&graph,1,&current,&sample)==HENKA_SUCCESS);
+        revision=henka_scene_get_render_revision(scene);
+        CHECK(henka_scene_apply_sprite2d_sample(scene,entity,&sample,bindings,3)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_render_revision(scene)==revision);
+        CHECK(henka_animation2d_step(&graph,&current,1,1,events,4,&count,&next,&step)==HENKA_SUCCESS);
+        CHECK(step.transitioned && next.state_id==2 && step.sample.region_id==30 && count==1);
+        CHECK(henka_scene_apply_sprite2d_sample(scene,entity,&step.sample,bindings,3)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_render_revision(scene)==revision+1U);
+        CHECK(henka_scene_get_entity_sprite2d(scene,entity,&read)==HENKA_SUCCESS &&
+            read.texture_key==43 && read.region.x==32 && read.tint.x==0.5f && read.layer==2 && read.order==3);
+        CHECK(henka_scene_collect_sprite2d(scene,items,1,&n)==HENKA_SUCCESS &&
+            n==1U && items[0].texture_key==43 && items[0].region.x==32);
+        revision=henka_scene_get_render_revision(scene);
+        CHECK(henka_scene_apply_sprite2d_sample(scene,entity,&step.sample,bindings,2)==HENKA_ERROR_ASSET_SOURCE);
+        CHECK(henka_scene_get_render_revision(scene)==revision);
+        CHECK(henka_scene_get_entity_sprite2d(scene,entity,&read)==HENKA_SUCCESS && read.texture_key==43);
+        CHECK(henka_scene_set_entity_sprite2d(scene,entity,NULL)==HENKA_SUCCESS);
+    }
     code=0;
 cleanup:
     if (clone) henka_scene_destroy(clone);
