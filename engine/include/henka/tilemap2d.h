@@ -87,4 +87,30 @@ henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_t
     const henka_tilemap2d_definition* definitions, size_t definition_count,
     henka_tilemap2d_layout layout, henka_physics2d_box* boxes, size_t capacity, size_t* out_count);
 
+
+/* Reversible compare-and-swap brush command. Entries must be unique and
+ * sorted by chunk Y, chunk X, local slot. before/after may be zero but must
+ * differ. All expected values and final capacity are checked before edits.
+ * Reverse applies the same command with expected and replacement swapped. */
+typedef struct henka_tilemap2d_edit {
+    int32_t x, y;
+    henka_tile2d_id before, after;
+} henka_tilemap2d_edit;
+henka_result henka_tilemap2d_apply_edits(henka_tilemap2d* map,
+    const henka_tilemap2d_edit* edits, size_t count, bool reverse);
+
+#define HENKA_TILEMAP2D_MAX_RULES 4096U
+/* Match the existing same-terrain adjacency mask without mutating terrain.
+ * Highest priority wins; equally ranked matches use positive relative
+ * weights and a reproducible coordinate/seed hash in authored rule order.
+ * No match returns the canonical terrain ID; empty cells return zero. */
+typedef struct henka_tilemap2d_rule {
+    henka_tile2d_id terrain, variant;
+    uint8_t required, forbidden;
+    int32_t priority;
+    uint32_t weight;
+} henka_tilemap2d_rule;
+henka_result henka_tilemap2d_resolve_variant(const henka_tilemap2d* map, int32_t x, int32_t y,
+    const henka_tilemap2d_rule* rules, size_t count, uint64_t seed, henka_tile2d_id* out_variant);
+
 #endif

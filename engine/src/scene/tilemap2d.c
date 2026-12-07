@@ -470,3 +470,114 @@ henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_t
     }
     return HENKA_SUCCESS;
 }
+
+henka_result henka_tilemap2d_apply_edits(henka_tilemap2d* map,
+    const henka_tilemap2d_edit* edits, size_t count, bool reverse)
+{
+    size_t final_chunks, previous_slot = 0U;
+    int32_t previous_cx = 0, previous_cy = 0;
+    int32_t occupancy = 0;
+    bool existed = false;
+    if (!valid_map(map) || count > HENKA_TILEMAP2D_MAX_RECT_CELLS ||
+        (count != 0U && edits == NULL)) return HENKA_ERROR_INVALID_ARGUMENT;
+    final_chunks = map->count;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        const henka_tilemap2d_edit* edit = &edits[i];
+        henka_tile2d_id expected = reverse ? edit->after : edit->before;
+        henka_tile2d_id replacement = reverse ? edit->before : edit->after;
+        int32_t cx, cy;
+        size_t slot;
+        if (!valid_coord(edit->x,edit->y) || expected == replacement)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        cx = chunk_coord(edit->x);
+        cy = chunk_coord(edit->y);
+        slot = cell_index(edit->x,edit->y,cx,cy);
+        if (i == 0U || cx != previous_cx || cy != previous_cy)
+        {
+            size_t index;
+            if (i != 0U)
+            {
+                if (cy < previous_cy || (cy == previous_cy && cx <= previous_cx))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                if (existed && occupancy == 0) --final_chunks;
+                if (!existed && occupancy > 0) ++final_chunks;
+            }
+            index = locate(map,cx,cy,&existed);
+            occupancy = existed ? (int32_t)map->chunks[index].occupied : 0;
+        }
+        else if (slot <= previous_slot) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (read_cell(map,edit->x,edit->y) != expected) return HENKA_ERROR_INVALID_STATE;
+        if (expected == 0U) ++occupancy;
+        if (replacement == 0U) --occupancy;
+        previous_cx = cx;
+        previous_cy = cy;
+        previous_slot = slot;
+    }
+    if (count != 0U)
+    {
+        if (existed && occupancy == 0) --final_chunks;
+        if (!existed && occupancy > 0) ++final_chunks;
+    }
+    if (final_chunks > map->capacity) return HENKA_ERROR_LIMIT;
+    /* Erase first so a command may exchange a full chunk for a new one.
+     * All later insertions fit: only chunks occupied in the final state
+     * can be created after the erase pass. */
+    for (unsigned int pass = 0U; pass < 2U; ++pass)
+        for (size_t i = 0U; i < count; ++i)
+        {
+            henka_tile2d_id replacement = reverse ? edits[i].before : edits[i].after;
+            if ((replacement == 0U) == (pass == 0U))
+                (void)write_cell(map,edits[i].x,edits[i].y,replacement);
+        }
+    return HENKA_SUCCESS;
+}
+
+static uint64_t variant_hash(uint64_t value)
+{
+    /* Unsigned arithmetic is intentionally modulo 2^64. */
+    value ^= value >> 30U;
+    value *= UINT64_C(0xbf58476d1ce4e5b9);
+    value ^= value >> 27U;
+    value *= UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31U);
+}
+
+henka_result henka_tilemap2d_resolve_variant(const henka_tilemap2d* map, int32_t x, int32_t y,
+    const henka_tilemap2d_rule* rules, size_t count, uint64_t seed, henka_tile2d_id* out_variant)
+{
+    henka_tile2d_id tile;
+    uint8_t mask;
+    int32_t best = INT32_MIN;
+    uint64_t total = 0U, pick;
+    if (!valid_map(map) || !valid_coord(x,y) || out_variant == NULL ||
+        count > HENKA_TILEMAP2D_MAX_RULES || (count != 0U && rules == NULL))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0U; i < count; ++i)
+        if (rules[i].terrain == 0U || rules[i].variant == 0U || rules[i].weight == 0U ||
+            (rules[i].required & rules[i].forbidden) != 0U)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    tile = read_cell(map,x,y);
+    if (tile == 0U) { *out_variant = 0U; return HENKA_SUCCESS; }
+    (void)henka_tilemap2d_neighbor_mask(map,x,y,&mask);
+    for (size_t i = 0U; i < count; ++i)
+    {
+        const henka_tilemap2d_rule* rule = &rules[i];
+        if (rule->terrain != tile || (mask & rule->required) != rule->required ||
+            (mask & rule->forbidden) != 0U || rule->priority < best) continue;
+        if (rule->priority > best) { best = rule->priority; total = 0U; }
+        total += rule->weight;
+    }
+    if (total == 0U) { *out_variant = tile; return HENKA_SUCCESS; }
+    pick = variant_hash(seed ^ variant_hash(tile) ^
+        ((uint64_t)(uint32_t)x << 32U) ^ (uint32_t)y) % total;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        const henka_tilemap2d_rule* rule = &rules[i];
+        if (rule->terrain != tile || rule->priority != best ||
+            (mask & rule->required) != rule->required || (mask & rule->forbidden) != 0U) continue;
+        if (pick < rule->weight) { *out_variant = rule->variant; return HENKA_SUCCESS; }
+        pick -= rule->weight;
+    }
+    return HENKA_ERROR_INVALID_STATE;
+}
