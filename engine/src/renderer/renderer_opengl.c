@@ -173,6 +173,8 @@ typedef struct henka_opengl_renderer_state
     GLuint ui_program;
     GLuint ui_vertex_array;
     GLuint ui_vertex_buffer;
+    GLuint sprite2d_program, sprite2d_vao, sprite2d_buffer;
+    henka_sprite2d_vertex* sprite2d_vertices;
     henka_opengl_ui_font_residency ui_font;
     GLuint viewport_program;
     henka_opengl_shader_data viewport_shader_data;
@@ -569,6 +571,10 @@ typedef struct henka_opengl_functions
     PFNGLBINDVERTEXARRAYPROC BindVertexArray;
     PFNGLBINDBUFFERPROC BindBuffer;
     PFNGLBUFFERDATAPROC BufferData;
+    PFNGLBUFFERSUBDATAPROC BufferSubData;
+    PFNGLBLENDFUNCSEPARATEPROC BlendFuncSeparate;
+    PFNGLBLENDEQUATIONSEPARATEPROC BlendEquationSeparate;
+    PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC GetFramebufferAttachmentParameteriv;
     PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray;
     PFNGLDISABLEVERTEXATTRIBARRAYPROC DisableVertexAttribArray;
     PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer;
@@ -1197,6 +1203,10 @@ static bool henka_opengl_load_functions(void)
     HENKA_GL_LOAD(BindVertexArray);
     HENKA_GL_LOAD(BindBuffer);
     HENKA_GL_LOAD(BufferData);
+    HENKA_GL_LOAD(BufferSubData);
+    HENKA_GL_LOAD(BlendFuncSeparate);
+    HENKA_GL_LOAD(BlendEquationSeparate);
+    HENKA_GL_LOAD(GetFramebufferAttachmentParameteriv);
     HENKA_GL_LOAD(EnableVertexAttribArray);
     {
         SDL_FunctionPointer proc_address;
@@ -4971,6 +4981,14 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         {
             g_gl.DeleteVertexArrays(1, &state->tone_vertex_array);
         }
+        if (state->sprite2d_buffer != 0U)
+        {
+            g_gl.DeleteBuffers(1, &state->sprite2d_buffer);
+            henka_opengl_memory_remove_category(state, &state->tracked_mesh_bytes,
+                (uint64_t)(1024U * 6U * sizeof(henka_sprite2d_vertex)));
+        }
+        if (state->sprite2d_vao != 0U) g_gl.DeleteVertexArrays(1, &state->sprite2d_vao);
+        if (state->sprite2d_program != 0U) g_gl.DeleteProgram(state->sprite2d_program);
         if (state->ui_vertex_buffer != 0U)
         {
             g_gl.DeleteBuffers(1, &state->ui_vertex_buffer);
@@ -5008,6 +5026,7 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         SDL_GL_DestroyContext(state->gl_context);
     }
 
+    henka_free(state->sprite2d_vertices);
     henka_free(state);
     renderer->backend_state = NULL;
 }
@@ -11055,3 +11074,5 @@ void henka_opengl_renderer_destroy_texture(
     texture->owns_backend = false;
     henka_free(texture);
 }
+
+#include "renderer_sprite2d.inc"

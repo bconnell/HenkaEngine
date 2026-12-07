@@ -687,11 +687,18 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
     henka_result result;
     size_t index;
     size_t processed_texture_requests = 0U;
+    henka_sprite2d_submission sprite_frame;
+    bool sprite_pending;
 
     if (engine == NULL || engine->renderer == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+
+    sprite_pending = engine->sprite2d_pending;
+    sprite_frame = engine->sprite2d_submission;
+    engine->sprite2d_pending = false;
+    engine->sprite2d_submission = (henka_sprite2d_submission){0};
 
     /* Begin the residency scope before renderer acquisition so a failed or
      * early frame cannot retain pins from the previous frame forever. */
@@ -766,7 +773,13 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
         }
     }
 
-    if (engine->active_scene != NULL)
+    if (sprite_pending)
+    {
+        result = henka_opengl_renderer_draw_sprites2d(engine->renderer, &sprite_frame);
+        if (result != HENKA_SUCCESS)
+            return henka_engine_abort_render_frame(engine, result, "2D sprite drawing");
+    }
+    else if (engine->active_scene != NULL)
     {
         result = henka_renderer_draw_scene(
             engine->renderer,
@@ -1311,6 +1324,26 @@ void henka_engine_request_exit(henka_engine* engine)
     {
         engine->exit_requested = true;
     }
+}
+
+henka_result henka_engine_submit_sprites2d(henka_engine* engine, const henka_sprite2d_submission* frame)
+{
+    if (engine == NULL || engine->destroying) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (frame == NULL)
+    {
+        engine->sprite2d_pending = false;
+        engine->sprite2d_submission = (henka_sprite2d_submission){0};
+        return HENKA_SUCCESS;
+    }
+    if (engine->sprite2d_pending) return HENKA_ERROR_INVALID_STATE;
+    if (frame->draw_count > HENKA_SPRITE2D_MAX_DRAWS || frame->batch_count > frame->draw_count ||
+        frame->texture_count > HENKA_SPRITE2D_MAX_DRAWS ||
+        (frame->draw_count && (!frame->draws || !frame->batches)) ||
+        (frame->texture_count && !frame->textures))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    engine->sprite2d_submission = *frame;
+    engine->sprite2d_pending = true;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_engine_set_scene(henka_engine* engine, henka_scene* scene)
