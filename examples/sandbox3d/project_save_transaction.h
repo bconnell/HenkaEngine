@@ -6,6 +6,8 @@
 #include <henka/persistence.h>
 #include <henka/scene_document.h>
 
+#include "project_path.h"
+
 /*
  * Stage both project save authorities before publishing either one. If the
  * manifest commit fails after the scene commit, restore the previous scene
@@ -40,6 +42,7 @@ henka_result sandbox3d_project_duplicate_scene_transaction(
  * Callers must establish that the scene is not active or a startup target. */
 henka_result sandbox3d_project_delete_scene_transaction(
     const char* project_root,
-    const char* scene_relative_path);
+    const char* scene_relative_path,
+    const sandbox3d_project_file_identity* expected_identity);
 
 #endif

@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <henka/memory.h>
+#include <henka/persistence.h>
+
 static unsigned char sandbox3d_scene_path_editor_normalize_filter_byte(
     char value)
 {
@@ -147,6 +150,8 @@ henka_result sandbox3d_scene_path_editor_begin(
         sizeof(editor->selected_catalog_relative_path));
     memset(editor->delete_confirmation_relative_path, 0,
         sizeof(editor->delete_confirmation_relative_path));
+    memset(&editor->delete_confirmation_identity, 0,
+        sizeof(editor->delete_confirmation_identity));
     editor->mode = mode;
     editor->catalog_page = 0U;
     editor->catalog_result = mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS
@@ -386,6 +391,8 @@ henka_result sandbox3d_scene_path_editor_begin_delete_confirmation(
     sandbox3d_scene_path_editor* editor,
     const char* project_root)
 {
+    char* absolute_path = NULL;
+    sandbox3d_project_file_identity identity = {0U, 0U};
     bool selected_path_matches = false;
     henka_result result;
     size_t path_length;
@@ -419,6 +426,25 @@ henka_result sandbox3d_scene_path_editor_begin_delete_confirmation(
     {
         return HENKA_ERROR_INVALID_STATE;
     }
+    result = sandbox3d_project_path_validate_no_reparse_ancestors(
+        project_root, editor->selected_catalog_relative_path);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root,
+            editor->selected_catalog_relative_path,
+            &absolute_path);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_path_get_file_identity(
+            absolute_path, &identity);
+    }
+    henka_free(absolute_path);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
     path_length = strlen(editor->selected_catalog_relative_path);
     if (path_length >= sizeof(editor->delete_confirmation_relative_path))
     {
@@ -426,6 +452,7 @@ henka_result sandbox3d_scene_path_editor_begin_delete_confirmation(
     }
     memcpy(editor->delete_confirmation_relative_path,
         editor->selected_catalog_relative_path, path_length + 1U);
+    editor->delete_confirmation_identity = identity;
     editor->delete_confirmation_active = true;
     return HENKA_SUCCESS;
 }
@@ -438,6 +465,8 @@ void sandbox3d_scene_path_editor_cancel_delete_confirmation(
         editor->delete_confirmation_active = false;
         memset(editor->delete_confirmation_relative_path, 0,
             sizeof(editor->delete_confirmation_relative_path));
+        memset(&editor->delete_confirmation_identity, 0,
+            sizeof(editor->delete_confirmation_identity));
     }
 }
 

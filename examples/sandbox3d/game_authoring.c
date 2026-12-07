@@ -1481,7 +1481,8 @@ henka_result sandbox3d_game_authoring_duplicate_scene(
 henka_result sandbox3d_game_authoring_delete_scene(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
-    const char* scene_relative_path)
+    const char* scene_relative_path,
+    const sandbox3d_project_file_identity* expected_identity)
 {
     henka_settings* candidate_manifest = NULL;
     bool manifest_exists = false;
@@ -1495,7 +1496,8 @@ henka_result sandbox3d_game_authoring_delete_scene(
     henka_result result;
 
     if (authoring == NULL || project_root == NULL || project_root[0] == '\0' ||
-        scene_relative_path == NULL || scene_relative_path[0] == '\0')
+        scene_relative_path == NULL || scene_relative_path[0] == '\0' ||
+        expected_identity == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1618,7 +1620,7 @@ henka_result sandbox3d_game_authoring_delete_scene(
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_project_delete_scene_transaction(
-            project_root, scene_relative_path);
+            project_root, scene_relative_path, expected_identity);
     }
 
 cleanup:

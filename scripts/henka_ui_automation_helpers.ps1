@@ -1669,7 +1669,7 @@ function ConvertFrom-HenkaSceneDeleteConfirmationLine {
 
     $fieldNames = @(
         'active', 'target', 'confirm_available', 'path_lines',
-        'panel', 'confirm', 'keep')
+        'panel', 'confirm', 'keep', 'viewport', 'selected_entity')
     $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
         -Line $Line `
         -EventName 'scene_delete_confirmation' `
@@ -1678,7 +1678,8 @@ function ConvertFrom-HenkaSceneDeleteConfirmationLine {
     if ($null -eq $fields -or $fields.active -ne '1' -or
         [string]::IsNullOrWhiteSpace([string]$fields.target) -or
         $fields.confirm_available -notin @('0', '1') -or
-        $fields.path_lines -notmatch '^\d+$') {
+        $fields.path_lines -notmatch '^\d+$' -or
+        $fields.selected_entity -notmatch '^\d+$') {
         return $null
     }
 
@@ -1686,10 +1687,10 @@ function ConvertFrom-HenkaSceneDeleteConfirmationLine {
         -Fields $fields `
         -Line $Line `
         -RectangleMappings @(
-            'panel=panel', 'confirm=confirm', 'keep=keep')
+            'panel=panel', 'confirm=confirm', 'keep=keep', 'viewport=viewport')
     if ($null -eq $geometry) { return $null }
     $rectangles = @{}
-    foreach ($name in @('panel', 'confirm', 'keep')) {
+    foreach ($name in @('panel', 'confirm', 'keep', 'viewport')) {
         $coordinates = @(
             (Convert-HenkaAutomationNumber $geometry.Groups["${name}_x"].Value),
             (Convert-HenkaAutomationNumber $geometry.Groups["${name}_y"].Value),
@@ -1711,7 +1712,9 @@ function ConvertFrom-HenkaSceneDeleteConfirmationLine {
     $panel = $rectangles['panel']
     $keep = $rectangles['keep']
     $confirm = $rectangles['confirm']
+    $viewport = $rectangles['viewport']
     if ($panel.Width -le 0.0 -or $panel.Height -le 0.0 -or
+        $viewport.Width -le 0.0 -or $viewport.Height -le 0.0 -or
         $keep.Width -le 0.0 -or $keep.Height -le 0.0 -or
         $keep.X -lt $panel.X -or $keep.Y -lt $panel.Y -or
         ($keep.X + $keep.Width) -gt ($panel.X + $panel.Width) -or
@@ -1730,9 +1733,43 @@ function ConvertFrom-HenkaSceneDeleteConfirmationLine {
         Target = [string]$fields.target
         ConfirmAvailable = [int]$fields.confirm_available
         PathLines = [int]$fields.path_lines
+        SelectedEntity = [string]$fields.selected_entity
         Panel = $panel
         Confirm = $confirm
         Keep = $keep
+        Viewport = $viewport
+        Line = $Line
+    }
+}
+
+function ConvertFrom-HenkaSceneDeleteModalInputLine {
+    param([Parameter(Mandatory = $true)][string]$Line)
+
+    $fieldNames = @(
+        'frame', 'active_before', 'active_after',
+        'left_pressed', 'left_released', 'selected_entity')
+    $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $Line `
+        -EventName 'scene_delete_modal_input' `
+        -FieldNames $fieldNames `
+        -RequiredFieldNames $fieldNames
+    if ($null -eq $fields -or
+        $fields.frame -notmatch '^\d+$' -or
+        $fields.active_before -ne '1' -or
+        $fields.active_after -notin @('0', '1') -or
+        $fields.left_pressed -notin @('0', '1') -or
+        $fields.left_released -notin @('0', '1') -or
+        ($fields.left_pressed -eq '0' -and $fields.left_released -eq '0') -or
+        $fields.selected_entity -notmatch '^\d+$') {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Frame = [System.UInt64]::Parse($fields.frame)
+        ActiveAfter = [int]$fields.active_after
+        LeftPressed = [int]$fields.left_pressed
+        LeftReleased = [int]$fields.left_released
+        SelectedEntity = [string]$fields.selected_entity
         Line = $Line
     }
 }

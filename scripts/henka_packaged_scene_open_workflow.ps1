@@ -767,6 +767,31 @@ function Invoke-HenkaPackagedDeleteSceneWorkflow {
         throw '[PRODUCT/LAYOUT] The product-reported Open Scene hit target was outside visible Object Details.'
     }
 
+    $selectionRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $Context.StdoutPath `
+        -ExcludedEntity ([string]$beforeActionFields.selected_entity)
+    if ($null -eq $selectionRow) {
+        throw '[HARNESS/GEOMETRY] No current, product-reported unselected Scene Objects row was available to establish modal blocking.'
+    }
+    $selectionClickOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($selectionRow.Rect.X + ($selectionRow.Rect.Width * 0.5)) `
+        -Y ($selectionRow.Rect.Y + ($selectionRow.Rect.Height * 0.5))
+    $selectionConsumption = Wait-HenkaAutomationClickConsumedAfterOffset `
+        -Path $Context.StdoutPath `
+        -StartingOffset $selectionClickOffset `
+        -TimeoutMilliseconds 10000
+    $selectionClickPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=' +
+        [Regex]::Escape([string]$selectionRow.Entity) + ' [^\r\n]* selected_entity=' +
+        [Regex]::Escape([string]$selectionRow.Entity) + ' selected=1\.$'
+    if ($null -eq $selectionConsumption -or -not $selectionConsumption.Consumed -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern $selectionClickPattern `
+            -StartingOffset $selectionClickOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/SCENE_OBJECT_SELECTION] The real Scene Objects row did not consume the click and select its canonical entity.'
+    }
+    $beforeActionFields.selected_entity = [string]$selectionRow.Entity
+
     $openOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
         -X ($openButton.X + ($openButton.Width * 0.5)) `
@@ -835,6 +860,63 @@ function Invoke-HenkaPackagedDeleteSceneWorkflow {
         -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
         -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene confirmation' `
         -DestinationPath $confirmScreenshot
+
+    $modalRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $Context.StdoutPath `
+        -ExcludedEntity ([string]$beforeActionFields.selected_entity) `
+        -AvoidRect $confirmation.Panel
+    if ($null -eq $modalRow) {
+        throw '[HARNESS/GEOMETRY] No current unselected Scene Objects row had a click point outside the active deletion modal.'
+    }
+    $modalSelectionOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($modalRow.Rect.X + ($modalRow.Rect.Width * 0.5)) `
+        -Y ($modalRow.Rect.Y + ($modalRow.Rect.Height * 0.5))
+    $modalClickConsumption = Wait-HenkaAutomationClickConsumedAfterOffset `
+        -Path $Context.StdoutPath `
+        -StartingOffset $modalSelectionOffset `
+        -TimeoutMilliseconds 10000
+    $modalDownPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_modal_input frame=\d+ active_before=1 active_after=1 left_pressed=1 left_released=0 selected_entity=' +
+        [Regex]::Escape([string]$beforeActionFields.selected_entity) + '\.$'
+    $modalUpPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_modal_input frame=\d+ active_before=1 active_after=1 left_pressed=0 left_released=1 selected_entity=' +
+        [Regex]::Escape([string]$beforeActionFields.selected_entity) + '\.$'
+    if ($null -eq $modalClickConsumption -or -not $modalClickConsumption.Consumed -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern $modalDownPattern `
+            -StartingOffset $modalSelectionOffset -TimeoutMilliseconds 10000) -or
+        -not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern $modalUpPattern `
+            -StartingOffset $modalSelectionOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_MODAL_INPUT] The real Scene Objects click was not consumed as ordered move/down/up input while deletion confirmation remained active.'
+    }
+    $modalDownLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $modalDownPattern
+    $modalUpLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $modalUpPattern
+    $modalDown = if ($null -ne $modalDownLine) {
+        ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalDownLine.Value
+    }
+    else { $null }
+    $modalUp = if ($null -ne $modalUpLine) {
+        ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalUpLine.Value
+    }
+    else { $null }
+    if ($null -eq $modalDown -or $null -eq $modalUp -or
+        $modalDown.ActiveAfter -ne 1 -or $modalUp.ActiveAfter -ne 1 -or
+        $modalDown.SelectedEntity -ne $beforeActionFields.selected_entity -or
+        $modalUp.SelectedEntity -ne $beforeActionFields.selected_entity -or
+        $modalDown.Frame -ge $modalUp.Frame -or
+        $modalDownLine.Index -ge $modalUpLine.Index -or
+        $modalRow.Entity -eq $beforeActionFields.selected_entity -or
+        (Get-FileHash -LiteralPath $targetFullPath -Algorithm SHA256).Hash -ne $targetHash -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash -or
+        (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash -ne $sourceHash) {
+        throw '[PRODUCT/DELETE_MODAL_INPUT] Clicking the unselected Scene Objects row changed selection, closed the modal, or mutated a protected scene file or manifest.'
+    }
+    $modalBlockedScreenshot = Join-Path $Context.RuntimeDirectory 'delete-scene-modal-blocked-background.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath `
+        -Description 'Packaged Delete Scene modal remained active after a real click on an underlying unselected Scene Objects row' `
+        -DestinationPath $modalBlockedScreenshot
 
     $cancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
     Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `

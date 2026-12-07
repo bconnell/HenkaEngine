@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'henka_script_common.ps1')
 . (Join-Path $PSScriptRoot 'henka_ui_automation_helpers.ps1')
 . (Join-Path $PSScriptRoot 'henka_packaged_startup_readiness.ps1')
+. (Join-Path $PSScriptRoot 'henka_packaged_scene_objects.ps1')
 $sceneWorkflowLoadOutput = @(. (Join-Path $PSScriptRoot 'henka_packaged_scene_open_workflow.ps1'))
 if ($sceneWorkflowLoadOutput.Count -ne 0 -or
     $null -eq (Get-Command -Name 'Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow' -CommandType Function -ErrorAction SilentlyContinue)) {
@@ -550,18 +551,81 @@ try {
             -Line $missingDeleteControlLine -Mode 'open')) {
         throw 'Open Scene did not require and preserve its actual Set Startup and Delete hit rectangles.'
     }
-    $deleteConfirmationLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=GoldenPathDuplicateScene.hscene confirm_available=1 path_lines=2 panel=300,180,560,220 confirm=430,340,180,32 keep=620,340,180,32.'
+    $deleteConfirmationLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=GoldenPathDuplicateScene.hscene confirm_available=1 path_lines=2 panel=300,180,560,220 confirm=430,340,180,32 keep=620,340,180,32 viewport=0,30,1280,600 selected_entity=26.'
     $deleteConfirmation = ConvertFrom-HenkaSceneDeleteConfirmationLine `
         -Line $deleteConfirmationLine
     $missingDeleteKeepLine = $deleteConfirmationLine -replace ' keep=[^ ]+', ''
+    $missingDeleteViewportLine = $deleteConfirmationLine -replace ' viewport=[^ ]+', ''
+    $missingDeleteSelectionLine = $deleteConfirmationLine -replace ' selected_entity=[^ ]+', ''
     $outsideDeleteConfirmLine = $deleteConfirmationLine -replace ' confirm=430,340,180,32', ' confirm=900,340,180,32'
+    $zeroDeleteViewportLine = $deleteConfirmationLine -replace ' viewport=0,30,1280,600', ' viewport=0,30,0,600'
     if ($null -eq $deleteConfirmation -or
         $deleteConfirmation.Target -ne 'GoldenPathDuplicateScene.hscene' -or
         $deleteConfirmation.ConfirmAvailable -ne 1 -or
         $deleteConfirmation.Confirm.X -ne 430 -or
+        $deleteConfirmation.SelectedEntity -ne '26' -or
+        $deleteConfirmation.Viewport.Width -ne 1280 -or
         $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteKeepLine) -or
-        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $outsideDeleteConfirmLine)) {
-        throw 'Scene Delete confirmation telemetry did not preserve the current target and bounded product-owned action geometry.'
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteViewportLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteSelectionLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $outsideDeleteConfirmLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $zeroDeleteViewportLine)) {
+        throw 'Scene Delete confirmation telemetry did not preserve the selected entity, positive current viewport, and bounded product-owned action geometry.'
+    }
+    $modalInputLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_modal_input frame=54 active_before=1 active_after=1 left_pressed=1 left_released=0 selected_entity=26.'
+    $modalInput = ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputLine
+    $modalInputMissingSelection = $modalInputLine -replace ' selected_entity=26\.', '.'
+    $modalInputNoEdge = $modalInputLine -replace 'left_pressed=1 left_released=0', 'left_pressed=0 left_released=0'
+    $modalInputNotActive = $modalInputLine -replace 'active_before=1', 'active_before=0'
+    if ($null -eq $modalInput -or
+        $modalInput.Frame -ne 54 -or
+        $modalInput.ActiveAfter -ne 1 -or
+        $modalInput.LeftPressed -ne 1 -or
+        $modalInput.SelectedEntity -ne '26' -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputMissingSelection) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputNoEdge) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputNotActive)) {
+        throw 'Delete Scene modal input telemetry accepted missing authority or failed to prove a consumed modal-time mouse edge.'
+    }
+    $sceneObjectsRowsLogPath = Join-Path $testDirectory 'scene-objects-modal-rows.log'
+    $sceneObjectsLayoutLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=900 panel_y=50 panel_width=360 panel_height=500 actions_viewport=900,60,360,100 actions_content_height=100 actions_scroll_offset=0 hierarchy_viewport=900,160,360,300 row_start_y=170 footer_y=450 available_row_height=280.00 line_height=20.00 requested_page=0 page=0 page_count=1 first_visible=0 visible_count=3 hierarchy_rows=3 ground_index_valid=1 ground_index=0 ground_measured_lines=1.'
+    $sceneObjectsRowPrefix = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity={0} name={1} display={1} label_lines=1 hidden=0 selected={2} page=0 page_count=1 row_index={3} first_visible=0 visible_count=3 available_row_height=280.00 line_height=20.00 natural_height=28.00 row_x={4} row_y={5} row_width={6} row_height=28 visible_line_capacity=1 formatter=bounded-text text_x={7} text_y={8} hitbox_uses_same_row_rect=1 clicked=0.'
+    $sceneObjectsRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 100, 'Ground', 1, 0, 910, 175, 340, 920, 179),
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        ($sceneObjectsRowPrefix -f 102, 'Light', 0, 2, 910, 245, 340, 920, 249)) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $sceneObjectsRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $modalAvoidRect = [pscustomobject]@{ X = 900.0; Y = 160.0; Width = 200.0; Height = 70.0 }
+    $unselectedRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $rowOutsideModal = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect
+    $outsidePanelRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 1240, 210, 40, 1250, 214)) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $outsidePanelRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $outsidePanelRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $staleRowsLog = @(
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        $sceneObjectsLayoutLine) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $staleRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $staleRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    if ($null -eq $unselectedRow -or $unselectedRow.Entity -ne '101' -or
+        $null -eq $rowOutsideModal -or $rowOutsideModal.Entity -ne '102' -or
+        $null -ne $outsidePanelRow -or $null -ne $staleRow) {
+        throw 'Scene Objects modal-blocking row selection accepted the selected entity, a modal-covered click point, stale row geometry, or a row outside the visible panel.'
     }
     $knownDeleteScenePaths = @(
         'GoldenPathMovedScene.hscene',

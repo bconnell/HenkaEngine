@@ -1,6 +1,8 @@
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -97,6 +99,132 @@ static int test_file_matches_text(const char* path, const char* expected)
     return read_length == expected_length &&
         memcmp(observed, expected, expected_length) == 0;
 }
+
+#if defined(_WIN32)
+static int test_path_to_wide(
+    const char* path,
+    UINT code_page,
+    DWORD flags,
+    wchar_t* out_path,
+    size_t out_capacity)
+{
+    int required;
+    if (path == NULL || out_path == NULL || out_capacity == 0U ||
+        out_capacity > (size_t)INT_MAX)
+    {
+        return 0;
+    }
+    required = MultiByteToWideChar(
+        code_page, flags, path, -1, NULL, 0);
+    if (required <= 0 || (size_t)required > out_capacity)
+    {
+        return 0;
+    }
+    return MultiByteToWideChar(
+        code_page, flags, path, -1, out_path, required) == required;
+}
+
+static int test_create_directory_link(
+    const char* link_path,
+    const char* target_path)
+{
+    wchar_t wide_link[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    wchar_t wide_target[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    if (!test_path_to_wide(
+            link_path, CP_UTF8, MB_ERR_INVALID_CHARS,
+            wide_link, sizeof(wide_link) / sizeof(wide_link[0])) ||
+        !test_path_to_wide(
+            target_path, CP_UTF8, MB_ERR_INVALID_CHARS,
+            wide_target, sizeof(wide_target) / sizeof(wide_target[0])))
+    {
+        return -1;
+    }
+    if (CreateSymbolicLinkW(wide_link, wide_target, 0x1U | 0x2U) != 0)
+    {
+        return 1;
+    }
+    {
+        const DWORD error = GetLastError();
+        return error == ERROR_PRIVILEGE_NOT_HELD ||
+                error == ERROR_ACCESS_DENIED
+        ? 0
+        : -1;
+    }
+}
+
+static int test_write_file_wide(
+    const wchar_t* path,
+    const char* contents)
+{
+    HANDLE file;
+    DWORD written = 0U;
+    const size_t content_length = contents == NULL ? 0U : strlen(contents);
+    int success;
+    if (path == NULL || contents == NULL || content_length > (size_t)MAXDWORD)
+    {
+        return 0;
+    }
+    file = CreateFileW(
+        path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        return 0;
+    }
+    success = WriteFile(
+        file, contents, (DWORD)content_length, &written, NULL) != 0 &&
+        written == (DWORD)content_length;
+    if (CloseHandle(file) == 0)
+    {
+        success = 0;
+    }
+    return success;
+}
+
+static int test_file_exists_wide(const wchar_t* path)
+{
+    const DWORD attributes = path != NULL
+        ? GetFileAttributesW(path)
+        : INVALID_FILE_ATTRIBUTES;
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0U;
+}
+
+static int test_file_matches_text_wide(
+    const wchar_t* path,
+    const char* expected)
+{
+    char observed[128] = {0};
+    LARGE_INTEGER file_size;
+    HANDLE file;
+    DWORD read_length = 0U;
+    const size_t expected_length = expected == NULL ? 0U : strlen(expected);
+    int matches;
+    if (path == NULL || expected == NULL ||
+        expected_length >= sizeof(observed))
+    {
+        return 0;
+    }
+    file = CreateFileW(
+        path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        return 0;
+    }
+    matches = GetFileSizeEx(file, &file_size) != 0 &&
+        file_size.QuadPart == (LONGLONG)expected_length &&
+        ReadFile(
+            file, observed, (DWORD)expected_length, &read_length, NULL) != 0 &&
+        read_length == (DWORD)expected_length &&
+        memcmp(observed, expected, expected_length) == 0;
+    if (CloseHandle(file) == 0)
+    {
+        matches = 0;
+    }
+    return matches;
+}
+#endif
 
 static int test_copy_file(const char* source_path, const char* destination_path)
 {
@@ -2267,6 +2395,17 @@ static int test_scene_delete_transaction_removes_only_selected_file(void)
     const char* scene_relative_path = "Scenes/remove.hscene";
     const char* scene_path =
         "build/test_tmp/project_scene_delete_transaction_root/Scenes/remove.hscene";
+    const char* mixed_case_scene_relative_path = "Scenes/remove.HsCeNe";
+    const char* mixed_case_scene_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/remove.HsCeNe";
+    const char* replacement_backup_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/replaced-original.hscene";
+    const char* locked_scene_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/locked.hscene";
+    const char* non_scene_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/readme.txt";
+    const char* outside_scenes_directory =
+        "build/test_tmp/project_scene_delete_transaction_external";
     const char* retained_scene_path =
         "build/test_tmp/project_scene_delete_transaction_root/Scenes/keep.hscene";
     const char* manifest_path =
@@ -2274,10 +2413,21 @@ static int test_scene_delete_transaction_removes_only_selected_file(void)
     const char* manifest_snapshot_path =
         "build/test_tmp/project_scene_delete_transaction_root/manifest.before";
     const char* retained_contents = "retained scene content\n";
+    const char* replacement_contents = "replacement must survive\n";
+    const char* locked_contents = "locked scene content\n";
     const char* manifest_contents =
         "schema_version=1\nstartup_scene=Scenes/startup.hscene\n";
+    sandbox3d_project_file_identity selected_identity;
+    sandbox3d_project_file_identity mixed_case_identity;
+    sandbox3d_project_file_identity replacement_identity;
+    sandbox3d_project_file_identity locked_identity;
+    sandbox3d_project_file_identity reparse_identity;
+    wchar_t locked_scene_path_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    HANDLE locked_scene_handle = INVALID_HANDLE_VALUE;
     int success = 0;
     int fixture_owned = 0;
+    int reparse_directory_moved = 0;
+    int reparse_link_created = 0;
 
     if (!test_ensure_directory("build/test_tmp") ||
         !test_create_directory(project_root))
@@ -2290,14 +2440,16 @@ static int test_scene_delete_transaction_removes_only_selected_file(void)
         !test_write_file(scene_path, "selected scene content\n") ||
         !test_write_file(retained_scene_path, retained_contents) ||
         !test_write_file(manifest_path, manifest_contents) ||
-        !test_copy_file(manifest_path, manifest_snapshot_path))
+        !test_copy_file(manifest_path, manifest_snapshot_path) ||
+        sandbox3d_project_path_get_file_identity(
+            scene_path, &selected_identity) != HENKA_SUCCESS)
     {
         fprintf(stderr, "scene delete fixture setup failed\n");
         goto cleanup;
     }
 
     if (sandbox3d_project_delete_scene_transaction(
-            project_root, scene_relative_path) != HENKA_SUCCESS ||
+            project_root, scene_relative_path, &selected_identity) != HENKA_SUCCESS ||
         test_file_exists(scene_path) ||
         !test_file_matches_text(retained_scene_path, retained_contents) ||
         !test_files_equal(manifest_path, manifest_snapshot_path))
@@ -2307,12 +2459,30 @@ static int test_scene_delete_transaction_removes_only_selected_file(void)
         goto cleanup;
     }
 
+    if (!test_write_file(mixed_case_scene_path, "mixed-case scene content\n") ||
+        sandbox3d_project_path_get_file_identity(
+            mixed_case_scene_path, &mixed_case_identity) != HENKA_SUCCESS ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, mixed_case_scene_relative_path,
+            &mixed_case_identity) != HENKA_SUCCESS ||
+        test_file_exists(mixed_case_scene_path) ||
+        !test_file_matches_text(retained_scene_path, retained_contents) ||
+        !test_files_equal(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr,
+            "scene delete rejected a case-insensitive scene extension or changed another file\n");
+        goto cleanup;
+    }
+
     if (sandbox3d_project_delete_scene_transaction(
-            project_root, scene_relative_path) == HENKA_SUCCESS ||
+            project_root, scene_relative_path, &selected_identity) == HENKA_SUCCESS ||
         sandbox3d_project_delete_scene_transaction(
-            project_root, "../outside.hscene") == HENKA_SUCCESS ||
+            project_root, "../outside.hscene", &selected_identity) == HENKA_SUCCESS ||
         sandbox3d_project_delete_scene_transaction(
-            project_root, "Scenes") == HENKA_SUCCESS ||
+            project_root, "Scenes", &selected_identity) == HENKA_SUCCESS ||
+        !test_write_file(non_scene_path, "not a scene\n") ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, "Scenes/readme.txt", &selected_identity) == HENKA_SUCCESS ||
         !test_file_matches_text(retained_scene_path, retained_contents) ||
         !test_files_equal(manifest_path, manifest_snapshot_path))
     {
@@ -2320,15 +2490,216 @@ static int test_scene_delete_transaction_removes_only_selected_file(void)
             "scene delete accepted a missing, escaping, or non-file target\n");
         goto cleanup;
     }
+
+    if (!test_write_file(scene_path, "reviewed original\n") ||
+        sandbox3d_project_path_get_file_identity(
+            scene_path, &replacement_identity) != HENKA_SUCCESS ||
+        MoveFileA(scene_path, replacement_backup_path) == 0 ||
+        !test_write_file(scene_path, replacement_contents) ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, scene_relative_path,
+            &replacement_identity) == HENKA_SUCCESS ||
+        !test_file_matches_text(scene_path, replacement_contents) ||
+        !test_file_matches_text(replacement_backup_path, "reviewed original\n"))
+    {
+        fprintf(stderr,
+            "scene delete did not preserve a replacement file created after confirmation\n");
+        goto cleanup;
+    }
+
+    if (!test_write_file(locked_scene_path, locked_contents) ||
+        sandbox3d_project_path_get_file_identity(
+            locked_scene_path, &locked_identity) != HENKA_SUCCESS ||
+        !test_path_to_wide(
+            locked_scene_path, CP_UTF8, MB_ERR_INVALID_CHARS,
+            locked_scene_path_wide,
+            sizeof(locked_scene_path_wide) / sizeof(locked_scene_path_wide[0])))
+    {
+        fprintf(stderr, "locked scene deletion fixture setup failed\n");
+        goto cleanup;
+    }
+    locked_scene_handle = CreateFileW(
+        locked_scene_path_wide,
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        NULL,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL);
+    if (locked_scene_handle == INVALID_HANDLE_VALUE ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, "Scenes/locked.hscene", &locked_identity) == HENKA_SUCCESS ||
+        !test_file_matches_text(locked_scene_path, locked_contents))
+    {
+        fprintf(stderr,
+            "scene deletion did not fail safely while the target denied delete sharing\n");
+        goto cleanup;
+    }
+    (void)CloseHandle(locked_scene_handle);
+    locked_scene_handle = INVALID_HANDLE_VALUE;
+    if (sandbox3d_project_delete_scene_transaction(
+            project_root, "Scenes/locked.hscene", &locked_identity) != HENKA_SUCCESS ||
+        test_file_exists(locked_scene_path))
+    {
+        fprintf(stderr,
+            "scene deletion did not recover after the file lock was released\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_project_path_get_file_identity(
+            scene_path, &reparse_identity) != HENKA_SUCCESS ||
+        MoveFileA(scenes_directory, outside_scenes_directory) == 0)
+    {
+        fprintf(stderr,
+            "ancestor-reparse fixture could not move the original scene directory\n");
+        goto cleanup;
+    }
+    reparse_directory_moved = 1;
+    {
+        const int link_result = test_create_directory_link(
+            scenes_directory, "..\\project_scene_delete_transaction_external");
+        if (link_result < 0)
+        {
+            fprintf(stderr, "ancestor-reparse fixture creation failed unexpectedly\n");
+            goto cleanup;
+        }
+        if (link_result == 0)
+        {
+            if (MoveFileA(outside_scenes_directory, scenes_directory) == 0)
+            {
+                fprintf(stderr,
+                    "ancestor-reparse fixture could not restore its directory\n");
+                goto cleanup;
+            }
+            reparse_directory_moved = 0;
+            puts("Scene deletion ancestor-reparse replacement was not exercised (host policy denied link creation).");
+        }
+        else
+        {
+            reparse_link_created = 1;
+            if (sandbox3d_project_delete_scene_transaction(
+                    project_root, scene_relative_path,
+                    &reparse_identity) == HENKA_SUCCESS ||
+                !test_file_matches_text(scene_path, replacement_contents))
+            {
+                fprintf(stderr,
+                    "scene deletion followed a replaced ancestor reparse point to the same file identity\n");
+                goto cleanup;
+            }
+        }
+    }
+    success = 1;
+
+cleanup:
+    if (locked_scene_handle != INVALID_HANDLE_VALUE)
+    {
+        (void)CloseHandle(locked_scene_handle);
+    }
+    if (fixture_owned)
+    {
+        if (reparse_link_created)
+        {
+            (void)RemoveDirectoryA(scenes_directory);
+        }
+        if (reparse_directory_moved)
+        {
+            (void)MoveFileA(outside_scenes_directory, scenes_directory);
+        }
+        (void)remove(scene_path);
+        (void)remove(mixed_case_scene_path);
+        (void)remove(replacement_backup_path);
+        (void)remove(locked_scene_path);
+        (void)remove(non_scene_path);
+        (void)remove(retained_scene_path);
+        (void)remove(manifest_path);
+        (void)remove(manifest_snapshot_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
+static int test_scene_delete_transaction_targets_utf8_filename(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_delete_utf8_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_delete_utf8_root/Scenes";
+    const char* scene_relative_path = "Scenes/\xC3\xA9.hscene";
+    const char* scene_path =
+        "build/test_tmp/project_scene_delete_utf8_root/Scenes/\xC3\xA9.hscene";
+    const char* scene_contents = "UTF-8 scene target\n";
+    const char* decoy_contents = "ANSI-decoded decoy\n";
+    wchar_t utf8_scene_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    wchar_t ansi_scene_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    sandbox3d_project_file_identity scene_identity;
+    int success = 0;
+    int fixture_owned = 0;
+    int decoy_created = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr, "UTF-8 scene deletion fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory) ||
+        !test_path_to_wide(
+            scene_path, CP_UTF8, MB_ERR_INVALID_CHARS,
+            utf8_scene_path, sizeof(utf8_scene_path) / sizeof(utf8_scene_path[0])) ||
+        !test_write_file_wide(utf8_scene_path, scene_contents) ||
+        sandbox3d_project_path_get_file_identity(
+            scene_path, &scene_identity) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "UTF-8 scene deletion fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (test_path_to_wide(
+            scene_path, CP_ACP, 0, ansi_scene_path,
+            sizeof(ansi_scene_path) / sizeof(ansi_scene_path[0])) &&
+        wcscmp(utf8_scene_path, ansi_scene_path) != 0)
+    {
+        if (!test_write_file_wide(ansi_scene_path, decoy_contents))
+        {
+            fprintf(stderr, "ANSI-decoded UTF-8 decoy setup failed\n");
+            goto cleanup;
+        }
+        decoy_created = 1;
+    }
+
+    if (sandbox3d_project_delete_scene_transaction(
+            project_root, scene_relative_path, &scene_identity) != HENKA_SUCCESS ||
+        test_file_exists_wide(utf8_scene_path) ||
+        (decoy_created &&
+            (!test_file_exists_wide(ansi_scene_path) ||
+             !test_file_matches_text_wide(ansi_scene_path, decoy_contents))))
+    {
+        fprintf(stderr,
+            "UTF-8 scene deletion did not remove the intended Unicode file and preserve an ANSI-decoded decoy\n");
+        goto cleanup;
+    }
     success = 1;
 
 cleanup:
     if (fixture_owned)
     {
-        (void)remove(scene_path);
-        (void)remove(retained_scene_path);
-        (void)remove(manifest_path);
-        (void)remove(manifest_snapshot_path);
+        if (test_path_to_wide(
+                scene_path, CP_UTF8, MB_ERR_INVALID_CHARS,
+                utf8_scene_path,
+                sizeof(utf8_scene_path) / sizeof(utf8_scene_path[0])))
+        {
+            (void)DeleteFileW(utf8_scene_path);
+        }
+        if (decoy_created)
+        {
+            (void)DeleteFileW(ansi_scene_path);
+        }
         (void)test_remove_directory(scenes_directory);
         (void)test_remove_directory(project_root);
     }
@@ -2359,6 +2730,8 @@ static int test_game_authoring_delete_preserves_active_and_startup_state(void)
     sandbox3d_game_authoring* authoring = NULL;
     henka_entity entity = HENKA_INVALID_ENTITY;
     henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    sandbox3d_project_file_identity active_identity;
+    sandbox3d_project_file_identity deletable_identity;
     henka_camera camera;
     henka_transform changed_transform = henka_transform_identity();
     henka_transform observed_transform = henka_transform_identity();
@@ -2403,8 +2776,18 @@ static int test_game_authoring_delete_preserves_active_and_startup_state(void)
         goto cleanup;
     }
 
+    if (sandbox3d_project_path_get_file_identity(
+            active_path, &active_identity) != HENKA_SUCCESS ||
+        sandbox3d_project_path_get_file_identity(
+            deletable_path, &deletable_identity) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "scene delete authoring identity capture failed\n");
+        goto cleanup;
+    }
+
     if (sandbox3d_game_authoring_delete_scene(
-            authoring, project_root, active_relative_path) == HENKA_SUCCESS ||
+            authoring, project_root, active_relative_path,
+            &active_identity) == HENKA_SUCCESS ||
         !test_file_exists(active_path) || !test_file_exists(deletable_path))
     {
         fprintf(stderr, "scene deletion removed the active document\n");
@@ -2414,7 +2797,8 @@ static int test_game_authoring_delete_preserves_active_and_startup_state(void)
     if (sandbox3d_game_authoring_set_startup_scene(
             authoring, project_root, deletable_relative_path) != HENKA_SUCCESS ||
         sandbox3d_game_authoring_delete_scene(
-            authoring, project_root, deletable_relative_path) == HENKA_SUCCESS ||
+            authoring, project_root, deletable_relative_path,
+            &deletable_identity) == HENKA_SUCCESS ||
         !test_file_exists(deletable_path) ||
         sandbox3d_game_authoring_set_startup_scene(
             authoring, project_root, active_relative_path) != HENKA_SUCCESS)
@@ -2428,7 +2812,8 @@ static int test_game_authoring_delete_preserves_active_and_startup_state(void)
             manifest_path,
             "schema_version=1\nstartup_scene=Scenes/other.hscene\n") ||
         sandbox3d_game_authoring_delete_scene(
-            authoring, project_root, deletable_relative_path) == HENKA_SUCCESS ||
+            authoring, project_root, deletable_relative_path,
+            &deletable_identity) == HENKA_SUCCESS ||
         !test_file_exists(deletable_path) ||
         !test_copy_file(manifest_snapshot_path, manifest_path))
     {
@@ -2444,7 +2829,8 @@ static int test_game_authoring_delete_preserves_active_and_startup_state(void)
             authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
         !has_unsaved_changes ||
         sandbox3d_game_authoring_delete_scene(
-            authoring, project_root, deletable_relative_path) != HENKA_SUCCESS ||
+            authoring, project_root, deletable_relative_path,
+            &deletable_identity) != HENKA_SUCCESS ||
         test_file_exists(deletable_path) || !test_file_exists(active_path) ||
         !test_files_equal(manifest_path, manifest_snapshot_path) ||
         strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
@@ -2897,6 +3283,11 @@ int main(void)
     if (!test_scene_duplicate_transaction_is_atomic())
     {
         fprintf(stderr, "project scene duplicate transaction violated its copy contract\n");
+        goto cleanup;
+    }
+    if (!test_scene_delete_transaction_targets_utf8_filename())
+    {
+        fprintf(stderr, "project scene delete did not honor UTF-8 filesystem identity\n");
         goto cleanup;
     }
     if (!test_scene_delete_transaction_removes_only_selected_file())

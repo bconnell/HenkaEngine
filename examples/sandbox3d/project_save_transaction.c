@@ -31,46 +31,8 @@ static henka_result sandbox3d_project_save_path_state(
     bool* out_exists,
     bool* out_regular_file)
 {
-    if (path == NULL || out_exists == NULL || out_regular_file == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-#ifdef _WIN32
-    {
-        DWORD attributes = GetFileAttributesA(path);
-        if (attributes == INVALID_FILE_ATTRIBUTES)
-        {
-            DWORD error = GetLastError();
-            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-            {
-                *out_exists = false;
-                *out_regular_file = false;
-                return HENKA_SUCCESS;
-            }
-            return HENKA_ERROR_PLATFORM;
-        }
-        *out_exists = true;
-        *out_regular_file =
-            (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0U;
-    }
-#else
-    {
-        struct stat information;
-        if (lstat(path, &information) != 0)
-        {
-            if (errno == ENOENT)
-            {
-                *out_exists = false;
-                *out_regular_file = false;
-                return HENKA_SUCCESS;
-            }
-            return HENKA_ERROR_PLATFORM;
-        }
-        *out_exists = true;
-        *out_regular_file = S_ISREG(information.st_mode) != 0;
-    }
-#endif
-    return HENKA_SUCCESS;
+    return sandbox3d_project_path_get_file_state(
+        path, out_exists, out_regular_file);
 }
 
 static henka_result sandbox3d_project_save_reserve_path(const char* path)
@@ -162,6 +124,34 @@ static henka_result sandbox3d_project_save_make_sibling_relative_path(
     memcpy(path + directory_length, name, (size_t)name_length + 1U);
     *out_relative_path = path;
     return HENKA_SUCCESS;
+}
+
+static int sandbox3d_project_path_has_scene_extension(
+    const char* path,
+    size_t path_length)
+{
+    static const char suffix[] = ".hscene";
+    size_t index;
+
+    if (path == NULL || path_length <= sizeof(suffix) - 1U)
+    {
+        return 0;
+    }
+    path += path_length - (sizeof(suffix) - 1U);
+    for (index = 0U; index < sizeof(suffix) - 1U; ++index)
+    {
+        unsigned char actual = (unsigned char)path[index];
+        const unsigned char expected = (unsigned char)suffix[index];
+        if (actual >= (unsigned char)'A' && actual <= (unsigned char)'Z')
+        {
+            actual = (unsigned char)(actual + ('a' - 'A'));
+        }
+        if (actual != expected)
+        {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static henka_result sandbox3d_project_save_append_suffix(
@@ -1017,22 +1007,21 @@ cleanup:
 
 henka_result sandbox3d_project_delete_scene_transaction(
     const char* project_root,
-    const char* scene_relative_path)
+    const char* scene_relative_path,
+    const sandbox3d_project_file_identity* expected_identity)
 {
     char* scene_path = NULL;
     const size_t path_length = scene_relative_path != NULL
         ? strlen(scene_relative_path)
         : 0U;
-    static const char scene_suffix[] = ".hscene";
     bool scene_exists = false;
     bool scene_regular = false;
     henka_result result;
 
     if (project_root == NULL || project_root[0] == '\0' ||
-        scene_relative_path == NULL ||
-        path_length <= sizeof(scene_suffix) - 1U ||
-        strcmp(scene_relative_path + path_length - (sizeof(scene_suffix) - 1U),
-            scene_suffix) != 0)
+        scene_relative_path == NULL || expected_identity == NULL ||
+        !sandbox3d_project_path_has_scene_extension(
+            scene_relative_path, path_length))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1072,9 +1061,10 @@ henka_result sandbox3d_project_delete_scene_transaction(
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (result == HENKA_SUCCESS && remove(scene_path) != 0)
+    if (result == HENKA_SUCCESS)
     {
-        result = HENKA_ERROR_PLATFORM;
+        result = sandbox3d_project_path_remove_file_if_identity_matches(
+            scene_path, expected_identity);
     }
 
 cleanup:

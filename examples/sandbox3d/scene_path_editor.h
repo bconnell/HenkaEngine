@@ -8,6 +8,7 @@
 #include <henka/ui.h>
 
 #include "editor_layout.h"
+#include "project_path.h"
 #include "project_scene_catalog.h"
 
 typedef enum sandbox3d_scene_path_editor_mode
@@ -25,6 +26,7 @@ typedef struct sandbox3d_scene_path_editor
     char selected_catalog_relative_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char delete_confirmation_relative_path[
         HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    sandbox3d_project_file_identity delete_confirmation_identity;
     sandbox3d_project_scene_catalog* catalog;
     sandbox3d_scene_path_editor_mode mode;
     size_t catalog_page;
