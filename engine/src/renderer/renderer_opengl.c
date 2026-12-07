@@ -163,7 +163,7 @@ typedef struct henka_opengl_shader_data
     {
         char name[64];
         GLint location;
-    } locations[128];
+    } locations[144]; /* 130 distinct current material uniform names, plus bounded headroom. */
 } henka_opengl_shader_data;
 
 typedef struct henka_opengl_renderer_state

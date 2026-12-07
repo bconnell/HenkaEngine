@@ -166,6 +166,44 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    failure = "animated volumetric sky coverage";
+    camera.position = (henka_vec3){0.0f, 0.0f, 0.0f};
+    camera.pitch_radians = 1.2f;
+    environment.intensity = 1.0f;
+    environment.clouds = henka_scene_cloud_default();
+    environment.clouds.enabled = true;
+    environment.clouds.coverage = 0.0f;
+    environment.clouds.base_height = 100.0f;
+    environment.clouds.thickness = 100.0f;
+    environment.clouds.horizontal_scale = 100.0f;
+    environment.clouds.density = 8.0f;
+    if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sky_up, &ibl_ready) || ibl_ready)
+    {
+        goto cleanup;
+    }
+    environment.clouds.coverage = 1.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        ibl_ready || sky_up[2] <= sample[2] + 10U)
+    {
+        goto cleanup;
+    }
+    failure = "camera above cloud layer";
+    camera.position.y = 1000.0f;
+    if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, translated, &ibl_ready) || ibl_ready)
+    {
+        goto cleanup;
+    }
+    for (channel = 0U; channel < 3U; ++channel)
+    {
+        if (abs((int)sky_up[channel] - (int)translated[channel]) > 2)
+        {
+            goto cleanup;
+        }
+    }
     context->passed = 1;
 
 cleanup:
