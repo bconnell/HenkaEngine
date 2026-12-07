@@ -494,6 +494,18 @@ static void henka_test_character_controller_follows_kinematic_platform(void)
     henka_physics_world_destroy(world);
 }
 
+#define HENKA_TEST_ASSERT_GOTO_CLEANUP(condition) \
+    do \
+    { \
+        if (!(condition)) \
+        { \
+            (void)fprintf(stderr, "assertion failed at %s:%d: %s\n", \
+                __FILE__, __LINE__, #condition); \
+            ++g_henka_test_failures; \
+            goto cleanup; \
+        } \
+    } while (0)
+
 static void henka_test_character_controller_vertical_platform_velocity(void)
 {
     static const struct
@@ -517,7 +529,7 @@ static void henka_test_character_controller_vertical_platform_velocity(void)
             henka_test_character_controller_desc();
         henka_physics_body_desc platform_desc = {0};
         henka_character_controller_state state;
-        henka_physics_body_id platform;
+        henka_physics_body_id platform = HENKA_INVALID_PHYSICS_BODY_ID;
         henka_vec3 support_velocity =
             {0.0f, cases[index].support_y, 0.0f};
         size_t step;
@@ -530,53 +542,188 @@ static void henka_test_character_controller_vertical_platform_velocity(void)
         platform_desc.collider = henka_physics_collider_box(
             (henka_vec3){4.0f, 0.25f, 4.0f});
 
-        HENKA_TEST_ASSERT(henka_physics_world_create(&world) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_physics_body_create(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_create(&world) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_create(
             world, &platform_desc, &platform) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_character_controller_create(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_create(
             world, &controller_desc, &controller) == HENKA_SUCCESS);
 
         for (step = 0U; step < 240U; ++step)
         {
-            HENKA_TEST_ASSERT(henka_character_controller_prepare_step(
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_prepare_step(
                 controller) == HENKA_SUCCESS);
-            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
-            HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_sync_after_step(
                 controller) == HENKA_SUCCESS);
         }
-        HENKA_TEST_ASSERT(henka_character_controller_get_state(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
             controller, &state) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(state.grounded);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(state.grounded);
 
         /* Establish the real grounded boundary with a body whose world
          * velocity already includes its moving support's contribution. */
-        HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_set_linear_velocity(
             world, platform, support_velocity) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_set_linear_velocity(
             world, state.body, support_velocity) == HENKA_SUCCESS);
         if (cases[index].jumping)
         {
-            HENKA_TEST_ASSERT(henka_character_controller_queue_jump(
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_queue_jump(
                 controller) == HENKA_SUCCESS);
         }
-        HENKA_TEST_ASSERT(henka_character_controller_prepare_step(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_prepare_step(
             controller) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_character_controller_get_state(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
             controller, &state) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT_FLOAT_CLOSE(
-            state.velocity.y, cases[index].expected_y, 0.0001f);
-        HENKA_TEST_ASSERT(!state.jump_queued);
-        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(
+            fabsf(state.velocity.y - cases[index].expected_y) < 0.0001f);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(!state.jump_queued);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_sync_after_step(
             controller) == HENKA_SUCCESS);
 
-        HENKA_TEST_ASSERT(henka_character_controller_destroy(
-            controller) == HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(henka_physics_body_destroy(
-            world, platform) == HENKA_SUCCESS);
-        henka_physics_world_destroy(world);
+cleanup:
+        if (controller != NULL)
+        {
+            const henka_result destroy_result = henka_character_controller_destroy(controller);
+            if (destroy_result != HENKA_SUCCESS)
+            {
+                (void)fprintf(stderr,
+                    "vertical-platform controller cleanup failed: %d\n",
+                    (int)destroy_result);
+                ++g_henka_test_failures;
+            }
+        }
+        if (world != NULL)
+        {
+            if (platform != HENKA_INVALID_PHYSICS_BODY_ID)
+            {
+                const henka_result destroy_result = henka_physics_body_destroy(world, platform);
+                if (destroy_result != HENKA_SUCCESS)
+                {
+                    (void)fprintf(stderr,
+                    "vertical-platform body cleanup failed: %d\n",
+                    (int)destroy_result);
+                    ++g_henka_test_failures;
+                }
+            }
+            henka_physics_world_destroy(world);
+        }
     }
 }
+
+static void henka_test_character_controller_follows_vertical_kinematic_platform(void)
+{
+    static const float support_velocities[] = {0.5f, -0.5f};
+    size_t direction_index;
+
+    for (direction_index = 0U;
+         direction_index < sizeof(support_velocities) / sizeof(support_velocities[0]);
+         ++direction_index)
+    {
+        henka_physics_world* world = NULL;
+        henka_character_controller* controller = NULL;
+        henka_character_controller_desc controller_desc =
+            henka_test_character_controller_desc();
+        henka_physics_body_desc platform_desc = {0};
+        henka_character_controller_state controller_state;
+        henka_physics_body_state platform_state;
+        henka_physics_body_id platform = HENKA_INVALID_PHYSICS_BODY_ID;
+        henka_vec3 controller_start;
+        henka_vec3 platform_start;
+        const float support_velocity = support_velocities[direction_index];
+        size_t step;
+
+        controller_desc.transform.position = (henka_vec3){0.0f, 2.5f, 0.0f};
+        platform_desc.type = HENKA_PHYSICS_BODY_KINEMATIC;
+        platform_desc.transform = henka_transform_identity();
+        platform_desc.transform.position = (henka_vec3){0.0f, 0.25f, 0.0f};
+        platform_desc.material = henka_physics_material_default();
+        platform_desc.collider = henka_physics_collider_box(
+            (henka_vec3){4.0f, 0.25f, 4.0f});
+
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_create(&world) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_create(
+            world, &platform_desc, &platform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_create(
+            world, &controller_desc, &controller) == HENKA_SUCCESS);
+
+        for (step = 0U; step < 240U; ++step)
+        {
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_prepare_step(
+                controller) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_sync_after_step(
+                controller) == HENKA_SUCCESS);
+        }
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
+            controller, &controller_state) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(controller_state.grounded);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_get_state(
+            world, platform, &platform_state) == HENKA_SUCCESS);
+        controller_start = controller_state.transform.position;
+        platform_start = platform_state.transform.position;
+
+        /* The controller already has this world velocity when it samples
+         * its support. It must track the moving surface without repeatedly
+         * accumulating the support contribution or losing contact. */
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_set_linear_velocity(
+            world, platform, (henka_vec3){0.0f, support_velocity, 0.0f}) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_set_linear_velocity(
+            world, controller_state.body,
+            (henka_vec3){0.0f, support_velocity, 0.0f}) == HENKA_SUCCESS);
+        for (step = 0U; step < 60U; ++step)
+        {
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_prepare_step(
+                controller) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_sync_after_step(
+                controller) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
+                controller, &controller_state) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(controller_state.grounded);
+        }
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_get_state(
+            world, platform, &platform_state) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(support_velocity *
+            (platform_state.transform.position.y - platform_start.y) > 0.2f);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(support_velocity *
+            (controller_state.transform.position.y - controller_start.y) > 0.2f);
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(fabsf(
+            (controller_state.transform.position.y - platform_state.transform.position.y) -
+            (controller_start.y - platform_start.y)) < 0.05f);
+
+cleanup:
+        if (controller != NULL)
+        {
+            const henka_result destroy_result = henka_character_controller_destroy(controller);
+            if (destroy_result != HENKA_SUCCESS)
+            {
+                (void)fprintf(stderr,
+                    "vertical-platform controller cleanup failed: %d\n",
+                    (int)destroy_result);
+                ++g_henka_test_failures;
+            }
+        }
+        if (world != NULL)
+        {
+            if (platform != HENKA_INVALID_PHYSICS_BODY_ID)
+            {
+                const henka_result destroy_result = henka_physics_body_destroy(world, platform);
+                if (destroy_result != HENKA_SUCCESS)
+                {
+                    (void)fprintf(stderr,
+                    "vertical-platform body cleanup failed: %d\n",
+                    (int)destroy_result);
+                    ++g_henka_test_failures;
+                }
+            }
+            henka_physics_world_destroy(world);
+        }
+    }
+}
+
+#undef HENKA_TEST_ASSERT_GOTO_CLEANUP
 
 static void henka_test_character_controller_syncs_linked_scene_entity(void)
 {
@@ -868,6 +1015,7 @@ void henka_test_character_controller(void)
     henka_test_character_controller_traverses_walkable_slope();
     henka_test_character_controller_follows_kinematic_platform();
     henka_test_character_controller_vertical_platform_velocity();
+    henka_test_character_controller_follows_vertical_kinematic_platform();
     henka_test_character_controller_syncs_linked_scene_entity();
     henka_test_character_controller_syncs_linked_hierarchy_entity();
     henka_test_character_controller_failure_boundaries();
