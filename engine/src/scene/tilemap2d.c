@@ -387,14 +387,47 @@ static henka_result tile_sprite(const henka_tilemap2d_definition* def, henka_til
     return HENKA_SUCCESS;
 }
 
-henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
-    const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
+
+static bool terrain_groups_valid(const henka_tilemap2d_rule* rules, size_t count)
+{
+    size_t group = 0U;
+    if (count > HENKA_TILEMAP2D_MAX_RULES || (count != 0U && rules == NULL)) return false;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        if (rules[i].terrain == 0U || rules[i].variant == 0U || rules[i].weight == 0U ||
+            (rules[i].required & rules[i].forbidden) != 0U ||
+            (i != 0U && rules[i-1U].terrain > rules[i].terrain)) return false;
+        if (i == 0U || rules[i-1U].terrain != rules[i].terrain) group = 0U;
+        if (++group > HENKA_TILEMAP2D_MAX_TERRAIN_RULES) return false;
+    }
+    return true;
+}
+
+static henka_result visual_tile(const henka_tilemap2d* map, int32_t x, int32_t y,
+    henka_tile2d_id tile, const henka_tilemap2d_rule* rules, size_t count,
+    uint64_t seed, henka_tile2d_id* out)
+{
+    size_t lo = 0U, hi = count, end;
+    while (lo < hi)
+    {
+        size_t mid = lo + (hi-lo)/2U;
+        if (rules[mid].terrain < tile) lo = mid+1U; else hi = mid;
+    }
+    end = lo;
+    while (end < count && rules[end].terrain == tile) ++end;
+    if (end == lo) { *out = tile; return HENKA_SUCCESS; }
+    return henka_tilemap2d_resolve_variant(map,x,y,rules+lo,end-lo,seed,out);
+}
+
+static henka_result build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* defs, size_t definition_count,
+    const henka_tilemap2d_rule* rules, size_t rule_count, uint64_t seed, henka_tilemap2d_layout layout,
     float depth, int32_t layer, int32_t order, henka_sprite2d_item* items, size_t capacity, size_t* out_count)
 {
     size_t count = 0U;
     int32_t last_x, last_y;
     if (!valid_map(map) || !valid_rect(rect) || !layout_valid(layout) ||
-        !definitions_valid(defs,definition_count) || !isfinite(depth) || fabsf(depth) > 1000000.0f ||
+        !definitions_valid(defs,definition_count) || !terrain_groups_valid(rules,rule_count) || !isfinite(depth) || fabsf(depth) > 1000000.0f ||
         out_count == NULL || (items == NULL && capacity != 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
     last_x = rect.x + (int32_t)rect.width - 1;
     last_y = rect.y + (int32_t)rect.height - 1;
@@ -409,6 +442,8 @@ henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_til
                 henka_sprite2d_item item;
                 henka_result result;
                 if (tile == 0U) continue;
+                result = visual_tile(map,x,y,tile,rules,rule_count,seed,&tile);
+                if (result != HENKA_SUCCESS) return result;
                 def = find_definition(defs,definition_count,tile);
                 if (def == NULL) return HENKA_ERROR_ASSET_SOURCE;
                 result = tile_sprite(def,layout,x,y,depth,layer,order,&item);
@@ -424,6 +459,23 @@ henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_til
         }
     }
     return HENKA_SUCCESS;
+}
+
+
+henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
+    float depth, int32_t layer, int32_t order, henka_sprite2d_item* items, size_t capacity, size_t* out_count)
+{
+    return build_sprites(map,rect,defs,definition_count,NULL,0U,0U,layout,depth,layer,order,items,capacity,out_count);
+}
+
+henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* defs, size_t definition_count,
+    const henka_tilemap2d_rule* rules, size_t rule_count, uint64_t seed,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count)
+{
+    return build_sprites(map,rect,defs,definition_count,rules,rule_count,seed,layout,depth,layer,order,items,capacity,out_count);
 }
 
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,

@@ -200,6 +200,41 @@ int main(void)
         OK(henka_tilemap2d_resolve_variant(&map,-1,0,NULL,0,0,&id)); CHECK(id == 7);
         OK(henka_tilemap2d_resolve_variant(&map,10,10,rules,4,0,&id)); CHECK(id == 0);
     }
+
+    {
+        const henka_tilemap2d_definition defs[] = {
+            {7,{32,16,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},1,0,1,false,false},
+            {8,{32,16,16,0,16,16,16.0f,{0.5f,0.5f},false,false,false},1,0,0,false,false}
+        };
+        const henka_tilemap2d_rule rule = {7,8,2,0,1,1};
+        const henka_tilemap2d_rule invalid[] = {{8,7,0,0,0,1},{7,8,0,0,0,1}};
+        const henka_tilemap2d_layout layout = {{0,0},{1,1},1};
+        const henka_tilemap2d_rect rect = {-1,0,2,1};
+        henka_sprite2d_item items[2], saved_items[2];
+        henka_sprite2d_draw draws[2];
+        henka_sprite2d_batch batches[2];
+        henka_physics2d_box boxes[2];
+        henka_camera camera = {0};
+        const henka_camera2d_viewport viewport = {640,480};
+        size_t n, b, d;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,-1,0,7));
+        OK(henka_tilemap2d_set(&map,0,0,7));
+        OK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,2,&rule,1,10,layout,0,0,0,items,2,&n));
+        CHECK(n == 2 && items[0].region.x == 16 && items[1].region.x == 0);
+        OK(henka_tilemap2d_build_collision(&map,rect,defs,2,layout,boxes,2,&b));
+        CHECK(b == 2 && boxes[0].id == items[0].entity_id);
+        camera.position.z = 10.0f; camera.near_plane = 0.1f; camera.far_plane = 100.0f;
+        camera.movement_speed = 5.0f; camera.fast_movement_multiplier = 2.0f;
+        OK(henka_camera2d_configure(&camera,viewport,(henka_vec2){0,0},4));
+        OK(henka_sprite2d_prepare(&camera,viewport,items,n,draws,batches,2,&d,&b));
+        CHECK(d == 2 && b == 1 && draws[0].vertices[0].uv.x == 0.5f);
+        memcpy(saved_items,items,sizeof(items));
+        CHECK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,1,&rule,1,10,layout,0,0,0,items,2,&n) == HENKA_ERROR_ASSET_SOURCE);
+        CHECK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,2,invalid,2,10,layout,0,0,0,items,2,&n) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(memcmp(saved_items,items,sizeof(items)) == 0);
+        OK(henka_tilemap2d_get(&map,-1,0,&id)); CHECK(id == 7);
+    }
     puts("Sparse tilemap, transactional editing, adjacency and 65536-cell fixture passed");
     return 0;
 }

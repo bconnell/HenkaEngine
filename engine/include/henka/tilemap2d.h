@@ -113,4 +113,14 @@ typedef struct henka_tilemap2d_rule {
 henka_result henka_tilemap2d_resolve_variant(const henka_tilemap2d* map, int32_t x, int32_t y,
     const henka_tilemap2d_rule* rules, size_t count, uint64_t seed, henka_tile2d_id* out_variant);
 
+
+/* Rules must be grouped by ascending terrain ID; authored order within
+ * each group is preserved. Visual variants never change collision IDs. */
+#define HENKA_TILEMAP2D_MAX_TERRAIN_RULES 256U
+henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    const henka_tilemap2d_rule* rules, size_t rule_count, uint64_t seed,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+
 #endif
