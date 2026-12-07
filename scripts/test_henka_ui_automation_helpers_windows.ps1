@@ -9,10 +9,16 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'henka_ui_automation_helpers.ps1')
 . (Join-Path $PSScriptRoot 'henka_packaged_startup_readiness.ps1')
 . (Join-Path $PSScriptRoot 'henka_packaged_scene_objects.ps1')
+$sceneObjectsRowFunction = 'Get-HenkaSceneObjectsUnselectedVisibleRow'
+if ($null -eq (Get-Command -Name $sceneObjectsRowFunction -CommandType Function -ErrorAction SilentlyContinue)) {
+    throw 'The Scene Objects row helper must be available before loading the packaged scene workflow.'
+}
+Remove-Item -LiteralPath ('Function:\' + $sceneObjectsRowFunction) -ErrorAction Stop
 $sceneWorkflowLoadOutput = @(. (Join-Path $PSScriptRoot 'henka_packaged_scene_open_workflow.ps1'))
 if ($sceneWorkflowLoadOutput.Count -ne 0 -or
-    $null -eq (Get-Command -Name 'Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow' -CommandType Function -ErrorAction SilentlyContinue)) {
-    throw 'Loading the packaged scene workflow must quietly load its Script Editor workflow dependency.'
+    $null -eq (Get-Command -Name 'Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow' -CommandType Function -ErrorAction SilentlyContinue) -or
+    $null -eq (Get-Command -Name $sceneObjectsRowFunction -CommandType Function -ErrorAction SilentlyContinue)) {
+    throw 'Loading the packaged scene workflow must quietly load its Script Editor and Scene Objects dependencies.'
 }
 
 Add-Type -AssemblyName System.Drawing

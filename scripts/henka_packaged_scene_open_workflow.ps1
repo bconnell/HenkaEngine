@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'henka_packaged_script_editor_workflow.ps1')
+. (Join-Path $PSScriptRoot 'henka_packaged_scene_objects.ps1')
 
 function Test-HenkaDuplicateSceneEditorStatePreserved {
     param(
