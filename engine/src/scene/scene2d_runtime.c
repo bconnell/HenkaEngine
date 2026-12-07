@@ -243,6 +243,13 @@ static bool make_draw(const henka_sprite2d_item* item, size_t index, henka_sprit
     }
     return true;
 }
+henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item)
+{
+    henka_sprite2d_draw candidate;
+    return item != NULL && make_draw(item,0U,&candidate) ?
+        HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static int compare_draw(const void* a, const void* b)
 {
     const henka_sprite2d_draw* l = a; const henka_sprite2d_draw* r = b;

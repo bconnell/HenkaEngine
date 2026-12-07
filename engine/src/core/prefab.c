@@ -235,6 +235,11 @@ henka_result henka_prefab_create_from_scene(
         if (entity != HENKA_INVALID_ENTITY &&
             henka_prefab_is_descendant_or_root(source_scene, root_entity, entity))
         {
+            /* The prefab format cannot yet preserve this component. */
+            if (henka_scene_has_entity_sprite2d(source_scene,entity))
+            {
+                return HENKA_ERROR_INVALID_STATE;
+            }
             if (count >= HENKA_MAX_PREFAB_ENTITIES)
             {
                 return HENKA_ERROR_LIMIT;

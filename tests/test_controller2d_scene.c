@@ -1,5 +1,7 @@
 #include <henka/controller2d_scene.h>
 #include <henka/scene2d.h>
+#include <henka/scene2d_runtime.h>
+#include <henka/prefab.h>
 #include "../engine/src/scene/scene_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -9,6 +11,8 @@
 int main(void)
 {
     henka_scene* scene=NULL;
+    henka_scene* clone=NULL;
+    henka_prefab* prefab=NULL;
     henka_entity entity, parent;
     henka_transform transform, after;
     henka_scene2d_transform planar={{0,2},0.3f,{1,1},3};
@@ -40,8 +44,63 @@ int main(void)
     revision=henka_scene_get_render_revision(scene);
     CHECK(henka_controller2d_step_scene(scene,entity,&config,&floor_box,1,idle,1.0f/60.0f,&state,&motion)==HENKA_ERROR_INVALID_STATE);
     CHECK(henka_scene_get_render_revision(scene)==revision && memcmp(&saved,&state,sizeof(state))==0);
+    {
+        henka_scene_sprite2d sprite = {{64,64,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},
+            {1,1,1,1},42,0,2,3}, read;
+        henka_sprite2d_item items[2], saved_items[2];
+        henka_sprite2d_draw draws[2];
+        henka_sprite2d_batch batches[2];
+        henka_camera camera = {0};
+        const henka_camera2d_viewport viewport = {640,480};
+        size_t n, d, b;
+        CHECK(!henka_scene_has_entity_sprite2d(scene,entity));
+        revision=henka_scene_get_render_revision(scene);
+        CHECK(henka_scene_set_entity_sprite2d(scene,entity,&sprite)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_render_revision(scene)==revision+1U);
+        CHECK(henka_scene_set_entity_sprite2d(scene,entity,&sprite)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_render_revision(scene)==revision+1U);
+        CHECK(henka_scene_get_entity_sprite2d(scene,entity,&read)==HENKA_SUCCESS && read.texture_key==42);
+        CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==1);
+        memset(items,0xa5,sizeof(items)); memcpy(saved_items,items,sizeof(items));
+        CHECK(henka_scene_collect_sprite2d(scene,items,0,&n)==HENKA_ERROR_LIMIT && n==1);
+        CHECK(memcmp(items,saved_items,sizeof(items))==0);
+        CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && n==1);
+        CHECK(items[0].entity_id==entity && items[0].world.position.z==3 && items[0].visible);
+        camera.position.z=10; camera.near_plane=0.1f; camera.far_plane=100;
+        camera.movement_speed=5; camera.fast_movement_multiplier=2;
+        CHECK(henka_camera2d_configure(&camera,viewport,(henka_vec2){0,0},6)==HENKA_SUCCESS);
+        CHECK(henka_sprite2d_prepare(&camera,viewport,items,n,draws,batches,2,&d,&b)==HENKA_SUCCESS && d==1 && b==1);
+        CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,false)==HENKA_SUCCESS);
+        CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && !items[0].visible);
+        CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,true)==HENKA_SUCCESS);
+        CHECK(henka_prefab_create_from_scene(scene,parent,&prefab)==HENKA_ERROR_INVALID_STATE && prefab==NULL);
+        CHECK(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_entity_sprite2d(clone,entity,&read)==HENKA_SUCCESS && read.texture_key==42);
+        CHECK(henka_scene_set_entity_sprite2d(clone,entity,NULL)==HENKA_SUCCESS);
+        CHECK(henka_scene_has_entity_sprite2d(scene,entity) && !henka_scene_has_entity_sprite2d(clone,entity));
+        revision=henka_scene_get_render_revision(scene);
+        sprite.region.width=0;
+        CHECK(henka_scene_set_entity_sprite2d(scene,entity,&sprite)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_scene_get_render_revision(scene)==revision);
+        CHECK(henka_scene_get_entity_sprite2d(scene,entity,&read)==HENKA_SUCCESS && read.region.width==16);
+        {
+            henka_transform nonplanar=henka_transform_identity();
+            nonplanar.scale.z=2;
+            CHECK(henka_scene_set_entity_local_transform(scene,entity,nonplanar)==HENKA_SUCCESS);
+            memcpy(saved_items,items,sizeof(items));
+            CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_ERROR_INVALID_ARGUMENT);
+            CHECK(memcmp(items,saved_items,sizeof(items))==0);
+        }
+        henka_scene_destroy_entity(scene,entity);
+        CHECK(!henka_scene_has_entity_sprite2d(scene,entity));
+        entity=henka_scene_create_entity(scene);
+        CHECK(entity!=HENKA_INVALID_ENTITY && !henka_scene_has_entity_sprite2d(scene,entity));
+        CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0);
+    }
     code=0;
 cleanup:
+    if (prefab) henka_prefab_destroy(prefab);
+    if (clone) henka_scene_destroy(clone);
     if (linked) henka_scene_release_physics_link(scene);
     if (scene) henka_scene_destroy(scene);
     return code;

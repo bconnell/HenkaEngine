@@ -11,6 +11,7 @@
 #include <henka/result.h>
 #include <henka/shader.h>
 #include <henka/texture.h>
+#include <henka/scene2d.h>
 
 typedef struct henka_scene henka_scene;
 typedef struct henka_material_asset henka_material_asset;
@@ -456,6 +457,28 @@ henka_result henka_scene_set_entity_selection_owner(
     henka_scene* scene,
     henka_entity entity,
     henka_entity owner);
+
+/* Value-owned sprite presentation on a generation-checked scene entity.
+ * The ordinary scene world transform remains the sole spatial authority.
+ * Resource keys are caller-resolved identities, not owned GPU handles.
+ * This runtime component is not yet part of the authored Scene Document. */
+typedef struct henka_scene_sprite2d
+{
+    henka_sprite2d_region region;
+    henka_vec4 tint;
+    uint64_t texture_key, material_key;
+    int32_t layer, order;
+} henka_scene_sprite2d;
+
+/* NULL clears the component. Equivalent values and absent clears are
+ * successful no-ops. Invalid inputs or revision exhaustion change nothing. */
+henka_result henka_scene_set_entity_sprite2d(henka_scene* scene, henka_entity entity,
+    const henka_scene_sprite2d* sprite);
+bool henka_scene_has_entity_sprite2d(const henka_scene* scene, henka_entity entity);
+/* An absent component returns INVALID_STATE without changing output. */
+henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_entity entity,
+    henka_scene_sprite2d* out_sprite);
+
 henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity entity, henka_transform transform);
 /* Applies name, transform, visibility, renderer enablement, interaction, and
  * optionally inline material state as one preflighted scene transaction. */

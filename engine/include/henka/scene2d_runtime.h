@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <henka/camera.h>
 #include <henka/scene2d.h>
+#include <henka/scene.h>
 
 /* The existing henka_camera is the sole camera authority. Screen coordinates
  * are framebuffer pixels from the top left, with integer pixel edges. */
@@ -61,6 +62,14 @@ typedef struct henka_sprite2d_item {
     int32_t layer, order;
     bool visible;
 } henka_sprite2d_item;
+/* Extract the current canonical scene sprites in storage-slot order.
+ * NULL/0 measures required capacity. Validate every component's current
+ * world transform and geometry before any item writes. Visibility is the
+ * conjunction of scene visibility and renderer enablement. */
+henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
+
 typedef struct henka_sprite2d_vertex { henka_vec3 position; henka_vec2 uv; henka_vec4 tint; } henka_sprite2d_vertex;
 typedef struct henka_sprite2d_draw {
     henka_sprite2d_vertex vertices[4];

@@ -37,6 +37,8 @@ typedef struct henka_scene_entity_record
     henka_interaction_desc interaction;
     char* interaction_prompt;
     bool renderer_enabled;
+    bool has_sprite2d;
+    henka_scene_sprite2d sprite2d;
 } henka_scene_entity_record;
 
 struct henka_scene
