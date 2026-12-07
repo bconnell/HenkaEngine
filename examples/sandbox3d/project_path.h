@@ -2,8 +2,15 @@
 #define HENKA_SANDBOX3D_PROJECT_PATH_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <henka/result.h>
+
+typedef struct sandbox3d_project_file_identity
+{
+    uint64_t volume_id;
+    uint64_t file_id;
+} sandbox3d_project_file_identity;
 
 /* Compares bounded UTF-8 project-relative paths using the editor's path
  * identity policy: Windows ignores slash direction and case; other platforms
@@ -16,6 +23,19 @@ henka_result sandbox3d_project_path_equal(
 henka_result sandbox3d_project_path_is_reparse_point(
     const char* path,
     bool* out_is_reparse_point);
+
+/* Reads file presence/type and removes files using UTF-8 path semantics. */
+henka_result sandbox3d_project_path_get_file_state(
+    const char* path,
+    bool* out_exists,
+    bool* out_regular_file);
+henka_result sandbox3d_project_path_get_file_identity(
+    const char* path,
+    sandbox3d_project_file_identity* out_identity);
+/* Removes only the regular file whose identity was captured for confirmation. */
+henka_result sandbox3d_project_path_remove_file_if_identity_matches(
+    const char* path,
+    const sandbox3d_project_file_identity* expected_identity);
 
 /* Checks every existing parent component beneath the project root. The final
  * component is checked by the operation that owns its expected file state. */
