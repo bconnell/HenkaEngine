@@ -181,6 +181,12 @@ scene, project startup-scene selection, or current authoring state. When the
 active scene has unsaved edits, the copy contains the last saved file and those
 in-memory edits remain only in the active scene.
 
+**Delete Scene** removes one selected saved `.hscene` after explicit
+confirmation. The active scene and configured startup scene are protected; to
+delete either, first open another scene or choose and save another startup
+scene. Cancel preserves the file and current authoring state. Confirmed
+deletion is permanent and is not undoable.
+
 The Open Scene form also lists project-relative `.hscene` files in a bounded,
 deterministically sorted catalog with refresh and page navigation. Typing in
 the path field filters the catalog; selecting an entry fills the field, and

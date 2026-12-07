@@ -1,5 +1,7 @@
 #include "project_path.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +24,46 @@
 #include <henka/persistence.h>
 #include <henka/scene_document.h>
 
+#if defined(_WIN32)
+static henka_result sandbox3d_project_path_to_wide(
+    const char* path,
+    wchar_t* out_wide_path,
+    size_t out_capacity)
+{
+    int required;
+
+    if (path == NULL || path[0] == '\0' || out_wide_path == NULL ||
+        out_capacity == 0U)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    if (out_capacity > (size_t)INT_MAX)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+    required = MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (required <= 0)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if ((size_t)required > out_capacity)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    return MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
+        out_wide_path, required) == required
+        ? HENKA_SUCCESS
+        : HENKA_ERROR_INVALID_ARGUMENT;
+}
+#endif
+
 henka_result sandbox3d_project_path_equal(
     const char* left_path,
     const char* right_path,
@@ -40,34 +82,23 @@ henka_result sandbox3d_project_path_equal(
 
 #if defined(_WIN32)
     {
-        int left_length;
-        int right_length;
         wchar_t left_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
         wchar_t right_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
         wchar_t* path_character;
         int comparison;
 
-        left_length = MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, left_path, -1, NULL, 0);
-        right_length = MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, right_path, -1, NULL, 0);
-        if (left_length <= 0 || right_length <= 0)
+        henka_result conversion_result = sandbox3d_project_path_to_wide(
+            left_path, left_wide,
+            sizeof(left_wide) / sizeof(left_wide[0]));
+        if (conversion_result == HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            conversion_result = sandbox3d_project_path_to_wide(
+                right_path, right_wide,
+                sizeof(right_wide) / sizeof(right_wide[0]));
         }
-        if (left_length > (int)(sizeof(left_wide) / sizeof(left_wide[0])) ||
-            right_length > (int)(sizeof(right_wide) / sizeof(right_wide[0])))
+        if (conversion_result != HENKA_SUCCESS)
         {
-            return HENKA_ERROR_LIMIT;
-        }
-        if (MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, left_path, -1,
-                left_wide, left_length) <= 0 ||
-            MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, right_path, -1,
-                right_wide, right_length) <= 0)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            return conversion_result;
         }
 
         for (path_character = left_wide; *path_character != L'\0';
@@ -112,30 +143,15 @@ henka_result sandbox3d_project_path_is_reparse_point(
 
 #if defined(_WIN32)
     {
-        const int wide_length = MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-        wchar_t* wide_path;
+        wchar_t wide_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
         DWORD attributes;
-        if (wide_length <= 0 ||
-            (size_t)wide_length > SIZE_MAX / sizeof(*wide_path))
+        henka_result result = sandbox3d_project_path_to_wide(
+            path, wide_path, sizeof(wide_path) / sizeof(wide_path[0]));
+        if (result != HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        wide_path = (wchar_t*)henka_malloc(
-            (size_t)wide_length * sizeof(*wide_path));
-        if (wide_path == NULL)
-        {
-            return HENKA_ERROR_OUT_OF_MEMORY;
-        }
-        if (MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
-                wide_path, wide_length) <= 0)
-        {
-            henka_free(wide_path);
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            return result;
         }
         attributes = GetFileAttributesW(wide_path);
-        henka_free(wide_path);
         if (attributes == INVALID_FILE_ATTRIBUTES)
         {
             return HENKA_ERROR_PLATFORM;
@@ -154,6 +170,242 @@ henka_result sandbox3d_project_path_is_reparse_point(
     }
 #endif
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_path_get_file_state(
+    const char* path,
+    bool* out_exists,
+    bool* out_regular_file)
+{
+    if (path == NULL || path[0] == '\0' || out_exists == NULL ||
+        out_regular_file == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *out_exists = false;
+    *out_regular_file = false;
+    if (strlen(path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+#if defined(_WIN32)
+    {
+        wchar_t wide_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        DWORD attributes;
+        henka_result result = sandbox3d_project_path_to_wide(
+            path, wide_path, sizeof(wide_path) / sizeof(wide_path[0]));
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        attributes = GetFileAttributesW(wide_path);
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+        {
+            const DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            {
+                return HENKA_SUCCESS;
+            }
+            return HENKA_ERROR_PLATFORM;
+        }
+        *out_exists = true;
+        *out_regular_file =
+            (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0U;
+    }
+#else
+    {
+        struct stat information;
+        if (lstat(path, &information) != 0)
+        {
+            return errno == ENOENT ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
+        }
+        *out_exists = true;
+        *out_regular_file = S_ISREG(information.st_mode) != 0;
+    }
+#endif
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_path_get_file_identity(
+    const char* path,
+    sandbox3d_project_file_identity* out_identity)
+{
+    if (path == NULL || path[0] == '\0' || out_identity == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+#if defined(_WIN32)
+    {
+        wchar_t wide_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        BY_HANDLE_FILE_INFORMATION information;
+        HANDLE file;
+        henka_result result = sandbox3d_project_path_to_wide(
+            path, wide_path, sizeof(wide_path) / sizeof(wide_path[0]));
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        file = CreateFileW(
+            wide_path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            NULL);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        if (GetFileInformationByHandle(file, &information) == 0)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+        else if ((information.dwFileAttributes &
+                (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0U)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            out_identity->volume_id = (uint64_t)information.dwVolumeSerialNumber;
+            out_identity->file_id =
+                ((uint64_t)information.nFileIndexHigh << 32U) |
+                (uint64_t)information.nFileIndexLow;
+            result = HENKA_SUCCESS;
+        }
+        if (CloseHandle(file) == 0 && result == HENKA_SUCCESS)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+        return result;
+    }
+#else
+    {
+        struct stat information;
+        if (lstat(path, &information) != 0)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        if (S_ISREG(information.st_mode) == 0)
+        {
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        out_identity->volume_id = (uint64_t)information.st_dev;
+        out_identity->file_id = (uint64_t)information.st_ino;
+        return HENKA_SUCCESS;
+    }
+#endif
+}
+
+henka_result sandbox3d_project_path_remove_file_if_identity_matches(
+    const char* path,
+    const sandbox3d_project_file_identity* expected_identity)
+{
+    if (path == NULL || path[0] == '\0' || expected_identity == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+
+#if defined(_WIN32)
+    {
+        wchar_t wide_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        BY_HANDLE_FILE_INFORMATION information;
+        FILE_DISPOSITION_INFO disposition;
+        HANDLE file;
+        sandbox3d_project_file_identity observed_identity;
+        henka_result result = sandbox3d_project_path_to_wide(
+            path, wide_path, sizeof(wide_path) / sizeof(wide_path[0]));
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        file = CreateFileW(
+            wide_path,
+            DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            NULL);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        if (GetFileInformationByHandle(file, &information) == 0)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+        else if ((information.dwFileAttributes &
+                (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0U)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            observed_identity.volume_id =
+                (uint64_t)information.dwVolumeSerialNumber;
+            observed_identity.file_id =
+                ((uint64_t)information.nFileIndexHigh << 32U) |
+                (uint64_t)information.nFileIndexLow;
+            result = observed_identity.volume_id == expected_identity->volume_id &&
+                    observed_identity.file_id == expected_identity->file_id
+                ? HENKA_SUCCESS
+                : HENKA_ERROR_INVALID_STATE;
+        }
+        if (result == HENKA_SUCCESS)
+        {
+            disposition.DeleteFile = TRUE;
+            if (SetFileInformationByHandle(
+                    file,
+                    FileDispositionInfo,
+                    &disposition,
+                    sizeof(disposition)) == 0)
+            {
+                result = HENKA_ERROR_PLATFORM;
+            }
+        }
+        if (CloseHandle(file) == 0 && result == HENKA_SUCCESS)
+        {
+            result = HENKA_ERROR_PLATFORM;
+        }
+        return result;
+    }
+#else
+    {
+        struct stat observed;
+        struct stat current;
+        if (lstat(path, &observed) != 0 || S_ISREG(observed.st_mode) == 0)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        if ((uint64_t)observed.st_dev != expected_identity->volume_id ||
+            (uint64_t)observed.st_ino != expected_identity->file_id)
+        {
+            return HENKA_ERROR_INVALID_STATE;
+        }
+        if (lstat(path, &current) != 0 || S_ISREG(current.st_mode) == 0)
+        {
+            return HENKA_ERROR_PLATFORM;
+        }
+        if ((uint64_t)current.st_dev != expected_identity->volume_id ||
+            (uint64_t)current.st_ino != expected_identity->file_id)
+        {
+            return HENKA_ERROR_INVALID_STATE;
+        }
+        return unlink(path) == 0 ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
+    }
+#endif
 }
 
 henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
@@ -219,44 +471,23 @@ henka_result sandbox3d_project_path_move_no_replace(
 
 #if defined(_WIN32)
     {
-        const int source_length = MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, source_path, -1, NULL, 0);
-        const int destination_length = MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, destination_path, -1, NULL, 0);
-        wchar_t* source_wide;
-        wchar_t* destination_wide;
+        wchar_t source_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        wchar_t destination_wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
         BOOL moved;
-
-        if (source_length <= 0 || destination_length <= 0 ||
-            (size_t)source_length > SIZE_MAX / sizeof(*source_wide) ||
-            (size_t)destination_length > SIZE_MAX / sizeof(*destination_wide))
+        henka_result result = sandbox3d_project_path_to_wide(
+            source_path, source_wide,
+            sizeof(source_wide) / sizeof(source_wide[0]));
+        if (result == HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            result = sandbox3d_project_path_to_wide(
+                destination_path, destination_wide,
+                sizeof(destination_wide) / sizeof(destination_wide[0]));
         }
-        source_wide = (wchar_t*)henka_malloc(
-            (size_t)source_length * sizeof(*source_wide));
-        destination_wide = (wchar_t*)henka_malloc(
-            (size_t)destination_length * sizeof(*destination_wide));
-        if (source_wide == NULL || destination_wide == NULL)
+        if (result != HENKA_SUCCESS)
         {
-            henka_free(source_wide);
-            henka_free(destination_wide);
-            return HENKA_ERROR_OUT_OF_MEMORY;
-        }
-        if (MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, source_path, -1,
-                source_wide, source_length) <= 0 ||
-            MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, destination_path, -1,
-                destination_wide, destination_length) <= 0)
-        {
-            henka_free(source_wide);
-            henka_free(destination_wide);
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            return result;
         }
         moved = MoveFileW(source_wide, destination_wide);
-        henka_free(source_wide);
-        henka_free(destination_wide);
         return moved ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
     }
 #else
