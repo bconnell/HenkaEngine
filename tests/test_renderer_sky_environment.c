@@ -261,6 +261,24 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
         henka_opengl_renderer_moon_shadow_active(engine->renderer))
         goto cleanup;
+    failure = "storm presentation and reset";
+    {
+        henka_scene_precipitation_desc weather = {0};
+        unsigned char clear_pixel[4] = {0};
+        unsigned char flash_pixel[4] = {0};
+        weather.storm_strength = 1.0f;
+        weather.storm_phase = 4.3f;
+        if (!render_sky_sample(engine->renderer, scene, clear_pixel, &ibl_ready) ||
+            henka_scene_set_precipitation(scene, weather) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, flash_pixel, &ibl_ready) ||
+            flash_pixel[0] <= clear_pixel[0] + 5U ||
+            henka_scene_set_precipitation(scene, (henka_scene_precipitation_desc){0}) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        for (channel = 0U; channel < 3U; ++channel)
+            if (abs((int)clear_pixel[channel] - (int)sample[channel]) > 2)
+                goto cleanup;
+    }
     environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
     failure = "live IBL mode switch release";
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
