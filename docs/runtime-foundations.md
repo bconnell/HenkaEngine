@@ -1402,9 +1402,10 @@ waits for 250 milliseconds of stable evaluated radiance before building.
 Camera movement, scene geometry edits, and intensity changes do not require
 a new sky convolution. While edits are pending or derivation fails, the
 analytical path remains available; an old cubemap cannot be used for a
-different procedural descriptor. Advancing time-of-day and Gradient mode
-use the analytical path and release prior derived resources. This avoids a
-complete convolution on every animation frame. Scene-probe capture includes
+different procedural descriptor. Advancing time-of-day releases the paused
+high-resolution resources and uses bounded live lighting; Gradient mode
+releases derived resources and uses analytical lighting. This avoids a
+full high-resolution GGX convolution on every animation frame. Scene-probe capture includes
 the visible sky in its background when derived IBL is available.
 
 Sandbox Environment settings persist and reload the bounded scalar/celestial descriptor through the transactional settings file. The stress path exercises an in-memory save/load round trip before rendering. Utility presets use the same scene setter.
@@ -1413,7 +1414,7 @@ Future environment work includes:
 
 - dedicated moon shadow maps;
 - arbitrary HDRI/cubemap identity persistence;
-- budgeted incremental convolution for continuously advancing procedural skies;
+- incremental high-quality GGX convolution for continuously advancing procedural skies (bounded live diffuse and mip reflections are available);
 - editor environment-asset authoring;
 - transactional environment hot reload;
 - weather/cloud layers.

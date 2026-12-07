@@ -159,6 +159,7 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         goto cleanup;
     }
     failure = "advancing sky releases paused IBL";
+    environment.sun.manual_direction = false;
     environment.time_of_day_enabled = true;
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
         !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
@@ -176,6 +177,14 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
             goto cleanup;
         failure = "live IBL exact-key reuse";
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL intensity-only reuse";
+        environment.intensity = 0.75f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
         if (!live_ready || after != updates)
             goto cleanup;
