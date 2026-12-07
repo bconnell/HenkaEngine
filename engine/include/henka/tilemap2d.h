@@ -1,0 +1,51 @@
+#ifndef HENKA_TILEMAP2D_H
+#define HENKA_TILEMAP2D_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <henka/math.h>
+#include <henka/result.h>
+
+#define HENKA_TILEMAP2D_CHUNK_SIDE 16
+#define HENKA_TILEMAP2D_CHUNK_CELLS 256U
+#define HENKA_TILEMAP2D_MAX_CHUNKS 4096U
+#define HENKA_TILEMAP2D_COORD_LIMIT 1000000
+#define HENKA_TILEMAP2D_MAX_RECT_CELLS 65536U
+
+/* Zero is empty; nonzero values refer to caller-resolved stable tile IDs. */
+typedef uint64_t henka_tile2d_id;
+typedef struct henka_tilemap2d_cell { int32_t x, y; henka_tile2d_id tile; } henka_tilemap2d_cell;
+typedef struct henka_tilemap2d_rect { int32_t x, y; uint32_t width, height; } henka_tilemap2d_rect;
+/* Storage is caller-owned and must not be mutated or aliased during use.
+ * Chunk and map fields are private implementation state, exposed for bounded
+ * static allocation. A single map represents one tile layer. */
+typedef struct henka_tilemap2d_chunk {
+    int32_t x, y;
+    uint32_t occupied;
+    henka_tile2d_id tiles[HENKA_TILEMAP2D_CHUNK_CELLS];
+} henka_tilemap2d_chunk;
+typedef struct henka_tilemap2d {
+    henka_tilemap2d_chunk* chunks;
+    size_t count, capacity;
+} henka_tilemap2d;
+
+henka_result henka_tilemap2d_init(henka_tilemap2d* map, henka_tilemap2d_chunk* storage, size_t capacity);
+size_t henka_tilemap2d_chunk_count(const henka_tilemap2d* map);
+henka_result henka_tilemap2d_get(const henka_tilemap2d* map, int32_t x, int32_t y, henka_tile2d_id* out_tile);
+henka_result henka_tilemap2d_set(henka_tilemap2d* map, int32_t x, int32_t y, henka_tile2d_id tile);
+/* Paint/erase a bounded rectangle atomically; capacity failure changes nothing. */
+henka_result henka_tilemap2d_fill(henka_tilemap2d* map, henka_tilemap2d_rect rect, henka_tile2d_id tile);
+/* N,E,S,W,NE,SE,SW,NW in bits 0..7. Diagonal bits require both adjacent
+ * cardinals. Neighbors match the nonzero center tile ID, across chunks. */
+henka_result henka_tilemap2d_neighbor_mask(const henka_tilemap2d* map, int32_t x, int32_t y, uint8_t* out_mask);
+/* Query occupied cells in deterministic row-major order, +Y then +X.
+ * Pass NULL/0 for count-only. On insufficient capacity, no output cells
+ * are written and the required count is returned with HENKA_ERROR_LIMIT. */
+henka_result henka_tilemap2d_query(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    henka_tilemap2d_cell* cells, size_t capacity, size_t* out_count);
+/* Floor-based mapping: each cell covers [origin+n*size, origin+(n+1)*size). */
+henka_result henka_tilemap2d_world_to_cell(henka_vec2 world, henka_vec2 origin, henka_vec2 cell_size,
+    int32_t* out_x, int32_t* out_y);
+
+#endif
