@@ -94,6 +94,28 @@ int main(void)
         CHECK(entity!=HENKA_INVALID_ENTITY && !henka_scene_has_entity_sprite2d(scene,entity));
         CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0);
     }
+    {
+        /* Exercise allocation growth, unused slots, and a reused slot.
+         * None may inherit an optional sprite from earlier heap contents. */
+        henka_entity entities[40];
+        henka_scene_sprite2d sprite = {{64,64,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},
+            {1,1,1,1},42,0,0,0};
+        size_t n=99U;
+        for (size_t i=0U;i<40U;++i)
+        {
+            entities[i]=henka_scene_create_entity(scene);
+            CHECK(entities[i]!=HENKA_INVALID_ENTITY);
+            CHECK(!henka_scene_has_entity_sprite2d(scene,entities[i]));
+        }
+        CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0U);
+        CHECK(henka_scene_set_entity_sprite2d(scene,entities[8],&sprite)==HENKA_SUCCESS);
+        CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==1U);
+        henka_scene_destroy_entity(scene,entities[8]);
+        entity=henka_scene_create_entity(scene);
+        CHECK(entity!=HENKA_INVALID_ENTITY && entity!=entities[8]);
+        CHECK(!henka_scene_has_entity_sprite2d(scene,entity));
+        CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0U);
+    }
     code=0;
 cleanup:
     if (clone) henka_scene_destroy(clone);

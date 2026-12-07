@@ -2022,6 +2022,9 @@ static henka_result henka_scene_grow(henka_scene* scene)
 
     for (index = scene->entity_capacity; index < new_capacity; ++index)
     {
+        /* realloc does not initialize newly allocated entity slots. Start
+         * from a fully defined value before applying nonzero defaults. */
+        new_entities[index] = (henka_scene_entity_record){0};
         new_entities[index].active = false;
         new_entities[index].generation = 1U;
         new_entities[index].visible = true;
@@ -2443,6 +2446,8 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     scene->entities[scene->entity_count].active = true;
     scene->entities[scene->entity_count].visible = true;
     scene->entities[scene->entity_count].renderer_enabled = true;
+    scene->entities[scene->entity_count].has_sprite2d = false;
+    scene->entities[scene->entity_count].sprite2d = (henka_scene_sprite2d){0};
     scene->entities[scene->entity_count].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
     scene->entities[scene->entity_count].parent = HENKA_INVALID_ENTITY;
     scene->entities[scene->entity_count].transform = henka_transform_identity();
