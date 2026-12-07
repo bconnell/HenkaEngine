@@ -4060,16 +4060,10 @@ static bool henka_scene_cloud_is_empty(const henka_scene_cloud_desc* cloud)
         cloud->shadow_strength == 0.0f;
 }
 
-bool henka_scene_environment_has_runtime_weather(
-    const henka_scene_environment_desc* environment)
+bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud)
 {
-    return environment != NULL &&
-        (!henka_scene_cloud_is_empty(&environment->clouds) ||
-         environment->aerial_perspective_density != 0.0f);
-}
-
-static bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud)
-{
+    if (cloud == NULL)
+        return false;
     if (henka_scene_cloud_is_empty(cloud))
         return true;
     return isfinite(cloud->coverage) && cloud->coverage >= 0.0f &&

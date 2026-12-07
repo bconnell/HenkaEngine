@@ -540,7 +540,7 @@ Scenes support a bounded four-light point/spot list with:
 - spot cones.
 
 Historically, HSCN v12 introduced persisted value-owned light descriptors and
-local reflection-probe volumes. The current writer emits HSCN v17. The renderer
+local reflection-probe volumes. The current writer emits HSCN v18. The renderer
 derives GPU shadow and probe-capture resources after load; those runtime
 resources are not document state.
 
@@ -1489,10 +1489,10 @@ Current gaps include:
 
 These items are tracked in the [roadmap](roadmap.md) and subsystem documentation.
 
-### Runtime volumetric weather candidate
+### Runtime volumetric weather
 
 Procedural environments support opt-in world-space cloud slabs through the scene environment API. Initialize cloud parameters with `henka_scene_cloud_default()`, then enable and assign them with the existing environment setter. Coverage, extinction density, base altitude, thickness, horizontal noise scale, wind, periodic phase and direct-light shadow strength are validated before committing scene state. Wind advances with the environment clock, including reverse playback. The cloud field repeats every 256 noise cells. An all-zero descriptor preserves legacy behavior.
 
 The sky integrates up to twelve view samples; analytical material fallback uses three samples. Direct sun and moon cloud attenuation uses three samples. The same periodic field is used for all three paths. Paused procedural cubemap keys include cloud radiance parameters and phase; the cubemap uses a fixed world reference origin while the visible clouds follow the camera in world space. Aerial perspective is an optional bounded exponential extinction term with directional atmosphere color and is independent of existing fog. This is a bounded single-layer approximation, not a full multiple-scattering or precipitation simulation. Animated environments retain the analytical lighting fallback.
 
-HSCN v17 does not represent these values. The document setter rejects nonzero weather or aerial-perspective descriptors transactionally until a versioned persistence and editor integration candidate is available. No silent truncation or implicit schema change is permitted.
+HSCN v18 persists the validated cloud descriptor and aerial extinction in a 48-byte weather extension before the scene-name field. Earlier versions load disabled weather and zero extinction without rewriting their source. Invalid flags or numeric values reject the complete candidate before document publication. Editor weather controls remain outstanding.

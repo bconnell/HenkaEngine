@@ -131,9 +131,8 @@ henka_result henka_scene_replace_contents_structural(
 henka_vec3 henka_scene_environment_evaluate_sun_direction(
     const henka_scene_environment_desc* environment);
 
-/* Detects weather values the current scene-document format cannot represent. */
-bool henka_scene_environment_has_runtime_weather(
-    const henka_scene_environment_desc* environment);
+/* Shared runtime and scene-document cloud value validation. */
+bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud);
 
 /* Internal lifetime bridge for runtime owners that borrow a scene link. */
 henka_result henka_scene_acquire_physics_link(henka_scene* scene);

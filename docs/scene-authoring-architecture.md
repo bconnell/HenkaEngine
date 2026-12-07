@@ -272,7 +272,7 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v17 persists the bounded scene-level name in addition to parent IDs, an
+HSCN v18 persists cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -281,9 +281,10 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v17 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v18 and applies defaults
 for fields absent from older versions without rewriting the source file.
-Scene names are stored by v17; earlier files use the `Untitled Scene` default.
+Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
+Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction.
 Version-gated migrations include the v7 controller default, v8 controller
 payload with v9 renderer defaults, v10 environment with default direct
 lighting/fog/local-light/probe settings, and v11 direct-lighting/fog payload
