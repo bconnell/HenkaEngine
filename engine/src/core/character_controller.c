@@ -593,6 +593,14 @@ henka_result henka_character_controller_prepare_step(
     planar_scale = planar_length > (double)controller->max_speed ?
         (double)controller->max_speed / planar_length : 1.0;
     vertical_velocity = body_state.linear_velocity.y;
+    if (inherit_support_motion)
+    {
+        /* The body carries the support's inherited world-space vertical
+         * motion, plus any support-relative motion such as climbing a slope.
+         * Remove only the inherited component before applying grounded and
+         * jump rules, then add the current support velocity exactly once. */
+        vertical_velocity -= (double)support_velocity.y;
+    }
     if (controller->grounded && vertical_velocity < 0.0)
     {
         vertical_velocity = 0.0;
@@ -604,15 +612,7 @@ henka_result henka_character_controller_prepare_step(
     }
     if (inherit_support_motion)
     {
-        /* The body already carries world-space velocity from the previous
-         * physics step. Use the support's vertical velocity once, rather
-         * than adding it again on every grounded step. A jump is relative
-         * to the moving support. */
-        vertical_velocity = (double)support_velocity.y;
-        if (apply_jump)
-        {
-            vertical_velocity += (double)controller->jump_speed;
-        }
+        vertical_velocity += (double)support_velocity.y;
     }
     if (!henka_character_controller_double_fits_float(vertical_velocity) ||
         !henka_character_controller_double_fits_float(
