@@ -228,6 +228,21 @@ typedef struct henka_scene_cloud_desc
     float shadow_strength;
 } henka_scene_cloud_desc;
 
+/* Transient weather presentation. Rain/snow/storm strength in [0,1].
+ * Wind is world units per second. Rain and snow offsets are periodic world
+ * cells in [0,256); storm phase is seconds in [0,16). Not HSCN document data.
+ * Zero initialization disables every effect. */
+typedef struct henka_scene_precipitation_desc
+{
+    float rain;
+    float snow;
+    henka_vec2 wind;
+    henka_vec3 rain_offset;
+    henka_vec3 snow_offset;
+    float storm_strength;
+    float storm_phase;
+} henka_scene_precipitation_desc;
+
 typedef struct henka_scene_environment_desc
 {
     henka_vec3 ground_color;
@@ -587,6 +602,15 @@ henka_result henka_scene_get_environment(
 henka_result henka_scene_advance_environment_time(
     henka_scene* scene,
     float delta_seconds);
+/* Runtime precipitation is value-owned and cloned with a scene. Applications
+ * drive the independent clock explicitly, even with paused solar time.
+ * No allocation, implicit wall clock, collision or precipitation persistence. */
+henka_result henka_scene_set_precipitation(
+    henka_scene* scene, henka_scene_precipitation_desc precipitation);
+henka_result henka_scene_get_precipitation(
+    const henka_scene* scene, henka_scene_precipitation_desc* out_precipitation);
+henka_result henka_scene_advance_precipitation(
+    henka_scene* scene, float delta_seconds);
 henka_result henka_scene_add_reflection_probe(
     henka_scene* scene,
     henka_scene_reflection_probe_desc probe,

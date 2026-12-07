@@ -2119,6 +2119,7 @@ henka_result henka_scene_clone(
     clone->light_intensity = source->light_intensity;
     clone->ambient_color = source->ambient_color;
     clone->environment = source->environment;
+    clone->precipitation = source->precipitation;
     memcpy(clone->reflection_probes, source->reflection_probes, sizeof(clone->reflection_probes));
     memcpy(clone->reflection_probe_active, source->reflection_probe_active, sizeof(clone->reflection_probe_active));
     clone->render_revision = source->render_revision;
@@ -4493,6 +4494,84 @@ henka_result henka_scene_advance_environment_time(
                 (double)environment.clouds.horizontal_scale, 256.0);
     }
     return henka_scene_set_environment(scene, environment);
+}
+
+static bool henka_scene_precipitation_unit(float value)
+{
+    return isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
+
+static bool henka_scene_precipitation_offset(henka_vec3 offset)
+{
+    return isfinite(offset.x) && offset.x >= 0.0f && offset.x < 256.0f &&
+        isfinite(offset.y) && offset.y >= 0.0f && offset.y < 256.0f &&
+        isfinite(offset.z) && offset.z >= 0.0f && offset.z < 256.0f;
+}
+
+static bool henka_scene_precipitation_valid(const henka_scene_precipitation_desc* value)
+{
+    return henka_scene_precipitation_unit(value->rain) &&
+        henka_scene_precipitation_unit(value->snow) &&
+        henka_scene_precipitation_unit(value->storm_strength) &&
+        isfinite(value->wind.x) && fabsf(value->wind.x) <= 100.0f &&
+        isfinite(value->wind.y) && fabsf(value->wind.y) <= 100.0f &&
+        henka_scene_precipitation_offset(value->rain_offset) &&
+        henka_scene_precipitation_offset(value->snow_offset) &&
+        isfinite(value->storm_phase) && value->storm_phase >= 0.0f &&
+        value->storm_phase < 16.0f;
+}
+
+henka_result henka_scene_set_precipitation(
+    henka_scene* scene, henka_scene_precipitation_desc precipitation)
+{
+    if (scene == NULL || !henka_scene_precipitation_valid(&precipitation))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!henka_scene_render_revision_available(scene))
+        return HENKA_ERROR_LIMIT;
+    scene->precipitation = precipitation;
+    henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_get_precipitation(
+    const henka_scene* scene, henka_scene_precipitation_desc* out_precipitation)
+{
+    if (scene == NULL || out_precipitation == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_precipitation = scene->precipitation;
+    return HENKA_SUCCESS;
+}
+
+static henka_vec3 henka_scene_precipitation_advance_offset(
+    henka_vec3 offset, henka_vec2 wind, double seconds, double fall_speed)
+{
+    return (henka_vec3){
+        henka_scene_wrap_environment_phase((double)offset.x + seconds * (double)wind.x, 256.0),
+        henka_scene_wrap_environment_phase((double)offset.y - seconds * fall_speed, 256.0),
+        henka_scene_wrap_environment_phase((double)offset.z + seconds * (double)wind.y, 256.0)};
+}
+
+henka_result henka_scene_advance_precipitation(
+    henka_scene* scene, float delta_seconds)
+{
+    henka_scene_precipitation_desc candidate;
+    if (scene == NULL || !isfinite(delta_seconds) ||
+        delta_seconds < -86400.0f || delta_seconds > 86400.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    candidate = scene->precipitation;
+    if (delta_seconds == 0.0f ||
+        (candidate.rain == 0.0f && candidate.snow == 0.0f && candidate.storm_strength == 0.0f))
+        return HENKA_SUCCESS;
+    if (candidate.rain > 0.0f)
+        candidate.rain_offset = henka_scene_precipitation_advance_offset(
+            candidate.rain_offset, candidate.wind, (double)delta_seconds, 18.0);
+    if (candidate.snow > 0.0f)
+        candidate.snow_offset = henka_scene_precipitation_advance_offset(
+            candidate.snow_offset, candidate.wind, (double)delta_seconds, 2.0);
+    if (candidate.storm_strength > 0.0f)
+        candidate.storm_phase = henka_scene_wrap_environment_phase(
+            (double)candidate.storm_phase + (double)delta_seconds, 16.0);
+    return henka_scene_set_precipitation(scene, candidate);
 }
 
 static henka_result henka_scene_validate_reflection_probe(

@@ -54,6 +54,7 @@ struct henka_scene
     float light_intensity;
     henka_vec3 ambient_color;
     henka_scene_environment_desc environment;
+    henka_scene_precipitation_desc precipitation;
     henka_scene_reflection_probe_desc reflection_probes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_active[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t render_revision;
