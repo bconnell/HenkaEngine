@@ -84,4 +84,17 @@ henka_result henka_physics2d_step_bodies(const henka_physics2d_step_config* conf
     const henka_physics2d_body* bodies, size_t count,
     henka_physics2d_body* out, size_t capacity);
 
+
+/* Broadphase candidate pairs in ascending (first_id, second_id) order.
+ * Inclusive swept AABBs over [0,seconds] using current linear velocities,
+ * without gravity or acceleration. Conservative candidates, not impacts.
+ * Only reciprocal-mask pairs with at least one dynamic body are returned.
+ * NULL/0 measures exact capacity; LIMIT never writes partial pairs. */
+#define HENKA_PHYSICS2D_MAX_PAIRS ((HENKA_PHYSICS2D_MAX_BODIES * (HENKA_PHYSICS2D_MAX_BODIES-1U))/2U)
+typedef struct henka_physics2d_pair {
+    uint64_t first_id, second_id;
+} henka_physics2d_pair;
+henka_result henka_physics2d_broadphase(const henka_physics2d_body* bodies,size_t count,
+    float seconds,henka_physics2d_pair* pairs,size_t capacity,size_t* required_count);
+
 #endif

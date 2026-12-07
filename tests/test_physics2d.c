@@ -62,6 +62,74 @@ static int test_dynamic_bodies(void)
     CHECK(memcmp(next,saved,sizeof(next))==0);
     return 0;
 }
+
+static bool broadphase_reference(const henka_physics2d_body* a,const henka_physics2d_body* b,float seconds)
+{
+    double ax=a->position.x,ay=a->position.y,bx=b->position.x,by=b->position.y;
+    double ex=ax+(double)a->velocity.x*seconds,ey=ay+(double)a->velocity.y*seconds;
+    double fx=bx+(double)b->velocity.x*seconds,fy=by+(double)b->velocity.y*seconds;
+    return (a->inverse_mass>0 || b->inverse_mass>0) &&
+        (a->layer&b->mask)!=0U && (b->layer&a->mask)!=0U &&
+        fmin(ax,ex)-a->half.x<=fmax(bx,fx)+b->half.x &&
+        fmin(bx,fx)-b->half.x<=fmax(ax,ex)+a->half.x &&
+        fmin(ay,ey)-a->half.y<=fmax(by,fy)+b->half.y &&
+        fmin(by,fy)-b->half.y<=fmax(ay,ey)+a->half.y;
+}
+
+static int test_broadphase(void)
+{
+    henka_physics2d_body bodies[HENKA_PHYSICS2D_MAX_BODIES];
+    static henka_physics2d_pair pairs[HENKA_PHYSICS2D_MAX_PAIRS];
+    size_t required,n;
+    /* Scrambled spatial ordering and pair indices spanning both bit words. */
+    for (size_t i=0U;i<HENKA_PHYSICS2D_MAX_BODIES;++i)
+    {
+        float x=(float)((i*37U)%19U)-9.0f,y=(float)((i*11U)%13U)-6.0f;
+        bodies[i]=(henka_physics2d_body){{x,y},{0.75f,0.75f},{0,0},
+            (uint64_t)i+1U,1U,1U,1,0,0,0};
+        if (i%7U==0U) bodies[i].inverse_mass=0;
+        else bodies[i].velocity=(henka_vec2){(float)((i*3U)%11U)-5,(float)((i*5U)%9U)-4};
+        if (i%5U==0U) bodies[i].mask=0U;
+    }
+    for (size_t pass=0U;pass<2U;++pass)
+    {
+        float seconds=pass ? 0.1f : 0.0f;
+        OK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,seconds,NULL,0,&required));
+        CHECK(required>0U && required<HENKA_PHYSICS2D_MAX_PAIRS);
+        pairs[0]=(henka_physics2d_pair){99,100};
+        CHECK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,seconds,pairs,required-1U,&n)==HENKA_ERROR_LIMIT);
+        CHECK(n==required && pairs[0].first_id==99 && pairs[0].second_id==100);
+        OK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,seconds,pairs,HENKA_PHYSICS2D_MAX_PAIRS,&n));
+        CHECK(n==required);
+        n=0U;
+        for (size_t i=0U;i<HENKA_PHYSICS2D_MAX_BODIES;++i)
+            for (size_t j=i+1U;j<HENKA_PHYSICS2D_MAX_BODIES;++j)
+                if (broadphase_reference(&bodies[i],&bodies[j],seconds))
+                {
+                    CHECK(n<required && pairs[n].first_id==bodies[i].id && pairs[n].second_id==bodies[j].id);
+                    ++n;
+                }
+        CHECK(n==required);
+    }
+    for (size_t i=0U;i<HENKA_PHYSICS2D_MAX_BODIES;++i)
+    {
+        bodies[i].position=(henka_vec2){0,0}; bodies[i].velocity=(henka_vec2){0,0};
+        bodies[i].inverse_mass=1; bodies[i].mask=1;
+    }
+    OK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,0,pairs,HENKA_PHYSICS2D_MAX_PAIRS,&n));
+    CHECK(n==HENKA_PHYSICS2D_MAX_PAIRS && pairs[n-1U].second_id==HENKA_PHYSICS2D_MAX_BODIES);
+    for (size_t i=0U;i<HENKA_PHYSICS2D_MAX_BODIES;++i) bodies[i].position.x=(float)i*10;
+    OK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,0,pairs,HENKA_PHYSICS2D_MAX_PAIRS,&n));
+    CHECK(n==0U);
+    bodies[0].velocity.x=100;
+    OK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,0.1f,pairs,HENKA_PHYSICS2D_MAX_PAIRS,&n));
+    CHECK(n==1U && pairs[0].first_id==1U && pairs[0].second_id==2U);
+    bodies[1].id=1U;
+    CHECK(henka_physics2d_broadphase(bodies,HENKA_PHYSICS2D_MAX_BODIES,0,pairs,HENKA_PHYSICS2D_MAX_PAIRS,&n)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(n==1U && pairs[0].first_id==1U && pairs[0].second_id==2U);
+    return 0;
+}
+
 int main(void)
 {
     henka_physics2d_box b[]={{{0,-1},{10,1},1,1,false,false},{{3,3},{0.5f,5},2,1,false,false},{{0,3},{2,0.2f},3,1,false,true},{{0,0.5f},{1,1},4,2,true,false}};
@@ -90,5 +158,6 @@ int main(void)
     CHECK(henka_controller2d_step(&c,NULL,0,(henka_controller2d_input){{1,1},false,false},NAN,&p,&s,&m)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&p,&old,sizeof(p))==0 && memcmp(&s,&old_s,sizeof(s))==0);
     CHECK(test_dynamic_bodies()==0);
+    CHECK(test_broadphase()==0);
     puts("2D continuous collision, overlap queries, controllers and dynamic body fixtures passed"); return 0;
 }
