@@ -604,7 +604,15 @@ henka_result henka_character_controller_prepare_step(
     }
     if (inherit_support_motion)
     {
-        vertical_velocity += (double)support_velocity.y;
+        /* The body already carries world-space velocity from the previous
+         * physics step. Use the support's vertical velocity once, rather
+         * than adding it again on every grounded step. A jump is relative
+         * to the moving support. */
+        vertical_velocity = (double)support_velocity.y;
+        if (apply_jump)
+        {
+            vertical_velocity += (double)controller->jump_speed;
+        }
     }
     if (!henka_character_controller_double_fits_float(vertical_velocity) ||
         !henka_character_controller_double_fits_float(
