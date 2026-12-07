@@ -1,5 +1,6 @@
 #include <henka/physics2d_world.h>
 #include <henka/scene2d.h>
+#include <henka/scene2d_runtime.h>
 #include <henka/controller2d_scene.h>
 #include "../engine/src/scene/scene_internal.h"
 #include <math.h>
@@ -311,9 +312,73 @@ static int test_clipped_manifold_and_rotation(void)
     CHECK(memcmp(&world,&saved,sizeof(world))==0);
     return 0;
 }
+static int test_loads_and_sprite(void)
+{
+    henka_world2d_config c=config();
+    henka_scene* scene=NULL;
+    henka_world2d_scene_link* link=NULL;
+    henka_entity entity;
+    henka_scene_sprite2d sprite={{64,64,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},
+        {1,1,1,1},42,0,0,0};
+    henka_sprite2d_item item;
+    henka_sprite2d_draw draw;
+    henka_sprite2d_batch batch;
+    henka_camera camera={0};
+    const henka_camera2d_viewport viewport={640,480};
+    henka_transform pose;
+    size_t n,d,b;
+    int result=1;
+#define LOAD_CHECK(x) do { if (!(x)) { fprintf(stderr,"load/sprite line %d: %s\n",__LINE__,#x); goto cleanup; } } while (0)
+    memset(&world,0,sizeof(world)); world.body_count=1;
+    world.bodies[0]=body(1,0,0,0.5f);
+    world.bodies[0].inverse_inertia=2;
+    c.substeps=4;
+    LOAD_CHECK(henka_world2d_add_force(&world,1,(henka_vec2){4,0},(henka_vec2){0,1})==HENKA_SUCCESS);
+    LOAD_CHECK(henka_world2d_add_torque(&world,1,5)==HENKA_SUCCESS);
+    LOAD_CHECK(world.bodies[0].force.x==4 && world.bodies[0].torque==1);
+    LOAD_CHECK(henka_world2d_add_impulse(&world,1,(henka_vec2){2,0},(henka_vec2){0,0})==HENKA_SUCCESS);
+    LOAD_CHECK(henka_world2d_add_angular_impulse(&world,1,0.5f)==HENKA_SUCCESS);
+    LOAD_CHECK(world.bodies[0].velocity.x==1 && world.bodies[0].angular_velocity==1);
+    saved=world;
+    LOAD_CHECK(henka_world2d_add_force(&world,1,(henka_vec2){100000,0},(henka_vec2){0,0})==HENKA_ERROR_NUMERIC_RANGE);
+    LOAD_CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    LOAD_CHECK(henka_world2d_add_impulse(&world,1,(henka_vec2){NAN,0},(henka_vec2){0,0})==HENKA_ERROR_INVALID_ARGUMENT);
+    LOAD_CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    LOAD_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    entity=henka_scene_create_entity(scene);
+    LOAD_CHECK(entity!=HENKA_INVALID_ENTITY);
+    LOAD_CHECK(henka_scene_set_entity_sprite2d(scene,entity,&sprite)==HENKA_SUCCESS);
+    LOAD_CHECK(henka_world2d_scene_link_create(scene,&entity,1,&world,&link)==HENKA_SUCCESS);
+    { henka_world2d_config invalid=c; invalid.substeps=0;
+      LOAD_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&invalid)==HENKA_ERROR_INVALID_ARGUMENT);
+      LOAD_CHECK(memcmp(&world,&saved,sizeof(world))==0); }
+    LOAD_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_SUCCESS);
+    LOAD_CHECK(fabsf(world.bodies[0].velocity.x-1.2f)<0.001f &&
+        fabsf(world.bodies[0].angular_velocity-1.2f)<0.001f);
+    LOAD_CHECK(world.bodies[0].force.x==0 && world.bodies[0].torque==0);
+    LOAD_CHECK(henka_scene_get_entity_transform(scene,entity,&pose)==HENKA_SUCCESS);
+    LOAD_CHECK(fabsf(pose.position.x-0.1125f)<0.001f);
+    LOAD_CHECK(henka_scene_collect_sprite2d(scene,&item,1,&n)==HENKA_SUCCESS && n==1);
+    LOAD_CHECK(item.entity_id==entity && item.world.position.x==pose.position.x);
+    camera.position.z=10; camera.near_plane=0.1f; camera.far_plane=100;
+    camera.movement_speed=5; camera.fast_movement_multiplier=2;
+    LOAD_CHECK(henka_camera2d_configure(&camera,viewport,(henka_vec2){0,0},6)==HENKA_SUCCESS);
+    LOAD_CHECK(henka_sprite2d_prepare(&camera,viewport,&item,1,&draw,&batch,1,&d,&b)==HENKA_SUCCESS && d==1 && b==1);
+    LOAD_CHECK(fabsf((draw.vertices[0].position.x+draw.vertices[2].position.x)*0.5f-pose.position.x)<0.001f);
+    LOAD_CHECK(fabsf(draw.vertices[0].position.y-draw.vertices[1].position.y)>0.05f);
+    LOAD_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_SUCCESS);
+    LOAD_CHECK(fabsf(world.bodies[0].velocity.x-1.2f)<0.001f &&
+        fabsf(world.bodies[0].angular_velocity-1.2f)<0.001f);
+    result=0;
+cleanup:
+    henka_world2d_scene_link_destroy(link);
+    if (scene) henka_scene_destroy(scene);
+#undef LOAD_CHECK
+    return result;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

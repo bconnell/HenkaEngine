@@ -30,6 +30,9 @@ typedef struct henka_world2d_body {
     float inverse_mass, inverse_inertia, restitution, friction, gravity_scale;
     uint32_t layer, mask, quiet_ticks;
     bool trigger, asleep;
+    /* Accumulated world-space force and torque for the next successful tick. */
+    henka_vec2 force;
+    float torque;
 } henka_world2d_body;
 typedef enum henka_world2d_joint_kind {
     HENKA_WORLD2D_DISTANCE=0, HENKA_WORLD2D_REVOLUTE,
@@ -88,6 +91,18 @@ henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
 henka_result henka_world2d_wake(henka_world2d* world,uint64_t id);
+/* The world pose is the latest committed snapshot. Offset is a world-space
+ * vector relative to the center of mass, not an absolute point.
+ * Accumulated loads survive failed ticks and clear only after success.
+ * Impulses change velocity immediately; all load/impulse calls wake the
+ * target only on a nonzero successful change. Immovable bodies reject
+ * loads; zero inverse inertia suppresses angular response. */
+henka_result henka_world2d_add_force(henka_world2d* world,uint64_t id,
+    henka_vec2 force,henka_vec2 offset);
+henka_result henka_world2d_add_torque(henka_world2d* world,uint64_t id,float torque);
+henka_result henka_world2d_add_impulse(henka_world2d* world,uint64_t id,
+    henka_vec2 impulse,henka_vec2 offset);
+henka_result henka_world2d_add_angular_impulse(henka_world2d* world,uint64_t id,float impulse);
 /* Geometry query independent of masks, mass and world membership. The
  * signed SAT separation is positive when separated and negative on overlap;
  * normal points from A to B. Points are supplied only within contact skin.

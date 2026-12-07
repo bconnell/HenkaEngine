@@ -103,13 +103,14 @@ static bool w2_body_valid(const henka_world2d_body* b)
     return b->id && b->layer && w2_shape_valid(&b->shape) &&
         w2_valid_vec(w2_v(b->position)) && w2_valid_vec(w2_v(b->velocity)) &&
         isfinite(b->angle) && fabs((double)b->angle)<=W2_PI+1e-6 &&
-        w2_number(b->angular_velocity) &&
+        w2_number(b->angular_velocity) && w2_valid_vec(w2_v(b->force)) && w2_number(b->torque) &&
         b->inverse_mass>=0.0f && b->inverse_mass<=10000.0f &&
         b->inverse_inertia>=0.0f && b->inverse_inertia<=10000.0f &&
         b->restitution>=0.0f && b->restitution<=1.0f &&
         b->friction>=0.0f && b->friction<=1.0f &&
         b->gravity_scale>=0.0f && b->gravity_scale<=10.0f &&
-        (b->inverse_mass==0.0f ? b->inverse_inertia==0.0f && !b->asleep :
+        (b->inverse_mass==0.0f ? b->inverse_inertia==0.0f && !b->asleep &&
+            b->force.x==0.0f && b->force.y==0.0f && b->torque==0.0f :
             b->inverse_mass>=0.0001f) &&
         (b->inverse_inertia!=0.0f || b->angular_velocity==0.0f) &&
         ((b->inverse_mass!=0.0f && !b->asleep) ||
@@ -402,6 +403,70 @@ henka_result henka_world2d_wake(henka_world2d* w,uint64_t id)
     if (i==SIZE_MAX || w->bodies[i].inverse_mass==0.0f) return HENKA_ERROR_INVALID_ARGUMENT;
     w->bodies[i].asleep=false; w->bodies[i].quiet_ticks=0U; return HENKA_SUCCESS;
 }
+
+/* Validate the sorted identity map before finding a target, even if the
+ * caller has directly authored an invalid world since its last tick. */
+static henka_world2d_body* w2_load_target(henka_world2d* w,uint64_t id)
+{
+    size_t i;
+    if (!w || !id || w->body_count>HENKA_WORLD2D_MAX_BODIES) return NULL;
+    for (size_t k=0U;k<w->body_count;++k)
+        if (!w->bodies[k].id || (k && w->bodies[k-1U].id>=w->bodies[k].id)) return NULL;
+    i=w2_find(w,id);
+    if (i==SIZE_MAX || !w2_body_valid(&w->bodies[i]) || !w->bodies[i].inverse_mass) return NULL;
+    return &w->bodies[i];
+}
+henka_result henka_world2d_add_force(henka_world2d* w,uint64_t id,henka_vec2 force,henka_vec2 offset)
+{
+    henka_world2d_body* b=w2_load_target(w,id);
+    w2_vec f;
+    double torque;
+    if (!b || !w2_valid_vec(w2_v(force)) || !w2_valid_vec(w2_v(offset)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    f=w2_add(w2_v(b->force),w2_v(force));
+    torque=(double)b->torque+w2_cross(w2_v(offset),w2_v(force));
+    if (!w2_valid_vec(f) || !w2_number(torque)) return HENKA_ERROR_NUMERIC_RANGE;
+    b->force=w2_float(f); b->torque=(float)torque;
+    if (force.x!=0.0f || force.y!=0.0f) w2_awaken(b);
+    return HENKA_SUCCESS;
+}
+henka_result henka_world2d_add_torque(henka_world2d* w,uint64_t id,float torque)
+{
+    henka_world2d_body* b=w2_load_target(w,id);
+    double next;
+    if (!b || !w2_number(torque)) return HENKA_ERROR_INVALID_ARGUMENT;
+    next=(double)b->torque+torque;
+    if (!w2_number(next)) return HENKA_ERROR_NUMERIC_RANGE;
+    b->torque=(float)next;
+    if (torque!=0.0f) w2_awaken(b);
+    return HENKA_SUCCESS;
+}
+henka_result henka_world2d_add_impulse(henka_world2d* w,uint64_t id,henka_vec2 impulse,henka_vec2 offset)
+{
+    henka_world2d_body* b=w2_load_target(w,id);
+    w2_vec v;
+    double omega;
+    if (!b || !w2_valid_vec(w2_v(impulse)) || !w2_valid_vec(w2_v(offset)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    v=w2_add(w2_v(b->velocity),w2_mul(w2_v(impulse),b->inverse_mass));
+    omega=b->angular_velocity+w2_cross(w2_v(offset),w2_v(impulse))*b->inverse_inertia;
+    if (!w2_valid_vec(v) || !w2_number(omega)) return HENKA_ERROR_NUMERIC_RANGE;
+    b->velocity=w2_float(v); b->angular_velocity=(float)omega;
+    if (impulse.x!=0.0f || impulse.y!=0.0f) w2_awaken(b);
+    return HENKA_SUCCESS;
+}
+henka_result henka_world2d_add_angular_impulse(henka_world2d* w,uint64_t id,float impulse)
+{
+    henka_world2d_body* b=w2_load_target(w,id);
+    double omega;
+    if (!b || !w2_number(impulse)) return HENKA_ERROR_INVALID_ARGUMENT;
+    omega=b->angular_velocity+(double)impulse*b->inverse_inertia;
+    if (!w2_number(omega)) return HENKA_ERROR_NUMERIC_RANGE;
+    b->angular_velocity=(float)omega;
+    if (impulse!=0.0f && b->inverse_inertia!=0.0f) w2_awaken(b);
+    return HENKA_SUCCESS;
+}
+
 static w2_vec w2_point_velocity(const henka_world2d_body* b,w2_vec r)
 { return w2_add(w2_v(b->velocity),w2_mul(w2_perp(r),b->angular_velocity)); }
 static double w2_effective(const henka_world2d_body* a,const henka_world2d_body* b,
@@ -684,11 +749,14 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
     for (size_t i=0U;i<w->body_count;++i)
     {
         henka_world2d_body* b=&w->bodies[i];
-        w2_vec v;
+        w2_vec v,acceleration;
+        double omega;
         if (!b->inverse_mass || b->asleep) continue;
-        v=w2_add(w2_v(b->velocity),w2_mul(w2_v(c->gravity),dt*b->gravity_scale));
-        if (!w2_valid_vec(v)) return HENKA_ERROR_NUMERIC_RANGE;
-        b->velocity=w2_float(v);
+        acceleration=w2_add(w2_mul(w2_v(c->gravity),b->gravity_scale),w2_mul(w2_v(b->force),b->inverse_mass));
+        v=w2_add(w2_v(b->velocity),w2_mul(acceleration,dt));
+        omega=b->angular_velocity+(double)b->torque*b->inverse_inertia*dt;
+        if (!w2_valid_vec(v) || !w2_number(omega)) return HENKA_ERROR_NUMERIC_RANGE;
+        b->velocity=w2_float(v); b->angular_velocity=(float)omega;
     }
     if (!w2_constraints(w,c,seen)) return HENKA_ERROR_NUMERIC_RANGE;
     for (uint32_t iteration=0U;remaining>1e-10;++iteration)
@@ -923,6 +991,11 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
     w2_seen seen={{false}};
     if (!w2_valid(next,c)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (next->tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
+    for (size_t i=0U;i<next->body_count;++i)
+    {
+        henka_world2d_body* b=&next->bodies[i];
+        if (b->force.x!=0.0f || b->force.y!=0.0f || b->torque!=0.0f) w2_awaken(b);
+    }
     w2_wake_islands(next,c);
     for (uint32_t sub=0U;sub<c->substeps;++sub)
     {
@@ -931,7 +1004,10 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
     }
     w2_sleep_islands(next,c);
     for (size_t i=0U;i<next->body_count;++i)
+    {
         if (!w2_body_valid(&next->bodies[i])) return HENKA_ERROR_NUMERIC_RANGE;
+        next->bodies[i].force=(henka_vec2){0,0}; next->bodies[i].torque=0;
+    }
     w2_events(next,previous,seen);
     ++next->tick;
     return HENKA_SUCCESS;
