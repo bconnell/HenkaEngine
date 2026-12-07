@@ -97,4 +97,19 @@ henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* ent
     size_t count,henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 
+/* Exclusive scene writer link. Stores stable body/entity identity pairs
+ * and retains the scene's lifetime token, not its destroyed entity storage.
+ * The caller owns the world and scratch and must not copy the opaque link.
+ * One active link per scene; 3D physics and unlinked 2D stepping are refused.
+ * Scene-side pose changes remain authoritative and are read at each tick.
+ * Detach before replacing body IDs or bindings. Destroying the scene
+ * invalidates stepping but the link remains safe to destroy. */
+typedef struct henka_world2d_scene_link henka_world2d_scene_link;
+henka_result henka_world2d_scene_link_create(henka_scene* scene,
+    const henka_entity* entities,size_t count,const henka_world2d* world,
+    henka_world2d_scene_link** out_link);
+void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link);
+henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
+    henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* config);
+
 #endif

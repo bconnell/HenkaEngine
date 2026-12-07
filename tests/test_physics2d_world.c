@@ -1,5 +1,7 @@
 #include <henka/physics2d_world.h>
 #include <henka/scene2d.h>
+#include <henka/controller2d_scene.h>
+#include "../engine/src/scene/scene_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -211,9 +213,73 @@ static int test_joint_families(void)
     CHECK(memcmp(&world,&saved,sizeof(world))==0);
     return 0;
 }
+static int test_scene_link_lifecycle(void)
+{
+    henka_scene* scene=NULL;
+    henka_scene* clone=NULL;
+    henka_world2d_scene_link* link=NULL;
+    henka_world2d_scene_link* other=NULL;
+    henka_entity entities[1],replacement;
+    henka_transform transform;
+    henka_world2d_config c=config();
+    henka_controller2d_config controller={HENKA_CONTROLLER2D_TOP_DOWN,{0.5f,0.5f},1,1,0,0,1,1,0,0};
+    henka_controller2d_state state={0};
+    henka_physics2d_motion motion={0};
+    uint64_t revision;
+    int result=1;
+#define LINK_CHECK(x) do { if (!(x)) { fprintf(stderr,"scene link line %d: %s\n",__LINE__,#x); goto cleanup; } } while (0)
+    memset(&world,0,sizeof(world)); world.body_count=1;
+    world.bodies[0]=body(1,0,0,1); world.bodies[0].velocity.x=1;
+    LINK_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    entities[0]=henka_scene_create_entity(scene);
+    LINK_CHECK(entities[0]!=HENKA_INVALID_ENTITY);
+    LINK_CHECK(henka_scene_acquire_physics_link(scene)==HENKA_SUCCESS);
+    LINK_CHECK(henka_world2d_scene_link_create(scene,entities,1,&world,&link)==HENKA_ERROR_INVALID_STATE && link==NULL);
+    henka_scene_release_physics_link(scene);
+    LINK_CHECK(henka_world2d_scene_link_create(scene,entities,1,&world,&link)==HENKA_SUCCESS && link!=NULL);
+    LINK_CHECK(henka_scene_acquire_physics_link(scene)==HENKA_ERROR_INVALID_STATE);
+    LINK_CHECK(henka_world2d_scene_link_create(scene,entities,1,&world,&other)==HENKA_ERROR_INVALID_STATE && other==NULL);
+    saved=world; revision=henka_scene_get_render_revision(scene);
+    LINK_CHECK(henka_world2d_step_scene(scene,entities,1,&world,&scratch,&c)==HENKA_ERROR_INVALID_STATE);
+    LINK_CHECK(henka_controller2d_step_scene(scene,entities[0],&controller,NULL,0,
+        (henka_controller2d_input){{1,0},false,false},0.1f,&state,&motion)==HENKA_ERROR_INVALID_STATE);
+    LINK_CHECK(henka_scene_get_render_revision(scene)==revision && memcmp(&world,&saved,sizeof(world))==0);
+    LINK_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_SUCCESS);
+    LINK_CHECK(henka_scene_get_entity_transform(scene,entities[0],&transform)==HENKA_SUCCESS);
+    LINK_CHECK(fabsf(transform.position.x-0.1f)<0.001f);
+    LINK_CHECK(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
+    LINK_CHECK(henka_scene_replace_contents(scene,clone)==HENKA_SUCCESS);
+    LINK_CHECK(henka_scene_acquire_physics_link(scene)==HENKA_ERROR_INVALID_STATE);
+    LINK_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_SUCCESS);
+    henka_scene_destroy_entity(clone,entities[0]);
+    LINK_CHECK(henka_scene_replace_contents_structural(scene,clone)==HENKA_ERROR_INVALID_ARGUMENT);
+    henka_scene_destroy(clone); clone=NULL;
+    /* Body IDs cannot silently acquire a new entity after slot reuse. */
+    henka_scene_destroy_entity(scene,entities[0]);
+    replacement=henka_scene_create_entity(scene);
+    LINK_CHECK(replacement!=HENKA_INVALID_ENTITY && replacement!=entities[0]);
+    saved=world; revision=henka_scene_get_render_revision(scene);
+    LINK_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_ERROR_INVALID_ARGUMENT);
+    LINK_CHECK(henka_scene_get_render_revision(scene)==revision && memcmp(&world,&saved,sizeof(world))==0);
+    henka_world2d_scene_link_destroy(link); link=NULL;
+    LINK_CHECK(henka_scene_acquire_physics_link(scene)==HENKA_SUCCESS);
+    henka_scene_release_physics_link(scene);
+    entities[0]=replacement;
+    LINK_CHECK(henka_world2d_scene_link_create(scene,entities,1,&world,&link)==HENKA_SUCCESS);
+    henka_scene_destroy(scene); scene=NULL;
+    LINK_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_ERROR_INVALID_STATE);
+    result=0;
+cleanup:
+    if (clone) henka_scene_destroy(clone);
+    henka_world2d_scene_link_destroy(other);
+    henka_world2d_scene_link_destroy(link);
+    if (scene) henka_scene_destroy(scene);
+#undef LINK_CHECK
+    return result;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

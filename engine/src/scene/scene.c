@@ -55,6 +55,7 @@ static void henka_scene_release_if_destroyed(henka_scene* scene)
 {
     if (scene != NULL && scene->destroyed &&
         scene->linked_physics_ref_count == 0U &&
+        scene->linked_physics2d_owner == NULL &&
         scene->linked_audio_ref_count == 0U)
     {
         henka_free(scene);
@@ -66,6 +67,10 @@ henka_result henka_scene_acquire_physics_link(henka_scene* scene)
     if (scene == NULL || scene->destroyed)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (scene->linked_physics2d_owner != NULL)
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     if (scene->linked_physics_ref_count == SIZE_MAX)
     {
@@ -82,6 +87,24 @@ void henka_scene_release_physics_link(henka_scene* scene)
         return;
     }
     --scene->linked_physics_ref_count;
+    henka_scene_release_if_destroyed(scene);
+}
+
+henka_result henka_scene_acquire_physics2d_link(henka_scene* scene,const void* owner)
+{
+    if (scene == NULL || scene->destroyed || owner == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->linked_physics_ref_count != 0U || scene->linked_physics2d_owner != NULL)
+        return HENKA_ERROR_INVALID_STATE;
+    scene->linked_physics2d_owner = owner;
+    return HENKA_SUCCESS;
+}
+
+void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner)
+{
+    if (scene == NULL || owner == NULL || scene->linked_physics2d_owner != owner)
+        return;
+    scene->linked_physics2d_owner = NULL;
     henka_scene_release_if_destroyed(scene);
 }
 
@@ -2195,12 +2218,14 @@ henka_result henka_scene_replace_contents(
     henka_scene temporary;
     size_t index;
     size_t destination_physics_links;
+    const void* destination_physics2d_owner;
     size_t destination_audio_links;
 
     if (destination == NULL || prepared_source == NULL ||
         destination == prepared_source || destination->destroyed ||
         prepared_source->destroyed ||
         prepared_source->linked_physics_ref_count != 0U ||
+        prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
         destination->entity_capacity != prepared_source->entity_capacity ||
         destination->entity_count != prepared_source->entity_count)
@@ -2219,13 +2244,16 @@ henka_result henka_scene_replace_contents(
     }
 
     destination_physics_links = destination->linked_physics_ref_count;
+    destination_physics2d_owner = destination->linked_physics2d_owner;
     destination_audio_links = destination->linked_audio_ref_count;
     temporary = *destination;
     *destination = *prepared_source;
     *prepared_source = temporary;
     destination->linked_physics_ref_count = destination_physics_links;
+    destination->linked_physics2d_owner = destination_physics2d_owner;
     destination->linked_audio_ref_count = destination_audio_links;
     prepared_source->linked_physics_ref_count = 0U;
+    prepared_source->linked_physics2d_owner = NULL;
     prepared_source->linked_audio_ref_count = 0U;
     return HENKA_SUCCESS;
 }
@@ -2238,6 +2266,7 @@ henka_result henka_scene_replace_contents_structural(
     size_t destination_active_count;
     size_t prepared_active_count;
     size_t destination_physics_links;
+    const void* destination_physics2d_owner;
     size_t destination_audio_links;
     size_t index;
     bool removes_existing_identity;
@@ -2246,6 +2275,7 @@ henka_result henka_scene_replace_contents_structural(
         destination == prepared_source || destination->destroyed ||
         prepared_source->destroyed ||
         prepared_source->linked_physics_ref_count != 0U ||
+        prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
         destination->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
         prepared_source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
@@ -2303,10 +2333,11 @@ henka_result henka_scene_replace_contents_structural(
     }
 
     destination_physics_links = destination->linked_physics_ref_count;
+    destination_physics2d_owner = destination->linked_physics2d_owner;
     destination_audio_links = destination->linked_audio_ref_count;
 
     if (removes_existing_identity &&
-        (destination_physics_links != 0U ||
+        (destination_physics_links != 0U || destination_physics2d_owner != NULL ||
             destination_audio_links != 0U))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2317,8 +2348,10 @@ henka_result henka_scene_replace_contents_structural(
     *prepared_source = temporary;
 
     destination->linked_physics_ref_count = destination_physics_links;
+    destination->linked_physics2d_owner = destination_physics2d_owner;
     destination->linked_audio_ref_count = destination_audio_links;
     prepared_source->linked_physics_ref_count = 0U;
+    prepared_source->linked_physics2d_owner = NULL;
     prepared_source->linked_audio_ref_count = 0U;
 
     return HENKA_SUCCESS;
@@ -2346,11 +2379,7 @@ void henka_scene_destroy(henka_scene* scene)
     scene->entities = NULL;
     scene->entity_capacity = 0U;
     scene->entity_count = 0U;
-    if (scene->linked_physics_ref_count == 0U &&
-        scene->linked_audio_ref_count == 0U)
-    {
-        henka_free(scene);
-    }
+    henka_scene_release_if_destroyed(scene);
 }
 
 uint64_t henka_scene_get_render_revision(const henka_scene* scene)

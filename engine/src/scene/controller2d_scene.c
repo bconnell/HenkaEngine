@@ -17,7 +17,7 @@ henka_result henka_controller2d_step_scene(henka_scene* scene, henka_entity enti
     if (scene == NULL || state == NULL || out_motion == NULL ||
         !henka_scene_is_entity_valid(scene, entity))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (scene->linked_physics_ref_count != 0U || henka_scene_is_entity_transform_locked(scene, entity))
+    if ((scene->linked_physics_ref_count != 0U || scene->linked_physics2d_owner != NULL) || henka_scene_is_entity_transform_locked(scene, entity))
         return HENKA_ERROR_INVALID_STATE;
     result = henka_scene_get_entity_parent(scene, entity, &parent);
     if (result != HENKA_SUCCESS) return result;

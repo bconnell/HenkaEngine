@@ -1,5 +1,6 @@
 #include <henka/physics2d_world.h>
 #include <henka/scene2d.h>
+#include <henka/memory.h>
 #include "../scene/scene_internal.h"
 
 #include <float.h>
@@ -819,7 +820,7 @@ henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,cons
     if (r==HENKA_SUCCESS) *world=*scratch;
     return r;
 }
-henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* entities,
+static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,const henka_entity* entities,
     size_t count,henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* c)
 {
     henka_scene_entity_transform_update updates[HENKA_WORLD2D_MAX_BODIES];
@@ -828,7 +829,8 @@ henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* ent
     if (scene==NULL || henka_scene_is_destroyed(scene) || world==NULL || scratch==NULL ||
         world==scratch || !w2_valid(world,c) || count!=world->body_count || (count && entities==NULL))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (scene->linked_physics_ref_count) return HENKA_ERROR_INVALID_STATE;
+    if (scene->linked_physics_ref_count || scene->linked_physics2d_owner!=owner)
+        return HENKA_ERROR_INVALID_STATE;
     *scratch=*world;
     for (size_t i=0U;i<count;++i)
     {
@@ -861,4 +863,66 @@ henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* ent
     r=henka_scene_apply_entity_transform_updates(updates,count);
     if (r!=HENKA_SUCCESS) return r;
     *world=*scratch; return HENKA_SUCCESS;
+}
+
+henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* entities,
+    size_t count,henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* c)
+{
+    return w2_step_scene_owned(scene,NULL,entities,count,world,scratch,c);
+}
+struct henka_world2d_scene_link {
+    henka_scene* scene;
+    size_t count;
+    henka_entity entities[HENKA_WORLD2D_MAX_BODIES];
+    uint64_t body_ids[HENKA_WORLD2D_MAX_BODIES];
+};
+henka_result henka_world2d_scene_link_create(henka_scene* scene,
+    const henka_entity* entities,size_t count,const henka_world2d* world,
+    henka_world2d_scene_link** out_link)
+{
+    henka_world2d_scene_link* link;
+    henka_result result;
+    if (out_link==NULL || *out_link!=NULL || scene==NULL || henka_scene_is_destroyed(scene) ||
+        world==NULL || count!=world->body_count || count>HENKA_WORLD2D_MAX_BODIES ||
+        (count && entities==NULL)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->linked_physics_ref_count || scene->linked_physics2d_owner)
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<count;++i)
+    {
+        henka_transform transform;
+        henka_scene2d_transform pose;
+        henka_entity parent;
+        if (!w2_body_valid(&world->bodies[i]) || (i && world->bodies[i-1U].id>=world->bodies[i].id) ||
+            henka_scene_get_entity_parent(scene,entities[i],&parent)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_local_transform(scene,entities[i],&transform)!=HENKA_SUCCESS ||
+            henka_scene2d_transform_decode(&transform,&pose)!=HENKA_SUCCESS ||
+            pose.scale.x!=1.0f || pose.scale.y!=1.0f) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (parent!=HENKA_INVALID_ENTITY || henka_scene_is_entity_transform_locked(scene,entities[i]))
+            return HENKA_ERROR_INVALID_STATE;
+        for (size_t k=0U;k<i;++k) if (entities[k]==entities[i]) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    link=henka_malloc(sizeof(*link));
+    if (link==NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    link->scene=scene; link->count=count;
+    for (size_t i=0U;i<count;++i)
+    { link->entities[i]=entities[i]; link->body_ids[i]=world->bodies[i].id; }
+    result=henka_scene_acquire_physics2d_link(scene,link);
+    if (result!=HENKA_SUCCESS) { henka_free(link); return result; }
+    *out_link=link; return HENKA_SUCCESS;
+}
+void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link)
+{
+    if (link==NULL) return;
+    henka_scene_release_physics2d_link(link->scene,link);
+    henka_free(link);
+}
+henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
+    henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* config)
+{
+    if (link==NULL || world==NULL || world->body_count!=link->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_scene_is_destroyed(link->scene)) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<link->count;++i)
+        if (world->bodies[i].id!=link->body_ids[i]) return HENKA_ERROR_INVALID_STATE;
+    return w2_step_scene_owned(link->scene,link,link->entities,link->count,world,scratch,config);
 }
