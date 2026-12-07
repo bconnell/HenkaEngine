@@ -794,6 +794,35 @@ static bool test_scene_document_read_name_extension_size(
     return true;
 }
 
+static bool test_scene_document_patch_weather_value(
+    const char* path, size_t field, uint32_t value)
+{
+    FILE* file = NULL;
+    long length = 0L;
+    size_t extension_size = 0U;
+    bool valid;
+    if (field >= 12U)
+        return false;
+#if defined(_WIN32)
+    if (fopen_s(&file, path, "rb") != 0)
+        return false;
+#else
+    file = fopen(path, "rb");
+#endif
+    if (file == NULL)
+        return false;
+    valid = fseek(file, 0L, SEEK_END) == 0 &&
+        (length = ftell(file)) >= 40L &&
+        test_scene_document_read_name_extension_size(file, length, &extension_size) &&
+        extension_size == 48U + sizeof(uint16_t) +
+            strlen(HENKA_SCENE_DOCUMENT_DEFAULT_NAME) &&
+        (size_t)length >= 40U + extension_size;
+    if (fclose(file) != 0 || !valid)
+        return false;
+    return test_scene_document_patch_u32_and_checksum(
+        path, length - (long)extension_size + (long)(field * sizeof(uint32_t)), value);
+}
+
 static bool test_scene_document_patch_v10_environment_mode(
     const char* path,
     uint32_t mode)
@@ -2004,6 +2033,20 @@ int main(void)
             loaded_environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         {
             fprintf(stderr, "v17 weather defaults failed\n");
+            goto cleanup;
+        }
+        /* Keep a valid destination and exercise checksum-valid malformed
+         * input, not just rejection of a broken checksum. */
+        if (henka_scene_document_load_file(loaded, ".", first_path) != HENKA_SUCCESS ||
+            !test_scene_document_patch_weather_value(first_path, 0U, 2U) ||
+            henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal ||
+            henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
+            !test_scene_document_patch_weather_value(first_path, 1U, UINT32_C(0x7FC00000)) ||
+            henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal)
+        {
+            fprintf(stderr, "malformed weather load changed destination\n");
             goto cleanup;
         }
         if (henka_scene_document_clear(document) != HENKA_SUCCESS ||
