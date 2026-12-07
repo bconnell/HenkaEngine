@@ -8066,15 +8066,23 @@ henka_result henka_opengl_renderer_draw_scene(
         henka_set_uniform_int(program, "alphaMode", (int)entity->material.alpha_mode);
         henka_set_uniform_float(program, "alphaCutoff", entity->material.alpha_cutoff);
         henka_set_uniform_bool(program, "doubleSided", entity->material.double_sided);
-        henka_set_uniform_int(program, "shadowMap", 5);
-        henka_set_uniform_bool_owned(program, shader_data, "shadowSourceMoon",
-            directional_shadows_for_scene && shadow_source_moon);
-        henka_set_uniform_bool(program, "useShadowMap",
-            directional_shadows_for_scene && entity->material.receive_shadows);
-        henka_set_uniform_int(program, "cascadeShadowMap", 12);
-        henka_set_uniform_bool(program, "useCascadeShadowMap",
-            directional_shadows_for_scene && state->cascade_shadow_framebuffer_complete &&
-            state->cascade_shadow_depth_texture != 0U && entity->material.receive_shadows);
+        {
+            /* A legacy/custom material may not understand the optional
+             * ownership flag. Never feed a moon depth map to its primary
+             * light shadow calculation. */
+            const bool supports_moon_shadow = henka_opengl_shader_uniform_location(
+                program, shader_data, "shadowSourceMoon") >= 0;
+            const bool receives_directional_shadow = directional_shadows_for_scene &&
+                entity->material.receive_shadows && (!shadow_source_moon || supports_moon_shadow);
+            henka_set_uniform_int(program, "shadowMap", 5);
+            henka_set_uniform_bool_owned(program, shader_data, "shadowSourceMoon",
+                directional_shadows_for_scene && shadow_source_moon);
+            henka_set_uniform_bool(program, "useShadowMap", receives_directional_shadow);
+            henka_set_uniform_int(program, "cascadeShadowMap", 12);
+            henka_set_uniform_bool(program, "useCascadeShadowMap",
+                receives_directional_shadow && state->cascade_shadow_framebuffer_complete &&
+                state->cascade_shadow_depth_texture != 0U);
+        }
         henka_set_uniform_float(program, "cascadeSplitDistance", 18.0f);
         henka_set_uniform_float(program, "cascadeBlendDistance", 4.0f);
         henka_set_uniform_int(program, "pointShadowMap", 13);

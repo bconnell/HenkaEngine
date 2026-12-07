@@ -2639,6 +2639,7 @@ void henka_test_scene(void)
                 /* Both celestial descriptors use incident light directions.
                  * At midnight the opposite moon must illuminate from above. */
                 HENKA_TEST_ASSERT(read_environment.moon.direction.y < -0.95f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(scene->light_intensity, 0.0f, 0.0001f);
             }
         }
         invalid_environment = read_environment;
