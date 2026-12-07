@@ -253,6 +253,13 @@ typedef struct henka_opengl_renderer_state
     const henka_texture* ibl_failed_source_texture;
     uint64_t ibl_failed_source_revision;
     float ibl_failed_source_rotation;
+    bool ibl_source_procedural;
+    bool ibl_procedural_pending;
+    bool ibl_procedural_failed;
+    Uint64 ibl_procedural_pending_since;
+    float ibl_procedural_source_key[40];
+    float ibl_procedural_pending_key[40];
+    float ibl_procedural_failed_key[40];
     GLuint reflection_probe_cubes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_capture_ready[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t reflection_probe_captured_content_revision[HENKA_SCENE_MAX_REFLECTION_PROBES];
@@ -2485,6 +2492,10 @@ static void henka_opengl_delete_ibl_resources(henka_opengl_renderer_state* state
     state->ibl_failed_source_texture = NULL;
     state->ibl_failed_source_revision = 0U;
     state->ibl_failed_source_rotation = 0.0f;
+    state->ibl_source_procedural = false;
+    state->ibl_procedural_pending = false;
+    state->ibl_procedural_failed = false;
+    state->ibl_procedural_pending_since = 0U;
     state->ibl_failure_reason[0] = '\0';
 }
 
@@ -2547,6 +2558,133 @@ cleanup:
     return valid;
 }
 
+static void henka_opengl_bind_environment_uniforms(
+    henka_opengl_renderer_state* state,
+    const henka_scene* scene,
+    henka_vec3 forward,
+    henka_vec3 right,
+    henka_vec3 up,
+    henka_vec2 ray_scale,
+    float intensity,
+    bool use_texture,
+    bool use_cube)
+{
+    g_gl.UseProgram(state->environment_program);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyForward", forward);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyRight", right);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyUp", up);
+    henka_set_uniform_vec2_owned(state->environment_program, &state->environment_shader_data, "skyRayScale", ray_scale);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "groundColor", scene->environment.ground_color);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "horizonColor", scene->environment.horizon_color);
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "zenithColor", scene->environment.zenith_color);
+    henka_set_uniform_float_owned(state->environment_program, &state->environment_shader_data, "intensity", intensity);
+    henka_set_uniform_int_owned(state->environment_program, &state->environment_shader_data, "environmentTexture", 6);
+    henka_set_uniform_int_owned(state->environment_program, &state->environment_shader_data, "environmentCube", 7);
+    henka_set_uniform_bool_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "useEnvironmentTexture",
+        use_texture);
+    henka_set_uniform_bool_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "useIBLCube",
+        use_cube);
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "environmentRotation",
+        scene->environment.hdr_rotation);
+    henka_set_uniform_int_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "environmentMode",
+        (int)scene->environment.mode);
+    henka_set_uniform_vec3_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "sunDirection",
+        henka_scene_environment_evaluate_sun_direction(&scene->environment));
+    henka_set_uniform_vec3_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "sunColor",
+        scene->environment.sun.enabled ? scene->environment.sun.color : (henka_vec3){0.0f, 0.0f, 0.0f});
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "sunIntensity",
+        scene->environment.sun.enabled ? scene->environment.sun.intensity : 0.0f);
+    henka_set_uniform_vec4_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "atmosphereParameters",
+        (henka_vec4){
+            scene->environment.atmosphere.rayleigh_scattering,
+            scene->environment.atmosphere.mie_scattering,
+            scene->environment.atmosphere.density,
+            scene->environment.atmosphere.turbidity});
+    henka_set_uniform_vec3_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "atmosphereGroundAlbedo",
+        scene->environment.atmosphere.ground_albedo);
+    henka_set_uniform_vec4_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "atmosphereOptics",
+        (henka_vec4){
+            scene->environment.atmosphere.mie_anisotropy,
+            scene->environment.atmosphere.ozone_absorption,
+            scene->environment.atmosphere.atmosphere_height,
+            scene->environment.atmosphere.planet_radius});
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "horizonIntensity",
+        scene->environment.atmosphere.horizon_intensity);
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "sunAngularRadius",
+        scene->environment.sun.enabled ? scene->environment.sun.angular_radius : 0.00465f);
+    henka_set_uniform_vec3_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "moonDirection",
+        scene->environment.moon.enabled ? henka_vec3_normalize(scene->environment.moon.direction) : (henka_vec3){0.0f, -1.0f, 0.0f});
+    henka_set_uniform_vec3_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "moonColor",
+        scene->environment.moon.enabled ? scene->environment.moon.color : (henka_vec3){0.0f, 0.0f, 0.0f});
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "moonIntensity",
+        scene->environment.moon.enabled ? scene->environment.moon.intensity : 0.0f);
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "moonAngularRadius",
+        scene->environment.moon.enabled ? scene->environment.moon.angular_radius : 0.0045f);
+    henka_set_uniform_bool_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "starsEnabled",
+        scene->environment.stars.enabled);
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "starsIntensity",
+        scene->environment.stars.intensity);
+    henka_set_uniform_float_owned(
+        state->environment_program,
+        &state->environment_shader_data,
+        "starsRotation",
+        scene->environment.stars.rotation);
+}
+
 static henka_result henka_opengl_build_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
@@ -2579,21 +2717,35 @@ static henka_result henka_opengl_build_ibl_resources(
     GLboolean previous_depth_enabled;
     GLboolean previous_cull_enabled;
     GLboolean previous_blend_enabled;
-    const henka_opengl_texture_data* source_data;
+    const henka_opengl_texture_data* source_data = NULL;
+    bool procedural;
     henka_opengl_texture_binding_state texture_state;
     henka_mat4 projection;
     int face;
     int mip;
     int environment_levels;
 
-    if (state == NULL || scene == NULL || scene->environment.hdr_texture == NULL ||
-        scene->environment.hdr_texture->backend_data == NULL ||
-        state->ibl_conversion_program == 0U || state->ibl_irradiance_program == 0U ||
+    if (state == NULL || scene == NULL ||
+        state->ibl_irradiance_program == 0U ||
         state->ibl_prefilter_program == 0U || state->ibl_brdf_program == 0U)
         return HENKA_ERROR_RENDERER;
-    source_data = (const henka_opengl_texture_data*)scene->environment.hdr_texture->backend_data;
-    if (source_data->texture_id == 0U)
-        return HENKA_ERROR_RENDERER;
+    procedural = scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    if (procedural)
+    {
+        if (state->environment_program == 0U || scene->environment.time_of_day_enabled)
+            return HENKA_ERROR_RENDERER;
+    }
+    else
+    {
+        if (scene->environment.mode != HENKA_SCENE_ENVIRONMENT_HDRI ||
+            scene->environment.hdr_texture == NULL ||
+            scene->environment.hdr_texture->backend_data == NULL ||
+            state->ibl_conversion_program == 0U)
+            return HENKA_ERROR_RENDERER;
+        source_data = (const henka_opengl_texture_data*)scene->environment.hdr_texture->backend_data;
+        if (source_data->texture_id == 0U)
+            return HENKA_ERROR_RENDERER;
+    }
     environment_levels = henka_opengl_full_mip_count(HENKA_IBL_ENVIRONMENT_RESOLUTION);
     if (environment_levels <= 0)
         return HENKA_ERROR_RENDERER;
@@ -2633,11 +2785,14 @@ static henka_result henka_opengl_build_ibl_resources(
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
     glViewport(0, 0, HENKA_IBL_ENVIRONMENT_RESOLUTION, HENKA_IBL_ENVIRONMENT_RESOLUTION);
-    g_gl.UseProgram(state->ibl_conversion_program);
-    henka_set_uniform_int_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "equirectangularTexture", 0);
-    henka_set_uniform_float_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "rotation", scene->environment.hdr_rotation);
     g_gl.ActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, source_data->texture_id);
+    if (!procedural)
+    {
+        g_gl.UseProgram(state->ibl_conversion_program);
+        henka_set_uniform_int_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "equirectangularTexture", 0);
+        henka_set_uniform_float_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "rotation", scene->environment.hdr_rotation);
+        glBindTexture(GL_TEXTURE_2D, source_data->texture_id);
+    }
     for (face = 0; face < 6; ++face)
     {
         henka_mat4 view_projection = henka_mat4_multiply(
@@ -2650,7 +2805,22 @@ static henka_result henka_opengl_build_ibl_resources(
             (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason), "environment cube framebuffer incomplete");
             goto ibl_failure;
         }
-        henka_set_uniform_mat4_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "viewProjection", view_projection);
+        if (procedural)
+        {
+            const henka_vec3 right = henka_vec3_normalize(
+                henka_vec3_cross(face_directions[face], face_ups[face]));
+            const henka_vec3 up = henka_vec3_cross(right, face_directions[face]);
+            /* The normal sky shader is the source of the raw cubemap
+             * radiance. Scene intensity is applied at the consumer, not
+             * baked into the resource or its cache key. */
+            henka_opengl_bind_environment_uniforms(
+                state, scene, face_directions[face], right, up,
+                (henka_vec2){1.0f, 1.0f}, 1.0f, false, false);
+        }
+        else
+        {
+            henka_set_uniform_mat4_owned(state->ibl_conversion_program, &state->ibl_conversion_shader_data, "viewProjection", view_projection);
+        }
         g_gl.BindVertexArray(state->tone_vertex_array);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
@@ -2818,6 +2988,110 @@ ibl_failure:
     return HENKA_ERROR_RENDERER;
 }
 
+static void henka_opengl_procedural_ibl_key(
+    const henka_scene_environment_desc* environment,
+    float out_key[40])
+{
+    const henka_vec3 sun = henka_scene_environment_evaluate_sun_direction(environment);
+    const henka_vec3 moon = environment->moon.enabled ?
+        henka_vec3_normalize(environment->moon.direction) : (henka_vec3){0.0f, -1.0f, 0.0f};
+    const henka_vec3 sun_color = environment->sun.enabled ?
+        environment->sun.color : (henka_vec3){0.0f, 0.0f, 0.0f};
+    const henka_vec3 moon_color = environment->moon.enabled ?
+        environment->moon.color : (henka_vec3){0.0f, 0.0f, 0.0f};
+    const float key[] = {
+        environment->ground_color.x, environment->ground_color.y, environment->ground_color.z,
+        environment->horizon_color.x, environment->horizon_color.y, environment->horizon_color.z,
+        environment->zenith_color.x, environment->zenith_color.y, environment->zenith_color.z,
+        environment->atmosphere.rayleigh_scattering, environment->atmosphere.mie_scattering,
+        environment->atmosphere.density, environment->atmosphere.turbidity,
+        environment->atmosphere.mie_anisotropy, environment->atmosphere.ozone_absorption,
+        environment->atmosphere.atmosphere_height, environment->atmosphere.planet_radius,
+        environment->atmosphere.ground_albedo.x, environment->atmosphere.ground_albedo.y,
+        environment->atmosphere.ground_albedo.z, environment->atmosphere.horizon_intensity,
+        sun.x, sun.y, sun.z, sun_color.x, sun_color.y, sun_color.z,
+        environment->sun.enabled ? environment->sun.intensity : 0.0f,
+        environment->sun.enabled ? environment->sun.angular_radius : 0.00465f,
+        moon.x, moon.y, moon.z, moon_color.x, moon_color.y, moon_color.z,
+        environment->moon.enabled ? environment->moon.intensity : 0.0f,
+        environment->moon.enabled ? environment->moon.angular_radius : 0.0045f,
+        environment->stars.enabled ? 1.0f : 0.0f,
+        environment->stars.enabled ? environment->stars.intensity : 0.0f,
+        environment->stars.enabled ? environment->stars.rotation : 0.0f
+    };
+    _Static_assert(sizeof(key) == 40U * sizeof(float), "Procedural sky key size mismatch");
+    memcpy(out_key, key, sizeof(key));
+}
+
+static void henka_opengl_sync_procedural_ibl_resources(
+    henka_opengl_renderer_state* state,
+    const henka_scene* scene)
+{
+    float key[40];
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const Uint64 frequency = SDL_GetPerformanceFrequency();
+
+    if (state->ibl_environment_cube != 0U && !state->ibl_source_procedural)
+    {
+        henka_opengl_delete_ibl_resources(state);
+    }
+    state->ibl_source_texture = NULL;
+    state->ibl_source_revision = 0U;
+    state->ibl_source_rotation = 0.0f;
+    henka_opengl_procedural_ibl_key(&scene->environment, key);
+
+    /* Reusing a prior candidate is safe only when every radiance input
+     * matches. Never expose stale HDRI or stale procedural lighting. */
+    if (state->ibl_source_procedural && state->ibl_environment_cube != 0U &&
+        memcmp(state->ibl_procedural_source_key, key, sizeof(key)) == 0)
+    {
+        state->ibl_ready = true;
+        state->ibl_procedural_pending = false;
+        state->ibl_procedural_failed = false;
+        state->ibl_failure_reason[0] = '\0';
+        return;
+    }
+    state->ibl_ready = false;
+    if (state->ibl_procedural_failed &&
+        memcmp(state->ibl_procedural_failed_key, key, sizeof(key)) == 0)
+    {
+        return;
+    }
+    if (!state->ibl_procedural_pending ||
+        memcmp(state->ibl_procedural_pending_key, key, sizeof(key)) != 0)
+    {
+        state->ibl_procedural_failed = false;
+        state->ibl_procedural_pending = true;
+        state->ibl_procedural_pending_since = now;
+        memcpy(state->ibl_procedural_pending_key, key, sizeof(key));
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+            "procedural IBL waiting for stable sky");
+        return;
+    }
+    /* A continuously edited or animated sky must not trigger a complete
+     * convolution every frame. Preserve the analytical path during edits,
+     * and bake only after a quarter second without a radiance change. */
+    if (frequency == 0U || now < state->ibl_procedural_pending_since ||
+        (double)(now - state->ibl_procedural_pending_since) / (double)frequency < 0.25)
+    {
+        return;
+    }
+    state->ibl_failure_reason[0] = '\0';
+    state->ibl_procedural_pending = false;
+    if (henka_opengl_build_ibl_resources(state, scene) != HENKA_SUCCESS)
+    {
+        state->ibl_procedural_failed = true;
+        memcpy(state->ibl_procedural_failed_key, key, sizeof(key));
+        if (state->ibl_failure_reason[0] == '\0')
+            (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+                "procedural IBL derivation failed");
+        return;
+    }
+    state->ibl_source_procedural = true;
+    memcpy(state->ibl_procedural_source_key, key, sizeof(key));
+    state->ibl_failure_reason[0] = '\0';
+}
+
 static void henka_opengl_sync_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
@@ -2830,6 +3104,20 @@ static void henka_opengl_sync_ibl_resources(
 
     if (state == NULL || scene == NULL)
         return;
+    if (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
+        !scene->environment.time_of_day_enabled)
+    {
+        henka_opengl_sync_procedural_ibl_resources(state, scene);
+        return;
+    }
+    if (state->ibl_source_procedural || state->ibl_procedural_pending ||
+        state->ibl_procedural_failed)
+    {
+        henka_opengl_delete_ibl_resources(state);
+        state->ibl_source_texture = NULL;
+        state->ibl_source_revision = 0U;
+        state->ibl_source_rotation = 0.0f;
+    }
     environment_uses_ibl =
         scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI;
     source = environment_uses_ibl ? scene->environment.hdr_texture : NULL;
@@ -3877,122 +4165,16 @@ static void henka_opengl_draw_environment(
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
-    g_gl.UseProgram(state->environment_program);
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyForward", henka_camera_get_forward(&scene->camera));
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyRight", henka_camera_get_right(&scene->camera));
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyUp", henka_camera_get_up(&scene->camera));
-    henka_set_uniform_vec2_owned(state->environment_program, &state->environment_shader_data, "skyRayScale", ray_scale);
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "groundColor", scene->environment.ground_color);
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "horizonColor", scene->environment.horizon_color);
-    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "zenithColor", scene->environment.zenith_color);
-    henka_set_uniform_float_owned(state->environment_program, &state->environment_shader_data, "intensity", scene->environment.intensity);
-    henka_set_uniform_int_owned(state->environment_program, &state->environment_shader_data, "environmentTexture", 6);
-    henka_set_uniform_int_owned(state->environment_program, &state->environment_shader_data, "environmentCube", 7);
-    henka_set_uniform_bool_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "useEnvironmentTexture",
+    henka_opengl_bind_environment_uniforms(
+        state, scene,
+        henka_camera_get_forward(&scene->camera),
+        henka_camera_get_right(&scene->camera),
+        henka_camera_get_up(&scene->camera),
+        ray_scale, scene->environment.intensity,
         scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI &&
-        scene->environment.hdr_texture != NULL &&
-        scene->environment.hdr_texture->backend_data != NULL);
-    henka_set_uniform_bool_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "useIBLCube",
+            scene->environment.hdr_texture != NULL &&
+            scene->environment.hdr_texture->backend_data != NULL,
         state->ibl_ready);
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "environmentRotation",
-        scene->environment.hdr_rotation);
-    henka_set_uniform_int_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "environmentMode",
-        (int)scene->environment.mode);
-    henka_set_uniform_vec3_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "sunDirection",
-        henka_scene_environment_evaluate_sun_direction(&scene->environment));
-    henka_set_uniform_vec3_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "sunColor",
-        scene->environment.sun.enabled ? scene->environment.sun.color : (henka_vec3){0.0f, 0.0f, 0.0f});
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "sunIntensity",
-        scene->environment.sun.enabled ? scene->environment.sun.intensity : 0.0f);
-    henka_set_uniform_vec4_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "atmosphereParameters",
-        (henka_vec4){
-            scene->environment.atmosphere.rayleigh_scattering,
-            scene->environment.atmosphere.mie_scattering,
-            scene->environment.atmosphere.density,
-            scene->environment.atmosphere.turbidity});
-    henka_set_uniform_vec3_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "atmosphereGroundAlbedo",
-        scene->environment.atmosphere.ground_albedo);
-    henka_set_uniform_vec4_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "atmosphereOptics",
-        (henka_vec4){
-            scene->environment.atmosphere.mie_anisotropy,
-            scene->environment.atmosphere.ozone_absorption,
-            scene->environment.atmosphere.atmosphere_height,
-            scene->environment.atmosphere.planet_radius});
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "horizonIntensity",
-        scene->environment.atmosphere.horizon_intensity);
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "sunAngularRadius",
-        scene->environment.sun.enabled ? scene->environment.sun.angular_radius : 0.00465f);
-    henka_set_uniform_vec3_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "moonDirection",
-        scene->environment.moon.enabled ? henka_vec3_normalize(scene->environment.moon.direction) : (henka_vec3){0.0f, -1.0f, 0.0f});
-    henka_set_uniform_vec3_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "moonColor",
-        scene->environment.moon.enabled ? scene->environment.moon.color : (henka_vec3){0.0f, 0.0f, 0.0f});
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "moonIntensity",
-        scene->environment.moon.enabled ? scene->environment.moon.intensity : 0.0f);
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "moonAngularRadius",
-        scene->environment.moon.enabled ? scene->environment.moon.angular_radius : 0.0045f);
-    henka_set_uniform_bool_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "starsEnabled",
-        scene->environment.stars.enabled);
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "starsIntensity",
-        scene->environment.stars.intensity);
-    henka_set_uniform_float_owned(
-        state->environment_program,
-        &state->environment_shader_data,
-        "starsRotation",
-        scene->environment.stars.rotation);
     g_gl.ActiveTexture(GL_TEXTURE6);
     glBindTexture(
         GL_TEXTURE_2D,
@@ -6631,7 +6813,8 @@ henka_result henka_opengl_renderer_draw_scene(
             henka_apply_scene_target_viewport(renderer);
             glClearColor(0.075f, 0.09f, 0.12f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            henka_opengl_sync_ibl_resources(state, scene);
+            if (policy.use_scene_environment)
+                henka_opengl_sync_ibl_resources(state, scene);
             if (policy.use_scene_environment)
             {
                 henka_opengl_capture_next_reflection_probe(renderer, scene);
@@ -7304,7 +7487,8 @@ henka_result henka_opengl_renderer_draw_scene(
             "useIBL",
             policy.use_scene_environment &&
             (!helper_entity || entity->material.terrain_layers_enabled) &&
-            scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI &&
+            (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI ||
+             scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL) &&
             state->ibl_ready);
         henka_set_uniform_int_owned(
             program,
