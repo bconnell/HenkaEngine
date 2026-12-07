@@ -569,6 +569,16 @@ henka_result henka_scene_set_environment(
 henka_result henka_scene_set_environment_preset(
     henka_scene* scene,
     henka_scene_environment_preset preset);
+/* Applies a caller-driven weather blend to the current procedural scene.
+ * Only cloud and aerial-extinction values change. Both endpoints must be
+ * valid; factor is finite in [0,1]. Exact endpoints are preserved.
+ * Intermediate cloud phases use the shortest periodic arc. No clock,
+ * allocation, hidden transition state or texture ownership is introduced. */
+henka_result henka_scene_blend_weather(
+    henka_scene* scene,
+    const henka_scene_environment_desc* from,
+    const henka_scene_environment_desc* to,
+    float factor);
 henka_result henka_scene_get_environment(
     const henka_scene* scene,
     henka_scene_environment_desc* out_environment);
