@@ -340,11 +340,14 @@ try {
 
     $sceneArchitecturePath = Join-Path $probeRoot "docs\scene-authoring-architecture.md"
     $sceneArchitectureSource = [System.IO.File]::ReadAllText($sceneArchitecturePath)
-    $staleSceneVersion = [regex]::Replace(
-        $sceneArchitectureSource,
-        'HSCN v17',
-        'HSCN v16',
-        1)
+    $formatHeader = [System.IO.File]::ReadAllText((Join-Path $probeRoot "engine\include\henka\scene_document.h"))
+    $formatMatch = [regex]::Match($formatHeader, '(?m)^#define\s+HENKA_SCENE_DOCUMENT_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    if (-not $formatMatch.Success -or [int]$formatMatch.Groups[1].Value -lt 2) {
+        throw "Documentation truth regression could not determine the current writer version."
+    }
+    $currentFormat = [int]$formatMatch.Groups[1].Value
+    $staleSceneVersion = $sceneArchitectureSource.Replace(
+        "HSCN v$currentFormat", ("HSCN v" + ($currentFormat - 1)))
     if ($staleSceneVersion -eq $sceneArchitectureSource) {
         throw "Documentation truth regression could not prepare the scene-format version probe."
     }

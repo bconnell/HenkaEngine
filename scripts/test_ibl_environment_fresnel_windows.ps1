@@ -26,7 +26,7 @@ if ($environmentBlock -notmatch 'vec3 environmentFresnel\s*=\s*(?:fresnelSchlick
 if ($environmentBlock -notmatch 'environmentSpecular\s*\*\s*\(environmentFresnel\s*\*\s*brdf\.x\s*\+\s*brdf\.y\)') {
     $missing += 'environment Fresnel used by IBL specular response'
 }
-if ($environmentBlock -notmatch 'sampleEnvironment\(transmissionDirection\).*?\(1\.0\s*-\s*environmentFresnel\)') {
+if ($environmentBlock -notmatch '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*surfaceTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)') {
     $missing += 'environment Fresnel used by IBL transmission response'
 }
 if ($environmentBlock -match 'environmentSpecular\s*\*\s*\((?<![A-Za-z])fresnel\s*\*\s*brdf\.x') {

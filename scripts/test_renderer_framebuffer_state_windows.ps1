@@ -43,19 +43,19 @@ function Test-RendererFramebufferStateContract {
 
     $missing = [System.Collections.Generic.List[string]]::new()
     foreach ($capture in @(
-        'glGetIntegerv\(GL_DRAW_BUFFER, &previous_draw_buffer\);',
-        'glGetIntegerv\(GL_READ_BUFFER, &previous_read_buffer\);',
+        'glGetIntegerv\(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer\);',
+        'glGetIntegerv\(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer\);',
         'glGetIntegerv\(GL_CURRENT_PROGRAM, &previous_program\);',
         'glGetIntegerv\(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array\);')) {
         if ($build -notmatch $capture) {
             $missing.Add("framebuffer state capture: $capture")
         }
     }
-    if ([regex]::Matches($build, 'glDrawBuffer\(\(GLenum\)previous_draw_buffer\);').Count -lt 2) {
-        $missing.Add('draw-buffer restoration on both success and failure')
+    if ([regex]::Matches($build, 'g_gl\.BindFramebuffer\(GL_DRAW_FRAMEBUFFER, \(GLuint\)previous_draw_framebuffer\);').Count -lt 2) {
+        $missing.Add('draw framebuffer restoration on both success and failure')
     }
-    if ([regex]::Matches($build, 'glReadBuffer\(\(GLenum\)previous_read_buffer\);').Count -lt 2) {
-        $missing.Add('read-buffer restoration on both success and failure')
+    if ([regex]::Matches($build, 'g_gl\.BindFramebuffer\(GL_READ_FRAMEBUFFER, \(GLuint\)previous_read_framebuffer\);').Count -lt 2) {
+        $missing.Add('read framebuffer restoration on both success and failure')
     }
     if ([regex]::Matches($build, 'g_gl\.UseProgram\(\(GLuint\)previous_program\);').Count -lt 2) {
         $missing.Add('program restoration on both success and failure')
@@ -64,6 +64,12 @@ function Test-RendererFramebufferStateContract {
         $missing.Add('vertex-array restoration on both success and failure')
     }
 
+    # Draw/read selections are FBO state. Restoring a single selection on
+    # the original draw FBO would discard its existing MRT configuration.
+    if ($build -match 'glDrawBuffer\(\(GLenum\)previous_draw_buffer\)' -or
+        $build -match 'glReadBuffer\(\(GLenum\)previous_read_buffer\)') {
+        $missing.Add('unsafe single-buffer restoration after FBO rebind')
+    }
     return $missing
 }
 
@@ -75,10 +81,10 @@ if ($missing.Count -gt 0) {
 }
 
 $negative = $renderer.Replace(
-    '    glGetIntegerv(GL_DRAW_BUFFER, &previous_draw_buffer);',
+    '    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer);',
     '    /* deliberate negative-control omission */')
 $negative = $negative.Replace(
-    '    glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);',
+    '    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer);',
     '    /* deliberate negative-control omission */')
 $negativeMissing = Test-RendererFramebufferStateContract -Source $negative
 if ($negativeMissing.Count -eq 0) {

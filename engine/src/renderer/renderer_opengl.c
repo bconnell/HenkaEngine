@@ -7896,7 +7896,7 @@ henka_result henka_opengl_renderer_draw_scene(
         henka_set_uniform_float(program, "environmentIntensity", scene->environment.intensity);
         henka_set_uniform_int(program, "environmentMode", (int)scene->environment.mode);
         henka_set_uniform_vec3(program, "environmentSunDirection", henka_scene_environment_evaluate_sun_direction(&scene->environment));
-        henka_set_uniform_vec3(program, "environmentSunColor", scene->environment.sun.enabled ? scene->environment.sun.color : (henka_vec3){0.0f, 0.0f, 0.0f});
+        henka_set_uniform_vec3(program, "environmentSunColor", scene->environment.sun.enabled ? scene->environment.sun.color : ((henka_vec3){0.0f, 0.0f, 0.0f}));
         henka_set_uniform_float(
             program,
             "environmentSunIntensity",
@@ -7913,24 +7913,24 @@ henka_result henka_opengl_renderer_draw_scene(
         henka_set_uniform_vec4(
             program,
             "environmentAtmosphereOptics",
-            (henka_vec4){
+            ((henka_vec4){
                 scene->environment.atmosphere.mie_anisotropy,
                 scene->environment.atmosphere.ozone_absorption,
                 scene->environment.atmosphere.atmosphere_height,
-                scene->environment.atmosphere.planet_radius});
+                scene->environment.atmosphere.planet_radius}));
         {
             const henka_scene_cloud_desc* cloud = &scene->environment.clouds;
             henka_set_uniform_vec4(program, "environmentCloudShape",
-                (henka_vec4){cloud->enabled ? cloud->coverage : 0.0f, cloud->density, cloud->base_height, cloud->thickness});
+                ((henka_vec4){cloud->enabled ? cloud->coverage : 0.0f, cloud->density, cloud->base_height, cloud->thickness}));
             henka_set_uniform_vec4(program, "environmentCloudMotion",
-                (henka_vec4){cloud->horizontal_scale, cloud->offset.x, cloud->offset.y, cloud->shadow_strength});
+                ((henka_vec4){cloud->horizontal_scale, cloud->offset.x, cloud->offset.y, cloud->shadow_strength}));
             henka_set_uniform_float(program, "environmentAerialDensity", scene->environment.aerial_perspective_density);
         }
         henka_set_uniform_vec3(program, "environmentGroundAlbedo", scene->environment.atmosphere.ground_albedo);
         henka_set_uniform_float(program, "environmentHorizonIntensity", scene->environment.atmosphere.horizon_intensity);
         henka_set_uniform_float(program, "environmentSunAngularRadius", scene->environment.sun.enabled ? scene->environment.sun.angular_radius : 0.00465f);
-        henka_set_uniform_vec3(program, "environmentMoonDirection", scene->environment.moon.enabled ? henka_vec3_normalize(scene->environment.moon.direction) : (henka_vec3){0.0f, -1.0f, 0.0f});
-        henka_set_uniform_vec3(program, "environmentMoonColor", scene->environment.moon.enabled ? scene->environment.moon.color : (henka_vec3){0.0f, 0.0f, 0.0f});
+        henka_set_uniform_vec3(program, "environmentMoonDirection", scene->environment.moon.enabled ? henka_vec3_normalize(scene->environment.moon.direction) : ((henka_vec3){0.0f, -1.0f, 0.0f}));
+        henka_set_uniform_vec3(program, "environmentMoonColor", scene->environment.moon.enabled ? scene->environment.moon.color : ((henka_vec3){0.0f, 0.0f, 0.0f}));
         henka_set_uniform_float(program, "environmentMoonAngularRadius",
             scene->environment.moon.enabled ? scene->environment.moon.angular_radius : 0.0045f);
         henka_set_uniform_float(
