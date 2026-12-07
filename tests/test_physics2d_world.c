@@ -1,0 +1,143 @@
+#include <henka/physics2d_world.h>
+#include <henka/scene2d.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"world2d line %d: %s\n",__LINE__,#x); return 1; } } while (0)
+#define OK(x) CHECK((x)==HENKA_SUCCESS)
+static henka_world2d world,scratch,saved;
+static henka_world2d_body body(uint64_t id,float x,float y,float inv)
+{
+    henka_world2d_body b={0};
+    b.id=id; b.position=(henka_vec2){x,y}; b.inverse_mass=inv;
+    b.inverse_inertia=inv; b.layer=b.mask=1; b.gravity_scale=1;
+    b.friction=0.5f; b.shape.kind=HENKA_WORLD2D_CIRCLE; b.shape.radius=0.5f;
+    return b;
+}
+static henka_world2d_config config(void)
+{
+    return (henka_world2d_config){{0,0},0.1f,0.5f,0.01f,0.01f,1,24,0};
+}
+static bool has_event(uint64_t a,uint64_t b,bool trigger,henka_world2d_event_kind kind)
+{
+    for (size_t i=0;i<world.event_count;++i)
+        if (world.events[i].contact.first_id==a && world.events[i].contact.second_id==b &&
+            world.events[i].contact.trigger==trigger && world.events[i].kind==kind) return true;
+    return false;
+}
+static int test_ccd_and_events(void)
+{
+    henka_world2d_config c=config();
+    memset(&world,0,sizeof(world));
+    world.body_count=3;
+    world.bodies[0]=body(1,-8,0,1);
+    world.bodies[0].velocity.x=150;
+    world.bodies[0].restitution=1;
+    world.bodies[1]=body(2,0,0,0);
+    world.bodies[1].restitution=1;
+    OK(henka_world2d_box((henka_vec2){0.05f,3},&world.bodies[1].shape));
+    world.bodies[2]=body(3,-4,0,0);
+    world.bodies[2].trigger=true;
+    OK(henka_world2d_box((henka_vec2){0.02f,3},&world.bodies[2].shape));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[0].velocity.x < -149 && world.bodies[0].position.x < -0.55f);
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_BEGIN) && has_event(1,3,true,HENKA_WORLD2D_BEGIN));
+    CHECK(world.tick==1);
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_END) && has_event(1,3,true,HENKA_WORLD2D_END));
+    /* Dynamic circle/circle crossing must exchange momentum. */
+    memset(&world,0,sizeof(world)); world.body_count=2;
+    world.bodies[0]=body(1,-5,0,1); world.bodies[1]=body(2,5,0,1);
+    world.bodies[0].velocity.x=100; world.bodies[1].velocity.x=-100;
+    world.bodies[0].restitution=world.bodies[1].restitution=1;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[0].velocity.x < -99 && world.bodies[1].velocity.x >99);
+    CHECK(fabsf(world.bodies[0].velocity.x+world.bodies[1].velocity.x)<0.001f);
+    return 0;
+}
+static int test_shapes_and_angular(void)
+{
+    henka_world2d_config c=config();
+    memset(&world,0,sizeof(world)); world.body_count=2;
+    world.bodies[0]=body(1,-3,0.45f,1);
+    world.bodies[0].velocity.x=20; world.bodies[0].restitution=0;
+    world.bodies[1]=body(2,0,0,1);
+    OK(henka_world2d_box((henka_vec2){0.6f,0.6f},&world.bodies[1].shape));
+    c.substeps=8; c.dt=0.1f;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_BEGIN));
+    CHECK(fabsf(world.bodies[1].angular_velocity)>0.1f);
+    CHECK(fabsf(world.bodies[1].angle)>0.001f);
+    /* Invalid concave or clockwise shapes must not publish even events. */
+    world.bodies[1].shape.vertices[2]=(henka_vec2){0,0};
+    saved=world;
+    CHECK(henka_world2d_step(&world,&scratch,&c)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    return 0;
+}
+static int test_joint_and_sleep(void)
+{
+    henka_world2d_config c=config();
+    memset(&world,0,sizeof(world)); world.body_count=2; world.joint_count=1;
+    world.bodies[0]=body(1,0,0,0); world.bodies[1]=body(2,2,0,1);
+    world.bodies[1].velocity.y=1;
+    world.joints[0]=(henka_world2d_joint){1,1,2,{0,0},{0,0},2,2};
+    c.dt=1.0f/60.0f; c.substeps=4;
+    for (int i=0;i<120;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(hypotf(world.bodies[1].position.x,world.bodies[1].position.y)-2)<0.005f);
+    CHECK(fabsf(world.bodies[1].position.y)>0.1f);
+    memset(&world,0,sizeof(world)); world.body_count=2;
+    world.bodies[0]=body(1,0,-1,0);
+    OK(henka_world2d_box((henka_vec2){10,1},&world.bodies[0].shape));
+    world.bodies[1]=body(2,0,0.5f,1);
+    c.gravity.y=-10; c.sleep_ticks=10; c.sleep_linear=0.02f;
+    for (int i=0;i<60;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].asleep && world.bodies[1].velocity.y==0);
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_STAY));
+    OK(henka_world2d_wake(&world,2));
+    CHECK(!world.bodies[1].asleep && !world.bodies[1].quiet_ticks);
+    for (int i=0;i<30;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].asleep);
+    world.bodies[0]=world.bodies[1]; world.body_count=1;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(!world.bodies[0].asleep && world.bodies[0].velocity.y<0);
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_END));
+    return 0;
+}
+static int test_scene_transaction(void)
+{
+    henka_scene* scene=NULL;
+    henka_entity entities[2];
+    henka_transform transform;
+    henka_world2d_config c=config();
+    uint64_t revision;
+    memset(&world,0,sizeof(world)); world.body_count=2;
+    world.bodies[0]=body(1,0,0,1); world.bodies[1]=body(2,0,0,1);
+    world.bodies[0].velocity.x=1; world.bodies[1].velocity.y=2;
+    OK(henka_scene_create(&scene));
+    entities[0]=henka_scene_create_entity(scene); entities[1]=henka_scene_create_entity(scene);
+    CHECK(entities[0] && entities[1]);
+    transform=henka_transform_identity(); transform.position=(henka_vec3){4,0,3};
+    OK(henka_scene_set_entity_transform(scene,entities[0],transform));
+    transform.position=(henka_vec3){0,4,5};
+    OK(henka_scene_set_entity_transform(scene,entities[1],transform));
+    OK(henka_world2d_step_scene(scene,entities,2,&world,&scratch,&c));
+    OK(henka_scene_get_entity_transform(scene,entities[0],&transform));
+    CHECK(fabsf(transform.position.x-4.1f)<0.001f && transform.position.z==3);
+    OK(henka_scene_get_entity_transform(scene,entities[1],&transform));
+    CHECK(fabsf(transform.position.y-4.2f)<0.001f && transform.position.z==5);
+    revision=henka_scene_get_render_revision(scene); saved=world;
+    OK(henka_scene_set_entity_flags(scene,entities[1],HENKA_SCENE_ENTITY_FLAG_TRANSFORM_LOCKED));
+    revision=henka_scene_get_render_revision(scene);
+    CHECK(henka_world2d_step_scene(scene,entities,2,&world,&scratch,&c)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_scene_get_render_revision(scene)==revision && memcmp(&world,&saved,sizeof(world))==0);
+    henka_scene_destroy(scene);
+    return 0;
+}
+int main(void)
+{
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction()) return 1;
+    puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
+    return 0;
+}

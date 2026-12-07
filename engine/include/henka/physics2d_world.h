@@ -1,0 +1,87 @@
+#ifndef HENKA_PHYSICS2D_WORLD_H
+#define HENKA_PHYSICS2D_WORLD_H
+
+#include <henka/physics2d.h>
+#include <henka/scene.h>
+
+/* Bounded, caller-owned convex rigid-body world. Local polygon vertices
+ * are strictly convex, CCW and contain the authored center of mass (0,0).
+ * All lengths are world units. No implicit heap allocation or clock. */
+#define HENKA_WORLD2D_MAX_BODIES 64U
+#define HENKA_WORLD2D_MAX_VERTICES 8U
+#define HENKA_WORLD2D_MAX_JOINTS 64U
+#define HENKA_WORLD2D_MAX_CONTACTS ((HENKA_WORLD2D_MAX_BODIES*(HENKA_WORLD2D_MAX_BODIES-1U))/2U)
+#define HENKA_WORLD2D_MAX_EVENTS (2U*HENKA_WORLD2D_MAX_CONTACTS)
+
+typedef enum henka_world2d_shape_kind {
+    HENKA_WORLD2D_CIRCLE=0, HENKA_WORLD2D_POLYGON
+} henka_world2d_shape_kind;
+typedef struct henka_world2d_shape {
+    henka_world2d_shape_kind kind;
+    float radius;
+    uint32_t vertex_count;
+    henka_vec2 vertices[HENKA_WORLD2D_MAX_VERTICES];
+} henka_world2d_shape;
+typedef struct henka_world2d_body {
+    uint64_t id;
+    henka_vec2 position, velocity;
+    float angle, angular_velocity;
+    henka_world2d_shape shape;
+    float inverse_mass, inverse_inertia, restitution, friction, gravity_scale;
+    uint32_t layer, mask, quiet_ticks;
+    bool trigger, asleep;
+} henka_world2d_body;
+/* A fixed distance uses equal min/max. A range permits slack. Anchors
+ * are body-local, and can transmit angular impulses. IDs are sorted. */
+typedef struct henka_world2d_joint {
+    uint64_t id, first_id, second_id;
+    henka_vec2 first_anchor, second_anchor;
+    float min_distance, max_distance;
+} henka_world2d_joint;
+typedef struct henka_world2d_contact {
+    uint64_t first_id, second_id;
+    bool trigger;
+} henka_world2d_contact;
+typedef enum henka_world2d_event_kind {
+    HENKA_WORLD2D_BEGIN=0, HENKA_WORLD2D_STAY, HENKA_WORLD2D_END
+} henka_world2d_event_kind;
+typedef struct henka_world2d_event {
+    henka_world2d_contact contact;
+    henka_world2d_event_kind kind;
+} henka_world2d_event;
+/* Contacts represent pairs observed at any time in the last successful
+ * tick, including transient CCD hits. Events are ordered by pair ID;
+ * changing trigger kind emits END then BEGIN for that pair. */
+typedef struct henka_world2d {
+    size_t body_count, joint_count, contact_count, event_count;
+    uint64_t tick;
+    henka_world2d_body bodies[HENKA_WORLD2D_MAX_BODIES];
+    henka_world2d_joint joints[HENKA_WORLD2D_MAX_JOINTS];
+    henka_world2d_contact contacts[HENKA_WORLD2D_MAX_CONTACTS];
+    henka_world2d_event events[HENKA_WORLD2D_MAX_EVENTS];
+} henka_world2d;
+typedef struct henka_world2d_config {
+    henka_vec2 gravity;
+    float dt, bounce_threshold, sleep_linear, sleep_angular;
+    uint32_t substeps, iterations, sleep_ticks;
+} henka_world2d_config;
+/* World and scratch must be distinct, nonoverlapping caller-owned objects.
+ * Zero initialization creates an empty world. Body IDs are sorted unique;
+ * joint endpoints must exist. The committed world is unchanged on failure,
+ * including contacts/events and tick. Scratch is unspecified on failure.
+ * Fixed time, conservative bounded CCD and sequential contact constraints;
+ * returns LIMIT on exhausted impact/rotation/constraint budgets. */
+henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
+    const henka_world2d_config* config);
+henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
+henka_result henka_world2d_wake(henka_world2d* world,uint64_t id);
+/* Read canonical root poses, simulate, then publish all transforms in one
+ * scene transaction. Entity bindings are in body order and must be unique;
+ * require unit planar scale and no 3D physics writer or transform locks.
+ * The scene is borrowed for the call; world pose fields are snapshots, not
+ * a second independently authoritative scene transform. */
+henka_result henka_world2d_step_scene(henka_scene* scene,const henka_entity* entities,
+    size_t count,henka_world2d* world,henka_world2d* scratch,
+    const henka_world2d_config* config);
+
+#endif
