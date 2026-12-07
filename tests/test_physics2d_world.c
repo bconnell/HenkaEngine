@@ -82,7 +82,7 @@ static int test_joint_and_sleep(void)
     memset(&world,0,sizeof(world)); world.body_count=2; world.joint_count=1;
     world.bodies[0]=body(1,0,0,0); world.bodies[1]=body(2,2,0,1);
     world.bodies[1].velocity.y=1;
-    world.joints[0]=(henka_world2d_joint){1,1,2,{0,0},{0,0},2,2};
+    world.joints[0]=(henka_world2d_joint){.id=1,.first_id=1,.second_id=2,.min_distance=2,.max_distance=2};
     c.dt=1.0f/60.0f; c.substeps=4;
     for (int i=0;i<120;++i) OK(henka_world2d_step(&world,&scratch,&c));
     CHECK(fabsf(hypotf(world.bodies[1].position.x,world.bodies[1].position.y)-2)<0.005f);
@@ -159,7 +159,7 @@ static int test_face_manifold_and_islands(void)
      * asleep across ticks. A manual wake propagates across the link. */
     memset(&world,0,sizeof(world)); world.body_count=2; world.joint_count=1;
     world.bodies[0]=body(1,0,0,1); world.bodies[1]=body(2,2,0,1);
-    world.joints[0]=(henka_world2d_joint){1,1,2,{0,0},{0,0},2,2};
+    world.joints[0]=(henka_world2d_joint){.id=1,.first_id=1,.second_id=2,.min_distance=2,.max_distance=2};
     c.gravity.y=0; c.sleep_ticks=3;
     for (int i=0;i<6;++i) OK(henka_world2d_step(&world,&scratch,&c));
     CHECK(world.bodies[0].asleep && world.bodies[1].asleep);
@@ -173,9 +173,47 @@ static int test_face_manifold_and_islands(void)
     CHECK(world.bodies[0].asleep && world.bodies[1].asleep);
     return 0;
 }
+static int test_joint_families(void)
+{
+    henka_world2d_config c=config();
+    c.dt=1.0f/60.0f; c.substeps=4;
+    memset(&world,0,sizeof(world)); world.body_count=2; world.joint_count=1;
+    world.bodies[0]=body(1,0,0,0); world.bodies[1]=body(2,1,0,1);
+    world.bodies[0].mask=world.bodies[1].mask=0;
+    world.joints[0]=(henka_world2d_joint){.id=1,.first_id=1,.second_id=2,
+        .second_anchor={-1,0},.kind=HENKA_WORLD2D_REVOLUTE,
+        .motor_speed=1,.max_motor_torque=20,.angle_limit=true,.min_angle=-0.25f,.max_angle=0.5f};
+    for (int i=0;i<120;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].angle>0.45f && world.bodies[1].angle<0.505f);
+    CHECK(hypotf(world.bodies[1].position.x-cosf(world.bodies[1].angle),
+        world.bodies[1].position.y-sinf(world.bodies[1].angle))<0.005f);
+    CHECK(fabsf(world.bodies[1].angular_velocity)<0.1f);
+    /* Weld maintains both local anchor and relative orientation. */
+    world.joints[0].kind=HENKA_WORLD2D_WELD;
+    world.joints[0].reference_angle=world.bodies[1].angle;
+    world.bodies[1].velocity=(henka_vec2){2,3}; world.bodies[1].angular_velocity=2;
+    for (int i=0;i<20;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[1].angle-world.joints[0].reference_angle)<0.005f);
+    CHECK(hypotf(world.bodies[1].position.x-cosf(world.bodies[1].angle),
+        world.bodies[1].position.y-sinf(world.bodies[1].angle))<0.005f);
+    /* Prismatic blocks transverse motion and rotation, permits signed
+     * axial motion and stops at the configured end of its range. */
+    world.bodies[1]=body(2,0,0,1); world.bodies[1].mask=0;
+    world.bodies[1].velocity=(henka_vec2){2,4}; world.bodies[1].angular_velocity=3;
+    world.joints[0]=(henka_world2d_joint){.id=1,.first_id=1,.second_id=2,
+        .min_distance=-1,.max_distance=1,.kind=HENKA_WORLD2D_PRISMATIC,.local_axis={1,0}};
+    for (int i=0;i<90;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].position.x>0.99f && world.bodies[1].position.x<1.005f);
+    CHECK(fabsf(world.bodies[1].position.y)<0.005f && fabsf(world.bodies[1].angle)<0.005f);
+    CHECK(fabsf(world.bodies[1].velocity.x)<0.001f);
+    world.joints[0].local_axis=(henka_vec2){2,0}; saved=world;
+    CHECK(henka_world2d_step(&world,&scratch,&c)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    return 0;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

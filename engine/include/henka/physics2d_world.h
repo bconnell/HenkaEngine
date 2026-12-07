@@ -31,12 +31,25 @@ typedef struct henka_world2d_body {
     uint32_t layer, mask, quiet_ticks;
     bool trigger, asleep;
 } henka_world2d_body;
-/* A fixed distance uses equal min/max. A range permits slack. Anchors
- * are body-local, and can transmit angular impulses. IDs are sorted. */
+typedef enum henka_world2d_joint_kind {
+    HENKA_WORLD2D_DISTANCE=0, HENKA_WORLD2D_REVOLUTE,
+    HENKA_WORLD2D_WELD, HENKA_WORLD2D_PRISMATIC
+} henka_world2d_joint_kind;
+/* Distance: equal min/max fixes length. Revolute: coincident anchors,
+ * optional relative angle limits and torque-limited motor. Weld: coincident
+ * anchors and reference angle. Prismatic: normalized first-local axis,
+ * signed translation range, fixed relative angle. All anchors body-local.
+ * Angles/rates are radians and radians/s; max_motor_torque is nonnegative.
+ * Inactive optional fields are ignored. Zero kind is distance. */
 typedef struct henka_world2d_joint {
     uint64_t id, first_id, second_id;
     henka_vec2 first_anchor, second_anchor;
     float min_distance, max_distance;
+    henka_world2d_joint_kind kind;
+    henka_vec2 local_axis;
+    float reference_angle, min_angle, max_angle;
+    bool angle_limit;
+    float motor_speed, max_motor_torque;
 } henka_world2d_joint;
 typedef struct henka_world2d_contact {
     uint64_t first_id, second_id;
