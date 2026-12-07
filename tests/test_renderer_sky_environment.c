@@ -1,0 +1,205 @@
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <GL/gl.h>
+
+#include <henka/engine.h>
+#include <henka/scene.h>
+
+#include "../engine/src/henka_internal.h"
+
+typedef struct sky_test_context
+{
+    int passed;
+} sky_test_context;
+
+static bool render_sky_sample(
+    henka_renderer* renderer,
+    const henka_scene* scene,
+    unsigned char rgba[4],
+    bool* ibl_ready)
+{
+    GLint previous_read_buffer = GL_BACK;
+    henka_result result = henka_renderer_begin_frame(renderer);
+    if (result != HENKA_SUCCESS)
+    {
+        return false;
+    }
+    henka_renderer_clear_frame(renderer);
+    result = henka_renderer_draw_scene(renderer, scene);
+    if (result != HENKA_SUCCESS ||
+        renderer->framebuffer_width <= 0 || renderer->framebuffer_height <= 0)
+    {
+        (void)henka_renderer_abort_frame(renderer);
+        return false;
+    }
+    glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);
+    glReadBuffer(GL_BACK);
+    glReadPixels(
+        renderer->framebuffer_width / 2,
+        renderer->framebuffer_height / 2,
+        1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glReadBuffer((GLenum)previous_read_buffer);
+    if (glGetError() != GL_NO_ERROR)
+    {
+        (void)henka_renderer_abort_frame(renderer);
+        return false;
+    }
+    henka_opengl_renderer_get_ibl_diagnostics(renderer, ibl_ready, NULL, 0U);
+    return henka_renderer_end_frame(renderer) == HENKA_SUCCESS;
+}
+
+static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
+{
+    sky_test_context* context = user_data;
+    henka_scene* scene = NULL;
+    henka_scene_environment_desc environment = henka_scene_environment_default();
+    henka_camera camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
+    unsigned char sky_up[4] = {0};
+    unsigned char sky_down[4] = {0};
+    unsigned char translated[4] = {0};
+    unsigned char sample[4] = {0};
+    bool ibl_ready = false;
+    const char* failure = "engine/scene creation";
+    float previous_anisotropy;
+    size_t channel;
+
+    if (engine == NULL || context == NULL ||
+        henka_scene_create(&scene) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
+    environment.ground_color = (henka_vec3){1.0f, 0.0f, 0.0f};
+    environment.horizon_color = (henka_vec3){0.0f, 1.0f, 0.0f};
+    environment.zenith_color = (henka_vec3){0.0f, 0.0f, 1.0f};
+    environment.intensity = 1.0f;
+    environment.sun.enabled = false;
+    environment.moon.enabled = false;
+    environment.stars.enabled = false;
+    failure = "upward sky camera";
+    camera.pitch_radians = 1.2f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        henka_renderer_set_viewport_shading_mode(
+            engine->renderer, HENKA_VIEWPORT_SHADING_RENDERED) != HENKA_SUCCESS ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sky_up, &ibl_ready) ||
+        ibl_ready || sky_up[2] <= sky_up[0] + 40U)
+    {
+        goto cleanup;
+    }
+    failure = "translation invariance";
+    camera.position = (henka_vec3){15.0f, 4.0f, -7.0f};
+    if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, translated, &ibl_ready))
+    {
+        goto cleanup;
+    }
+    for (channel = 0U; channel < 3U; ++channel)
+    {
+        if (abs((int)sky_up[channel] - (int)translated[channel]) > 2)
+        {
+            goto cleanup;
+        }
+    }
+    failure = "downward sky camera";
+    camera.pitch_radians = -1.2f;
+    if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sky_down, &ibl_ready) ||
+        sky_down[0] <= sky_down[2] + 40U)
+    {
+        goto cleanup;
+    }
+
+    failure = "paused procedural IBL pending";
+    environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        ibl_ready)
+    {
+        goto cleanup;
+    }
+    /* The production debounce is 250 ms; no polling loop or retry storm. */
+    Sleep(300U);
+    failure = "paused procedural IBL bake";
+    if (!render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !ibl_ready)
+    {
+        goto cleanup;
+    }
+    failure = "intensity-only cache reuse";
+    environment.intensity = 0.5f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !ibl_ready)
+    {
+        goto cleanup;
+    }
+    failure = "changed optics must not use stale IBL";
+    previous_anisotropy = environment.atmosphere.mie_anisotropy;
+    environment.atmosphere.mie_anisotropy = -0.4f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        ibl_ready)
+    {
+        goto cleanup;
+    }
+    failure = "restore matching prior IBL";
+    environment.atmosphere.mie_anisotropy = previous_anisotropy;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !ibl_ready)
+    {
+        goto cleanup;
+    }
+    failure = "advancing sky releases paused IBL";
+    environment.time_of_day_enabled = true;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        ibl_ready)
+    {
+        goto cleanup;
+    }
+    context->passed = 1;
+
+cleanup:
+    if (context == NULL || !context->passed)
+    {
+        fprintf(stderr, "Sky environment regression failed: %s\n", failure);
+    }
+    henka_scene_destroy(scene);
+    if (engine != NULL)
+    {
+        henka_engine_request_exit(engine);
+    }
+    return HENKA_SUCCESS;
+}
+
+int main(void)
+{
+    sky_test_context context = {0};
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_result result;
+
+    config.application_name = "Renderer Sky Environment Test";
+    config.window_width = 128;
+    config.window_height = 128;
+    config.enable_vsync = false;
+    config.asset_base_path = ".";
+    config.on_initialize = sky_test_initialize;
+    config.user_data = &context;
+    result = henka_engine_create(&config, &engine);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_engine_run(engine);
+        henka_engine_destroy(engine);
+    }
+    return result == HENKA_SUCCESS && context.passed ? 0 : 1;
+}
