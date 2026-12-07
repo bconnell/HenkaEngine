@@ -1,0 +1,109 @@
+#include <stdio.h>
+#include <stdlib.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <GL/gl.h>
+#include <henka/engine.h>
+#include <henka/sprite2d_renderer.h>
+#include "../engine/src/henka_internal.h"
+
+static bool read_rgb(int x, int y, unsigned char* pixel)
+{
+    GLint previous=GL_BACK;
+    glGetIntegerv(GL_READ_BUFFER,&previous);
+    glReadBuffer(GL_BACK);
+    glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+    glReadBuffer((GLenum)previous);
+    return glGetError()==GL_NO_ERROR;
+}
+
+int main(void)
+{
+    henka_engine_config config={0};
+    henka_engine* engine=NULL;
+    henka_texture* atlas=NULL;
+    henka_texture_descriptor td=henka_texture_descriptor_default_data();
+    const unsigned char pixels[8]={255,0,0,255,0,255,0,255};
+    henka_sprite2d_item items[3]={0};
+    henka_sprite2d_draw draws[3];
+    henka_sprite2d_batch batches[3];
+    henka_sprite2d_texture_binding binding;
+    henka_sprite2d_submission frame={0};
+    henka_camera camera=henka_camera_create_orthographic(2.0f,1.0f,0.1f,100.0f);
+    henka_viewport viewport;
+    int width,height;
+    unsigned char red[4],green[4],mixed[4],outside[4];
+    int exit_code=1;
+    bool frame_active=false;
+    const char* failure="create engine";
+    config.application_name="Henka native sprite batch regression";
+    config.window_width=160; config.window_height=160;
+    if (henka_engine_create(&config,&engine)!=HENKA_SUCCESS) goto cleanup;
+    failure="texture";
+    td.min_filter=td.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
+    if (henka_texture_create_from_rgba8_with_descriptor(engine,2,1,pixels,&td,&atlas)!=HENKA_SUCCESS)
+        goto cleanup;
+    if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS || width<64 || height<64)
+        goto cleanup;
+    viewport=(henka_viewport){8,8,width-16,height-16};
+    failure="configure camera";
+    camera.position.z=10.0f;
+    if (henka_engine_set_scene_viewport(engine,viewport)!=HENKA_SUCCESS ||
+        henka_camera2d_configure(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},(henka_vec2){0,0},2.0f)!=HENKA_SUCCESS)
+        goto cleanup;
+    for (size_t index=0;index<3;++index)
+    {
+        henka_scene2d_transform planar={{index==1 ? 0.5f : -0.5f,0},0,{1,1},0};
+        items[index].region=(henka_sprite2d_region){2,1,index==0 ? 0U : 1U,0,1,1,1.0f,{0.5f,0.5f},false,false,false};
+        items[index].entity_id=(uint64_t)index+1U;
+        items[index].texture_key=1U; items[index].visible=true;
+        items[index].tint=(henka_vec4){1,1,1,index==2 ? 0.5f : 1.0f};
+        if (index==2) { planar.scale=(henka_vec2){0.5f,0.5f}; items[index].order=1; }
+        if (henka_scene2d_transform_encode(&planar,&items[index].world)!=HENKA_SUCCESS) goto cleanup;
+    }
+    frame.camera=camera; frame.draws=draws; frame.batches=batches;
+    binding=(henka_sprite2d_texture_binding){1,atlas}; frame.textures=&binding; frame.texture_count=1;
+    failure="prepare";
+    if (henka_sprite2d_prepare(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},
+        items,3,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
+        frame.draw_count!=3 || frame.batch_count!=1) goto cleanup;
+    failure="queue ownership";
+    if (henka_engine_submit_sprites2d(engine,&frame)!=HENKA_SUCCESS ||
+        henka_engine_submit_sprites2d(engine,&frame)!=HENKA_ERROR_INVALID_STATE ||
+        henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
+    failure="begin frame";
+    if (henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+    frame_active=true;
+    henka_renderer_clear_frame(engine->renderer);
+    failure="invalid batch must not draw";
+    batches[0].texture_key=99;
+    if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
+    batches[0].texture_key=1;
+    failure="draw";
+    if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS) goto cleanup;
+    failure="atlas and blend readback";
+    {
+        int cx=viewport.x+viewport.width/2,cy=height/2;
+        int half_height=viewport.height/2;
+        if (!read_rgb(cx-half_height/2,cy+half_height*3/8,red) ||
+            !read_rgb(cx+half_height/2,cy,green) ||
+            !read_rgb(cx-half_height/2,cy,mixed) ||
+            !read_rgb(1,1,outside) ||
+            red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5 ||
+            mixed[0]<115 || mixed[0]>200 || mixed[1]<115 || mixed[1]>200 ||
+            abs((int)mixed[0]-(int)mixed[1])>3 || outside[0]>80 || outside[1]>80)
+            goto cleanup;
+    }
+    failure="end frame";
+    if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+    frame_active=false;
+    exit_code=0;
+cleanup:
+    if (frame_active) (void)henka_renderer_abort_frame(engine->renderer);
+    if (atlas) henka_texture_destroy(atlas);
+    if (engine) henka_engine_destroy(engine);
+    if (exit_code) fprintf(stderr,"native sprite batch failed: %s\n",failure);
+    return exit_code;
+}

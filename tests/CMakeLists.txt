@@ -1396,6 +1396,11 @@ if(WIN32 AND HENKA_BUILD_CLIENT)
     target_link_libraries(henka_sprite2d_mesh_tests PRIVATE henka)
     henka_enable_project_warnings(henka_sprite2d_mesh_tests)
     add_test(NAME henka_sprite2d_mesh_tests COMMAND henka_sprite2d_mesh_tests)
+
+    add_executable(henka_sprite2d_renderer_tests test_sprite2d_renderer.c)
+    target_link_libraries(henka_sprite2d_renderer_tests PRIVATE henka opengl32)
+    henka_enable_project_warnings(henka_sprite2d_renderer_tests)
+    add_test(NAME henka_sprite2d_renderer_tests COMMAND henka_sprite2d_renderer_tests)
 endif()
 
 # Source-relative test resources are mirrored into the generated CTest root so
