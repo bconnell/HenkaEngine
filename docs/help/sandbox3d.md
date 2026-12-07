@@ -19,6 +19,7 @@
 - [Open Scene](#open-scene)
 - [Move Scene](#move-scene)
 - [Duplicate Scene](#duplicate-scene)
+- [Delete Scene](#delete-scene)
 - [Unsaved scene changes](#unsaved-scene-changes)
 - [Scripting source panel](#scripting-source-panel)
 - [Physics QA](#physics-qa)
@@ -639,6 +640,17 @@ The operation copies the saved file; if the active scene has unsaved edits,
 those edits remain in the active scene and are not included in the copy. The
 active scene, project startup-scene selection, and current authoring state do
 not change.
+
+### Delete Scene
+
+In Game Authoring, choose **Delete** in Open Scene, select a saved scene, and
+review the confirmation before choosing **Delete Scene**. **Keep Scene** cancels
+without changing the file, catalog, active document, selection, or project
+settings. Confirm removes only the selected `.hscene` from the project. The
+active scene and the configured startup scene cannot be deleted; open another
+scene before deleting the active file, and choose and save a different startup
+scene before deleting the current startup file. Scene deletion is permanent and
+is not available through Undo.
 
 ### Scene save/reload
 

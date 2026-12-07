@@ -323,6 +323,13 @@ henka_result sandbox3d_game_authoring_duplicate_scene(
     const char* project_root,
     const char* source_relative_path,
     const char* destination_relative_path);
+/* Permanently removes one saved scene that is neither active nor referenced
+ * by pending or persisted startup settings. The operation does not alter the
+ * active document or project settings and is not undoable. */
+henka_result sandbox3d_game_authoring_delete_scene(
+    sandbox3d_game_authoring* authoring,
+    const char* project_root,
+    const char* scene_relative_path);
 /* Reports whether the live scene differs from the last successfully saved or
  * loaded scene. The comparison uses the same live-state synchronization and
  * canonical document encoding as Save; an untitled scene is unsaved. */

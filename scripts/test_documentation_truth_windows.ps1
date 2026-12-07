@@ -500,6 +500,24 @@ try {
     Write-Host "[pass] Documentation truth rejected stale path-only Open Scene guidance."
     [System.IO.File]::WriteAllText($helpPath, $helpSource)
 
+    $deleteStartMarker = '### Delete Scene'
+    $deleteEndMarker = '### Scene save/reload'
+    $deleteStart = $helpSource.IndexOf($deleteStartMarker, [StringComparison]::Ordinal)
+    $deleteEnd = $helpSource.IndexOf($deleteEndMarker, [StringComparison]::Ordinal)
+    if ($deleteStart -lt 0 -or
+        $deleteStart -ne $helpSource.LastIndexOf($deleteStartMarker, [StringComparison]::Ordinal) -or
+        $deleteEnd -le $deleteStart -or
+        $deleteEnd -ne $helpSource.LastIndexOf($deleteEndMarker, [StringComparison]::Ordinal)) {
+        throw 'Delete Scene documentation anchors are missing or ambiguous.'
+    }
+    $withoutDeleteScene = $helpSource.Remove($deleteStart, $deleteEnd - $deleteStart)
+    [System.IO.File]::WriteAllText($helpPath, $withoutDeleteScene)
+    if ((Invoke-TruthCheck) -eq 0) {
+        throw "Documentation truth accepted missing Delete Scene user guidance."
+    }
+    Write-Host "[pass] Documentation truth rejected missing Delete Scene guidance."
+    [System.IO.File]::WriteAllText($helpPath, $helpSource)
+
     $currentCapabilitiesPath = Join-Path $probeRoot "docs\current-capabilities.md"
     $currentCapabilitiesSource = [System.IO.File]::ReadAllText($currentCapabilitiesPath)
     [System.IO.File]::AppendAllText(

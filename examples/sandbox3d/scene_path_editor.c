@@ -1,6 +1,7 @@
 #include "scene_path_editor.h"
 #include "project_path.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -142,6 +143,10 @@ henka_result sandbox3d_scene_path_editor_begin(
     memset(editor->relative_path, 0, sizeof(editor->relative_path));
     memset(editor->selected_source_relative_path, 0,
         sizeof(editor->selected_source_relative_path));
+    memset(editor->selected_catalog_relative_path, 0,
+        sizeof(editor->selected_catalog_relative_path));
+    memset(editor->delete_confirmation_relative_path, 0,
+        sizeof(editor->delete_confirmation_relative_path));
     editor->mode = mode;
     editor->catalog_page = 0U;
     editor->catalog_result = mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_SAVE_AS
@@ -191,7 +196,36 @@ henka_result sandbox3d_scene_path_editor_refresh_catalog(
             (editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_MOVE ||
              editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_DUPLICATE) &&
             editor->selected_source_relative_path[0] != '\0';
+        const bool catalog_path_selected =
+            editor->mode == SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN &&
+            editor->selected_catalog_relative_path[0] != '\0';
         const char* selected_source_match = NULL;
+        const char* selected_catalog_match = NULL;
+        if (catalog_path_selected)
+        {
+            size_t index;
+            for (index = 0U; index < candidate->count; ++index)
+            {
+                bool same_path = false;
+                result = sandbox3d_project_path_equal(
+                    candidate->entries[index].relative_path,
+                    editor->selected_catalog_relative_path,
+                    &same_path);
+                if (result != HENKA_SUCCESS)
+                {
+                    free(candidate);
+                    editor->catalog_result = result;
+                    editor->catalog_stale = editor->catalog != NULL;
+                    return result;
+                }
+                if (same_path)
+                {
+                    selected_catalog_match =
+                        candidate->entries[index].relative_path;
+                    break;
+                }
+            }
+        }
         if (source_selected)
         {
             size_t index;
@@ -243,6 +277,27 @@ henka_result sandbox3d_scene_path_editor_refresh_catalog(
             {
                 memset(editor->selected_source_relative_path, 0,
                     sizeof(editor->selected_source_relative_path));
+            }
+        }
+        if (catalog_path_selected)
+        {
+            if (selected_catalog_match != NULL)
+            {
+                const size_t selected_length =
+                    strlen(selected_catalog_match);
+                memcpy(editor->selected_catalog_relative_path,
+                    selected_catalog_match, selected_length + 1U);
+                memcpy(editor->relative_path,
+                    selected_catalog_match, selected_length + 1U);
+            }
+            else
+            {
+                memset(editor->selected_catalog_relative_path, 0,
+                    sizeof(editor->selected_catalog_relative_path));
+                memset(editor->relative_path, 0,
+                    sizeof(editor->relative_path));
+                sandbox3d_scene_path_editor_cancel_delete_confirmation(
+                    editor);
             }
         }
     }
@@ -325,6 +380,378 @@ henka_result sandbox3d_scene_path_editor_select_source(
         }
     }
     return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+henka_result sandbox3d_scene_path_editor_begin_delete_confirmation(
+    sandbox3d_scene_path_editor* editor,
+    const char* project_root)
+{
+    bool selected_path_matches = false;
+    henka_result result;
+    size_t path_length;
+
+    if (editor == NULL || !editor->open ||
+        editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN ||
+        editor->selected_catalog_relative_path[0] == '\0')
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    result = sandbox3d_scene_path_editor_refresh_catalog(editor, project_root);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (editor->selected_catalog_relative_path[0] == '\0' ||
+        editor->catalog == NULL || editor->catalog_stale ||
+        editor->catalog_result != HENKA_SUCCESS)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    result = sandbox3d_project_path_equal(
+        editor->relative_path,
+        editor->selected_catalog_relative_path,
+        &selected_path_matches);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (!selected_path_matches)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    path_length = strlen(editor->selected_catalog_relative_path);
+    if (path_length >= sizeof(editor->delete_confirmation_relative_path))
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    memcpy(editor->delete_confirmation_relative_path,
+        editor->selected_catalog_relative_path, path_length + 1U);
+    editor->delete_confirmation_active = true;
+    return HENKA_SUCCESS;
+}
+
+void sandbox3d_scene_path_editor_cancel_delete_confirmation(
+    sandbox3d_scene_path_editor* editor)
+{
+    if (editor != NULL)
+    {
+        editor->delete_confirmation_active = false;
+        memset(editor->delete_confirmation_relative_path, 0,
+            sizeof(editor->delete_confirmation_relative_path));
+    }
+}
+
+henka_result sandbox3d_scene_path_editor_finish_delete_confirmation(
+    sandbox3d_scene_path_editor* editor,
+    const char* project_root)
+{
+    if (editor == NULL || !editor->open ||
+        editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN ||
+        !editor->delete_confirmation_active)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    sandbox3d_scene_path_editor_cancel_delete_confirmation(editor);
+    memset(editor->selected_catalog_relative_path, 0,
+        sizeof(editor->selected_catalog_relative_path));
+    memset(editor->relative_path, 0, sizeof(editor->relative_path));
+    return sandbox3d_scene_path_editor_refresh_catalog(editor, project_root);
+}
+
+static size_t sandbox3d_scene_path_editor_utf8_sequence_length(
+    unsigned char lead)
+{
+    if (lead < 0x80U)
+    {
+        return 1U;
+    }
+    if ((lead & 0xE0U) == 0xC0U)
+    {
+        return 2U;
+    }
+    if ((lead & 0xF0U) == 0xE0U)
+    {
+        return 3U;
+    }
+    if ((lead & 0xF8U) == 0xF0U)
+    {
+        return 4U;
+    }
+    return 1U;
+}
+
+static henka_result sandbox3d_scene_path_editor_wrap_confirmation_path(
+    const henka_ui_context* ui,
+    const char* path,
+    int maximum_width,
+    size_t* out_starts,
+    size_t* out_lengths,
+    size_t line_capacity,
+    size_t* out_line_count)
+{
+    const size_t path_length = strlen(path);
+    size_t offset = 0U;
+    size_t line_count = 0U;
+
+    if (ui == NULL || path == NULL || path_length == 0U ||
+        out_starts == NULL || out_lengths == NULL || out_line_count == NULL ||
+        maximum_width <= 0)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    while (offset < path_length)
+    {
+        const size_t line_start = offset;
+        size_t cursor = offset;
+        size_t line_end = offset;
+        while (cursor < path_length)
+        {
+            size_t sequence_length =
+                sandbox3d_scene_path_editor_utf8_sequence_length(
+                    (unsigned char)path[cursor]);
+            size_t candidate_length;
+            int measured_width = 0;
+            int measured_height = 0;
+            char candidate[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+            henka_result result;
+
+            if (sequence_length > path_length - cursor)
+            {
+                sequence_length = 1U;
+            }
+            candidate_length = cursor + sequence_length - line_start;
+            if (candidate_length >= sizeof(candidate))
+            {
+                return HENKA_ERROR_LIMIT;
+            }
+            memcpy(candidate, path + line_start, candidate_length);
+            candidate[candidate_length] = '\0';
+            result = henka_ui_measure_text_for_context(
+                ui, candidate, 1.0f, &measured_width, &measured_height);
+            if (result != HENKA_SUCCESS)
+            {
+                return result;
+            }
+            if (measured_width > maximum_width)
+            {
+                break;
+            }
+            cursor += sequence_length;
+            line_end = cursor;
+        }
+        if (line_end == line_start || line_count >= line_capacity)
+        {
+            return HENKA_ERROR_LIMIT;
+        }
+        out_starts[line_count] = line_start;
+        out_lengths[line_count] = line_end - line_start;
+        ++line_count;
+        offset = line_end;
+    }
+    *out_line_count = line_count;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_path_editor_draw_delete_confirmation(
+    sandbox3d_scene_path_editor* editor,
+    henka_ui_context* ui,
+    int content_width,
+    int content_height,
+    sandbox3d_scene_path_editor_delete_confirmation_layout* out_layout,
+    sandbox3d_scene_path_editor_action* out_action)
+{
+    const float padding = 20.0f;
+    const float gap = 8.0f;
+    const float button_height = 40.0f;
+    const float available_width = (float)content_width - 32.0f;
+    const float maximum_height = (float)content_height - 32.0f;
+    const float width = fminf(720.0f, available_width);
+    const float left = ((float)content_width - width) * 0.5f;
+    const int text_width = (int)(width - padding * 2.0f);
+    size_t line_starts[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    size_t line_lengths[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    size_t line_count = 0U;
+    int font_width = 0;
+    int font_height = 0;
+    float line_height;
+    float path_top = 126.0f;
+    float required_height;
+    float top;
+    float button_y;
+    float button_width;
+    bool path_fits = false;
+    henka_result wrap_result;
+    size_t line;
+
+    if (out_action != NULL)
+    {
+        *out_action = SANDBOX3D_SCENE_PATH_EDITOR_ACTION_NONE;
+    }
+    if (out_layout != NULL)
+    {
+        memset(out_layout, 0, sizeof(*out_layout));
+    }
+    if (editor == NULL || !editor->open ||
+        editor->mode != SANDBOX3D_SCENE_PATH_EDITOR_MODE_OPEN ||
+        !editor->delete_confirmation_active ||
+        editor->delete_confirmation_relative_path[0] == '\0' ||
+        ui == NULL || out_layout == NULL || out_action == NULL ||
+        content_width <= 0 || content_height <= 0)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    wrap_result = henka_ui_measure_text_for_context(
+        ui, "Hg", 1.0f, &font_width, &font_height);
+    if (wrap_result == HENKA_SUCCESS)
+    {
+        wrap_result = sandbox3d_scene_path_editor_wrap_confirmation_path(
+            ui,
+            editor->delete_confirmation_relative_path,
+            text_width,
+            line_starts,
+            line_lengths,
+            sizeof(line_starts) / sizeof(line_starts[0]),
+            &line_count);
+    }
+    line_height = fmaxf(20.0f, (float)font_height + 6.0f);
+    required_height = path_top + (float)line_count * line_height + 72.0f;
+    path_fits = wrap_result == HENKA_SUCCESS && width >= 280.0f &&
+        required_height <= maximum_height;
+
+    if (!path_fits)
+    {
+        const float compact_height = fminf(220.0f, maximum_height);
+        henka_ui_rect panel;
+        if (width < 220.0f || compact_height < 130.0f)
+        {
+            return HENKA_ERROR_LIMIT;
+        }
+        top = ((float)content_height - compact_height) * 0.5f;
+        panel = (henka_ui_rect){left, top, width, compact_height};
+        out_layout->panel = panel;
+        out_layout->cancel_button = (henka_ui_rect){
+            left + (width - fminf(220.0f, width - padding * 2.0f)) * 0.5f,
+            top + compact_height - padding - button_height,
+            fminf(220.0f, width - padding * 2.0f),
+            button_height};
+        wrap_result = henka_ui_overlay_rect(
+            ui,
+            (henka_ui_rect){0.0f, 0.0f,
+                (float)content_width, (float)content_height},
+            (henka_vec4){0.0f, 0.0f, 0.0f, 0.62f});
+        if (wrap_result != HENKA_SUCCESS)
+        {
+            return wrap_result;
+        }
+        wrap_result = henka_ui_panel(ui, panel, "Delete Scene");
+        if (wrap_result != HENKA_SUCCESS)
+        {
+            return wrap_result;
+        }
+        wrap_result = henka_ui_label(
+            ui, left + padding, top + 62.0f, 1.0f,
+            "The full path does not fit at this size.");
+        if (wrap_result == HENKA_SUCCESS)
+        {
+            wrap_result = henka_ui_label(
+                ui, left + padding, top + 86.0f, 1.0f,
+                "Resize the editor to review the scene path.");
+        }
+        if (wrap_result != HENKA_SUCCESS)
+        {
+            return wrap_result;
+        }
+        out_layout->confirm_available = false;
+        if (henka_ui_button(
+                ui, "game_authoring_delete_scene_keep",
+                out_layout->cancel_button, "Keep Scene"))
+        {
+            *out_action =
+                SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL_DELETE;
+        }
+        return HENKA_SUCCESS;
+    }
+
+    top = ((float)content_height - required_height) * 0.5f;
+    out_layout->panel = (henka_ui_rect){left, top, width, required_height};
+    button_y = top + required_height - padding - button_height;
+    button_width = (width - padding * 2.0f - gap) * 0.5f;
+    out_layout->confirm_button = (henka_ui_rect){
+        left + padding, button_y, button_width, button_height};
+    out_layout->cancel_button = (henka_ui_rect){
+        left + padding + button_width + gap,
+        button_y, button_width, button_height};
+    out_layout->path_line_count = line_count;
+    out_layout->confirm_available = true;
+
+    wrap_result = henka_ui_overlay_rect(
+        ui,
+        (henka_ui_rect){0.0f, 0.0f,
+            (float)content_width, (float)content_height},
+        (henka_vec4){0.0f, 0.0f, 0.0f, 0.62f});
+    if (wrap_result != HENKA_SUCCESS)
+    {
+        return wrap_result;
+    }
+    wrap_result = henka_ui_panel(
+        ui, out_layout->panel, "Delete Scene");
+    if (wrap_result != HENKA_SUCCESS)
+    {
+        return wrap_result;
+    }
+    wrap_result = henka_ui_label(
+        ui, left + padding, top + 56.0f, 1.0f,
+        "Permanently delete this project scene?");
+    if (wrap_result == HENKA_SUCCESS)
+    {
+        wrap_result = henka_ui_label(
+            ui, left + padding, top + 78.0f, 1.0f,
+            "This action cannot be undone.");
+    }
+    if (wrap_result == HENKA_SUCCESS)
+    {
+        wrap_result = henka_ui_label(
+            ui, left + padding, top + 102.0f, 1.0f,
+            "Selected scene path:");
+    }
+    if (wrap_result != HENKA_SUCCESS)
+    {
+        return wrap_result;
+    }
+    for (line = 0U; line < line_count; ++line)
+    {
+        char line_text[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        memcpy(line_text,
+            editor->delete_confirmation_relative_path + line_starts[line],
+            line_lengths[line]);
+        line_text[line_lengths[line]] = '\0';
+        wrap_result = henka_ui_label(
+            ui,
+            left + padding,
+            top + path_top + (float)line * line_height,
+            1.0f,
+            line_text);
+        if (wrap_result != HENKA_SUCCESS)
+        {
+            return wrap_result;
+        }
+    }
+    if (henka_ui_button(
+            ui, "game_authoring_delete_scene_confirm",
+            out_layout->confirm_button, "Delete Scene"))
+    {
+        *out_action =
+            SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CONFIRM_DELETE;
+    }
+    else if (henka_ui_button(
+                 ui, "game_authoring_delete_scene_keep",
+                 out_layout->cancel_button, "Keep Scene"))
+    {
+        *out_action =
+            SANDBOX3D_SCENE_PATH_EDITOR_ACTION_CANCEL_DELETE;
+    }
+    return HENKA_SUCCESS;
 }
 
 void sandbox3d_scene_path_editor_get_catalog_state(
@@ -417,6 +844,32 @@ henka_result sandbox3d_scene_path_editor_get_visible_catalog_entry(
         ++filtered_index;
     }
     return HENKA_ERROR_LIMIT;
+}
+
+static bool sandbox3d_scene_path_editor_selected_catalog_entry_is_visible(
+    const sandbox3d_scene_path_editor* editor)
+{
+    size_t row;
+    if (editor == NULL ||
+        editor->selected_catalog_relative_path[0] == '\0')
+    {
+        return false;
+    }
+    for (row = 0U;
+         row < SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS;
+         ++row)
+    {
+        const char* visible_path = NULL;
+        if (sandbox3d_scene_path_editor_get_visible_catalog_entry(
+                editor, row, &visible_path) == HENKA_SUCCESS &&
+            visible_path != NULL &&
+            strcmp(visible_path,
+                editor->selected_catalog_relative_path) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 henka_result sandbox3d_scene_path_editor_get_catalog_signature(
@@ -666,6 +1119,12 @@ henka_result sandbox3d_scene_path_editor_draw(
     {
         return result;
     }
+    if (text_changed && opening_scene)
+    {
+        memset(editor->selected_catalog_relative_path, 0,
+            sizeof(editor->selected_catalog_relative_path));
+        sandbox3d_scene_path_editor_cancel_delete_confirmation(editor);
+    }
     if (text_changed && !selecting_source)
     {
         editor->catalog_page = 0U;
@@ -755,6 +1214,13 @@ henka_result sandbox3d_scene_path_editor_draw(
                         duplicating_scene ? "[Copy source] %s" : "[Source] %s",
                         selected_path);
                 }
+                else if (opening_scene &&
+                         strcmp(selected_path,
+                             editor->selected_catalog_relative_path) == 0)
+                {
+                    (void)snprintf(row_label, sizeof(row_label),
+                        "[Selected] %s", selected_path);
+                }
                 else
                 {
                     (void)snprintf(row_label, sizeof(row_label), "%s",
@@ -793,8 +1259,17 @@ henka_result sandbox3d_scene_path_editor_draw(
                     }
                     else
                     {
+                        const size_t selected_path_length =
+                            strlen(selected_path);
                         memcpy(editor->relative_path, selected_path,
-                            strlen(selected_path) + 1U);
+                            selected_path_length + 1U);
+                        if (opening_scene)
+                        {
+                            memcpy(editor->selected_catalog_relative_path,
+                                selected_path, selected_path_length + 1U);
+                            sandbox3d_scene_path_editor_cancel_delete_confirmation(
+                                editor);
+                        }
                     }
                 }
             }
@@ -852,6 +1327,37 @@ henka_result sandbox3d_scene_path_editor_draw(
                 {
                     return result;
                 }
+            }
+        }
+    }
+
+    if (opening_scene && layout->path_catalog_visible_entry_count > 0U)
+    {
+        if (sandbox3d_scene_path_editor_selected_catalog_entry_is_visible(
+                editor))
+        {
+            if (henka_ui_button(
+                    ui,
+                    "game_authoring_open_scene_delete",
+                    layout->path_delete_button,
+                    "Delete"))
+            {
+                *out_action =
+                    SANDBOX3D_SCENE_PATH_EDITOR_ACTION_REQUEST_DELETE;
+                return HENKA_SUCCESS;
+            }
+        }
+        else
+        {
+            result = henka_ui_label(
+                ui,
+                layout->path_delete_button.x + 2.0f,
+                layout->path_delete_button.y + 4.0f,
+                1.0f,
+                "Select");
+            if (result != HENKA_SUCCESS)
+            {
+                return result;
             }
         }
     }

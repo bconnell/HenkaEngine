@@ -87,6 +87,7 @@ function Get-SceneOpenCatalogControls {
         'catalog_page_count', 'catalog_result', 'catalog_stale', 'refresh_rect',
         'row0_rect', 'row0_path', 'row1_rect', 'row1_path', 'row2_rect',
         'row2_path', 'previous_rect', 'page_rect', 'next_rect')
+    if ($Mode -eq 'open') { $requiredFields += 'delete_rect' }
     foreach ($fieldName in $requiredFields) {
         $property = $fields.PSObject.Properties[$fieldName]
         if ($null -eq $property -or [string]::IsNullOrWhiteSpace([string]$property.Value)) {
@@ -120,7 +121,7 @@ function Get-SceneOpenCatalogControls {
 
     $rectangleFields = @(
         'path_rect', 'confirm_rect', 'cancel_rect', 'startup_rect',
-        'refresh_rect', 'row0_rect', 'row1_rect', 'row2_rect',
+        'refresh_rect', 'delete_rect', 'row0_rect', 'row1_rect', 'row2_rect',
         'previous_rect', 'page_rect', 'next_rect')
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
     $numberStyles = [System.Globalization.NumberStyles]::Float
@@ -147,7 +148,8 @@ function Get-SceneOpenCatalogControls {
         -RectangleMappings @(
             'path_rect=path', 'confirm_rect=confirm', 'cancel_rect=cancel',
             'startup_rect=startup',
-            'refresh_rect=refresh', 'row0_rect=row0', 'row1_rect=row1',
+            'refresh_rect=refresh', 'delete_rect=delete',
+            'row0_rect=row0', 'row1_rect=row1',
             'row2_rect=row2', 'previous_rect=previous', 'page_rect=page',
             'next_rect=next')
     if ($null -eq $geometry) { return $null }
@@ -194,6 +196,12 @@ function Get-SceneOpenCatalogControls {
             Y = Convert-HenkaAutomationNumber $geometry.Groups['cancel_y'].Value
             Width = Convert-HenkaAutomationNumber $geometry.Groups['cancel_width'].Value
             Height = Convert-HenkaAutomationNumber $geometry.Groups['cancel_height'].Value
+        }
+        Delete = [pscustomobject]@{
+            X = Convert-HenkaAutomationNumber $geometry.Groups['delete_x'].Value
+            Y = Convert-HenkaAutomationNumber $geometry.Groups['delete_y'].Value
+            Width = Convert-HenkaAutomationNumber $geometry.Groups['delete_width'].Value
+            Height = Convert-HenkaAutomationNumber $geometry.Groups['delete_height'].Value
         }
         Previous = [pscustomobject]@{
             X = Convert-HenkaAutomationNumber $geometry.Groups['previous_x'].Value
@@ -680,6 +688,345 @@ function Invoke-HenkaPackagedDuplicateSceneWorkflow {
     Write-Output '[pass] Packaged Duplicate Scene copied the selected saved scene through the real editor; active document, source bytes, and manifest remained unchanged.'
 }
 
+function Invoke-HenkaPackagedDeleteSceneWorkflow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][hashtable]$Context)
+
+    $runtimeRoot = [System.IO.Path]::GetFullPath([string]$Context.RuntimeDirectory).TrimEnd('\') + '\'
+    $projectManifestPath = [System.IO.Path]::GetFullPath([string]$Context.ProjectManifestPath)
+    $projectRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $projectManifestPath))
+    $projectPrefix = $projectRoot.TrimEnd('\') + '\'
+    $targetRelativePath = 'GoldenPathDuplicateScene.hscene'
+    $targetFullPath = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $targetRelativePath))
+    $savedScenePath = [System.IO.Path]::GetFullPath([string]$Context.SavedScenePath)
+    if (-not $projectManifestPath.StartsWith($runtimeRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $targetFullPath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $savedScenePath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $targetFullPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $projectManifestPath -PathType Leaf)) {
+        throw '[HARNESS/PREFLIGHT] The Delete Scene fixture or manifest was missing or outside the owned packaged project.'
+    }
+
+    $manifestHash = (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash
+    if ($manifestHash -ne [string]$Context.ProjectManifestHash) {
+        throw '[HARNESS/PREFLIGHT] The packaged project manifest changed before Delete Scene validation.'
+    }
+    $manifestText = Get-Content -LiteralPath $projectManifestPath -Raw
+    $startupMatch = [Regex]::Match($manifestText, '(?m)^startup_scene=(?<path>[^\r\n]+)$')
+    if (-not $startupMatch.Success -or
+        [string]::Equals($startupMatch.Groups['path'].Value, $targetRelativePath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw '[HARNESS/PREFLIGHT] Delete Scene target is missing startup-scene evidence or is the configured startup scene.'
+    }
+    $targetHash = (Get-FileHash -LiteralPath $targetFullPath -Algorithm SHA256).Hash
+    $sourceHash = (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash
+    if ($targetHash -ne $sourceHash) {
+        throw '[HARNESS/PREFLIGHT] The run-owned deletion target no longer matches the saved scene used to create it.'
+    }
+
+    $sceneSnapshot = @{}
+    foreach ($sceneFile in @(Get-ChildItem -LiteralPath $projectRoot -Filter '*.hscene' -File -Recurse)) {
+        $fullPath = [System.IO.Path]::GetFullPath($sceneFile.FullName)
+        if (-not $fullPath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw '[HARNESS/PREFLIGHT] Scene inventory encountered a path outside the packaged project.'
+        }
+        $relative = $fullPath.Substring($projectPrefix.Length).Replace('\', '/')
+        $sceneSnapshot[$relative] = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
+    }
+    if (-not $sceneSnapshot.ContainsKey($targetRelativePath) -or $sceneSnapshot.Count -lt 2) {
+        throw '[HARNESS/PREFLIGHT] The owned scene snapshot did not include both the target and a preserved scene.'
+    }
+
+    $beforeActionLine = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*$'
+    $beforeActionFields = if ($null -ne $beforeActionLine) {
+        ConvertFrom-HenkaSceneDocumentActionControlsLine -Line $beforeActionLine.Value
+    }
+    else { $null }
+    $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
+    $details = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    $activeSceneRelativePath = if ($null -ne $beforeActionFields) {
+        [string]$beforeActionFields.active_path
+    }
+    else { '' }
+    if ($null -eq $beforeActionFields -or $null -eq $actions -or $null -eq $details -or
+        -not (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath $activeSceneRelativePath `
+            -TargetRelativePath $targetRelativePath `
+            -KnownScenePaths @($sceneSnapshot.Keys))) {
+        throw "[HARNESS/PREFLIGHT] Product telemetry must identify a saved active scene distinct from the Delete Scene target; active='$activeSceneRelativePath' target='$targetRelativePath'."
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $details.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $details.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $details.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $details.Groups['height'].Value
+    }
+    $openButton = ConvertFrom-HenkaAutomationGeometryRectangle `
+        -Geometry $actions -Prefix 'open_scene'
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $openButton -Panel $panel)) {
+        throw '[PRODUCT/LAYOUT] The product-reported Open Scene hit target was outside visible Object Details.'
+    }
+
+    $openOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($openButton.X + ($openButton.Width * 0.5)) `
+        -Y ($openButton.Y + ($openButton.Height * 0.5))
+    $openPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls ' +
+        '(?=[^\r\n]*\bvisible=1(?:\s|$))(?=[^\r\n]*\bmode=open(?:\s|$))[^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $openPattern `
+            -StartingOffset $openOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/OPEN_SCENE] The real Open Scene control did not open the scene catalog.'
+    }
+    $details = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    $catalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode 'open'
+    if ($null -eq $details -or $null -eq $catalog -or $catalog.Result -ne 0 -or
+        $catalog.Stale -ne 0 -or $catalog.Count -ne $sceneSnapshot.Count) {
+        throw '[PRODUCT/OPEN_SCENE] The current packaged scene catalog was not valid before deletion.'
+    }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $details.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $details.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $details.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $details.Groups['height'].Value
+    }
+    $deleteButton = $catalog.Delete
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $deleteButton -Panel $panel)) {
+        throw '[PRODUCT/LAYOUT] The selected Open Scene Delete hit target was outside visible Object Details.'
+    }
+
+    $selected = Invoke-SceneOpenCatalogSelection -Context $Context `
+        -RelativePath $targetRelativePath -Panel $panel -Mode 'open'
+    if ($selected.RelativePath -ne $targetRelativePath -or $selected.Result -ne 0 -or $selected.Stale -ne 0) {
+        throw '[PRODUCT/SELECTION] A real scene-row click did not select the intended run-owned deletion target.'
+    }
+    $selectionScreenshot = Join-Path $Context.RuntimeDirectory 'delete-scene-selected-target.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene selected target' `
+        -DestinationPath $selectionScreenshot
+
+    $requestOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($selected.Delete.X + ($selected.Delete.Width * 0.5)) `
+        -Y ($selected.Delete.Y + ($selected.Delete.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern ('(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_request result=0 confirmation_active=1 selected_path=' + [Regex]::Escape($targetRelativePath) + '\.$') `
+            -StartingOffset $requestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_REQUEST] The real Delete Scene control did not open confirmation for the selected target.'
+    }
+    $confirmationPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 [^\r\n]*$'
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $confirmationPattern `
+            -StartingOffset $requestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_CONFIRMATION] The product did not report its active deletion confirmation.'
+    }
+    $confirmationLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $confirmationPattern
+    $confirmation = if ($null -ne $confirmationLine) {
+        ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $confirmationLine.Value
+    }
+    else { $null }
+    if ($null -eq $confirmation -or $confirmation.Target -ne $targetRelativePath -or
+        $confirmation.ConfirmAvailable -ne 1 -or
+        -not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $confirmation.Confirm -Panel $confirmation.Panel) -or
+        -not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $confirmation.Keep -Panel $confirmation.Panel)) {
+        throw '[PRODUCT/DELETE_CONFIRMATION] The confirmation did not expose the correct target and current in-panel Confirm/Keep controls.'
+    }
+    $confirmScreenshot = Join-Path $Context.RuntimeDirectory 'delete-scene-confirmation.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene confirmation' `
+        -DestinationPath $confirmScreenshot
+
+    $cancelOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($confirmation.Keep.X + ($confirmation.Keep.Width * 0.5)) `
+        -Y ($confirmation.Keep.Y + ($confirmation.Keep.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=cancel [^\r\n]*$' `
+            -StartingOffset $cancelOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_CANCEL] The real Keep Scene action did not cancel deletion.'
+    }
+    $cancelLine = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=cancel [^\r\n]*$'
+    $deleteResultFields = @('action', 'result', 'deleted', 'target', 'active_path', 'object_count', 'selected_entity')
+    $cancelFields = if ($null -ne $cancelLine) {
+        ConvertFrom-HenkaAutomationDiagnosticFields -Line $cancelLine.Value `
+            -EventName 'scene_delete_result' -FieldNames $deleteResultFields `
+            -RequiredFieldNames $deleteResultFields
+    }
+    else { $null }
+    if ($null -eq $cancelFields -or $cancelFields.result -ne '0' -or
+        $cancelFields.deleted -ne '0' -or $cancelFields.target -ne $targetRelativePath -or
+        $cancelFields.active_path -ne $beforeActionFields.active_path -or
+        $cancelFields.object_count -ne $beforeActionFields.document_object_count -or
+        $cancelFields.selected_entity -ne $beforeActionFields.selected_entity -or
+        -not (Test-Path -LiteralPath $targetFullPath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $targetFullPath -Algorithm SHA256).Hash -ne $targetHash -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash) {
+        throw '[PRODUCT/DELETE_CANCEL] Cancel failed to preserve the target, manifest, active scene, document count, or selection.'
+    }
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $openPattern `
+            -StartingOffset $cancelOffset -TimeoutMilliseconds 10000)) {
+        throw '[HARNESS/GEOMETRY] The real picker did not re-report current geometry after the modal closed.'
+    }
+    $cancelledCatalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode 'open'
+    $cancelledTargetVisible = $false
+    if ($null -ne $cancelledCatalog) {
+        foreach ($row in $cancelledCatalog.Rows) {
+            if ([string]::Equals(
+                    [string]$row.Path,
+                    $targetRelativePath,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                $cancelledTargetVisible = $true
+                break
+            }
+        }
+    }
+    if ($null -eq $cancelledCatalog -or $cancelledCatalog.Result -ne 0 -or
+        $cancelledCatalog.Stale -ne 0 -or
+        $cancelledCatalog.Count -ne $selected.Count -or
+        $cancelledCatalog.Page -ne $selected.Page -or
+        $cancelledCatalog.PageCount -ne $selected.PageCount -or
+        -not [string]::Equals(
+            [string]$cancelledCatalog.RelativePath,
+            $targetRelativePath,
+            [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $cancelledTargetVisible) {
+        throw '[PRODUCT/DELETE_CANCEL] Cancel did not restore the selected target in the unchanged scene catalog.'
+    }
+    $cancelScreenshot = Join-Path $Context.RuntimeDirectory 'delete-scene-cancelled.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene canceled without changing the target' `
+        -DestinationPath $cancelScreenshot
+
+    $confirmRequestOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($cancelledCatalog.Delete.X + ($cancelledCatalog.Delete.Width * 0.5)) `
+        -Y ($cancelledCatalog.Delete.Y + ($cancelledCatalog.Delete.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern ('(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_request result=0 confirmation_active=1 selected_path=' + [Regex]::Escape($targetRelativePath) + '\.$') `
+            -StartingOffset $confirmRequestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_REQUEST] A fresh real Delete click did not reopen confirmation after Cancel.'
+    }
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $confirmationPattern `
+            -StartingOffset $confirmRequestOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/DELETE_CONFIRMATION] The second confirmation did not report current product geometry.'
+    }
+    $confirmationLine = Get-LastLogRegexMatch -Path $Context.StdoutPath -Pattern $confirmationPattern
+    $confirmation = if ($null -ne $confirmationLine) {
+        ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $confirmationLine.Value
+    }
+    else { $null }
+    if ($null -eq $confirmation -or $confirmation.Target -ne $targetRelativePath -or
+        $confirmation.ConfirmAvailable -ne 1 -or
+        -not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $confirmation.Confirm -Panel $confirmation.Panel)) {
+        throw '[PRODUCT/DELETE_CONFIRMATION] The second confirmation target or current Confirm geometry was invalid.'
+    }
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene confirmation before commit' `
+        -DestinationPath (Join-Path $Context.RuntimeDirectory 'delete-scene-confirm-before.png')
+
+    $deleteOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($confirmation.Confirm.X + ($confirmation.Confirm.Width * 0.5)) `
+        -Y ($confirmation.Confirm.Y + ($confirmation.Confirm.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=confirm [^\r\n]*$' `
+            -StartingOffset $deleteOffset -TimeoutMilliseconds 15000)) {
+        throw '[PRODUCT/DELETE_CONFIRM] The real confirmation action produced no deletion result.'
+    }
+    $deleteLine = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_delete_result action=confirm [^\r\n]*$'
+    $deleteFields = if ($null -ne $deleteLine) {
+        ConvertFrom-HenkaAutomationDiagnosticFields -Line $deleteLine.Value `
+            -EventName 'scene_delete_result' -FieldNames $deleteResultFields `
+            -RequiredFieldNames $deleteResultFields
+    }
+    else { $null }
+    if ($null -eq $deleteFields) {
+        throw '[PRODUCT/DELETE_RESULT_TELEMETRY] The confirmation result omitted or malformed required fields, including the authoritative selected entity.'
+    }
+    if ($deleteFields.result -ne '0' -or
+        $deleteFields.deleted -ne '1' -or $deleteFields.target -ne $targetRelativePath -or
+        $deleteFields.active_path -ne $beforeActionFields.active_path -or
+        $deleteFields.object_count -ne $beforeActionFields.document_object_count -or
+        $deleteFields.selected_entity -ne $beforeActionFields.selected_entity -or
+        (Test-Path -LiteralPath $targetFullPath) -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash -or
+        (Get-FileHash -LiteralPath $savedScenePath -Algorithm SHA256).Hash -ne $sourceHash) {
+        throw '[PRODUCT/DELETE_CONFIRM] Confirm did not delete only the selected scene while preserving the active document and manifest.'
+    }
+    $remainingScenes = @(Get-ChildItem -LiteralPath $projectRoot -Filter '*.hscene' -File -Recurse)
+    if ($remainingScenes.Count -ne ($sceneSnapshot.Count - 1)) {
+        throw '[PRODUCT/DELETE_CONFIRM] The project scene-file count did not decrease by exactly one.'
+    }
+    foreach ($relative in $sceneSnapshot.Keys) {
+        if ([string]::Equals($relative, $targetRelativePath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $remainingPath = [System.IO.Path]::GetFullPath((Join-Path $projectRoot ($relative -replace '/', '\')))
+        if (-not $remainingPath.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $remainingPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $remainingPath -Algorithm SHA256).Hash -ne $sceneSnapshot[$relative]) {
+            throw "[PRODUCT/DELETE_CONFIRM] A preserved scene changed or disappeared: $relative"
+        }
+    }
+
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath -Pattern $openPattern `
+            -StartingOffset $deleteOffset -TimeoutMilliseconds 10000)) {
+        throw '[HARNESS/GEOMETRY] The product did not report its refreshed catalog after deletion.'
+    }
+    $deletedCatalog = Get-SceneOpenCatalogControls -Path $Context.StdoutPath -Mode 'open'
+    $deletedTargetRows = @()
+    if ($null -ne $deletedCatalog) {
+        $deletedTargetRows = @($deletedCatalog.Rows | Where-Object { $_.Path -eq $targetRelativePath })
+    }
+    if ($null -eq $deletedCatalog -or $deletedCatalog.Count -ne ($sceneSnapshot.Count - 1) -or
+        $deletedTargetRows.Count -ne 0) {
+        throw '[PRODUCT/DELETE_CONFIRM] The refreshed product catalog still exposed the deleted target or an incorrect count.'
+    }
+    $deletedScreenshot = Join-Path $Context.RuntimeDirectory 'delete-scene-complete.png'
+    $null = Save-HenkaProductFramebufferScreenshot -Process $Context.Process `
+        -StdoutPath $Context.StdoutPath -CaptureDirectory $Context.FrameCaptureDirectory `
+        -RequestFile $Context.FrameCaptureRequestPath -Description 'Packaged Delete Scene completed with the active scene preserved' `
+        -DestinationPath $deletedScreenshot
+
+    $cancelButton = $deletedCatalog.Cancel
+    $details = Get-DetailsPanelGeometry -Path $Context.StdoutPath
+    if ($null -eq $details) { throw '[PRODUCT/LAYOUT] Current Object Details geometry was unavailable before closing Open Scene.' }
+    $panel = [pscustomobject]@{
+        X = Convert-HenkaAutomationNumber $details.Groups['x'].Value
+        Y = Convert-HenkaAutomationNumber $details.Groups['y'].Value
+        Width = Convert-HenkaAutomationNumber $details.Groups['width'].Value
+        Height = Convert-HenkaAutomationNumber $details.Groups['height'].Value
+    }
+    if (-not (Test-HenkaSceneWorkflowRectInsidePanel -Rectangle $cancelButton -Panel $panel)) {
+        throw '[PRODUCT/LAYOUT] The current Open Scene Cancel hit target was outside visible Object Details.'
+    }
+    $closeOffset = Get-FileLengthSafe -Path $Context.StdoutPath
+    Send-HenkaAutomationClickAt -EventPath $Context.AutomationInputPath `
+        -X ($cancelButton.X + ($cancelButton.Width * 0.5)) `
+        -Y ($cancelButton.Y + ($cancelButton.Height * 0.5))
+    if (-not (Wait-FileContainsAfterOffset -Path $Context.StdoutPath `
+            -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*$' `
+            -StartingOffset $closeOffset -TimeoutMilliseconds 10000)) {
+        throw '[PRODUCT/OPEN_SCENE] Cancel did not return to the existing Scene Document controls.'
+    }
+    $afterActionLine = Get-LastLogRegexMatch -Path $Context.StdoutPath `
+        -Pattern '(?m)^HENKA_AUTOMATION_DIAGNOSTIC scene_document_action_controls visible=1 [^\r\n]*$'
+    $afterActionFields = if ($null -ne $afterActionLine) {
+        ConvertFrom-HenkaSceneDocumentActionControlsLine -Line $afterActionLine.Value
+    }
+    else { $null }
+    if ($null -eq $afterActionFields -or
+        $afterActionFields.active_path -ne $beforeActionFields.active_path -or
+        $afterActionFields.document_object_count -ne $beforeActionFields.document_object_count -or
+        $afterActionFields.selected_entity -ne $beforeActionFields.selected_entity -or
+        (Get-FileHash -LiteralPath $projectManifestPath -Algorithm SHA256).Hash -ne $manifestHash) {
+        throw '[PRODUCT/DELETE_CONFIRM] Closing the picker did not preserve active document, selection, and project settings.'
+    }
+    Write-Output '[pass] Packaged Delete Scene selected a real catalog row, canceled deletion without mutation, then confirmed removal of only that scene while preserving the active document, selection, other scene files, and manifest.'
+}
+
 function Get-GameAuthoringPhysicsDisclosureControls {
     param([Parameter(Mandatory = $true)][string]$Path)
 
@@ -1157,6 +1504,7 @@ function Invoke-HenkaPackagedSceneOpenWorkflow {
         Height = Convert-HenkaAutomationNumber $panelMatch.Groups['height'].Value
     }
     Invoke-HenkaPackagedDuplicateSceneWorkflow -Context $Context
+    Invoke-HenkaPackagedDeleteSceneWorkflow -Context $Context
 
     $actions = Get-SceneDocumentActionControls -Path $Context.StdoutPath
     $panelMatch = Get-DetailsPanelGeometry -Path $Context.StdoutPath

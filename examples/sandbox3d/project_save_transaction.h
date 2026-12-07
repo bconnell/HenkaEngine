@@ -36,4 +36,10 @@ henka_result sandbox3d_project_duplicate_scene_transaction(
     const char* source_relative_path,
     const char* destination_relative_path);
 
+/* Deletes exactly one existing regular scene file under the project root.
+ * Callers must establish that the scene is not active or a startup target. */
+henka_result sandbox3d_project_delete_scene_transaction(
+    const char* project_root,
+    const char* scene_relative_path);
+
 #endif

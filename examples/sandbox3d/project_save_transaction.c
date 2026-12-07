@@ -1014,3 +1014,70 @@ cleanup:
     henka_free(stage_path);
     return result;
 }
+
+henka_result sandbox3d_project_delete_scene_transaction(
+    const char* project_root,
+    const char* scene_relative_path)
+{
+    char* scene_path = NULL;
+    const size_t path_length = scene_relative_path != NULL
+        ? strlen(scene_relative_path)
+        : 0U;
+    static const char scene_suffix[] = ".hscene";
+    bool scene_exists = false;
+    bool scene_regular = false;
+    henka_result result;
+
+    if (project_root == NULL || project_root[0] == '\0' ||
+        scene_relative_path == NULL ||
+        path_length <= sizeof(scene_suffix) - 1U ||
+        strcmp(scene_relative_path + path_length - (sizeof(scene_suffix) - 1U),
+            scene_suffix) != 0)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    result = sandbox3d_project_path_validate_no_reparse_ancestors(
+        project_root, scene_relative_path);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_path_resolve_confined(
+            project_root, scene_relative_path, &scene_path);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    result = sandbox3d_project_save_path_state(
+        scene_path, &scene_exists, &scene_regular);
+    if (result == HENKA_SUCCESS && (!scene_exists || !scene_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+
+    /* Recheck the path boundary and exact target immediately before removal. */
+    result = sandbox3d_project_path_validate_no_reparse_ancestors(
+        project_root, scene_relative_path);
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_save_path_state(
+            scene_path, &scene_exists, &scene_regular);
+    }
+    if (result == HENKA_SUCCESS && (!scene_exists || !scene_regular))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS && remove(scene_path) != 0)
+    {
+        result = HENKA_ERROR_PLATFORM;
+    }
+
+cleanup:
+    henka_free(scene_path);
+    return result;
+}

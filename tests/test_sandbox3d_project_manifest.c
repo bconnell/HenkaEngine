@@ -2257,6 +2257,234 @@ cleanup:
     return success;
 }
 
+static int test_scene_delete_transaction_removes_only_selected_file(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_delete_transaction_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes";
+    const char* scene_relative_path = "Scenes/remove.hscene";
+    const char* scene_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/remove.hscene";
+    const char* retained_scene_path =
+        "build/test_tmp/project_scene_delete_transaction_root/Scenes/keep.hscene";
+    const char* manifest_path =
+        "build/test_tmp/project_scene_delete_transaction_root/henka.project";
+    const char* manifest_snapshot_path =
+        "build/test_tmp/project_scene_delete_transaction_root/manifest.before";
+    const char* retained_contents = "retained scene content\n";
+    const char* manifest_contents =
+        "schema_version=1\nstartup_scene=Scenes/startup.hscene\n";
+    int success = 0;
+    int fixture_owned = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr, "scene delete fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory) ||
+        !test_write_file(scene_path, "selected scene content\n") ||
+        !test_write_file(retained_scene_path, retained_contents) ||
+        !test_write_file(manifest_path, manifest_contents) ||
+        !test_copy_file(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr, "scene delete fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_project_delete_scene_transaction(
+            project_root, scene_relative_path) != HENKA_SUCCESS ||
+        test_file_exists(scene_path) ||
+        !test_file_matches_text(retained_scene_path, retained_contents) ||
+        !test_files_equal(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr,
+            "scene delete did not remove only the selected file\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_project_delete_scene_transaction(
+            project_root, scene_relative_path) == HENKA_SUCCESS ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, "../outside.hscene") == HENKA_SUCCESS ||
+        sandbox3d_project_delete_scene_transaction(
+            project_root, "Scenes") == HENKA_SUCCESS ||
+        !test_file_matches_text(retained_scene_path, retained_contents) ||
+        !test_files_equal(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr,
+            "scene delete accepted a missing, escaping, or non-file target\n");
+        goto cleanup;
+    }
+    success = 1;
+
+cleanup:
+    if (fixture_owned)
+    {
+        (void)remove(scene_path);
+        (void)remove(retained_scene_path);
+        (void)remove(manifest_path);
+        (void)remove(manifest_snapshot_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
+static int test_game_authoring_delete_preserves_active_and_startup_state(void)
+{
+#if defined(_WIN32)
+    const char* project_root =
+        "build/test_tmp/project_scene_delete_authoring_root";
+    const char* scenes_directory =
+        "build/test_tmp/project_scene_delete_authoring_root/Scenes";
+    const char* active_relative_path = "Scenes/active.hscene";
+    const char* deletable_relative_path = "Scenes/other.hscene";
+    const char* active_path =
+        "build/test_tmp/project_scene_delete_authoring_root/Scenes/active.hscene";
+    const char* deletable_path =
+        "build/test_tmp/project_scene_delete_authoring_root/Scenes/other.hscene";
+    const char* manifest_path =
+        "build/test_tmp/project_scene_delete_authoring_root/henka.project";
+    const char* manifest_snapshot_path =
+        "build/test_tmp/project_scene_delete_authoring_root/manifest.before";
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_camera camera;
+    henka_transform changed_transform = henka_transform_identity();
+    henka_transform observed_transform = henka_transform_identity();
+    bool has_unsaved_changes = false;
+    char startup_scene[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES] = {0};
+    int success = 0;
+    int fixture_owned = 0;
+
+    if (!test_ensure_directory("build/test_tmp") ||
+        !test_create_directory(project_root))
+    {
+        fprintf(stderr,
+            "scene delete authoring fixture root is unavailable or already owned\n");
+        goto cleanup;
+    }
+    fixture_owned = 1;
+    if (!test_create_directory(scenes_directory))
+    {
+        goto cleanup;
+    }
+
+    camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
+    if (henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        (entity = henka_scene_create_entity_named(scene, "Delete Test Object")) ==
+            HENKA_INVALID_ENTITY ||
+        sandbox3d_game_authoring_create(
+            scene, active_relative_path, &authoring) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_register_entity(
+            authoring, entity, &document_id) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_save(authoring, project_root) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_duplicate_scene(
+            authoring,
+            project_root,
+            active_relative_path,
+            deletable_relative_path) != HENKA_SUCCESS ||
+        !test_file_exists(active_path) || !test_file_exists(deletable_path) ||
+        !test_copy_file(manifest_path, manifest_snapshot_path))
+    {
+        fprintf(stderr, "scene delete authoring fixture setup failed\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_delete_scene(
+            authoring, project_root, active_relative_path) == HENKA_SUCCESS ||
+        !test_file_exists(active_path) || !test_file_exists(deletable_path))
+    {
+        fprintf(stderr, "scene deletion removed the active document\n");
+        goto cleanup;
+    }
+
+    if (sandbox3d_game_authoring_set_startup_scene(
+            authoring, project_root, deletable_relative_path) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_delete_scene(
+            authoring, project_root, deletable_relative_path) == HENKA_SUCCESS ||
+        !test_file_exists(deletable_path) ||
+        sandbox3d_game_authoring_set_startup_scene(
+            authoring, project_root, active_relative_path) != HENKA_SUCCESS)
+    {
+        fprintf(stderr,
+            "scene deletion did not protect the pending startup scene\n");
+        goto cleanup;
+    }
+
+    if (!test_write_file(
+            manifest_path,
+            "schema_version=1\nstartup_scene=Scenes/other.hscene\n") ||
+        sandbox3d_game_authoring_delete_scene(
+            authoring, project_root, deletable_relative_path) == HENKA_SUCCESS ||
+        !test_file_exists(deletable_path) ||
+        !test_copy_file(manifest_snapshot_path, manifest_path))
+    {
+        fprintf(stderr,
+            "scene deletion did not reject a stale persisted startup manifest\n");
+        goto cleanup;
+    }
+
+    changed_transform.position.x = 4.25f;
+    if (henka_scene_set_entity_transform(
+            scene, entity, changed_transform) != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        !has_unsaved_changes ||
+        sandbox3d_game_authoring_delete_scene(
+            authoring, project_root, deletable_relative_path) != HENKA_SUCCESS ||
+        test_file_exists(deletable_path) || !test_file_exists(active_path) ||
+        !test_files_equal(manifest_path, manifest_snapshot_path) ||
+        strcmp(sandbox3d_game_authoring_get_relative_path(authoring),
+            active_relative_path) != 0 ||
+        sandbox3d_game_authoring_get_startup_scene(
+            authoring, startup_scene, sizeof(startup_scene)) != HENKA_SUCCESS ||
+        strcmp(startup_scene, active_relative_path) != 0 ||
+        sandbox3d_game_authoring_has_unsaved_changes(
+            authoring, &has_unsaved_changes) != HENKA_SUCCESS ||
+        !has_unsaved_changes ||
+        henka_scene_get_entity_transform(
+            scene, entity, &observed_transform) != HENKA_SUCCESS ||
+        !test_float_close(
+            observed_transform.position.x, changed_transform.position.x))
+    {
+        fprintf(stderr,
+            "deleting an inactive scene changed active, startup, manifest, or dirty state\n");
+        goto cleanup;
+    }
+
+    success = 1;
+
+cleanup:
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    if (fixture_owned)
+    {
+        (void)remove(deletable_path);
+        (void)remove(active_path);
+        (void)remove(manifest_path);
+        (void)remove(manifest_snapshot_path);
+        (void)test_remove_directory(scenes_directory);
+        (void)test_remove_directory(project_root);
+    }
+    return success;
+#else
+    return 1;
+#endif
+}
+
 static int test_scene_duplicate_transaction_is_atomic(void)
 {
 #if defined(_WIN32)
@@ -2669,6 +2897,17 @@ int main(void)
     if (!test_scene_duplicate_transaction_is_atomic())
     {
         fprintf(stderr, "project scene duplicate transaction violated its copy contract\n");
+        goto cleanup;
+    }
+    if (!test_scene_delete_transaction_removes_only_selected_file())
+    {
+        fprintf(stderr, "project scene delete violated its single-file contract\n");
+        goto cleanup;
+    }
+    if (!test_game_authoring_delete_preserves_active_and_startup_state())
+    {
+        fprintf(stderr,
+            "project scene delete damaged active or startup authoring state\n");
         goto cleanup;
     }
     if (!test_game_authoring_duplicate_preserves_live_state())

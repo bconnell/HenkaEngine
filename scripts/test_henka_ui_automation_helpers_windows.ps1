@@ -429,6 +429,27 @@ try {
         $sceneActionsGeometry.Groups['duplicate_scene_x'].Value -ne '970') {
         throw 'Field-based Scene Document geometry did not map the current product rectangles.'
     }
+    $openSceneRectangle = ConvertFrom-HenkaAutomationGeometryRectangle `
+        -Geometry $sceneActionsGeometry -Prefix 'open_scene'
+    if ($null -eq $openSceneRectangle -or
+        $openSceneRectangle.X -ne 810 -or $openSceneRectangle.Y -ne 20 -or
+        $openSceneRectangle.Width -ne 70 -or $openSceneRectangle.Height -ne 28) {
+        throw 'Scene Document structured geometry could not be converted to the Open Scene hit rectangle.'
+    }
+    $openSceneMatch = [Regex]::Match(
+        $reorderedSceneActionsLine,
+        'open_scene_rect=(?<open_scene_x>\d+),(?<open_scene_y>\d+),(?<open_scene_width>\d+),(?<open_scene_height>\d+)')
+    $openSceneMatchRectangle = ConvertFrom-HenkaAutomationGeometryRectangle `
+        -Geometry $openSceneMatch -Prefix 'open_scene'
+    if ($null -eq $openSceneMatchRectangle -or
+        $openSceneMatchRectangle.X -ne $openSceneRectangle.X -or
+        $openSceneMatchRectangle.Y -ne $openSceneRectangle.Y -or
+        $openSceneMatchRectangle.Width -ne $openSceneRectangle.Width -or
+        $openSceneMatchRectangle.Height -ne $openSceneRectangle.Height -or
+        $null -ne (ConvertFrom-HenkaAutomationGeometryRectangle `
+            -Geometry $sceneActionsGeometry -Prefix 'missing')) {
+        throw 'Geometry rectangle conversion lost Match compatibility or accepted missing coordinates.'
+    }
     if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
             -Line ($reorderedSceneActionsLine -replace 'visible=1', 'visible=1 visible=0')) -or
         $null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
@@ -501,7 +522,7 @@ try {
         throw 'Reordered Save As control geometry or mode authority was not enforced.'
     }
 
-    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 startup_rect=184,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
+    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 startup_rect=184,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 delete_rect=142,80,64,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
     $catalogPathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
         -Line $catalogPathControlsLine `
         -Mode 'open'
@@ -512,12 +533,61 @@ try {
         -Fields $startupPathControls `
         -Line $catalogPathControlsLine `
         -RectangleMappings @('startup_rect=startup')
+    $deleteControlGeometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $catalogPathControls `
+        -Line $catalogPathControlsLine `
+        -RectangleMappings @('delete_rect=delete')
     $missingStartupControlLine = $catalogPathControlsLine -replace ' startup_rect=[^ ]+', ''
+    $missingDeleteControlLine = $catalogPathControlsLine -replace ' delete_rect=[^ ]+', ''
     if ($null -eq $startupControlGeometry -or
         $startupControlGeometry.Groups['startup_x'].Value -ne '184' -or
+        $null -eq $deleteControlGeometry -or
+        $deleteControlGeometry.Groups['delete_x'].Value -ne '142' -or
+        $deleteControlGeometry.Groups['delete_width'].Value -ne '64' -or
         $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
-            -Line $missingStartupControlLine -Mode 'open')) {
-        throw 'Open Scene did not require and preserve the actual Set Startup hit rectangle.'
+            -Line $missingStartupControlLine -Mode 'open') -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line $missingDeleteControlLine -Mode 'open')) {
+        throw 'Open Scene did not require and preserve its actual Set Startup and Delete hit rectangles.'
+    }
+    $deleteConfirmationLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=GoldenPathDuplicateScene.hscene confirm_available=1 path_lines=2 panel=300,180,560,220 confirm=430,340,180,32 keep=620,340,180,32.'
+    $deleteConfirmation = ConvertFrom-HenkaSceneDeleteConfirmationLine `
+        -Line $deleteConfirmationLine
+    $missingDeleteKeepLine = $deleteConfirmationLine -replace ' keep=[^ ]+', ''
+    $outsideDeleteConfirmLine = $deleteConfirmationLine -replace ' confirm=430,340,180,32', ' confirm=900,340,180,32'
+    if ($null -eq $deleteConfirmation -or
+        $deleteConfirmation.Target -ne 'GoldenPathDuplicateScene.hscene' -or
+        $deleteConfirmation.ConfirmAvailable -ne 1 -or
+        $deleteConfirmation.Confirm.X -ne 430 -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteKeepLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $outsideDeleteConfirmLine)) {
+        throw 'Scene Delete confirmation telemetry did not preserve the current target and bounded product-owned action geometry.'
+    }
+    $knownDeleteScenePaths = @(
+        'GoldenPathMovedScene.hscene',
+        'GoldenPathSaveAs.hscene',
+        'GoldenPathDuplicateScene.hscene')
+    if (-not (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'GoldenPathSaveAs.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'MissingScene.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath '' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        -not (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'Scenes\Nested\Current.hscene' `
+            -TargetRelativePath 'Scenes/Nested/Delete.hscene' `
+            -KnownScenePaths @('Scenes/Nested/Current.hscene', 'Scenes/Nested/Delete.hscene'))) {
+        throw 'Delete Scene preflight must accept any known non-target active scene and reject an active target, unknown scene, or missing active path.'
     }
     $saveAsEmptyPathLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=save_as path_rect=902.0,54.0,348.0,26.0 confirm_rect=950.0,84.0,96.0,26.0 cancel_rect=1050.0,84.0,96.0,26.0 startup_rect=0.0,0.0,0.0,0.0 relative_path_empty=1 relative_path=<empty> source_selected=0 source_path=<none> catalog_count=0 catalog_page=0 catalog_page_count=0 catalog_result=0 catalog_stale=0 refresh_rect=0.0,0.0,0.0,0.0 row0_rect=0.0,0.0,0.0,0.0 row0_path=<none> row1_rect=0.0,0.0,0.0,0.0 row1_path=<none> row2_rect=0.0,0.0,0.0,0.0 previous_rect=0.0,0.0,0.0,0.0 page_rect=0.0,0.0,0.0,0.0 next_rect=0.0,0.0,0.0,0.0.'
     $saveAsEmptyPathPattern = New-HenkaScenePathEditorStatePattern `
