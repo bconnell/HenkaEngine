@@ -15,16 +15,20 @@ static bool valid_coord(int32_t x, int32_t y)
 }
 static bool valid_rect(henka_tilemap2d_rect r)
 {
-    return r.width > 0U && r.height > 0U &&
-        (uint64_t)r.width * r.height <= HENKA_TILEMAP2D_MAX_RECT_CELLS && valid_coord(r.x,r.y) &&
-        (int64_t)r.x + r.width - 1 <= HENKA_TILEMAP2D_COORD_LIMIT &&
-        (int64_t)r.y + r.height - 1 <= HENKA_TILEMAP2D_COORD_LIMIT;
+    /* Check dimensions before converting to signed arithmetic. The area
+     * bound also limits each nonzero dimension to MAX_RECT_CELLS. */
+    if (r.width == 0U || r.height == 0U ||
+        r.width > HENKA_TILEMAP2D_MAX_RECT_CELLS / r.height ||
+        !valid_coord(r.x,r.y)) return false;
+    return (int32_t)(r.width-1U) <= HENKA_TILEMAP2D_COORD_LIMIT-r.x &&
+        (int32_t)(r.height-1U) <= HENKA_TILEMAP2D_COORD_LIMIT-r.y;
 }
 static int32_t chunk_coord(int32_t value)
 {
-    int32_t q = value / HENKA_TILEMAP2D_CHUNK_SIDE;
-    if (value % HENKA_TILEMAP2D_CHUNK_SIDE < 0) --q;
-    return q;
+    /* Floor division without a signed remainder correction or negating
+     * INT32_MIN. All public coordinate inputs are more tightly bounded. */
+    return value >= 0 ? value / HENKA_TILEMAP2D_CHUNK_SIDE :
+        -1 - (-(value+1) / HENKA_TILEMAP2D_CHUNK_SIDE);
 }
 static size_t cell_index(int32_t x, int32_t y, int32_t cx, int32_t cy)
 {
@@ -103,24 +107,30 @@ henka_result henka_tilemap2d_set(henka_tilemap2d* map, int32_t x, int32_t y, hen
 }
 henka_result henka_tilemap2d_fill(henka_tilemap2d* map, henka_tilemap2d_rect rect, henka_tile2d_id tile)
 {
-    int32_t last_x, last_y;
-    size_t needed = 0U;
+    int32_t last_x, last_y, first_cx, first_cy, last_cx, last_cy;
     if (!valid_map(map) || !valid_rect(rect)) return HENKA_ERROR_INVALID_ARGUMENT;
-    last_x = rect.x + (int32_t)rect.width - 1; last_y = rect.y + (int32_t)rect.height - 1;
+    last_x = rect.x + (int32_t)(rect.width-1U);
+    last_y = rect.y + (int32_t)(rect.height-1U);
+    first_cx = chunk_coord(rect.x); first_cy = chunk_coord(rect.y);
+    last_cx = chunk_coord(last_x); last_cy = chunk_coord(last_y);
     if (tile != 0U)
     {
-        for (int32_t cy = chunk_coord(rect.y); cy <= chunk_coord(last_y); ++cy)
-            for (int32_t cx = chunk_coord(rect.x); cx <= chunk_coord(last_x); ++cx)
-            {
-                bool found;
-                (void)locate(map,cx,cy,&found);
-                if (!found && ++needed > map->capacity - map->count) return HENKA_ERROR_LIMIT;
-            }
+        /* Every chunk touched by a nonzero fill is occupied afterwards.
+         * Compute that exact rectangular footprint and subtract only
+         * already occupied chunks within it. No mutation or lookup loop. */
+        size_t needed = (size_t)(last_cx-first_cx+1) * (size_t)(last_cy-first_cy+1);
+        for (size_t i = 0U; i < map->count; ++i)
+        {
+            const henka_tilemap2d_chunk* chunk = &map->chunks[i];
+            if (chunk->x >= first_cx && chunk->x <= last_cx &&
+                chunk->y >= first_cy && chunk->y <= last_cy) --needed;
+        }
+        if (needed > map->capacity-map->count) return HENKA_ERROR_LIMIT;
     }
     /* Process each intersecting chunk once. Preflight already established
      * that every new chunk fits. Erasure never creates a chunk. */
-    for (int32_t cy = chunk_coord(rect.y); cy <= chunk_coord(last_y); ++cy)
-        for (int32_t cx = chunk_coord(rect.x); cx <= chunk_coord(last_x); ++cx)
+    for (int32_t cy = first_cy; cy <= last_cy; ++cy)
+        for (int32_t cx = first_cx; cx <= last_cx; ++cx)
         {
             bool found;
             size_t index = locate(map,cx,cy,&found);

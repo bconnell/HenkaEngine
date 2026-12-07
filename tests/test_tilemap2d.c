@@ -53,7 +53,14 @@ int main(void)
         CHECK(large != NULL);
 #define LARGE_CHECK(expr) do { if (!(expr)) { fprintf(stderr,"line %d: %s (chunks=%zu)\n",__LINE__,#expr,map.count); failed = 1; goto large_done; } } while (0)
         LARGE_CHECK(henka_tilemap2d_init(&map,large,capacity) == HENKA_SUCCESS);
-        LARGE_CHECK(henka_tilemap2d_fill(&map,region,42) == HENKA_SUCCESS);
+        {
+            const henka_result fill_result = henka_tilemap2d_fill(&map,region,42);
+            if (fill_result != HENKA_SUCCESS)
+                fprintf(stderr,"initial fill result=%d rect=(%d,%d,%u,%u) capacity=%zu\n",
+                    (int)fill_result,(int)region.x,(int)region.y,(unsigned int)region.width,
+                    (unsigned int)region.height,map.capacity);
+            LARGE_CHECK(fill_result == HENKA_SUCCESS);
+        }
         LARGE_CHECK(map.count == 256U);
         LARGE_CHECK(henka_tilemap2d_query(&map,region,NULL,0,&count) == HENKA_SUCCESS);
         LARGE_CHECK(count == 65536U);
@@ -67,6 +74,25 @@ int main(void)
         LARGE_CHECK(map.count == 1U);
         LARGE_CHECK(henka_tilemap2d_get(&map,999999,-999999,&id) == HENKA_SUCCESS);
         LARGE_CHECK(id == 9U);
+        /* Same maximum area at positive coordinates; exact chunk capacity
+         * and one-chunk-short failure must have independent outcomes. */
+        {
+            const henka_tilemap2d_rect positive = {0,0,256,256};
+            const henka_tilemap2d_rect oversize = {0,0,257,256};
+            LARGE_CHECK(henka_tilemap2d_init(&map,large,255U) == HENKA_SUCCESS);
+            LARGE_CHECK(henka_tilemap2d_fill(&map,positive,42) == HENKA_ERROR_LIMIT);
+            LARGE_CHECK(map.count == 0U);
+            LARGE_CHECK(henka_tilemap2d_init(&map,large,256U) == HENKA_SUCCESS);
+            LARGE_CHECK(henka_tilemap2d_fill(&map,oversize,42) == HENKA_ERROR_INVALID_ARGUMENT);
+            LARGE_CHECK(map.count == 0U);
+            LARGE_CHECK(henka_tilemap2d_fill(&map,positive,42) == HENKA_SUCCESS);
+            LARGE_CHECK(map.count == 256U);
+            LARGE_CHECK(henka_tilemap2d_fill(&map,positive,43) == HENKA_SUCCESS);
+            LARGE_CHECK(map.count == 256U);
+            LARGE_CHECK(henka_tilemap2d_get(&map,255,255,&id) == HENKA_SUCCESS && id == 43U);
+            LARGE_CHECK(henka_tilemap2d_query(&map,positive,NULL,0,&count) == HENKA_SUCCESS);
+            LARGE_CHECK(count == 65536U);
+        }
 large_done:
         free(large);
 #undef LARGE_CHECK
