@@ -34,7 +34,7 @@ int main(void)
     henka_camera camera=henka_camera_create_orthographic(2.0f,1.0f,0.1f,100.0f);
     henka_viewport viewport;
     int width,height;
-    unsigned char red[4],green[4],mixed[4],outside[4];
+    unsigned char red[4],green[4],mixed[4],outside[4],outside_before[4];
     int exit_code=1;
     bool frame_active=false;
     const char* failure="create engine";
@@ -47,7 +47,10 @@ int main(void)
         goto cleanup;
     if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS || width<64 || height<64)
         goto cleanup;
-    viewport=(henka_viewport){8,8,width-16,height-16};
+    {
+        int side=(width<height ? width : height)-16;
+        viewport=(henka_viewport){(width-side)/2,(height-side)/2,side,side};
+    }
     failure="configure camera";
     camera.position.z=10.0f;
     if (henka_engine_set_scene_viewport(engine,viewport)!=HENKA_SUCCESS ||
@@ -77,6 +80,7 @@ int main(void)
     if (henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
     frame_active=true;
     henka_renderer_clear_frame(engine->renderer);
+    if (!read_rgb(1,1,outside_before)) goto cleanup;
     failure="invalid batch must not draw";
     batches[0].texture_key=99;
     if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
@@ -93,7 +97,8 @@ int main(void)
             !read_rgb(1,1,outside) ||
             red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5 ||
             mixed[0]<115 || mixed[0]>200 || mixed[1]<115 || mixed[1]>200 ||
-            abs((int)mixed[0]-(int)mixed[1])>3 || outside[0]>80 || outside[1]>80)
+            abs((int)mixed[0]-(int)mixed[1])>3 ||
+            outside[0]!=outside_before[0] || outside[1]!=outside_before[1] || outside[2]!=outside_before[2])
             goto cleanup;
     }
     failure="end frame";
