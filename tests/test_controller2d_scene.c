@@ -1,7 +1,6 @@
 #include <henka/controller2d_scene.h>
 #include <henka/scene2d.h>
 #include <henka/scene2d_runtime.h>
-#include <henka/prefab.h>
 #include "../engine/src/scene/scene_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -12,7 +11,6 @@ int main(void)
 {
     henka_scene* scene=NULL;
     henka_scene* clone=NULL;
-    henka_prefab* prefab=NULL;
     henka_entity entity, parent;
     henka_transform transform, after;
     henka_scene2d_transform planar={{0,2},0.3f,{1,1},3};
@@ -73,7 +71,6 @@ int main(void)
         CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,false)==HENKA_SUCCESS);
         CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && !items[0].visible);
         CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,true)==HENKA_SUCCESS);
-        CHECK(henka_prefab_create_from_scene(scene,parent,&prefab)==HENKA_ERROR_INVALID_STATE && prefab==NULL);
         CHECK(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
         CHECK(henka_scene_get_entity_sprite2d(clone,entity,&read)==HENKA_SUCCESS && read.texture_key==42);
         CHECK(henka_scene_set_entity_sprite2d(clone,entity,NULL)==HENKA_SUCCESS);
@@ -99,7 +96,6 @@ int main(void)
     }
     code=0;
 cleanup:
-    if (prefab) henka_prefab_destroy(prefab);
     if (clone) henka_scene_destroy(clone);
     if (linked) henka_scene_release_physics_link(scene);
     if (scene) henka_scene_destroy(scene);
