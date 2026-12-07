@@ -79,6 +79,162 @@ function Get-HenkaSceneObjectsPagerReport {
     }
 }
 
+function Get-HenkaSceneObjectsLayoutReport {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [long]$AfterLogIndex = -1
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $text = Read-HenkaSharedText -Path $Path
+    $number = '[-0-9.]+'
+    $layoutPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready ' +
+        'panel_x=(?<panelX>' + $number + ') panel_y=(?<panelY>' + $number + ') ' +
+        'panel_width=(?<panelWidth>' + $number + ') panel_height=(?<panelHeight>' + $number + ') ' +
+        '.+ page=(?<page>\d+) page_count=(?<pageCount>\d+) .+\.\r?$'
+    $layoutMatches = [Regex]::Matches(
+        $text, $layoutPattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
+    if ($layoutMatches.Count -eq 0) { return $null }
+    $layout = $layoutMatches[$layoutMatches.Count - 1]
+    if ($layout.Index -le $AfterLogIndex) { return $null }
+
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    try {
+        $panel = [PSCustomObject]@{
+            X = [double]::Parse($layout.Groups['panelX'].Value, $culture)
+            Y = [double]::Parse($layout.Groups['panelY'].Value, $culture)
+            Width = [double]::Parse($layout.Groups['panelWidth'].Value, $culture)
+            Height = [double]::Parse($layout.Groups['panelHeight'].Value, $culture)
+        }
+        $page = [int]::Parse($layout.Groups['page'].Value, $culture)
+        $pageCount = [int]::Parse($layout.Groups['pageCount'].Value, $culture)
+    }
+    catch { return $null }
+
+    foreach ($value in @($panel.X, $panel.Y, $panel.Width, $panel.Height)) {
+        if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) { return $null }
+    }
+    if ($panel.Width -le 0.0 -or $panel.Height -le 0.0 -or
+        $page -lt 0 -or $pageCount -lt 1 -or $page -ge $pageCount) {
+        return $null
+    }
+
+    return [PSCustomObject]@{
+        Panel = $panel
+        Page = $page
+        PageCount = $pageCount
+        LogIndex = $layout.Index
+        Line = $layout.Value
+        Match = $layout
+    }
+}
+
+function Get-HenkaSceneObjectsUnselectedVisibleRow {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ExcludedEntity,
+        [PSCustomObject]$AvoidRect = $null,
+        [long]$AfterLogIndex = -1
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $text = Read-HenkaSharedText -Path $Path
+    $layoutReport = Get-HenkaSceneObjectsLayoutReport -Path $Path
+    if ($null -eq $layoutReport) { return $null }
+    $layout = $layoutReport.Match
+    $number = '[-0-9.]+'
+
+    $avoid = $null
+    if ($null -ne $AvoidRect) {
+        foreach ($propertyName in @('X', 'Y', 'Width', 'Height')) {
+            if ($null -eq $AvoidRect.PSObject.Properties[$propertyName]) { return $null }
+        }
+        $avoidValues = @($AvoidRect.X, $AvoidRect.Y, $AvoidRect.Width, $AvoidRect.Height)
+        foreach ($value in $avoidValues) {
+            if ([double]::IsNaN([double]$value) -or [double]::IsInfinity([double]$value)) {
+                return $null
+            }
+        }
+        if ([double]$AvoidRect.Width -le 0.0 -or [double]$AvoidRect.Height -le 0.0) {
+            return $null
+        }
+        $avoid = [PSCustomObject]@{
+            X = [double]$AvoidRect.X
+            Y = [double]$AvoidRect.Y
+            Width = [double]$AvoidRect.Width
+            Height = [double]$AvoidRect.Height
+        }
+    }
+
+    $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority ' +
+        'entity=(?<entity>\d+) name=(?<name>.+?) display=.*? ' +
+        'label_lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) ' +
+        'page=(?<page>\d+) page_count=(?<pageCount>\d+) .*? ' +
+        'row_x=(?<x>' + $number + ') row_y=(?<y>' + $number + ') ' +
+        'row_width=(?<width>' + $number + ') row_height=(?<height>' + $number + ') ' +
+        'visible_line_capacity=\d+ formatter=[a-z-]+ text_x=' + $number +
+        ' text_y=' + $number + ' hitbox_uses_same_row_rect=1 clicked=[01]\.\s*$'
+    $rowMatches = [Regex]::Matches(
+        $text, $rowPattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    foreach ($row in $rowMatches) {
+        if ($row.Index -le $layout.Index -or $row.Index -le $AfterLogIndex -or
+            $row.Groups['entity'].Value -ceq $ExcludedEntity -or
+            $row.Groups['selected'].Value -ne '0' -or
+            $row.Groups['page'].Value -ne $layout.Groups['page'].Value -or
+            $row.Groups['pageCount'].Value -ne $layout.Groups['pageCount'].Value) {
+            continue
+        }
+
+        try {
+            $panel = $layoutReport.Panel
+            $rect = [PSCustomObject]@{
+                X = [double]::Parse($row.Groups['x'].Value, $culture)
+                Y = [double]::Parse($row.Groups['y'].Value, $culture)
+                Width = [double]::Parse($row.Groups['width'].Value, $culture)
+                Height = [double]::Parse($row.Groups['height'].Value, $culture)
+            }
+        }
+        catch { continue }
+
+        $values = @($panel.X, $panel.Y, $panel.Width, $panel.Height,
+            $rect.X, $rect.Y, $rect.Width, $rect.Height)
+        $invalid = $false
+        foreach ($value in $values) {
+            if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) {
+                $invalid = $true
+                break
+            }
+        }
+        if ($invalid -or $panel.Width -le 0.0 -or $panel.Height -le 0.0 -or
+            $rect.Width -le 0.0 -or $rect.Height -le 0.0 -or
+            $rect.X -lt $panel.X -or $rect.Y -lt $panel.Y -or
+            ($rect.X + $rect.Width) -gt ($panel.X + $panel.Width) -or
+            ($rect.Y + $rect.Height) -gt ($panel.Y + $panel.Height)) {
+            continue
+        }
+        $centerX = $rect.X + ($rect.Width * 0.5)
+        $centerY = $rect.Y + ($rect.Height * 0.5)
+        if ($null -ne $avoid -and
+            $centerX -ge $avoid.X -and $centerX -le ($avoid.X + $avoid.Width) -and
+            $centerY -ge $avoid.Y -and $centerY -le ($avoid.Y + $avoid.Height)) {
+            continue
+        }
+
+        return [PSCustomObject]@{
+            Entity = $row.Groups['entity'].Value
+            Name = $row.Groups['name'].Value
+            Page = [int]$row.Groups['page'].Value
+            PageCount = [int]$row.Groups['pageCount'].Value
+            Rect = $rect
+            Panel = $panel
+            LogIndex = $row.Index
+            Line = $row.Value
+        }
+    }
+    return $null
+}
+
 function Move-HenkaSceneObjectsPagerThroughUi {
     param(
         [Parameter(Mandatory = $true)][PSCustomObject]$Pager,
