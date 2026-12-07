@@ -7,6 +7,7 @@ add_library(henka_runtime STATIC
     src/core/memory.c
     src/core/persistence.c
     src/core/physics.c
+    src/core/physics2d.c
     src/core/character_controller.c
     src/core/prefab.c
     src/core/result.c
