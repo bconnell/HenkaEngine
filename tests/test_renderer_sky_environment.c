@@ -166,6 +166,28 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    {
+        bool live_ready = false;
+        uint64_t updates = 0U;
+        uint64_t after = 0U;
+        failure = "live IBL initial publication";
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &updates);
+        if (!live_ready || updates == 0U ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        failure = "live IBL exact-key reuse";
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL animated sky update";
+        environment.time_of_day_hours = 7.0f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U || ibl_ready)
+            goto cleanup;
+    }
     failure = "animated volumetric sky coverage";
     camera.position = (henka_vec3){0.0f, 0.0f, 0.0f};
     camera.pitch_radians = 1.2f;
@@ -203,6 +225,16 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         {
             goto cleanup;
         }
+    }
+    environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
+    failure = "live IBL mode switch release";
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+        goto cleanup;
+    {
+        bool live_ready = true;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, NULL);
+        if (live_ready || ibl_ready) goto cleanup;
     }
     context->passed = 1;
 
