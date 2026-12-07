@@ -1101,6 +1101,15 @@ target_link_libraries(henka_renderer_texture_format_tests
 henka_enable_project_warnings(henka_renderer_texture_format_tests)
 add_test(NAME henka_renderer_texture_format_tests COMMAND henka_renderer_texture_format_tests)
 
+if(WIN32)
+    add_executable(henka_renderer_sky_environment_tests
+        test_renderer_sky_environment.c
+    )
+    target_link_libraries(henka_renderer_sky_environment_tests PRIVATE henka opengl32)
+    henka_enable_project_warnings(henka_renderer_sky_environment_tests)
+    add_test(NAME henka_renderer_sky_environment_tests COMMAND henka_renderer_sky_environment_tests)
+endif()
+
 add_executable(henka_reflection_probe_policy_tests
     test_reflection_probe_policy.c
 )

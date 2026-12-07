@@ -45,6 +45,7 @@ uniform vec3 environmentSunDirection;
 uniform vec3 environmentSunColor;
 uniform float environmentSunIntensity;
 uniform vec4 environmentAtmosphere;
+uniform vec4 environmentAtmosphereOptics;
 uniform vec3 environmentGroundAlbedo;
 uniform float environmentHorizonIntensity;
 uniform float environmentSunAngularRadius;
@@ -511,25 +512,54 @@ float localShadowFactor(vec3 normal, vec3 lightDir)
     return visible / 9.0;
 }
 
+vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
+    vec4 parameters, vec4 optics, vec3 groundAlbedo, float horizonIntensity)
+{
+    float up = clamp(direction.y, -1.0, 1.0);
+    float viewElevation = max(up, 0.0);
+    float solarDay = smoothstep(-0.16, 0.10, sunVector.y);
+    float cosine = clamp(dot(direction, sunVector), -1.0, 1.0);
+    // Spherical shell path length divided by the zenith shell thickness.
+    // Rationalized form avoids catastrophic cancellation near the zenith.
+    float shellRatio = clamp(optics.z / max(optics.w, 0.000001), 0.000001, 10000.0);
+    float opticalMass = clamp((2.0 + shellRatio) /
+        (sqrt(viewElevation * viewElevation + shellRatio * (2.0 + shellRatio)) + viewElevation), 1.0, 16.0);
+    float density = clamp(parameters.z, 0.0, 8.0);
+    float rayleigh = 1.0 - exp(-clamp(parameters.x * density * opticalMass, 0.0, 32.0));
+    float rayleighPhase = 0.75 * (1.0 + cosine * cosine);
+    float g = clamp(optics.x, -0.99, 0.99);
+    float miePhase = clamp((1.0 - g * g) /
+        pow(max(1.0 + g * g - 2.0 * g * cosine, 0.001), 1.5), 0.0, 8.0);
+    float mie = 1.0 - exp(-clamp(parameters.y * density *
+        (0.65 + 0.35 * parameters.w) * opticalMass, 0.0, 32.0));
+    float horizon = exp(-abs(up) * 5.0) * clamp(horizonIntensity, 0.0, 16.0);
+    vec3 ozone = exp(-clamp(optics.y * density * opticalMass * 0.05, 0.0, 8.0) *
+        vec3(0.35, 0.65, 0.10));
+    vec3 rayleighColor = vec3(0.24, 0.43, 0.95) * rayleigh * rayleighPhase;
+    vec3 mieColor = mix(vec3(1.0, 0.58, 0.30), vec3(1.0, 0.91, 0.78),
+        smoothstep(0.0, 0.45, sunVector.y)) * mie * miePhase * (0.04 + 0.12 * horizon);
+    float ambientDay = mix(0.18, 1.0, solarDay);
+    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor) * ozone * solarDay;
+    return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));
+}
+
 vec3 sampleProceduralEnvironment(vec3 direction)
 {
     float up = clamp(direction.y, -1.0, 1.0);
-    float daylight = max(up, 0.0);
-    float rayleigh = clamp(environmentAtmosphere.x * max(environmentAtmosphere.z, 0.01), 0.0, 8.0);
-    float mie = clamp(environmentAtmosphere.y * (0.65 + 0.35 * environmentAtmosphere.w), 0.0, 8.0);
-    float horizonBand = exp(-abs(up) * 5.0) * max(environmentHorizonIntensity, 0.0);
-    float horizon = smoothstep(0.04, 0.48, clamp(up * 0.5 + 0.5, 0.0, 1.0));
+    float height = clamp(up * 0.5 + 0.5, 0.0, 1.0);
+    float horizon = smoothstep(0.04, 0.48, height);
     vec3 lower = mix(environmentGroundColor, environmentHorizonColor, horizon);
-    vec3 gradient = mix(lower, environmentZenithColor, smoothstep(0.48, 1.0, clamp(up * 0.5 + 0.5, 0.0, 1.0)));
-    vec3 rayleighColor = vec3(0.24, 0.43, 0.95) * rayleigh * (0.16 + 0.84 * daylight);
-    vec3 warmMie = vec3(1.0, 0.58, 0.30) * mie * pow(max(1.0 - daylight, 0.0), 1.35) * 0.12;
-    vec3 sky = gradient + rayleighColor * (0.35 + 0.65 * daylight) + warmMie * horizonBand;
-    sky = mix(sky, environmentGroundAlbedo, max(-up, 0.0) * 0.65);
+    vec3 gradient = mix(lower, environmentZenithColor, smoothstep(0.48, 1.0, height));
     vec3 sunVector = length(environmentSunDirection) > 0.0001 ? normalize(-environmentSunDirection) : vec3(0.0, 1.0, 0.0);
+    vec3 sky = evaluateSkyAtmosphere(direction, gradient, sunVector,
+        environmentAtmosphere, environmentAtmosphereOptics, environmentGroundAlbedo, environmentHorizonIntensity);
     float sunFacing = max(dot(direction, sunVector), 0.0);
-    float sunDisc = smoothstep(cos(max(environmentSunAngularRadius, 0.0001) * 2.0), 1.0, sunFacing);
+    float sunChord = 2.0 * sin(max(environmentSunAngularRadius, 0.0001) * 0.5);
+    float sunDisc = 1.0 - smoothstep(sunChord * 0.8, sunChord * 1.2, length(direction - sunVector));
     float sunHalo = pow(sunFacing, 32.0) * 0.035;
-    return max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) * max(environmentSunColor, vec3(0.0)), vec3(0.0));
+    return max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) *
+        max(environmentSunColor, vec3(0.0)) * smoothstep(-0.02, 0.02, sunVector.y) *
+        smoothstep(-0.01, 0.01, up), vec3(0.0));
 }
 
 vec3 sampleEnvironment(vec3 direction)
@@ -906,7 +936,8 @@ void main()
             vec3 moonLightDir = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
             vec3 moonRadiance = min(
                 clamp(environmentMoonColor, vec3(0.0), vec3(16.0)) *
-                    clamp(environmentMoonIntensity, 0.0, 16.0),
+                    clamp(environmentMoonIntensity, 0.0, 16.0) *
+                smoothstep(-0.02, 0.02, moonLightDir.y),
                 vec3(65504.0));
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
@@ -969,6 +1000,11 @@ void main()
             vec3 environmentDiffuse = useIBL ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
             vec3 environmentBackScatter = useIBL ?
                 texture(iblIrradianceMap, -normal).rgb : sampleEnvironment(-normal);
+            if (useIBL)
+            {
+                environmentDiffuse *= max(environmentIntensity, 0.0);
+                environmentBackScatter *= max(environmentIntensity, 0.0);
+            }
             if (useReflectionProbeDiffuse)
             {
                 /* A captured scene probe adds bounded local color transfer to
@@ -1039,7 +1075,7 @@ void main()
                     environmentSpecular = textureLod(
                         iblPrefilterMap,
                         blurredReflectionDirection,
-                        environmentPrefilterLod).rgb;
+                        environmentPrefilterLod).rgb * max(environmentIntensity, 0.0);
                 }
             }
             vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);

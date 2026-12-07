@@ -4016,6 +4016,33 @@ void henka_scene_set_ambient_color(henka_scene* scene, henka_vec3 ambient_color)
     }
 }
 
+henka_vec3 henka_scene_environment_evaluate_sun_direction(
+    const henka_scene_environment_desc* environment)
+{
+    if (environment == NULL)
+    {
+        return (henka_vec3){0.0f, -1.0f, 0.0f};
+    }
+    if (!environment->sun.manual_direction &&
+        isfinite(environment->time_of_day_hours))
+    {
+        const float pi = 3.14159265358979323846f;
+        const float phase = (environment->time_of_day_hours - 6.0f) * pi / 12.0f;
+        const float elevation = sinf(phase);
+        const float horizontal = sqrtf(fmaxf(0.0f, 1.0f - elevation * elevation));
+        const float azimuth = environment->time_of_day_hours * pi / 12.0f;
+        return (henka_vec3){
+            cosf(azimuth) * horizontal,
+            -elevation,
+            sinf(azimuth) * horizontal};
+    }
+    {
+        const henka_vec3 direction = henka_vec3_normalize(environment->sun.direction);
+        return henka_vec3_length(direction) > 0.000001f ?
+            direction : (henka_vec3){0.0f, -1.0f, 0.0f};
+    }
+}
+
 henka_result henka_scene_set_environment(
     henka_scene* scene,
     henka_scene_environment_desc environment)
@@ -4183,22 +4210,9 @@ henka_result henka_scene_set_environment(
     scene->environment = environment;
     if (environment.sun.enabled)
     {
-        henka_vec3 direction = henka_vec3_normalize(environment.sun.direction);
-        float elevation = 1.0f;
-        if (!environment.sun.manual_direction)
-        {
-            const float pi = 3.14159265358979323846f;
-            float phase = (environment.time_of_day_hours - 6.0f) * pi / 12.0f;
-            elevation = sinf(phase);
-            {
-                float horizontal = sqrtf(fmaxf(0.0f, 1.0f - elevation * elevation));
-                float azimuth = environment.time_of_day_hours * pi / 12.0f;
-                direction = (henka_vec3){
-                    cosf(azimuth) * horizontal,
-                    -elevation,
-                    sinf(azimuth) * horizontal};
-            }
-        }
+        const henka_vec3 direction =
+            henka_scene_environment_evaluate_sun_direction(&environment);
+        const float elevation = -direction.y;
         scene->light_direction = direction;
         scene->light_color = environment.sun.color;
         scene->light_intensity = environment.sun.intensity *
@@ -4235,6 +4249,7 @@ henka_result henka_scene_set_environment_preset(
         environment.hdr_texture = current.hdr_texture;
     }
     environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    environment.sun.manual_direction = false;
     switch (preset)
     {
         case HENKA_SCENE_ENVIRONMENT_PRESET_GOLDEN_HOUR:

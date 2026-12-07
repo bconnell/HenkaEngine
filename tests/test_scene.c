@@ -2572,6 +2572,14 @@ void henka_test_scene(void)
             HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(read_environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL);
             HENKA_TEST_ASSERT(!read_environment.time_of_day_enabled);
+            HENKA_TEST_ASSERT(read_environment.sun.manual_direction ==
+                (preset == HENKA_SCENE_ENVIRONMENT_PRESET_ALIEN_HAZE));
+            if (preset == HENKA_SCENE_ENVIRONMENT_PRESET_MOONLIT_NIGHT)
+            {
+                /* Both celestial descriptors use incident light directions.
+                 * At midnight the opposite moon must illuminate from above. */
+                HENKA_TEST_ASSERT(read_environment.moon.direction.y < -0.95f);
+            }
         }
         invalid_environment = read_environment;
         HENKA_TEST_ASSERT(henka_scene_set_environment_preset(

@@ -1377,8 +1377,35 @@ The shared environment descriptor supports:
 - four shared starting presets.
 
 Rendered sky and material environment sampling consume the same descriptor.
+The infinite-distance background uses the camera's world-space direction,
+right/up basis, and perspective field of view; camera translation has no
+effect. Orthographic sky rays are parallel. The panorama fallback and derived
+HDR cubemap use one longitude convention and apply HDR rotation once. Scene
+environment intensity scales global derived irradiance/specular radiance at
+the material consumer, not during convolution. Local captured probes already
+contain evaluated scene lighting.
 
-Switching away from HDRI transactionally discards derived IBL and activates the analytical environment path. Gradient and procedural shading therefore cannot retain stale HDR-derived resources.
+The procedural atmosphere uses a bounded analytical spherical-shell optical
+path, Rayleigh and directional Mie phase terms, ozone extinction, and a
+solar-elevation transition. Authored atmosphere height, planetary radius,
+anisotropy, density, turbidity, ground albedo, and other scattering parameters
+participate in both background and analytical material sampling. This is an
+artist-controllable approximation, not a multiple-scattering atmospheric
+simulation. Automatic solar direction is evaluated from the scene time, and
+both sun and moon descriptors use incident-light direction. Visible stars
+rotate in world space. The Material Preview policy retains its independent
+preview lighting and neutral background.
+
+A paused procedural sky can derive the same bounded environment cube,
+irradiance cube, GGX prefilter chain, and BRDF LUT used by HDRI. The renderer
+waits for 250 milliseconds of stable evaluated radiance before building.
+Camera movement, scene geometry edits, and intensity changes do not require
+a new sky convolution. While edits are pending or derivation fails, the
+analytical path remains available; an old cubemap cannot be used for a
+different procedural descriptor. Advancing time-of-day and Gradient mode
+use the analytical path and release prior derived resources. This avoids a
+complete convolution on every animation frame. Scene-probe capture includes
+the visible sky in its background when derived IBL is available.
 
 Sandbox Environment settings persist and reload the bounded scalar/celestial descriptor through the transactional settings file. The stress path exercises an in-memory save/load round trip before rendering. Utility presets use the same scene setter.
 
@@ -1386,7 +1413,7 @@ Future environment work includes:
 
 - dedicated moon shadow maps;
 - arbitrary HDRI/cubemap identity persistence;
-- procedural IBL convolution;
+- budgeted incremental convolution for continuously advancing procedural skies;
 - editor environment-asset authoring;
 - transactional environment hot reload;
 - weather/cloud layers.
