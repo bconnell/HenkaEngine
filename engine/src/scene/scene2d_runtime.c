@@ -182,39 +182,139 @@ henka_result henka_camera2d_parallax(henka_vec2 delta, henka_vec2 factor, henka_
     return HENKA_SUCCESS;
 }
 
+
+typedef struct sprite_clip_schedule
+{
+    size_t steps;
+    uint64_t period;
+} sprite_clip_schedule;
+
+static size_t clip_frame_index(size_t count, size_t step)
+{
+    return step < count ? step : 2U * count - 2U - step;
+}
+
+static bool clip_schedule(const henka_sprite2d_frame* frames, size_t count,
+    henka_sprite2d_playback playback, sprite_clip_schedule* out)
+{
+    uint64_t duration = 0U;
+    if (frames == NULL || count == 0U || count > HENKA_SPRITE2D_MAX_FRAMES ||
+        (playback != HENKA_SPRITE2D_ONCE && playback != HENKA_SPRITE2D_LOOP &&
+            playback != HENKA_SPRITE2D_PING_PONG)) return false;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        if (frames[i].region_id == 0U || frames[i].duration_ticks == 0U) return false;
+        duration += frames[i].duration_ticks;
+    }
+    out->steps = count;
+    out->period = duration;
+    if (playback == HENKA_SPRITE2D_PING_PONG && count > 2U)
+    {
+        out->steps = 2U * count - 2U;
+        out->period += duration - frames[0].duration_ticks - frames[count-1U].duration_ticks;
+    }
+    return true;
+}
+
 henka_result henka_sprite2d_sample_clip(const henka_sprite2d_frame* frames, size_t count,
     henka_sprite2d_playback playback, uint64_t ticks, henka_sprite2d_sample* out)
 {
-    uint64_t duration = 0U, period;
+    sprite_clip_schedule schedule;
     henka_sprite2d_sample sample = {0};
-    if (frames == NULL || out == NULL || count == 0U || count > HENKA_SPRITE2D_MAX_FRAMES ||
-        (playback != HENKA_SPRITE2D_ONCE && playback != HENKA_SPRITE2D_LOOP && playback != HENKA_SPRITE2D_PING_PONG))
+    if (out == NULL || !clip_schedule(frames,count,playback,&schedule))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    for (size_t i = 0U; i < count; ++i)
+    if (playback == HENKA_SPRITE2D_ONCE && ticks >= schedule.period)
     {
-        if (frames[i].region_id == 0U || frames[i].duration_ticks == 0U) return HENKA_ERROR_INVALID_ARGUMENT;
-        duration += frames[i].duration_ticks;
+        sample.finished = true;
+        ticks = schedule.period - 1U;
     }
-    period = duration;
-    if (playback == HENKA_SPRITE2D_PING_PONG && count > 2U)
-        period += duration - frames[0].duration_ticks - frames[count - 1U].duration_ticks;
-    if (playback == HENKA_SPRITE2D_ONCE && ticks >= duration)
+    else if (playback != HENKA_SPRITE2D_ONCE) ticks %= schedule.period;
+    for (size_t step = 0U; step < schedule.steps; ++step)
     {
-        sample.finished = true; ticks = duration - 1U;
-    }
-    else if (playback != HENKA_SPRITE2D_ONCE) ticks %= period;
-    for (size_t step = 0U; step < (playback == HENKA_SPRITE2D_PING_PONG && count > 2U ? 2U * count - 2U : count); ++step)
-    {
-        size_t i = step < count ? step : 2U * count - 2U - step;
+        size_t i = clip_frame_index(count,step);
         if (ticks < frames[i].duration_ticks)
         {
-            sample.region_id = frames[i].region_id; sample.frame_index = i;
-            sample.elapsed_ticks = (uint32_t)ticks; sample.reverse = step >= count;
-            *out = sample; return HENKA_SUCCESS;
+            sample.region_id = frames[i].region_id;
+            sample.frame_index = i;
+            sample.elapsed_ticks = (uint32_t)ticks;
+            sample.reverse = step >= count;
+            *out = sample;
+            return HENKA_SUCCESS;
         }
         ticks -= frames[i].duration_ticks;
     }
     return HENKA_ERROR_INVALID_STATE;
+}
+
+/* Each boundary consumes at least one tick, so the prefix count cannot
+ * exceed ticks and cycle multiplication/addition cannot overflow. */
+static uint64_t clip_event_prefix(const henka_sprite2d_frame* frames, size_t count,
+    henka_sprite2d_playback playback, sprite_clip_schedule schedule, uint64_t ticks)
+{
+    uint64_t result = 0U;
+    if (playback == HENKA_SPRITE2D_ONCE)
+    {
+        if (ticks >= schedule.period) return (uint64_t)schedule.steps;
+    }
+    else
+    {
+        result = (ticks / schedule.period) * (uint64_t)schedule.steps;
+        ticks %= schedule.period;
+    }
+    for (size_t step = 0U; step < schedule.steps; ++step)
+    {
+        uint32_t duration = frames[clip_frame_index(count,step)].duration_ticks;
+        if (ticks < duration) break;
+        ticks -= duration;
+        ++result;
+    }
+    return result;
+}
+
+henka_result henka_sprite2d_clip_events(const henka_sprite2d_frame* frames, size_t count,
+    henka_sprite2d_playback playback, uint64_t previous_tick, uint64_t current_tick,
+    henka_sprite2d_event* events, size_t capacity, uint64_t* required_count)
+{
+    sprite_clip_schedule schedule;
+    uint64_t required, phase, tick;
+    size_t step = 0U;
+    if (required_count == NULL || (events == NULL && capacity != 0U) ||
+        previous_tick > current_tick || !clip_schedule(frames,count,playback,&schedule))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    required = clip_event_prefix(frames,count,playback,schedule,current_tick) -
+        clip_event_prefix(frames,count,playback,schedule,previous_tick);
+    *required_count = required;
+    if (events == NULL || required == 0U) return HENKA_SUCCESS;
+    if (required > HENKA_SPRITE2D_MAX_EVENTS || required > capacity)
+        return HENKA_ERROR_LIMIT;
+
+    phase = playback == HENKA_SPRITE2D_ONCE ? previous_tick : previous_tick % schedule.period;
+    /* A nonzero count implies a one-shot is not already complete. */
+    while (step + 1U < schedule.steps)
+    {
+        uint32_t duration = frames[clip_frame_index(count,step)].duration_ticks;
+        if (phase < duration) break;
+        phase -= duration;
+        ++step;
+    }
+    tick = previous_tick;
+    for (size_t n = 0U; n < (size_t)required; ++n)
+    {
+        size_t i = clip_frame_index(count,step);
+        bool finished = false;
+        /* Prefix preflight proves every emitted tick <= current_tick. */
+        tick += (uint64_t)frames[i].duration_ticks - phase;
+        phase = 0U;
+        if (step + 1U == schedule.steps)
+        {
+            if (playback == HENKA_SPRITE2D_ONCE) finished = true;
+            else step = 0U;
+        }
+        else ++step;
+        i = clip_frame_index(count,step);
+        events[n] = (henka_sprite2d_event){tick,frames[i].region_id,i,step >= count,finished};
+    }
+    return HENKA_SUCCESS;
 }
 
 static bool tint_valid(henka_vec4 t)
