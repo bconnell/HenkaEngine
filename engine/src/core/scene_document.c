@@ -1,5 +1,7 @@
 #include <henka/scene_document.h>
 
+#include "../scene/scene_internal.h"
+
 #include <errno.h>
 #include <float.h>
 #include <math.h>
@@ -1698,6 +1700,12 @@ henka_result henka_scene_document_set_environment(
     if (environment.hdr_texture != NULL)
     {
         return HENKA_ERROR_ASSET_SOURCE;
+    }
+    /* HSCN v17 has no weather fields. Fail before publication instead of
+     * silently discarding authored cloud or aerial-perspective values. */
+    if (henka_scene_environment_has_runtime_weather(&environment))
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     value = henka_scene_document_environment_from_runtime(environment);
     if (!henka_scene_document_validate_environment_value(&value))

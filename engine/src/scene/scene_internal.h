@@ -126,6 +126,15 @@ henka_result henka_scene_apply_entity_local_mesh_refresh_with_material_assets_ba
 henka_result henka_scene_replace_contents_structural(
     henka_scene* destination,
     henka_scene* prepared_source);
+/* Evaluates the authored incident sun direction without mutating the scene
+ * or depending on separately authored directional lighting. */
+henka_vec3 henka_scene_environment_evaluate_sun_direction(
+    const henka_scene_environment_desc* environment);
+
+/* Detects weather values the current scene-document format cannot represent. */
+bool henka_scene_environment_has_runtime_weather(
+    const henka_scene_environment_desc* environment);
+
 /* Internal lifetime bridge for runtime owners that borrow a scene link. */
 henka_result henka_scene_acquire_physics_link(henka_scene* scene);
 void henka_scene_release_physics_link(henka_scene* scene);
