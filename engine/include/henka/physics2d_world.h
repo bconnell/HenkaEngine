@@ -90,6 +90,17 @@ typedef struct henka_world2d_config {
 henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
+/* Uniform density (0 < density <= 100000) mass properties of a validated
+ * local shape. Moments are about the authored origin and actual centroid.
+ * Does not silently change the center of mass, body or inverse inertia.
+ * Recenter geometry explicitly if using the physical uniform-density
+ * centroid as the solver's body origin. Output is unchanged on failure. */
+typedef struct henka_world2d_mass_properties {
+    double area,mass,inertia_origin,inertia_centroid;
+    henka_vec2 centroid;
+} henka_world2d_mass_properties;
+henka_result henka_world2d_shape_mass(const henka_world2d_shape* shape,double density,
+    henka_world2d_mass_properties* out);
 /* Conservative swept bounding-circle AABB candidates, including triggers.
  * Current linear velocities over [0,seconds], no acceleration prediction.
  * Stable ID order, reciprocal masks, no duplicate pairs. NULL/0 counts;
@@ -120,6 +131,19 @@ typedef struct henka_world2d_manifold {
 } henka_world2d_manifold;
 henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
     const henka_world2d_body* second,henka_world2d_manifold* out);
+/* Conservative relative linear/angular sweep over [0,seconds], maximum
+ * 0.1 s. Uses current poses and velocities, ignoring mass, filters and
+ * acceleration. A hit includes initial overlap/touch within contact skin.
+ * A miss sets time=seconds and zero manifold. On cast-budget exhaustion or
+ * invalid input the caller's output is unchanged. Not a Euclidean distance
+ * or exact mathematical time-of-impact guarantee. */
+typedef struct henka_world2d_cast_result {
+    bool hit;
+    double time;
+    henka_world2d_manifold manifold;
+} henka_world2d_cast_result;
+henka_result henka_world2d_cast_pair(const henka_world2d_body* first,
+    const henka_world2d_body* second,float seconds,henka_world2d_cast_result* out);
 /* Read canonical root poses, simulate, then publish all transforms in one
  * scene transaction. Entity bindings are in body order and must be unique;
  * require unit planar scale and no 3D physics writer or transform locks.

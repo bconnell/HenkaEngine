@@ -78,6 +78,58 @@ static bool w2_shape_valid(const henka_world2d_shape* s)
     }
     return true;
 }
+henka_result henka_world2d_shape_mass(const henka_world2d_shape* shape,double density,
+    henka_world2d_mass_properties* out)
+{
+    henka_world2d_mass_properties result={0};
+    if (shape==NULL || out==NULL || !w2_shape_valid(shape) ||
+        !isfinite(density) || density<=0.0 || density>W2_LIMIT)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (shape->kind==HENKA_WORLD2D_CIRCLE)
+    {
+        double r=shape->radius;
+        result.area=W2_PI*r*r;
+        result.mass=density*result.area;
+        result.inertia_centroid=0.5*result.mass*r*r;
+        result.inertia_origin=result.inertia_centroid;
+    }
+    else
+    {
+        double twice_area=0.0,origin_sum=0.0,center_sum=0.0;
+        w2_vec centroid={0,0};
+        for (size_t i=0U;i<shape->vertex_count;++i)
+        {
+            w2_vec a=w2_v(shape->vertices[i]);
+            w2_vec b=w2_v(shape->vertices[(i+1U)%shape->vertex_count]);
+            double cross=w2_cross(a,b);
+            twice_area+=cross;
+            centroid=w2_add(centroid,w2_mul(w2_add(a,b),cross));
+            origin_sum+=cross*(w2_dot(a,a)+w2_dot(a,b)+w2_dot(b,b));
+        }
+        if (!(twice_area>0.0)) return HENKA_ERROR_NUMERIC_RANGE;
+        centroid=w2_mul(centroid,1.0/(3.0*twice_area));
+        result.area=0.5*twice_area;
+        result.mass=density*result.area;
+        result.centroid=w2_float(centroid);
+        result.inertia_origin=density*origin_sum/12.0;
+        /* Integrate around the centroid directly to avoid cancellation in
+         * the parallel-axis subtraction for off-center authored geometry. */
+        for (size_t i=0U;i<shape->vertex_count;++i)
+        {
+            w2_vec a=w2_sub(w2_v(shape->vertices[i]),centroid);
+            w2_vec b=w2_sub(w2_v(shape->vertices[(i+1U)%shape->vertex_count]),centroid);
+            center_sum+=w2_cross(a,b)*(w2_dot(a,a)+w2_dot(a,b)+w2_dot(b,b));
+        }
+        result.inertia_centroid=density*center_sum/12.0;
+    }
+    if (!isfinite(result.area) || !isfinite(result.mass) ||
+        !isfinite(result.inertia_origin) || !isfinite(result.inertia_centroid) ||
+        !(result.area>0.0 && result.mass>0.0 && result.inertia_centroid>0.0 && result.inertia_origin>0.0))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out=result;
+    return HENKA_SUCCESS;
+}
+
 static double w2_radius(const henka_world2d_shape* s)
 {
     double radius=0.0;
@@ -334,18 +386,15 @@ static w2_contact w2_measure(const henka_world2d_body* a,const henka_world2d_bod
     if (x.count && y.count) w2_clip_manifold(&x,&y,&c);
     return c;
 }
-henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
-    const henka_world2d_body* second,henka_world2d_manifold* out)
+static bool w2_pose_valid(const henka_world2d_body* body)
+{
+    return body!=NULL && w2_shape_valid(&body->shape) &&
+        w2_valid_vec(w2_v(body->position)) && isfinite(body->angle) &&
+        fabs(body->angle)<=W2_PI+1e-6;
+}
+static henka_world2d_manifold w2_public_manifold(w2_contact hit)
 {
     henka_world2d_manifold result={0};
-    w2_contact hit;
-    if (first==NULL || second==NULL || out==NULL ||
-        !w2_shape_valid(&first->shape) || !w2_shape_valid(&second->shape) ||
-        !w2_valid_vec(w2_v(first->position)) || !w2_valid_vec(w2_v(second->position)) ||
-        !isfinite(first->angle) || !isfinite(second->angle) ||
-        fabs(first->angle)>W2_PI+1e-6 || fabs(second->angle)>W2_PI+1e-6)
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    hit=w2_measure(first,second,0.0);
     result.separation=(float)hit.gap; result.normal=w2_float(hit.normal);
     if (hit.gap<=W2_SKIN)
     {
@@ -353,7 +402,15 @@ henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
         result.points[0]=w2_float(hit.point);
         if (hit.two) result.points[1]=w2_float(hit.second);
     }
-    *out=result; return HENKA_SUCCESS;
+    return result;
+}
+henka_result henka_world2d_measure_contact(const henka_world2d_body* first,
+    const henka_world2d_body* second,henka_world2d_manifold* out)
+{
+    if (out==NULL || !w2_pose_valid(first) || !w2_pose_valid(second))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=w2_public_manifold(w2_measure(first,second,0.0));
+    return HENKA_SUCCESS;
 }
 /* Circumscribed swept bounds remain conservative under rotation. */
 static bool w2_candidate(const henka_world2d_body* a,const henka_world2d_body* b,double dt)
@@ -372,6 +429,9 @@ typedef struct w2_bounds {
 /* A row holds all higher-index partners; body IDs are strictly sorted.
  * Circumscribed radii include arbitrary angular orientation throughout
  * the sweep. Skin padding is shared across both bodies. */
+#if HENKA_WORLD2D_MAX_BODIES > 64U
+#error Convex broadphase pair rows require at most 64 bodies
+#endif
 typedef struct w2_pair_set {
     uint64_t rows[HENKA_WORLD2D_MAX_BODIES];
 } w2_pair_set;
@@ -460,6 +520,25 @@ static henka_result w2_cast(const henka_world2d_body* a,const henka_world2d_body
     }
     return HENKA_ERROR_LIMIT;
 }
+henka_result henka_world2d_cast_pair(const henka_world2d_body* first,
+    const henka_world2d_body* second,float seconds,henka_world2d_cast_result* out)
+{
+    henka_world2d_cast_result candidate={0};
+    henka_result result;
+    if (out==NULL || !w2_pose_valid(first) || !w2_pose_valid(second) ||
+        !w2_valid_vec(w2_v(first->velocity)) || !w2_valid_vec(w2_v(second->velocity)) ||
+        !w2_number(first->angular_velocity) || !w2_number(second->angular_velocity) ||
+        !isfinite(seconds) || seconds<0.0f || seconds>0.1f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    candidate.time=seconds;
+    result=w2_cast(first,second,seconds,&candidate.hit,&candidate.time);
+    if (result!=HENKA_SUCCESS) return result;
+    if (candidate.hit)
+        candidate.manifold=w2_public_manifold(w2_measure(first,second,candidate.time));
+    *out=candidate;
+    return HENKA_SUCCESS;
+}
+
 static void w2_awaken(henka_world2d_body* b)
 {
     if (b->inverse_mass>0.0f && b->asleep) { b->asleep=false; b->quiet_ticks=0U; }
