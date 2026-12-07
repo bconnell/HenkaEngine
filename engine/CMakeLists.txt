@@ -1,6 +1,7 @@
 add_library(henka_runtime STATIC
     src/core/math.c
     src/scene/scene2d.c
+    src/scene/scene2d_runtime.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
