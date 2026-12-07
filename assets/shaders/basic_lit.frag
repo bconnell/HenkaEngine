@@ -523,11 +523,13 @@ vec3 sampleProceduralEnvironment(vec3 direction)
     vec3 gradient = mix(lower, environmentZenithColor, smoothstep(0.48, 1.0, clamp(up * 0.5 + 0.5, 0.0, 1.0)));
     vec3 rayleighColor = vec3(0.24, 0.43, 0.95) * rayleigh * (0.16 + 0.84 * daylight);
     vec3 warmMie = vec3(1.0, 0.58, 0.30) * mie * pow(max(1.0 - daylight, 0.0), 1.35) * 0.12;
-    vec3 sky = gradient + rayleighColor * (0.35 + 0.65 * daylight) + warmMie * horizonBand;
-    sky = mix(sky, environmentGroundAlbedo, max(-up, 0.0) * 0.65);
     vec3 sunVector = length(environmentSunDirection) > 0.0001 ? normalize(-environmentSunDirection) : vec3(0.0, 1.0, 0.0);
+    float solarDay = smoothstep(-0.12, 0.12, sunVector.y);
+    vec3 sky = gradient + (rayleighColor * (0.35 + 0.65 * daylight) + warmMie * horizonBand) * solarDay;
+    sky = mix(sky, environmentGroundAlbedo, max(-up, 0.0) * 0.65);
     float sunFacing = max(dot(direction, sunVector), 0.0);
-    float sunDisc = smoothstep(cos(max(environmentSunAngularRadius, 0.0001) * 2.0), 1.0, sunFacing);
+    float sunChord = 2.0 * sin(max(environmentSunAngularRadius, 0.0001) * 0.5);
+    float sunDisc = 1.0 - smoothstep(sunChord * 0.8, sunChord * 1.2, length(direction - sunVector));
     float sunHalo = pow(sunFacing, 32.0) * 0.035;
     return max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) * max(environmentSunColor, vec3(0.0)), vec3(0.0));
 }
@@ -906,7 +908,8 @@ void main()
             vec3 moonLightDir = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
             vec3 moonRadiance = min(
                 clamp(environmentMoonColor, vec3(0.0), vec3(16.0)) *
-                    clamp(environmentMoonIntensity, 0.0, 16.0),
+                    clamp(environmentMoonIntensity, 0.0, 16.0) *
+                smoothstep(-0.02, 0.02, moonLightDir.y),
                 vec3(65504.0));
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
@@ -969,6 +972,11 @@ void main()
             vec3 environmentDiffuse = useIBL ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
             vec3 environmentBackScatter = useIBL ?
                 texture(iblIrradianceMap, -normal).rgb : sampleEnvironment(-normal);
+            if (useIBL)
+            {
+                environmentDiffuse *= max(environmentIntensity, 0.0);
+                environmentBackScatter *= max(environmentIntensity, 0.0);
+            }
             if (useReflectionProbeDiffuse)
             {
                 /* A captured scene probe adds bounded local color transfer to
@@ -1039,7 +1047,7 @@ void main()
                     environmentSpecular = textureLod(
                         iblPrefilterMap,
                         blurredReflectionDirection,
-                        environmentPrefilterLod).rgb;
+                        environmentPrefilterLod).rgb * max(environmentIntensity, 0.0);
                 }
             }
             vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
