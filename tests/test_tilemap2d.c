@@ -61,6 +61,59 @@ int main(void)
         }
         free(large); CHECK(pass);
     }
+
+    {
+        henka_tilemap2d restored, limited;
+        henka_tilemap2d_chunk restored_storage[4], limited_storage[1];
+        uint8_t bytes[128], copy[128], corrupt[128];
+        size_t length, length2;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,16,16,UINT64_MAX));
+        OK(henka_tilemap2d_set(&map,-16,-16,7));
+        OK(henka_tilemap2d_set(&map,-15,-16,8));
+        OK(henka_tilemap2d_set(&map,0,-16,9));
+        OK(henka_tilemap2d_encode(&map,NULL,0,&length));
+        CHECK(length == 76U);
+        memset(bytes,0xa5,sizeof(bytes));
+        CHECK(henka_tilemap2d_encode(&map,bytes,length-1,&length2) == HENKA_ERROR_LIMIT);
+        CHECK(length2 == length);
+        for (size_t i=0; i<sizeof(bytes); ++i) CHECK(bytes[i] == 0xa5);
+        OK(henka_tilemap2d_encode(&map,bytes,sizeof(bytes),&length));
+        CHECK(memcmp(bytes,"H2TM",4) == 0 && bytes[4] == 1 && bytes[8] == 4);
+        OK(henka_tilemap2d_init(&restored,restored_storage,4));
+        OK(henka_tilemap2d_set(&restored,100,100,42));
+        OK(henka_tilemap2d_decode(&restored,bytes,length));
+        CHECK(restored.count == 3);
+        OK(henka_tilemap2d_get(&restored,16,16,&id)); CHECK(id == UINT64_MAX);
+        OK(henka_tilemap2d_get(&restored,100,100,&id)); CHECK(id == 0);
+        OK(henka_tilemap2d_encode(&restored,copy,sizeof(copy),&length2));
+        CHECK(length2 == length && memcmp(bytes,copy,length) == 0);
+
+        /* Every truncated prefix, trailing data and malformed record fail
+         * without changing the existing layer. */
+        for (size_t i=0; i<length; ++i)
+            CHECK(henka_tilemap2d_decode(&restored,bytes,i) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_tilemap2d_decode(&restored,bytes,length+1) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); corrupt[4] = 2;
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memset(corrupt+12,255,4);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memset(corrupt+20,0,8);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memcpy(corrupt+28,corrupt+12,16);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memcpy(corrupt+12,bytes+60,16);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        OK(henka_tilemap2d_encode(&restored,copy,sizeof(copy),&length2));
+        CHECK(length2 == length && memcmp(bytes,copy,length) == 0);
+        OK(henka_tilemap2d_init(&limited,limited_storage,1));
+        OK(henka_tilemap2d_set(&limited,2,2,99));
+        CHECK(henka_tilemap2d_decode(&limited,bytes,length) == HENKA_ERROR_LIMIT);
+        OK(henka_tilemap2d_get(&limited,2,2,&id)); CHECK(id == 99 && limited.count == 1);
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_encode(&map,bytes,sizeof(bytes),&length)); CHECK(length == 12);
+        OK(henka_tilemap2d_decode(&restored,bytes,length)); CHECK(restored.count == 0);
+    }
     puts("Sparse tilemap, transactional editing, adjacency and 65536-cell fixture passed");
     return 0;
 }

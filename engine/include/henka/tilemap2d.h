@@ -48,4 +48,14 @@ henka_result henka_tilemap2d_query(const henka_tilemap2d* map, henka_tilemap2d_r
 henka_result henka_tilemap2d_world_to_cell(henka_vec2 world, henka_vec2 origin, henka_vec2 cell_size,
     int32_t* out_x, int32_t* out_y);
 
+
+/* Canonical versioned little-endian layer payload; no allocation or file I/O.
+ * Buffers, map storage and output size must be disjoint. NULL/0 measures.
+ * Insufficient capacity reports required size without writing bytes. */
+henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
+    size_t capacity, size_t* out_size);
+/* Replace an initialized layer only after validating the complete payload,
+ * canonical ordering, exact size and destination chunk capacity. */
+henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
+
 #endif
