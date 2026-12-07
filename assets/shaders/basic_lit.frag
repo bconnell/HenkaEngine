@@ -46,6 +46,9 @@ uniform vec3 environmentSunColor;
 uniform float environmentSunIntensity;
 uniform vec4 environmentAtmosphere;
 uniform vec4 environmentAtmosphereOptics;
+uniform vec4 environmentCloudShape;
+uniform vec4 environmentCloudMotion;
+uniform float environmentAerialDensity;
 uniform vec3 environmentGroundAlbedo;
 uniform float environmentHorizonIntensity;
 uniform float environmentSunAngularRadius;
@@ -543,6 +546,93 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));
 }
 
+// Shared bounded cloud field; periodic in 256 lattice cells.
+float cloudHash(ivec3 cell)
+{
+    uvec3 p = uvec3(cell & ivec3(255));
+    uint h = (p.x * 1597334677u) ^ (p.y * 3812015801u) ^ (p.z * 2798796415u);
+    h ^= h >> 16u;
+    h *= 2246822519u;
+    h ^= h >> 13u;
+    return float(h & 65535u) / 65535.0;
+}
+float cloudNoise(vec3 p)
+{
+    ivec3 i = ivec3(floor(p));
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(cloudHash(i), cloudHash(i + ivec3(1,0,0)), f.x);
+    float b = mix(cloudHash(i + ivec3(0,1,0)), cloudHash(i + ivec3(1,1,0)), f.x);
+    float c = mix(cloudHash(i + ivec3(0,0,1)), cloudHash(i + ivec3(1,0,1)), f.x);
+    float e = mix(cloudHash(i + ivec3(0,1,1)), cloudHash(i + ivec3(1,1,1)), f.x);
+    return mix(mix(a,b,f.y), mix(c,e,f.y), f.z);
+}
+float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)
+{
+    float h = (p.y - shape.z) / max(shape.w, 1.0);
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    float scale = max(motion.x, 1.0);
+    vec2 q = mod(p.xz, scale * 256.0) / scale - motion.yz;
+    vec3 v = vec3(q.x, h * 2.0, q.y);
+    float n = 0.7 * cloudNoise(v) + 0.3 * cloudNoise(v * 4.0);
+    float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));
+    return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;
+}
+bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)
+{
+    span = vec2(0.0);
+    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return false;
+    float limit = max(motion.x, shape.w) * 8.0;
+    if (abs(ray.y) < 0.0001)
+    {
+        if (origin.y <= shape.z || origin.y >= shape.z + shape.w) return false;
+        span = vec2(0.0, limit);
+        return true;
+    }
+    float a = (shape.z - origin.y) / ray.y;
+    float b = (shape.z + shape.w - origin.y) / ray.y;
+    span = vec2(max(min(a,b), 0.0), min(max(a,b), limit));
+    return span.y > span.x;
+}
+float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
+{
+    vec2 span;
+    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
+    float ds = (span.y - span.x) / 3.0;
+    float tau = 0.0;
+    for (int i = 0; i < 3; ++i)
+        tau += cloudDensityAt(origin + ray * (span.x + (float(i) + 0.5) * ds), shape, motion);
+    return exp(-clamp(tau * ds / max(shape.w, 1.0), 0.0, 16.0));
+}
+vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
+    vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)
+{
+    vec2 span;
+    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
+    float ds = (span.y - span.x) / float(steps);
+    float trans = 1.0;
+    vec3 light = vec3(0.0);
+    vec3 ambient = vec3(0.045, 0.065, 0.10) *
+        mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));
+    for (int i = 0; i < 12; ++i)
+    {
+        if (i >= steps || trans < 0.002) break;
+        vec3 p = origin + ray * (span.x + (float(i) + 0.5) * ds);
+        float density = cloudDensityAt(p, shape, motion);
+        float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
+        if (a > 0.0001)
+        {
+            float shade = exp(-cloudDensityAt(p + sun * shape.w * 0.25, shape, motion) * 0.6);
+            float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
+            vec3 source = ambient + solar * shade * phase * smoothstep(0.0, 0.08, sun.y) +
+                lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
+            light += trans * a * source;
+            trans *= 1.0 - a;
+        }
+    }
+    return max(sky * trans + light, vec3(0.0));
+}
+
 vec3 sampleProceduralEnvironment(vec3 direction)
 {
     float up = clamp(direction.y, -1.0, 1.0);
@@ -557,9 +647,14 @@ vec3 sampleProceduralEnvironment(vec3 direction)
     float sunChord = 2.0 * sin(max(environmentSunAngularRadius, 0.0001) * 0.5);
     float sunDisc = 1.0 - smoothstep(sunChord * 0.8, sunChord * 1.2, length(direction - sunVector));
     float sunHalo = pow(sunFacing, 32.0) * 0.035;
-    return max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) *
+    sky = max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) *
         max(environmentSunColor, vec3(0.0)) * smoothstep(-0.02, 0.02, sunVector.y) *
         smoothstep(-0.01, 0.01, up), vec3(0.0));
+    return cloudComposite(sky, vec3(0.0), direction, sunVector,
+        environmentSunColor * environmentSunIntensity,
+        safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0)),
+        environmentMoonColor * environmentMoonIntensity,
+        environmentCloudShape, environmentCloudMotion, 3);
 }
 
 vec3 sampleEnvironment(vec3 direction)
@@ -838,6 +933,9 @@ void main()
     vec3 safeLightColor = clamp(lightColor, vec3(0.0), vec3(1.0));
     float safeLightIntensity = clamp(lightIntensity, 0.0, 10000.0);
     vec3 radiance = min(safeLightColor * safeLightIntensity, vec3(65504.0));
+    if (useEnvironment && environmentMode == 2 && environmentCloudMotion.w > 0.0)
+        radiance *= mix(1.0, cloudTransmission(fragWorldPosition, lightDir,
+            environmentCloudShape, environmentCloudMotion), environmentCloudMotion.w);
     float dielectricF0 = pow((max(ior, 1.0) - 1.0) / (max(ior, 1.0) + 1.0), 2.0);
     vec3 f0 = mix(clamp(specularColor, vec3(0.0), vec3(1.0)) *
         dielectricF0 * saturate(specularFactor), albedo, surfaceMetallic);
@@ -939,6 +1037,9 @@ void main()
                     clamp(environmentMoonIntensity, 0.0, 16.0) *
                 smoothstep(-0.02, 0.02, moonLightDir.y),
                 vec3(65504.0));
+            if (useEnvironment && environmentMode == 2 && environmentCloudMotion.w > 0.0)
+                moonRadiance *= mix(1.0, cloudTransmission(fragWorldPosition, moonLightDir,
+                    environmentCloudShape, environmentCloudMotion), environmentCloudMotion.w);
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
             float moonNDotH = saturate(dot(normal, moonHalfVector));
@@ -1150,6 +1251,19 @@ void main()
         emissive *= max(texture(emissiveTexture, materialUv(emissiveUvSet)).rgb, vec3(0.0));
     }
     vec3 finalColor = min(max(color + emissive, vec3(0.0)), vec3(65504.0));
+    if (useEnvironment && environmentMode == 2 && environmentAerialDensity > 0.0 &&
+        iblDiagnosticMode == 0)
+    {
+        vec3 delta = fragWorldPosition - cameraPosition;
+        float distanceToSurface = length(delta);
+        vec3 ray = safeNormalize(delta, vec3(0.0, 1.0, 0.0));
+        vec3 sun = safeNormalize(-environmentSunDirection, vec3(0.0, 1.0, 0.0));
+        float opticalDepth = clamp(environmentAerialDensity * distanceToSurface, 0.0, 16.0);
+        vec3 air = evaluateSkyAtmosphere(ray, environmentHorizonColor, sun,
+            environmentAtmosphere, environmentAtmosphereOptics, environmentGroundAlbedo,
+            environmentHorizonIntensity) * max(environmentIntensity, 0.0);
+        finalColor = mix(finalColor, air, 1.0 - exp(-opticalDepth));
+    }
     if (fogEnabled)
     {
         float distanceFromCamera = length(cameraPosition - fragWorldPosition);

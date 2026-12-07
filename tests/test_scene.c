@@ -2533,6 +2533,32 @@ void henka_test_scene(void)
     HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.time_of_day_hours, 8.4f, 0.0001f);
     {
+        henka_scene_environment_desc weather = environment;
+        uint64_t weather_revision;
+        weather.clouds = henka_scene_cloud_default();
+        weather.clouds.enabled = true;
+        weather.clouds.horizontal_scale = 100.0f;
+        weather.clouds.wind = (henka_vec2){20.0f, -10.0f};
+        weather.clouds.offset = (henka_vec2){255.0f, 0.5f};
+        weather.aerial_perspective_density = 0.001f;
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_advance_environment_time(scene, 10.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.y, 255.5f, 0.0001f);
+        HENKA_TEST_ASSERT(henka_scene_advance_environment_time(scene, -10.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 255.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.y, 0.5f, 0.0001f);
+        weather_revision = henka_scene_get_render_revision(scene);
+        weather.clouds.thickness = 0.0f;
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, weather) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == weather_revision);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(read_environment.clouds.thickness > 0.0f);
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, environment) == HENKA_SUCCESS);
+    }
+    {
         henka_scene_environment_desc orbital_environment = henka_scene_environment_default();
         orbital_environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
         orbital_environment.sun.manual_direction = true;
