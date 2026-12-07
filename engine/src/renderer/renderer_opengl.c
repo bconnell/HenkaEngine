@@ -257,9 +257,9 @@ typedef struct henka_opengl_renderer_state
     bool ibl_procedural_pending;
     bool ibl_procedural_failed;
     Uint64 ibl_procedural_pending_since;
-    float ibl_procedural_source_key[40];
-    float ibl_procedural_pending_key[40];
-    float ibl_procedural_failed_key[40];
+    float ibl_procedural_source_key[48];
+    float ibl_procedural_pending_key[48];
+    float ibl_procedural_failed_key[48];
     GLuint reflection_probe_cubes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_capture_ready[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t reflection_probe_captured_content_revision[HENKA_SCENE_MAX_REFLECTION_PROBES];
@@ -1597,7 +1597,8 @@ static void henka_add_optional_shader_locations(
     {
         "iblIrradianceMap", "iblPrefilterMap", "iblBrdfLut", "iblPrefilterMaxLod",
         "iblDiagnosticPrefilterLod", "useIBL",
-        "iblDiagnosticMode",
+        "iblDiagnosticMode", "environmentAtmosphereOptics", "environmentCloudShape",
+        "environmentCloudMotion", "environmentAerialDensity",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
         "useReflectionProbeBoxProjection", "reflectionProbeMapSecondary",
         "useReflectionProbeMapSecondary", "reflectionProbePositionSecondary",
@@ -2565,11 +2566,18 @@ static void henka_opengl_bind_environment_uniforms(
     henka_vec3 right,
     henka_vec3 up,
     henka_vec2 ray_scale,
+    henka_vec3 cloud_origin,
     float intensity,
     bool use_texture,
     bool use_cube)
 {
+    const henka_scene_cloud_desc* cloud = &scene->environment.clouds;
     g_gl.UseProgram(state->environment_program);
+    henka_set_uniform_vec4_owned(state->environment_program, &state->environment_shader_data, "cloudShape",
+        (henka_vec4){cloud->enabled ? cloud->coverage : 0.0f, cloud->density, cloud->base_height, cloud->thickness});
+    henka_set_uniform_vec4_owned(state->environment_program, &state->environment_shader_data, "cloudMotion",
+        (henka_vec4){cloud->horizontal_scale, cloud->offset.x, cloud->offset.y, cloud->shadow_strength});
+    henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "cloudOrigin", cloud_origin);
     henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyForward", forward);
     henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyRight", right);
     henka_set_uniform_vec3_owned(state->environment_program, &state->environment_shader_data, "skyUp", up);
@@ -2815,7 +2823,7 @@ static henka_result henka_opengl_build_ibl_resources(
              * baked into the resource or its cache key. */
             henka_opengl_bind_environment_uniforms(
                 state, scene, face_directions[face], right, up,
-                (henka_vec2){1.0f, 1.0f}, 1.0f, false, false);
+                (henka_vec2){1.0f, 1.0f}, (henka_vec3){0.0f, 0.0f, 0.0f}, 1.0f, false, false);
         }
         else
         {
@@ -2990,7 +2998,7 @@ ibl_failure:
 
 static void henka_opengl_procedural_ibl_key(
     const henka_scene_environment_desc* environment,
-    float out_key[40])
+    float out_key[48])
 {
     const henka_vec3 sun = henka_scene_environment_evaluate_sun_direction(environment);
     const henka_vec3 moon = environment->moon.enabled ?
@@ -3017,9 +3025,14 @@ static void henka_opengl_procedural_ibl_key(
         environment->moon.enabled ? environment->moon.angular_radius : 0.0045f,
         environment->stars.enabled ? 1.0f : 0.0f,
         environment->stars.enabled ? environment->stars.intensity : 0.0f,
-        environment->stars.enabled ? environment->stars.rotation : 0.0f
+        environment->stars.enabled ? environment->stars.rotation : 0.0f,
+        environment->clouds.enabled ? 1.0f : 0.0f,
+        environment->clouds.coverage, environment->clouds.density,
+        environment->clouds.base_height, environment->clouds.thickness,
+        environment->clouds.horizontal_scale, environment->clouds.offset.x,
+        environment->clouds.offset.y
     };
-    _Static_assert(sizeof(key) == 40U * sizeof(float), "Procedural sky key size mismatch");
+    _Static_assert(sizeof(key) == 48U * sizeof(float), "Procedural sky key size mismatch");
     memcpy(out_key, key, sizeof(key));
 }
 
@@ -3027,7 +3040,7 @@ static void henka_opengl_sync_procedural_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
 {
-    float key[40];
+    float key[48];
     const Uint64 now = SDL_GetPerformanceCounter();
     const Uint64 frequency = SDL_GetPerformanceFrequency();
 
@@ -3913,7 +3926,8 @@ static henka_result henka_opengl_create_render_programs(
          "sunColor", "sunIntensity", "atmosphereParameters", "atmosphereOptics", "atmosphereGroundAlbedo",
          "horizonIntensity", "sunAngularRadius", "moonDirection", "moonColor",
          "moonIntensity", "moonAngularRadius", "starsEnabled", "starsIntensity",
-         "starsRotation", "skyForward", "skyRight", "skyUp", "skyRayScale"};
+         "starsRotation", "skyForward", "skyRight", "skyUp", "skyRayScale",
+         "cloudShape", "cloudMotion", "cloudOrigin"};
     static const char* shadow_uniforms[] =
         {"model", "lightMatrix", "baseColor", "baseColorTexture", "baseColorUvSet", "useTexture", "alphaMode", "alphaCutoff", "pointLightPosition", "pointLightFarPlane", "pointShadowPass"};
     static const char* tone_vertex =
@@ -3987,7 +4001,7 @@ static henka_result henka_opengl_create_render_programs(
         "void main(){ float nDotV=clamp(uv.x,0.0,1.0); float roughness=clamp(1.0-uv.y,0.0,1.0); outColor=vec4(integrateBrdf(nDotV,roughness)*max(brdfScale,0.0),0.0,1.0); }\n";
     static const char* environment_fragment =
         "#version 330 core\n"
-        "in vec2 uv; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n"
+        "in vec2 uv; uniform vec4 cloudShape; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n"
         "float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }\n"
         "vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,\n"
         "    vec4 parameters, vec4 optics, vec3 groundAlbedo, float horizonIntensity)\n"
@@ -4019,7 +4033,93 @@ static henka_result henka_opengl_create_render_programs(
         "    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor) * ozone * solarDay;\n"
         "    return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));\n"
         "}\n"
-        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); float night=1.0-smoothstep(-0.10,0.10,sunVector.y); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonChord=2.0*sin(max(moonAngularRadius,0.0001)*0.5); float moonDisc=1.0-smoothstep(moonChord*0.8,moonChord*1.2,length(direction-moonVector)); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc+moonHalo)*max(moonIntensity,0.0)*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); if(starsEnabled){ float a=mod(starsRotation,2.0*PI); float c=cos(a),s=sin(a); vec3 starCell=vec3(c*direction.x+s*direction.z,direction.y,-s*direction.x+c*direction.z)*96.0; float star=step(0.9975,starHash(floor(starCell))); sky+=vec3(star*max(starsIntensity,0.0)*night*smoothstep(0.0,0.08,up)); } return max(sky,vec3(0.0)); }\n"
+        "// Shared bounded cloud field; periodic in 256 lattice cells.\n"
+        "float cloudHash(ivec3 cell)\n"
+        "{\n"
+        "    uvec3 p = uvec3(cell & ivec3(255));\n"
+        "    uint h = (p.x * 1597334677u) ^ (p.y * 3812015801u) ^ (p.z * 2798796415u);\n"
+        "    h ^= h >> 16u;\n"
+        "    h *= 2246822519u;\n"
+        "    h ^= h >> 13u;\n"
+        "    return float(h & 65535u) / 65535.0;\n"
+        "}\n"
+        "float cloudNoise(vec3 p)\n"
+        "{\n"
+        "    ivec3 i = ivec3(floor(p));\n"
+        "    vec3 f = fract(p);\n"
+        "    f = f * f * (3.0 - 2.0 * f);\n"
+        "    float a = mix(cloudHash(i), cloudHash(i + ivec3(1,0,0)), f.x);\n"
+        "    float b = mix(cloudHash(i + ivec3(0,1,0)), cloudHash(i + ivec3(1,1,0)), f.x);\n"
+        "    float c = mix(cloudHash(i + ivec3(0,0,1)), cloudHash(i + ivec3(1,0,1)), f.x);\n"
+        "    float e = mix(cloudHash(i + ivec3(0,1,1)), cloudHash(i + ivec3(1,1,1)), f.x);\n"
+        "    return mix(mix(a,b,f.y), mix(c,e,f.y), f.z);\n"
+        "}\n"
+        "float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)\n"
+        "{\n"
+        "    float h = (p.y - shape.z) / max(shape.w, 1.0);\n"
+        "    if (h <= 0.0 || h >= 1.0) return 0.0;\n"
+        "    float scale = max(motion.x, 1.0);\n"
+        "    vec2 q = mod(p.xz, scale * 256.0) / scale - motion.yz;\n"
+        "    vec3 v = vec3(q.x, h * 2.0, q.y);\n"
+        "    float n = 0.7 * cloudNoise(v) + 0.3 * cloudNoise(v * 4.0);\n"
+        "    float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));\n"
+        "    return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;\n"
+        "}\n"
+        "bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)\n"
+        "{\n"
+        "    span = vec2(0.0);\n"
+        "    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return false;\n"
+        "    float limit = max(motion.x, shape.w) * 8.0;\n"
+        "    if (abs(ray.y) < 0.0001)\n"
+        "    {\n"
+        "        if (origin.y <= shape.z || origin.y >= shape.z + shape.w) return false;\n"
+        "        span = vec2(0.0, limit);\n"
+        "        return true;\n"
+        "    }\n"
+        "    float a = (shape.z - origin.y) / ray.y;\n"
+        "    float b = (shape.z + shape.w - origin.y) / ray.y;\n"
+        "    span = vec2(max(min(a,b), 0.0), min(max(a,b), limit));\n"
+        "    return span.y > span.x;\n"
+        "}\n"
+        "float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)\n"
+        "{\n"
+        "    vec2 span;\n"
+        "    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;\n"
+        "    float ds = (span.y - span.x) / 3.0;\n"
+        "    float tau = 0.0;\n"
+        "    for (int i = 0; i < 3; ++i)\n"
+        "        tau += cloudDensityAt(origin + ray * (span.x + (float(i) + 0.5) * ds), shape, motion);\n"
+        "    return exp(-clamp(tau * ds / max(shape.w, 1.0), 0.0, 16.0));\n"
+        "}\n"
+        "vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,\n"
+        "    vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)\n"
+        "{\n"
+        "    vec2 span;\n"
+        "    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;\n"
+        "    float ds = (span.y - span.x) / float(steps);\n"
+        "    float trans = 1.0;\n"
+        "    vec3 light = vec3(0.0);\n"
+        "    vec3 ambient = vec3(0.045, 0.065, 0.10) *\n"
+        "        mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));\n"
+        "    for (int i = 0; i < 12; ++i)\n"
+        "    {\n"
+        "        if (i >= steps || trans < 0.002) break;\n"
+        "        vec3 p = origin + ray * (span.x + (float(i) + 0.5) * ds);\n"
+        "        float density = cloudDensityAt(p, shape, motion);\n"
+        "        float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));\n"
+        "        if (a > 0.0001)\n"
+        "        {\n"
+        "            float shade = exp(-cloudDensityAt(p + sun * shape.w * 0.25, shape, motion) * 0.6);\n"
+        "            float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);\n"
+        "            vec3 source = ambient + solar * shade * phase * smoothstep(0.0, 0.08, sun.y) +\n"
+        "                lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);\n"
+        "            light += trans * a * source;\n"
+        "            trans *= 1.0 - a;\n"
+        "        }\n"
+        "    }\n"
+        "    return max(sky * trans + light, vec3(0.0));\n"
+        "}\n"
+        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); float night=1.0-smoothstep(-0.10,0.10,sunVector.y); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonChord=2.0*sin(max(moonAngularRadius,0.0001)*0.5); float moonDisc=1.0-smoothstep(moonChord*0.8,moonChord*1.2,length(direction-moonVector)); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc+moonHalo)*max(moonIntensity,0.0)*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); if(starsEnabled){ float a=mod(starsRotation,2.0*PI); float c=cos(a),s=sin(a); vec3 starCell=vec3(c*direction.x+s*direction.z,direction.y,-s*direction.x+c*direction.z)*96.0; float star=step(0.9975,starHash(floor(starCell))); sky+=vec3(star*max(starsIntensity,0.0)*night*smoothstep(0.0,0.08,up)); } return cloudComposite(max(sky,vec3(0.0)),cloudOrigin,direction,sunVector,sunColor*sunIntensity,moonVector,moonColor*moonIntensity,cloudShape,cloudMotion,12); }\n"
         "void main(){ vec2 ndc=uv*2.0-1.0; vec3 direction=normalize(skyForward+skyRight*(ndc.x*skyRayScale.x)+skyUp*(ndc.y*skyRayScale.y)); float height=clamp(direction.y*0.5+0.5,0.0,1.0); float horizon=smoothstep(0.04,0.48,height); vec3 lower=mix(groundColor,horizonColor,horizon); vec3 gradient=mix(lower,zenithColor,smoothstep(0.48,1.0,height)); vec3 color=gradient; if(environmentMode==2){ color=proceduralSky(direction,gradient); } else if(environmentMode==1){ if(useIBLCube){ color=texture(environmentCube,direction).rgb; } else if(useEnvironmentTexture){ float longitude=atan(direction.z,direction.x)/(2.0*PI)+0.5+environmentRotation/(2.0*PI); float latitude=acos(clamp(direction.y,-1.0,1.0))/PI; color=texture(environmentTexture,vec2(fract(longitude),latitude)).rgb; } } outColor=vec4(clamp(color*max(intensity,0.0),vec3(0.0),vec3(65504.0)),1.0); }\n";
     static const char* shadow_vertex =
         "#version 330 core\n"
@@ -4170,7 +4270,7 @@ static void henka_opengl_draw_environment(
         henka_camera_get_forward(&scene->camera),
         henka_camera_get_right(&scene->camera),
         henka_camera_get_up(&scene->camera),
-        ray_scale, scene->environment.intensity,
+        ray_scale, scene->camera.position, scene->environment.intensity,
         scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI &&
             scene->environment.hdr_texture != NULL &&
             scene->environment.hdr_texture->backend_data != NULL,
@@ -7447,6 +7547,14 @@ henka_result henka_opengl_renderer_draw_scene(
                 scene->environment.atmosphere.ozone_absorption,
                 scene->environment.atmosphere.atmosphere_height,
                 scene->environment.atmosphere.planet_radius});
+        {
+            const henka_scene_cloud_desc* cloud = &scene->environment.clouds;
+            henka_set_uniform_vec4(program, "environmentCloudShape",
+                (henka_vec4){cloud->enabled ? cloud->coverage : 0.0f, cloud->density, cloud->base_height, cloud->thickness});
+            henka_set_uniform_vec4(program, "environmentCloudMotion",
+                (henka_vec4){cloud->horizontal_scale, cloud->offset.x, cloud->offset.y, cloud->shadow_strength});
+            henka_set_uniform_float(program, "environmentAerialDensity", scene->environment.aerial_perspective_density);
+        }
         henka_set_uniform_vec3(program, "environmentGroundAlbedo", scene->environment.atmosphere.ground_albedo);
         henka_set_uniform_float(program, "environmentHorizonIntensity", scene->environment.atmosphere.horizon_intensity);
         henka_set_uniform_float(program, "environmentSunAngularRadius", scene->environment.sun.enabled ? scene->environment.sun.angular_radius : 0.00465f);
