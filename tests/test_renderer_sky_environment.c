@@ -243,6 +243,39 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || !ibl_ready)
             goto cleanup;
     }
+    failure = "weather animation with paused solar time selects live IBL";
+    {
+        henka_scene_weather_state original, weather;
+        bool live_ready = false;
+        uint64_t updates = 0U, after = 0U;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &updates);
+        if (live_ready || henka_scene_get_weather(scene, &original) != HENKA_SUCCESS)
+            goto cleanup;
+        weather = original;
+        weather.clouds = henka_scene_cloud_default();
+        weather.clouds.enabled = true;
+        weather.clouds.coverage = 0.35f;
+        if (henka_scene_apply_weather(scene, &weather) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || ibl_ready)
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (live_ready || after != updates)
+            goto cleanup;
+        weather.clouds.coverage = 0.65f;
+        if (henka_scene_apply_weather(scene, &weather) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || ibl_ready)
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U)
+            goto cleanup;
+        failure = "weather restore releases live resources and reuses exact static IBL";
+        if (henka_scene_apply_weather(scene, &original) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || !ibl_ready)
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (live_ready || after != updates + 1U)
+            goto cleanup;
+    }
     failure = "advancing sky releases paused IBL";
     environment.sun.manual_direction = false;
     environment.time_of_day_enabled = true;

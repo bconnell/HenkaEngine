@@ -3080,13 +3080,14 @@ static void henka_opengl_procedural_ibl_key(
     memcpy(out_key, key, sizeof(key));
 }
 
-static void henka_opengl_sync_procedural_ibl_resources(
+static bool henka_opengl_sync_procedural_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
 {
     float key[48];
     const Uint64 now = SDL_GetPerformanceCounter();
     const Uint64 frequency = SDL_GetPerformanceFrequency();
+    const bool live_fallback = state->dynamic_ibl_ready || state->dynamic_ibl_failed;
 
     if (state->ibl_environment_cube != 0U && !state->ibl_source_procedural)
     {
@@ -3106,32 +3107,33 @@ static void henka_opengl_sync_procedural_ibl_resources(
         state->ibl_procedural_pending = false;
         state->ibl_procedural_failed = false;
         state->ibl_failure_reason[0] = '\0';
-        return;
+        return false;
     }
     state->ibl_ready = false;
     if (state->ibl_procedural_failed &&
         memcmp(state->ibl_procedural_failed_key, key, sizeof(key)) == 0)
     {
-        return;
+        return true;
     }
     if (!state->ibl_procedural_pending ||
         memcmp(state->ibl_procedural_pending_key, key, sizeof(key)) != 0)
     {
+        const bool moving = state->ibl_procedural_pending || live_fallback;
         state->ibl_procedural_failed = false;
         state->ibl_procedural_pending = true;
         state->ibl_procedural_pending_since = now;
         memcpy(state->ibl_procedural_pending_key, key, sizeof(key));
         (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
             "procedural IBL waiting for stable sky");
-        return;
+        return moving;
     }
-    /* A continuously edited or animated sky must not trigger a complete
-     * convolution every frame. Preserve the analytical path during edits,
-     * and bake only after a quarter second without a radiance change. */
+    /* Repeated radiance changes can use the bounded live cube even when
+     * solar time is paused. A single edit retains the analytical fallback.
+     * A stable key still graduates to the full convolution after debounce. */
     if (frequency == 0U || now < state->ibl_procedural_pending_since ||
         (double)(now - state->ibl_procedural_pending_since) / (double)frequency < 0.25)
     {
-        return;
+        return live_fallback;
     }
     state->ibl_failure_reason[0] = '\0';
     state->ibl_procedural_pending = false;
@@ -3142,11 +3144,12 @@ static void henka_opengl_sync_procedural_ibl_resources(
         if (state->ibl_failure_reason[0] == '\0')
             (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
                 "procedural IBL derivation failed");
-        return;
+        return true;
     }
     state->ibl_source_procedural = true;
     memcpy(state->ibl_procedural_source_key, key, sizeof(key));
     state->ibl_failure_reason[0] = '\0';
+    return false;
 }
 
 /* This path updates a complete, small radiance cube and cosine-convolved
@@ -3290,7 +3293,8 @@ restore:
     memcpy(state->dynamic_ibl_key, key, sizeof(key));
     state->dynamic_ibl_ready = true;
     ++state->dynamic_ibl_updates;
-    state->ibl_failure_reason[0] = '\0';
+    if (!state->ibl_procedural_failed)
+        state->ibl_failure_reason[0] = '\0';
 }
 
 static void henka_opengl_sync_ibl_resources(
@@ -3317,13 +3321,16 @@ static void henka_opengl_sync_ibl_resources(
         henka_opengl_sync_dynamic_ibl(state, scene);
         return;
     }
-    henka_opengl_delete_dynamic_ibl(state);
     if (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
         !scene->environment.time_of_day_enabled)
     {
-        henka_opengl_sync_procedural_ibl_resources(state, scene);
+        if (henka_opengl_sync_procedural_ibl_resources(state, scene))
+            henka_opengl_sync_dynamic_ibl(state, scene);
+        else
+            henka_opengl_delete_dynamic_ibl(state);
         return;
     }
+    henka_opengl_delete_dynamic_ibl(state);
     if (state->ibl_source_procedural || state->ibl_procedural_pending ||
         state->ibl_procedural_failed)
     {
@@ -7296,9 +7303,8 @@ henka_result henka_opengl_renderer_draw_scene(
             if (policy.use_scene_environment)
             {
                 henka_opengl_sync_ibl_resources(state, scene);
-                live_ibl_for_scene = state->dynamic_ibl_ready &&
-                    scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
-                    scene->environment.time_of_day_enabled;
+                live_ibl_for_scene = state->dynamic_ibl_ready && !state->ibl_ready &&
+                    scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
             }
             if (policy.use_scene_environment)
             {
