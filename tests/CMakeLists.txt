@@ -1246,6 +1246,7 @@ endif()
 henka_enable_project_warnings(henka_tests)
 
 add_test(NAME henka_tests COMMAND henka_tests)
+add_test(NAME henka_character_controller_tests COMMAND henka_tests --group character_controller)
 add_test(NAME henka_gizmo_tests COMMAND henka_tests --group gizmo)
 add_test(NAME henka_ui_font_tests COMMAND henka_tests --group ui_font)
 add_test(NAME henka_sandbox3d_editor_font_bootstrap_tests COMMAND henka_tests --group sandbox3d_editor_font_bootstrap)
@@ -1366,6 +1367,37 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
         NAME henka_ui_control_freshness_tests
         COMMAND powershell.exe -NoProfile -File
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_control_freshness_windows.ps1)
+endif()
+
+add_executable(henka_scene2d_tests test_scene2d.c)
+target_link_libraries(henka_scene2d_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_tests)
+add_test(NAME henka_scene2d_tests COMMAND henka_scene2d_tests)
+
+add_executable(henka_scene2d_runtime_tests test_scene2d_runtime.c)
+target_link_libraries(henka_scene2d_runtime_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_runtime_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_runtime_tests)
+add_test(NAME henka_scene2d_runtime_tests COMMAND henka_scene2d_runtime_tests)
+
+add_executable(henka_tilemap2d_tests test_tilemap2d.c)
+target_link_libraries(henka_tilemap2d_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_tests)
+add_test(NAME henka_tilemap2d_tests COMMAND henka_tilemap2d_tests)
+
+if(WIN32 AND HENKA_BUILD_CLIENT)
+    add_executable(henka_sprite2d_mesh_tests test_sprite2d_mesh.c)
+    target_link_libraries(henka_sprite2d_mesh_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_sprite2d_mesh_tests)
+    add_test(NAME henka_sprite2d_mesh_tests COMMAND henka_sprite2d_mesh_tests)
 endif()
 
 # Source-relative test resources are mirrored into the generated CTest root so

@@ -1,5 +1,8 @@
 add_library(henka_runtime STATIC
     src/core/math.c
+    src/scene/scene2d.c
+    src/scene/scene2d_runtime.c
+    src/scene/tilemap2d.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
@@ -85,6 +88,7 @@ if(HENKA_BUILD_CLIENT)
         src/platform/window_scale.c
         src/platform/audio_output_sdl.c
         src/renderer/mesh.c
+        src/renderer/sprite2d.c
         src/renderer/mesh_validation.c
         src/renderer/terrain_render.c
         src/renderer/renderer.c
