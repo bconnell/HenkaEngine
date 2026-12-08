@@ -10,6 +10,7 @@
 
 #include <henka/engine.h>
 #include <henka/scene.h>
+#include <henka/weather_track.h>
 
 #include "../engine/src/henka_internal.h"
 
@@ -371,6 +372,47 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             henka_scene_set_precipitation(scene, (henka_scene_precipitation_desc){0}) != HENKA_SUCCESS ||
             !render_weather_patch(engine->renderer, scene, moved) ||
             changed_weather_pixels(clear, moved) != 0U)
+            goto cleanup;
+    }
+    failure = "decoded weather track native rendering and loop replay";
+    {
+        static henka_weather_track track,decoded,scratch;
+        static unsigned char bytes[HENKA_WEATHER_TRACK_MAX_BYTES];
+        static unsigned char clear[HENKA_WEATHER_TEST_BYTES],storm[HENKA_WEATHER_TEST_BYTES],
+            replay[HENKA_WEATHER_TEST_BYTES];
+        henka_weather_player player={0};
+        size_t size=0U;
+        uint64_t revision;
+        environment.mode=HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+        environment.time_of_day_enabled=true;
+        environment.time_of_day_hours=0.0f;
+        environment.sun.enabled=false; environment.moon.enabled=false;
+        environment.stars.enabled=false;
+        environment.clouds=(henka_scene_cloud_desc){0};
+        if (henka_scene_set_environment(scene,environment)!=HENKA_SUCCESS) goto cleanup;
+        track.ticks_per_second=60U; track.count=2U; track.loop_period=120U;
+        track.keys[0].curve=HENKA_SCENE_WEATHER_LINEAR;
+        track.keys[1].tick=60U; track.keys[1].curve=HENKA_SCENE_WEATHER_SMOOTH;
+        track.keys[1].state.precipitation.rain=1.0f;
+        track.keys[1].state.precipitation.storm_strength=1.0f;
+        track.keys[1].state.precipitation.storm_phase=4.3f;
+        if (henka_weather_track_encode(&track,bytes,sizeof(bytes),&size)!=HENKA_SUCCESS ||
+            henka_weather_track_decode(bytes,size,&decoded,&scratch)!=HENKA_SUCCESS ||
+            henka_weather_player_seek(scene,&decoded,&player,0U)!=HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer,scene,clear) ||
+            henka_weather_player_advance(scene,&decoded,&player,60U)!=HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer,scene,storm) ||
+            changed_weather_pixels(clear,storm)<8U)
+            goto cleanup;
+        revision=henka_scene_get_render_revision(scene);
+        if (henka_weather_player_seek(scene,&decoded,&player,60U)!=HENKA_SUCCESS ||
+            henka_scene_get_render_revision(scene)!=revision ||
+            !render_weather_patch(engine->renderer,scene,replay) ||
+            changed_weather_pixels(storm,replay)!=0U ||
+            henka_weather_player_advance(scene,&decoded,&player,60U)!=HENKA_SUCCESS ||
+            player.tick!=0U ||
+            !render_weather_patch(engine->renderer,scene,replay) ||
+            changed_weather_pixels(clear,replay)!=0U)
             goto cleanup;
     }
     context->passed = 1;

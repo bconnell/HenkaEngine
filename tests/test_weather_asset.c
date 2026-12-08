@@ -1,4 +1,5 @@
 #include <henka/weather_track.h>
+#include <henka/persistence.h>
 #include "../engine/src/scene/scene_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -17,6 +18,54 @@ static void repair_crc(unsigned char* data,size_t size)
     }
     crc=~crc;
     for (unsigned int i=0U;i<4U;++i) data[size-4U+i]=(unsigned char)(crc>>(8U*i));
+}
+static FILE* test_open(const char* path,const char* mode)
+{
+#if defined(_WIN32)
+    FILE* file=NULL;
+    if (fopen_s(&file,path,mode)!=0) return NULL;
+    return file;
+#else
+    return fopen(path,mode);
+#endif
+}
+static int test_file(void)
+{
+    const char* root="./build/test_tmp";
+    const char* relative="weather-asset-test.hwtk";
+    const char* path="./build/test_tmp/weather-asset-test.hwtk";
+    const char* temp="./build/test_tmp/weather-asset-test.hwtk.hwtk-tmp";
+    FILE* file=NULL;
+    bool owns_file=false,owns_temp=false;
+    int result=1;
+    memset(&track,0,sizeof(track));
+    track.ticks_per_second=60; track.count=1;
+    OK(henka_path_ensure_parent_directory(path));
+    file=test_open(path,"wbx"); CHECK(file!=NULL); owns_file=true;
+    { int status=fclose(file); file=NULL; CHECK(status==0); }
+    OK(henka_weather_track_save(&track,root,relative,bytes,sizeof(bytes)));
+    OK(henka_weather_track_load(root,relative,bytes,sizeof(bytes),&decoded,&scratch));
+    CHECK(decoded.ticks_per_second==60U);
+    file=test_open(temp,"wbx"); CHECK(file!=NULL); owns_temp=true;
+    CHECK(fputc(73,file)==73);
+    { int status=fclose(file); file=NULL; CHECK(status==0); }
+    track.ticks_per_second=120;
+    CHECK(henka_weather_track_save(&track,root,relative,bytes,sizeof(bytes))==HENKA_ERROR_PLATFORM);
+    file=test_open(temp,"rb"); CHECK(file!=NULL);
+    CHECK(fgetc(file)==73 && fgetc(file)==EOF);
+    { int status=fclose(file); file=NULL; CHECK(status==0); }
+    OK(henka_weather_track_load(root,relative,bytes,sizeof(bytes),&decoded,&scratch));
+    CHECK(decoded.ticks_per_second==60U);
+    saved=decoded;
+    CHECK(henka_weather_track_load(root,relative,bytes,16U,&decoded,&scratch)==HENKA_ERROR_LIMIT);
+    CHECK(memcmp(&decoded,&saved,sizeof(decoded))==0);
+    CHECK(henka_weather_track_save(&track,root,"../escape.hwtk",bytes,sizeof(bytes))!=HENKA_SUCCESS);
+    result=0;
+cleanup:
+    if (file) (void)fclose(file);
+    if (owns_temp) (void)remove(temp);
+    if (owns_file) (void)remove(path);
+    return result;
 }
 int main(void)
 {
@@ -98,6 +147,7 @@ int main(void)
     edits[0].tick=0; edits[0].erase=true; saved=track;
     CHECK(henka_weather_track_edit(&track,&scratch,edits,1)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&track,&saved,sizeof(track))==0);
+    CHECK(test_file()==0);
     result=0;
 cleanup:
     if (scene) henka_scene_destroy(scene);
