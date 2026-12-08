@@ -28,7 +28,7 @@ Henka Engine is an early-stage open source C17 game engine and integrated develo
 
 ## Current focus
 
-Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, Move Scene with manifest rollback, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
+Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, Move Scene with manifest rollback, duplication, confirmed deletion of inactive non-startup scenes, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
 
 The remaining 3D roadmap covers:
 
@@ -410,7 +410,7 @@ Henka plans first-class 2D and 2.5D workflows on the same canonical engine archi
 
 ### First-class 2D development
 
-2D begins only after the final overall 3D completion audit closes the current general 3D boundary. Planned support includes the renderer, sprites/texture regions, layers, camera, TileSet/TileMap workflows, physics, controllers, input, animation, scripting, Audio, persistence, Play, packaging, external projects, and product-native acceptance evidence required for a real 2D engine path.
+First-class 2D product integration follows the final overall 3D completion audit. Reusable 2D foundations may exist beforehand; they do not represent a complete workflow. Planned support includes the renderer, sprites/texture regions, layers, camera, TileSet/TileMap workflows, physics, controllers, input, animation, scripting, Audio, persistence, Play, packaging, external projects, and product-native acceptance evidence required for a real 2D engine path.
 
 ### Current 2.5D camera foundation
 

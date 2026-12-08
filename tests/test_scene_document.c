@@ -1947,6 +1947,25 @@ int main(void)
         fprintf(stderr, "scene document scene-name API test failed\n");
         goto cleanup;
     }
+    {
+        henka_scene_environment_desc weather = henka_scene_environment_default();
+        weather.clouds = henka_scene_cloud_default();
+        weather.clouds.enabled = true;
+        if (henka_scene_document_set_environment(document, weather) != HENKA_ERROR_INVALID_STATE ||
+            henka_scene_document_get_environment(document, &loaded_environment) != HENKA_SUCCESS ||
+            loaded_environment.clouds.enabled)
+        {
+            fprintf(stderr, "scene document accepted unpersistable cloud settings\n");
+            goto cleanup;
+        }
+        weather = henka_scene_environment_default();
+        weather.aerial_perspective_density = 0.001f;
+        if (henka_scene_document_set_environment(document, weather) != HENKA_ERROR_INVALID_STATE)
+        {
+            fprintf(stderr, "scene document accepted unpersistable atmospheric extinction\n");
+            goto cleanup;
+        }
+    }
     test_scene_document_content_equality();
     test_scene_document_save_propagates_path_errors();
     test_scene_document_load_propagates_path_errors();

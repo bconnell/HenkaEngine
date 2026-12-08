@@ -1505,6 +1505,42 @@ function ConvertTo-HenkaAutomationGeometryResult {
     return $result
 }
 
+function ConvertFrom-HenkaAutomationGeometryRectangle {
+    param(
+        [Parameter(Mandatory = $true)][object]$Geometry,
+        [Parameter(Mandatory = $true)][string]$Prefix
+    )
+
+    if ($null -eq $Geometry -or $null -eq $Geometry.Groups) {
+        return $null
+    }
+
+    $values = @()
+    foreach ($suffix in @('x', 'y', 'width', 'height')) {
+        $group = $Geometry.Groups["${Prefix}_$suffix"]
+        if ($null -eq $group -or $null -eq $group.Value) {
+            return $null
+        }
+        try {
+            $number = Convert-HenkaAutomationNumber -Value ([string]$group.Value)
+        }
+        catch {
+            return $null
+        }
+        if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) {
+            return $null
+        }
+        $values += $number
+    }
+
+    return [pscustomobject]@{
+        X = $values[0]
+        Y = $values[1]
+        Width = $values[2]
+        Height = $values[3]
+    }
+}
+
 function Convert-HenkaAutomationNumber {
     param([Parameter(Mandatory = $true)][string]$Value)
 
@@ -1547,6 +1583,45 @@ function ConvertFrom-HenkaSceneDocumentActionControlsLine {
     return $fields
 }
 
+function Test-HenkaSceneDeleteActiveTargetSeparation {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$ActiveRelativePath,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$TargetRelativePath,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$KnownScenePaths
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ActiveRelativePath) -or
+        [string]::IsNullOrWhiteSpace($TargetRelativePath)) {
+        return $false
+    }
+
+    $activePath = $ActiveRelativePath.Replace([char]92, [char]47)
+    $targetPath = $TargetRelativePath.Replace([char]92, [char]47)
+    $activeIsKnown = $false
+    $targetIsKnown = $false
+    foreach ($knownPath in $KnownScenePaths) {
+        $normalizedKnownPath = ([string]$knownPath).Replace([char]92, [char]47)
+        if ([string]::Equals(
+                $normalizedKnownPath,
+                $activePath,
+                [System.StringComparison]::OrdinalIgnoreCase)) {
+            $activeIsKnown = $true
+        }
+        if ([string]::Equals(
+                $normalizedKnownPath,
+                $targetPath,
+                [System.StringComparison]::OrdinalIgnoreCase)) {
+            $targetIsKnown = $true
+        }
+    }
+
+    return $activeIsKnown -and $targetIsKnown -and
+        -not [string]::Equals(
+            $activePath,
+            $targetPath,
+            [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function ConvertFrom-HenkaScenePathEditorControlsLine {
     param(
         [Parameter(Mandatory = $true)][string]$Line,
@@ -1558,13 +1633,13 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
         'startup_rect', 'relative_path_empty', 'relative_path',
         'source_selected', 'source_path', 'catalog_count', 'catalog_page',
         'catalog_page_count', 'catalog_result', 'catalog_stale',
-        'refresh_rect', 'row0_rect', 'row0_path', 'row1_rect', 'row1_path',
+        'refresh_rect', 'delete_rect', 'row0_rect', 'row0_path', 'row1_rect', 'row1_path',
         'row2_rect', 'row2_path', 'previous_rect', 'page_rect', 'next_rect')
     $requiredFieldNames = @(
         'visible', 'mode', 'path_rect', 'confirm_rect', 'cancel_rect',
         'relative_path_empty')
     if ($Mode -eq 'open') {
-        $requiredFieldNames += 'startup_rect'
+        $requiredFieldNames += @('startup_rect', 'delete_rect')
     }
     if ($Mode -in @('move', 'duplicate')) {
         $requiredFieldNames += 'source_selected'
@@ -1587,6 +1662,116 @@ function ConvertFrom-HenkaScenePathEditorControlsLine {
         return $null
     }
     return $fields
+}
+
+function ConvertFrom-HenkaSceneDeleteConfirmationLine {
+    param([Parameter(Mandatory = $true)][string]$Line)
+
+    $fieldNames = @(
+        'active', 'target', 'confirm_available', 'path_lines',
+        'panel', 'confirm', 'keep', 'viewport', 'selected_entity')
+    $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $Line `
+        -EventName 'scene_delete_confirmation' `
+        -FieldNames $fieldNames `
+        -RequiredFieldNames $fieldNames
+    if ($null -eq $fields -or $fields.active -ne '1' -or
+        [string]::IsNullOrWhiteSpace([string]$fields.target) -or
+        $fields.confirm_available -notin @('0', '1') -or
+        $fields.path_lines -notmatch '^\d+$' -or
+        $fields.selected_entity -notmatch '^\d+$') {
+        return $null
+    }
+
+    $geometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $fields `
+        -Line $Line `
+        -RectangleMappings @(
+            'panel=panel', 'confirm=confirm', 'keep=keep', 'viewport=viewport')
+    if ($null -eq $geometry) { return $null }
+    $rectangles = @{}
+    foreach ($name in @('panel', 'confirm', 'keep', 'viewport')) {
+        $coordinates = @(
+            (Convert-HenkaAutomationNumber $geometry.Groups["${name}_x"].Value),
+            (Convert-HenkaAutomationNumber $geometry.Groups["${name}_y"].Value),
+            (Convert-HenkaAutomationNumber $geometry.Groups["${name}_width"].Value),
+            (Convert-HenkaAutomationNumber $geometry.Groups["${name}_height"].Value))
+        foreach ($coordinate in $coordinates) {
+            if ([double]::IsNaN($coordinate) -or [double]::IsInfinity($coordinate)) {
+                return $null
+            }
+        }
+        $rectangles[$name] = [pscustomobject]@{
+            X = $coordinates[0]
+            Y = $coordinates[1]
+            Width = $coordinates[2]
+            Height = $coordinates[3]
+        }
+    }
+
+    $panel = $rectangles['panel']
+    $keep = $rectangles['keep']
+    $confirm = $rectangles['confirm']
+    $viewport = $rectangles['viewport']
+    if ($panel.Width -le 0.0 -or $panel.Height -le 0.0 -or
+        $viewport.Width -le 0.0 -or $viewport.Height -le 0.0 -or
+        $keep.Width -le 0.0 -or $keep.Height -le 0.0 -or
+        $keep.X -lt $panel.X -or $keep.Y -lt $panel.Y -or
+        ($keep.X + $keep.Width) -gt ($panel.X + $panel.Width) -or
+        ($keep.Y + $keep.Height) -gt ($panel.Y + $panel.Height)) {
+        return $null
+    }
+    if ($fields.confirm_available -eq '1' -and
+        ($confirm.Width -le 0.0 -or $confirm.Height -le 0.0 -or
+         $confirm.X -lt $panel.X -or $confirm.Y -lt $panel.Y -or
+         ($confirm.X + $confirm.Width) -gt ($panel.X + $panel.Width) -or
+         ($confirm.Y + $confirm.Height) -gt ($panel.Y + $panel.Height))) {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Target = [string]$fields.target
+        ConfirmAvailable = [int]$fields.confirm_available
+        PathLines = [int]$fields.path_lines
+        SelectedEntity = [string]$fields.selected_entity
+        Panel = $panel
+        Confirm = $confirm
+        Keep = $keep
+        Viewport = $viewport
+        Line = $Line
+    }
+}
+
+function ConvertFrom-HenkaSceneDeleteModalInputLine {
+    param([Parameter(Mandatory = $true)][string]$Line)
+
+    $fieldNames = @(
+        'frame', 'active_before', 'active_after',
+        'left_pressed', 'left_released', 'selected_entity')
+    $fields = ConvertFrom-HenkaAutomationDiagnosticFields `
+        -Line $Line `
+        -EventName 'scene_delete_modal_input' `
+        -FieldNames $fieldNames `
+        -RequiredFieldNames $fieldNames
+    if ($null -eq $fields -or
+        $fields.frame -notmatch '^\d+$' -or
+        $fields.active_before -ne '1' -or
+        $fields.active_after -notin @('0', '1') -or
+        $fields.left_pressed -notin @('0', '1') -or
+        $fields.left_released -notin @('0', '1') -or
+        ($fields.left_pressed -eq '0' -and $fields.left_released -eq '0') -or
+        $fields.selected_entity -notmatch '^\d+$') {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Frame = [System.UInt64]::Parse($fields.frame)
+        ActiveAfter = [int]$fields.active_after
+        LeftPressed = [int]$fields.left_pressed
+        LeftReleased = [int]$fields.left_released
+        SelectedEntity = [string]$fields.selected_entity
+        Line = $Line
+    }
 }
 
 function New-HenkaScenePathEditorStatePattern {

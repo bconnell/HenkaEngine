@@ -8,10 +8,17 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'henka_script_common.ps1')
 . (Join-Path $PSScriptRoot 'henka_ui_automation_helpers.ps1')
 . (Join-Path $PSScriptRoot 'henka_packaged_startup_readiness.ps1')
+. (Join-Path $PSScriptRoot 'henka_packaged_scene_objects.ps1')
+$sceneObjectsRowFunction = 'Get-HenkaSceneObjectsUnselectedVisibleRow'
+if ($null -eq (Get-Command -Name $sceneObjectsRowFunction -CommandType Function -ErrorAction SilentlyContinue)) {
+    throw 'The Scene Objects row helper must be available before loading the packaged scene workflow.'
+}
+Remove-Item -LiteralPath ('Function:\' + $sceneObjectsRowFunction) -ErrorAction Stop
 $sceneWorkflowLoadOutput = @(. (Join-Path $PSScriptRoot 'henka_packaged_scene_open_workflow.ps1'))
 if ($sceneWorkflowLoadOutput.Count -ne 0 -or
-    $null -eq (Get-Command -Name 'Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow' -CommandType Function -ErrorAction SilentlyContinue)) {
-    throw 'Loading the packaged scene workflow must quietly load its Script Editor workflow dependency.'
+    $null -eq (Get-Command -Name 'Invoke-HenkaPackagedScriptEditorUnsavedChangeWorkflow' -CommandType Function -ErrorAction SilentlyContinue) -or
+    $null -eq (Get-Command -Name $sceneObjectsRowFunction -CommandType Function -ErrorAction SilentlyContinue)) {
+    throw 'Loading the packaged scene workflow must quietly load its Script Editor and Scene Objects dependencies.'
 }
 
 Add-Type -AssemblyName System.Drawing
@@ -429,6 +436,27 @@ try {
         $sceneActionsGeometry.Groups['duplicate_scene_x'].Value -ne '970') {
         throw 'Field-based Scene Document geometry did not map the current product rectangles.'
     }
+    $openSceneRectangle = ConvertFrom-HenkaAutomationGeometryRectangle `
+        -Geometry $sceneActionsGeometry -Prefix 'open_scene'
+    if ($null -eq $openSceneRectangle -or
+        $openSceneRectangle.X -ne 810 -or $openSceneRectangle.Y -ne 20 -or
+        $openSceneRectangle.Width -ne 70 -or $openSceneRectangle.Height -ne 28) {
+        throw 'Scene Document structured geometry could not be converted to the Open Scene hit rectangle.'
+    }
+    $openSceneMatch = [Regex]::Match(
+        $reorderedSceneActionsLine,
+        'open_scene_rect=(?<open_scene_x>\d+),(?<open_scene_y>\d+),(?<open_scene_width>\d+),(?<open_scene_height>\d+)')
+    $openSceneMatchRectangle = ConvertFrom-HenkaAutomationGeometryRectangle `
+        -Geometry $openSceneMatch -Prefix 'open_scene'
+    if ($null -eq $openSceneMatchRectangle -or
+        $openSceneMatchRectangle.X -ne $openSceneRectangle.X -or
+        $openSceneMatchRectangle.Y -ne $openSceneRectangle.Y -or
+        $openSceneMatchRectangle.Width -ne $openSceneRectangle.Width -or
+        $openSceneMatchRectangle.Height -ne $openSceneRectangle.Height -or
+        $null -ne (ConvertFrom-HenkaAutomationGeometryRectangle `
+            -Geometry $sceneActionsGeometry -Prefix 'missing')) {
+        throw 'Geometry rectangle conversion lost Match compatibility or accepted missing coordinates.'
+    }
     if ($null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
             -Line ($reorderedSceneActionsLine -replace 'visible=1', 'visible=1 visible=0')) -or
         $null -ne (ConvertFrom-HenkaSceneDocumentActionControlsLine `
@@ -501,7 +529,7 @@ try {
         throw 'Reordered Save As control geometry or mode authority was not enforced.'
     }
 
-    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 startup_rect=184,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
+    $catalogPathControlsLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=open path_rect=10,20,200,28 confirm_rect=10,50,80,24 cancel_rect=100,50,80,24 startup_rect=184,50,80,24 relative_path_empty=0 relative_path=Scenes/Folder With Spaces/First Scene.hscene catalog_count=7 catalog_page=1 catalog_page_count=3 catalog_result=0 catalog_stale=0 refresh_rect=10,80,68,24 delete_rect=142,80,64,24 row0_rect=10,112,196,24 row0_path=Scenes/Folder With Spaces/First Scene.hscene row1_rect=10,140,196,24 row1_path=Scenes/Second Scene.hscene row2_rect=10,168,196,24 row2_path=<none> previous_rect=10,196,52,24 page_rect=68,196,80,24 next_rect=154,196,52,24.'
     $catalogPathControls = ConvertFrom-HenkaScenePathEditorControlsLine `
         -Line $catalogPathControlsLine `
         -Mode 'open'
@@ -512,12 +540,273 @@ try {
         -Fields $startupPathControls `
         -Line $catalogPathControlsLine `
         -RectangleMappings @('startup_rect=startup')
+    $deleteControlGeometry = ConvertTo-HenkaAutomationGeometryResult `
+        -Fields $catalogPathControls `
+        -Line $catalogPathControlsLine `
+        -RectangleMappings @('delete_rect=delete')
     $missingStartupControlLine = $catalogPathControlsLine -replace ' startup_rect=[^ ]+', ''
+    $missingDeleteControlLine = $catalogPathControlsLine -replace ' delete_rect=[^ ]+', ''
     if ($null -eq $startupControlGeometry -or
         $startupControlGeometry.Groups['startup_x'].Value -ne '184' -or
+        $null -eq $deleteControlGeometry -or
+        $deleteControlGeometry.Groups['delete_x'].Value -ne '142' -or
+        $deleteControlGeometry.Groups['delete_width'].Value -ne '64' -or
         $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
-            -Line $missingStartupControlLine -Mode 'open')) {
-        throw 'Open Scene did not require and preserve the actual Set Startup hit rectangle.'
+            -Line $missingStartupControlLine -Mode 'open') -or
+        $null -ne (ConvertFrom-HenkaScenePathEditorControlsLine `
+            -Line $missingDeleteControlLine -Mode 'open')) {
+        throw 'Open Scene did not require and preserve its actual Set Startup and Delete hit rectangles.'
+    }
+    $deleteConfirmationLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=GoldenPathDuplicateScene.hscene confirm_available=1 path_lines=2 panel=300,180,560,220 confirm=430,340,180,32 keep=620,340,180,32 viewport=0,30,1280,600 selected_entity=26.'
+    $deleteConfirmation = ConvertFrom-HenkaSceneDeleteConfirmationLine `
+        -Line $deleteConfirmationLine
+    $missingDeleteKeepLine = $deleteConfirmationLine -replace ' keep=[^ ]+', ''
+    $missingDeleteViewportLine = $deleteConfirmationLine -replace ' viewport=[^ ]+', ''
+    $missingDeleteSelectionLine = $deleteConfirmationLine -replace ' selected_entity=[^ ]+', ''
+    $outsideDeleteConfirmLine = $deleteConfirmationLine -replace ' confirm=430,340,180,32', ' confirm=900,340,180,32'
+    $zeroDeleteViewportLine = $deleteConfirmationLine -replace ' viewport=0,30,1280,600', ' viewport=0,30,0,600'
+    if ($null -eq $deleteConfirmation -or
+        $deleteConfirmation.Target -ne 'GoldenPathDuplicateScene.hscene' -or
+        $deleteConfirmation.ConfirmAvailable -ne 1 -or
+        $deleteConfirmation.Confirm.X -ne 430 -or
+        $deleteConfirmation.SelectedEntity -ne '26' -or
+        $deleteConfirmation.Viewport.Width -ne 1280 -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteKeepLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteViewportLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $missingDeleteSelectionLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $outsideDeleteConfirmLine) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteConfirmationLine -Line $zeroDeleteViewportLine)) {
+        throw 'Scene Delete confirmation telemetry did not preserve the selected entity, positive current viewport, and bounded product-owned action geometry.'
+    }
+    $modalInputLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_modal_input frame=54 active_before=1 active_after=1 left_pressed=1 left_released=0 selected_entity=26.'
+    $modalInput = ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputLine
+    $modalInputMissingSelection = $modalInputLine -replace ' selected_entity=26\.', '.'
+    $modalInputNoEdge = $modalInputLine -replace 'left_pressed=1 left_released=0', 'left_pressed=0 left_released=0'
+    $modalInputNotActive = $modalInputLine -replace 'active_before=1', 'active_before=0'
+    if ($null -eq $modalInput -or
+        $modalInput.Frame -ne 54 -or
+        $modalInput.ActiveAfter -ne 1 -or
+        $modalInput.LeftPressed -ne 1 -or
+        $modalInput.SelectedEntity -ne '26' -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputMissingSelection) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputNoEdge) -or
+        $null -ne (ConvertFrom-HenkaSceneDeleteModalInputLine -Line $modalInputNotActive)) {
+        throw 'Delete Scene modal input telemetry accepted missing authority or failed to prove a consumed modal-time mouse edge.'
+    }
+    $sceneObjectsRowsLogPath = Join-Path $testDirectory 'scene-objects-modal-rows.log'
+    $sceneObjectsLayoutLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=900 panel_y=50 panel_width=360 panel_height=500 actions_viewport=900,60,360,100 actions_content_height=100 actions_scroll_offset=0 hierarchy_viewport=900,160,360,300 row_start_y=170 footer_y=450 available_row_height=280.00 line_height=20.00 requested_page=0 page=0 page_count=1 first_visible=0 visible_count=3 hierarchy_rows=3 ground_index_valid=1 ground_index=0 ground_measured_lines=1.'
+    $sceneObjectsRowPrefix = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity={0} name={1} display={1} label_lines=1 hidden=0 selected={2} page=0 page_count=1 row_index={3} first_visible=0 visible_count=3 available_row_height=280.00 line_height=20.00 natural_height=28.00 row_x={4} row_y={5} row_width={6} row_height=28 visible_line_capacity=1 formatter=bounded-text text_x={7} text_y={8} hitbox_uses_same_row_rect=1 clicked=0.'
+    $sceneObjectsRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 100, 'Ground', 1, 0, 910, 175, 340, 920, 179),
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        ($sceneObjectsRowPrefix -f 102, 'Light', 0, 2, 910, 245, 340, 920, 249)) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $sceneObjectsRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $modalAvoidRect = [pscustomobject]@{ X = 900.0; Y = 160.0; Width = 200.0; Height = 70.0 }
+    $sceneObjectsLiveLogWriter = [System.IO.File]::Open(
+        $sceneObjectsRowsLogPath,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::Read)
+    try {
+        $sceneObjectsLiveLogWriter.Position = $sceneObjectsLiveLogWriter.Length
+        $unselectedRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+            -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    }
+    finally {
+        $sceneObjectsLiveLogWriter.Dispose()
+    }
+    $rowOutsideModal = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect
+    $outsidePanelRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 1240, 210, 40, 1250, 214)) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $outsidePanelRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $outsidePanelRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $staleRowsLog = @(
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        $sceneObjectsLayoutLine) -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $staleRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $staleRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100'
+    $modalAfterRowsLog = @(
+        $sceneObjectsLayoutLine,
+        ($sceneObjectsRowPrefix -f 100, 'Ground', 1, 0, 910, 175, 340, 920, 179),
+        ($sceneObjectsRowPrefix -f 101, 'Cube', 0, 1, 910, 210, 340, 920, 214),
+        ($sceneObjectsRowPrefix -f 102, 'Light', 0, 2, 910, 245, 340, 920, 249),
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_delete_confirmation active=1 target=DeleteScene.hscene.') -join "`n"
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $modalAfterRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $layoutOffset = $modalAfterRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready',
+        [System.StringComparison]::Ordinal) - 1
+    $freshLayout = Get-HenkaSceneObjectsLayoutReport `
+        -Path $sceneObjectsRowsLogPath -AfterLogIndex $layoutOffset
+    $staleLayout = if ($null -ne $freshLayout) {
+        Get-HenkaSceneObjectsLayoutReport `
+            -Path $sceneObjectsRowsLogPath -AfterLogIndex $freshLayout.LogIndex
+    } else { $null }
+    $retainedLayoutThroughModal = Get-HenkaSceneObjectsLayoutReport -Path $sceneObjectsRowsLogPath
+    $freshRowOffset = $modalAfterRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=101',
+        [System.StringComparison]::Ordinal) - 1
+    $modalRecordIndex = $modalAfterRowsLog.IndexOf('scene_delete_confirmation active=1', [System.StringComparison]::Ordinal)
+    $freshBeforeModalRow = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+        -AfterLogIndex $freshRowOffset
+    $rowAtModalOffset = if ($null -ne $freshBeforeModalRow) {
+        Get-HenkaSceneObjectsUnselectedVisibleRow `
+            -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+            -AfterLogIndex $freshBeforeModalRow.LogIndex
+    } else { $null }
+    $rowAfterModalOffset = Get-HenkaSceneObjectsUnselectedVisibleRow `
+        -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect `
+        -AfterLogIndex $modalRecordIndex
+    if ($null -eq $unselectedRow -or $unselectedRow.Entity -ne '101' -or
+        $null -eq $rowOutsideModal -or $rowOutsideModal.Entity -ne '102' -or
+        $null -ne $outsidePanelRow -or $null -ne $staleRow -or
+        $null -eq $freshLayout -or $freshLayout.Panel.X -ne 900.0 -or
+        $freshLayout.Page -ne 0 -or $freshLayout.PageCount -ne 1 -or
+        $null -ne $staleLayout -or
+        $null -eq $retainedLayoutThroughModal -or
+        $retainedLayoutThroughModal.LogIndex -ne $freshLayout.LogIndex -or
+        $retainedLayoutThroughModal.Panel.X -ne $freshLayout.Panel.X -or
+        $retainedLayoutThroughModal.Panel.Width -ne $freshLayout.Panel.Width -or
+        $null -eq $freshBeforeModalRow -or $freshBeforeModalRow.Entity -ne '102' -or
+        $freshBeforeModalRow.LogIndex -le $freshRowOffset -or
+        $freshBeforeModalRow.LogIndex -ge $modalRecordIndex -or
+        $null -ne $rowAtModalOffset -or $null -ne $rowAfterModalOffset) {
+        $freshRowSummary = if ($null -eq $freshBeforeModalRow) { 'null' } else { "$($freshBeforeModalRow.Entity)@$($freshBeforeModalRow.LogIndex)" }
+        $freshLayoutSummary = if ($null -eq $freshLayout) { 'null' } else { "$($freshLayout.Panel.X),$($freshLayout.Panel.Y),$($freshLayout.Panel.Width),$($freshLayout.Panel.Height)@$($freshLayout.LogIndex)" }
+        throw "Scene Objects row selection assertion failed: selected=$($null -ne $unselectedRow)/$($unselectedRow.Entity); outsideModal=$($null -ne $rowOutsideModal)/$($rowOutsideModal.Entity); outsidePanel=$($null -eq $outsidePanelRow); stale=$($null -eq $staleRow); layout=$freshLayoutSummary staleLayout=$($null -eq $staleLayout); freshRow=$freshRowSummary rowOffset=$freshRowOffset modalIndex=$modalRecordIndex rowAtOffset=$($null -ne $rowAtModalOffset) rowAfterModal=$($null -ne $rowAfterModalOffset)."
+    }
+    $crlfSceneObjectsRowsLog = $modalAfterRowsLog.Replace([string][char]10, [string][char]13 + [char]10)
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsRowsLogPath,
+        $crlfSceneObjectsRowsLog,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $crlfLayoutOffset = $crlfSceneObjectsRowsLog.IndexOf(
+        'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready',
+        [System.StringComparison]::Ordinal) - 1
+    $crlfLayout = Get-HenkaSceneObjectsLayoutReport -Path $sceneObjectsRowsLogPath -AfterLogIndex $crlfLayoutOffset
+    $crlfRow = Get-HenkaSceneObjectsUnselectedVisibleRow -Path $sceneObjectsRowsLogPath -ExcludedEntity '100' -AvoidRect $modalAvoidRect
+    if ($null -eq $crlfLayout -or $crlfLayout.Panel.X -ne 900.0 -or
+        $crlfLayout.Panel.Height -ne 500.0 -or $crlfLayout.Page -ne 0 -or
+        $crlfLayout.PageCount -ne 1 -or
+        $null -eq $crlfRow -or $crlfRow.Entity -ne '102') {
+        throw 'CRLF Scene Objects layout and row telemetry must resolve the product-owned panel and current row authority.'
+    }
+
+    $sceneObjectsControlsLogPath = Join-Path $testDirectory 'scene-objects-controls.log'
+    $addCubeControlLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_control id=add_cube available=1 asset_open=0 rect=920,450,60,24.'
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        $addCubeControlLine,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $sceneObjectsPanel = [PSCustomObject]@{ X = 900.0; Y = 50.0; Width = 360.0; Height = 500.0 }
+    $addCubeReport = Get-HenkaSceneObjectsControlReport `
+        -Path $sceneObjectsControlsLogPath -Id 'add_cube'
+    if ($null -eq $addCubeReport) {
+        throw 'A valid product-reported Add Cube control was not parsed from the bounded Scene Objects telemetry fixture.'
+    }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        $addCubeControlLine.Replace('.', '.' + [Environment]::NewLine),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $crlfAddCubeReport = Get-HenkaSceneObjectsControlReport -Path $sceneObjectsControlsLogPath -Id 'add_cube'
+    if ($null -eq $crlfAddCubeReport -or
+        $crlfAddCubeReport.Rect.X -ne 920.0 -or
+        $crlfAddCubeReport.Rect.Y -ne 450.0 -or
+        $crlfAddCubeReport.Rect.Width -ne 60.0 -or
+        $crlfAddCubeReport.Rect.Height -ne 24.0) {
+        throw 'CRLF Scene Objects control telemetry must preserve the reported Add Cube rectangle.'
+    }
+    $addCubeReport = $crlfAddCubeReport
+    $addCubeClickPoint = Get-HenkaSceneObjectsControlClickPoint `
+        -Path $sceneObjectsControlsLogPath `
+        -Id 'add_cube' `
+        -ExpectedAssetOpen $false `
+        -SceneObjects $sceneObjectsPanel `
+        -FramebufferWidth 1280 `
+        -FramebufferHeight 720 `
+        -AfterLogIndex -1
+    $staleAddCubeRejected = $false
+    try {
+        $null = Get-HenkaSceneObjectsControlClickPoint `
+            -Path $sceneObjectsControlsLogPath `
+            -Id 'add_cube' `
+            -ExpectedAssetOpen $false `
+            -SceneObjects $sceneObjectsPanel `
+            -FramebufferWidth 1280 `
+            -FramebufferHeight 720 `
+            -AfterLogIndex $addCubeReport.LogIndex
+    }
+    catch { $staleAddCubeRejected = $true }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        ($addCubeControlLine -replace 'rect=920,450,60,24', 'rect=700,450,60,24'),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $outsidePanelAddCubeRejected = $false
+    try {
+        $null = Get-HenkaSceneObjectsControlClickPoint `
+            -Path $sceneObjectsControlsLogPath `
+            -Id 'add_cube' `
+            -ExpectedAssetOpen $false `
+            -SceneObjects $sceneObjectsPanel `
+            -FramebufferWidth 1280 `
+            -FramebufferHeight 720 `
+            -AfterLogIndex -1
+    }
+    catch { $outsidePanelAddCubeRejected = $true }
+    [System.IO.File]::WriteAllText(
+        $sceneObjectsControlsLogPath,
+        ($addCubeControlLine -replace 'rect=920,450,60,24', 'rect=920,450,0,24'),
+        (New-Object System.Text.UTF8Encoding($false)))
+    $zeroWidthAddCubeRejected = $null -eq (Get-HenkaSceneObjectsControlReport `
+        -Path $sceneObjectsControlsLogPath -Id 'add_cube')
+    if (-not $addCubeReport.Available -or $addCubeReport.AssetOpen -or
+        $addCubeClickPoint.X -ne 950.0 -or
+        $addCubeClickPoint.Y -ne 462.0 -or -not $staleAddCubeRejected -or
+        -not $outsidePanelAddCubeRejected -or -not $zeroWidthAddCubeRejected) {
+        throw 'Add Cube modal-blocking targets must use current product geometry inside the Scene Objects panel and framebuffer, and reject stale, malformed, or out-of-panel bounds.'
+    }
+    $knownDeleteScenePaths = @(
+        'GoldenPathMovedScene.hscene',
+        'GoldenPathSaveAs.hscene',
+        'GoldenPathDuplicateScene.hscene')
+    if (-not (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'GoldenPathSaveAs.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'MissingScene.hscene' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath '' `
+            -TargetRelativePath 'GoldenPathDuplicateScene.hscene' `
+            -KnownScenePaths $knownDeleteScenePaths) -or
+        -not (Test-HenkaSceneDeleteActiveTargetSeparation `
+            -ActiveRelativePath 'Scenes\Nested\Current.hscene' `
+            -TargetRelativePath 'Scenes/Nested/Delete.hscene' `
+            -KnownScenePaths @('Scenes/Nested/Current.hscene', 'Scenes/Nested/Delete.hscene'))) {
+        throw 'Delete Scene preflight must accept any known non-target active scene and reject an active target, unknown scene, or missing active path.'
     }
     $saveAsEmptyPathLine = 'HENKA_AUTOMATION_DIAGNOSTIC scene_path_editor_controls visible=1 mode=save_as path_rect=902.0,54.0,348.0,26.0 confirm_rect=950.0,84.0,96.0,26.0 cancel_rect=1050.0,84.0,96.0,26.0 startup_rect=0.0,0.0,0.0,0.0 relative_path_empty=1 relative_path=<empty> source_selected=0 source_path=<none> catalog_count=0 catalog_page=0 catalog_page_count=0 catalog_result=0 catalog_stale=0 refresh_rect=0.0,0.0,0.0,0.0 row0_rect=0.0,0.0,0.0,0.0 row0_path=<none> row1_rect=0.0,0.0,0.0,0.0 row1_path=<none> row2_rect=0.0,0.0,0.0,0.0 previous_rect=0.0,0.0,0.0,0.0 page_rect=0.0,0.0,0.0,0.0 next_rect=0.0,0.0,0.0,0.0.'
     $saveAsEmptyPathPattern = New-HenkaScenePathEditorStatePattern `

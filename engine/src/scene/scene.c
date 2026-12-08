@@ -4016,6 +4016,89 @@ void henka_scene_set_ambient_color(henka_scene* scene, henka_vec3 ambient_color)
     }
 }
 
+henka_vec3 henka_scene_environment_evaluate_sun_direction(
+    const henka_scene_environment_desc* environment)
+{
+    if (environment == NULL)
+    {
+        return (henka_vec3){0.0f, -1.0f, 0.0f};
+    }
+    if (!environment->sun.manual_direction &&
+        isfinite(environment->time_of_day_hours))
+    {
+        const float pi = 3.14159265358979323846f;
+        const float phase = (environment->time_of_day_hours - 6.0f) * pi / 12.0f;
+        const float elevation = sinf(phase);
+        const float horizontal = sqrtf(fmaxf(0.0f, 1.0f - elevation * elevation));
+        const float azimuth = environment->time_of_day_hours * pi / 12.0f;
+        return (henka_vec3){
+            cosf(azimuth) * horizontal,
+            -elevation,
+            sinf(azimuth) * horizontal};
+    }
+    {
+        const henka_vec3 direction = henka_vec3_normalize(environment->sun.direction);
+        return henka_vec3_length(direction) > 0.000001f ?
+            direction : (henka_vec3){0.0f, -1.0f, 0.0f};
+    }
+}
+
+henka_scene_cloud_desc henka_scene_cloud_default(void)
+{
+    return (henka_scene_cloud_desc){
+        false, 0.55f, 1.5f, 1200.0f, 600.0f, 1800.0f,
+        {12.0f, 4.0f}, {0.0f, 0.0f}, 0.7f};
+}
+
+static bool henka_scene_cloud_is_empty(const henka_scene_cloud_desc* cloud)
+{
+    return !cloud->enabled && cloud->coverage == 0.0f &&
+        cloud->density == 0.0f && cloud->base_height == 0.0f &&
+        cloud->thickness == 0.0f && cloud->horizontal_scale == 0.0f &&
+        cloud->wind.x == 0.0f && cloud->wind.y == 0.0f &&
+        cloud->offset.x == 0.0f && cloud->offset.y == 0.0f &&
+        cloud->shadow_strength == 0.0f;
+}
+
+bool henka_scene_environment_has_runtime_weather(
+    const henka_scene_environment_desc* environment)
+{
+    return environment != NULL &&
+        (!henka_scene_cloud_is_empty(&environment->clouds) ||
+         environment->aerial_perspective_density != 0.0f);
+}
+
+static bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud)
+{
+    if (henka_scene_cloud_is_empty(cloud))
+        return true;
+    return isfinite(cloud->coverage) && cloud->coverage >= 0.0f &&
+        cloud->coverage <= 1.0f &&
+        isfinite(cloud->density) && cloud->density >= 0.0f && cloud->density <= 8.0f &&
+        isfinite(cloud->base_height) && cloud->base_height >= -100000.0f &&
+        cloud->base_height <= 100000.0f &&
+        isfinite(cloud->thickness) && cloud->thickness >= 1.0f &&
+        cloud->thickness <= 100000.0f &&
+        isfinite(cloud->horizontal_scale) && cloud->horizontal_scale >= 1.0f &&
+        cloud->horizontal_scale <= 100000.0f &&
+        isfinite(cloud->wind.x) && fabsf(cloud->wind.x) <= 1000.0f &&
+        isfinite(cloud->wind.y) && fabsf(cloud->wind.y) <= 1000.0f &&
+        isfinite(cloud->offset.x) && cloud->offset.x >= 0.0f && cloud->offset.x < 256.0f &&
+        isfinite(cloud->offset.y) && cloud->offset.y >= 0.0f && cloud->offset.y < 256.0f &&
+        isfinite(cloud->shadow_strength) && cloud->shadow_strength >= 0.0f &&
+        cloud->shadow_strength <= 1.0f;
+}
+
+static float henka_scene_wrap_environment_phase(double value, double period)
+{
+    double wrapped = fmod(value, period);
+    float result;
+    if (wrapped < 0.0)
+        wrapped += period;
+    result = (float)wrapped;
+    return result >= (float)period ? 0.0f : result;
+}
+
 henka_result henka_scene_set_environment(
     henka_scene* scene,
     henka_scene_environment_desc environment)
@@ -4063,6 +4146,10 @@ henka_result henka_scene_set_environment(
     }
 
     if (scene == NULL ||
+        !henka_scene_cloud_validate(&environment.clouds) ||
+        !isfinite(environment.aerial_perspective_density) ||
+        environment.aerial_perspective_density < 0.0f ||
+        environment.aerial_perspective_density > 0.1f ||
         !henka_is_finite_float(environment.ground_color.x) ||
         !henka_is_finite_float(environment.ground_color.y) ||
         !henka_is_finite_float(environment.ground_color.z) ||
@@ -4183,22 +4270,9 @@ henka_result henka_scene_set_environment(
     scene->environment = environment;
     if (environment.sun.enabled)
     {
-        henka_vec3 direction = henka_vec3_normalize(environment.sun.direction);
-        float elevation = 1.0f;
-        if (!environment.sun.manual_direction)
-        {
-            const float pi = 3.14159265358979323846f;
-            float phase = (environment.time_of_day_hours - 6.0f) * pi / 12.0f;
-            elevation = sinf(phase);
-            {
-                float horizontal = sqrtf(fmaxf(0.0f, 1.0f - elevation * elevation));
-                float azimuth = environment.time_of_day_hours * pi / 12.0f;
-                direction = (henka_vec3){
-                    cosf(azimuth) * horizontal,
-                    -elevation,
-                    sinf(azimuth) * horizontal};
-            }
-        }
+        const henka_vec3 direction =
+            henka_scene_environment_evaluate_sun_direction(&environment);
+        const float elevation = -direction.y;
         scene->light_direction = direction;
         scene->light_color = environment.sun.color;
         scene->light_intensity = environment.sun.intensity *
@@ -4235,6 +4309,7 @@ henka_result henka_scene_set_environment_preset(
         environment.hdr_texture = current.hdr_texture;
     }
     environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    environment.sun.manual_direction = false;
     switch (preset)
     {
         case HENKA_SCENE_ENVIRONMENT_PRESET_GOLDEN_HOUR:
@@ -4309,7 +4384,7 @@ henka_result henka_scene_advance_environment_time(
     float delta_seconds)
 {
     henka_scene_environment_desc environment;
-    float hours;
+    double scaled_seconds;
 
     if (scene == NULL || !henka_is_finite_float(delta_seconds) ||
         delta_seconds < -86400.0f || delta_seconds > 86400.0f)
@@ -4321,14 +4396,23 @@ henka_result henka_scene_advance_environment_time(
     {
         return HENKA_SUCCESS;
     }
-    hours = environment.time_of_day_hours +
-        delta_seconds * environment.time_scale / environment.day_length_seconds * 24.0f;
-    hours = fmodf(hours, 24.0f);
-    if (hours < 0.0f)
+    scaled_seconds = (double)delta_seconds * (double)environment.time_scale;
+    if (scaled_seconds == 0.0)
+        return HENKA_SUCCESS;
+    environment.time_of_day_hours = henka_scene_wrap_environment_phase(
+        (double)environment.time_of_day_hours +
+        scaled_seconds / (double)environment.day_length_seconds * 24.0, 24.0);
+    if (environment.clouds.enabled)
     {
-        hours += 24.0f;
+        environment.clouds.offset.x = henka_scene_wrap_environment_phase(
+            (double)environment.clouds.offset.x +
+            scaled_seconds * (double)environment.clouds.wind.x /
+                (double)environment.clouds.horizontal_scale, 256.0);
+        environment.clouds.offset.y = henka_scene_wrap_environment_phase(
+            (double)environment.clouds.offset.y +
+            scaled_seconds * (double)environment.clouds.wind.y /
+                (double)environment.clouds.horizontal_scale, 256.0);
     }
-    environment.time_of_day_hours = hours;
     return henka_scene_set_environment(scene, environment);
 }
 

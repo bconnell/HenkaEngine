@@ -120,6 +120,13 @@ selected scene fails before candidate publication and leaves the active Scene
 Document and runtime scene unchanged. The manifest and `.hscene` files use the
 existing confined-path and atomic settings/document persistence boundaries.
 
+Delete Scene is separate from document replacement and project startup
+settings. Its authoring preflight rejects the active scene and the configured
+startup scene before the confined single-file deletion transaction runs. The
+UI requires confirmation; cancellation leaves the target and authoring state
+unchanged. Confirmed deletion is permanent and is not part of Game Authoring
+undo/redo.
+
 The public project-open entry point reads the manifest into a newly created
 runtime scene and authoring coordinator. It materializes fresh runtime entity
 bindings for the persisted object IDs, applies authored objects, hierarchy, and
