@@ -1,4 +1,5 @@
 #include <henka/physics2d_world.h>
+#include <henka/persistence.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +27,59 @@ static void repair_crc(unsigned char* data,size_t n)
     }
     crc=~crc;
     for (unsigned int i=0U;i<4U;++i) data[n-4U+i]=(unsigned char)(crc>>(8U*i));
+}
+static FILE* test_open(const char* path,const char* mode)
+{
+#if defined(_WIN32)
+    FILE* file=NULL;
+    if (fopen_s(&file,path,mode)!=0) return NULL;
+    return file;
+#else
+    return fopen(path,mode);
+#endif
+}
+static int test_file_checkpoint(void)
+{
+    const char* root="./build/test_tmp";
+    const char* relative="physics2d-checkpoint-io.h2pw";
+    const char* path="./build/test_tmp/physics2d-checkpoint-io.h2pw";
+    const char* temp="./build/test_tmp/physics2d-checkpoint-io.h2pw.h2pw-tmp";
+    henka_world2d_config config={{0,0},0.01f,0.5f,0.01f,0.01f,1,8,0},restored={0};
+    FILE* marker=NULL;
+    bool owns_marker=false,owns_file=false;
+    int code=1;
+#define FILE_CHECK(x) do { if (!(x)) { fprintf(stderr,"checkpoint file line %d: %s\n",__LINE__,#x); goto cleanup; } } while (0)
+    memset(&world,0,sizeof(world)); world.body_count=1; world.bodies[0]=circle(1,2);
+    FILE_CHECK(henka_path_ensure_parent_directory(path)==HENKA_SUCCESS);
+    /* Reserve test destination exclusively rather than deleting a
+     * preexisting path. Only files created by this test are cleaned up. */
+    marker=test_open(path,"wbx");
+    FILE_CHECK(marker!=NULL); owns_file=true;
+    { int close_result=fclose(marker); marker=NULL; FILE_CHECK(close_result==0); }
+    FILE_CHECK(henka_world2d_checkpoint_save_file(&world,&config,root,relative,bytes,sizeof(bytes))==HENKA_SUCCESS);
+    FILE_CHECK(henka_world2d_checkpoint_load_file(root,relative,bytes,sizeof(bytes),&decoded,&scratch,&restored)==HENKA_SUCCESS);
+    FILE_CHECK(decoded.body_count==1U && decoded.bodies[0].position.x==2.0f);
+    marker=test_open(temp,"wbx"); FILE_CHECK(marker!=NULL); owns_marker=true;
+    FILE_CHECK(fputc(73,marker)==73);
+    { int close_result=fclose(marker); marker=NULL; FILE_CHECK(close_result==0); }
+    world.bodies[0].position.x=5;
+    FILE_CHECK(henka_world2d_checkpoint_save_file(&world,&config,root,relative,bytes,sizeof(bytes))==HENKA_ERROR_PLATFORM);
+    marker=test_open(temp,"rb"); FILE_CHECK(marker!=NULL);
+    FILE_CHECK(fgetc(marker)==73 && fgetc(marker)==EOF);
+    { int close_result=fclose(marker); marker=NULL; FILE_CHECK(close_result==0); }
+    FILE_CHECK(henka_world2d_checkpoint_load_file(root,relative,bytes,sizeof(bytes),&decoded,&scratch,&restored)==HENKA_SUCCESS);
+    FILE_CHECK(decoded.bodies[0].position.x==2.0f);
+    saved=decoded;
+    FILE_CHECK(henka_world2d_checkpoint_load_file(root,relative,bytes,32U,&decoded,&scratch,&restored)==HENKA_ERROR_LIMIT);
+    FILE_CHECK(memcmp(&saved,&decoded,sizeof(saved))==0);
+    FILE_CHECK(henka_world2d_checkpoint_save_file(&world,&config,root,"../escape.h2pw",bytes,sizeof(bytes))!=HENKA_SUCCESS);
+    code=0;
+cleanup:
+    if (marker) (void)fclose(marker);
+    if (owns_marker) (void)remove(temp);
+    if (owns_file) (void)remove(path);
+#undef FILE_CHECK
+    return code;
 }
 int main(void)
 {
@@ -141,6 +195,7 @@ int main(void)
     CHECK(decoded.event_count==HENKA_WORLD2D_MAX_EVENTS && decoded.warm_count==HENKA_WORLD2D_MAX_WARM_CONTACTS);
     OK(henka_world2d_checkpoint_encode(&decoded,&restored,again,sizeof(again),&m));
     CHECK(n==m && memcmp(bytes,again,n)==0);
-    puts("H2PW checkpoint capacity, corruption, semantic validation and deterministic replay passed");
+    CHECK(test_file_checkpoint()==0);
+    puts("H2PW checkpoint capacity, corruption, semantic validation, deterministic replay and explicit file I/O passed");
     return 0;
 }

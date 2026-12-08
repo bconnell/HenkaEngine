@@ -7,6 +7,7 @@
 #include <GL/gl.h>
 #include <henka/engine.h>
 #include <henka/sprite2d_renderer.h>
+#include <henka/physics2d_tools.h>
 #include "../engine/src/henka_internal.h"
 
 static bool read_rgb(int x, int y, unsigned char* pixel)
@@ -25,8 +26,10 @@ int main(void)
     henka_engine* engine=NULL;
     henka_scene* scene=NULL;
     henka_texture* atlas=NULL;
+    henka_texture* white=NULL;
     henka_texture_descriptor td=henka_texture_descriptor_default_data();
     const unsigned char pixels[8]={255,0,0,255,0,255,0,255};
+    const unsigned char white_pixel[4]={255,255,255,255};
     henka_sprite2d_item items[3]={0};
     henka_sprite2d_draw draws[3];
     henka_sprite2d_batch batches[3];
@@ -46,6 +49,8 @@ int main(void)
     td.min_filter=td.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
     td.vertical_flip=false;
     if (henka_texture_create_from_rgba8_with_descriptor(engine,2,1,pixels,&td,&atlas)!=HENKA_SUCCESS)
+        goto cleanup;
+    if (henka_texture_create_from_rgba8_with_descriptor(engine,1,1,white_pixel,&td,&white)!=HENKA_SUCCESS)
         goto cleanup;
     if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS || width<64 || height<64)
         goto cleanup;
@@ -132,10 +137,37 @@ int main(void)
     failure="end frame";
     if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
     frame_active=false;
+    failure="physics debug overlay native readback";
+    {
+        const henka_world2d_debug_line line={{-0.6f,0},{0.6f,0},1,2,HENKA_WORLD2D_DEBUG_CONTACT};
+        const henka_world2d_overlay_config overlay={2,100,0.12f,0,100,0,false};
+        size_t count;
+        unsigned char before[4],after[4],off_before[4],off_after[4];
+        int cx=viewport.x+viewport.width/2,cy=height/2,off=cy+viewport.height/4;
+        if (henka_world2d_debug_sprites(&line,1,&overlay,items,3,&count)!=HENKA_SUCCESS || count!=1U ||
+            henka_sprite2d_prepare(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},
+                items,count,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
+            frame.draw_count!=1U || frame.batch_count!=1U) goto cleanup;
+        binding=(henka_sprite2d_texture_binding){2,white};
+        frame.camera=camera; frame.draws=draws; frame.batches=batches;
+        frame.textures=&binding; frame.texture_count=1;
+        if (henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=true; henka_renderer_clear_frame(engine->renderer);
+        if (!read_rgb(cx,cy,before) || !read_rgb(cx,off,off_before) ||
+            henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS ||
+            !read_rgb(cx,cy,after) || !read_rgb(cx,off,off_after) ||
+            after[0]<180 || (int)after[0]-(int)after[1]<40 || (int)after[0]-(int)after[2]<40 ||
+            (after[0]==before[0] && after[1]==before[1] && after[2]==before[2]) ||
+            off_after[0]!=off_before[0] || off_after[1]!=off_before[1] || off_after[2]!=off_before[2])
+            goto cleanup;
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=false;
+    }
     exit_code=0;
 cleanup:
     if (frame_active) (void)henka_renderer_abort_frame(engine->renderer);
     if (scene) henka_scene_destroy(scene);
+    if (white) henka_texture_destroy(white);
     if (atlas) henka_texture_destroy(atlas);
     if (engine) henka_engine_destroy(engine);
     if (exit_code) fprintf(stderr,"native sprite batch failed: %s\n",failure);

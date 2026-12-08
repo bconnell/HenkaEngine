@@ -209,4 +209,16 @@ henka_result henka_world2d_checkpoint_encode(const henka_world2d* world,
 henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
     henka_world2d* world,henka_world2d* scratch,henka_world2d_config* config);
 
+/* Explicit checkpoint file I/O beneath a trusted project/user-data root.
+ * Relative paths use the existing confined path policy. Save uses an
+ * exclusively created sibling .h2pw-tmp file and the engine's atomic
+ * replacement primitive; a preexisting temp file is never removed.
+ * Caller supplies bounded byte storage. No automatic save or load. */
+henka_result henka_world2d_checkpoint_save_file(const henka_world2d* world,
+    const henka_world2d_config* config,const char* root,const char* relative_path,
+    void* bytes,size_t capacity);
+henka_result henka_world2d_checkpoint_load_file(const char* root,const char* relative_path,
+    void* bytes,size_t capacity,henka_world2d* world,henka_world2d* scratch,
+    henka_world2d_config* config);
+
 #endif

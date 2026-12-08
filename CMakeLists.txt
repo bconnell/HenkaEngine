@@ -283,6 +283,7 @@ add_subdirectory(engine)
 
 if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
     add_subdirectory(examples/sandbox3d)
+    add_subdirectory(examples/physics2d_workbench)
 endif()
 
 if(HENKA_BUILD_DEDICATED_SERVER)

@@ -1027,8 +1027,8 @@ static bool w2_warm_set_normal(henka_world2d_body* a,henka_world2d_body* b,
 static bool w2_solve_accumulated(henka_world2d_body* a,henka_world2d_body* b,w2_contact hit,
     henka_world2d_warm_contact* cache)
 {
-    w2_vec ra[2],rb[2],n=hit.normal,t=w2_perp(n);
-    double den[2],rhs[2],inv=a->inverse_mass+b->inverse_mass;
+    w2_vec ra[2]={{0,0},{0,0}},rb[2]={{0,0},{0,0}},n=hit.normal,t=w2_perp(n);
+    double den[2]={0,0},rhs[2]={0,0},inv=a->inverse_mass+b->inverse_mass;
     double mu=sqrt((double)a->friction*b->friction);
     bool block=false;
     for (size_t i=0U;i<cache->point_count;++i)
@@ -1104,7 +1104,7 @@ static bool w2_solve_cached_contact(henka_world2d* w,size_t i,size_t j,w2_contac
         index=w->warm_count++;
         ws->slots[i][j]=(uint16_t)(index+1U);
         record=&w->warm_contacts[index]; *record=geometry;
-        if (ws->previous->warm_enabled && ws->previous->warm_dt==w->warm_dt)
+        if (pass==0U && ws->previous->warm_enabled && ws->previous->warm_dt==w->warm_dt)
             old=w2_warm_lookup(ws->previous,&geometry);
         if (old) w2_warm_seed(a,b,hit,record,old);
     }
