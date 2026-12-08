@@ -214,7 +214,7 @@ typedef struct henka_scene_stars_desc
 
 /* A world-space volumetric cloud slab. Offset is periodic in [0,256)
  * noise cells; wind is world units per simulated second. An all-zero
- * descriptor means disabled and unauthored. Runtime-only in HSCN v17. */
+ * descriptor means disabled and unauthored. Persisted in HSCN v18. */
 typedef struct henka_scene_cloud_desc
 {
     bool enabled;
@@ -354,7 +354,7 @@ henka_material henka_material_default(void);
 henka_material henka_material_terrain_default(void);
 henka_scene_environment_desc henka_scene_environment_default(void);
 /* Returns usable cloud parameters, initially disabled. Assign to the scene
- * environment and enable explicitly. HSCN v17 cannot serialize these values. */
+ * environment and enable explicitly. HSCN v18 serializes these values. */
 henka_scene_cloud_desc henka_scene_cloud_default(void);
 henka_scene_render_settings henka_scene_render_settings_default(void);
 henka_result henka_scene_render_settings_validate(
@@ -569,6 +569,16 @@ henka_result henka_scene_set_environment(
 henka_result henka_scene_set_environment_preset(
     henka_scene* scene,
     henka_scene_environment_preset preset);
+/* Applies a caller-driven weather blend to the current procedural scene.
+ * Only cloud and aerial-extinction values change. Both endpoints must be
+ * valid; factor is finite in [0,1]. Exact endpoints are preserved.
+ * Intermediate cloud phases use the shortest periodic arc. No clock,
+ * allocation, hidden transition state or texture ownership is introduced. */
+henka_result henka_scene_blend_weather(
+    henka_scene* scene,
+    const henka_scene_environment_desc* from,
+    const henka_scene_environment_desc* to,
+    float factor);
 henka_result henka_scene_get_environment(
     const henka_scene* scene,
     henka_scene_environment_desc* out_environment);

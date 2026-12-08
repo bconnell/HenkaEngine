@@ -340,19 +340,32 @@ try {
 
     $sceneArchitecturePath = Join-Path $probeRoot "docs\scene-authoring-architecture.md"
     $sceneArchitectureSource = [System.IO.File]::ReadAllText($sceneArchitecturePath)
-    $staleSceneVersion = [regex]::Replace(
+    $sceneDocumentHeaderPath = Join-Path $probeRoot "engine\include\henka\scene_document.h"
+    $sceneDocumentHeader = [System.IO.File]::ReadAllText($sceneDocumentHeaderPath)
+    $currentSceneVersionMatch = [regex]::Match(
+        $sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $sceneWriterVersionMatch = [regex]::Match(
         $sceneArchitectureSource,
-        'HSCN v17',
-        'HSCN v16',
-        1)
-    if ($staleSceneVersion -eq $sceneArchitectureSource) {
+        '(?im)^[ \t]*HSCN[ \t]+v(?<version>\d+)(?=[ \t]+persists\b)')
+    if (-not $currentSceneVersionMatch.Success -or
+        -not $sceneWriterVersionMatch.Success -or
+        [int]$currentSceneVersionMatch.Groups[1].Value -ne [int]$sceneWriterVersionMatch.Groups['version'].Value) {
         throw "Documentation truth regression could not prepare the scene-format version probe."
     }
+    $staleSceneVersionNumber = [int]$currentSceneVersionMatch.Groups[1].Value - 1
+    if ($staleSceneVersionNumber -lt 1) {
+        throw "Documentation truth regression requires a current scene format with a prior version."
+    }
+    $staleWriterClaim = [regex]::Replace($sceneWriterVersionMatch.Value, 'v\d+$', "v$staleSceneVersionNumber")
+    $staleSceneVersion = $sceneArchitectureSource.Substring(0, $sceneWriterVersionMatch.Index) +
+        $staleWriterClaim +
+        $sceneArchitectureSource.Substring($sceneWriterVersionMatch.Index + $sceneWriterVersionMatch.Length)
     [System.IO.File]::WriteAllText($sceneArchitecturePath, $staleSceneVersion)
     if ((Invoke-TruthCheck) -eq 0) {
         throw "Documentation truth accepted a stale HSCN current-format claim."
     }
-    Write-Host "[pass] Documentation truth regression rejected stale HSCN writer version."
+    Write-Host "[pass] Documentation truth regression rejected stale HSCN writer version v$staleSceneVersionNumber."
     [System.IO.File]::WriteAllText($sceneArchitecturePath, $sceneArchitectureSource)
 
     $platformSupportPath = Join-Path $probeRoot "docs\platform-support.md"

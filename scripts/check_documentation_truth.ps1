@@ -374,6 +374,13 @@ if (-not $sceneDocumentVersionMatch.Success) {
             Add-Finding "$($document.Path): current HSCN format '$currentSceneDocumentClaim' is not documented"
         }
     }
+    $sceneWriterVersionMatch = [regex]::Match(
+        $sceneArchitecture,
+        '(?im)^[ \t]*HSCN[ \t]+v(?<version>\d+)(?=[ \t]+persists\b)')
+    if (-not $sceneWriterVersionMatch.Success -or
+        [int]$sceneWriterVersionMatch.Groups['version'].Value -ne $currentSceneDocumentVersion) {
+        Add-Finding "docs/scene-authoring-architecture.md: the HSCN persistence summary must identify the current writer version v$currentSceneDocumentVersion"
+    }
     $readerRangeClaim = "reader explicitly accepts HSCN v1 through v$currentSceneDocumentVersion"
     if ($sceneArchitecture -notmatch [regex]::Escape($readerRangeClaim)) {
         Add-Finding "docs/scene-authoring-architecture.md: accepted HSCN reader range must match the versioned implementation"
