@@ -538,9 +538,48 @@ static int test_event_capacity_and_kind_change(void)
     CHECK(memcmp(&saved,&world,sizeof(world))==0);
     return 0;
 }
+static int test_warm_contacts(void)
+{
+    henka_world2d_config c=config(),restored={0};
+    static henka_world2d copy;
+    static unsigned char checkpoint[HENKA_WORLD2D_CHECKPOINT_MAX_BYTES],again[HENKA_WORLD2D_CHECKPOINT_MAX_BYTES];
+    size_t n,m;
+    memset(&world,0,sizeof(world)); world.body_count=3;
+    world.bodies[0]=body(1,0,-1,0);
+    OK(henka_world2d_box((henka_vec2){10,1},&world.bodies[0].shape));
+    world.bodies[1]=body(2,0,0.5f,1); world.bodies[2]=body(3,0,1.5f,1);
+    c.gravity.y=-10; c.dt=0.01f; c.substeps=1; c.iterations=12;
+    OK(henka_world2d_set_warm_start(&world,true));
+    for (int i=0;i<100;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.warm_count>0U && world.warm_count<=2U);
+    CHECK(fabsf(world.bodies[1].position.y-0.5f)<0.005f &&
+        fabsf(world.bodies[2].position.y-1.5f)<0.005f);
+    CHECK(fabsf(world.bodies[1].velocity.y)<0.02f && fabsf(world.bodies[2].velocity.y)<0.02f);
+    OK(henka_world2d_checkpoint_encode(&world,&c,checkpoint,sizeof(checkpoint),&n));
+    OK(henka_world2d_checkpoint_decode(checkpoint,n,&copy,&scratch,&restored));
+    for (int i=0;i<30;++i)
+    {
+        OK(henka_world2d_step(&world,&scratch,&c));
+        OK(henka_world2d_step(&copy,&scratch,&restored));
+        OK(henka_world2d_checkpoint_encode(&world,&c,checkpoint,sizeof(checkpoint),&n));
+        OK(henka_world2d_checkpoint_encode(&copy,&restored,again,sizeof(again),&m));
+        CHECK(n==m && memcmp(checkpoint,again,n)==0);
+    }
+    /* Change geometry/identity and time step. Removed support must not
+     * transfer its accumulated impulses to a distant or new contact. */
+    world.bodies[1].position.y=10; world.bodies[1].id=4;
+    world.bodies[2].position.y=20; world.bodies[2].id=5;
+    world.bodies[1].velocity=(henka_vec2){0,0}; world.bodies[2].velocity=(henka_vec2){0,0};
+    c.dt=0.02f;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.warm_count==0U && fabsf(world.bodies[1].velocity.y+0.2f)<0.001f);
+    OK(henka_world2d_set_warm_start(&world,false));
+    CHECK(!world.warm_enabled && world.warm_count==0U && world.warm_dt==0.0f);
+    return 0;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

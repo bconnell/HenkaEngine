@@ -68,6 +68,18 @@ typedef struct henka_world2d_event {
 /* Contacts represent pairs observed at any time in the last successful
  * tick, including transient CCD hits. Events are ordered by pair ID;
  * changing trigger kind emits END then BEGIN for that pair. */
+/* Optional low-speed contact impulse cache. A cache is derived solver
+ * state, not an authored contact or an event. Do not modify individual
+ * records directly. Use the toggle API to invalidate the cache. */
+#define HENKA_WORLD2D_MAX_WARM_CONTACTS 256U
+typedef struct henka_world2d_warm_contact {
+    uint64_t first_id,second_id;
+    henka_vec2 normal,first_local[2],second_local[2];
+    float normal_impulse[2],tangent_impulse[2];
+    float first_inverse_mass,second_inverse_mass,first_inverse_inertia,second_inverse_inertia;
+    float first_friction,second_friction;
+    uint32_t point_count;
+} henka_world2d_warm_contact;
 typedef struct henka_world2d {
     size_t body_count, joint_count, contact_count, event_count;
     uint64_t tick;
@@ -75,6 +87,10 @@ typedef struct henka_world2d {
     henka_world2d_joint joints[HENKA_WORLD2D_MAX_JOINTS];
     henka_world2d_contact contacts[HENKA_WORLD2D_MAX_CONTACTS];
     henka_world2d_event events[HENKA_WORLD2D_MAX_EVENTS];
+    bool warm_enabled;
+    size_t warm_count;
+    float warm_dt;
+    henka_world2d_warm_contact warm_contacts[HENKA_WORLD2D_MAX_WARM_CONTACTS];
 } henka_world2d;
 typedef struct henka_world2d_config {
     henka_vec2 gravity;
@@ -90,6 +106,12 @@ typedef struct henka_world2d_config {
 henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,
     const henka_world2d_config* config);
 henka_result henka_world2d_box(henka_vec2 half,henka_world2d_shape* out);
+/* Enable optional accumulated normal/friction impulses for persistent
+ * low-speed, zero-restitution contacts during the first substep constraint
+ * pass of each tick. High-speed, sleeping and unmatched pairs use the
+ * ordinary solver. Extra contacts beyond the cache budget fall back.
+ * Toggle clears the cache; disabled is the default. */
+henka_result henka_world2d_set_warm_start(henka_world2d* world,bool enabled);
 /* Uniform density (0 < density <= 100000) mass properties of a validated
  * local shape. Moments are about the authored origin and actual centroid.
  * Does not silently change the center of mass, body or inverse inertia.
@@ -173,15 +195,15 @@ henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
  * from the currently edited body set. */
 henka_result henka_world2d_validate(const henka_world2d* world,const henka_world2d_config* config);
 
-/* H2PW v1: bounded little-endian IEEE binary32 checkpoint with CRC32.
+/* H2PW v2 (reads v1): bounded little-endian IEEE binary32 checkpoint with CRC32.
  * Serializes active records and canonical zeroes for unused shape/joint
  * fields; no ABI padding, scene pointers or native entity handles.
  * CRC32 detects accidental corruption, not authenticity. All objects and
  * byte buffers must be nonoverlapping. NULL/0 measures exact capacity.
  * Encode leaves bytes unchanged on failure; decode leaves world/config
  * unchanged on failure (scratch may change). Caller rebinds scene IDs. */
-#define HENKA_WORLD2D_CHECKPOINT_VERSION 1U
-#define HENKA_WORLD2D_CHECKPOINT_MAX_BYTES (72U+156U*HENKA_WORLD2D_MAX_BODIES+84U*HENKA_WORLD2D_MAX_JOINTS+20U*HENKA_WORLD2D_MAX_CONTACTS+24U*HENKA_WORLD2D_MAX_EVENTS)
+#define HENKA_WORLD2D_CHECKPOINT_VERSION 2U
+#define HENKA_WORLD2D_CHECKPOINT_MAX_BYTES (84U+156U*HENKA_WORLD2D_MAX_BODIES+84U*HENKA_WORLD2D_MAX_JOINTS+20U*HENKA_WORLD2D_MAX_CONTACTS+24U*HENKA_WORLD2D_MAX_EVENTS+100U*HENKA_WORLD2D_MAX_WARM_CONTACTS)
 henka_result henka_world2d_checkpoint_encode(const henka_world2d* world,
     const henka_world2d_config* config,void* bytes,size_t capacity,size_t* required);
 henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,

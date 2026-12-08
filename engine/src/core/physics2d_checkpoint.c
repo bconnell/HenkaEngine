@@ -13,6 +13,8 @@ _Static_assert(CHAR_BIT==8 && sizeof(float)==4 && FLT_RADIX==2 &&
 #define H2PW_JOINT_BYTES 84U
 #define H2PW_CONTACT_BYTES 20U
 #define H2PW_EVENT_BYTES 24U
+#define H2PW_WARM_BYTES 100U
+#define H2PW_V2_EXTRA_BYTES 12U
 
 typedef struct checkpoint_stream {
     const unsigned char* input;
@@ -150,17 +152,35 @@ static bool transfer_event(checkpoint_stream* stream,henka_world2d_event* e)
     if (stream->input) e->kind=(henka_world2d_event_kind)kind;
     return true;
 }
-static size_t checkpoint_size(size_t bodies,size_t joints,size_t contacts,size_t events)
+static bool transfer_warm(checkpoint_stream* stream,henka_world2d_warm_contact* p)
+{
+    if (!transfer_u64(stream,&p->first_id) || !transfer_u64(stream,&p->second_id) ||
+        !transfer_vec(stream,&p->normal,true) || !transfer_u32(stream,&p->point_count) ||
+        p->point_count<1U || p->point_count>2U) return false;
+    for (size_t i=0U;i<2U;++i)
+        if (!transfer_vec(stream,&p->first_local[i],i<p->point_count) ||
+            !transfer_vec(stream,&p->second_local[i],i<p->point_count) ||
+            !transfer_f32(stream,&p->normal_impulse[i],i<p->point_count) ||
+            !transfer_f32(stream,&p->tangent_impulse[i],i<p->point_count)) return false;
+    return transfer_f32(stream,&p->first_inverse_mass,true) &&
+        transfer_f32(stream,&p->second_inverse_mass,true) &&
+        transfer_f32(stream,&p->first_inverse_inertia,true) &&
+        transfer_f32(stream,&p->second_inverse_inertia,true) &&
+        transfer_f32(stream,&p->first_friction,true) &&
+        transfer_f32(stream,&p->second_friction,true);
+}
+static size_t checkpoint_size(uint32_t version,size_t bodies,size_t joints,size_t contacts,size_t events,size_t warm)
 {
     return H2PW_HEADER_BYTES+H2PW_BODY_BYTES*bodies+H2PW_JOINT_BYTES*joints+
-        H2PW_CONTACT_BYTES*contacts+H2PW_EVENT_BYTES*events+4U;
+        H2PW_CONTACT_BYTES*contacts+H2PW_EVENT_BYTES*events+4U+
+        (version>=2U ? H2PW_V2_EXTRA_BYTES+H2PW_WARM_BYTES*warm : 0U);
 }
-static bool transfer_header(checkpoint_stream* stream,uint32_t counts[4],uint64_t* tick,
+static bool transfer_header(checkpoint_stream* stream,uint32_t* version,uint32_t counts[4],uint64_t* tick,
     henka_world2d_config* config)
 {
-    uint32_t magic=H2PW_MAGIC,version=HENKA_WORLD2D_CHECKPOINT_VERSION;
-    if (!transfer_u32(stream,&magic) || !transfer_u32(stream,&version) ||
-        magic!=H2PW_MAGIC || version!=HENKA_WORLD2D_CHECKPOINT_VERSION) return false;
+    uint32_t magic=H2PW_MAGIC;
+    if (!transfer_u32(stream,&magic) || !transfer_u32(stream,version) ||
+        magic!=H2PW_MAGIC || (*version!=1U && *version!=HENKA_WORLD2D_CHECKPOINT_VERSION)) return false;
     for (size_t i=0U;i<4U;++i)
         if (!transfer_u32(stream,&counts[i])) return false;
     return transfer_u64(stream,tick) && transfer_config(stream,config) &&
@@ -183,7 +203,12 @@ static bool encode_records(checkpoint_stream* stream,const henka_world2d* w,cons
         (uint32_t)w->contact_count,(uint32_t)w->event_count};
     uint64_t tick=w->tick;
     henka_world2d_config config=*c;
-    if (!transfer_header(stream,counts,&tick,&config)) return false;
+    uint32_t version=HENKA_WORLD2D_CHECKPOINT_VERSION,warm=(uint32_t)w->warm_count;
+    bool enabled=w->warm_enabled;
+    float warm_dt=w->warm_dt;
+    if (!transfer_header(stream,&version,counts,&tick,&config) ||
+        !transfer_bool(stream,&enabled,true) || !transfer_u32(stream,&warm) ||
+        !transfer_f32(stream,&warm_dt,true)) return false;
     for (size_t i=0U;i<w->body_count;++i)
     { henka_world2d_body body=w->bodies[i]; if (!transfer_body(stream,&body)) return false; }
     for (size_t i=0U;i<w->joint_count;++i)
@@ -192,6 +217,8 @@ static bool encode_records(checkpoint_stream* stream,const henka_world2d* w,cons
     { henka_world2d_contact contact=w->contacts[i]; if (!transfer_contact(stream,&contact)) return false; }
     for (size_t i=0U;i<w->event_count;++i)
     { henka_world2d_event event=w->events[i]; if (!transfer_event(stream,&event)) return false; }
+    for (size_t i=0U;i<w->warm_count;++i)
+    { henka_world2d_warm_contact entry=w->warm_contacts[i]; if (!transfer_warm(stream,&entry)) return false; }
     return true;
 }
 henka_result henka_world2d_checkpoint_encode(const henka_world2d* w,
@@ -202,7 +229,7 @@ henka_result henka_world2d_checkpoint_encode(const henka_world2d* w,
     uint32_t crc;
     if (!required || (!bytes && capacity) || henka_world2d_validate(w,config)!=HENKA_SUCCESS)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    size=checkpoint_size(w->body_count,w->joint_count,w->contact_count,w->event_count);
+    size=checkpoint_size(HENKA_WORLD2D_CHECKPOINT_VERSION,w->body_count,w->joint_count,w->contact_count,w->event_count,w->warm_count);
     stream.size=size-4U;
     /* Dry-run all records before exposing any output byte. */
     if (!encode_records(&stream,w,config) || stream.position!=stream.size)
@@ -221,7 +248,9 @@ henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
     henka_world2d* world,henka_world2d* scratch,henka_world2d_config* config)
 {
     checkpoint_stream stream={0};
-    uint32_t counts[4]={0},crc=0;
+    uint32_t counts[4]={0},crc=0,version=0,warm=0;
+    bool enabled=false;
+    float warm_dt=0.0f;
     uint64_t tick=0U;
     henka_world2d_config candidate={0};
     if (!bytes || !world || !scratch || world==scratch || !config)
@@ -232,14 +261,19 @@ henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
     if (!transfer_u32(&stream,&crc) || crc!=checkpoint_crc(stream.input,size-4U))
         return HENKA_ERROR_ASSET_SOURCE;
     stream.position=0U; stream.size=size-4U;
-    if (!transfer_header(&stream,counts,&tick,&candidate) ||
+    if (!transfer_header(&stream,&version,counts,&tick,&candidate) ||
         counts[0]>HENKA_WORLD2D_MAX_BODIES || counts[1]>HENKA_WORLD2D_MAX_JOINTS ||
-        counts[2]>HENKA_WORLD2D_MAX_CONTACTS || counts[3]>HENKA_WORLD2D_MAX_EVENTS ||
-        checkpoint_size(counts[0],counts[1],counts[2],counts[3])!=size)
+        counts[2]>HENKA_WORLD2D_MAX_CONTACTS || counts[3]>HENKA_WORLD2D_MAX_EVENTS)
+        return HENKA_ERROR_ASSET_SOURCE;
+    if (version>=2U && (!transfer_bool(&stream,&enabled,true) || !transfer_u32(&stream,&warm) ||
+        !transfer_f32(&stream,&warm_dt,true) || warm>HENKA_WORLD2D_MAX_WARM_CONTACTS))
+        return HENKA_ERROR_ASSET_SOURCE;
+    if (checkpoint_size(version,counts[0],counts[1],counts[2],counts[3],warm)!=size)
         return HENKA_ERROR_ASSET_SOURCE;
     memset(scratch,0,sizeof(*scratch));
     scratch->body_count=counts[0]; scratch->joint_count=counts[1];
     scratch->contact_count=counts[2]; scratch->event_count=counts[3]; scratch->tick=tick;
+    scratch->warm_enabled=enabled; scratch->warm_count=warm; scratch->warm_dt=warm_dt;
     for (size_t i=0U;i<scratch->body_count;++i)
         if (!transfer_body(&stream,&scratch->bodies[i])) return HENKA_ERROR_ASSET_SOURCE;
     for (size_t i=0U;i<scratch->joint_count;++i)
@@ -248,6 +282,8 @@ henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
         if (!transfer_contact(&stream,&scratch->contacts[i])) return HENKA_ERROR_ASSET_SOURCE;
     for (size_t i=0U;i<scratch->event_count;++i)
         if (!transfer_event(&stream,&scratch->events[i])) return HENKA_ERROR_ASSET_SOURCE;
+    for (size_t i=0U;i<scratch->warm_count;++i)
+        if (!transfer_warm(&stream,&scratch->warm_contacts[i])) return HENKA_ERROR_ASSET_SOURCE;
     if (stream.position!=stream.size || henka_world2d_validate(scratch,&candidate)!=HENKA_SUCCESS)
         return HENKA_ERROR_ASSET_SOURCE;
     *world=*scratch; *config=candidate;

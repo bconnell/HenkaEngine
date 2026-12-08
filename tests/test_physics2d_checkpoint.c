@@ -33,11 +33,17 @@ int main(void)
     size_t n,m;
     /* Empty fixture has a fixed versioned layout. */
     OK(henka_world2d_checkpoint_encode(&world,&c,NULL,0,&n));
-    CHECK(n==72U);
+    CHECK(n==84U);
     OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
-    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==1U);
+    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==2U);
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
     CHECK(decoded.tick==0U && decoded.body_count==0U && restored.dt==c.dt);
+    /* Version 1 empty snapshot, constructed independently from the v2
+     * fixed header (remove the warm-start extension and recompute CRC). */
+    memcpy(again,bytes,68U); again[4]=1U;
+    repair_crc(again,72U);
+    OK(henka_world2d_checkpoint_decode(again,72U,&decoded,&scratch,&restored));
+    CHECK(!decoded.warm_enabled && decoded.warm_count==0U);
     world.body_count=3; world.joint_count=1;
     world.bodies[0]=circle(1,0); world.bodies[0].trigger=true;
     world.bodies[1]=circle(2,0.6f); world.bodies[2]=circle(3,3);
@@ -75,12 +81,12 @@ int main(void)
     CHECK(memcmp(&saved,&decoded,sizeof(saved))==0 && memcmp(&old,&restored,sizeof(old))==0);
     /* Valid CRC is not authorization: malformed version/count/shape or
      * duplicate stable ID must still fail the semantic preflight. */
-    const size_t offsets[]={4U,8U,68U+32U,68U+156U};
+    const size_t offsets[]={4U,8U,80U+32U,80U+156U};
     for (size_t i=0U;i<sizeof(offsets)/sizeof(offsets[0]);++i)
     {
         memcpy(again,bytes,n);
         again[offsets[i]]=0xffU;
-        if (i==3U) memcpy(again+68U+156U,again+68U,8U);
+        if (i==3U) memcpy(again+80U+156U,again+80U,8U);
         repair_crc(again,n);
         CHECK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored)==HENKA_ERROR_ASSET_SOURCE);
         CHECK(memcmp(&saved,&decoded,sizeof(saved))==0 && memcmp(&old,&restored,sizeof(old))==0);
@@ -115,10 +121,24 @@ int main(void)
             world.contacts[world.contact_count++]=contact;
             world.events[world.event_count++]=(henka_world2d_event){contact,HENKA_WORLD2D_BEGIN};
         }
+    OK(henka_world2d_set_warm_start(&world,true));
+    world.warm_dt=c.dt/(float)c.substeps;
+    /* Canonical synthetic cache fills the independent record budget. */
+    for (size_t i=0U;i<HENKA_WORLD2D_MAX_WARM_CONTACTS;++i)
+    {
+        henka_world2d_contact contact=world.contacts[i];
+        henka_world2d_warm_contact p={0};
+        p.first_id=contact.first_id; p.second_id=contact.second_id;
+        p.normal=(henka_vec2){1,0}; p.point_count=1;
+        p.first_inverse_mass=p.second_inverse_mass=1.0f;
+        p.first_inverse_inertia=p.second_inverse_inertia=1.0f;
+        p.normal_impulse[0]=0.01f;
+        world.warm_contacts[world.warm_count++]=p;
+    }
     OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
     CHECK(n==HENKA_WORLD2D_CHECKPOINT_MAX_BYTES);
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
-    CHECK(decoded.event_count==HENKA_WORLD2D_MAX_EVENTS);
+    CHECK(decoded.event_count==HENKA_WORLD2D_MAX_EVENTS && decoded.warm_count==HENKA_WORLD2D_MAX_WARM_CONTACTS);
     OK(henka_world2d_checkpoint_encode(&decoded,&restored,again,sizeof(again),&m));
     CHECK(n==m && memcmp(bytes,again,n)==0);
     puts("H2PW checkpoint capacity, corruption, semantic validation and deterministic replay passed");

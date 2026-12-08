@@ -185,6 +185,53 @@ static int w2_compare(henka_world2d_contact a,henka_world2d_contact b)
     if (a.second_id!=b.second_id) return a.second_id<b.second_id ? -1 : 1;
     return 0;
 }
+static int w2_warm_compare(const henka_world2d_warm_contact* a,const henka_world2d_warm_contact* b)
+{
+    if (a->first_id!=b->first_id) return a->first_id<b->first_id ? -1 : 1;
+    if (a->second_id!=b->second_id) return a->second_id<b->second_id ? -1 : 1;
+    return 0;
+}
+static bool w2_warm_valid(const henka_world2d* w)
+{
+    if (!w->warm_enabled) return w->warm_count==0U && w->warm_dt==0.0f;
+    if (w->warm_count>HENKA_WORLD2D_MAX_WARM_CONTACTS ||
+        !isfinite(w->warm_dt) || w->warm_dt<0.0f || w->warm_dt>0.1f ||
+        (w->warm_count && w->warm_dt==0.0f)) return false;
+    for (size_t i=0U;i<w->warm_count;++i)
+    {
+        const henka_world2d_warm_contact* p=&w->warm_contacts[i];
+        double mu;
+        if (!p->first_id || p->first_id>=p->second_id ||
+            (i && w2_warm_compare(&w->warm_contacts[i-1U],p)>=0) ||
+            p->point_count<1U || p->point_count>2U ||
+            !w2_valid_vec(w2_v(p->normal)) || fabs(w2_length(w2_v(p->normal))-1.0)>1e-4 ||
+            !(p->first_inverse_mass>=0.0f && p->first_inverse_mass<=10000.0f) ||
+            !(p->second_inverse_mass>=0.0f && p->second_inverse_mass<=10000.0f) ||
+            !(p->first_inverse_inertia>=0.0f && p->first_inverse_inertia<=10000.0f) ||
+            !(p->second_inverse_inertia>=0.0f && p->second_inverse_inertia<=10000.0f) ||
+            !(p->first_friction>=0.0f && p->first_friction<=1.0f) ||
+            !(p->second_friction>=0.0f && p->second_friction<=1.0f)) return false;
+        mu=sqrt((double)p->first_friction*p->second_friction);
+        for (size_t k=0U;k<p->point_count;++k)
+            if (!w2_valid_vec(w2_v(p->first_local[k])) || !w2_valid_vec(w2_v(p->second_local[k])) ||
+                !(p->normal_impulse[k]>=0.0f && p->normal_impulse[k]<=100000000.0f) ||
+                !isfinite(p->tangent_impulse[k]) ||
+                fabs(p->tangent_impulse[k])>mu*p->normal_impulse[k]+0.001) return false;
+    }
+    return true;
+}
+henka_result henka_world2d_set_warm_start(henka_world2d* w,bool enabled)
+{
+    if (!w || w->body_count>HENKA_WORLD2D_MAX_BODIES) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (w->warm_enabled!=enabled || !w2_warm_valid(w))
+    {
+        w->warm_enabled=enabled;
+        w->warm_count=0U; w->warm_dt=0.0f;
+        memset(w->warm_contacts,0,sizeof(w->warm_contacts));
+    }
+    return HENKA_SUCCESS;
+}
+
 static bool w2_valid(const henka_world2d* w,const henka_world2d_config* c)
 {
     if (w==NULL || c==NULL || w->body_count>HENKA_WORLD2D_MAX_BODIES ||
@@ -195,7 +242,7 @@ static bool w2_valid(const henka_world2d* w,const henka_world2d_config* c)
         !w2_number(c->sleep_linear) || c->sleep_linear<0 ||
         !w2_number(c->sleep_angular) || c->sleep_angular<0 ||
         !c->substeps || c->substeps>32U || !c->iterations || c->iterations>32U ||
-        c->sleep_ticks>36000U) return false;
+        c->sleep_ticks>36000U || !w2_warm_valid(w)) return false;
     for (size_t i=0U;i<w->body_count;++i)
         if (!w2_body_valid(&w->bodies[i]) || (i && w->bodies[i-1U].id>=w->bodies[i].id)) return false;
     for (size_t i=0U;i<w->joint_count;++i)
@@ -878,7 +925,237 @@ static bool w2_joint_converged(const henka_world2d* w,const henka_world2d_joint*
 }
 
 typedef bool w2_seen[HENKA_WORLD2D_MAX_BODIES][HENKA_WORLD2D_MAX_BODIES];
-static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_seen seen)
+/* Cache budget is independent of the full contact/event budget. The
+ * workspace exists only for the first constraint invocation of a tick.
+ * Each seeded impulse is applied once and subsequent iterations solve
+ * accumulated deltas (including negative deltas when a contact separates). */
+typedef struct w2_warm_workspace {
+    const henka_world2d* previous;
+    uint16_t slots[HENKA_WORLD2D_MAX_BODIES][HENKA_WORLD2D_MAX_BODIES];
+    uint32_t last_pass[HENKA_WORLD2D_MAX_WARM_CONTACTS];
+} w2_warm_workspace;
+static bool w2_warm_geometry(const henka_world2d_body* a,const henka_world2d_body* b,
+    w2_contact hit,henka_world2d_warm_contact* record)
+{
+    henka_world2d_warm_contact r={0};
+    if (a->trigger || b->trigger || a->asleep || b->asleep ||
+        a->restitution!=0.0f || b->restitution!=0.0f ||
+        a->inverse_mass+b->inverse_mass<=0.0f) return false;
+    r.first_id=a->id; r.second_id=b->id; r.normal=w2_float(hit.normal);
+    r.first_inverse_mass=a->inverse_mass; r.second_inverse_mass=b->inverse_mass;
+    r.first_inverse_inertia=a->inverse_inertia; r.second_inverse_inertia=b->inverse_inertia;
+    r.first_friction=a->friction; r.second_friction=b->friction;
+    r.point_count=hit.two ? 2U : 1U;
+    for (size_t i=0U;i<r.point_count;++i)
+    {
+        w2_vec p=i ? hit.second : hit.point;
+        w2_vec x=w2_rotate(w2_sub(p,w2_v(a->position)),-a->angle);
+        w2_vec y=w2_rotate(w2_sub(p,w2_v(b->position)),-b->angle);
+        if (!w2_valid_vec(x) || !w2_valid_vec(y)) return false;
+        r.first_local[i]=w2_float(x); r.second_local[i]=w2_float(y);
+    }
+    *record=r; return true;
+}
+static bool w2_warm_match(const henka_world2d_warm_contact* a,const henka_world2d_warm_contact* b)
+{
+    if (w2_warm_compare(a,b)!=0 || a->point_count!=b->point_count ||
+        a->first_inverse_mass!=b->first_inverse_mass || a->second_inverse_mass!=b->second_inverse_mass ||
+        a->first_inverse_inertia!=b->first_inverse_inertia || a->second_inverse_inertia!=b->second_inverse_inertia ||
+        a->first_friction!=b->first_friction || a->second_friction!=b->second_friction ||
+        w2_dot(w2_v(a->normal),w2_v(b->normal))<0.999999) return false;
+    for (size_t i=0U;i<a->point_count;++i)
+        if (w2_length(w2_sub(w2_v(a->first_local[i]),w2_v(b->first_local[i])))>0.001 ||
+            w2_length(w2_sub(w2_v(a->second_local[i]),w2_v(b->second_local[i])))>0.001) return false;
+    return true;
+}
+static const henka_world2d_warm_contact* w2_warm_lookup(const henka_world2d* w,
+    const henka_world2d_warm_contact* key)
+{
+    size_t lo=0U,hi=w->warm_count;
+    while (lo<hi)
+    {
+        size_t mid=lo+(hi-lo)/2U;
+        if (w2_warm_compare(&w->warm_contacts[mid],key)<0) lo=mid+1U;
+        else hi=mid;
+    }
+    return lo<w->warm_count && w2_warm_match(&w->warm_contacts[lo],key) ? &w->warm_contacts[lo] : NULL;
+}
+static bool w2_warm_low_speed(const henka_world2d_body* a,const henka_world2d_body* b,w2_contact hit)
+{
+    for (size_t i=0U;i<(hit.two ? 2U : 1U);++i)
+    {
+        w2_vec p=i ? hit.second : hit.point;
+        w2_vec ra=w2_sub(p,w2_v(a->position)),rb=w2_sub(p,w2_v(b->position));
+        if (w2_length(w2_sub(w2_point_velocity(b,rb),w2_point_velocity(a,ra)))>2.0) return false;
+    }
+    return true;
+}
+static void w2_warm_seed(henka_world2d_body* a,henka_world2d_body* b,w2_contact hit,
+    henka_world2d_warm_contact* record,const henka_world2d_warm_contact* old)
+{
+    henka_world2d_body x=*a,y=*b;
+    float normal[2]={0},tangent_impulse[2]={0};
+    w2_vec tangent=w2_perp(hit.normal);
+    double mu=sqrt((double)a->friction*b->friction);
+    for (size_t i=0U;i<record->point_count;++i)
+    {
+        w2_vec p=i ? hit.second : hit.point;
+        w2_vec ra=w2_sub(p,w2_v(a->position)),rb=w2_sub(p,w2_v(b->position));
+        double den=w2_effective(a,b,ra,rb,hit.normal),bound;
+        if (den<=0.0) return;
+        /* Limit stale warm kicks; the projected solve can remove any
+         * excess. A failed preflight leaves both original bodies intact. */
+        normal[i]=(float)fmin(old->normal_impulse[i],1.0/den);
+        bound=mu*normal[i];
+        tangent_impulse[i]=(float)fmax(-bound,fmin(bound,old->tangent_impulse[i]));
+        if (!w2_apply_pair_impulse(&x,&y,ra,rb,hit.normal,normal[i]) ||
+            !w2_apply_pair_impulse(&x,&y,ra,rb,tangent,tangent_impulse[i])) return;
+    }
+    *a=x; *b=y;
+    for (size_t i=0U;i<record->point_count;++i)
+    { record->normal_impulse[i]=normal[i]; record->tangent_impulse[i]=tangent_impulse[i]; }
+}
+static bool w2_warm_set_normal(henka_world2d_body* a,henka_world2d_body* b,
+    w2_vec ra,w2_vec rb,w2_vec n,float* impulse,double next)
+{
+    float value;
+    if (!isfinite(next) || next<0.0 || next>100000000.0) return false;
+    value=(float)next;
+    if (!w2_apply_pair_impulse(a,b,ra,rb,n,(double)value-*impulse)) return false;
+    *impulse=value; return true;
+}
+static bool w2_solve_accumulated(henka_world2d_body* a,henka_world2d_body* b,w2_contact hit,
+    henka_world2d_warm_contact* cache)
+{
+    w2_vec ra[2],rb[2],n=hit.normal,t=w2_perp(n);
+    double den[2],rhs[2],inv=a->inverse_mass+b->inverse_mass;
+    double mu=sqrt((double)a->friction*b->friction);
+    bool block=false;
+    for (size_t i=0U;i<cache->point_count;++i)
+    {
+        w2_vec p=i ? hit.second : hit.point;
+        ra[i]=w2_sub(p,w2_v(a->position)); rb[i]=w2_sub(p,w2_v(b->position));
+        den[i]=w2_effective(a,b,ra[i],rb[i],n);
+        if (den[i]<=0.0) return false;
+        rhs[i]=-w2_dot(w2_sub(w2_point_velocity(b,rb[i]),w2_point_velocity(a,ra[i])),n);
+    }
+    if (cache->point_count==2U)
+    {
+        double k12=inv+w2_cross(ra[0],n)*w2_cross(ra[1],n)*a->inverse_inertia+
+            w2_cross(rb[0],n)*w2_cross(rb[1],n)*b->inverse_inertia;
+        double det=den[0]*den[1]-k12*k12;
+        if (det>1e-10*den[0]*den[1])
+        {
+            double x=rhs[0]+den[0]*cache->normal_impulse[0]+k12*cache->normal_impulse[1];
+            double y=rhs[1]+k12*cache->normal_impulse[0]+den[1]*cache->normal_impulse[1];
+            double p=(x*den[1]-y*k12)/det,q=(y*den[0]-x*k12)/det;
+            block=p>=0.0 && q>=0.0;
+            if (!block)
+            {
+                p=fmax(0.0,x/den[0]); q=0.0; block=k12*p>=y-1e-9;
+            }
+            if (!block)
+            {
+                p=0.0; q=fmax(0.0,y/den[1]); block=k12*q>=x-1e-9;
+            }
+            if (!block && x<=0.0 && y<=0.0) { p=q=0.0; block=true; }
+            if (block && (!w2_warm_set_normal(a,b,ra[0],rb[0],n,&cache->normal_impulse[0],p) ||
+                !w2_warm_set_normal(a,b,ra[1],rb[1],n,&cache->normal_impulse[1],q))) return false;
+        }
+    }
+    if (!block)
+        for (size_t i=0U;i<cache->point_count;++i)
+        {
+            double vn=w2_dot(w2_sub(w2_point_velocity(b,rb[i]),w2_point_velocity(a,ra[i])),n);
+            double next=fmax(0.0,(double)cache->normal_impulse[i]-vn/den[i]);
+            if (!w2_warm_set_normal(a,b,ra[i],rb[i],n,&cache->normal_impulse[i],next)) return false;
+        }
+    for (size_t i=0U;i<cache->point_count;++i)
+    {
+        double k=w2_effective(a,b,ra[i],rb[i],t);
+        double bound=mu*cache->normal_impulse[i];
+        double vt=w2_dot(w2_sub(w2_point_velocity(b,rb[i]),w2_point_velocity(a,ra[i])),t);
+        float next=(float)fmax(-bound,fmin(bound,k>0.0 ? (double)cache->tangent_impulse[i]-vt/k : 0.0));
+        if (!w2_apply_pair_impulse(a,b,ra[i],rb[i],t,(double)next-cache->tangent_impulse[i])) return false;
+        cache->tangent_impulse[i]=next;
+    }
+    if (hit.gap < -W2_SKIN)
+    {
+        double correction=(-hit.gap-W2_SKIN)*0.8/inv;
+        if (!w2_shift(a,w2_mul(n,-correction*a->inverse_mass),0) ||
+            !w2_shift(b,w2_mul(n,correction*b->inverse_mass),0)) return false;
+    }
+    return true;
+}
+static bool w2_solve_cached_contact(henka_world2d* w,size_t i,size_t j,w2_contact hit,
+    const henka_world2d_config* c,w2_warm_workspace* ws,uint32_t pass)
+{
+    henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
+    henka_world2d_warm_contact geometry,*record;
+    size_t index;
+    bool same;
+    if (!ws || !w2_warm_geometry(a,b,hit,&geometry))
+        return w2_solve_contact(a,b,hit,c);
+    if (!ws->slots[i][j])
+    {
+        const henka_world2d_warm_contact* old=NULL;
+        if (!w2_warm_low_speed(a,b,hit) || w->warm_count>=HENKA_WORLD2D_MAX_WARM_CONTACTS)
+            return w2_solve_contact(a,b,hit,c);
+        index=w->warm_count++;
+        ws->slots[i][j]=(uint16_t)(index+1U);
+        record=&w->warm_contacts[index]; *record=geometry;
+        if (ws->previous->warm_enabled && ws->previous->warm_dt==w->warm_dt)
+            old=w2_warm_lookup(ws->previous,&geometry);
+        if (old) w2_warm_seed(a,b,hit,record,old);
+    }
+    else
+    {
+        index=(size_t)ws->slots[i][j]-1U;
+        record=&w->warm_contacts[index];
+        same=ws->last_pass[index]==pass && w2_warm_match(record,&geometry);
+        if (!same)
+        {
+            *record=geometry;
+            if (!w2_warm_low_speed(a,b,hit))
+            { ws->last_pass[index]=0U; return w2_solve_contact(a,b,hit,c); }
+        }
+    }
+    ws->last_pass[index]=pass+1U;
+    return w2_solve_accumulated(a,b,hit,record);
+}
+static void w2_warm_finalize(henka_world2d* w,const w2_warm_workspace* ws,uint32_t iterations)
+{
+    size_t count=0U;
+    for (size_t i=0U;i<w->warm_count;++i)
+    {
+        henka_world2d_warm_contact r=w->warm_contacts[i],geometry;
+        size_t a=w2_find(w,r.first_id),b=w2_find(w,r.second_id);
+        w2_contact hit;
+        if (ws->last_pass[i]!=iterations || a==SIZE_MAX || b==SIZE_MAX ||
+            !w2_selected(&w->bodies[a],&w->bodies[b])) continue;
+        hit=w2_measure(&w->bodies[a],&w->bodies[b],0.0);
+        if (hit.gap>W2_SKIN || !w2_warm_geometry(&w->bodies[a],&w->bodies[b],hit,&geometry) ||
+            !w2_warm_match(&r,&geometry)) continue;
+        if (r.normal_impulse[0]==0.0f && r.normal_impulse[1]==0.0f) continue;
+        /* Match against the final committed geometry, retain the impulses
+         * from the first constraint phase, and restore sorted pair order. */
+        for (size_t k=0U;k<r.point_count;++k)
+        {
+            geometry.normal_impulse[k]=r.normal_impulse[k];
+            geometry.tangent_impulse[k]=r.tangent_impulse[k];
+        }
+        {
+            size_t j=count++;
+            while (j>0U && w2_warm_compare(&w->warm_contacts[j-1U],&geometry)>0)
+            { w->warm_contacts[j]=w->warm_contacts[j-1U]; --j; }
+            w->warm_contacts[j]=geometry;
+        }
+    }
+    w->warm_count=count;
+}
+
+static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_seen seen,
+    w2_warm_workspace* ws)
 {
     for (uint32_t pass=0U;pass<c->iterations;++pass)
     {
@@ -896,7 +1173,7 @@ static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_see
                 contact=w2_measure(a,b,0);
                 if (contact.gap>W2_SKIN) continue;
                 seen[i][k]=true;
-                if (!w2_solve_contact(a,b,contact,c)) return false;
+                if (!w2_solve_cached_contact(w,i,k,contact,c,ws,pass)) return false;
             }
     }
     return true;
@@ -911,7 +1188,8 @@ static bool w2_move(henka_world2d* w,double t)
     }
     return true;
 }
-static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,double dt,w2_seen seen)
+static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,double dt,w2_seen seen,
+    w2_warm_workspace* ws)
 {
     double remaining=dt;
     /* Motor torque budget is spent once per substep, never per solver
@@ -930,7 +1208,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         if (!w2_valid_vec(v) || !w2_number(omega)) return HENKA_ERROR_NUMERIC_RANGE;
         b->velocity=w2_float(v); b->angular_velocity=(float)omega;
     }
-    if (!w2_constraints(w,c,seen)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (!w2_constraints(w,c,seen,ws)) return HENKA_ERROR_NUMERIC_RANGE;
     for (uint32_t iteration=0U;remaining>1e-10;++iteration)
     {
         double travel=remaining;
@@ -987,7 +1265,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         if (travel<=1e-12 && impact) return HENKA_ERROR_LIMIT;
         if (!w2_move(w,travel)) return HENKA_ERROR_NUMERIC_RANGE;
         remaining-=travel;
-        if (!w2_constraints(w,c,seen)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (!w2_constraints(w,c,seen,NULL)) return HENKA_ERROR_NUMERIC_RANGE;
         if (!impact) break;
     }
     /* The solver never publishes a badly unconverged state. */
@@ -1167,6 +1445,7 @@ static void w2_events(henka_world2d* next,const henka_world2d* previous,w2_seen 
 static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previous,const henka_world2d_config* c)
 {
     w2_seen seen={{false}};
+    w2_warm_workspace workspace={0};
     if (!w2_valid(next,c)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (next->tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
     for (size_t i=0U;i<next->body_count;++i)
@@ -1175,12 +1454,18 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
         if (b->force.x!=0.0f || b->force.y!=0.0f || b->torque!=0.0f) w2_awaken(b);
     }
     w2_wake_islands(next,c);
+    workspace.previous=previous;
+    next->warm_count=0U;
+    next->warm_dt=next->warm_enabled ? (float)((double)c->dt/c->substeps) : 0.0f;
     for (uint32_t sub=0U;sub<c->substeps;++sub)
     {
-        henka_result r=w2_substep(next,c,(double)c->dt/c->substeps,seen);
+        henka_result r=w2_substep(next,c,(double)c->dt/c->substeps,seen,
+            next->warm_enabled && sub==0U ? &workspace : NULL);
         if (r!=HENKA_SUCCESS) return r;
     }
     w2_sleep_islands(next,c);
+    if (next->warm_enabled) w2_warm_finalize(next,&workspace,c->iterations);
+    if (!w2_warm_valid(next)) return HENKA_ERROR_NUMERIC_RANGE;
     for (size_t i=0U;i<next->body_count;++i)
     {
         if (!w2_body_valid(&next->bodies[i])) return HENKA_ERROR_NUMERIC_RANGE;
