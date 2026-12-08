@@ -1036,7 +1036,7 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 ## 2D
 
-A dedicated 2D renderer, sprites, texture regions, layered depth, parallax, sprite animation, and movement-plane/physics-axis authoring have not yet materially begun.
+Reusable 2D foundations cover XY transforms and sprite geometry, orthographic camera math, timed atlas-clip sampling, CPU sprite render preparation, and sparse tilemap data. A dedicated 2D GPU renderer, scene-owned and persisted sprite workflow, complete tilemap authoring, 2D physics/controllers, and a packaged first-class 2D game workflow remain incomplete.
 
 ## Networking / Dedicated Server
 
