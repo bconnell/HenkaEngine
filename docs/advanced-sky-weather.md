@@ -15,3 +15,7 @@ This track is explicitly sampled by the application. It is not an implicit clock
 - Verify runtime timeline playback in native renderer and editor, including cloud/IBL/shadow coherence.
 - Measure sky rendering cost and resource budgets; no new claims of visual or performance acceptance.
 - Reconcile existing stack with current main via Codex; no direct main modifications or additional CI.
+
+## Persistent weather assets and explicit playback
+
+HWTK v1 stores a bounded authored track, explicit tick rate (1–1,000,000 ticks/s), loop period, and up to 256 keys using little-endian fixed-width records and CRC32. Maximum size 27,676 bytes. Exact-size preflight, count-only encoding, scratch decode and semantic validation preserve the destination on malformed input. File operations are explicit and confined to trusted roots, use exclusive sibling temporary files and the existing atomic replacement primitive; no power-loss or symlink sandbox guarantee. Stable-tick transactional edits erase before insert, support full-capacity replacement, and reject a missing initial key. Caller-owned integer playback saturates nonlooping tracks or uses overflow-safe modular addition for loops; scene publication must succeed before cursor publication. It does not drive solar time. Tests cover corruption/truncation, repaired CRC invalid fields, max capacity, loop overflow, rollback and key edits. File I/O/native UI and full engine validation remain open. No CI requested.

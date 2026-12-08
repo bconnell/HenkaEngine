@@ -94,6 +94,14 @@ henka_enable_project_warnings(henka_audio_tests)
 
 add_test(NAME henka_audio_tests COMMAND henka_audio_tests)
 
+add_executable(henka_weather_asset_tests test_weather_asset.c)
+target_link_libraries(henka_weather_asset_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_weather_asset_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_weather_asset_tests)
+add_test(NAME henka_weather_asset_tests COMMAND henka_weather_asset_tests)
+
 add_executable(henka_weather_track_tests test_weather_track.c)
 target_link_libraries(henka_weather_track_tests PRIVATE henka_runtime)
 if(NOT MSVC)
