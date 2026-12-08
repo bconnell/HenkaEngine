@@ -3046,6 +3046,13 @@ static void henka_opengl_procedural_ibl_key(
         environment->sun.color : (henka_vec3){0.0f, 0.0f, 0.0f};
     const henka_vec3 moon_color = environment->moon.enabled ?
         environment->moon.color : (henka_vec3){0.0f, 0.0f, 0.0f};
+    /* Match the cloud shader's empty-interval predicate. Dormant authoring
+     * parameters cannot change sky radiance and must not invalidate IBL. */
+    const bool cloud_active = environment->clouds.enabled &&
+        environment->clouds.coverage > 0.0f && environment->clouds.density > 0.0f &&
+        environment->clouds.thickness >= 1.0f;
+    const henka_scene_cloud_desc cloud = cloud_active ? environment->clouds :
+        (henka_scene_cloud_desc){0};
     const float key[] = {
         environment->ground_color.x, environment->ground_color.y, environment->ground_color.z,
         environment->horizon_color.x, environment->horizon_color.y, environment->horizon_color.z,
@@ -3065,11 +3072,9 @@ static void henka_opengl_procedural_ibl_key(
         environment->stars.enabled ? 1.0f : 0.0f,
         environment->stars.enabled ? environment->stars.intensity : 0.0f,
         environment->stars.enabled ? environment->stars.rotation : 0.0f,
-        environment->clouds.enabled ? 1.0f : 0.0f,
-        environment->clouds.coverage, environment->clouds.density,
-        environment->clouds.base_height, environment->clouds.thickness,
-        environment->clouds.horizontal_scale, environment->clouds.offset.x,
-        environment->clouds.offset.y
+        cloud_active ? 1.0f : 0.0f,
+        cloud.coverage, cloud.density, cloud.base_height, cloud.thickness,
+        cloud.horizontal_scale, cloud.offset.x, cloud.offset.y
     };
     _Static_assert(sizeof(key) == 48U * sizeof(float), "Procedural sky key size mismatch");
     memcpy(out_key, key, sizeof(key));

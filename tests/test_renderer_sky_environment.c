@@ -190,6 +190,19 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    failure = "paused IBL ignores dormant cloud authoring";
+    environment.clouds = henka_scene_cloud_default();
+    environment.clouds.offset = (henka_vec2){17.0f, 31.0f};
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !ibl_ready)
+        goto cleanup;
+    environment.clouds.enabled = true;
+    environment.clouds.coverage = 0.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !ibl_ready)
+        goto cleanup;
     failure = "changed optics must not use stale IBL";
     previous_anisotropy = environment.atmosphere.mie_anisotropy;
     environment.atmosphere.mie_anisotropy = -0.4f;
@@ -244,6 +257,33 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             goto cleanup;
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
         if (!live_ready || after != updates + 1U || ibl_ready)
+            goto cleanup;
+        updates = after;
+        failure = "live IBL ignores disabled cloud parameters";
+        environment.clouds = henka_scene_cloud_default();
+        environment.clouds.offset = (henka_vec2){31.0f, 47.0f};
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL ignores enabled empty clouds";
+        environment.clouds.enabled = true;
+        environment.clouds.coverage = 0.0f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL invalidates when clouds contribute radiance";
+        environment.clouds.coverage = 0.65f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U)
             goto cleanup;
     }
     failure = "animated volumetric sky coverage";
