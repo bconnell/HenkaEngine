@@ -9,6 +9,7 @@ add_library(henka_runtime STATIC
     src/core/physics.c
     src/core/physics2d.c
     src/core/physics2d_world.c
+    src/core/physics2d_checkpoint.c
     src/scene/controller2d_scene.c
     src/core/character_controller.c
     src/core/prefab.c

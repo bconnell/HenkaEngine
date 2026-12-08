@@ -168,4 +168,23 @@ void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link);
 henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
     henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* config);
 
+/* Validate the complete simulation/configuration and canonical event history
+ * without stepping or mutating it. Prior contact/event IDs can be absent
+ * from the currently edited body set. */
+henka_result henka_world2d_validate(const henka_world2d* world,const henka_world2d_config* config);
+
+/* H2PW v1: bounded little-endian IEEE binary32 checkpoint with CRC32.
+ * Serializes active records and canonical zeroes for unused shape/joint
+ * fields; no ABI padding, scene pointers or native entity handles.
+ * CRC32 detects accidental corruption, not authenticity. All objects and
+ * byte buffers must be nonoverlapping. NULL/0 measures exact capacity.
+ * Encode leaves bytes unchanged on failure; decode leaves world/config
+ * unchanged on failure (scratch may change). Caller rebinds scene IDs. */
+#define HENKA_WORLD2D_CHECKPOINT_VERSION 1U
+#define HENKA_WORLD2D_CHECKPOINT_MAX_BYTES (72U+156U*HENKA_WORLD2D_MAX_BODIES+84U*HENKA_WORLD2D_MAX_JOINTS+20U*HENKA_WORLD2D_MAX_CONTACTS+24U*HENKA_WORLD2D_MAX_EVENTS)
+henka_result henka_world2d_checkpoint_encode(const henka_world2d* world,
+    const henka_world2d_config* config,void* bytes,size_t capacity,size_t* required);
+henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
+    henka_world2d* world,henka_world2d* scratch,henka_world2d_config* config);
+
 #endif

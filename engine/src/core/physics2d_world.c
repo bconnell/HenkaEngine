@@ -231,6 +231,27 @@ static bool w2_valid(const henka_world2d* w,const henka_world2d_config* c)
     return true;
 }
 
+henka_result henka_world2d_validate(const henka_world2d* w,const henka_world2d_config* c)
+{
+    if (!w2_valid(w,c)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<w->event_count;++i)
+    {
+        const henka_world2d_event* event=&w->events[i];
+        if (!event->contact.first_id || event->contact.first_id>=event->contact.second_id ||
+            event->kind<HENKA_WORLD2D_BEGIN || event->kind>HENKA_WORLD2D_END)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if (i)
+        {
+            const henka_world2d_event* previous=&w->events[i-1U];
+            int order=w2_compare(previous->contact,event->contact);
+            if (order>0 || (order==0 && (previous->kind!=HENKA_WORLD2D_END ||
+                event->kind!=HENKA_WORLD2D_BEGIN || previous->contact.trigger==event->contact.trigger)))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
 static w2_shape w2_at(const henka_world2d_body* b,double t)
 {
     w2_shape s={0}; double angle=b->angle;
