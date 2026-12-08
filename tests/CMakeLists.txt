@@ -118,6 +118,14 @@ endif()
 henka_enable_project_warnings(henka_solar_position_tests)
 add_test(NAME henka_solar_position_tests COMMAND henka_solar_position_tests)
 
+add_executable(henka_lunar_position_tests test_lunar_position.c)
+target_link_libraries(henka_lunar_position_tests PRIVATE henka_runtime)
+if(NOT WIN32)
+    target_link_libraries(henka_lunar_position_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_lunar_position_tests)
+add_test(NAME henka_lunar_position_tests COMMAND henka_lunar_position_tests)
+
 add_executable(henka_scene_document_tests
     test_scene_document.c
 )

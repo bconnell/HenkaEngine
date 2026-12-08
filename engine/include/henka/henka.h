@@ -28,6 +28,7 @@
 #include <henka/runtime.h>
 #include <henka/scene.h>
 #include <henka/solar_position.h>
+#include <henka/lunar_position.h>
 #include <henka/scene_document.h>
 #include <henka/shader.h>
 #include <henka/time.h>
