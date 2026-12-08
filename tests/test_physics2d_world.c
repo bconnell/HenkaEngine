@@ -577,9 +577,84 @@ static int test_warm_contacts(void)
     CHECK(!world.warm_enabled && world.warm_count==0U && world.warm_dt==0.0f);
     return 0;
 }
+static int test_scene_checkpoint_restore(void)
+{
+    static henka_world2d candidate,snapshot;
+    static unsigned char bytes[HENKA_WORLD2D_CHECKPOINT_MAX_BYTES];
+    henka_world2d_config c=config(),restored=config(),old;
+    henka_scene* scene=NULL;
+    henka_world2d_scene_link* link=NULL;
+    henka_entity entities[2];
+    henka_transform transform,before[2];
+    henka_scene2d_transform pose={{0,0},0,{1,1},7};
+    size_t size=0U;
+    uint64_t revision;
+    int result=1;
+#define RESTORE_CHECK(x) do { if (!(x)) { fprintf(stderr,"scene checkpoint line %d: %s\n",__LINE__,#x); goto cleanup; } } while (0)
+    memset(&world,0,sizeof(world)); world.body_count=2;
+    world.bodies[0]=body(1,0,0,0); world.bodies[1]=body(2,3,0,1);
+    RESTORE_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    for (size_t i=0U;i<2U;++i)
+    {
+        entities[i]=henka_scene_create_entity(scene);
+        RESTORE_CHECK(entities[i]!=HENKA_INVALID_ENTITY);
+        pose.position=world.bodies[i].position;
+        RESTORE_CHECK(henka_scene2d_transform_encode(&pose,&transform)==HENKA_SUCCESS);
+        RESTORE_CHECK(henka_scene_set_entity_transform(scene,entities[i],transform)==HENKA_SUCCESS);
+    }
+    RESTORE_CHECK(henka_world2d_scene_link_create(scene,entities,2,&world,&link)==HENKA_SUCCESS);
+    pose.position=(henka_vec2){6,2};
+    RESTORE_CHECK(henka_scene2d_transform_encode(&pose,&transform)==HENKA_SUCCESS);
+    RESTORE_CHECK(henka_scene_set_entity_transform(scene,entities[1],transform)==HENKA_SUCCESS);
+    saved=world; revision=henka_scene_get_render_revision(scene);
+    RESTORE_CHECK(henka_world2d_scene_link_snapshot(link,&world,&c,&snapshot)==HENKA_SUCCESS);
+    RESTORE_CHECK(snapshot.bodies[1].position.x==6.0f && snapshot.bodies[1].position.y==2.0f &&
+        memcmp(&world,&saved,sizeof(world))==0 && henka_scene_get_render_revision(scene)==revision);
+    snapshot.bodies[0].position=(henka_vec2){-3,-2}; snapshot.bodies[1].position=(henka_vec2){4,1};
+    snapshot.bodies[1].velocity.x=2; snapshot.tick=42U; restored.dt=0.05f;
+    RESTORE_CHECK(henka_world2d_checkpoint_encode(&snapshot,&restored,bytes,sizeof(bytes),&size)==HENKA_SUCCESS);
+    RESTORE_CHECK(henka_world2d_checkpoint_decode(bytes,size,&candidate,&scratch,&restored)==HENKA_SUCCESS);
+    RESTORE_CHECK(henka_world2d_scene_link_restore(link,&world,&c,&candidate,&restored)==HENKA_SUCCESS);
+    RESTORE_CHECK(world.tick==42U && c.dt==0.05f);
+    for (size_t i=0U;i<2U;++i)
+    {
+        RESTORE_CHECK(henka_scene_get_entity_transform(scene,entities[i],&before[i])==HENKA_SUCCESS);
+        RESTORE_CHECK(before[i].position.x==world.bodies[i].position.x &&
+            before[i].position.y==world.bodies[i].position.y && before[i].position.z==7.0f);
+    }
+    RESTORE_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&c)==HENKA_SUCCESS);
+    RESTORE_CHECK(world.tick==43U && fabsf(world.bodies[1].position.x-4.1f)<0.001f &&
+        world.bodies[0].position.x==-3.0f);
+    saved=world; old=c; revision=henka_scene_get_render_revision(scene);
+    RESTORE_CHECK(henka_scene_get_entity_transform(scene,entities[0],&before[0])==HENKA_SUCCESS);
+    RESTORE_CHECK(henka_scene_get_entity_transform(scene,entities[1],&before[1])==HENKA_SUCCESS);
+    candidate.bodies[1].id=9U;
+    RESTORE_CHECK(henka_world2d_scene_link_restore(link,&world,&c,&candidate,&restored)==HENKA_ERROR_INVALID_STATE);
+    candidate.bodies[1].id=2U;
+    /* Exhaust revision capacity: neither body can be partially published. */
+    scene->render_revision=UINT64_MAX;
+    RESTORE_CHECK(henka_world2d_scene_link_restore(link,&world,&c,&candidate,&restored)==HENKA_ERROR_LIMIT);
+    RESTORE_CHECK(memcmp(&world,&saved,sizeof(world))==0 && memcmp(&c,&old,sizeof(c))==0);
+    for (size_t i=0U;i<2U;++i)
+    {
+        RESTORE_CHECK(henka_scene_get_entity_transform(scene,entities[i],&transform)==HENKA_SUCCESS);
+        RESTORE_CHECK(transform.position.x==before[i].position.x && transform.position.y==before[i].position.y);
+    }
+    scene->render_revision=revision;
+    henka_scene_destroy_entity(scene,entities[1]);
+    snapshot=saved;
+    RESTORE_CHECK(henka_world2d_scene_link_snapshot(link,&world,&c,&snapshot)==HENKA_ERROR_INVALID_ARGUMENT);
+    RESTORE_CHECK(memcmp(&snapshot,&saved,sizeof(snapshot))==0);
+    result=0;
+cleanup:
+    henka_world2d_scene_link_destroy(link);
+    if (scene) henka_scene_destroy(scene);
+#undef RESTORE_CHECK
+    return result;
+}
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts()) return 1;
+    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts() || test_scene_checkpoint_restore()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

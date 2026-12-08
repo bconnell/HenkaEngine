@@ -189,6 +189,20 @@ henka_result henka_world2d_scene_link_create(henka_scene* scene,
 void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link);
 henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
     henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* config);
+/* Capture authoritative scene XY poses in an independent snapshot, preserving
+ * simulation history and loads. External pose edits wake changed bodies and
+ * invalidate cached impulses. No scene or input world mutation; snapshot
+ * storage must be distinct. */
+henka_result henka_world2d_scene_link_snapshot(const henka_world2d_scene_link* link,
+    const henka_world2d* world,const henka_world2d_config* config,henka_world2d* snapshot);
+/* Publish a previously validated decoded checkpoint to its original stable
+ * body/entity binding set. Both dynamic and static XY poses are restored;
+ * existing entity depth and all nonphysics presentation are preserved.
+ * All four value objects must be disjoint. Failed scene preflight leaves
+ * scene, world and config unchanged. Scene identities are not recreated. */
+henka_result henka_world2d_scene_link_restore(henka_world2d_scene_link* link,
+    henka_world2d* world,henka_world2d_config* config,
+    const henka_world2d* candidate,const henka_world2d_config* candidate_config);
 
 /* Validate the complete simulation/configuration and canonical event history
  * without stepping or mutating it. Prior contact/event IDs can be absent

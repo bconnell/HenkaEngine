@@ -1107,7 +1107,7 @@ static bool w2_solve_cached_contact(henka_world2d* w,size_t i,size_t j,w2_contac
         index=w->warm_count++;
         ws->slots[i][j]=(uint16_t)(index+1U);
         record=&w->warm_contacts[index]; *record=geometry;
-        if (pass==0U && ws->previous->warm_enabled && ws->previous->warm_dt==w->warm_dt)
+        if (pass==0U && ws->previous && ws->previous->warm_enabled && ws->previous->warm_dt==w->warm_dt)
             old=w2_warm_lookup(ws->previous,&geometry);
         if (old) w2_warm_seed(a,b,hit,record,old);
     }
@@ -1445,7 +1445,7 @@ static void w2_events(henka_world2d* next,const henka_world2d* previous,w2_seen 
         }
     }
 }
-static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previous,const henka_world2d_config* c)
+static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previous,const henka_world2d_config* c,bool reuse_warm)
 {
     w2_seen seen={{false}};
     w2_warm_workspace workspace={0};
@@ -1457,7 +1457,7 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
         if (b->force.x!=0.0f || b->force.y!=0.0f || b->torque!=0.0f) w2_awaken(b);
     }
     w2_wake_islands(next,c);
-    workspace.previous=previous;
+    workspace.previous=reuse_warm ? previous : NULL;
     next->warm_count=0U;
     next->warm_dt=next->warm_enabled ? (float)((double)c->dt/c->substeps) : 0.0f;
     for (uint32_t sub=0U;sub<c->substeps;++sub)
@@ -1483,9 +1483,31 @@ henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,cons
     henka_result r;
     if (world==NULL || scratch==NULL || world==scratch || !w2_valid(world,c)) return HENKA_ERROR_INVALID_ARGUMENT;
     *scratch=*world;
-    r=w2_simulate(scratch,world,c);
+    r=w2_simulate(scratch,world,c,true);
     if (r==HENKA_SUCCESS) *world=*scratch;
     return r;
+}
+static henka_result w2_read_scene_pose(henka_scene* scene,henka_entity entity,
+    henka_transform* transform,henka_scene2d_transform* pose)
+{
+    henka_entity parent;
+    if (henka_scene_get_entity_parent(scene,entity,&parent)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(scene,entity,transform)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (parent!=HENKA_INVALID_ENTITY || henka_scene_is_entity_transform_locked(scene,entity))
+        return HENKA_ERROR_INVALID_STATE;
+    if (henka_scene2d_transform_decode(transform,pose)!=HENKA_SUCCESS ||
+        pose->scale.x!=1.0f || pose->scale.y!=1.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return HENKA_SUCCESS;
+}
+static bool w2_sync_pose(henka_world2d_body* b,const henka_scene2d_transform* pose)
+{
+    bool changed=b->position.x!=pose->position.x || b->position.y!=pose->position.y ||
+        fabs(remainder((double)b->angle-pose->rotation_radians,2.0*W2_PI))>1e-6;
+    if (changed) { b->quiet_ticks=0U; b->asleep=false; }
+    b->position=pose->position; b->angle=pose->rotation_radians;
+    return changed;
 }
 static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,const henka_entity* entities,
     size_t count,henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* c)
@@ -1493,6 +1515,7 @@ static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,con
     henka_scene_entity_transform_update updates[HENKA_WORLD2D_MAX_BODIES];
     henka_scene2d_transform poses[HENKA_WORLD2D_MAX_BODIES];
     henka_result r;
+    bool changed=false;
     if (scene==NULL || henka_scene_is_destroyed(scene) || world==NULL || scratch==NULL ||
         world==scratch || !w2_valid(world,c) || count!=world->body_count || (count && entities==NULL))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1501,23 +1524,14 @@ static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,con
     *scratch=*world;
     for (size_t i=0U;i<count;++i)
     {
-        henka_transform t; henka_entity parent;
-        henka_world2d_body* b=&scratch->bodies[i];
-        if (henka_scene_get_entity_parent(scene,entities[i],&parent)!=HENKA_SUCCESS ||
-            henka_scene_get_entity_local_transform(scene,entities[i],&t)!=HENKA_SUCCESS)
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        if (parent!=HENKA_INVALID_ENTITY || henka_scene_is_entity_transform_locked(scene,entities[i]))
-            return HENKA_ERROR_INVALID_STATE;
+        henka_transform t;
+        r=w2_read_scene_pose(scene,entities[i],&t,&poses[i]);
+        if (r!=HENKA_SUCCESS) return r;
         for (size_t k=0U;k<i;++k) if (entities[k]==entities[i]) return HENKA_ERROR_INVALID_ARGUMENT;
-        if (henka_scene2d_transform_decode(&t,&poses[i])!=HENKA_SUCCESS ||
-            poses[i].scale.x!=1.0f || poses[i].scale.y!=1.0f) return HENKA_ERROR_INVALID_ARGUMENT;
-        if (b->position.x!=poses[i].position.x || b->position.y!=poses[i].position.y ||
-            fabs(remainder((double)b->angle-poses[i].rotation_radians,2.0*W2_PI))>1e-6)
-        { b->quiet_ticks=0U; b->asleep=false; }
-        b->position=poses[i].position; b->angle=poses[i].rotation_radians;
+        if (w2_sync_pose(&scratch->bodies[i],&poses[i])) changed=true;
         updates[i].scene=scene; updates[i].entity=entities[i]; updates[i].transform=t;
     }
-    r=w2_simulate(scratch,world,c);
+    r=w2_simulate(scratch,world,c,!changed);
     if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<count;++i)
     {
@@ -1592,6 +1606,76 @@ henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
     for (size_t i=0U;i<link->count;++i)
         if (world->bodies[i].id!=link->body_ids[i]) return HENKA_ERROR_INVALID_STATE;
     return w2_step_scene_owned(link->scene,link,link->entities,link->count,world,scratch,config);
+}
+
+
+static henka_result w2_link_check(const henka_world2d_scene_link* link,const henka_world2d* w)
+{
+    if (!link || !w || w->body_count!=link->count) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_scene_is_destroyed(link->scene) || link->scene->linked_physics2d_owner!=link ||
+        link->scene->linked_physics_ref_count) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<link->count;++i)
+        if (w->bodies[i].id!=link->body_ids[i]) return HENKA_ERROR_INVALID_STATE;
+    return HENKA_SUCCESS;
+}
+henka_result henka_world2d_scene_link_snapshot(const henka_world2d_scene_link* link,
+    const henka_world2d* world,const henka_world2d_config* config,henka_world2d* snapshot)
+{
+    henka_scene2d_transform poses[HENKA_WORLD2D_MAX_BODIES];
+    bool changed=false;
+    henka_result r;
+    if (!snapshot || snapshot==world || henka_world2d_validate(world,config)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    r=w2_link_check(link,world);
+    if (r!=HENKA_SUCCESS) return r;
+    /* Validate every pose and the world-range constraints before writing. */
+    for (size_t i=0U;i<link->count;++i)
+    {
+        henka_transform transform;
+        henka_world2d_body body=world->bodies[i];
+        r=w2_read_scene_pose(link->scene,link->entities[i],&transform,&poses[i]);
+        if (r!=HENKA_SUCCESS) return r;
+        if (w2_sync_pose(&body,&poses[i])) changed=true;
+        if (!w2_body_valid(&body)) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *snapshot=*world;
+    for (size_t i=0U;i<link->count;++i) (void)w2_sync_pose(&snapshot->bodies[i],&poses[i]);
+    if (changed)
+    {
+        snapshot->warm_count=0U; snapshot->warm_dt=0.0f;
+        memset(snapshot->warm_contacts,0,sizeof(snapshot->warm_contacts));
+    }
+    return HENKA_SUCCESS;
+}
+henka_result henka_world2d_scene_link_restore(henka_world2d_scene_link* link,
+    henka_world2d* world,henka_world2d_config* config,
+    const henka_world2d* candidate,const henka_world2d_config* candidate_config)
+{
+    henka_scene_entity_transform_update updates[HENKA_WORLD2D_MAX_BODIES];
+    henka_result r;
+    if (!world || !config || world==candidate || config==candidate_config ||
+        henka_world2d_validate(candidate,candidate_config)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    r=w2_link_check(link,world);
+    if (r!=HENKA_SUCCESS) return r;
+    r=w2_link_check(link,candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    for (size_t i=0U;i<link->count;++i)
+    {
+        henka_transform transform;
+        henka_scene2d_transform pose;
+        r=w2_read_scene_pose(link->scene,link->entities[i],&transform,&pose);
+        if (r!=HENKA_SUCCESS) return r;
+        pose.position=candidate->bodies[i].position;
+        pose.rotation_radians=candidate->bodies[i].angle;
+        updates[i].scene=link->scene; updates[i].entity=link->entities[i];
+        r=henka_scene2d_transform_encode(&pose,&updates[i].transform);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    r=henka_scene_apply_entity_transform_updates(updates,link->count);
+    if (r!=HENKA_SUCCESS) return r;
+    *world=*candidate; *config=*candidate_config;
+    return HENKA_SUCCESS;
 }
 
 /* Read-only geometric editor/gameplay queries use the same transformed

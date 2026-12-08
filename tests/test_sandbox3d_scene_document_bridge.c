@@ -345,8 +345,66 @@ cleanup:
     return success;
 }
 
+static bool test_physics2d_document_identity(void)
+{
+    static henka_world2d world,scratch;
+    henka_world2d_config config={{0,0},0.05f,0.5f,0.01f,0.01f,1,8,0};
+    henka_scene_document* document=NULL;
+    henka_scene* scene=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;
+    henka_world2d_scene_link* link=NULL;
+    henka_scene_document_object object=henka_scene_document_object_default();
+    henka_scene_document_id first,second;
+    henka_entity a,b;
+    henka_transform transform;
+    bool success=false;
+#define BRIDGE2D_CHECK(x) do { if (!(x)) { fprintf(stderr,"2D document bridge line %d: %s\n",__LINE__,#x); goto cleanup; } } while (0)
+    memset(&world,0,sizeof(world));
+    BRIDGE2D_CHECK(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(henka_scene_document_add_object(document,&object,&first)==HENKA_SUCCESS);
+    object.transform.position.x=4.0f;
+    BRIDGE2D_CHECK(henka_scene_document_add_object(document,&object,&second)==HENKA_SUCCESS);
+    /* Runtime allocation/binding order intentionally differs from IDs. */
+    b=henka_scene_create_entity(scene); a=henka_scene_create_entity(scene);
+    BRIDGE2D_CHECK(a!=HENKA_INVALID_ENTITY && b!=HENKA_INVALID_ENTITY);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create(document,scene,&bridge)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_bind(bridge,second,b)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_bind(bridge,first,a)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_apply_objects(bridge)==HENKA_SUCCESS);
+    world.body_count=2;
+    for (size_t i=0U;i<2U;++i)
+    {
+        henka_world2d_body* body=&world.bodies[i];
+        body->id=i ? second : first; body->shape.radius=0.5f;
+        body->inverse_mass=body->inverse_inertia=1; body->layer=body->mask=1;
+        body->velocity.x=i ? -1.0f : 1.0f;
+    }
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_begin_play(bridge)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)==HENKA_ERROR_INVALID_STATE && link==NULL);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_end_play(bridge)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&config)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(henka_scene_get_entity_transform(scene,a,&transform)==HENKA_SUCCESS &&
+        transform.position.x>0.04f && transform.position.x<0.06f);
+    BRIDGE2D_CHECK(henka_scene_get_entity_transform(scene,b,&transform)==HENKA_SUCCESS &&
+        transform.position.x>3.94f && transform.position.x<3.96f);
+    BRIDGE2D_CHECK(henka_scene_document_get_object(document,second,&object)==HENKA_SUCCESS && object.transform.position.x==4.0f);
+    henka_world2d_scene_link_destroy(link); link=NULL;
+    world.bodies[1].id=second+1U;
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)!=HENKA_SUCCESS && link==NULL);
+    success=true;
+cleanup:
+    henka_world2d_scene_link_destroy(link);
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    if (scene) henka_scene_destroy(scene);
+    if (document) henka_scene_document_destroy(document);
+#undef BRIDGE2D_CHECK
+    return success;
+}
 int main(void)
 {
+    if (!test_physics2d_document_identity()) return 1;
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
     henka_scene* scene = NULL;

@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #include <henka/physics.h>
+#include <henka/physics2d_world.h>
 #include <henka/assets.h>
 #include <henka/scene_document.h>
 
@@ -121,5 +122,15 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
     const sandbox3d_scene_document_bridge* bridge,
     henka_scene_document_id document_id,
     henka_physics_body_desc* out_desc);
+
+/* Explicit runtime attachment using persistent document object IDs as
+ * physics body IDs. No implicit creation or mutation of authored objects.
+ * The caller owns the resulting exclusive scene link and must release it
+ * before replacing bindings or beginning a competing physics session.
+ * Checkpoints are project-local to the matching document, not portable
+ * across unrelated documents that happen to reuse numeric IDs. */
+henka_result sandbox3d_scene_document_bridge_create_physics2d_link(
+    const sandbox3d_scene_document_bridge* bridge,const henka_world2d* world,
+    const henka_world2d_config* config,henka_world2d_scene_link** out_link);
 
 #endif
