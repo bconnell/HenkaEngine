@@ -531,13 +531,21 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     float opticalMass = clamp((2.0 + shellRatio) /
         (sqrt(viewElevation * viewElevation + shellRatio * (2.0 + shellRatio)) + viewElevation), 1.0, 16.0);
     float density = clamp(parameters.z, 0.0, 8.0);
-    float rayleigh = 1.0 - exp(-clamp(parameters.x * density * opticalMass, 0.0, 32.0));
+    float rayleighDepth = parameters.x * density * opticalMass;
+    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;
+    // Competing extinction mechanisms share one interaction probability.
+    // The thin-path expansion avoids subtracting nearly equal floats.
+    float depthSum = rayleighDepth + mieDepth;
+    float opticalDepth = clamp(depthSum, 0.0, 32.0);
+    float interaction = opticalDepth < 0.001 ?
+        opticalDepth * (1.0 - 0.5 * opticalDepth) : 1.0 - exp(-opticalDepth);
+    float rayleighWeight = depthSum > 0.0 ? rayleighDepth / depthSum : 0.0;
+    float rayleigh = interaction * rayleighWeight;
+    float mie = interaction * (1.0 - rayleighWeight);
     float rayleighPhase = 0.75 * (1.0 + cosine * cosine);
     float g = clamp(optics.x, -0.99, 0.99);
     float miePhase = clamp((1.0 - g * g) /
         pow(max(1.0 + g * g - 2.0 * g * cosine, 0.001), 1.5), 0.0, 8.0);
-    float mie = 1.0 - exp(-clamp(parameters.y * density *
-        (0.65 + 0.35 * parameters.w) * opticalMass, 0.0, 32.0));
     float horizon = exp(-abs(up) * 5.0) * clamp(horizonIntensity, 0.0, 16.0);
     vec3 ozone = exp(-clamp(optics.y * density * opticalMass * 0.05, 0.0, 8.0) *
         vec3(0.35, 0.65, 0.10));
@@ -548,11 +556,6 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     // Approximate higher scattering orders with a bounded isotropic closure.
     // The interaction probability is zero in vacuum. Escape/absorption
     // weights attenuate subsequent orders instead of summing unbounded energy.
-    float rayleighDepth = parameters.x * density * opticalMass;
-    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;
-    float opticalDepth = clamp(rayleighDepth + mieDepth, 0.0, 32.0);
-    float interaction = 1.0 - exp(-opticalDepth);
-    float rayleighWeight = rayleighDepth / max(rayleighDepth + mieDepth, 0.000001);
     vec3 meanScatter = mix(vec3(0.82, 0.70, 0.58), vec3(0.24, 0.43, 0.95), rayleighWeight);
     float retention = 0.35 * interaction;
     vec3 higherOrders = meanScatter * interaction * retention * (1.0 + retention);

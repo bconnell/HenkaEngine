@@ -220,6 +220,29 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    failure = "vacuum procedural sky preserves upward gradient";
+    {
+        const float density = environment.atmosphere.density;
+        const float intensity = environment.intensity;
+        environment.atmosphere.density = 0.0f;
+        environment.intensity = 1.0f;
+        camera.pitch_radians = 1.2f;
+        if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+            henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || ibl_ready)
+            goto cleanup;
+        for (channel = 0U; channel < 3U; ++channel)
+            if (abs((int)sky_up[channel] - (int)sample[channel]) > 2)
+                goto cleanup;
+        failure = "restoring optical depth restores exact paused IBL";
+        environment.atmosphere.density = density;
+        environment.intensity = intensity;
+        camera.pitch_radians = -1.2f;
+        if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+            henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) || !ibl_ready)
+            goto cleanup;
+    }
     failure = "advancing sky releases paused IBL";
     environment.sun.manual_direction = false;
     environment.time_of_day_enabled = true;
