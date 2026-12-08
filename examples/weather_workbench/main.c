@@ -198,10 +198,14 @@ static void panel(henka_engine* engine,weather_workbench* s,float height)
     char value[128];
     henka_scene_weather_state sample;
     (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"Weather timeline");
-    if (button(s,y,height,"run",s->running ? "Pause" : "Play")) { s->running=!s->running; s->remainder_ticks=0; } y+=27;
-    if (button(s,y,height,"start","Go to start")) seek(s,0); y+=27;
-    if (button(s,y,height,"prev","Previous key")) adjacent_key(s,false); y+=27;
-    if (button(s,y,height,"next","Next key")) adjacent_key(s,true); y+=27;
+    if (button(s,y,height,"run",s->running ? "Pause" : "Play")) { s->running=!s->running; s->remainder_ticks=0; }
+    y+=27;
+    if (button(s,y,height,"start","Go to start")) seek(s,0);
+    y+=27;
+    if (button(s,y,height,"prev","Previous key")) adjacent_key(s,false);
+    y+=27;
+    if (button(s,y,height,"next","Next key")) adjacent_key(s,true);
+    y+=27;
     if (button(s,y,height,"back","Back one second"))
         seek(s,s->player.tick>s->track.ticks_per_second ? s->player.tick-s->track.ticks_per_second : 0U);
     y+=27;
@@ -210,17 +214,28 @@ static void panel(henka_engine* engine,weather_workbench* s,float height)
         pause(s); report(s,"Seek",henka_weather_player_advance(s->scene,&s->track,&s->player,s->track.ticks_per_second));
     }
     y+=27;
-    if (button(s,y,height,"loop",s->track.loop_period ? "Loop: on" : "Loop: off")) toggle_loop(s); y+=27;
-    if (button(s,y,height,"insert","Add / update key here")) edit(s,INSERT); y+=27;
-    if (button(s,y,height,"erase","Remove key here")) edit(s,ERASE); y+=27;
-    if (button(s,y,height,"rain","Cycle rain")) edit(s,RAIN); y+=27;
-    if (button(s,y,height,"snow","Cycle snow")) edit(s,SNOW); y+=27;
-    if (button(s,y,height,"storm","Cycle storm")) edit(s,STORM); y+=27;
-    if (button(s,y,height,"cloud","Cycle cloud coverage")) edit(s,CLOUD); y+=27;
-    if (button(s,y,height,"haze","Cycle atmospheric haze")) edit(s,HAZE); y+=27;
-    if (button(s,y,height,"curve","Cycle outgoing interpolation")) edit(s,CURVE); y+=27;
-    if (button(s,y,height,"phase","Advance authored weather phase")) edit(s,PHASE); y+=27;
-    if (button(s,y,height,"undo","Undo / redo last edit")) undo(s); y+=27;
+    if (button(s,y,height,"loop",s->track.loop_period ? "Loop: on" : "Loop: off")) toggle_loop(s);
+    y+=27;
+    if (button(s,y,height,"insert","Add / update key here")) edit(s,INSERT);
+    y+=27;
+    if (button(s,y,height,"erase","Remove key here")) edit(s,ERASE);
+    y+=27;
+    if (button(s,y,height,"rain","Cycle rain")) edit(s,RAIN);
+    y+=27;
+    if (button(s,y,height,"snow","Cycle snow")) edit(s,SNOW);
+    y+=27;
+    if (button(s,y,height,"storm","Cycle storm")) edit(s,STORM);
+    y+=27;
+    if (button(s,y,height,"cloud","Cycle cloud coverage")) edit(s,CLOUD);
+    y+=27;
+    if (button(s,y,height,"haze","Cycle atmospheric haze")) edit(s,HAZE);
+    y+=27;
+    if (button(s,y,height,"curve","Cycle outgoing interpolation")) edit(s,CURVE);
+    y+=27;
+    if (button(s,y,height,"phase","Advance authored weather phase")) edit(s,PHASE);
+    y+=27;
+    if (button(s,y,height,"undo","Undo / redo last edit")) undo(s);
+    y+=27;
     if (button(s,y,height,"save","Save weather asset"))
         report(s,"Save",henka_weather_track_save(&s->track,henka_engine_get_user_data_base_path(engine),
             "weather/workbench.hwtk",s->bytes,sizeof(s->bytes)));
