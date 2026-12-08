@@ -1,0 +1,17 @@
+# Advanced sky and weather staging
+
+Base: integrated sky stack repair, PR #102, commit `5ea9da8dc7b6f5ebc19d9f8134701381e5e0b977`.
+Existing hosted run 47925591862 passed all three gates. Run 47925579328 passed Release and sanitizer but failed packaged product-startup Add Cube/Game Authoring. Do not treat the second run as fully accepted. No new hosted workflows requested.
+
+## Unified deterministic weather tracks
+
+The scene now exposes a caller-owned 256-key weather track with integer ticks, hold/linear/smooth interpolation, clamped or cyclic evaluation and deterministic random access. Cloud blending shares the prior validated cloud interpolation, including unauthored disabled endpoint handling. Aerial extinction, rain, snow, precipitation wind, periodic offsets and storm strength/phase participate in one sample. Looping tracks interpolate the last key to the first over an explicit seam; exact keys preserve authored values. All keys are validated before sampling, including future keys. The atomic scene apply updates only weather fields, preserves solar time, direct light state and texture ownership, and consumes a single content/render revision or none on equality. Both revision watermarks are preflighted; no partial weather publication.
+
+This track is explicitly sampled by the application. It is not an implicit clock, wind integration, persisted timeline asset, or editor control. HSCN v18 still owns its existing cloud/haze values; precipitation and the track remain runtime data. Do not advance the independent cloud/precipitation clocks and apply authored phases as competing authorities. Regression covers seam and maximum tick, periodic phases, smooth and held interpolation, malformed future keys, disabled cloud endpoints, full track capacity, revision rollback, no-op and mode rejection. Native acceptance pending.
+
+## Next gates
+
+- Persist and edit weather tracks through a defined authored asset boundary.
+- Verify runtime timeline playback in native renderer and editor, including cloud/IBL/shadow coherence.
+- Measure sky rendering cost and resource budgets; no new claims of visual or performance acceptance.
+- Reconcile existing stack with current main via Codex; no direct main modifications or additional CI.

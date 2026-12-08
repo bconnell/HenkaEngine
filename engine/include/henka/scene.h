@@ -611,6 +611,41 @@ henka_result henka_scene_get_precipitation(
     const henka_scene* scene, henka_scene_precipitation_desc* out_precipitation);
 henka_result henka_scene_advance_precipitation(
     henka_scene* scene, float delta_seconds);
+
+/* Caller-owned, seekable weather animation. Ticks have caller-defined units.
+ * Keys are strictly increasing, first tick zero; outgoing interpolation
+ * belongs to the left key. A nonzero loop_period must exceed the last key
+ * and interpolates the final key back to the first across the seam.
+ * No implicit time, texture ownership or allocation. */
+#define HENKA_SCENE_MAX_WEATHER_KEYS 256U
+typedef struct henka_scene_weather_state {
+    henka_scene_cloud_desc clouds;
+    float aerial_perspective_density;
+    henka_scene_precipitation_desc precipitation;
+} henka_scene_weather_state;
+typedef enum henka_scene_weather_curve {
+    HENKA_SCENE_WEATHER_HOLD=0,
+    HENKA_SCENE_WEATHER_LINEAR,
+    HENKA_SCENE_WEATHER_SMOOTH
+} henka_scene_weather_curve;
+typedef struct henka_scene_weather_key {
+    uint64_t tick;
+    henka_scene_weather_state state;
+    henka_scene_weather_curve curve;
+} henka_scene_weather_key;
+/* Full track validation precedes sampling. Exact authored keys are returned
+ * unchanged; beyond the final key a nonlooping track clamps. Periodic
+ * phases travel the shortest arc, with half-period ties following sign.
+ * Output remains unchanged on invalid input. */
+henka_result henka_scene_weather_sample(const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick,henka_scene_weather_state* out);
+/* Transactionally publish cloud, haze and precipitation in one scene
+ * revision without changing solar time, optics, lighting or HDR ownership.
+ * Procedural scenes only. Identical samples are revision no-ops. */
+henka_result henka_scene_apply_weather(henka_scene* scene,const henka_scene_weather_state* weather);
+henka_result henka_scene_get_weather(const henka_scene* scene,henka_scene_weather_state* out);
+henka_result henka_scene_apply_weather_track(henka_scene* scene,const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick);
 henka_result henka_scene_add_reflection_probe(
     henka_scene* scene,
     henka_scene_reflection_probe_desc probe,

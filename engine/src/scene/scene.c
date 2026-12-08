@@ -4376,6 +4376,34 @@ static float henka_scene_weather_mix_phase(float a, float b, float factor)
     return henka_scene_wrap_environment_phase((double)a + delta * (double)factor, 256.0);
 }
 
+static henka_scene_cloud_desc henka_scene_mix_clouds(
+    henka_scene_cloud_desc a,henka_scene_cloud_desc b,float factor)
+{
+    bool enabled_a=a.enabled,enabled_b=b.enabled;
+    if (factor==0.0f) return a;
+    if (factor==1.0f) return b;
+    if (henka_scene_cloud_is_empty(&a) && henka_scene_cloud_is_empty(&b)) return a;
+    if (henka_scene_cloud_is_empty(&a)) a=b;
+    if (henka_scene_cloud_is_empty(&b)) b=a;
+    if (!enabled_a) a.density=0.0f;
+    if (!enabled_b) b.density=0.0f;
+    return (henka_scene_cloud_desc){
+        enabled_a || enabled_b,
+        henka_scene_weather_mix(a.coverage,b.coverage,factor),
+        henka_scene_weather_mix(a.density,b.density,factor),
+        henka_scene_weather_mix(a.base_height,b.base_height,factor),
+        henka_scene_weather_mix(a.thickness,b.thickness,factor),
+        henka_scene_weather_mix(a.horizontal_scale,b.horizontal_scale,factor),
+        {henka_scene_weather_mix(a.wind.x,b.wind.x,factor),
+         henka_scene_weather_mix(a.wind.y,b.wind.y,factor)},
+        {henka_scene_weather_mix_phase(a.offset.x,b.offset.x,factor),
+         henka_scene_weather_mix_phase(a.offset.y,b.offset.y,factor)},
+        henka_scene_weather_mix(a.shadow_strength,b.shadow_strength,factor)};
+}
+static bool henka_scene_weather_cloud_valid(const henka_scene_cloud_desc* cloud,float aerial)
+{
+    return henka_scene_cloud_validate(cloud) && isfinite(aerial) && aerial>=0.0f && aerial<=0.1f;
+}
 henka_result henka_scene_blend_weather(
     henka_scene* scene,
     const henka_scene_environment_desc* from,
@@ -4383,67 +4411,18 @@ henka_result henka_scene_blend_weather(
     float factor)
 {
     henka_scene_environment_desc candidate;
-    henka_scene_cloud_desc a;
-    henka_scene_cloud_desc b;
-    bool enabled_a;
-    bool enabled_b;
-
-    if (scene == NULL || from == NULL || to == NULL ||
-        !isfinite(factor) || factor < 0.0f || factor > 1.0f ||
-        !henka_scene_cloud_validate(&from->clouds) ||
-        !henka_scene_cloud_validate(&to->clouds) ||
-        !isfinite(from->aerial_perspective_density) ||
-        !isfinite(to->aerial_perspective_density) ||
-        from->aerial_perspective_density < 0.0f || from->aerial_perspective_density > 0.1f ||
-        to->aerial_perspective_density < 0.0f || to->aerial_perspective_density > 0.1f)
+    if (scene==NULL || from==NULL || to==NULL || !isfinite(factor) ||
+        factor<0.0f || factor>1.0f ||
+        !henka_scene_weather_cloud_valid(&from->clouds,from->aerial_perspective_density) ||
+        !henka_scene_weather_cloud_valid(&to->clouds,to->aerial_perspective_density))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (scene->environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
+    if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         return HENKA_ERROR_INVALID_STATE;
-
-    candidate = scene->environment;
-    if (factor == 0.0f || factor == 1.0f)
-    {
-        const henka_scene_environment_desc* endpoint = factor == 0.0f ? from : to;
-        candidate.clouds = endpoint->clouds;
-        candidate.aerial_perspective_density = endpoint->aerial_perspective_density;
-        return henka_scene_set_environment(scene, candidate);
-    }
-
-    a = from->clouds;
-    b = to->clouds;
-    enabled_a = a.enabled;
-    enabled_b = b.enabled;
-    candidate.aerial_perspective_density = henka_scene_weather_mix(
-        from->aerial_perspective_density, to->aerial_perspective_density, factor);
-    if (henka_scene_cloud_is_empty(&a) && henka_scene_cloud_is_empty(&b))
-    {
-        candidate.clouds = a;
-        return henka_scene_set_environment(scene, candidate);
-    }
-
-    /* An unauthored endpoint borrows the other endpoint's valid spatial
-     * parameters; only its extinction fades in or out. */
-    if (henka_scene_cloud_is_empty(&a))
-        a = b;
-    if (henka_scene_cloud_is_empty(&b))
-        b = a;
-    if (!enabled_a)
-        a.density = 0.0f;
-    if (!enabled_b)
-        b.density = 0.0f;
-    candidate.clouds = (henka_scene_cloud_desc){
-        enabled_a || enabled_b,
-        henka_scene_weather_mix(a.coverage, b.coverage, factor),
-        henka_scene_weather_mix(a.density, b.density, factor),
-        henka_scene_weather_mix(a.base_height, b.base_height, factor),
-        henka_scene_weather_mix(a.thickness, b.thickness, factor),
-        henka_scene_weather_mix(a.horizontal_scale, b.horizontal_scale, factor),
-        {henka_scene_weather_mix(a.wind.x, b.wind.x, factor),
-         henka_scene_weather_mix(a.wind.y, b.wind.y, factor)},
-        {henka_scene_weather_mix_phase(a.offset.x, b.offset.x, factor),
-         henka_scene_weather_mix_phase(a.offset.y, b.offset.y, factor)},
-        henka_scene_weather_mix(a.shadow_strength, b.shadow_strength, factor)};
-    return henka_scene_set_environment(scene, candidate);
+    candidate=scene->environment;
+    candidate.clouds=henka_scene_mix_clouds(from->clouds,to->clouds,factor);
+    candidate.aerial_perspective_density=henka_scene_weather_mix(
+        from->aerial_perspective_density,to->aerial_perspective_density,factor);
+    return henka_scene_set_environment(scene,candidate);
 }
 
 henka_result henka_scene_get_environment(
@@ -4572,6 +4551,136 @@ henka_result henka_scene_advance_precipitation(
         candidate.storm_phase = henka_scene_wrap_environment_phase(
             (double)candidate.storm_phase + (double)delta_seconds, 16.0);
     return henka_scene_set_precipitation(scene, candidate);
+}
+
+
+static bool henka_scene_weather_state_valid(const henka_scene_weather_state* state)
+{
+    return state!=NULL &&
+        henka_scene_weather_cloud_valid(&state->clouds,state->aerial_perspective_density) &&
+        henka_scene_precipitation_valid(&state->precipitation);
+}
+static henka_vec3 henka_scene_weather_offset_mix(henka_vec3 a,henka_vec3 b,float factor)
+{
+    return (henka_vec3){henka_scene_weather_mix_phase(a.x,b.x,factor),
+        henka_scene_weather_mix_phase(a.y,b.y,factor),
+        henka_scene_weather_mix_phase(a.z,b.z,factor)};
+}
+static float henka_scene_weather_storm_mix(float a,float b,float factor)
+{
+    double delta=(double)b-a;
+    if (delta>8.0) delta-=16.0;
+    else if (delta<-8.0) delta+=16.0;
+    return henka_scene_wrap_environment_phase((double)a+delta*factor,16.0);
+}
+static henka_scene_weather_state henka_scene_weather_interpolate(
+    const henka_scene_weather_state* a,const henka_scene_weather_state* b,float factor)
+{
+    henka_scene_weather_state result={0};
+    if (factor==0.0f) return *a;
+    if (factor==1.0f) return *b;
+    result.clouds=henka_scene_mix_clouds(a->clouds,b->clouds,factor);
+    result.aerial_perspective_density=henka_scene_weather_mix(
+        a->aerial_perspective_density,b->aerial_perspective_density,factor);
+    result.precipitation.rain=henka_scene_weather_mix(a->precipitation.rain,b->precipitation.rain,factor);
+    result.precipitation.snow=henka_scene_weather_mix(a->precipitation.snow,b->precipitation.snow,factor);
+    result.precipitation.wind=(henka_vec2){
+        henka_scene_weather_mix(a->precipitation.wind.x,b->precipitation.wind.x,factor),
+        henka_scene_weather_mix(a->precipitation.wind.y,b->precipitation.wind.y,factor)};
+    result.precipitation.rain_offset=henka_scene_weather_offset_mix(
+        a->precipitation.rain_offset,b->precipitation.rain_offset,factor);
+    result.precipitation.snow_offset=henka_scene_weather_offset_mix(
+        a->precipitation.snow_offset,b->precipitation.snow_offset,factor);
+    result.precipitation.storm_strength=henka_scene_weather_mix(
+        a->precipitation.storm_strength,b->precipitation.storm_strength,factor);
+    result.precipitation.storm_phase=henka_scene_weather_storm_mix(
+        a->precipitation.storm_phase,b->precipitation.storm_phase,factor);
+    return result;
+}
+henka_result henka_scene_weather_sample(const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick,henka_scene_weather_state* out)
+{
+    size_t lo=0U,hi=count;
+    uint64_t right_tick;
+    const henka_scene_weather_key* left;
+    const henka_scene_weather_key* right;
+    double fraction;
+    henka_scene_weather_state result;
+    if (keys==NULL || out==NULL || count==0U || count>HENKA_SCENE_MAX_WEATHER_KEYS ||
+        keys[0].tick!=0U || (loop_period && loop_period<=keys[count-1U].tick))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count;++i)
+        if (!henka_scene_weather_state_valid(&keys[i].state) ||
+            keys[i].curve<HENKA_SCENE_WEATHER_HOLD || keys[i].curve>HENKA_SCENE_WEATHER_SMOOTH ||
+            (i && keys[i-1U].tick>=keys[i].tick)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (loop_period) tick%=loop_period;
+    /* Upper bound identifies the outgoing segment, with exact authored
+     * keys and the clamped last sample handled without float arithmetic. */
+    while (lo<hi)
+    {
+        size_t mid=lo+(hi-lo)/2U;
+        if (keys[mid].tick<=tick) lo=mid+1U;
+        else hi=mid;
+    }
+    left=&keys[lo-1U];
+    if (tick==left->tick || left->curve==HENKA_SCENE_WEATHER_HOLD ||
+        (lo==count && !loop_period) || count==1U)
+    { *out=left->state; return HENKA_SUCCESS; }
+    right=lo<count ? &keys[lo] : &keys[0];
+    right_tick=lo<count ? right->tick : loop_period;
+    fraction=(double)(tick-left->tick)/(double)(right_tick-left->tick);
+    if (left->curve==HENKA_SCENE_WEATHER_SMOOTH)
+        fraction=fraction*fraction*(3.0-2.0*fraction);
+    result=henka_scene_weather_interpolate(&left->state,&right->state,(float)fraction);
+    if (!henka_scene_weather_state_valid(&result)) return HENKA_ERROR_NUMERIC_RANGE;
+    *out=result; return HENKA_SUCCESS;
+}
+static bool henka_scene_weather_equal(const henka_scene_weather_state* a,const henka_scene_weather_state* b)
+{
+    const henka_scene_cloud_desc* x=&a->clouds,*y=&b->clouds;
+    const henka_scene_precipitation_desc* p=&a->precipitation,*q=&b->precipitation;
+    return a->aerial_perspective_density==b->aerial_perspective_density &&
+        x->enabled==y->enabled && x->coverage==y->coverage && x->density==y->density &&
+        x->base_height==y->base_height && x->thickness==y->thickness && x->horizontal_scale==y->horizontal_scale &&
+        x->wind.x==y->wind.x && x->wind.y==y->wind.y && x->offset.x==y->offset.x &&
+        x->offset.y==y->offset.y && x->shadow_strength==y->shadow_strength &&
+        p->rain==q->rain && p->snow==q->snow && p->wind.x==q->wind.x && p->wind.y==q->wind.y &&
+        p->rain_offset.x==q->rain_offset.x && p->rain_offset.y==q->rain_offset.y &&
+        p->rain_offset.z==q->rain_offset.z && p->snow_offset.x==q->snow_offset.x &&
+        p->snow_offset.y==q->snow_offset.y && p->snow_offset.z==q->snow_offset.z &&
+        p->storm_strength==q->storm_strength && p->storm_phase==q->storm_phase;
+}
+henka_result henka_scene_get_weather(const henka_scene* scene,henka_scene_weather_state* out)
+{
+    if (scene==NULL || scene->destroyed || out==NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=(henka_scene_weather_state){scene->environment.clouds,
+        scene->environment.aerial_perspective_density,scene->precipitation};
+    return HENKA_SUCCESS;
+}
+henka_result henka_scene_apply_weather(henka_scene* scene,const henka_scene_weather_state* weather)
+{
+    henka_scene_weather_state current;
+    if (!henka_scene_weather_state_valid(weather) ||
+        henka_scene_get_weather(scene,&current)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
+        return HENKA_ERROR_INVALID_STATE;
+    if (henka_scene_weather_equal(&current,weather)) return HENKA_SUCCESS;
+    if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    /* All changed fields have already passed the same domain validators
+     * as the individual setters. No solar or derived light state changes. */
+    scene->environment.clouds=weather->clouds;
+    scene->environment.aerial_perspective_density=weather->aerial_perspective_density;
+    scene->precipitation=weather->precipitation;
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+henka_result henka_scene_apply_weather_track(henka_scene* scene,const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick)
+{
+    henka_scene_weather_state sample;
+    henka_result result=henka_scene_weather_sample(keys,count,loop_period,tick,&sample);
+    return result==HENKA_SUCCESS ? henka_scene_apply_weather(scene,&sample) : result;
 }
 
 static henka_result henka_scene_validate_reflection_probe(
