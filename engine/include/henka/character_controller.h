@@ -13,8 +13,10 @@ typedef struct henka_character_controller henka_character_controller;
  * an upright capsule collider; a zero half_height is sphere-equivalent.
  * Planar input is applied during prepare_step and the caller advances the
  * shared physics world exactly once before sync_after_step. A grounded
- * controller inherits linear motion from a live kinematic support body;
- * destroyed or stale support identities are ignored until the next sync. When
+ * controller inherits linear motion from a live kinematic support body.
+ * Its prepared vertical velocity follows the support once per grounded
+ * step; a queued grounded jump adds jump speed relative to that support.
+ * Destroyed or stale support identities are ignored until the next sync. When
  * both linked_scene and linked_entity identify a live scene entity, the owned
  * body uses the normal physics transform path to synchronize that entity after
  * creation, teleport, and successful fixed steps. Before a prepared step, a

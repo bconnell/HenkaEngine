@@ -154,7 +154,8 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - Runtime handles are not serialized.
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
-  saves use v17 format.
+  HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
+  Saves use v18 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -179,6 +180,12 @@ path. It never replaces an existing destination and does not change the active
 scene, project startup-scene selection, or current authoring state. When the
 active scene has unsaved edits, the copy contains the last saved file and those
 in-memory edits remain only in the active scene.
+
+**Delete Scene** removes one selected saved `.hscene` after explicit
+confirmation. The active scene and configured startup scene are protected; to
+delete either, first open another scene or choose and save another startup
+scene. Cancel preserves the file and current authoring state. Confirmed
+deletion is permanent and is not undoable.
 
 The Open Scene form also lists project-relative `.hscene` files in a bounded,
 deterministically sorted catalog with refresh and page navigation. Typing in
@@ -293,7 +300,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v17 persists the scene-level name, parent IDs, an optional authored scene
+HSCN v18 persists cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -1030,7 +1037,7 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 ## 2D
 
-A dedicated 2D renderer, sprites, texture regions, layered depth, parallax, sprite animation, and movement-plane/physics-axis authoring have not yet materially begun.
+Reusable 2D foundations cover XY transforms and sprite geometry, orthographic camera math, timed atlas-clip sampling, CPU sprite render preparation, and sparse tilemap data. A dedicated 2D GPU renderer, scene-owned and persisted sprite workflow, complete tilemap authoring, 2D physics/controllers, and a packaged first-class 2D game workflow remain incomplete.
 
 ## Networking / Dedicated Server
 

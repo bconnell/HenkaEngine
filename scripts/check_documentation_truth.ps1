@@ -219,7 +219,7 @@ if ($sandboxQa -match '(?i)UI overlay is still intentionally small and is not an
 if ($platformSupport -match '(?i)Windows CI currently uses a deterministic packaged startup smoke test with no mouse, keyboard, or desktop-focus dependency') {
     Add-Finding "docs/platform-support.md: hosted Windows validation is incorrectly described as startup-only"
 }
-foreach ($workflowTerm in @("New Scene", "Save As", "Open Scene", "Reload", "Save / Discard / Cancel")) {
+foreach ($workflowTerm in @("New Scene", "Save As", "Open Scene", "Move Scene", "Duplicate Scene", "Delete Scene", "Reload", "Save / Discard / Cancel")) {
     if ($sandboxHelp -notmatch [regex]::Escape($workflowTerm)) {
         Add-Finding "docs/help/sandbox3d.md: current packaged Game Authoring workflow is missing '$workflowTerm'"
     }
@@ -286,6 +286,30 @@ if ($capabilities -notmatch '(?is)Open Scene form.{0,300}catalog.{0,250}refresh.
     $sandboxQa -notmatch '(?is)scene catalog.{0,200}refreshed.{0,100}paged') {
     Add-Finding "Open Scene catalog discovery, refresh, pagination, and manual-path fallback must be documented and included in manual QA"
 }
+$deleteHelpSection = [regex]::Match(
+    $sandboxHelp,
+    '(?ims)^### Delete Scene\s*\r?\n(?<body>.*?)(?=^###\s|\z)')
+$deleteCapabilitiesParagraph = [regex]::Match(
+    $capabilities,
+    '(?ims)^\*\*Delete Scene\*\*(?<body>.*?)(?=\r?\n\s*\r?\n|\z)')
+$sceneAuthoringMatrixRow = [regex]::Match(
+    $completionMatrix,
+    '(?m)^\|\s*Scene Document and Game Authoring\s*\|[^\r\n]*$')
+if (-not $deleteHelpSection.Success -or
+    $deleteHelpSection.Groups['body'].Value -notmatch '(?i)active scene' -or
+    $deleteHelpSection.Groups['body'].Value -notmatch '(?i)startup scene' -or
+    $deleteHelpSection.Groups['body'].Value -notmatch '(?i)not available through Undo' -or
+    -not $deleteCapabilitiesParagraph.Success -or
+    $deleteCapabilitiesParagraph.Groups['body'].Value -notmatch '(?i)active scene' -or
+    $deleteCapabilitiesParagraph.Groups['body'].Value -notmatch '(?i)startup scene' -or
+    $deleteCapabilitiesParagraph.Groups['body'].Value -notmatch '(?i)not undoable' -or
+    $sandboxQa -notmatch '(?i)select an inactive saved scene' -or
+    $sandboxQa -notmatch '(?i)configured startup scenes cannot be deleted' -or
+    -not $sceneAuthoringMatrixRow.Success -or
+    $sceneAuthoringMatrixRow.Value -notmatch '(?i)confirmed deletion of an inactive non-startup scene' -or
+    $sceneAuthoringMatrixRow.Value -notmatch '(?i)Delete Scene rejects active/startup targets') {
+    Add-Finding "Delete Scene confirmation, protected targets, non-undoable behavior, and workflow coverage must agree across product help, capabilities, the completion matrix, and manual QA"
+}
 if ($sandboxHelp -match '(?i)Open Scene accepts only a manually entered|Open Scene requires only a manually entered') {
     Add-Finding "docs/help/sandbox3d.md: Open Scene also supports the project scene catalog"
 }
@@ -349,6 +373,13 @@ if (-not $sceneDocumentVersionMatch.Success) {
         if ($document.Text -notmatch [regex]::Escape($currentSceneDocumentClaim)) {
             Add-Finding "$($document.Path): current HSCN format '$currentSceneDocumentClaim' is not documented"
         }
+    }
+    $sceneWriterVersionMatch = [regex]::Match(
+        $sceneArchitecture,
+        '(?im)^[ \t]*HSCN[ \t]+v(?<version>\d+)(?=[ \t]+persists\b)')
+    if (-not $sceneWriterVersionMatch.Success -or
+        [int]$sceneWriterVersionMatch.Groups['version'].Value -ne $currentSceneDocumentVersion) {
+        Add-Finding "docs/scene-authoring-architecture.md: the HSCN persistence summary must identify the current writer version v$currentSceneDocumentVersion"
     }
     $readerRangeClaim = "reader explicitly accepts HSCN v1 through v$currentSceneDocumentVersion"
     if ($sceneArchitecture -notmatch [regex]::Escape($readerRangeClaim)) {

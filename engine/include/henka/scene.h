@@ -212,6 +212,22 @@ typedef struct henka_scene_stars_desc
     float rotation;
 } henka_scene_stars_desc;
 
+/* A world-space volumetric cloud slab. Offset is periodic in [0,256)
+ * noise cells; wind is world units per simulated second. An all-zero
+ * descriptor means disabled and unauthored. Persisted in HSCN v18. */
+typedef struct henka_scene_cloud_desc
+{
+    bool enabled;
+    float coverage;
+    float density;
+    float base_height;
+    float thickness;
+    float horizontal_scale;
+    henka_vec2 wind;
+    henka_vec2 offset;
+    float shadow_strength;
+} henka_scene_cloud_desc;
+
 typedef struct henka_scene_environment_desc
 {
     henka_vec3 ground_color;
@@ -230,6 +246,9 @@ typedef struct henka_scene_environment_desc
     float day_length_seconds;
     float time_scale;
     bool time_of_day_enabled;
+    henka_scene_cloud_desc clouds;
+    /* Optional atmospheric extinction per world unit; zero disables it. */
+    float aerial_perspective_density;
 } henka_scene_environment_desc;
 
 #define HENKA_SCENE_MAX_REFLECTION_PROBES 8U
@@ -334,6 +353,9 @@ henka_result henka_material_describe(const henka_material* material, char* buffe
 henka_material henka_material_default(void);
 henka_material henka_material_terrain_default(void);
 henka_scene_environment_desc henka_scene_environment_default(void);
+/* Returns usable cloud parameters, initially disabled. Assign to the scene
+ * environment and enable explicitly. HSCN v18 serializes these values. */
+henka_scene_cloud_desc henka_scene_cloud_default(void);
 henka_scene_render_settings henka_scene_render_settings_default(void);
 henka_result henka_scene_render_settings_validate(
     const henka_scene_render_settings* settings);
@@ -547,6 +569,16 @@ henka_result henka_scene_set_environment(
 henka_result henka_scene_set_environment_preset(
     henka_scene* scene,
     henka_scene_environment_preset preset);
+/* Applies a caller-driven weather blend to the current procedural scene.
+ * Only cloud and aerial-extinction values change. Both endpoints must be
+ * valid; factor is finite in [0,1]. Exact endpoints are preserved.
+ * Intermediate cloud phases use the shortest periodic arc. No clock,
+ * allocation, hidden transition state or texture ownership is introduced. */
+henka_result henka_scene_blend_weather(
+    henka_scene* scene,
+    const henka_scene_environment_desc* from,
+    const henka_scene_environment_desc* to,
+    float factor);
 henka_result henka_scene_get_environment(
     const henka_scene* scene,
     henka_scene_environment_desc* out_environment);

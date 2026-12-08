@@ -1,5 +1,7 @@
 #include <henka/scene_document.h>
 
+#include "../scene/scene_internal.h"
+
 #include <errno.h>
 #include <float.h>
 #include <math.h>
@@ -32,6 +34,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED UINT32_C(1024)
 #define HENKA_SCENE_DOCUMENT_CAMERA_VALUE_COUNT 14U
 #define HENKA_SCENE_DOCUMENT_ENVIRONMENT_VALUE_COUNT 49U
+#define HENKA_SCENE_DOCUMENT_WEATHER_VALUE_COUNT 12U
 #define HENKA_SCENE_DOCUMENT_RENDER_SETTINGS_VALUE_COUNT 18U
 #define HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT 16U
 #define HENKA_SCENE_DOCUMENT_PROBE_VALUE_COUNT 10U
@@ -72,6 +75,8 @@ typedef struct henka_scene_document_environment_value
     float day_length_seconds;
     float time_scale;
     bool time_of_day_enabled;
+    henka_scene_cloud_desc clouds;
+    float aerial_perspective_density;
 } henka_scene_document_environment_value;
 
 typedef struct henka_scene_document_storage
@@ -359,6 +364,10 @@ static bool henka_scene_document_validate_environment_value(
             environment->atmosphere.ground_albedo.z > 16.0f ||
         environment->atmosphere.horizon_intensity < 0.0f ||
             environment->atmosphere.horizon_intensity > 16.0f ||
+        !henka_scene_cloud_validate(&environment->clouds) ||
+        !isfinite(environment->aerial_perspective_density) ||
+        environment->aerial_perspective_density < 0.0f ||
+        environment->aerial_perspective_density > 0.1f ||
         !isfinite(environment->time_of_day_hours) ||
         !isfinite(environment->day_length_seconds) ||
         !isfinite(environment->time_scale) ||
@@ -430,7 +439,9 @@ henka_scene_document_environment_from_runtime(
         environment.time_of_day_hours,
         environment.day_length_seconds,
         environment.time_scale,
-        environment.time_of_day_enabled};
+        environment.time_of_day_enabled,
+        environment.clouds,
+        environment.aerial_perspective_density};
 }
 
 static henka_scene_environment_desc
@@ -453,6 +464,8 @@ henka_scene_document_environment_to_runtime(
     runtime.day_length_seconds = environment->day_length_seconds;
     runtime.time_scale = environment->time_scale;
     runtime.time_of_day_enabled = environment->time_of_day_enabled;
+    runtime.clouds = environment->clouds;
+    runtime.aerial_perspective_density = environment->aerial_perspective_density;
     return runtime;
 }
 
@@ -1945,7 +1958,9 @@ static bool henka_scene_document_payload_size(
     if (storage == NULL || out_size == NULL ||
         !henka_scene_document_scene_name_is_valid(storage->scene_name) ||
         scene_name_length > UINT16_MAX ||
-        !henka_scene_document_size_add(&size, 2U + scene_name_length))
+        !henka_scene_document_size_add(&size, 2U + scene_name_length) ||
+        !henka_scene_document_size_add(&size,
+            HENKA_SCENE_DOCUMENT_WEATHER_VALUE_COUNT * sizeof(uint32_t)))
     {
         return false;
     }
@@ -2385,6 +2400,24 @@ static void henka_scene_document_encode_environment(
             : 0U);
 }
 
+static void henka_scene_document_encode_weather(
+    henka_scene_document_writer* writer,
+    const henka_scene_document_environment_value* environment)
+{
+    henka_scene_document_writer_u32(writer, environment->clouds.enabled ? 1U : 0U);
+    henka_scene_document_writer_float(writer, environment->clouds.coverage);
+    henka_scene_document_writer_float(writer, environment->clouds.density);
+    henka_scene_document_writer_float(writer, environment->clouds.base_height);
+    henka_scene_document_writer_float(writer, environment->clouds.thickness);
+    henka_scene_document_writer_float(writer, environment->clouds.horizontal_scale);
+    henka_scene_document_writer_float(writer, environment->clouds.wind.x);
+    henka_scene_document_writer_float(writer, environment->clouds.wind.y);
+    henka_scene_document_writer_float(writer, environment->clouds.offset.x);
+    henka_scene_document_writer_float(writer, environment->clouds.offset.y);
+    henka_scene_document_writer_float(writer, environment->clouds.shadow_strength);
+    henka_scene_document_writer_float(writer, environment->aerial_perspective_density);
+}
+
 static void henka_scene_document_encode_render_settings(
     henka_scene_document_writer* writer,
     const henka_scene_render_settings* settings)
@@ -2619,6 +2652,31 @@ static bool henka_scene_document_decode_environment(
         (stars_flags & HENKA_SCENE_DOCUMENT_ENVIRONMENT_FLAG_ENABLED) != 0U;
     environment->time_of_day_enabled =
         (time_flags & HENKA_SCENE_DOCUMENT_ENVIRONMENT_FLAG_ENABLED) != 0U;
+    return henka_scene_document_validate_environment_value(environment);
+}
+
+static bool henka_scene_document_decode_weather(
+    henka_scene_document_reader* reader,
+    henka_scene_document_environment_value* environment)
+{
+    uint32_t enabled;
+    if (!henka_scene_document_reader_u32(reader, &enabled) ||
+        enabled > 1U ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.coverage) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.density) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.base_height) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.thickness) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.horizontal_scale) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.wind.x) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.wind.y) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.offset.x) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.offset.y) ||
+        !henka_scene_document_reader_float(reader, &environment->clouds.shadow_strength) ||
+        !henka_scene_document_reader_float(reader, &environment->aerial_perspective_density))
+    {
+        return false;
+    }
+    environment->clouds.enabled = enabled != 0U;
     return henka_scene_document_validate_environment_value(environment);
 }
 
@@ -3110,6 +3168,7 @@ static bool henka_scene_document_make_payload(
     henka_scene_document_encode_environment(&writer, &storage->environment);
     henka_scene_document_encode_render_settings(&writer, &storage->render_settings);
     henka_scene_document_encode_render_resources(&writer, &storage->render_resources);
+    henka_scene_document_encode_weather(&writer, &storage->environment);
     henka_scene_document_writer_string(&writer, storage->scene_name);
     if (writer.failed || writer.position != payload_size)
     {
@@ -3388,6 +3447,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V14 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V15 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V16 &&
+            format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -3518,6 +3578,12 @@ henka_result henka_scene_document_load_file(
         goto load_cleanup;
     }
     if (format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+        !henka_scene_document_decode_weather(&reader, &candidate->environment))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto load_cleanup;
+    }
+    if (format_version >= HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 &&
         !henka_scene_document_reader_string(
             &reader,
             candidate->scene_name,

@@ -57,7 +57,8 @@ henka_result henka_sprite2d_sample_clip(const henka_sprite2d_frame* frames, size
  * final frame. Tick zero is not emitted: sample it when starting a clip.
  * NULL/0 counts exactly even for very large intervals. Output is bounded
  * and transactional; on LIMIT, required_count is still returned.
- * All caller-owned buffers must be immutable/disjoint during the call. */
+ * Frame input and both output buffers must be disjoint; keep frame input
+ * immutable for the duration of the call. */
 #define HENKA_SPRITE2D_MAX_EVENTS 65536U
 typedef struct henka_sprite2d_event {
     uint64_t tick, region_id;
