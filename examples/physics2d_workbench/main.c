@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define WORKBENCH_LINES HENKA_WORLD2D_DEBUG_MAX_LINES
+#define WORKBENCH_PANEL_CONTENT_HEIGHT 780.0
 typedef struct workbench {
     henka_world2d world,scratch;
     henka_world2d_config config;
@@ -136,6 +137,42 @@ static void remove_selected(workbench* s)
     }
     edit(s,edits,n,"Body and its joints deleted");
 }
+static void remove_linked_joint(workbench* s)
+{
+    for (size_t i=s->world.joint_count;i>0U;--i)
+    {
+        const henka_world2d_joint* joint=&s->world.joints[i-1U];
+        if (joint->first_id==s->selected || joint->second_id==s->selected)
+        {
+            henka_world2d_edit e={0};
+            e.kind=HENKA_WORLD2D_JOINT_ERASE; e.id=joint->id;
+            edit(s,&e,1,"Newest linked joint deleted");
+            return;
+        }
+    }
+    report(s,"Selected body has no joint",HENKA_ERROR_INVALID_STATE);
+}
+static void toggle_warm_start(workbench* s)
+{
+    size_t size=0U;
+    henka_result r=capture(s,&size);
+    if (r==HENKA_SUCCESS) r=henka_world2d_set_warm_start(&s->world,!s->world.warm_enabled);
+    if (r==HENKA_SUCCESS)
+    {
+        commit_history(s,size); s->running=false; s->accumulator=0;
+    }
+    report(s,s->world.warm_enabled ? "Warm start enabled" : "Warm start disabled",r);
+}
+static void cycle_material(workbench* s,bool restitution)
+{
+    henka_world2d_body* body=find_body(s,s->selected);
+    if (!body) { report(s,"Select a body first",HENKA_ERROR_INVALID_STATE); return; }
+    henka_world2d_body next=*body;
+    float* value=restitution ? &next.restitution : &next.friction;
+    *value=*value>=0.999f ? 0.0f : fminf(1.0f,*value+0.25f);
+    next.asleep=false; next.quiet_ticks=0U;
+    update_body(s,next,restitution ? "Restitution changed" : "Friction changed");
+}
 static void add_joint(workbench* s,henka_world2d_joint_kind kind)
 {
     henka_world2d_body* a=find_body(s,s->anchor),*b=find_body(s,s->selected);
@@ -258,6 +295,14 @@ static void panel(henka_engine* engine,workbench* s,float height)
     y+=27;
     if (button(s,y,height,"slider","Add slider joint")) add_joint(s,HENKA_WORLD2D_PRISMATIC);
     y+=27;
+    if (button(s,y,height,"remove_joint","Delete newest linked joint")) remove_linked_joint(s);
+    y+=27;
+    if (button(s,y,height,"warm",s->world.warm_enabled ? "Warm start: on" : "Warm start: off")) toggle_warm_start(s);
+    y+=27;
+    if (button(s,y,height,"friction","Cycle selected friction")) cycle_material(s,false);
+    y+=27;
+    if (button(s,y,height,"restitution","Cycle selected restitution")) cycle_material(s,true);
+    y+=27;
     if (button(s,y,height,"undo","Undo edit")) history(s,false);
     y+=27;
     if (button(s,y,height,"redo","Redo edit")) history(s,true);
@@ -282,6 +327,12 @@ static void panel(henka_engine* engine,workbench* s,float height)
     panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
     (void)snprintf(value,sizeof(value),"Selected %llu  Anchor %llu",(unsigned long long)s->selected,(unsigned long long)s->anchor);
     panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
+    {
+        const henka_world2d_body* body=find_body(s,s->selected);
+        if (body) (void)snprintf(value,sizeof(value),"Friction %.2f  Bounce %.2f",(double)body->friction,(double)body->restitution);
+        else (void)snprintf(value,sizeof(value),"No body selected");
+        panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
+    }
     panel_label(s,y,height,"Left: select   Right: move",HENKA_UI_COLOR_NORMAL); y+=19;
     panel_label(s,y,height,"Wheel: zoom   W/A/S/D: pan",HENKA_UI_COLOR_NORMAL); y+=19;
     panel_label(s,y,height,"E: push selected   Q: torque",HENKA_UI_COLOR_NORMAL); y+=22;
@@ -363,10 +414,10 @@ static void update(henka_engine* engine,double elapsed,void* data)
     {
         wheel=henka_input_get_mouse_wheel_delta(engine);
         if (isfinite(wheel.y))
-            s->panel_scroll=(float)fmax(0.0,fmin(fmax(0.0,610.0-logical.y),
+            s->panel_scroll=(float)fmax(0.0,fmin(fmax(0.0,WORKBENCH_PANEL_CONTENT_HEIGHT-logical.y),
                 (double)s->panel_scroll-30.0*wheel.y));
     }
-    else s->panel_scroll=(float)fmin(s->panel_scroll,fmax(0.0,610.0-logical.y));
+    else s->panel_scroll=(float)fmin(s->panel_scroll,fmax(0.0,WORKBENCH_PANEL_CONTENT_HEIGHT-logical.y));
     panel(engine,s,logical.y);
     (void)henka_ui_end_frame(s->ui);
     if (s->running)
