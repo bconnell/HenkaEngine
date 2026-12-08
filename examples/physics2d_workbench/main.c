@@ -24,6 +24,7 @@ typedef struct workbench {
     size_t undo_size,redo_size;
     uint64_t selected,anchor,next_body,next_joint;
     double accumulator;
+    float panel_scroll;
     bool running,warning;
     char status[128];
 } workbench;
@@ -169,6 +170,8 @@ static henka_result setup(henka_engine* engine,void* data)
     s->config=(henka_world2d_config){{0,-10},1.0f/120.0f,0.5f,0.01f,0.01f,2,16,60};
     s->camera=henka_camera_create_orthographic(12,1,0.1f,100);
     s->camera.position.z=10;
+    r=henka_camera2d_configure(&s->camera,(henka_camera2d_viewport){1,1},(henka_vec2){0,0},12);
+    if (r!=HENKA_SUCCESS) return r;
     s->next_body=4; s->next_joint=1; s->world.body_count=3;
     s->world.bodies[0]=make_body(1,(henka_vec2){0,-3});
     s->world.bodies[0].inverse_mass=s->world.bodies[0].inverse_inertia=0;
@@ -195,26 +198,34 @@ static void single_step(workbench* s)
     henka_result r=henka_world2d_step(&s->world,&s->scratch,&s->config);
     if (r!=HENKA_SUCCESS) { s->running=false; s->accumulator=0; report(s,"Simulation paused",r); }
 }
-static bool button(workbench* s,float y,const char* id,const char* label)
+static bool button(workbench* s,float y,float height,const char* id,const char* label)
 {
-    return henka_ui_button(s->ui,id,(henka_ui_rect){10,y,240,24},label);
+    float top=y-s->panel_scroll;
+    if (top<40.0f || top+24.0f>height-28.0f) return false;
+    return henka_ui_button(s->ui,id,(henka_ui_rect){10,top,240,24},label);
+}
+static void panel_label(workbench* s,float y,float height,const char* text,henka_ui_semantic_color color)
+{
+    float top=y-s->panel_scroll;
+    if (top>=40.0f && top+18.0f<=height-28.0f)
+        (void)henka_ui_label_colored(s->ui,10,top,1,text,color);
 }
 static void panel(henka_engine* engine,workbench* s,float height)
 {
     char value[96];
     float y=46.0f;
     (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,260,height},"2D Physics Workbench");
-    if (button(s,y,"run",s->running ? "Pause" : "Run")) { s->running=!s->running; s->accumulator=0; }
+    if (button(s,y,height,"run",s->running ? "Pause" : "Run")) { s->running=!s->running; s->accumulator=0; }
     y+=27;
-    if (button(s,y,"step","Single step")) { s->running=false; s->accumulator=0; single_step(s); }
+    if (button(s,y,height,"step","Single step")) { s->running=false; s->accumulator=0; single_step(s); }
     y+=27;
-    if (button(s,y,"circle","Add circle")) add_body(s,false);
+    if (button(s,y,height,"circle","Add circle")) add_body(s,false);
     y+=27;
-    if (button(s,y,"box","Add box")) add_body(s,true);
+    if (button(s,y,height,"box","Add box")) add_body(s,true);
     y+=27;
-    if (button(s,y,"remove","Delete body + joints")) remove_selected(s);
+    if (button(s,y,height,"remove","Delete body + joints")) remove_selected(s);
     y+=27;
-    if (button(s,y,"motion","Toggle static / dynamic"))
+    if (button(s,y,height,"motion","Toggle static / dynamic"))
     {
         henka_world2d_body* body=find_body(s,s->selected);
         if (body)
@@ -231,31 +242,31 @@ static void panel(henka_engine* engine,workbench* s,float height)
         }
     }
     y+=27;
-    if (button(s,y,"trigger","Toggle trigger"))
+    if (button(s,y,height,"trigger","Toggle trigger"))
     {
         henka_world2d_body* body=find_body(s,s->selected);
         if (body) { henka_world2d_body next=*body; next.trigger=!next.trigger; update_body(s,next,"Trigger changed"); }
     }
     y+=27;
-    if (button(s,y,"anchor","Mark selected as joint anchor")) s->anchor=s->selected;
+    if (button(s,y,height,"anchor","Mark selected as joint anchor")) s->anchor=s->selected;
     y+=27;
-    if (button(s,y,"distance","Add distance joint")) add_joint(s,HENKA_WORLD2D_DISTANCE);
+    if (button(s,y,height,"distance","Add distance joint")) add_joint(s,HENKA_WORLD2D_DISTANCE);
     y+=27;
-    if (button(s,y,"hinge","Add hinge joint")) add_joint(s,HENKA_WORLD2D_REVOLUTE);
+    if (button(s,y,height,"hinge","Add hinge joint")) add_joint(s,HENKA_WORLD2D_REVOLUTE);
     y+=27;
-    if (button(s,y,"weld","Add weld joint")) add_joint(s,HENKA_WORLD2D_WELD);
+    if (button(s,y,height,"weld","Add weld joint")) add_joint(s,HENKA_WORLD2D_WELD);
     y+=27;
-    if (button(s,y,"slider","Add slider joint")) add_joint(s,HENKA_WORLD2D_PRISMATIC);
+    if (button(s,y,height,"slider","Add slider joint")) add_joint(s,HENKA_WORLD2D_PRISMATIC);
     y+=27;
-    if (button(s,y,"undo","Undo edit")) history(s,false);
+    if (button(s,y,height,"undo","Undo edit")) history(s,false);
     y+=27;
-    if (button(s,y,"redo","Redo edit")) history(s,true);
+    if (button(s,y,height,"redo","Redo edit")) history(s,true);
     y+=27;
-    if (button(s,y,"save","Save checkpoint"))
+    if (button(s,y,height,"save","Save checkpoint"))
         report(s,"Save checkpoint",henka_world2d_checkpoint_save_file(&s->world,&s->config,
             henka_engine_get_user_data_base_path(engine),"physics2d/workbench.h2pw",s->file_bytes,sizeof(s->file_bytes)));
     y+=27;
-    if (button(s,y,"load","Load checkpoint"))
+    if (button(s,y,height,"load","Load checkpoint"))
     {
         size_t size;
         henka_result r=capture(s,&size);
@@ -268,13 +279,14 @@ static void panel(henka_engine* engine,workbench* s,float height)
     y+=30;
     (void)snprintf(value,sizeof(value),"Bodies %zu / %u   Joints %zu",s->world.body_count,
         (unsigned int)HENKA_WORLD2D_MAX_BODIES,s->world.joint_count);
-    (void)henka_ui_label(s->ui,10,y,1,value); y+=19;
+    panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
     (void)snprintf(value,sizeof(value),"Selected %llu  Anchor %llu",(unsigned long long)s->selected,(unsigned long long)s->anchor);
-    (void)henka_ui_label(s->ui,10,y,1,value); y+=19;
-    (void)henka_ui_label(s->ui,10,y,1,"Left: select   Right: move"); y+=19;
-    (void)henka_ui_label(s->ui,10,y,1,"Wheel: zoom   W/A/S/D: pan"); y+=19;
-    (void)henka_ui_label(s->ui,10,y,1,"E: push selected   Q: torque"); y+=22;
-    (void)henka_ui_label_colored(s->ui,10,y,1,s->status,s->warning ? HENKA_UI_COLOR_WARNING : HENKA_UI_COLOR_NORMAL);
+    panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
+    panel_label(s,y,height,"Left: select   Right: move",HENKA_UI_COLOR_NORMAL); y+=19;
+    panel_label(s,y,height,"Wheel: zoom   W/A/S/D: pan",HENKA_UI_COLOR_NORMAL); y+=19;
+    panel_label(s,y,height,"E: push selected   Q: torque",HENKA_UI_COLOR_NORMAL); y+=22;
+    panel_label(s,y,height,s->status,s->warning ? HENKA_UI_COLOR_WARNING : HENKA_UI_COLOR_NORMAL);
+    (void)henka_ui_label(s->ui,10,height-20.0f,1,"Wheel over panel to scroll");
 }
 static void update(henka_engine* engine,double elapsed,void* data)
 {
@@ -300,7 +312,7 @@ static void update(henka_engine* engine,double elapsed,void* data)
     ui.mouse_left_released=henka_input_was_mouse_button_released(engine,HENKA_MOUSE_BUTTON_LEFT);
     if (henka_ui_begin_frame(s->ui,&ui)!=HENKA_SUCCESS) return;
     if (henka_ui_framebuffer_to_logical(s->ui,(henka_vec2){(float)width,(float)height},&logical)!=HENKA_SUCCESS ||
-        logical.x<=280.0f || logical.y<=0)
+        logical.x<=280.0f || logical.y<100.0f)
     { (void)henka_ui_end_frame(s->ui); return; }
     panel_pixels=(int)ceil(260.0*width/logical.x);
     if (panel_pixels>=width-16) { (void)henka_ui_end_frame(s->ui); return; }
@@ -347,6 +359,14 @@ static void update(henka_engine* engine,double elapsed,void* data)
         if (henka_input_was_key_pressed(engine,HENKA_KEY_Q) && s->selected)
             report(s,"Angular impulse",henka_world2d_add_angular_impulse(&s->world,s->selected,1));
     }
+    if (mouse.x>=0.0f && mouse.x<(float)panel_pixels)
+    {
+        wheel=henka_input_get_mouse_wheel_delta(engine);
+        if (isfinite(wheel.y))
+            s->panel_scroll=(float)fmax(0.0,fmin(fmax(0.0,610.0-logical.y),
+                (double)s->panel_scroll-30.0*wheel.y));
+    }
+    else s->panel_scroll=(float)fmin(s->panel_scroll,fmax(0.0,610.0-logical.y));
     panel(engine,s,logical.y);
     (void)henka_ui_end_frame(s->ui);
     if (s->running)

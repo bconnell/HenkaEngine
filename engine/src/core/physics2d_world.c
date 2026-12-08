@@ -929,6 +929,9 @@ typedef bool w2_seen[HENKA_WORLD2D_MAX_BODIES][HENKA_WORLD2D_MAX_BODIES];
  * workspace exists only for the first constraint invocation of a tick.
  * Each seeded impulse is applied once and subsequent iterations solve
  * accumulated deltas (including negative deltas when a contact separates). */
+#if HENKA_WORLD2D_MAX_WARM_CONTACTS > 65535U
+#error Warm workspace slot indices must fit uint16_t
+#endif
 typedef struct w2_warm_workspace {
     const henka_world2d* previous;
     uint16_t slots[HENKA_WORLD2D_MAX_BODIES][HENKA_WORLD2D_MAX_BODIES];
