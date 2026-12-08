@@ -410,7 +410,7 @@ Henka plans first-class 2D and 2.5D workflows on the same canonical engine archi
 
 ### First-class 2D development
 
-2D begins only after the final overall 3D completion audit closes the current general 3D boundary. Planned support includes the renderer, sprites/texture regions, layers, camera, TileSet/TileMap workflows, physics, controllers, input, animation, scripting, Audio, persistence, Play, packaging, external projects, and product-native acceptance evidence required for a real 2D engine path.
+First-class 2D product integration follows the final overall 3D completion audit. Reusable 2D foundations may exist beforehand; they do not represent a complete workflow. Planned support includes the renderer, sprites/texture regions, layers, camera, TileSet/TileMap workflows, physics, controllers, input, animation, scripting, Audio, persistence, Play, packaging, external projects, and product-native acceptance evidence required for a real 2D engine path.
 
 ### Current 2.5D camera foundation
 
