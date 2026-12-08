@@ -1591,6 +1591,11 @@ henka_result henka_world2d_scene_link_create(henka_scene* scene,
     if (result!=HENKA_SUCCESS) { henka_free(link); return result; }
     *out_link=link; return HENKA_SUCCESS;
 }
+bool henka_world2d_scene_is_linked(const henka_scene* scene)
+{
+    return scene!=NULL && !henka_scene_is_destroyed(scene) &&
+        scene->linked_physics2d_owner!=NULL;
+}
 void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link)
 {
     if (link==NULL) return;

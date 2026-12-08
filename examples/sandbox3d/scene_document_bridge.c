@@ -280,6 +280,10 @@ henka_result sandbox3d_scene_document_bridge_begin_play(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
     bridge->play_locked = true;
     return HENKA_SUCCESS;
 }
@@ -377,6 +381,10 @@ henka_result sandbox3d_scene_document_bridge_bind(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
     bridge->bindings[bridge->binding_count++] =
         (sandbox3d_scene_document_binding){document_id, entity};
     return HENKA_SUCCESS;
@@ -391,6 +399,10 @@ henka_result sandbox3d_scene_document_bridge_unbind(
     if (index == SIZE_MAX || bridge->play_locked)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     if (index + 1U < bridge->binding_count)
     {

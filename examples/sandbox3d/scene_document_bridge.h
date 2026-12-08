@@ -127,6 +127,8 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
  * physics body IDs. No implicit creation or mutation of authored objects.
  * The caller owns the resulting exclusive scene link and must release it
  * before replacing bindings or beginning a competing physics session.
+ * The bridge rejects bind/unbind and conventional Play while the scene
+ * has an active exclusive 2D physics owner.
  * Checkpoints are project-local to the matching document, not portable
  * across unrelated documents that happen to reuse numeric IDs. */
 henka_result sandbox3d_scene_document_bridge_create_physics2d_link(

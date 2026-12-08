@@ -187,6 +187,8 @@ henka_result henka_world2d_scene_link_create(henka_scene* scene,
     const henka_entity* entities,size_t count,const henka_world2d* world,
     henka_world2d_scene_link** out_link);
 void henka_world2d_scene_link_destroy(henka_world2d_scene_link* link);
+/* Query active exclusive 2D ownership on a live borrowed scene. */
+bool henka_world2d_scene_is_linked(const henka_scene* scene);
 henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
     henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* config);
 /* Capture authoritative scene XY poses in an independent snapshot, preserving

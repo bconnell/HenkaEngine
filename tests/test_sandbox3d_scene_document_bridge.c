@@ -384,6 +384,11 @@ static bool test_physics2d_document_identity(void)
     BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)==HENKA_ERROR_INVALID_STATE && link==NULL);
     BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_end_play(bridge)==HENKA_SUCCESS);
     BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(henka_world2d_scene_is_linked(scene));
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_begin_play(bridge)==HENKA_ERROR_INVALID_STATE);
+    BRIDGE2D_CHECK(!sandbox3d_scene_document_bridge_is_play_locked(bridge));
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_unbind(bridge,first)==HENKA_ERROR_INVALID_STATE);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_get_binding_count(bridge)==2U);
     BRIDGE2D_CHECK(henka_world2d_scene_link_step(link,&world,&scratch,&config)==HENKA_SUCCESS);
     BRIDGE2D_CHECK(henka_scene_get_entity_transform(scene,a,&transform)==HENKA_SUCCESS &&
         transform.position.x>0.04f && transform.position.x<0.06f);
@@ -391,6 +396,9 @@ static bool test_physics2d_document_identity(void)
         transform.position.x>3.94f && transform.position.x<3.96f);
     BRIDGE2D_CHECK(henka_scene_document_get_object(document,second,&object)==HENKA_SUCCESS && object.transform.position.x==4.0f);
     henka_world2d_scene_link_destroy(link); link=NULL;
+    BRIDGE2D_CHECK(!henka_world2d_scene_is_linked(scene));
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_begin_play(bridge)==HENKA_SUCCESS);
+    BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_end_play(bridge)==HENKA_SUCCESS);
     world.bodies[1].id=second+1U;
     BRIDGE2D_CHECK(sandbox3d_scene_document_bridge_create_physics2d_link(bridge,&world,&config,&link)!=HENKA_SUCCESS && link==NULL);
     success=true;
