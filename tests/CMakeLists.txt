@@ -1407,6 +1407,22 @@ endif()
 henka_enable_project_warnings(henka_physics2d_checkpoint_tests)
 add_test(NAME henka_physics2d_checkpoint_tests COMMAND henka_physics2d_checkpoint_tests)
 
+add_executable(henka_physics2d_tools_tests test_physics2d_tools.c)
+target_link_libraries(henka_physics2d_tools_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_physics2d_tools_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_physics2d_tools_tests)
+add_test(NAME henka_physics2d_tools_tests COMMAND henka_physics2d_tools_tests)
+
+# Opt-in CPU benchmark, deliberately excluded from normal CI builds/tests.
+add_executable(henka_physics2d_benchmark EXCLUDE_FROM_ALL bench_physics2d.c)
+target_link_libraries(henka_physics2d_benchmark PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_physics2d_benchmark PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_physics2d_benchmark)
+
 add_executable(henka_controller2d_scene_tests test_controller2d_scene.c)
 target_link_libraries(henka_controller2d_scene_tests PRIVATE henka_runtime)
 if(NOT MSVC)

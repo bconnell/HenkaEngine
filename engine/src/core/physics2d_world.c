@@ -1,4 +1,4 @@
-#include <henka/physics2d_world.h>
+#include <henka/physics2d_tools.h>
 #include <henka/scene2d.h>
 #include <henka/memory.h>
 #include "../scene/scene_internal.h"
@@ -1589,4 +1589,202 @@ henka_result henka_world2d_scene_link_step(henka_world2d_scene_link* link,
     for (size_t i=0U;i<link->count;++i)
         if (world->bodies[i].id!=link->body_ids[i]) return HENKA_ERROR_INVALID_STATE;
     return w2_step_scene_owned(link->scene,link,link->entities,link->count,world,scratch,config);
+}
+
+/* Read-only geometric editor/gameplay queries use the same transformed
+ * shape representation as collision solving, without contact filtering. */
+static bool w2_query_world_valid(const henka_world2d* w)
+{
+    if (!w || w->body_count>HENKA_WORLD2D_MAX_BODIES) return false;
+    for (size_t i=0U;i<w->body_count;++i)
+        if (!w2_pose_valid(&w->bodies[i]) || !w->bodies[i].id || !w->bodies[i].layer ||
+            (i && w->bodies[i-1U].id>=w->bodies[i].id)) return false;
+    return true;
+}
+static bool w2_contains(const w2_shape* s,w2_vec p)
+{
+    if (!s->count)
+    {
+        w2_vec d=w2_sub(p,s->center);
+        return w2_dot(d,d)<=s->radius*s->radius;
+    }
+    for (size_t i=0U;i<s->count;++i)
+    {
+        w2_vec a=s->vertices[i],b=s->vertices[(i+1U)%s->count];
+        if (w2_cross(w2_sub(b,a),w2_sub(p,a))<0.0) return false;
+    }
+    return true;
+}
+henka_result henka_world2d_pick(const henka_world2d* w,henka_vec2 point,
+    uint32_t mask,bool triggers,uint64_t* ids,size_t capacity,size_t* required)
+{
+    uint64_t found[HENKA_WORLD2D_MAX_BODIES];
+    size_t n=0U;
+    if (!required || (!ids && capacity) || !w2_query_world_valid(w) ||
+        !w2_valid_vec(w2_v(point))) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<w->body_count;++i)
+    {
+        const henka_world2d_body* b=&w->bodies[i];
+        w2_shape shape;
+        if (!(b->layer&mask) || (!triggers && b->trigger)) continue;
+        shape=w2_at(b,0);
+        if (w2_contains(&shape,w2_v(point))) found[n++]=b->id;
+    }
+    *required=n;
+    if (!ids) return HENKA_SUCCESS;
+    if (capacity<n) return HENKA_ERROR_LIMIT;
+    if (n) memcpy(ids,found,n*sizeof(found[0]));
+    return HENKA_SUCCESS;
+}
+static bool w2_ray_shape(const w2_shape* s,w2_vec origin,w2_vec delta,double* fraction,
+    w2_vec* normal,bool* inside)
+{
+    double enter=0.0,leave=1.0;
+    *inside=w2_contains(s,origin);
+    if (*inside) { *fraction=0.0; *normal=(w2_vec){0,0}; return true; }
+    if (!s->count)
+    {
+        w2_vec d=w2_sub(origin,s->center);
+        double a=w2_dot(delta,delta),b=w2_dot(d,delta),c=w2_dot(d,d)-s->radius*s->radius;
+        double disc=b*b-a*c;
+        if (b>=0.0 || disc<0.0) return false;
+        enter=c/(-b+sqrt(disc));
+        if (enter<0.0 || enter>1.0) return false;
+        *fraction=enter; *normal=w2_unit(w2_add(d,w2_mul(delta,enter))); return true;
+    }
+    for (size_t i=0U;i<s->count;++i)
+    {
+        w2_vec a=s->vertices[i],b=s->vertices[(i+1U)%s->count];
+        w2_vec n=w2_unit(w2_mul(w2_perp(w2_sub(b,a)),-1.0));
+        double distance=w2_dot(w2_sub(origin,a),n),speed=w2_dot(delta,n),t;
+        if (fabs(speed)<=1e-12)
+        { if (distance>0.0) return false; continue; }
+        t=-distance/speed;
+        if (speed<0.0)
+        {
+            if (t>enter) { enter=t; *normal=n; }
+        }
+        else leave=fmin(leave,t);
+        if (enter>leave) return false;
+    }
+    if (enter<0.0 || enter>1.0) return false;
+    *fraction=enter; return true;
+}
+henka_result henka_world2d_raycast(const henka_world2d* w,henka_vec2 origin,
+    henka_vec2 displacement,uint32_t mask,bool triggers,
+    henka_world2d_ray_hit* hits,size_t capacity,size_t* required)
+{
+    henka_world2d_ray_hit found[HENKA_WORLD2D_MAX_BODIES];
+    size_t count=0U;
+    if (!required || (!hits && capacity) || !w2_query_world_valid(w) ||
+        !w2_valid_vec(w2_v(origin)) || !w2_valid_vec(w2_v(displacement)) ||
+        w2_length(w2_v(displacement))<=1e-12) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<w->body_count;++i)
+    {
+        const henka_world2d_body* b=&w->bodies[i];
+        w2_shape shape; w2_vec normal={0,0};
+        henka_world2d_ray_hit hit={0};
+        size_t j;
+        if (!(b->layer&mask) || (!triggers && b->trigger)) continue;
+        shape=w2_at(b,0.0);
+        if (!w2_ray_shape(&shape,w2_v(origin),w2_v(displacement),&hit.fraction,&normal,&hit.initial_overlap))
+            continue;
+        hit.id=b->id; hit.trigger=b->trigger; hit.normal=w2_float(normal);
+        hit.point=w2_float(w2_add(w2_v(origin),w2_mul(w2_v(displacement),hit.fraction)));
+        j=count++;
+        while (j>0U && (found[j-1U].fraction>hit.fraction ||
+            (found[j-1U].fraction==hit.fraction && found[j-1U].id>hit.id)))
+        { found[j]=found[j-1U]; --j; }
+        found[j]=hit;
+    }
+    *required=count;
+    if (!hits) return HENKA_SUCCESS;
+    if (capacity<count) return HENKA_ERROR_LIMIT;
+    if (count) memcpy(hits,found,count*sizeof(found[0]));
+    return HENKA_SUCCESS;
+}
+
+static void w2_debug_emit(henka_world2d_debug_line* lines,size_t* count,w2_vec a,w2_vec b,
+    uint64_t first,uint64_t second,henka_world2d_debug_kind kind)
+{
+    if (w2_length(w2_sub(b,a))<=1e-7) return;
+    if (lines) lines[*count]=(henka_world2d_debug_line){w2_float(a),w2_float(b),first,second,kind};
+    ++*count;
+}
+static size_t w2_debug_pass(const henka_world2d* w,const henka_world2d_debug_config* d,
+    henka_world2d_debug_line* lines)
+{
+    size_t count=0U;
+    for (size_t i=0U;i<w->body_count;++i)
+    {
+        const henka_world2d_body* b=&w->bodies[i];
+        if (d->flags&HENKA_WORLD2D_DEBUG_SHAPES)
+        {
+            w2_shape s=w2_at(b,0);
+            henka_world2d_debug_kind kind=b->trigger ? HENKA_WORLD2D_DEBUG_TRIGGER :
+                b->inverse_mass==0.0f ? HENKA_WORLD2D_DEBUG_STATIC :
+                b->asleep ? HENKA_WORLD2D_DEBUG_SLEEPING : HENKA_WORLD2D_DEBUG_DYNAMIC;
+            if (s.count)
+                for (size_t k=0U;k<s.count;++k)
+                    w2_debug_emit(lines,&count,s.vertices[k],s.vertices[(k+1U)%s.count],b->id,0,kind);
+            else
+                for (uint32_t k=0U;k<d->circle_segments;++k)
+                {
+                    double a=2.0*W2_PI*k/d->circle_segments;
+                    double z=2.0*W2_PI*((k+1U)%d->circle_segments)/d->circle_segments;
+                    w2_vec p=w2_add(s.center,(w2_vec){s.radius*cos(a),s.radius*sin(a)});
+                    w2_vec q=w2_add(s.center,(w2_vec){s.radius*cos(z),s.radius*sin(z)});
+                    w2_debug_emit(lines,&count,p,q,b->id,0,kind);
+                }
+        }
+        if (d->flags&HENKA_WORLD2D_DEBUG_VELOCITIES)
+            w2_debug_emit(lines,&count,w2_v(b->position),
+                w2_add(w2_v(b->position),w2_mul(w2_v(b->velocity),d->velocity_seconds)),
+                b->id,0,HENKA_WORLD2D_DEBUG_VELOCITY);
+    }
+    if (d->flags&HENKA_WORLD2D_DEBUG_JOINTS)
+        for (size_t i=0U;i<w->joint_count;++i)
+        {
+            const henka_world2d_joint* j=&w->joints[i];
+            const henka_world2d_body* a=&w->bodies[w2_find(w,j->first_id)],*b=&w->bodies[w2_find(w,j->second_id)];
+            w2_vec p=w2_add(w2_v(a->position),w2_rotate(w2_v(j->first_anchor),a->angle));
+            w2_vec q=w2_add(w2_v(b->position),w2_rotate(w2_v(j->second_anchor),b->angle));
+            w2_debug_emit(lines,&count,p,q,a->id,b->id,HENKA_WORLD2D_DEBUG_JOINT);
+        }
+    if (d->flags&HENKA_WORLD2D_DEBUG_CONTACTS)
+    {
+        w2_pair_set pairs;
+        w2_build_pairs(w,0,&pairs);
+        for (size_t i=0U;i<w->body_count;++i)
+            for (size_t j=i+1U;j<w->body_count;++j)
+            {
+                const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
+                w2_contact hit;
+                if (!w2_pair_present(&pairs,i,j)) continue;
+                hit=w2_measure(a,b,0);
+                if (hit.gap>W2_SKIN) continue;
+                w2_debug_emit(lines,&count,hit.point,w2_add(hit.point,w2_mul(hit.normal,d->normal_length)),
+                    a->id,b->id,HENKA_WORLD2D_DEBUG_CONTACT);
+                if (hit.two)
+                    w2_debug_emit(lines,&count,hit.second,w2_add(hit.second,w2_mul(hit.normal,d->normal_length)),
+                        a->id,b->id,HENKA_WORLD2D_DEBUG_CONTACT);
+            }
+    }
+    return count;
+}
+henka_result henka_world2d_debug_collect(const henka_world2d* w,const henka_world2d_config* c,
+    const henka_world2d_debug_config* d,henka_world2d_debug_line* lines,size_t capacity,size_t* required)
+{
+    size_t n;
+    if (!required || (!lines && capacity) || !d || (d->flags&~HENKA_WORLD2D_DEBUG_ALL) ||
+        d->circle_segments<8U || d->circle_segments>64U ||
+        !isfinite(d->velocity_seconds) || d->velocity_seconds<0.0f || d->velocity_seconds>0.1f ||
+        !isfinite(d->normal_length) || d->normal_length<=0.0f || d->normal_length>1000.0f ||
+        henka_world2d_validate(w,c)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    n=w2_debug_pass(w,d,NULL);
+    *required=n;
+    if (!lines) return HENKA_SUCCESS;
+    if (capacity<n) return HENKA_ERROR_LIMIT;
+    (void)w2_debug_pass(w,d,lines);
+    return HENKA_SUCCESS;
 }
