@@ -588,7 +588,10 @@ float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)
     float scale = max(motion.x, 1.0);
     vec2 q = mod(p.xz, scale * 256.0) / scale - motion.yz;
     vec3 v = vec3(q.x, h * 2.0, q.y);
-    float n = 0.7 * cloudNoise(v) + 0.3 * cloudNoise(v * 4.0);
+    float coarse = 0.7 * cloudNoise(v);
+    // Conservative upper bound: avoid detail noise only for guaranteed empty space.
+    if (coarse + 0.3 < 1.0 - shape.x - 0.000001) return 0.0;
+    float n = coarse + 0.3 * cloudNoise(v * 4.0);
     float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));
     return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;
 }
@@ -628,6 +631,11 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     vec3 light = vec3(0.0);
     vec3 ambient = vec3(0.045, 0.065, 0.10) *
         mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));
+    float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
+    vec3 solarSource = solar * phase * smoothstep(0.0, 0.08, sun.y);
+    vec3 lunarSource = lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
+    bool sunActive = any(greaterThan(solarSource, vec3(0.0)));
+    bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));
     for (int i = 0; i < 12; ++i)
     {
         if (i >= steps || trans < 0.002) break;
@@ -636,10 +644,9 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
         float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
         if (a > 0.0001)
         {
-            float shade = exp(-cloudDensityAt(p + sun * shape.w * 0.25, shape, motion) * 0.6);
-            float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
-            vec3 source = ambient + solar * shade * phase * smoothstep(0.0, 0.08, sun.y) +
-                lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
+            vec3 source = ambient;
+            if (sunActive) source += solarSource * cloudTransmission(p, sun, shape, motion);
+            if (moonActive) source += lunarSource * cloudTransmission(p, moon, shape, motion);
             light += trans * a * source;
             trans *= 1.0 - a;
         }
