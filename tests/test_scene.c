@@ -2533,6 +2533,66 @@ void henka_test_scene(void)
     HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.time_of_day_hours, 8.4f, 0.0001f);
     {
+        henka_scene_environment_desc weather = environment;
+        uint64_t weather_revision;
+        weather.clouds = henka_scene_cloud_default();
+        weather.clouds.enabled = true;
+        weather.clouds.horizontal_scale = 100.0f;
+        weather.clouds.wind = (henka_vec2){20.0f, -10.0f};
+        weather.clouds.offset = (henka_vec2){255.0f, 0.5f};
+        weather.aerial_perspective_density = 0.001f;
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_advance_environment_time(scene, 10.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.y, 255.5f, 0.0001f);
+        HENKA_TEST_ASSERT(henka_scene_advance_environment_time(scene, -10.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 255.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.y, 0.5f, 0.0001f);
+        weather_revision = henka_scene_get_render_revision(scene);
+        weather.clouds.thickness = 0.0f;
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, weather) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == weather_revision);
+        HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(read_environment.clouds.thickness > 0.0f);
+        {
+            henka_scene_environment_desc clear = henka_scene_environment_default();
+            henka_scene_environment_desc storm = read_environment;
+            henka_scene_environment_desc next = storm;
+            const float current_time = read_environment.time_of_day_hours;
+            storm.clouds.offset.x = 255.0f;
+            next.clouds.offset.x = 1.0f;
+            next.clouds.density = 4.0f;
+            next.aerial_perspective_density = 0.003f;
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &storm, &next, 0.5f) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 0.0f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.density,
+                (storm.clouds.density + next.clouds.density) * 0.5f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.aerial_perspective_density, 0.002f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.time_of_day_hours, current_time, 0.0001f);
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, 0.5f) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(read_environment.clouds.enabled);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.density, 2.0f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.thickness, next.clouds.thickness, 0.0001f);
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, 0.0f) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!read_environment.clouds.enabled);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.thickness, 0.0f, 0.0001f);
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, 1.0f) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.density, 4.0f, 0.0001f);
+            weather_revision = henka_scene_get_render_revision(scene);
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, -0.1f) == HENKA_ERROR_INVALID_ARGUMENT);
+            next.clouds.thickness = 0.0f;
+            HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, 0.5f) == HENKA_ERROR_INVALID_ARGUMENT);
+            HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == weather_revision);
+        }
+        HENKA_TEST_ASSERT(henka_scene_set_environment(scene, environment) == HENKA_SUCCESS);
+    }
+    {
         henka_scene_environment_desc orbital_environment = henka_scene_environment_default();
         orbital_environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
         orbital_environment.sun.manual_direction = true;
@@ -2572,6 +2632,14 @@ void henka_test_scene(void)
             HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(read_environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL);
             HENKA_TEST_ASSERT(!read_environment.time_of_day_enabled);
+            HENKA_TEST_ASSERT(read_environment.sun.manual_direction ==
+                (preset == HENKA_SCENE_ENVIRONMENT_PRESET_ALIEN_HAZE));
+            if (preset == HENKA_SCENE_ENVIRONMENT_PRESET_MOONLIT_NIGHT)
+            {
+                /* Both celestial descriptors use incident light directions.
+                 * At midnight the opposite moon must illuminate from above. */
+                HENKA_TEST_ASSERT(read_environment.moon.direction.y < -0.95f);
+            }
         }
         invalid_environment = read_environment;
         HENKA_TEST_ASSERT(henka_scene_set_environment_preset(

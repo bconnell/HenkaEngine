@@ -1478,6 +1478,157 @@ henka_result sandbox3d_game_authoring_duplicate_scene(
         project_root, source_relative_path, destination_relative_path);
 }
 
+henka_result sandbox3d_game_authoring_delete_scene(
+    sandbox3d_game_authoring* authoring,
+    const char* project_root,
+    const char* scene_relative_path,
+    const sandbox3d_project_file_identity* expected_identity)
+{
+    henka_settings* candidate_manifest = NULL;
+    bool manifest_exists = false;
+    bool scene_matches_active = false;
+    bool scene_matches_current_startup = false;
+    bool scene_matches_saved_startup = false;
+    bool scene_matches_disk_startup = false;
+    bool disk_startup_matches_saved = false;
+    const char* fallback_startup;
+    const char* disk_startup;
+    henka_result result;
+
+    if (authoring == NULL || project_root == NULL || project_root[0] == '\0' ||
+        scene_relative_path == NULL || scene_relative_path[0] == '\0' ||
+        expected_identity == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (sandbox3d_game_authoring_is_play_locked(authoring))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    if (strlen(project_root) >= sizeof(authoring->project_root) ||
+        strlen(scene_relative_path) >= sizeof(authoring->relative_path))
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    if (authoring->project_settings_loaded &&
+        strcmp(authoring->project_root, project_root) != 0)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    if (!sandbox3d_game_authoring_path_has_suffix(
+            scene_relative_path, ".hscene"))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    result = sandbox3d_game_authoring_validate_scene_document_path(
+        project_root, scene_relative_path);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
+    if (authoring->relative_path[0] != '\0')
+    {
+        result = sandbox3d_project_path_equal(
+            authoring->relative_path,
+            scene_relative_path,
+            &scene_matches_active);
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+    }
+    if (scene_matches_active)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+
+    if (authoring->project_settings_loaded)
+    {
+        result = sandbox3d_project_path_equal(
+            authoring->startup_scene_path,
+            scene_relative_path,
+            &scene_matches_current_startup);
+        if (result == HENKA_SUCCESS)
+        {
+            result = sandbox3d_project_path_equal(
+                authoring->saved_startup_scene_path,
+                scene_relative_path,
+                &scene_matches_saved_startup);
+        }
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        if (scene_matches_current_startup || scene_matches_saved_startup)
+        {
+            return HENKA_ERROR_INVALID_STATE;
+        }
+        fallback_startup = authoring->saved_startup_scene_path;
+    }
+    else
+    {
+        fallback_startup = authoring->relative_path[0] != '\0'
+            ? authoring->relative_path
+            : scene_relative_path;
+    }
+    if (fallback_startup[0] == '\0')
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+
+    result = sandbox3d_game_authoring_load_project_manifest_candidate(
+        project_root,
+        fallback_startup,
+        &candidate_manifest,
+        &manifest_exists);
+    if (result != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    disk_startup = henka_settings_get_string(
+        candidate_manifest, "startup_scene", "");
+    if (disk_startup == NULL || disk_startup[0] == '\0')
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto cleanup;
+    }
+    if (authoring->project_settings_loaded)
+    {
+        result = sandbox3d_project_path_equal(
+            authoring->saved_startup_scene_path,
+            disk_startup,
+            &disk_startup_matches_saved);
+        if (result != HENKA_SUCCESS)
+        {
+            goto cleanup;
+        }
+        if (!disk_startup_matches_saved)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto cleanup;
+        }
+    }
+    result = sandbox3d_project_path_equal(
+        disk_startup,
+        scene_relative_path,
+        &scene_matches_disk_startup);
+    if (result == HENKA_SUCCESS && scene_matches_disk_startup)
+    {
+        result = HENKA_ERROR_INVALID_STATE;
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_project_delete_scene_transaction(
+            project_root, scene_relative_path, expected_identity);
+    }
+
+cleanup:
+    henka_settings_destroy(candidate_manifest);
+    (void)manifest_exists;
+    return result;
+}
+
 static henka_result sandbox3d_game_authoring_materialize_texture_overrides(
     henka_asset_manager* assets,
     const henka_scene_document_renderer* renderer,
