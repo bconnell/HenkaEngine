@@ -4,6 +4,7 @@ add_library(henka_runtime STATIC
     src/core/memory.c
     src/core/persistence.c
     src/core/weather_track.c
+    src/core/solar_position.c
     src/core/physics.c
     src/core/character_controller.c
     src/core/prefab.c

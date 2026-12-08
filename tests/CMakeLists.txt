@@ -110,6 +110,14 @@ endif()
 henka_enable_project_warnings(henka_weather_track_tests)
 add_test(NAME henka_weather_track_tests COMMAND henka_weather_track_tests)
 
+add_executable(henka_solar_position_tests test_solar_position.c)
+target_link_libraries(henka_solar_position_tests PRIVATE henka_runtime)
+if(NOT WIN32)
+    target_link_libraries(henka_solar_position_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_solar_position_tests)
+add_test(NAME henka_solar_position_tests COMMAND henka_solar_position_tests)
+
 add_executable(henka_scene_document_tests
     test_scene_document.c
 )
