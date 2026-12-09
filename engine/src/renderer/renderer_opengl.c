@@ -92,6 +92,12 @@
 #ifndef GL_MAX_CUBE_MAP_TEXTURE_SIZE
 #define GL_MAX_CUBE_MAP_TEXTURE_SIZE 0x851C
 #endif
+#ifndef GL_PIXEL_PACK_BUFFER
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#endif
+#ifndef GL_PIXEL_PACK_BUFFER_BINDING
+#define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
+#endif
 
 #define HENKA_OPENGL_OCCLUSION_QUERY_CAPACITY 256U
 
@@ -255,7 +261,7 @@ typedef struct henka_opengl_renderer_state
     bool dynamic_ibl_failed;
     uint64_t dynamic_ibl_updates;
     Uint64 dynamic_ibl_last_update_counter;
-    float dynamic_ibl_key[48];
+    float dynamic_ibl_key[49];
     char ibl_failure_reason[64];
     const henka_texture* ibl_source_texture;
     uint64_t ibl_source_revision;
@@ -267,9 +273,9 @@ typedef struct henka_opengl_renderer_state
     bool ibl_procedural_pending;
     bool ibl_procedural_failed;
     Uint64 ibl_procedural_pending_since;
-    float ibl_procedural_source_key[48];
-    float ibl_procedural_pending_key[48];
-    float ibl_procedural_failed_key[48];
+    float ibl_procedural_source_key[49];
+    float ibl_procedural_pending_key[49];
+    float ibl_procedural_failed_key[49];
     GLuint reflection_probe_cubes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_capture_ready[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t reflection_probe_captured_content_revision[HENKA_SCENE_MAX_REFLECTION_PROBES];
@@ -1618,6 +1624,7 @@ static void henka_add_optional_shader_locations(
         "iblDiagnosticPrefilterLod", "useIBL",
         "iblDiagnosticMode", "useDynamicIBL", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape",
         "environmentCloudMotion", "environmentAerialDensity",
+        "environmentStarsEnabled", "environmentStarsIntensity", "environmentStarsRotation",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
         "useReflectionProbeBoxProjection", "reflectionProbeMapSecondary",
         "useReflectionProbeMapSecondary", "reflectionProbePositionSecondary",
@@ -2563,12 +2570,24 @@ static bool henka_opengl_allocate_ibl_cube(GLuint* out_texture, int resolution, 
     bool valid = false;
     int face;
     int mip;
+    int maximum_levels = 1;
+    GLint maximum_resolution = 0;
+    GLint previous_unpack_buffer = 0;
 
     if (out_texture == NULL || resolution <= 0 || levels <= 0)
         return false;
     *out_texture = 0U;
+    for (int size = resolution; size > 1; size /= 2)
+        ++maximum_levels;
+    if (levels > maximum_levels)
+        return false;
     henka_opengl_discard_prior_texture_errors("IBL cube texture allocation");
+    glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maximum_resolution);
+    if (resolution > maximum_resolution)
+        return false;
     henka_opengl_capture_texture_binding_state(&texture_state);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
     glGenTextures(1, &texture);
     if (texture == 0U)
         goto cleanup;
@@ -2610,6 +2629,7 @@ cleanup:
         texture = 0U;
         (void)henka_opengl_collect_texture_errors("failed IBL cube texture cleanup");
     }
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
     henka_opengl_restore_texture_binding_state(&texture_state);
     *out_texture = texture;
     return valid;
@@ -2726,7 +2746,11 @@ static void henka_opengl_bind_environment_uniforms(
         state->environment_program,
         &state->environment_shader_data,
         "moonIntensity",
-        scene->environment.moon.enabled ? scene->environment.moon.intensity : 0.0f);
+        scene->environment.moon.enabled ? scene->environment.moon.intensity * (1.0f - scene->environment.moon_dark_fraction) : 0.0f);
+    henka_set_uniform_float_owned(state->environment_program, &state->environment_shader_data,
+        "moonDiscIntensity", scene->environment.moon.enabled ? scene->environment.moon.intensity : 0.0f);
+    henka_set_uniform_float_owned(state->environment_program, &state->environment_shader_data,
+        "moonLitFraction", 1.0f - scene->environment.moon_dark_fraction);
     henka_set_uniform_float_owned(
         state->environment_program,
         &state->environment_shader_data,
@@ -2747,6 +2771,27 @@ static void henka_opengl_bind_environment_uniforms(
         &state->environment_shader_data,
         "starsRotation",
         scene->environment.stars.rotation);
+}
+
+/* A CPU pointer must never be interpreted as a PBO offset, and inherited
+ * pixel-store offsets must not write past this two-float destination. */
+static bool henka_opengl_read_ibl_brdf_sample(int x,int y,float sample[2])
+{
+    static const GLenum fields[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+        GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES};
+    GLint previous[sizeof(fields)/sizeof(fields[0])];
+    GLint previous_buffer = 0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previous_buffer);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glGetIntegerv(fields[i], &previous[i]);
+    g_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0U);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glPixelStorei(fields[i], i==0U ? 1 : 0);
+    glReadPixels(x, y, 1, 1, GL_RG, GL_FLOAT, sample);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glPixelStorei(fields[i], previous[i]);
+    g_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)previous_buffer);
+    return henka_opengl_collect_texture_errors("IBL BRDF LUT readback") == HENKA_SUCCESS;
 }
 
 static henka_result henka_opengl_build_ibl_resources(
@@ -2774,12 +2819,14 @@ static henka_result henka_opengl_build_ibl_resources(
     GLint previous_read_framebuffer = 0;
     GLint previous_program = 0;
     GLint previous_vertex_array = 0;
-    GLint previous_pack_alignment = 4;
+    GLint previous_unpack_buffer = 0;
+    GLint maximum_texture_size = 0;
     GLint previous_viewport[4] = {0, 0, 0, 0};
     GLboolean previous_scissor_enabled;
     GLboolean previous_depth_enabled;
     GLboolean previous_cull_enabled;
     GLboolean previous_blend_enabled;
+    GLboolean previous_color_mask[4];
     const henka_opengl_texture_data* source_data = NULL;
     bool procedural;
     henka_opengl_texture_binding_state texture_state;
@@ -2787,6 +2834,7 @@ static henka_result henka_opengl_build_ibl_resources(
     int face;
     int mip;
     int environment_levels;
+    henka_result storage_result;
 
     if (state == NULL || scene == NULL ||
         state->ibl_irradiance_program == 0U ||
@@ -2817,12 +2865,20 @@ static henka_result henka_opengl_build_ibl_resources(
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous_program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array);
     henka_opengl_capture_texture_binding_state(&texture_state);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &previous_pack_alignment);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum_texture_size);
     glGetIntegerv(GL_VIEWPORT, previous_viewport);
+    glGetBooleanv(GL_COLOR_WRITEMASK, previous_color_mask);
     previous_scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
     previous_depth_enabled = glIsEnabled(GL_DEPTH_TEST);
     previous_cull_enabled = glIsEnabled(GL_CULL_FACE);
     previous_blend_enabled = glIsEnabled(GL_BLEND);
+    if (maximum_texture_size < HENKA_IBL_BRDF_RESOLUTION)
+    {
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason), "BRDF LUT exceeds device texture limit");
+        goto ibl_failure;
+    }
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
     g_gl.GenFramebuffers(1, &framebuffer);
     if (framebuffer == 0U ||
         !henka_opengl_allocate_ibl_cube(&environment_cube, HENKA_IBL_ENVIRONMENT_RESOLUTION, environment_levels) ||
@@ -2838,6 +2894,14 @@ static henka_result henka_opengl_build_ibl_resources(
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, HENKA_IBL_BRDF_RESOLUTION, HENKA_IBL_BRDF_RESOLUTION, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    storage_result = henka_opengl_collect_texture_errors("IBL BRDF LUT storage");
+    if (storage_result != HENKA_SUCCESS)
+    {
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+            "%s", storage_result == HENKA_ERROR_OUT_OF_MEMORY ?
+            "BRDF LUT storage exhausted GPU memory; fallback" : "BRDF LUT storage failed; fallback");
+        goto ibl_failure;
+    }
     projection = henka_mat4_perspective(3.14159265359f * 0.5f, 1.0f, 0.1f, 10.0f);
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
@@ -2846,6 +2910,7 @@ static henka_result henka_opengl_build_ibl_resources(
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glViewport(0, 0, HENKA_IBL_ENVIRONMENT_RESOLUTION, HENKA_IBL_ENVIRONMENT_RESOLUTION);
     g_gl.ActiveTexture(GL_TEXTURE0);
     if (!procedural)
@@ -2968,16 +3033,9 @@ static henka_result henka_opengl_build_ibl_resources(
     glDrawArrays(GL_TRIANGLES, 0, 3);
     {
         float brdf_lut_sample[2] = {0.0f, 0.0f};
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(
-            HENKA_IBL_BRDF_RESOLUTION / 2,
-            HENKA_IBL_BRDF_RESOLUTION / 2,
-            1,
-            1,
-            GL_RG,
-            GL_FLOAT,
-            brdf_lut_sample);
-        if (glGetError() != GL_NO_ERROR ||
+        if (!henka_opengl_read_ibl_brdf_sample(
+                HENKA_IBL_BRDF_RESOLUTION / 2,
+                HENKA_IBL_BRDF_RESOLUTION / 2, brdf_lut_sample) ||
             !isfinite(brdf_lut_sample[0]) || !isfinite(brdf_lut_sample[1]) ||
             fabsf(brdf_lut_sample[0]) + fabsf(brdf_lut_sample[1]) <= 0.0001f)
         {
@@ -2987,7 +3045,8 @@ static henka_result henka_opengl_build_ibl_resources(
     }
     g_gl.BindVertexArray((GLuint)previous_vertex_array);
     g_gl.UseProgram((GLuint)previous_program);
-    glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
+    glColorMask(previous_color_mask[0], previous_color_mask[1], previous_color_mask[2], previous_color_mask[3]);
     if (previous_scissor_enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -3025,7 +3084,8 @@ static henka_result henka_opengl_build_ibl_resources(
     return HENKA_SUCCESS;
 
 ibl_failure:
-    glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
+    glColorMask(previous_color_mask[0], previous_color_mask[1], previous_color_mask[2], previous_color_mask[3]);
     if (previous_scissor_enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -3050,7 +3110,7 @@ ibl_failure:
 
 static void henka_opengl_procedural_ibl_key(
     const henka_scene_environment_desc* environment,
-    float out_key[48])
+    float out_key[49])
 {
     const henka_vec3 sun = henka_scene_environment_evaluate_sun_direction(environment);
     const henka_vec3 moon = environment->moon.enabled ?
@@ -3059,6 +3119,13 @@ static void henka_opengl_procedural_ibl_key(
         environment->sun.color : (henka_vec3){0.0f, 0.0f, 0.0f};
     const henka_vec3 moon_color = environment->moon.enabled ?
         environment->moon.color : (henka_vec3){0.0f, 0.0f, 0.0f};
+    /* Match the cloud shader's empty-interval predicate. Dormant authoring
+     * parameters cannot change sky radiance and must not invalidate IBL. */
+    const bool cloud_active = environment->clouds.enabled &&
+        environment->clouds.coverage > 0.0f && environment->clouds.density > 0.0f &&
+        environment->clouds.thickness >= 1.0f;
+    const henka_scene_cloud_desc cloud = cloud_active ? environment->clouds :
+        (henka_scene_cloud_desc){0};
     const float key[] = {
         environment->ground_color.x, environment->ground_color.y, environment->ground_color.z,
         environment->horizon_color.x, environment->horizon_color.y, environment->horizon_color.z,
@@ -3075,26 +3142,26 @@ static void henka_opengl_procedural_ibl_key(
         moon.x, moon.y, moon.z, moon_color.x, moon_color.y, moon_color.z,
         environment->moon.enabled ? environment->moon.intensity : 0.0f,
         environment->moon.enabled ? environment->moon.angular_radius : 0.0045f,
+        environment->moon.enabled && environment->moon.intensity > 0.0f ? environment->moon_dark_fraction : 0.0f,
         environment->stars.enabled ? 1.0f : 0.0f,
         environment->stars.enabled ? environment->stars.intensity : 0.0f,
         environment->stars.enabled ? environment->stars.rotation : 0.0f,
-        environment->clouds.enabled ? 1.0f : 0.0f,
-        environment->clouds.coverage, environment->clouds.density,
-        environment->clouds.base_height, environment->clouds.thickness,
-        environment->clouds.horizontal_scale, environment->clouds.offset.x,
-        environment->clouds.offset.y
+        cloud_active ? 1.0f : 0.0f,
+        cloud.coverage, cloud.density, cloud.base_height, cloud.thickness,
+        cloud.horizontal_scale, cloud.offset.x, cloud.offset.y
     };
-    _Static_assert(sizeof(key) == 48U * sizeof(float), "Procedural sky key size mismatch");
+    _Static_assert(sizeof(key) == 49U * sizeof(float), "Procedural sky key size mismatch");
     memcpy(out_key, key, sizeof(key));
 }
 
-static void henka_opengl_sync_procedural_ibl_resources(
+static bool henka_opengl_sync_procedural_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
 {
-    float key[48];
+    float key[49];
     const Uint64 now = SDL_GetPerformanceCounter();
     const Uint64 frequency = SDL_GetPerformanceFrequency();
+    const bool live_fallback = state->dynamic_ibl_ready || state->dynamic_ibl_failed;
 
     if (state->ibl_environment_cube != 0U && !state->ibl_source_procedural)
     {
@@ -3114,32 +3181,33 @@ static void henka_opengl_sync_procedural_ibl_resources(
         state->ibl_procedural_pending = false;
         state->ibl_procedural_failed = false;
         state->ibl_failure_reason[0] = '\0';
-        return;
+        return false;
     }
     state->ibl_ready = false;
     if (state->ibl_procedural_failed &&
         memcmp(state->ibl_procedural_failed_key, key, sizeof(key)) == 0)
     {
-        return;
+        return true;
     }
     if (!state->ibl_procedural_pending ||
         memcmp(state->ibl_procedural_pending_key, key, sizeof(key)) != 0)
     {
+        const bool moving = state->ibl_procedural_pending || live_fallback;
         state->ibl_procedural_failed = false;
         state->ibl_procedural_pending = true;
         state->ibl_procedural_pending_since = now;
         memcpy(state->ibl_procedural_pending_key, key, sizeof(key));
         (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
             "procedural IBL waiting for stable sky");
-        return;
+        return moving;
     }
-    /* A continuously edited or animated sky must not trigger a complete
-     * convolution every frame. Preserve the analytical path during edits,
-     * and bake only after a quarter second without a radiance change. */
+    /* Repeated radiance changes can use the bounded live cube even when
+     * solar time is paused. A single edit retains the analytical fallback.
+     * A stable key still graduates to the full convolution after debounce. */
     if (frequency == 0U || now < state->ibl_procedural_pending_since ||
         (double)(now - state->ibl_procedural_pending_since) / (double)frequency < 0.25)
     {
-        return;
+        return live_fallback;
     }
     state->ibl_failure_reason[0] = '\0';
     state->ibl_procedural_pending = false;
@@ -3150,11 +3218,12 @@ static void henka_opengl_sync_procedural_ibl_resources(
         if (state->ibl_failure_reason[0] == '\0')
             (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
                 "procedural IBL derivation failed");
-        return;
+        return true;
     }
     state->ibl_source_procedural = true;
     memcpy(state->ibl_procedural_source_key, key, sizeof(key));
     state->ibl_failure_reason[0] = '\0';
+    return false;
 }
 
 /* This path updates a complete, small radiance cube and cosine-convolved
@@ -3168,7 +3237,7 @@ static void henka_opengl_sync_dynamic_ibl(
         {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
     static const henka_vec3 ups[6] = {
         {0,-1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}, {0,-1,0}, {0,-1,0}};
-    float key[48];
+    float key[49];
     GLuint radiance = 0U;
     GLuint irradiance = 0U;
     GLuint framebuffer = 0U;
@@ -3310,7 +3379,8 @@ restore:
     state->dynamic_ibl_ready = true;
     state->dynamic_ibl_last_update_counter = SDL_GetPerformanceCounter();
     ++state->dynamic_ibl_updates;
-    state->ibl_failure_reason[0] = '\0';
+    if (!state->ibl_procedural_failed)
+        state->ibl_failure_reason[0] = '\0';
 }
 
 static void henka_opengl_sync_ibl_resources(
@@ -3337,13 +3407,16 @@ static void henka_opengl_sync_ibl_resources(
         henka_opengl_sync_dynamic_ibl(state, scene);
         return;
     }
-    henka_opengl_delete_dynamic_ibl(state);
     if (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
         !scene->environment.time_of_day_enabled)
     {
-        henka_opengl_sync_procedural_ibl_resources(state, scene);
+        if (henka_opengl_sync_procedural_ibl_resources(state, scene))
+            henka_opengl_sync_dynamic_ibl(state, scene);
+        else
+            henka_opengl_delete_dynamic_ibl(state);
         return;
     }
+    henka_opengl_delete_dynamic_ibl(state);
     if (state->ibl_source_procedural || state->ibl_procedural_pending ||
         state->ibl_procedural_failed)
     {
@@ -4146,7 +4219,7 @@ static henka_result henka_opengl_create_render_programs(
          "environmentCube", "useIBLCube", "environmentMode", "sunDirection",
          "sunColor", "sunIntensity", "atmosphereParameters", "atmosphereOptics", "atmosphereGroundAlbedo",
          "horizonIntensity", "sunAngularRadius", "moonDirection", "moonColor",
-         "moonIntensity", "moonAngularRadius", "starsEnabled", "starsIntensity",
+         "moonIntensity", "moonDiscIntensity", "moonLitFraction", "moonAngularRadius", "starsEnabled", "starsIntensity",
          "starsRotation", "skyForward", "skyRight", "skyUp", "skyRayScale",
          "cloudShape", "cloudMotion", "cloudOrigin"};
     static const char* shadow_uniforms[] =
@@ -4308,8 +4381,21 @@ static henka_result henka_opengl_create_render_programs(
         "void main(){ float nDotV=clamp(uv.x,0.0,1.0); float roughness=clamp(1.0-uv.y,0.0,1.0); outColor=vec4(integrateBrdf(nDotV,roughness)*max(brdfScale,0.0),0.0,1.0); }\n";
     static const char* environment_fragment =
         "#version 330 core\n"
-        "in vec2 uv; uniform vec4 cloudShape; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n"
+        "in vec2 uv; uniform vec4 cloudShape; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonDiscIntensity; uniform float moonLitFraction; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n"
         "float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }\n"
+        "float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float intensity, float rotation)\n"
+        "{\n"
+        "    if (!enabled || intensity <= 0.0) return 0.0;\n"
+        "    float up = clamp(direction.y, -1.0, 1.0);\n"
+        "    float night = 1.0 - smoothstep(-0.10, 0.10, sunVector.y);\n"
+        "    if (night <= 0.0 || up <= 0.0) return 0.0;\n"
+        "    float a = mod(rotation, 2.0 * PI);\n"
+        "    float c = cos(a), s = sin(a);\n"
+        "    vec3 starCell = vec3(c * direction.x + s * direction.z, direction.y,\n"
+        "        -s * direction.x + c * direction.z) * 96.0;\n"
+        "    float star = step(0.9975, starHash(floor(starCell)));\n"
+        "    return star * max(intensity, 0.0) * night * smoothstep(0.0, 0.08, up);\n"
+        "}\n"
         "vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,\n"
         "    vec4 parameters, vec4 optics, vec3 groundAlbedo, float horizonIntensity)\n"
         "{\n"
@@ -4323,13 +4409,21 @@ static henka_result henka_opengl_create_render_programs(
         "    float opticalMass = clamp((2.0 + shellRatio) /\n"
         "        (sqrt(viewElevation * viewElevation + shellRatio * (2.0 + shellRatio)) + viewElevation), 1.0, 16.0);\n"
         "    float density = clamp(parameters.z, 0.0, 8.0);\n"
-        "    float rayleigh = 1.0 - exp(-clamp(parameters.x * density * opticalMass, 0.0, 32.0));\n"
+        "    float rayleighDepth = parameters.x * density * opticalMass;\n"
+        "    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;\n"
+        "    // Competing extinction mechanisms share one interaction probability.\n"
+        "    // The thin-path expansion avoids subtracting nearly equal floats.\n"
+        "    float depthSum = rayleighDepth + mieDepth;\n"
+        "    float opticalDepth = clamp(depthSum, 0.0, 32.0);\n"
+        "    float interaction = opticalDepth < 0.001 ?\n"
+        "        opticalDepth * (1.0 - 0.5 * opticalDepth) : 1.0 - exp(-opticalDepth);\n"
+        "    float rayleighWeight = depthSum > 0.0 ? rayleighDepth / depthSum : 0.0;\n"
+        "    float rayleigh = interaction * rayleighWeight;\n"
+        "    float mie = interaction * (1.0 - rayleighWeight);\n"
         "    float rayleighPhase = 0.75 * (1.0 + cosine * cosine);\n"
         "    float g = clamp(optics.x, -0.99, 0.99);\n"
         "    float miePhase = clamp((1.0 - g * g) /\n"
         "        pow(max(1.0 + g * g - 2.0 * g * cosine, 0.001), 1.5), 0.0, 8.0);\n"
-        "    float mie = 1.0 - exp(-clamp(parameters.y * density *\n"
-        "        (0.65 + 0.35 * parameters.w) * opticalMass, 0.0, 32.0));\n"
         "    float horizon = exp(-abs(up) * 5.0) * clamp(horizonIntensity, 0.0, 16.0);\n"
         "    vec3 ozone = exp(-clamp(optics.y * density * opticalMass * 0.05, 0.0, 8.0) *\n"
         "        vec3(0.35, 0.65, 0.10));\n"
@@ -4340,11 +4434,6 @@ static henka_result henka_opengl_create_render_programs(
         "    // Approximate higher scattering orders with a bounded isotropic closure.\n"
         "    // The interaction probability is zero in vacuum. Escape/absorption\n"
         "    // weights attenuate subsequent orders instead of summing unbounded energy.\n"
-        "    float rayleighDepth = parameters.x * density * opticalMass;\n"
-        "    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;\n"
-        "    float opticalDepth = clamp(rayleighDepth + mieDepth, 0.0, 32.0);\n"
-        "    float interaction = 1.0 - exp(-opticalDepth);\n"
-        "    float rayleighWeight = rayleighDepth / max(rayleighDepth + mieDepth, 0.000001);\n"
         "    vec3 meanScatter = mix(vec3(0.82, 0.70, 0.58), vec3(0.24, 0.43, 0.95), rayleighWeight);\n"
         "    float retention = 0.35 * interaction;\n"
         "    vec3 higherOrders = meanScatter * interaction * retention * (1.0 + retention);\n"
@@ -4379,7 +4468,10 @@ static henka_result henka_opengl_create_render_programs(
         "    float scale = max(motion.x, 1.0);\n"
         "    vec2 q = mod(p.xz, scale * 256.0) / scale - motion.yz;\n"
         "    vec3 v = vec3(q.x, h * 2.0, q.y);\n"
-        "    float n = 0.7 * cloudNoise(v) + 0.3 * cloudNoise(v * 4.0);\n"
+        "    float coarse = 0.7 * cloudNoise(v);\n"
+        "    // Conservative upper bound: avoid detail noise only for guaranteed empty space.\n"
+        "    if (coarse + 0.3 < 1.0 - shape.x - 0.000001) return 0.0;\n"
+        "    float n = coarse + 0.3 * cloudNoise(v * 4.0);\n"
         "    float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));\n"
         "    return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;\n"
         "}\n"
@@ -4419,6 +4511,11 @@ static henka_result henka_opengl_create_render_programs(
         "    vec3 light = vec3(0.0);\n"
         "    vec3 ambient = vec3(0.045, 0.065, 0.10) *\n"
         "        mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));\n"
+        "    float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);\n"
+        "    vec3 solarSource = solar * phase * smoothstep(0.0, 0.08, sun.y);\n"
+        "    vec3 lunarSource = lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);\n"
+        "    bool sunActive = any(greaterThan(solarSource, vec3(0.0)));\n"
+        "    bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));\n"
         "    for (int i = 0; i < 12; ++i)\n"
         "    {\n"
         "        if (i >= steps || trans < 0.002) break;\n"
@@ -4427,17 +4524,39 @@ static henka_result henka_opengl_create_render_programs(
         "        float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));\n"
         "        if (a > 0.0001)\n"
         "        {\n"
-        "            float shade = exp(-cloudDensityAt(p + sun * shape.w * 0.25, shape, motion) * 0.6);\n"
-        "            float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);\n"
-        "            vec3 source = ambient + solar * shade * phase * smoothstep(0.0, 0.08, sun.y) +\n"
-        "                lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);\n"
+        "            vec3 source = ambient;\n"
+        "            if (sunActive) source += solarSource * cloudTransmission(p, sun, shape, motion);\n"
+        "            if (moonActive) source += lunarSource * cloudTransmission(p, moon, shape, motion);\n"
         "            light += trans * a * source;\n"
         "            trans *= 1.0 - a;\n"
         "        }\n"
         "    }\n"
         "    return max(sky * trans + light, vec3(0.0));\n"
         "}\n"
-        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); float night=1.0-smoothstep(-0.10,0.10,sunVector.y); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonChord=2.0*sin(max(moonAngularRadius,0.0001)*0.5); float moonDisc=1.0-smoothstep(moonChord*0.8,moonChord*1.2,length(direction-moonVector)); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc+moonHalo)*max(moonIntensity,0.0)*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); if(starsEnabled){ float a=mod(starsRotation,2.0*PI); float c=cos(a),s=sin(a); vec3 starCell=vec3(c*direction.x+s*direction.z,direction.y,-s*direction.x+c*direction.z)*96.0; float star=step(0.9975,starHash(floor(starCell))); sky+=vec3(star*max(starsIntensity,0.0)*night*smoothstep(0.0,0.08,up)); } return cloudComposite(max(sky,vec3(0.0)),cloudOrigin,direction,sunVector,sunColor*sunIntensity,moonVector,moonColor*moonIntensity,cloudShape,cloudMotion,12); }\n"
+        "float evaluateMoonDisc(vec3 ray, vec3 moon, vec3 sun, float radius, float fraction)\n"
+        "{\n"
+        "    float chord = 2.0 * sin(max(radius, 0.0001) * 0.5);\n"
+        "    float disc = 1.0 - smoothstep(chord * 0.8, chord * 1.2, length(ray - moon));\n"
+        "    if (fraction >= 1.0 || disc <= 0.0) return disc;\n"
+        "    if (fraction <= 0.0) return 0.0;\n"
+        "    vec3 tangent = sun - moon * dot(sun, moon);\n"
+        "    if (dot(tangent, tangent) < 0.00000001)\n"
+        "    {\n"
+        "        vec3 axis = abs(moon.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);\n"
+        "        tangent = axis - moon * dot(axis, moon);\n"
+        "    }\n"
+        "    tangent = normalize(tangent);\n"
+        "    vec3 offset = ray - moon;\n"
+        "    vec3 projected = offset - moon * dot(offset, moon);\n"
+        "    vec3 p = projected / sin(max(radius, 0.0001));\n"
+        "    float radial = dot(p, p);\n"
+        "    float depth = sqrt(max(0.0, 1.0 - radial));\n"
+        "    float cosine = 2.0 * fraction - 1.0;\n"
+        "    float sine = sqrt(max(0.0, 1.0 - cosine * cosine));\n"
+        "    float light = dot(p, tangent) * sine + depth * cosine;\n"
+        "    return disc * step(0.0000001, light);\n"
+        "}\n"
+        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonDisc=evaluateMoonDisc(direction,moonVector,sunVector,moonAngularRadius,moonLitFraction); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc*max(moonDiscIntensity,0.0)+moonHalo*max(moonIntensity,0.0))*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); sky+=vec3(evaluateStarRadiance(direction,sunVector,starsEnabled,starsIntensity,starsRotation)); return cloudComposite(max(sky,vec3(0.0)),cloudOrigin,direction,sunVector,sunColor*sunIntensity,moonVector,moonColor*moonIntensity,cloudShape,cloudMotion,12); }\n"
         "void main(){ vec2 ndc=uv*2.0-1.0; vec3 direction=normalize(skyForward+skyRight*(ndc.x*skyRayScale.x)+skyUp*(ndc.y*skyRayScale.y)); float height=clamp(direction.y*0.5+0.5,0.0,1.0); float horizon=smoothstep(0.04,0.48,height); vec3 lower=mix(groundColor,horizonColor,horizon); vec3 gradient=mix(lower,zenithColor,smoothstep(0.48,1.0,height)); vec3 color=gradient; if(environmentMode==2){ color=proceduralSky(direction,gradient); } else if(environmentMode==1){ if(useIBLCube){ color=texture(environmentCube,direction).rgb; } else if(useEnvironmentTexture){ float longitude=atan(direction.z,direction.x)/(2.0*PI)+0.5+environmentRotation/(2.0*PI); float latitude=acos(clamp(direction.y,-1.0,1.0))/PI; color=texture(environmentTexture,vec2(fract(longitude),latitude)).rgb; } } outColor=vec4(clamp(color*max(intensity,0.0),vec3(0.0),vec3(65504.0)),1.0); }\n";
     static const char* shadow_vertex =
         "#version 330 core\n"
@@ -7219,7 +7338,7 @@ henka_result henka_opengl_renderer_draw_scene(
         const henka_vec3 moon_direction = henka_vec3_normalize(scene->environment.moon.direction);
         shadow_source_moon = henka_opengl_moon_owns_shadow(
             scene->light_intensity, scene->light_color,
-            scene->environment.moon.intensity, scene->environment.moon.color,
+            scene->environment.moon.intensity * (1.0f - scene->environment.moon_dark_fraction), scene->environment.moon.color,
             -moon_direction.y);
         if (shadow_source_moon)
             shadow_direction = moon_direction;
@@ -7315,9 +7434,8 @@ henka_result henka_opengl_renderer_draw_scene(
             if (policy.use_scene_environment)
             {
                 henka_opengl_sync_ibl_resources(state, scene);
-                live_ibl_for_scene = state->dynamic_ibl_ready &&
-                    scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
-                    scene->environment.time_of_day_enabled;
+                live_ibl_for_scene = state->dynamic_ibl_ready && !state->ibl_ready &&
+                    scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
             }
             if (policy.use_scene_environment)
             {
@@ -7979,8 +8097,15 @@ henka_result henka_opengl_renderer_draw_scene(
             program,
             "environmentMoonIntensity",
             policy.use_scene_lighting && scene->environment.moon.enabled
-                ? scene->environment.moon.intensity
+                ? scene->environment.moon.intensity * (1.0f - scene->environment.moon_dark_fraction)
                 : 0.0f);
+        henka_set_uniform_float(program, "environmentMoonDiscIntensity",
+            policy.use_scene_lighting && scene->environment.moon.enabled ? scene->environment.moon.intensity : 0.0f);
+        henka_set_uniform_float(program, "environmentMoonLitFraction", 1.0f - scene->environment.moon_dark_fraction);
+        henka_set_uniform_bool(program, "environmentStarsEnabled",
+            policy.use_scene_environment && scene->environment.stars.enabled);
+        henka_set_uniform_float(program, "environmentStarsIntensity", scene->environment.stars.intensity);
+        henka_set_uniform_float(program, "environmentStarsRotation", scene->environment.stars.rotation);
         henka_set_uniform_int(program, "environmentTexture", 6);
         henka_set_uniform_bool(
             program,

@@ -77,6 +77,7 @@ typedef struct henka_scene_document_environment_value
     bool time_of_day_enabled;
     henka_scene_cloud_desc clouds;
     float aerial_perspective_density;
+    float moon_dark_fraction;
 } henka_scene_document_environment_value;
 
 typedef struct henka_scene_document_storage
@@ -365,6 +366,8 @@ static bool henka_scene_document_validate_environment_value(
         environment->atmosphere.horizon_intensity < 0.0f ||
             environment->atmosphere.horizon_intensity > 16.0f ||
         !henka_scene_cloud_validate(&environment->clouds) ||
+        !isfinite(environment->moon_dark_fraction) ||
+        environment->moon_dark_fraction < 0.0f || environment->moon_dark_fraction > 1.0f ||
         !isfinite(environment->aerial_perspective_density) ||
         environment->aerial_perspective_density < 0.0f ||
         environment->aerial_perspective_density > 0.1f ||
@@ -441,7 +444,8 @@ henka_scene_document_environment_from_runtime(
         environment.time_scale,
         environment.time_of_day_enabled,
         environment.clouds,
-        environment.aerial_perspective_density};
+        environment.aerial_perspective_density,
+        environment.moon_dark_fraction};
 }
 
 static henka_scene_environment_desc
@@ -466,6 +470,7 @@ henka_scene_document_environment_to_runtime(
     runtime.time_of_day_enabled = environment->time_of_day_enabled;
     runtime.clouds = environment->clouds;
     runtime.aerial_perspective_density = environment->aerial_perspective_density;
+    runtime.moon_dark_fraction = environment->moon_dark_fraction;
     return runtime;
 }
 
@@ -1960,7 +1965,7 @@ static bool henka_scene_document_payload_size(
         scene_name_length > UINT16_MAX ||
         !henka_scene_document_size_add(&size, 2U + scene_name_length) ||
         !henka_scene_document_size_add(&size,
-            HENKA_SCENE_DOCUMENT_WEATHER_VALUE_COUNT * sizeof(uint32_t)))
+            (HENKA_SCENE_DOCUMENT_WEATHER_VALUE_COUNT + 1U) * sizeof(uint32_t)))
     {
         return false;
     }
@@ -3169,6 +3174,7 @@ static bool henka_scene_document_make_payload(
     henka_scene_document_encode_render_settings(&writer, &storage->render_settings);
     henka_scene_document_encode_render_resources(&writer, &storage->render_resources);
     henka_scene_document_encode_weather(&writer, &storage->environment);
+    henka_scene_document_writer_float(&writer, storage->environment.moon_dark_fraction);
     henka_scene_document_writer_string(&writer, storage->scene_name);
     if (writer.failed || writer.position != payload_size)
     {
@@ -3448,6 +3454,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V15 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V16 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 &&
+            format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -3577,8 +3584,15 @@ henka_result henka_scene_document_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
-    if (format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+    if (format_version >= HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
         !henka_scene_document_decode_weather(&reader, &candidate->environment))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto load_cleanup;
+    }
+    if (format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+        (!henka_scene_document_reader_float(&reader, &candidate->environment.moon_dark_fraction) ||
+         !henka_scene_document_validate_environment_value(&candidate->environment)))
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;

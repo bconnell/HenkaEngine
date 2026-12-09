@@ -196,7 +196,7 @@ static bool test_scene_document_write_v16_or_v17_fixture(
     bool result = false;
 
     if (current_path == NULL || legacy_path == NULL ||
-        (version != 16U && version != 17U))
+        (version != 16U && version != 17U && version != 18U))
     {
         return false;
     }
@@ -229,7 +229,7 @@ static bool test_scene_document_write_v16_or_v17_fixture(
     }
 
     name_prefix_size = sizeof(uint16_t) + (size_t)name_length;
-    if (size - 40U < name_prefix_size + 48U ||
+    if (size - 40U < name_prefix_size + 52U ||
         data[size - name_prefix_size] != (unsigned char)(name_length & 0xFFU) ||
         data[size - name_prefix_size + 1U] != (unsigned char)((name_length >> 8U) & 0xFFU) ||
         memcmp(
@@ -240,15 +240,16 @@ static bool test_scene_document_write_v16_or_v17_fixture(
         free(data);
         return false;
     }
-    if (version == 17U)
+    if (version >= 17U)
     {
-        memmove(data + size - name_prefix_size - 48U,
+        const size_t removed = version == 18U ? 4U : 52U;
+        memmove(data + size - name_prefix_size - removed,
             data + size - name_prefix_size, name_prefix_size);
-        size -= 48U;
+        size -= removed;
     }
     else
     {
-        size -= name_prefix_size + 48U;
+        size -= name_prefix_size + 52U;
     }
     payload_size = size - 40U;
     data[4] = (unsigned char)version;
@@ -309,7 +310,7 @@ static bool test_scene_document_name_api(void)
         strcmp(name, "Highlands Workshop 03") != 0 ||
         henka_scene_document_format_inspection(
             copied, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=18 name=Highlands Workshop 03") == NULL ||
+        strstr(inspection, "HSCN version=19 name=Highlands Workshop 03") == NULL ||
         henka_scene_document_clear(document) != HENKA_SUCCESS ||
         henka_scene_document_get_name(document, name, sizeof(name)) != HENKA_SUCCESS ||
         strcmp(name, HENKA_SCENE_DOCUMENT_DEFAULT_NAME) != 0)
@@ -633,11 +634,12 @@ static bool test_scene_document_legacy_compact_current_extensions(
         {
             return false;
         }
-        /* Legacy fixtures omit the v17 name and v18 weather trailers. */
-        if (source_format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION)
+        /* Legacy fixtures omit the v17 name, v18 weather and v19 phase trailers. */
+        if (source_format_version >= HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18)
         {
-            if (scene_name_prefix_position < 48U) return false;
-            scene_name_prefix_position -= 48U;
+            const size_t trailer = source_format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION ? 52U : 48U;
+            if (scene_name_prefix_position < trailer) return false;
+            scene_name_prefix_position -= trailer;
         }
         suffix_end = scene_name_prefix_position;
     }
@@ -778,6 +780,7 @@ static bool test_scene_document_read_name_extension_size(
         return true;
     }
     if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+         format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
          format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17) ||
         (uint64_t)file_size < 40U + (uint64_t)extension_size ||
         fseek(file, file_size - (long)extension_size, SEEK_SET) != 0 ||
@@ -790,7 +793,8 @@ static bool test_scene_document_read_name_extension_size(
         return false;
     }
     *out_extension_size = extension_size +
-        (format_version == HENKA_SCENE_DOCUMENT_FORMAT_VERSION ? 48U : 0U);
+        (format_version == HENKA_SCENE_DOCUMENT_FORMAT_VERSION ? 52U :
+         format_version == HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 ? 48U : 0U);
     return true;
 }
 
@@ -801,7 +805,7 @@ static bool test_scene_document_patch_weather_value(
     long length = 0L;
     size_t extension_size = 0U;
     bool valid;
-    if (field >= 12U)
+    if (field >= 13U)
         return false;
 #if defined(_WIN32)
     if (fopen_s(&file, path, "rb") != 0)
@@ -814,7 +818,7 @@ static bool test_scene_document_patch_weather_value(
     valid = fseek(file, 0L, SEEK_END) == 0 &&
         (length = ftell(file)) >= 40L &&
         test_scene_document_read_name_extension_size(file, length, &extension_size) &&
-        extension_size == 48U + sizeof(uint16_t) +
+        extension_size == 52U + sizeof(uint16_t) +
             strlen(HENKA_SCENE_DOCUMENT_DEFAULT_NAME) &&
         (size_t)length >= 40U + extension_size;
     if (fclose(file) != 0 || !valid)
@@ -2004,6 +2008,7 @@ int main(void)
         weather.clouds.wind = (henka_vec2){-4.0f, 6.0f};
         weather.clouds.offset = (henka_vec2){255.5f, 3.0f};
         weather.aerial_perspective_density = 0.001f;
+        weather.moon_dark_fraction = 0.75f;
         if (henka_scene_document_set_environment(document, weather) != HENKA_SUCCESS ||
             henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
             henka_scene_document_load_file(loaded, ".", first_path) != HENKA_SUCCESS ||
@@ -2013,11 +2018,17 @@ int main(void)
             !loaded_environment.clouds.enabled ||
             loaded_environment.clouds.wind.x != -4.0f ||
             loaded_environment.clouds.offset.x != 255.5f ||
-            loaded_environment.aerial_perspective_density != 0.001f)
+            loaded_environment.aerial_perspective_density != 0.001f ||
+            loaded_environment.moon_dark_fraction != 0.75f)
         {
             fprintf(stderr, "weather round trip failed\n");
             goto cleanup;
         }
+        weather.moon_dark_fraction = NAN;
+        if (henka_scene_document_set_environment(document, weather) != HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal)
+            goto cleanup;
+        weather.moon_dark_fraction = 0.75f;
         weather.clouds.coverage = NAN;
         if (henka_scene_document_set_environment(document, weather) != HENKA_ERROR_INVALID_ARGUMENT ||
             henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal)
@@ -2025,11 +2036,21 @@ int main(void)
             fprintf(stderr, "invalid weather changed authored state\n");
             goto cleanup;
         }
+        if (!test_scene_document_write_v16_or_v17_fixture(first_path, v17_path, 18U) ||
+            henka_scene_document_load_file(loaded, ".", v17_path) != HENKA_SUCCESS ||
+            henka_scene_document_get_environment(loaded, &loaded_environment) != HENKA_SUCCESS ||
+            loaded_environment.moon_dark_fraction != 0.0f || !loaded_environment.clouds.enabled ||
+            loaded_environment.aerial_perspective_density != 0.001f)
+        {
+            fprintf(stderr, "v18 phase default failed\n");
+            goto cleanup;
+        }
         if (!test_scene_document_write_v16_or_v17_fixture(first_path, v17_path, 17U) ||
             henka_scene_document_load_file(loaded, ".", v17_path) != HENKA_SUCCESS ||
             henka_scene_document_get_environment(loaded, &loaded_environment) != HENKA_SUCCESS ||
             loaded_environment.clouds.enabled || loaded_environment.clouds.coverage != 0.0f ||
             loaded_environment.aerial_perspective_density != 0.0f ||
+            loaded_environment.moon_dark_fraction != 0.0f ||
             loaded_environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         {
             fprintf(stderr, "v17 weather defaults failed\n");
@@ -2043,6 +2064,10 @@ int main(void)
             henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal ||
             henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
             !test_scene_document_patch_weather_value(first_path, 1U, UINT32_C(0x7FC00000)) ||
+            henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal ||
+            henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
+            !test_scene_document_patch_weather_value(first_path, 12U, UINT32_C(0x40000000)) ||
             henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
             henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal)
         {
@@ -2239,7 +2264,7 @@ int main(void)
     if (henka_scene_document_format_inspection(
             document, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
         inspection_size == 0U ||
-        strstr(inspection, "HSCN version=18 name=Untitled Scene objects=257") == NULL)
+        strstr(inspection, "HSCN version=19 name=Untitled Scene objects=257") == NULL)
     {
         fprintf(stderr, "scene document test failed inspecting saved document metadata\n");
         goto cleanup;
@@ -2691,7 +2716,7 @@ int main(void)
         !loaded_object.audio.streaming ||
         henka_scene_document_format_inspection(
             loaded, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=18 name=Untitled Scene") == NULL)
+        strstr(inspection, "HSCN version=19 name=Untitled Scene") == NULL)
     {
         fprintf(stderr, "scene document test failed during streamed audio v7 round-trip\n");
         goto cleanup;
