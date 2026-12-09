@@ -4,6 +4,8 @@
 #include <henka/weather_track.h>
 #include "timeline_view.h"
 #include "celestial_fields.h"
+#include "celestial_preview.h"
+#include <henka/celestial_geometry.h>
 #include <henka/celestial_asset.h>
 #include <math.h>
 #include <stdio.h>
@@ -11,7 +13,7 @@
 
 #define PANEL_WIDTH 290.0f
 #define WEATHER_CONTENT 760.0
-#define CELESTIAL_CONTENT 690.0
+#define CELESTIAL_CONTENT 850.0
 #define CONTENT_TOP 74.0f
 #define CONTENT_BOTTOM 54.0f
 typedef struct weather_workbench {
@@ -329,6 +331,32 @@ static void clock_apply_draft(weather_workbench* s,int64_t step)
     else report(s,"Invalid celestial fields",r);
 }
 
+static void lunar_diagram(weather_workbench* s,float y,float height,double fraction)
+{
+    const float top=y-s->scroll;
+    const float center=PANEL_WIDTH*0.5f;
+    const float radius=32.0f;
+    if (top<CONTENT_TOP || top+64.0f>height-CONTENT_BOTTOM) return;
+    /* A bounded diagram: at most 64 rectangles, no per-pixel drawing.
+     * The bright limb points right; this is not the local sky orientation. */
+    for (unsigned int i=0U;i<32U;++i)
+    {
+        celestial_preview_row row;
+        const double py=((double)i+0.5)/16.0-1.0;
+        if (!celestial_preview_lunar_row(py,fraction,&row)) return;
+        const float left=center+radius*(float)row.left;
+        const float right=center+radius*(float)row.right;
+        const float lit=center+radius*(float)row.lit_left;
+        const float line=top+2.0f*(float)i;
+        if (right>left)
+            (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){left,line,right-left,2.0f},
+                (henka_vec4){0.23f,0.25f,0.30f,1.0f});
+        if (right>lit)
+            (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){lit,line,right-lit,2.0f},
+                (henka_vec4){0.86f,0.89f,0.96f,1.0f});
+    }
+}
+
 static void celestial_panel(henka_engine* engine,weather_workbench* s,float height)
 {
     static const char* const names[CELESTIAL_FIELD_COUNT]={
@@ -388,7 +416,24 @@ static void celestial_panel(henka_engine* engine,weather_workbench* s,float heig
         if (henka_celestial_clock_sample(&s->clock,s->clock.offset_seconds,&sample)==HENKA_SUCCESS)
         {
             (void)snprintf(value,sizeof(value),"Moon illuminated %.1f%%",(double)sample.moon.illuminated_fraction*100.0);
-            label(s,y,height,value);
+            label(s,y,height,value); y+=20.0f;
+            lunar_diagram(s,y,height,(double)sample.moon.illuminated_fraction); y+=68.0f;
+            label(s,y,height,"Phase diagram (bright limb right)"); y+=20.0f;
+            const double radians=0.017453292519943295769;
+            const double sun_alt=asin(fmax(-1.0,fmin(1.0,-(double)sample.sun.direction.y)))/radians;
+            const double moon_alt=asin(fmax(-1.0,fmin(1.0,-(double)sample.moon.direction.y)))/radians;
+            (void)snprintf(value,sizeof(value),"Sun %.1f / Moon %.1f deg elevation",sun_alt,moon_alt);
+            label(s,y,height,value); y+=20.0f;
+            henka_star_frame frame;
+            const double jd=s->clock.epoch_julian_date+(double)s->clock.offset_seconds/86400.0;
+            if (henka_star_frame_evaluate(jd,s->clock.latitude_degrees,s->clock.longitude_degrees,&frame)==HENKA_SUCCESS)
+            {
+                (void)snprintf(value,sizeof(value),"Local mean sidereal time %.4f h",frame.sidereal_degrees/15.0);
+                label(s,y,height,value); y+=20.0f;
+                const double pole_alt=asin(fmax(-1.0,fmin(1.0,(double)frame.equatorial_z.y)))/radians;
+                (void)snprintf(value,sizeof(value),"North celestial pole %.1f deg",pole_alt);
+                label(s,y,height,value);
+            }
         }
     }
 }
