@@ -23,6 +23,7 @@ int main(void)
 {
     henka_engine_config config={0};
     henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
     henka_texture* atlas=NULL;
     henka_texture_descriptor td=henka_texture_descriptor_default_data();
     const unsigned char pixels[8]={255,0,0,255,0,255,0,255};
@@ -43,6 +44,7 @@ int main(void)
     if (henka_engine_create(&config,&engine)!=HENKA_SUCCESS) goto cleanup;
     failure="texture";
     td.min_filter=td.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
+    td.vertical_flip=false;
     if (henka_texture_create_from_rgba8_with_descriptor(engine,2,1,pixels,&td,&atlas)!=HENKA_SUCCESS)
         goto cleanup;
     if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS || width<64 || height<64)
@@ -72,6 +74,32 @@ int main(void)
     if (henka_sprite2d_prepare(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},
         items,3,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
         frame.draw_count!=3 || frame.batch_count!=1) goto cleanup;
+    failure="canonical scene submission";
+    if (henka_scene_create(&scene)!=HENKA_SUCCESS ||
+        henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0U;i<3U;++i)
+    {
+        henka_entity entity=henka_scene_create_entity(scene);
+        henka_scene_sprite2d sprite={items[i].region,items[i].tint,items[i].texture_key,
+            items[i].material_key,items[i].layer,items[i].order};
+        if (entity==HENKA_INVALID_ENTITY ||
+            henka_scene_set_entity_transform(scene,entity,items[i].world)!=HENKA_SUCCESS ||
+            henka_scene_set_entity_sprite2d(scene,entity,&sprite)!=HENKA_SUCCESS) goto cleanup;
+    }
+    {
+        size_t required=0U;
+        henka_sprite2d_texture_binding invalid={99,atlas};
+        if (henka_engine_submit_scene_sprites2d(engine,scene,items,draws,batches,2,&binding,1,&required)!=HENKA_ERROR_LIMIT ||
+            required!=3U || engine->sprite2d_pending ||
+            henka_engine_submit_scene_sprites2d(engine,scene,items,draws,batches,3,&invalid,1,&required)!=HENKA_ERROR_ASSET_SOURCE ||
+            engine->sprite2d_pending ||
+            henka_engine_submit_scene_sprites2d(engine,scene,items,draws,batches,3,&binding,1,&required)!=HENKA_SUCCESS ||
+            required!=3U || !engine->sprite2d_pending) goto cleanup;
+        frame=engine->sprite2d_submission;
+        if (frame.draw_count!=3U || frame.batch_count!=1U ||
+            henka_engine_submit_scene_sprites2d(engine,scene,items,draws,batches,3,&binding,1,&required)!=HENKA_ERROR_INVALID_STATE ||
+            henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
+    }
     failure="queue ownership";
     if (henka_engine_submit_sprites2d(engine,&frame)!=HENKA_SUCCESS ||
         henka_engine_submit_sprites2d(engine,&frame)!=HENKA_ERROR_INVALID_STATE ||
@@ -107,6 +135,7 @@ int main(void)
     exit_code=0;
 cleanup:
     if (frame_active) (void)henka_renderer_abort_frame(engine->renderer);
+    if (scene) henka_scene_destroy(scene);
     if (atlas) henka_texture_destroy(atlas);
     if (engine) henka_engine_destroy(engine);
     if (exit_code) fprintf(stderr,"native sprite batch failed: %s\n",failure);

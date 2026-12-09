@@ -20,6 +20,30 @@
 #include "../engine/src/henka_internal.h"
 #include "../engine/src/scene/scene_internal.h"
 
+static void henka_test_sprite_prefab_capture_guard(void)
+{
+    henka_scene* scene = NULL;
+    henka_prefab* prefab = NULL;
+    henka_entity root, child;
+    const henka_scene_sprite2d sprite = {
+        {64,64,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},
+        {1,1,1,1},42,0,2,3};
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    root = henka_scene_create_entity(scene);
+    child = henka_scene_create_entity(scene);
+    HENKA_TEST_ASSERT(root != HENKA_INVALID_ENTITY && child != HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene,child,root,
+        HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_sprite2d(scene,child,&sprite) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene,root,&prefab) == HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(prefab == NULL);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_sprite2d(scene,child,NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene,root,&prefab) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(prefab != NULL);
+    henka_prefab_destroy(prefab);
+    henka_scene_destroy(scene);
+}
+
 static void henka_test_scene_capacity_growth(void)
 {
     enum
@@ -3013,6 +3037,7 @@ void henka_test_scene(void)
 
     henka_scene_destroy(scene);
 
+    henka_test_sprite_prefab_capture_guard();
     henka_test_scene_capacity_growth();
     henka_test_scene_revision_exhaustion();
     henka_test_scene_hierarchy();

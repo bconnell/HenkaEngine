@@ -27,4 +27,19 @@ typedef struct henka_sprite2d_submission {
 henka_result henka_engine_submit_sprites2d(
     henka_engine* engine, const henka_sprite2d_submission* submission);
 
+
+/* Collect the scene's canonical sprite components using its current camera
+ * and engine viewport, prepare sorted draws and queue a one-shot frame.
+ * All work arrays must have capacity for every scene sprite, including
+ * invisible ones. On LIMIT, required_count reports the needed capacity.
+ * Scratch arrays may change on other failures; the engine queue does not.
+ * Draws, batches and texture bindings are borrowed through frame end or
+ * cancellation. An already pending frame is rejected before scratch writes.
+ * Only the current unlit, caller-owned RGBA8 texture path is supported. */
+henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
+    const henka_scene* scene, henka_sprite2d_item* items,
+    henka_sprite2d_draw* draws, henka_sprite2d_batch* batches, size_t capacity,
+    const henka_sprite2d_texture_binding* textures, size_t texture_count,
+    size_t* required_count);
+
 #endif

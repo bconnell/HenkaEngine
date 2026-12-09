@@ -1003,6 +1003,11 @@ henka_result sandbox3d_scene_document_bridge_sync_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    /* Runtime sprite data is not representable in this document version. */
+    if (henka_scene_has_entity_sprite2d(bridge->scene,entity))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
     written = snprintf(
         candidate.name,
         sizeof(candidate.name),

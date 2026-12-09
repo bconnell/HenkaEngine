@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <henka/camera.h>
 #include <henka/scene2d.h>
+#include <henka/scene.h>
 
 /* The existing henka_camera is the sole camera authority. Screen coordinates
  * are framebuffer pixels from the top left, with integer pixel edges. */
@@ -119,6 +120,48 @@ henka_result henka_animation2d_step(const henka_animation2d_graph* graph,
     henka_sprite2d_event* events, size_t capacity, uint64_t* required_count,
     henka_animation2d_state* out_state, henka_animation2d_step_result* out_result);
 
+
+/* Sorted caller-owned region identities map animation frames to actual atlas
+ * geometry and texture keys. Resource lifetime remains with the caller.
+ * Applying a sample changes only the existing sprite's region and texture;
+ * tint, material, order and canonical transform are preserved. Missing or
+ * invalid bindings leave the scene and its revisions unchanged. */
+#define HENKA_ANIMATION2D_MAX_REGIONS 16384U
+typedef struct henka_animation2d_region_binding {
+    uint64_t region_id, texture_key;
+    henka_sprite2d_region region;
+} henka_animation2d_region_binding;
+henka_result henka_scene_apply_sprite2d_sample(henka_scene* scene, henka_entity entity,
+    const henka_sprite2d_sample* sample, const henka_animation2d_region_binding* bindings,
+    size_t binding_count);
+
+/* Start validates every graph frame against the sorted atlas registry,
+ * then applies the first sample via the canonical scene setter. Graph and
+ * bindings remain immutable and caller-owned until playback ends.
+ * Outputs must be disjoint from each other and from graph/registry storage. */
+henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample);
+/* Explicit timeline seek into the chosen state, with no transition or
+ * boundary event emission. Full graph/registry preflight and canonical
+ * scene update precede cursor publication; all uint64_t ticks are valid.
+ * A later step still enforces arithmetic overflow checks. */
+henka_result henka_scene_seek_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,uint64_t ticks,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample);
+/* Advance a successfully started graph on an explicit fixed tick.
+ * State/result/count publish only on scene update success (LIMIT from
+ * event capacity returns required_count alone). Scratch may change on
+ * later scene failure; consume events only on SUCCESS. NULL/0 suppresses
+ * event writes but still advances the scene and reports the count.
+ * All caller storage must be valid and disjoint from scene ownership. */
+henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,henka_animation2d_state* state,uint32_t flags,uint64_t delta_ticks,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_sprite2d_event* scratch,size_t capacity,uint64_t* required_count,henka_animation2d_step_result* out_result);
+
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
@@ -130,6 +173,14 @@ typedef struct henka_sprite2d_item {
     int32_t layer, order;
     bool visible;
 } henka_sprite2d_item;
+/* Extract the current canonical scene sprites in storage-slot order.
+ * NULL/0 measures required capacity. Validate every component's current
+ * world transform and geometry before any item writes. Visibility is the
+ * conjunction of scene visibility and renderer enablement. */
+henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
+
 typedef struct henka_sprite2d_vertex { henka_vec3 position; henka_vec2 uv; henka_vec4 tint; } henka_sprite2d_vertex;
 typedef struct henka_sprite2d_draw {
     henka_sprite2d_vertex vertices[4];

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <henka/memory.h>
+#include <henka/scene2d_runtime.h>
 
 #include "../core/checked.h"
 
@@ -2021,6 +2022,9 @@ static henka_result henka_scene_grow(henka_scene* scene)
 
     for (index = scene->entity_capacity; index < new_capacity; ++index)
     {
+        /* realloc does not initialize newly allocated entity slots. Start
+         * from a fully defined value before applying nonzero defaults. */
+        new_entities[index] = (henka_scene_entity_record){0};
         new_entities[index].active = false;
         new_entities[index].generation = 1U;
         new_entities[index].visible = true;
@@ -2391,6 +2395,8 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
             scene->entities[index].active = true;
             scene->entities[index].visible = true;
             scene->entities[index].renderer_enabled = true;
+            scene->entities[index].has_sprite2d = false;
+            scene->entities[index].sprite2d = (henka_scene_sprite2d){0};
             scene->entities[index].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
             scene->entities[index].parent = HENKA_INVALID_ENTITY;
             scene->entities[index].transform = henka_transform_identity();
@@ -2440,6 +2446,8 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     scene->entities[scene->entity_count].active = true;
     scene->entities[scene->entity_count].visible = true;
     scene->entities[scene->entity_count].renderer_enabled = true;
+    scene->entities[scene->entity_count].has_sprite2d = false;
+    scene->entities[scene->entity_count].sprite2d = (henka_scene_sprite2d){0};
     scene->entities[scene->entity_count].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
     scene->entities[scene->entity_count].parent = HENKA_INVALID_ENTITY;
     scene->entities[scene->entity_count].transform = henka_transform_identity();
@@ -2502,6 +2510,8 @@ void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
     }
 
     record->active = false;
+    record->has_sprite2d = false;
+    record->sprite2d = (henka_scene_sprite2d){0};
     henka_scene_advance_entity_generation(record);
     record->visible = true;
     record->renderer_enabled = true;
@@ -3048,6 +3058,110 @@ henka_result henka_scene_set_entity_selection_owner(
      * owner is irreversible through the public scene authority. */
     record->selection_owner = owner;
     henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+
+static henka_sprite2d_item henka_scene_sprite2d_item(const henka_scene_entity_record* record,
+    henka_entity entity, const henka_scene_sprite2d* sprite)
+{
+    henka_sprite2d_item item = {0};
+    item.world = record->transform;
+    item.region = sprite->region;
+    item.tint = sprite->tint;
+    item.entity_id = entity;
+    item.texture_key = sprite->texture_key;
+    item.material_key = sprite->material_key;
+    item.layer = sprite->layer;
+    item.order = sprite->order;
+    item.visible = record->visible && record->renderer_enabled;
+    return item;
+}
+
+static bool henka_scene_sprite2d_equal(const henka_scene_sprite2d* a,
+    const henka_scene_sprite2d* b)
+{
+    const henka_sprite2d_region* x = &a->region;
+    const henka_sprite2d_region* y = &b->region;
+    return a->texture_key == b->texture_key && a->material_key == b->material_key &&
+        a->layer == b->layer && a->order == b->order &&
+        a->tint.x == b->tint.x && a->tint.y == b->tint.y &&
+        a->tint.z == b->tint.z && a->tint.w == b->tint.w &&
+        x->texture_width == y->texture_width && x->texture_height == y->texture_height &&
+        x->x == y->x && x->y == y->y && x->width == y->width && x->height == y->height &&
+        x->pixels_per_unit == y->pixels_per_unit && x->pivot.x == y->pivot.x &&
+        x->pivot.y == y->pivot.y && x->flip_x == y->flip_x && x->flip_y == y->flip_y &&
+        x->texture_vertically_flipped == y->texture_vertically_flipped;
+}
+
+henka_result henka_scene_set_entity_sprite2d(henka_scene* scene, henka_entity entity,
+    const henka_scene_sprite2d* sprite)
+{
+    henka_scene_entity_record* record = henka_scene_get_entity_record(scene,entity);
+    if (record == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sprite != NULL)
+    {
+        henka_sprite2d_item item = henka_scene_sprite2d_item(record,entity,sprite);
+        henka_result result = henka_sprite2d_validate_item(&item);
+        if (result != HENKA_SUCCESS) return result;
+        if (record->has_sprite2d && henka_scene_sprite2d_equal(&record->sprite2d,sprite))
+            return HENKA_SUCCESS;
+    }
+    else if (!record->has_sprite2d) return HENKA_SUCCESS;
+
+    if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    record->sprite2d = sprite != NULL ? *sprite : (henka_scene_sprite2d){0};
+    record->has_sprite2d = sprite != NULL;
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+bool henka_scene_has_entity_sprite2d(const henka_scene* scene, henka_entity entity)
+{
+    const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene,entity);
+    return record != NULL && record->has_sprite2d;
+}
+
+henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_entity entity,
+    henka_scene_sprite2d* out_sprite)
+{
+    const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene,entity);
+    if (record == NULL || out_sprite == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!record->has_sprite2d) return HENKA_ERROR_INVALID_STATE;
+    *out_sprite = record->sprite2d;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count)
+{
+    size_t count = 0U;
+    if (scene == NULL || scene->destroyed || out_count == NULL ||
+        (items == NULL && capacity != 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0U; i < scene->entity_capacity; ++i)
+    {
+        const henka_scene_entity_record* record = &scene->entities[i];
+        henka_sprite2d_item item;
+        henka_result result;
+        if (!record->active || !record->has_sprite2d) continue;
+        if (count == HENKA_SPRITE2D_MAX_DRAWS) return HENKA_ERROR_LIMIT;
+        item = henka_scene_sprite2d_item(record,henka_scene_make_entity(i,record->generation),
+            &record->sprite2d);
+        result = henka_sprite2d_validate_item(&item);
+        if (result != HENKA_SUCCESS) return result;
+        ++count;
+    }
+    *out_count = count;
+    if (items == NULL) return HENKA_SUCCESS;
+    if (capacity < count) return HENKA_ERROR_LIMIT;
+    count = 0U;
+    for (size_t i = 0U; i < scene->entity_capacity; ++i)
+    {
+        const henka_scene_entity_record* record = &scene->entities[i];
+        if (!record->active || !record->has_sprite2d) continue;
+        items[count++] = henka_scene_sprite2d_item(record,
+            henka_scene_make_entity(i,record->generation),&record->sprite2d);
+    }
     return HENKA_SUCCESS;
 }
 
