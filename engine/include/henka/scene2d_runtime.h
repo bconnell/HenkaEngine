@@ -50,6 +50,75 @@ typedef struct henka_sprite2d_sample {
 henka_result henka_sprite2d_sample_clip(const henka_sprite2d_frame* frames, size_t count,
     henka_sprite2d_playback playback, uint64_t ticks, henka_sprite2d_sample* out_sample);
 
+
+/* Ordered clip boundary events in (previous_tick, current_tick].
+ * Entry events identify the newly entered frame, including loop wraps;
+ * a one-shot emits a single completion at its duration, retaining its
+ * final frame. Tick zero is not emitted: sample it when starting a clip.
+ * NULL/0 counts exactly even for very large intervals. Output is bounded
+ * and transactional; on LIMIT, required_count is still returned.
+ * Frame input and both output buffers must be disjoint; keep frame input
+ * immutable for the duration of the call. */
+#define HENKA_SPRITE2D_MAX_EVENTS 65536U
+typedef struct henka_sprite2d_event {
+    uint64_t tick, region_id;
+    size_t frame_index;
+    bool reverse, finished;
+} henka_sprite2d_event;
+henka_result henka_sprite2d_clip_events(const henka_sprite2d_frame* frames, size_t count,
+    henka_sprite2d_playback playback, uint64_t previous_tick, uint64_t current_tick,
+    henka_sprite2d_event* events, size_t capacity, uint64_t* required_count);
+
+
+/* Immutable caller-owned animation graph. State IDs are nonzero and
+ * sorted; transitions refer to exact IDs. Conditions are level-triggered
+ * bit masks supplied by gameplay. Higher priority wins, ties use authored
+ * order. At most one transition is evaluated at the beginning of each
+ * explicit fixed tick; no implicit chains or hidden clocks. */
+#define HENKA_ANIMATION2D_MAX_STATES 256U
+#define HENKA_ANIMATION2D_MAX_TRANSITIONS 4096U
+#define HENKA_ANIMATION2D_MAX_TOTAL_FRAMES 16384U
+typedef struct henka_animation2d_state_def {
+    uint64_t id;
+    const henka_sprite2d_frame* frames;
+    size_t frame_count;
+    henka_sprite2d_playback playback;
+} henka_animation2d_state_def;
+typedef struct henka_animation2d_transition {
+    uint64_t from_id, to_id, minimum_ticks;
+    uint32_t required_flags, forbidden_flags;
+    int32_t priority;
+    bool require_finished;
+} henka_animation2d_transition;
+typedef struct henka_animation2d_graph {
+    const henka_animation2d_state_def* states;
+    size_t state_count;
+    const henka_animation2d_transition* transitions;
+    size_t transition_count;
+} henka_animation2d_graph;
+typedef struct henka_animation2d_state {
+    uint64_t state_id, elapsed_ticks;
+} henka_animation2d_state;
+typedef struct henka_animation2d_step_result {
+    uint64_t previous_id, current_id;
+    bool transitioned;
+    henka_sprite2d_sample entry, sample;
+} henka_animation2d_step_result;
+/* Validate the whole graph, then start the requested state at tick zero.
+ * No output mutation on failure. */
+henka_result henka_animation2d_start(const henka_animation2d_graph* graph, uint64_t state_id,
+    henka_animation2d_state* out_state, henka_sprite2d_sample* out_sample);
+/* Evaluate conditions at the start of a nonzero fixed tick and advance
+ * only the selected clip by delta_ticks. Events are local to that clip;
+ * a transition's tick-zero entry is reported separately. Completion can
+ * trigger a transition on the following tick. On LIMIT, only required_count
+ * changes. NULL/0 previews count and candidate state, without event writes.
+ * Graph, input and output storage must be stable and disjoint. */
+henka_result henka_animation2d_step(const henka_animation2d_graph* graph,
+    const henka_animation2d_state* state, uint32_t flags, uint64_t delta_ticks,
+    henka_sprite2d_event* events, size_t capacity, uint64_t* required_count,
+    henka_animation2d_state* out_state, henka_animation2d_step_result* out_result);
+
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U

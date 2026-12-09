@@ -2400,14 +2400,10 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                         26.0f};
                     if (path_editor_open_scene)
                     {
-                        const double startup_button_width =
-                            open_scene_uses_second_button_row
-                                ? fmin(96.0, row_width)
-                                : open_button_width;
+                        const double startup_button_width = open_button_width;
                         candidate.path_set_startup_button = (henka_ui_rect){
                             (float)(open_scene_uses_second_button_row
-                                ? row_x + (row_width - startup_button_width) *
-                                    0.5
+                                ? form_button_x
                                 : candidate.path_confirm_button.x +
                                     open_button_width + compact_gap),
                             (float)(open_scene_uses_second_button_row
@@ -2421,6 +2417,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                         if (scene_catalog_fits)
                         {
                             const double refresh_width = 68.0;
+                            const double delete_width = 64.0;
                             const double pager_button_width = 52.0;
                             const double catalog_y = row_y +
                                 catalog_first_row_offset;
@@ -2438,8 +2435,19 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                                         compact_gap),
                                     (float)(row_y + catalog_status_offset),
                                     (float)(row_width - refresh_width -
-                                        compact_gap),
+                                        compact_gap -
+                                        (path_editor_open_scene
+                                            ? delete_width + compact_gap
+                                            : 0.0)),
                                     24.0f};
+                            if (path_editor_open_scene)
+                            {
+                                candidate.path_delete_button = (henka_ui_rect){
+                                    row_x + (float)(row_width - delete_width),
+                                    (float)(row_y + catalog_status_offset),
+                                    (float)delete_width,
+                                    24.0f};
+                            }
                             candidate.path_catalog_visible_entry_count =
                                 SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS;
                             for (catalog_row = 0U;
@@ -2578,7 +2586,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                  candidate.path_editor_move_scene ||
                  candidate.path_editor_duplicate_scene))
             {
-                henka_ui_rect catalog_controls[13];
+                henka_ui_rect catalog_controls[14];
                 size_t catalog_control_count = 0U;
                 size_t control_index;
                 size_t prior_index;
@@ -2587,7 +2595,11 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                         candidate.path_catalog_status_label) ||
                     (candidate.path_editor_open_scene &&
                      !sandbox3d_editor_layout_rect_has_area(
-                        candidate.path_set_startup_button)))
+                        candidate.path_set_startup_button)) ||
+                    (candidate.path_editor_open_scene &&
+                     candidate.path_catalog_visible_entry_count > 0U &&
+                     !sandbox3d_editor_layout_rect_has_area(
+                        candidate.path_delete_button)))
                 {
                     return HENKA_ERROR_NUMERIC_RANGE;
                 }
@@ -2619,10 +2631,13 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                     candidate.path_field;
                 catalog_controls[catalog_control_count++] =
                     candidate.path_confirm_button;
-                if (candidate.path_editor_open_scene)
+                if (candidate.path_editor_open_scene &&
+                    candidate.path_catalog_visible_entry_count > 0U)
                 {
                     catalog_controls[catalog_control_count++] =
                         candidate.path_set_startup_button;
+                    catalog_controls[catalog_control_count++] =
+                        candidate.path_delete_button;
                 }
                 catalog_controls[catalog_control_count++] =
                     candidate.path_catalog_status_label;

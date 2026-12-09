@@ -2111,7 +2111,7 @@ void henka_test_sandbox3d_editor_layout(void)
             {
                 sandbox3d_editor_details_scene_actions_layout catalog_layout =
                     {0};
-                henka_ui_rect catalog_controls[13];
+                henka_ui_rect catalog_controls[14];
                 size_t control_count = 0U;
                 size_t control_index;
                 size_t prior_index;
@@ -2145,6 +2145,8 @@ void henka_test_sandbox3d_editor_layout(void)
                 catalog_controls[control_count++] =
                     catalog_layout.path_set_startup_button;
                 catalog_controls[control_count++] =
+                    catalog_layout.path_delete_button;
+                catalog_controls[control_count++] =
                     catalog_layout.path_refresh_catalog_button;
                 catalog_controls[control_count++] =
                     catalog_layout.path_catalog_status_label;
@@ -2160,9 +2162,15 @@ void henka_test_sandbox3d_editor_layout(void)
                     catalog_layout.path_catalog_page_label;
                 catalog_controls[control_count++] =
                     catalog_layout.path_catalog_next_button;
-                HENKA_TEST_ASSERT(control_count == 13U);
+                HENKA_TEST_ASSERT(control_count == 14U);
                 HENKA_TEST_ASSERT(
                     catalog_layout.path_set_startup_button.width >= 64.0f);
+                HENKA_TEST_ASSERT(
+                    catalog_layout.path_delete_button.width >= 64.0f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(
+                    catalog_layout.path_delete_button.y,
+                    catalog_layout.path_catalog_status_label.y,
+                    0.001f);
                 for (control_index = 0U;
                      control_index < control_count;
                      ++control_index)
@@ -2370,6 +2378,8 @@ void henka_test_sandbox3d_editor_layout(void)
                 HENKA_TEST_ASSERT(henka_test_rect_is_contained(
                     narrow_layout.action_row,
                     narrow_layout.path_set_startup_button));
+                HENKA_TEST_ASSERT(henka_test_rect_is_empty(
+                    narrow_layout.path_delete_button));
                 HENKA_TEST_ASSERT(
                     narrow_layout.path_set_startup_button.width >= 64.0f);
                 HENKA_TEST_ASSERT_FLOAT_CLOSE(
@@ -2463,6 +2473,8 @@ void henka_test_sandbox3d_editor_layout(void)
                         short_layout.path_refresh_catalog_button));
                     HENKA_TEST_ASSERT(henka_test_rect_is_empty(
                         short_layout.path_catalog_entry_buttons[0]));
+                    HENKA_TEST_ASSERT(henka_test_rect_is_empty(
+                        short_layout.path_delete_button));
                     HENKA_TEST_ASSERT(!henka_test_rect_is_empty(
                         short_layout.path_catalog_status_label));
                     HENKA_TEST_ASSERT(henka_test_rect_is_empty(
