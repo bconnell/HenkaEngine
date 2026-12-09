@@ -14,7 +14,7 @@ This track is explicitly sampled by the application. It is not an implicit clock
 - Persist and edit weather tracks through a defined authored asset boundary.
 - Verify runtime timeline playback in native renderer and editor, including cloud/IBL/shadow coherence.
 - Measure sky rendering cost and resource budgets; no new claims of visual or performance acceptance.
-- Reconcile existing stack with current main via Codex; no direct main modifications or additional CI.
+- Reconcile the candidate with current main and validate the integrated changes before promotion.
 
 ## Persistent weather assets and explicit playback
 
