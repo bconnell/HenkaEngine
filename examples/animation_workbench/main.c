@@ -3,6 +3,7 @@
 #include <henka/ui.h>
 #include <henka/sprite2d_renderer.h>
 #include "clip_draft.h"
+#include "numeric_fields.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -45,21 +46,6 @@ static void fields(workbench* s)
 {
     (void)snprintf(s->tick_text,sizeof(s->tick_text),"%" PRIu64,s->tick);
     (void)snprintf(s->duration_text,sizeof(s->duration_text),"%" PRIu32,s->clip.frames[s->selected].duration_ticks);
-}
-static bool parse_uint(const char* text,size_t capacity,uint64_t maximum,uint64_t* out)
-{
-    uint64_t n=0U;
-    if (!text[0]) return false;
-    for (size_t i=0U;i<capacity;++i)
-    {
-        const char c=text[i];
-        if (!c) { *out=n; return true; }
-        if (c<'0' || c>'9') return false;
-        const uint64_t digit=(uint64_t)(c-'0');
-        if (digit>maximum || n>(maximum-digit)/10U) return false;
-        n=n*10U+digit;
-    }
-    return false;
 }
 static henka_result preview(workbench* s,const clip_draft* candidate,uint64_t tick)
 {
@@ -179,7 +165,7 @@ static void panel(workbench* s,float height)
     if (button(s,232,179,76,"seek","Seek"))
     {
         uint64_t tick;
-        if (parse_uint(s->tick_text,sizeof(s->tick_text),clip_draft_last(&s->clip),&tick))
+        if (clip_parse_uint(s->tick_text,sizeof(s->tick_text),clip_draft_last(&s->clip),&tick))
         { pause_preview(s); if (seek(s,tick,true)) report(s,"Tick selected",HENKA_SUCCESS); }
         else report(s,"Tick outside clip",HENKA_ERROR_INVALID_ARGUMENT);
     }
@@ -207,7 +193,7 @@ static void panel(workbench* s,float height)
     if (button(s,232,322,76,"duration","Apply"))
     {
         uint64_t ticks;
-        if (parse_uint(s->duration_text,sizeof(s->duration_text),UINT32_MAX,&ticks) && ticks)
+        if (clip_parse_uint(s->duration_text,sizeof(s->duration_text),UINT32_MAX,&ticks) && ticks)
         { clip_draft c=s->clip; c.frames[s->selected].duration_ticks=(uint32_t)ticks; publish(s,&c,s->selected,"Duration changed"); }
         else report(s,"Invalid duration",HENKA_ERROR_INVALID_ARGUMENT);
     }
