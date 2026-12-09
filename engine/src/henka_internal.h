@@ -821,6 +821,7 @@ void henka_opengl_renderer_get_ibl_diagnostics(
     bool* out_ready,
     char* out_failure,
     size_t failure_capacity);
+bool henka_opengl_renderer_moon_shadow_active(const struct henka_renderer* renderer);
 void henka_opengl_renderer_get_dynamic_ibl_diagnostics(
     const struct henka_renderer* renderer, bool* out_ready, uint64_t* out_updates);
 void henka_opengl_renderer_get_temporal_diagnostics(

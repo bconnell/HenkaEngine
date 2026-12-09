@@ -66,6 +66,11 @@ function Test-RendererFramebufferStateContract {
         $missing.Add('vertex-array restoration on both success and failure')
     }
 
+    # Draw/read selections belong to the original framebuffer.
+    if ($build -match 'glDrawBuffer\(\(GLenum\)previous_draw_buffer\)' -or
+        $build -match 'glReadBuffer\(\(GLenum\)previous_read_buffer\)') {
+        $missing.Add('unsafe single-buffer restoration after FBO rebind')
+    }
     return $missing
 }
 
@@ -90,6 +95,18 @@ foreach ($negativeCase in $negativeCases) {
     $negativeMissing = Test-RendererFramebufferStateContract -Source $negative
     if ($negativeMissing.Count -eq 0) {
         throw "Framebuffer-state negative control unexpectedly passed: $($negativeCase.Name)."
+    }
+}
+
+$unsafeCases = @(
+    @{ Needle = 'g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)previous_draw_framebuffer);'; Bad = 'glDrawBuffer((GLenum)previous_draw_buffer);' },
+    @{ Needle = 'g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_framebuffer);'; Bad = 'glReadBuffer((GLenum)previous_read_buffer);' }
+)
+foreach ($case in $unsafeCases) {
+    $unsafe = $renderer.Replace($case.Needle, ($case.Needle + ' ' + $case.Bad))
+    if ($unsafe -ceq $renderer) { throw 'Could not construct unsafe framebuffer negative control.' }
+    if ('unsafe single-buffer restoration after FBO rebind' -notin @(Test-RendererFramebufferStateContract -Source $unsafe)) {
+        throw 'Unsafe framebuffer restoration negative control unexpectedly passed.'
     }
 }
 

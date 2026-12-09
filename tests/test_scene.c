@@ -2557,6 +2557,43 @@ void henka_test_scene(void)
     HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.time_of_day_hours, 8.4f, 0.0001f);
     {
+        henka_scene_precipitation_desc weather = {0};
+        henka_scene_precipitation_desc read_weather = {0};
+        henka_scene* weather_clone = NULL;
+        uint64_t revision = henka_scene_get_render_revision(scene);
+        HENKA_TEST_ASSERT(henka_scene_get_precipitation(scene, &read_weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, 1.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+        weather.rain = 1.0f;
+        weather.snow = 0.5f;
+        weather.wind = (henka_vec2){2.0f, -3.0f};
+        weather.storm_strength = 0.4f;
+        weather.storm_phase = 15.5f;
+        HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, 1.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_precipitation(scene, &read_weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain_offset.x, 2.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain_offset.y, 238.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.snow_offset.y, 254.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.snow_offset.z, 253.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.storm_phase, 0.5f, 0.0001f);
+        HENKA_TEST_ASSERT(henka_scene_clone(scene, &weather_clone) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, -1.0f) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_precipitation(scene, &read_weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain_offset.y, 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.storm_phase, 15.5f, 0.0001f);
+        HENKA_TEST_ASSERT(henka_scene_get_precipitation(weather_clone, &read_weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.storm_phase, 0.5f, 0.0001f);
+        henka_scene_destroy(weather_clone);
+        revision = henka_scene_get_render_revision(scene);
+        weather.snow = NAN;
+        HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, 86401.0f) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+        HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, (henka_scene_precipitation_desc){0}) == HENKA_SUCCESS);
+    }
+    {
         henka_scene_environment_desc weather = environment;
         uint64_t weather_revision;
         weather.clouds = henka_scene_cloud_default();
@@ -2663,6 +2700,7 @@ void henka_test_scene(void)
                 /* Both celestial descriptors use incident light directions.
                  * At midnight the opposite moon must illuminate from above. */
                 HENKA_TEST_ASSERT(read_environment.moon.direction.y < -0.95f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(scene->light_intensity, 0.0f, 0.0001f);
             }
         }
         invalid_environment = read_environment;

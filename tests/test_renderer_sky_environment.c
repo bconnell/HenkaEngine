@@ -54,6 +54,54 @@ static bool render_sky_sample(
     return henka_renderer_end_frame(renderer) == HENKA_SUCCESS;
 }
 
+#define HENKA_WEATHER_TEST_SIDE 64
+#define HENKA_WEATHER_TEST_BYTES (HENKA_WEATHER_TEST_SIDE * HENKA_WEATHER_TEST_SIDE * 4)
+
+static bool render_weather_patch(
+    henka_renderer* renderer, const henka_scene* scene,
+    unsigned char rgba[HENKA_WEATHER_TEST_BYTES])
+{
+    GLint previous_read_buffer = GL_BACK;
+    if (henka_renderer_begin_frame(renderer) != HENKA_SUCCESS)
+        return false;
+    henka_renderer_clear_frame(renderer);
+    if (henka_renderer_draw_scene(renderer, scene) != HENKA_SUCCESS ||
+        renderer->framebuffer_width < HENKA_WEATHER_TEST_SIDE ||
+        renderer->framebuffer_height < HENKA_WEATHER_TEST_SIDE)
+    {
+        (void)henka_renderer_abort_frame(renderer);
+        return false;
+    }
+    glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);
+    glReadBuffer(GL_BACK);
+    glReadPixels((renderer->framebuffer_width - HENKA_WEATHER_TEST_SIDE) / 2,
+        (renderer->framebuffer_height - HENKA_WEATHER_TEST_SIDE) / 2,
+        HENKA_WEATHER_TEST_SIDE, HENKA_WEATHER_TEST_SIDE,
+        GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glReadBuffer((GLenum)previous_read_buffer);
+    if (glGetError() != GL_NO_ERROR)
+    {
+        (void)henka_renderer_abort_frame(renderer);
+        return false;
+    }
+    return henka_renderer_end_frame(renderer) == HENKA_SUCCESS;
+}
+
+static size_t changed_weather_pixels(
+    const unsigned char left[HENKA_WEATHER_TEST_BYTES],
+    const unsigned char right[HENKA_WEATHER_TEST_BYTES])
+{
+    size_t changed = 0U;
+    for (size_t index = 0U; index < HENKA_WEATHER_TEST_BYTES; index += 4U)
+    {
+        if (abs((int)left[index] - (int)right[index]) > 4 ||
+            abs((int)left[index + 1U] - (int)right[index + 1U]) > 4 ||
+            abs((int)left[index + 2U] - (int)right[index + 2U]) > 4)
+            ++changed;
+    }
+    return changed;
+}
+
 static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
 {
     sky_test_context* context = user_data;
@@ -272,6 +320,50 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             goto cleanup;
         }
     }
+    failure = "moon owns night directional shadows";
+    environment.clouds.enabled = false;
+    environment.sun.enabled = true;
+    environment.sun.manual_direction = false;
+    environment.sun.intensity = 3.0f;
+    environment.moon.enabled = true;
+    environment.moon.manual_direction = false;
+    environment.moon.intensity = 0.2f;
+    environment.time_of_day_hours = 0.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        !henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    failure = "sun owns daytime directional shadows";
+    environment.time_of_day_hours = 12.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    failure = "disabled moon cannot own directional shadows";
+    environment.time_of_day_hours = 0.0f;
+    environment.moon.enabled = false;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    failure = "storm presentation and reset";
+    {
+        henka_scene_precipitation_desc weather = {0};
+        unsigned char clear_pixel[4] = {0};
+        unsigned char flash_pixel[4] = {0};
+        weather.storm_strength = 1.0f;
+        weather.storm_phase = 4.3f;
+        if (!render_sky_sample(engine->renderer, scene, clear_pixel, &ibl_ready) ||
+            henka_scene_set_precipitation(scene, weather) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, flash_pixel, &ibl_ready) ||
+            flash_pixel[0] <= clear_pixel[0] + 5U ||
+            henka_scene_set_precipitation(scene, (henka_scene_precipitation_desc){0}) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        for (channel = 0U; channel < 3U; ++channel)
+            if (abs((int)clear_pixel[channel] - (int)sample[channel]) > 2)
+                goto cleanup;
+    }
     environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
     failure = "live IBL mode switch release";
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
@@ -281,6 +373,42 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         bool live_ready = true;
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, NULL);
         if (live_ready || ibl_ready) goto cleanup;
+    }
+    failure = "visible precipitation and motion";
+    {
+        unsigned char clear[HENKA_WEATHER_TEST_BYTES];
+        unsigned char rain[HENKA_WEATHER_TEST_BYTES];
+        unsigned char moved[HENKA_WEATHER_TEST_BYTES];
+        unsigned char snow[HENKA_WEATHER_TEST_BYTES];
+        henka_scene_precipitation_desc weather = {0};
+        camera.position = (henka_vec3){0.0f, 0.0f, 0.0f};
+        camera.pitch_radians = 0.0f;
+        environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
+        environment.ground_color = (henka_vec3){0.05f, 0.05f, 0.05f};
+        environment.horizon_color = environment.ground_color;
+        environment.zenith_color = environment.ground_color;
+        if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+            henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, clear))
+            goto cleanup;
+        weather.rain = 1.0f;
+        if (henka_scene_set_precipitation(scene, weather) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, rain) ||
+            changed_weather_pixels(clear, rain) < 8U ||
+            henka_scene_advance_precipitation(scene, 0.013f) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, moved) ||
+            changed_weather_pixels(rain, moved) < 8U)
+            goto cleanup;
+        weather.rain = 0.0f;
+        weather.snow = 1.0f;
+        if (henka_scene_set_precipitation(scene, weather) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, snow) ||
+            changed_weather_pixels(clear, snow) < 8U ||
+            changed_weather_pixels(rain, snow) < 8U ||
+            henka_scene_set_precipitation(scene, (henka_scene_precipitation_desc){0}) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, moved) ||
+            changed_weather_pixels(clear, moved) != 0U)
+            goto cleanup;
     }
     context->passed = 1;
 

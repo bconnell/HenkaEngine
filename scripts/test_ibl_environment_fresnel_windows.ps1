@@ -10,7 +10,7 @@ function Test-EnvironmentTransmissionFresnel {
 
     return [regex]::IsMatch(
         $Source,
-        '(?s)sampleEnvironment\(transmissionDirection\).*?\(1\.0\s*-\s*environmentFresnel\)')
+        '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*surfaceTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)')
 }
 
 $shaderPath = Join-Path $RepositoryRoot 'assets/shaders/basic_lit.frag'
