@@ -168,10 +168,10 @@ jobs:
           $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaSandbox3D"
           .\scripts\install_windows_software_opengl.ps1 -SourceDirectory "$env:HENKA_CI_SOFTWARE_OPENGL_ROOT" -TargetDirectory $packageRoot
 
-      - name: Verify packaged product-startup Add Cube and Game Authoring
+      - name: Verify packaged runtime smoke and stress
         shell: powershell
-        timeout-minutes: 6
-        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ProductStartupPrimitiveOnly
+        timeout-minutes: 12
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive
 
       - name: Verify visible native modeling workflow
         shell: powershell
