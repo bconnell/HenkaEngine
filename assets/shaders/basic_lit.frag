@@ -56,6 +56,9 @@ uniform vec3 environmentMoonDirection;
 uniform vec3 environmentMoonColor;
 uniform float environmentMoonIntensity;
 uniform float environmentMoonAngularRadius;
+uniform bool environmentStarsEnabled;
+uniform float environmentStarsIntensity;
+uniform float environmentStarsRotation;
 uniform sampler2D environmentTexture;
 uniform bool useEnvironmentTexture;
 uniform float environmentRotation;
@@ -657,6 +660,21 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     return max(sky * trans + light, vec3(0.0));
 }
 
+float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float intensity, float rotation)
+{
+    if (!enabled || intensity <= 0.0) return 0.0;
+    float up = clamp(direction.y, -1.0, 1.0);
+    float night = 1.0 - smoothstep(-0.10, 0.10, sunVector.y);
+    if (night <= 0.0 || up <= 0.0) return 0.0;
+    float a = mod(rotation, 2.0 * PI);
+    float c = cos(a), s = sin(a);
+    vec3 starCell = vec3(c * direction.x + s * direction.z, direction.y,
+        -s * direction.x + c * direction.z) * 96.0;
+    float star = step(0.9975, starHash(floor(starCell)));
+    return star * max(intensity, 0.0) * night * smoothstep(0.0, 0.08, up);
+}
+
 vec3 sampleProceduralEnvironment(vec3 direction)
 {
     float up = clamp(direction.y, -1.0, 1.0);
@@ -680,6 +698,8 @@ vec3 sampleProceduralEnvironment(vec3 direction)
     float moonHalo = pow(max(dot(direction, moonVector), 0.0), 24.0) * 0.02;
     sky += (moonDisc + moonHalo) * max(environmentMoonIntensity, 0.0) *
         max(environmentMoonColor, vec3(0.0)) * smoothstep(-0.02, 0.02, moonVector.y);
+    sky += vec3(evaluateStarRadiance(direction, sunVector, environmentStarsEnabled,
+        environmentStarsIntensity, environmentStarsRotation));
     return cloudComposite(sky, vec3(0.0), direction, sunVector,
         environmentSunColor * environmentSunIntensity,
         safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0)),

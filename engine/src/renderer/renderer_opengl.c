@@ -1607,6 +1607,7 @@ static void henka_add_optional_shader_locations(
         "iblDiagnosticPrefilterLod", "useIBL",
         "iblDiagnosticMode", "useDynamicIBL", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape",
         "environmentCloudMotion", "environmentAerialDensity",
+        "environmentStarsEnabled", "environmentStarsIntensity", "environmentStarsRotation",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
         "useReflectionProbeBoxProjection", "reflectionProbeMapSecondary",
         "useReflectionProbeMapSecondary", "reflectionProbePositionSecondary",
@@ -4297,6 +4298,19 @@ static henka_result henka_opengl_create_render_programs(
         "#version 330 core\n"
         "in vec2 uv; uniform vec4 cloudShape; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n"
         "float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }\n"
+        "float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float intensity, float rotation)\n"
+        "{\n"
+        "    if (!enabled || intensity <= 0.0) return 0.0;\n"
+        "    float up = clamp(direction.y, -1.0, 1.0);\n"
+        "    float night = 1.0 - smoothstep(-0.10, 0.10, sunVector.y);\n"
+        "    if (night <= 0.0 || up <= 0.0) return 0.0;\n"
+        "    float a = mod(rotation, 2.0 * PI);\n"
+        "    float c = cos(a), s = sin(a);\n"
+        "    vec3 starCell = vec3(c * direction.x + s * direction.z, direction.y,\n"
+        "        -s * direction.x + c * direction.z) * 96.0;\n"
+        "    float star = step(0.9975, starHash(floor(starCell)));\n"
+        "    return star * max(intensity, 0.0) * night * smoothstep(0.0, 0.08, up);\n"
+        "}\n"
         "vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,\n"
         "    vec4 parameters, vec4 optics, vec3 groundAlbedo, float horizonIntensity)\n"
         "{\n"
@@ -4434,7 +4448,7 @@ static henka_result henka_opengl_create_render_programs(
         "    }\n"
         "    return max(sky * trans + light, vec3(0.0));\n"
         "}\n"
-        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); float night=1.0-smoothstep(-0.10,0.10,sunVector.y); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonChord=2.0*sin(max(moonAngularRadius,0.0001)*0.5); float moonDisc=1.0-smoothstep(moonChord*0.8,moonChord*1.2,length(direction-moonVector)); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc+moonHalo)*max(moonIntensity,0.0)*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); if(starsEnabled){ float a=mod(starsRotation,2.0*PI); float c=cos(a),s=sin(a); vec3 starCell=vec3(c*direction.x+s*direction.z,direction.y,-s*direction.x+c*direction.z)*96.0; float star=step(0.9975,starHash(floor(starCell))); sky+=vec3(star*max(starsIntensity,0.0)*night*smoothstep(0.0,0.08,up)); } return cloudComposite(max(sky,vec3(0.0)),cloudOrigin,direction,sunVector,sunColor*sunIntensity,moonVector,moonColor*moonIntensity,cloudShape,cloudMotion,12); }\n"
+        "vec3 proceduralSky(vec3 direction, vec3 gradient){ float up=clamp(direction.y,-1.0,1.0); vec3 sunVector=normalize(-sunDirection); vec3 sky=evaluateSkyAtmosphere(direction,gradient,sunVector,atmosphereParameters,atmosphereOptics,atmosphereGroundAlbedo,horizonIntensity); float sunFacing=max(dot(direction,sunVector),0.0); float sunChord=2.0*sin(max(sunAngularRadius,0.0001)*0.5); float disc=1.0-smoothstep(sunChord*0.8,sunChord*1.2,length(direction-sunVector)); float halo=pow(sunFacing,32.0)*0.035; sky+=(disc+halo)*max(sunIntensity,0.0)*max(sunColor,vec3(0.0))*smoothstep(-0.02,0.02,sunVector.y)*smoothstep(-0.01,0.01,up); vec3 moonVector=length(moonDirection)>0.0001?normalize(-moonDirection):vec3(0.0,1.0,0.0); float moonFacing=max(dot(direction,moonVector),0.0); float moonChord=2.0*sin(max(moonAngularRadius,0.0001)*0.5); float moonDisc=1.0-smoothstep(moonChord*0.8,moonChord*1.2,length(direction-moonVector)); float moonHalo=pow(moonFacing,24.0)*0.02; sky+=(moonDisc+moonHalo)*max(moonIntensity,0.0)*max(moonColor,vec3(0.0))*smoothstep(-0.02,0.02,moonVector.y); sky+=vec3(evaluateStarRadiance(direction,sunVector,starsEnabled,starsIntensity,starsRotation)); return cloudComposite(max(sky,vec3(0.0)),cloudOrigin,direction,sunVector,sunColor*sunIntensity,moonVector,moonColor*moonIntensity,cloudShape,cloudMotion,12); }\n"
         "void main(){ vec2 ndc=uv*2.0-1.0; vec3 direction=normalize(skyForward+skyRight*(ndc.x*skyRayScale.x)+skyUp*(ndc.y*skyRayScale.y)); float height=clamp(direction.y*0.5+0.5,0.0,1.0); float horizon=smoothstep(0.04,0.48,height); vec3 lower=mix(groundColor,horizonColor,horizon); vec3 gradient=mix(lower,zenithColor,smoothstep(0.48,1.0,height)); vec3 color=gradient; if(environmentMode==2){ color=proceduralSky(direction,gradient); } else if(environmentMode==1){ if(useIBLCube){ color=texture(environmentCube,direction).rgb; } else if(useEnvironmentTexture){ float longitude=atan(direction.z,direction.x)/(2.0*PI)+0.5+environmentRotation/(2.0*PI); float latitude=acos(clamp(direction.y,-1.0,1.0))/PI; color=texture(environmentTexture,vec2(fract(longitude),latitude)).rgb; } } outColor=vec4(clamp(color*max(intensity,0.0),vec3(0.0),vec3(65504.0)),1.0); }\n";
     static const char* shadow_vertex =
         "#version 330 core\n"
@@ -7960,6 +7974,10 @@ henka_result henka_opengl_renderer_draw_scene(
             policy.use_scene_lighting && scene->environment.moon.enabled
                 ? scene->environment.moon.intensity
                 : 0.0f);
+        henka_set_uniform_bool(program, "environmentStarsEnabled",
+            policy.use_scene_environment && scene->environment.stars.enabled);
+        henka_set_uniform_float(program, "environmentStarsIntensity", scene->environment.stars.intensity);
+        henka_set_uniform_float(program, "environmentStarsRotation", scene->environment.stars.rotation);
         henka_set_uniform_int(program, "environmentTexture", 6);
         henka_set_uniform_bool(
             program,
