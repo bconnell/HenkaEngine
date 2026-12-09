@@ -1,0 +1,6 @@
+add_executable(henka_animation_workbench main.c)
+target_link_libraries(henka_animation_workbench PRIVATE henka)
+if(NOT MSVC)
+    target_link_libraries(henka_animation_workbench PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_animation_workbench)
