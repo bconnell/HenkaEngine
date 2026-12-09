@@ -134,6 +134,10 @@ endif()
 henka_enable_project_warnings(henka_celestial_clock_tests)
 add_test(NAME henka_celestial_clock_tests COMMAND henka_celestial_clock_tests)
 
+add_executable(henka_weather_timeline_view_tests test_weather_timeline_view.c)
+henka_enable_project_warnings(henka_weather_timeline_view_tests)
+add_test(NAME henka_weather_timeline_view_tests COMMAND henka_weather_timeline_view_tests)
+
 add_executable(henka_scene_document_tests
     test_scene_document.c
 )

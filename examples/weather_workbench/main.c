@@ -2,12 +2,13 @@
 #include <henka/input.h>
 #include <henka/ui.h>
 #include <henka/weather_track.h>
+#include "timeline_view.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #define PANEL_WIDTH 290.0f
-#define PANEL_CONTENT 810.0
+#define PANEL_CONTENT 870.0
 typedef struct weather_workbench {
     henka_scene* scene;
     henka_ui_context* ui;
@@ -192,12 +193,50 @@ static void label(weather_workbench* s,float y,float height,const char* value)
     const float top=y-s->scroll;
     if (top>=40 && top+18<=height-26) (void)henka_ui_label(s->ui,10,top,1,value);
 }
+static void timeline(weather_workbench* s,float y,float height)
+{
+    const float top = y - s->scroll;
+    const henka_ui_rect bar = {10.0f,top,PANEL_WIDTH-20.0f,30.0f};
+    const bool visible = top >= 40.0f && top + bar.height <= height - 26.0f;
+    const henka_vec2 pointer = henka_ui_get_mouse_position(s->ui);
+    henka_ui_interaction_state interaction = {0};
+    if (henka_ui_custom_interaction(s->ui,"weather_timeline_scrub",
+            visible && henka_ui_rect_contains(bar,pointer),true,&interaction) != HENKA_SUCCESS ||
+        !visible || s->track.count == 0U)
+        return;
+    const uint64_t last = weather_timeline_last_tick(
+        s->track.keys[s->track.count-1U].tick,s->track.loop_period);
+    if ((interaction.pressed || interaction.held || interaction.released) && isfinite(pointer.x))
+    {
+        const double fraction = fmax(0.0,fmin(1.0,((double)pointer.x-bar.x)/bar.width));
+        const uint32_t step = (uint32_t)floor(fraction * WEATHER_TIMELINE_STEPS + 0.5);
+        const uint64_t tick = weather_timeline_tick(last,step);
+        if (interaction.pressed || tick != s->player.tick) seek(s,tick);
+    }
+    (void)henka_ui_overlay_rect(s->ui,bar,(henka_vec4){0.13f,0.17f,0.22f,1.0f});
+    (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){bar.x+2.0f,top+14.0f,bar.width-4.0f,2.0f},
+        (henka_vec4){0.39f,0.46f,0.54f,1.0f});
+    for (size_t i=0U;i<s->track.count;++i)
+    {
+        const double fraction = last ? (double)s->track.keys[i].tick/(double)last : 0.0;
+        const float x = bar.x+2.0f+(bar.width-4.0f)*(float)fraction;
+        (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){x-1.0f,top+8.0f,2.0f,14.0f},
+            (henka_vec4){0.82f,0.83f,0.85f,1.0f});
+    }
+    const double fraction = last ? fmin(1.0,(double)s->player.tick/(double)last) : 0.0;
+    const float x = bar.x+2.0f+(bar.width-4.0f)*(float)fraction;
+    (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){x-2.0f,top+2.0f,4.0f,26.0f},
+        (henka_vec4){0.30f,0.72f,1.0f,1.0f});
+}
+
 static void panel(henka_engine* engine,weather_workbench* s,float height)
 {
     float y=44;
     char value[128];
     henka_scene_weather_state sample;
     (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"Weather timeline");
+    label(s,y,height,"Drag playhead to seek"); y+=20;
+    timeline(s,y,height); y+=36;
     if (button(s,y,height,"run",s->running ? "Pause" : "Play")) { s->running=!s->running; s->remainder_ticks=0; }
     y+=27;
     if (button(s,y,height,"start","Go to start")) seek(s,0);
