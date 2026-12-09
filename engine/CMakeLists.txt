@@ -3,6 +3,8 @@ add_library(henka_runtime STATIC
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
     src/scene/scene_animation2d.c
+    src/scene/animation2d_asset.c
+    src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
     src/core/log.c
     src/core/memory.c
