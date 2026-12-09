@@ -43,19 +43,21 @@ function Test-RendererFramebufferStateContract {
 
     $missing = [System.Collections.Generic.List[string]]::new()
     foreach ($capture in @(
-        'glGetIntegerv\(GL_DRAW_BUFFER, &previous_draw_buffer\);',
-        'glGetIntegerv\(GL_READ_BUFFER, &previous_read_buffer\);',
+        'glGetIntegerv\(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer\);',
+        'glGetIntegerv\(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer\);',
         'glGetIntegerv\(GL_CURRENT_PROGRAM, &previous_program\);',
         'glGetIntegerv\(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array\);')) {
         if ($build -notmatch $capture) {
             $missing.Add("framebuffer state capture: $capture")
         }
     }
-    if ([regex]::Matches($build, 'glDrawBuffer\(\(GLenum\)previous_draw_buffer\);').Count -lt 2) {
-        $missing.Add('draw-buffer restoration on both success and failure')
+    # Draw/read-buffer selections belong to their framebuffer objects. Restoring
+    # the caller's separate draw/read framebuffer bindings restores those owners.
+    if ([regex]::Matches($build, 'g_gl\.BindFramebuffer\(GL_DRAW_FRAMEBUFFER,\s*\(GLuint\)previous_draw_framebuffer\);').Count -lt 2) {
+        $missing.Add('draw-framebuffer restoration on both success and failure')
     }
-    if ([regex]::Matches($build, 'glReadBuffer\(\(GLenum\)previous_read_buffer\);').Count -lt 2) {
-        $missing.Add('read-buffer restoration on both success and failure')
+    if ([regex]::Matches($build, 'g_gl\.BindFramebuffer\(GL_READ_FRAMEBUFFER,\s*\(GLuint\)previous_read_framebuffer\);').Count -lt 2) {
+        $missing.Add('read-framebuffer restoration on both success and failure')
     }
     if ([regex]::Matches($build, 'g_gl\.UseProgram\(\(GLuint\)previous_program\);').Count -lt 2) {
         $missing.Add('program restoration on both success and failure')
@@ -74,16 +76,22 @@ if ($missing.Count -gt 0) {
     throw "Renderer framebuffer-state contract failed: $($missing -join ', ')"
 }
 
-$negative = $renderer.Replace(
-    '    glGetIntegerv(GL_DRAW_BUFFER, &previous_draw_buffer);',
-    '    /* deliberate negative-control omission */')
-$negative = $negative.Replace(
-    '    glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);',
-    '    /* deliberate negative-control omission */')
-$negativeMissing = Test-RendererFramebufferStateContract -Source $negative
-if ($negativeMissing.Count -eq 0) {
-    throw 'Renderer framebuffer-state negative control unexpectedly passed.'
+$negativeCases = @(
+    @{ Name = 'draw binding capture'; Needle = 'glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer);' },
+    @{ Name = 'read binding capture'; Needle = 'glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer);' },
+    @{ Name = 'draw binding restoration'; Needle = 'g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)previous_draw_framebuffer);' },
+    @{ Name = 'read binding restoration'; Needle = 'g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_framebuffer);' }
+)
+foreach ($negativeCase in $negativeCases) {
+    if ($renderer.IndexOf($negativeCase.Needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "Could not construct framebuffer-state negative control for $($negativeCase.Name)."
+    }
+    $negative = $renderer.Replace($negativeCase.Needle, '/* deliberate negative-control omission */')
+    $negativeMissing = Test-RendererFramebufferStateContract -Source $negative
+    if ($negativeMissing.Count -eq 0) {
+        throw "Framebuffer-state negative control unexpectedly passed: $($negativeCase.Name)."
+    }
 }
 
 Write-Output 'Renderer framebuffer-state contract passed.'
-Write-Output 'Renderer framebuffer-state negative control passed.'
+Write-Output 'Renderer framebuffer-state negative controls passed.'
