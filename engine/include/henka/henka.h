@@ -31,6 +31,7 @@
 #include <henka/lunar_position.h>
 #include <henka/celestial_clock.h>
 #include <henka/celestial_asset.h>
+#include <henka/celestial_geometry.h>
 #include <henka/scene_document.h>
 #include <henka/shader.h>
 #include <henka/time.h>
