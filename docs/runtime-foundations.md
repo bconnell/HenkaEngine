@@ -1402,9 +1402,10 @@ waits for 250 milliseconds of stable evaluated radiance before building.
 Camera movement, scene geometry edits, and intensity changes do not require
 a new sky convolution. While edits are pending or derivation fails, the
 analytical path remains available; an old cubemap cannot be used for a
-different procedural descriptor. Advancing time-of-day and Gradient mode
-use the analytical path and release prior derived resources. This avoids a
-complete convolution on every animation frame. Scene-probe capture includes
+different procedural descriptor. Advancing time-of-day releases the paused
+high-resolution resources and uses bounded live lighting; Gradient mode
+releases derived resources and uses analytical lighting. This avoids a
+full high-resolution GGX convolution on every animation frame. Scene-probe capture includes
 the visible sky in its background when derived IBL is available.
 
 Sandbox Environment settings persist and reload the bounded scalar/celestial descriptor through the transactional settings file. The stress path exercises an in-memory save/load round trip before rendering. Utility presets use the same scene setter.
@@ -1413,7 +1414,7 @@ Future environment work includes:
 
 - dedicated moon shadow maps;
 - arbitrary HDRI/cubemap identity persistence;
-- budgeted incremental convolution for continuously advancing procedural skies;
+- incremental high-quality GGX convolution for continuously advancing procedural skies (bounded live diffuse and mip reflections are available);
 - editor environment-asset authoring;
 - transactional environment hot reload;
 - weather/cloud layers.
@@ -1493,8 +1494,12 @@ These items are tracked in the [roadmap](roadmap.md) and subsystem documentation
 
 Procedural environments support opt-in world-space cloud slabs through the scene environment API. Initialize cloud parameters with `henka_scene_cloud_default()`, then enable and assign them with the existing environment setter. Coverage, extinction density, base altitude, thickness, horizontal noise scale, wind, periodic phase and direct-light shadow strength are validated before committing scene state. Wind advances with the environment clock, including reverse playback. The cloud field repeats every 256 noise cells. An all-zero descriptor preserves legacy behavior.
 
-The sky integrates up to twelve view samples; analytical material fallback uses three samples. Direct sun and moon cloud attenuation uses three samples. The same periodic field is used for all three paths. Paused procedural cubemap keys include cloud radiance parameters and phase; the cubemap uses a fixed world reference origin while the visible clouds follow the camera in world space. Aerial perspective is an optional bounded exponential extinction term with directional atmosphere color and is independent of existing fog. This is a bounded single-layer approximation, not a full multiple-scattering or precipitation simulation. Animated environments retain the analytical lighting fallback.
+The sky integrates up to twelve view samples; analytical material fallback uses three samples. Direct sun and moon cloud attenuation uses three samples. The same periodic field is used for all three paths. Paused procedural cubemap keys include cloud radiance parameters and phase; the cubemap uses a fixed world reference origin while the visible clouds follow the camera in world space. Aerial perspective is an optional bounded exponential extinction term with directional atmosphere color and is independent of existing fog. This is a bounded single-layer approximation, not a full multiple-scattering or precipitation simulation. Animated environments use the bounded live IBL path described below, falling back analytically on derivation failure.
 
 HSCN v18 persists the validated cloud descriptor and aerial extinction in a 48-byte weather extension before the scene-name field. Earlier versions load disabled weather and zero extinction without rewriting their source. Invalid flags or numeric values reject the complete candidate before document publication. Editor weather controls remain outstanding.
 
 The caller-driven `henka_scene_blend_weather()` API applies validated weather endpoints to a procedural scene at a finite factor from zero to one. It preserves the existing scene clock and non-weather environment fields, fades extinction at clear/cloudy boundaries, and interpolates periodic wind phase along the shortest arc. Games may supply their own transition duration/easing; the engine stores no second weather authority. Exact endpoint values are preserved, and invalid requests leave the scene unchanged. This API is a weather transition primitive, not precipitation simulation or HDR environment crossfading.
+
+### Live procedural environment lighting
+
+Advancing procedural environments derive a 32×32 radiance cubemap (all six faces, six mip levels) and 8×8 cosine-convolved irradiance cubemap. The renderer updates the complete pair only when the evaluated radiance key changes, using the same procedural sky shader as the background. Twelve draws, one mip generation, 68,592 bytes of RGBA16F texture payload and no readback or repeated texture allocation are required per successful changed-sky update (storage excludes driver overhead). Exact-key reuse requires no convolution work. Scene intensity remains a consumer multiplier. Live roughness uses ordinary cubemap mips, not GGX prefiltering; the full paused IBL path remains distinct. On failure the renderer discards the live pair and uses analytical lighting until a mode change resets the failure latch. Local reflection probes remain disabled during advancing skies. Full incremental GGX convolution, device timing and integrated visual acceptance remain outstanding.

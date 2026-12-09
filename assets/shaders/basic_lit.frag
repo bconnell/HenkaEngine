@@ -67,6 +67,7 @@ uniform sampler2D iblBrdfLut;
 uniform float iblPrefilterMaxLod;
 uniform float iblDiagnosticPrefilterLod;
 uniform bool useIBL;
+uniform bool useDynamicIBL;
 uniform int iblDiagnosticMode;
 const int IBL_DIAGNOSTIC_NORMAL_COLOR = 1;
 const int IBL_DIAGNOSTIC_DIFFUSE_ONLY = 2;
@@ -1098,10 +1099,11 @@ void main()
             baseLayerTransmission * occlusion, vec3(65504.0));
         if (useEnvironment)
         {
-            vec3 environmentDiffuse = useIBL ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
-            vec3 environmentBackScatter = useIBL ?
+            bool derivedLighting = useIBL || useDynamicIBL;
+            vec3 environmentDiffuse = derivedLighting ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
+            vec3 environmentBackScatter = derivedLighting ?
                 texture(iblIrradianceMap, -normal).rgb : sampleEnvironment(-normal);
-            if (useIBL)
+            if (derivedLighting)
             {
                 environmentDiffuse *= max(environmentIntensity, 0.0);
                 environmentBackScatter *= max(environmentIntensity, 0.0);
@@ -1130,7 +1132,7 @@ void main()
              * can turn a smooth studio gradient into a broad visible band. */
             vec3 blurredReflectionDirection = reflectionDirection;
             blurredReflectionDirection = parallaxCorrectReflectionDirection(blurredReflectionDirection);
-            vec3 environmentSpecular = sampleEnvironment(blurredReflectionDirection);
+            vec3 environmentSpecular = vec3(0.0);
             float environmentPrefilterLod =
                 clamp(surfaceRoughness, 0.0, 1.0) *
                 clamp(iblPrefilterMaxLod, 0.0, 1024.0);
@@ -1150,9 +1152,9 @@ void main()
                     0.0,
                     1024.0);
             }
-            if (useIBL)
+            if (derivedLighting)
             {
-                if (useReflectionProbeMap)
+                if (useIBL && useReflectionProbeMap)
                 {
                     environmentSpecular = textureLod(
                         reflectionProbeMap,
@@ -1179,6 +1181,10 @@ void main()
                         environmentPrefilterLod).rgb * max(environmentIntensity, 0.0);
                 }
             }
+            else
+            {
+                environmentSpecular = sampleEnvironment(blurredReflectionDirection);
+            }
             vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
             color += min(
                 environmentDiffuse * ((1.0 - surfaceTransmission) * (1.0 - surfaceMetallic) * albedo * diffuseEnergyWeight / PI) *
@@ -1187,7 +1193,11 @@ void main()
                     (0.35 + 0.65 * (1.0 - surfaceRoughness)) +
                 environmentBackScatter * albedo * surfaceSubsurfaceColor * surfaceSubsurface *
                     (0.08 + 0.12 * surfaceThickness) * occlusion +
-                sampleEnvironment(transmissionDirection) * albedo * surfaceTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55,
+                (surfaceTransmission > 0.0 ?
+                    (useDynamicIBL ? textureLod(iblPrefilterMap, transmissionDirection, 0.0).rgb *
+                        max(environmentIntensity, 0.0) : sampleEnvironment(transmissionDirection)) *
+                    albedo * surfaceTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55 :
+                    vec3(0.0)),
                 vec3(65504.0));
         }
         for (int lightIndex = 0; lightIndex < 4; ++lightIndex)

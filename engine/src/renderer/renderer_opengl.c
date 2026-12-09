@@ -248,6 +248,14 @@ typedef struct henka_opengl_renderer_state
     GLuint ibl_prefilter_cube;
     GLuint ibl_brdf_lut;
     bool ibl_ready;
+    GLuint dynamic_ibl_framebuffer;
+    GLuint dynamic_ibl_radiance;
+    GLuint dynamic_ibl_irradiance;
+    bool dynamic_ibl_ready;
+    bool dynamic_ibl_failed;
+    uint64_t dynamic_ibl_updates;
+    Uint64 dynamic_ibl_last_update_counter;
+    float dynamic_ibl_key[48];
     char ibl_failure_reason[64];
     const henka_texture* ibl_source_texture;
     uint64_t ibl_source_revision;
@@ -1607,7 +1615,7 @@ static void henka_add_optional_shader_locations(
     {
         "iblIrradianceMap", "iblPrefilterMap", "iblBrdfLut", "iblPrefilterMaxLod",
         "iblDiagnosticPrefilterLod", "useIBL",
-        "iblDiagnosticMode", "environmentAtmosphereOptics", "environmentCloudShape",
+        "iblDiagnosticMode", "useDynamicIBL", "environmentAtmosphereOptics", "environmentCloudShape",
         "environmentCloudMotion", "environmentAerialDensity",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
         "useReflectionProbeBoxProjection", "reflectionProbeMapSecondary",
@@ -2371,6 +2379,10 @@ bloom_target_failure:
 #define HENKA_IBL_PREFILTER_RESOLUTION 256
 #define HENKA_IBL_PREFILTER_LEVELS 7
 #define HENKA_IBL_BRDF_RESOLUTION 128
+#define HENKA_DYNAMIC_IBL_RESOLUTION 32
+#define HENKA_DYNAMIC_IBL_LEVELS 6
+#define HENKA_DYNAMIC_IBL_REFRESH_INTERVAL_SECONDS 0.25
+#define HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION 8
 #define HENKA_REFLECTION_PROBE_RESOLUTION 64
 #define HENKA_REFLECTION_PROBE_PREFILTER_LEVELS 7
 
@@ -2457,6 +2469,39 @@ static void henka_opengl_delete_reflection_probe_resources(
     }
     state->reflection_probe_capture_generation = 0U;
     state->reflection_probe_capture_failure_count = 0U;
+}
+
+/* RGBA16F: 6 faces * 8 bytes * (32^2+16^2+8^2+4^2+2^2+1+8^2). */
+static uint64_t henka_opengl_dynamic_ibl_storage_bytes(void)
+{
+    uint64_t texels = (uint64_t)HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION *
+        HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION;
+    for (int mip = 0; mip < HENKA_DYNAMIC_IBL_LEVELS; ++mip)
+    {
+        const int size = HENKA_DYNAMIC_IBL_RESOLUTION >> mip;
+        texels += (uint64_t)size * (uint64_t)size;
+    }
+    return texels * 6U * 8U;
+}
+
+static void henka_opengl_delete_dynamic_ibl(henka_opengl_renderer_state* state)
+{
+    if (state->dynamic_ibl_radiance != 0U)
+    {
+        glDeleteTextures(1, &state->dynamic_ibl_radiance);
+        henka_opengl_memory_remove_category(state, &state->tracked_render_target_bytes,
+            henka_opengl_dynamic_ibl_storage_bytes());
+    }
+    if (state->dynamic_ibl_irradiance != 0U)
+        glDeleteTextures(1, &state->dynamic_ibl_irradiance);
+    if (state->dynamic_ibl_framebuffer != 0U)
+        g_gl.DeleteFramebuffers(1, &state->dynamic_ibl_framebuffer);
+    state->dynamic_ibl_radiance = 0U;
+    state->dynamic_ibl_irradiance = 0U;
+    state->dynamic_ibl_framebuffer = 0U;
+    state->dynamic_ibl_ready = false;
+    state->dynamic_ibl_failed = false;
+    state->dynamic_ibl_last_update_counter = 0U;
 }
 
 static void henka_opengl_delete_ibl_resources(henka_opengl_renderer_state* state)
@@ -2724,9 +2769,8 @@ static henka_result henka_opengl_build_ibl_resources(
     GLuint irradiance_cube = 0U;
     GLuint prefilter_cube = 0U;
     GLuint brdf_lut = 0U;
-    GLint previous_framebuffer = 0;
-    GLint previous_draw_buffer = GL_BACK;
-    GLint previous_read_buffer = GL_BACK;
+    GLint previous_draw_framebuffer = 0;
+    GLint previous_read_framebuffer = 0;
     GLint previous_program = 0;
     GLint previous_vertex_array = 0;
     GLint previous_pack_alignment = 4;
@@ -2767,9 +2811,8 @@ static henka_result henka_opengl_build_ibl_resources(
     environment_levels = henka_opengl_full_mip_count(HENKA_IBL_ENVIRONMENT_RESOLUTION);
     if (environment_levels <= 0)
         return HENKA_ERROR_RENDERER;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_framebuffer);
-    glGetIntegerv(GL_DRAW_BUFFER, &previous_draw_buffer);
-    glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer);
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous_program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array);
     henka_opengl_capture_texture_binding_state(&texture_state);
@@ -2948,9 +2991,8 @@ static henka_result henka_opengl_build_ibl_resources(
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
     if (previous_blend_enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
-    g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
-    glDrawBuffer((GLenum)previous_draw_buffer);
-    glReadBuffer((GLenum)previous_read_buffer);
+    g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)previous_draw_framebuffer);
+    g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_framebuffer);
     glViewport(
         previous_viewport[0], previous_viewport[1],
         previous_viewport[2], previous_viewport[3]);
@@ -2987,9 +3029,8 @@ ibl_failure:
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
     if (previous_blend_enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
-    g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
-    glDrawBuffer((GLenum)previous_draw_buffer);
-    glReadBuffer((GLenum)previous_read_buffer);
+    g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)previous_draw_framebuffer);
+    g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_framebuffer);
     glViewport(
         previous_viewport[0], previous_viewport[1],
         previous_viewport[2], previous_viewport[3]);
@@ -3115,6 +3156,162 @@ static void henka_opengl_sync_procedural_ibl_resources(
     state->ibl_failure_reason[0] = '\0';
 }
 
+/* This path updates a complete, small radiance cube and cosine-convolved
+ * diffuse cube from the same scene snapshot, with no CPU readback. It is
+ * intentionally not the paused sky's high-resolution GGX/BRDF derivation. */
+static void henka_opengl_sync_dynamic_ibl(
+    henka_opengl_renderer_state* state,
+    const henka_scene* scene)
+{
+    static const henka_vec3 directions[6] = {
+        {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
+    static const henka_vec3 ups[6] = {
+        {0,-1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}, {0,-1,0}, {0,-1,0}};
+    float key[48];
+    GLuint radiance = 0U;
+    GLuint irradiance = 0U;
+    GLuint framebuffer = 0U;
+    GLint draw_fbo, read_fbo, program, vao, viewport[4];
+    GLboolean scissor, depth, cull, blend, color_mask[4];
+    henka_opengl_texture_binding_state texture_state;
+    bool success = false;
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const Uint64 frequency = SDL_GetPerformanceFrequency();
+    const henka_mat4 projection = henka_mat4_perspective(
+        3.14159265359f * 0.5f, 1.0f, 0.1f, 10.0f);
+
+    if (state->dynamic_ibl_failed)
+        return;
+    henka_opengl_procedural_ibl_key(&scene->environment, key);
+    if (state->dynamic_ibl_ready &&
+        memcmp(state->dynamic_ibl_key, key, sizeof(key)) == 0)
+        return;
+    /* Time-of-day and clouds can change every frame. Keep the last complete
+     * lighting result available while coalescing those changes to 4 Hz. */
+    if (state->dynamic_ibl_ready && frequency != 0U &&
+        now >= state->dynamic_ibl_last_update_counter &&
+        (double)(now - state->dynamic_ibl_last_update_counter) / (double)frequency <
+            HENKA_DYNAMIC_IBL_REFRESH_INTERVAL_SECONDS)
+    {
+        return;
+    }
+    state->dynamic_ibl_ready = false;
+
+    if (state->environment_program == 0U || state->ibl_irradiance_program == 0U ||
+        state->dynamic_ibl_updates == UINT64_MAX)
+    {
+        henka_opengl_delete_dynamic_ibl(state);
+        state->dynamic_ibl_failed = true;
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+            "live sky IBL unavailable; analytical fallback");
+        return;
+    }
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetBooleanv(GL_COLOR_WRITEMASK, color_mask);
+    scissor = glIsEnabled(GL_SCISSOR_TEST);
+    depth = glIsEnabled(GL_DEPTH_TEST);
+    cull = glIsEnabled(GL_CULL_FACE);
+    blend = glIsEnabled(GL_BLEND);
+    henka_opengl_capture_texture_binding_state(&texture_state);
+    g_gl.ActiveTexture(GL_TEXTURE0);
+
+    if (state->dynamic_ibl_radiance == 0U)
+    {
+        g_gl.GenFramebuffers(1, &framebuffer);
+        if (framebuffer == 0U ||
+            !henka_opengl_allocate_ibl_cube(&radiance, HENKA_DYNAMIC_IBL_RESOLUTION,
+                HENKA_DYNAMIC_IBL_LEVELS) ||
+            !henka_opengl_allocate_ibl_cube(&irradiance, HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION, 1))
+            goto restore;
+        state->dynamic_ibl_framebuffer = framebuffer;
+        state->dynamic_ibl_radiance = radiance;
+        state->dynamic_ibl_irradiance = irradiance;
+        framebuffer = radiance = irradiance = 0U;
+        henka_opengl_memory_add_category(state, &state->tracked_render_target_bytes,
+            henka_opengl_dynamic_ibl_storage_bytes());
+    }
+
+    g_gl.BindFramebuffer(GL_FRAMEBUFFER, state->dynamic_ibl_framebuffer);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glViewport(0, 0, HENKA_DYNAMIC_IBL_RESOLUTION, HENKA_DYNAMIC_IBL_RESOLUTION);
+    g_gl.BindVertexArray(state->tone_vertex_array);
+    for (int face = 0; face < 6; ++face)
+    {
+        const henka_vec3 right = henka_vec3_normalize(henka_vec3_cross(directions[face], ups[face]));
+        const henka_vec3 up = henka_vec3_cross(right, directions[face]);
+        g_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, state->dynamic_ibl_radiance, 0);
+        if (g_gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            goto restore;
+        henka_opengl_bind_environment_uniforms(state, scene, directions[face], right, up,
+            (henka_vec2){1,1}, (henka_vec3){0,0,0}, 1.0f, false, false);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    /* Detach the source before sampling it. All six faces are current. */
+    g_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+        GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0U, 0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, state->dynamic_ibl_radiance);
+    g_gl.GenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    g_gl.UseProgram(state->ibl_irradiance_program);
+    henka_set_uniform_int_owned(state->ibl_irradiance_program,
+        &state->ibl_irradiance_shader_data, "environmentCube", 0);
+    glViewport(0, 0, HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION, HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION);
+    for (int face = 0; face < 6; ++face)
+    {
+        const henka_mat4 view_projection = henka_mat4_multiply(projection,
+            henka_mat4_look_at((henka_vec3){0,0,0}, directions[face], ups[face]));
+        g_gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, state->dynamic_ibl_irradiance, 0);
+        if (g_gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            goto restore;
+        henka_set_uniform_mat4_owned(state->ibl_irradiance_program,
+            &state->ibl_irradiance_shader_data, "viewProjection", view_projection);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    success = glGetError() == GL_NO_ERROR;
+
+restore:
+    g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fbo);
+    g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fbo);
+    /* Draw/read selections belong to their framebuffer objects; restoring
+     * a single draw buffer would collapse an existing MRT configuration. */
+    g_gl.UseProgram((GLuint)program);
+    g_gl.BindVertexArray((GLuint)vao);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glColorMask(color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
+    if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    henka_opengl_restore_texture_binding_state(&texture_state);
+    if (radiance != 0U) glDeleteTextures(1, &radiance);
+    if (irradiance != 0U) glDeleteTextures(1, &irradiance);
+    if (framebuffer != 0U) g_gl.DeleteFramebuffers(1, &framebuffer);
+    if (!success)
+    {
+        henka_opengl_delete_dynamic_ibl(state);
+        state->dynamic_ibl_failed = true;
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+            "live sky IBL failed; analytical fallback");
+        return;
+    }
+    memcpy(state->dynamic_ibl_key, key, sizeof(key));
+    state->dynamic_ibl_ready = true;
+    state->dynamic_ibl_last_update_counter = SDL_GetPerformanceCounter();
+    ++state->dynamic_ibl_updates;
+    state->ibl_failure_reason[0] = '\0';
+}
+
 static void henka_opengl_sync_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
@@ -3127,6 +3324,19 @@ static void henka_opengl_sync_ibl_resources(
 
     if (state == NULL || scene == NULL)
         return;
+    if (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
+        scene->environment.time_of_day_enabled)
+    {
+        if (state->ibl_environment_cube != 0U || state->ibl_procedural_pending ||
+            state->ibl_procedural_failed || state->ibl_source_texture != NULL)
+            henka_opengl_delete_ibl_resources(state);
+        state->ibl_source_texture = NULL;
+        state->ibl_source_revision = 0U;
+        state->ibl_source_rotation = 0.0f;
+        henka_opengl_sync_dynamic_ibl(state, scene);
+        return;
+    }
+    henka_opengl_delete_dynamic_ibl(state);
     if (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
         !scene->environment.time_of_day_enabled)
     {
@@ -5152,6 +5362,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
         if (state->shadow_program != 0U) g_gl.DeleteProgram(state->shadow_program);
@@ -5274,6 +5485,7 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
         if (state->tone_program != 0U)
@@ -6719,6 +6931,7 @@ henka_result henka_opengl_renderer_draw_scene(
     bool scene_content_changed = false;
     bool use_temporal_jitter = false;
     bool gpu_query_active = false;
+    bool live_ibl_for_scene = false;
     if (renderer == NULL ||
         scene == NULL ||
         !scene->has_camera)
@@ -6933,7 +7146,12 @@ henka_result henka_opengl_renderer_draw_scene(
             glClearColor(0.075f, 0.09f, 0.12f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             if (policy.use_scene_environment)
+            {
                 henka_opengl_sync_ibl_resources(state, scene);
+                live_ibl_for_scene = state->dynamic_ibl_ready &&
+                    scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL &&
+                    scene->environment.time_of_day_enabled;
+            }
             if (policy.use_scene_environment)
             {
                 henka_opengl_capture_next_reflection_probe(renderer, scene);
@@ -7286,7 +7504,7 @@ henka_result henka_opengl_renderer_draw_scene(
             state->reflection_probe_cubes[reflection_probe_index] != 0U;
         ibl_prefilter_max_lod = use_reflection_probe_map ?
             (float)(HENKA_REFLECTION_PROBE_PREFILTER_LEVELS - 1) :
-            (float)(HENKA_IBL_PREFILTER_LEVELS - 1);
+            (float)(live_ibl_for_scene ? HENKA_DYNAMIC_IBL_LEVELS - 1 : HENKA_IBL_PREFILTER_LEVELS - 1);
         use_reflection_probe_map_secondary = use_reflection_probe &&
             reflection_probe_secondary_index < HENKA_SCENE_MAX_REFLECTION_PROBES &&
             state->reflection_probe_capture_ready[reflection_probe_secondary_index] &&
@@ -7625,6 +7843,8 @@ henka_result henka_opengl_renderer_draw_scene(
             (scene->environment.mode == HENKA_SCENE_ENVIRONMENT_HDRI ||
              scene->environment.mode == HENKA_SCENE_ENVIRONMENT_PROCEDURAL) &&
             state->ibl_ready);
+        henka_set_uniform_bool_owned(program, shader_data, "useDynamicIBL",
+            live_ibl_for_scene && (!helper_entity || entity->material.terrain_layers_enabled));
         henka_set_uniform_int_owned(
             program,
             shader_data,
@@ -7929,12 +8149,14 @@ henka_result henka_opengl_renderer_draw_scene(
             ((const henka_opengl_texture_data*)scene->environment.hdr_texture->backend_data)->texture_id : 0U);
         g_gl.ActiveTexture(GL_TEXTURE7);
         glBindTexture(GL_TEXTURE_CUBE_MAP,
-            (!helper_entity || entity->material.terrain_layers_enabled) && state->ibl_ready ?
-                state->ibl_irradiance_cube : 0U);
+            policy.use_scene_environment && (!helper_entity || entity->material.terrain_layers_enabled) ?
+                (state->ibl_ready ? state->ibl_irradiance_cube :
+                    live_ibl_for_scene ? state->dynamic_ibl_irradiance : 0U) : 0U);
         g_gl.ActiveTexture(GL_TEXTURE8);
         glBindTexture(GL_TEXTURE_CUBE_MAP,
-            (!helper_entity || entity->material.terrain_layers_enabled) && state->ibl_ready ?
-                state->ibl_prefilter_cube : 0U);
+            policy.use_scene_environment && (!helper_entity || entity->material.terrain_layers_enabled) ?
+                (state->ibl_ready ? state->ibl_prefilter_cube :
+                    live_ibl_for_scene ? state->dynamic_ibl_radiance : 0U) : 0U);
         g_gl.ActiveTexture(GL_TEXTURE9);
         glBindTexture(GL_TEXTURE_2D,
             (!helper_entity || entity->material.terrain_layers_enabled) && state->ibl_ready ?
@@ -9778,6 +10000,15 @@ void henka_opengl_renderer_get_ibl_diagnostics(
             "%s",
             state != NULL && state->ibl_failure_reason[0] != '\0' ? state->ibl_failure_reason : "");
     }
+}
+
+void henka_opengl_renderer_get_dynamic_ibl_diagnostics(
+    const struct henka_renderer* renderer, bool* out_ready, uint64_t* out_updates)
+{
+    const henka_opengl_renderer_state* state = renderer != NULL ?
+        (const henka_opengl_renderer_state*)renderer->backend_state : NULL;
+    if (out_ready != NULL) *out_ready = state != NULL && state->dynamic_ibl_ready;
+    if (out_updates != NULL) *out_updates = state != NULL ? state->dynamic_ibl_updates : 0U;
 }
 
 void henka_opengl_renderer_get_temporal_diagnostics(

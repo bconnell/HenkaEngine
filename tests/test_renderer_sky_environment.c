@@ -159,12 +159,80 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         goto cleanup;
     }
     failure = "advancing sky releases paused IBL";
+    environment.sun.manual_direction = false;
     environment.time_of_day_enabled = true;
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
         !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
         ibl_ready)
     {
         goto cleanup;
+    }
+    {
+        bool live_ready = false;
+        uint64_t updates = 0U;
+        uint64_t after = 0U;
+        ULONGLONG refresh_window_start_ms;
+        failure = "live IBL initial publication";
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &updates);
+        if (!live_ready || updates == 0U ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        failure = "live IBL exact-key reuse";
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL intensity-only reuse";
+        environment.intensity = 0.75f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
+        failure = "live IBL publishes a changed time-of-day";
+        environment.time_of_day_hours = 7.0f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS)
+            goto cleanup;
+        Sleep(300U);
+        if (!render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U || ibl_ready)
+            goto cleanup;
+        updates = after;
+        refresh_window_start_ms = GetTickCount64();
+        failure = "live IBL bounds refreshes while environment advances every frame";
+        for (int frame = 0; frame < 12; ++frame)
+        {
+            if (henka_scene_advance_environment_time(scene, 1.0f / 60.0f) != HENKA_SUCCESS ||
+                !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+                goto cleanup;
+            henka_opengl_renderer_get_dynamic_ibl_diagnostics(
+                engine->renderer, &live_ready, &after);
+            {
+                const ULONGLONG elapsed_ms = GetTickCount64() - refresh_window_start_ms;
+                const uint64_t allowed_updates = (uint64_t)((elapsed_ms + 20U) / 250U);
+                if (!live_ready || after < updates || after - updates > allowed_updates || ibl_ready)
+                    goto cleanup;
+            }
+        }
+        updates = after;
+        failure = "live IBL eventually publishes the latest environment";
+        if (henka_scene_advance_environment_time(scene, 1.0f / 60.0f) != HENKA_SUCCESS)
+            goto cleanup;
+        Sleep(300U);
+        if (!render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U || ibl_ready)
+            goto cleanup;
+        updates = after;
+        failure = "live IBL reuses a stable refreshed environment";
+        if (!render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates || ibl_ready)
+            goto cleanup;
     }
     failure = "animated volumetric sky coverage";
     camera.position = (henka_vec3){0.0f, 0.0f, 0.0f};
@@ -203,6 +271,16 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         {
             goto cleanup;
         }
+    }
+    environment.mode = HENKA_SCENE_ENVIRONMENT_GRADIENT;
+    failure = "live IBL mode switch release";
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+        goto cleanup;
+    {
+        bool live_ready = true;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, NULL);
+        if (live_ready || ibl_ready) goto cleanup;
     }
     context->passed = 1;
 
