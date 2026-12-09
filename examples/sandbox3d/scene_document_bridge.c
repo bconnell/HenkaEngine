@@ -280,6 +280,10 @@ henka_result sandbox3d_scene_document_bridge_begin_play(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
     bridge->play_locked = true;
     return HENKA_SUCCESS;
 }
@@ -377,6 +381,10 @@ henka_result sandbox3d_scene_document_bridge_bind(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
     bridge->bindings[bridge->binding_count++] =
         (sandbox3d_scene_document_binding){document_id, entity};
     return HENKA_SUCCESS;
@@ -391,6 +399,10 @@ henka_result sandbox3d_scene_document_bridge_unbind(
     if (index == SIZE_MAX || bridge->play_locked)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (henka_world2d_scene_is_linked(bridge->scene))
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     if (index + 1U < bridge->binding_count)
     {
@@ -1094,4 +1106,27 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
     out_desc->linked_scene = bridge->scene;
     out_desc->linked_entity = entity;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_document_bridge_create_physics2d_link(
+    const sandbox3d_scene_document_bridge* bridge,const henka_world2d* world,
+    const henka_world2d_config* config,henka_world2d_scene_link** out_link)
+{
+    henka_entity entities[HENKA_WORLD2D_MAX_BODIES];
+    if (!bridge || !out_link || *out_link ||
+        henka_world2d_validate(world,config)!=HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_validate(bridge)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (bridge->play_locked) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<world->body_count;++i)
+    {
+        henka_scene_document_object object;
+        henka_result r=sandbox3d_scene_document_bridge_get_bound_object(
+            bridge,(henka_scene_document_id)world->bodies[i].id,&object,&entities[i]);
+        if (r!=HENKA_SUCCESS) return r;
+        if (object.physics.enabled || object.character_controller.enabled ||
+            object.parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+            return HENKA_ERROR_INVALID_STATE;
+    }
+    return henka_world2d_scene_link_create(bridge->scene,entities,world->body_count,world,out_link);
 }
