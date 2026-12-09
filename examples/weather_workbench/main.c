@@ -3,18 +3,26 @@
 #include <henka/ui.h>
 #include <henka/weather_track.h>
 #include "timeline_view.h"
+#include "celestial_fields.h"
+#include <henka/celestial_asset.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #define PANEL_WIDTH 290.0f
-#define PANEL_CONTENT 870.0
+#define WEATHER_CONTENT 760.0
+#define CELESTIAL_CONTENT 690.0
+#define CONTENT_TOP 74.0f
+#define CONTENT_BOTTOM 54.0f
 typedef struct weather_workbench {
     henka_scene* scene;
     henka_ui_context* ui;
     henka_camera camera;
     henka_weather_track track,candidate,scratch,undo;
     henka_weather_player player;
+    henka_celestial_clock clock;
+    celestial_fields clock_draft;
+    bool celestial_tab,clock_active;
     unsigned char bytes[HENKA_WEATHER_TRACK_MAX_BYTES];
     uint64_t undo_tick;
     bool has_undo,running,warning;
@@ -147,6 +155,8 @@ static henka_result setup(henka_engine* engine,void* data)
     if (r!=HENKA_SUCCESS) return r;
     env.mode=HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
     env.time_of_day_hours=12; env.time_of_day_enabled=false;
+    s->clock=(henka_celestial_clock){2451545.0,0.0,0.0,3.0f,0.2f,0};
+    celestial_fields_format(&s->clock_draft,&s->clock);
     r=henka_scene_set_environment(s->scene,env);
     if (r!=HENKA_SUCCESS) return r;
     s->camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,1.0f,0.1f,1000.0f);
@@ -185,19 +195,19 @@ static henka_result setup(henka_engine* engine,void* data)
 static bool button(weather_workbench* s,float y,float height,const char* id,const char* label)
 {
     const float top=y-s->scroll;
-    return top>=40.0f && top+24.0f<=height-26.0f &&
+    return top>=CONTENT_TOP && top+24.0f<=height-CONTENT_BOTTOM &&
         henka_ui_button(s->ui,id,(henka_ui_rect){10,top,PANEL_WIDTH-20,24},label);
 }
 static void label(weather_workbench* s,float y,float height,const char* value)
 {
     const float top=y-s->scroll;
-    if (top>=40 && top+18<=height-26) (void)henka_ui_label(s->ui,10,top,1,value);
+    if (top>=CONTENT_TOP && top+18<=height-CONTENT_BOTTOM) (void)henka_ui_label(s->ui,10,top,1,value);
 }
 static void timeline(weather_workbench* s,float y,float height)
 {
     const float top = y - s->scroll;
     const henka_ui_rect bar = {10.0f,top,PANEL_WIDTH-20.0f,30.0f};
-    const bool visible = top >= 40.0f && top + bar.height <= height - 26.0f;
+    const bool visible = top >= CONTENT_TOP && top + bar.height <= height - CONTENT_BOTTOM;
     const henka_vec2 pointer = henka_ui_get_mouse_position(s->ui);
     henka_ui_interaction_state interaction = {0};
     if (henka_ui_custom_interaction(s->ui,"weather_timeline_scrub",
@@ -229,12 +239,11 @@ static void timeline(weather_workbench* s,float y,float height)
         (henka_vec4){0.30f,0.72f,1.0f,1.0f});
 }
 
-static void panel(henka_engine* engine,weather_workbench* s,float height)
+static void weather_panel(henka_engine* engine,weather_workbench* s,float height)
 {
-    float y=44;
+    float y=CONTENT_TOP;
     char value[128];
     henka_scene_weather_state sample;
-    (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"Weather timeline");
     label(s,y,height,"Drag playhead to seek"); y+=20;
     timeline(s,y,height); y+=36;
     if (button(s,y,height,"run",s->running ? "Pause" : "Play")) { s->running=!s->running; s->remainder_ticks=0; }
@@ -298,7 +307,102 @@ static void panel(henka_engine* engine,weather_workbench* s,float height)
             (double)sample.clouds.coverage,(double)sample.aerial_perspective_density);
         label(s,y,height,value); y+=20;
     }
-    label(s,y,height,s->status);
+}
+
+static void clock_publish(weather_workbench* s,henka_celestial_clock candidate,int64_t step)
+{
+    const henka_result r=henka_celestial_clock_advance(s->scene,&candidate,step);
+    if (r==HENKA_SUCCESS)
+    {
+        s->clock=candidate;
+        s->clock_active=true;
+        celestial_fields_format(&s->clock_draft,&s->clock);
+    }
+    report(s,"Celestial preview",r);
+}
+
+static void clock_apply_draft(weather_workbench* s,int64_t step)
+{
+    henka_celestial_clock candidate;
+    const henka_result r=celestial_fields_parse(&s->clock_draft,&candidate);
+    if (r==HENKA_SUCCESS) clock_publish(s,candidate,step);
+    else report(s,"Invalid celestial fields",r);
+}
+
+static void celestial_panel(henka_engine* engine,weather_workbench* s,float height)
+{
+    static const char* const names[CELESTIAL_FIELD_COUNT]={
+        "UT Julian date (epoch)","Latitude (degrees)","Longitude (east positive)",
+        "Peak sun intensity","Full moon intensity","Offset seconds (signed)"};
+    static const char* const ids[CELESTIAL_FIELD_COUNT]={
+        "clock_epoch","clock_lat","clock_lon","clock_sun","clock_moon","clock_offset"};
+    float y=CONTENT_TOP;
+    char value[128];
+    for (size_t i=0U;i<CELESTIAL_FIELD_COUNT;++i)
+    {
+        label(s,y,height,names[i]); y+=20.0f;
+        const float top=y-s->scroll;
+        if (top>=CONTENT_TOP && top+24.0f<=height-CONTENT_BOTTOM)
+        {
+            bool changed=false;
+            (void)henka_ui_text_field(s->ui,ids[i],(henka_ui_rect){10,top,PANEL_WIDTH-20,24},
+                s->clock_draft.value[i],CELESTIAL_FIELD_CAPACITY,&changed);
+        }
+        y+=27.0f;
+    }
+    if (button(s,y,height,"clock_apply","Apply celestial preview")) clock_apply_draft(s,0);
+    y+=27.0f;
+    if (button(s,y,height,"clock_revert","Revert draft fields"))
+    {
+        celestial_fields_format(&s->clock_draft,&s->clock);
+        report(s,"Draft reverted",HENKA_SUCCESS);
+    }
+    y+=27.0f;
+    if (button(s,y,height,"clock_hour_back","Apply and step back 1 hour")) clock_apply_draft(s,-3600);
+    y+=27.0f;
+    if (button(s,y,height,"clock_hour_forward","Apply and step forward 1 hour")) clock_apply_draft(s,3600);
+    y+=27.0f;
+    if (button(s,y,height,"clock_day_back","Apply and step back 1 day")) clock_apply_draft(s,-86400);
+    y+=27.0f;
+    if (button(s,y,height,"clock_day_forward","Apply and step forward 1 day")) clock_apply_draft(s,86400);
+    y+=27.0f;
+    if (button(s,y,height,"clock_save","Save applied celestial asset"))
+        report(s,"Save celestial asset",s->clock_active ?
+            henka_celestial_asset_save(&s->clock,henka_engine_get_user_data_base_path(engine),
+                "weather/workbench.hclk") : HENKA_ERROR_INVALID_STATE);
+    y+=27.0f;
+    if (button(s,y,height,"clock_load","Load and preview celestial asset"))
+    {
+        henka_celestial_clock candidate;
+        const henka_result r=henka_celestial_asset_load(henka_engine_get_user_data_base_path(engine),
+            "weather/workbench.hclk",&candidate);
+        if (r==HENKA_SUCCESS) clock_publish(s,candidate,0);
+        else report(s,"Load celestial asset",r);
+    }
+    y+=27.0f;
+    label(s,y,height,s->clock_active ? "Astronomical preview applied" : "Artistic sky; apply draft to switch");
+    y+=20.0f;
+    if (s->clock_active)
+    {
+        henka_celestial_sample sample;
+        if (henka_celestial_clock_sample(&s->clock,s->clock.offset_seconds,&sample)==HENKA_SUCCESS)
+        {
+            (void)snprintf(value,sizeof(value),"Moon illuminated %.1f%%",(double)sample.moon.illuminated_fraction*100.0);
+            label(s,y,height,value);
+        }
+    }
+}
+
+static void panel(henka_engine* engine,weather_workbench* s,float height)
+{
+    (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"Sky and weather authoring");
+    if (henka_ui_selectable(s->ui,"weather_tab",(henka_ui_rect){10,38,132,28},"Weather",!s->celestial_tab)
+        && s->celestial_tab) { s->celestial_tab=false; s->scroll=0; }
+    if (henka_ui_selectable(s->ui,"celestial_tab",(henka_ui_rect){148,38,132,28},"Celestial",s->celestial_tab)
+        && !s->celestial_tab) { s->celestial_tab=true; s->scroll=0; }
+    if (s->celestial_tab) celestial_panel(engine,s,height);
+    else weather_panel(engine,s,height);
+    (void)henka_ui_status_chip(s->ui,(henka_ui_rect){10,height-50,PANEL_WIDTH-20,24},s->status,s->warning);
     (void)henka_ui_label(s->ui,10,height-20,1,"Wheel over panel to scroll");
 }
 static void update(henka_engine* engine,double elapsed,void* data)
@@ -318,9 +422,12 @@ static void update(henka_engine* engine,double elapsed,void* data)
     ui.mouse_left_down=henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_LEFT);
     ui.mouse_left_pressed=henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_LEFT);
     ui.mouse_left_released=henka_input_was_mouse_button_released(engine,HENKA_MOUSE_BUTTON_LEFT);
+    ui.text_backspace_pressed=henka_input_was_key_pressed(engine,HENKA_KEY_BACKSPACE);
+    ui.text_input=henka_input_get_text_input(engine);
+    ui.text_input_size=henka_input_get_text_input_size(engine);
     if (henka_ui_begin_frame(s->ui,&ui)!=HENKA_SUCCESS) return;
     if (henka_ui_framebuffer_to_logical(s->ui,(henka_vec2){(float)width,(float)height},&logical)!=HENKA_SUCCESS ||
-        logical.x<=PANEL_WIDTH+40 || logical.y<100)
+        logical.x<=PANEL_WIDTH+40 || logical.y<160)
     { (void)henka_ui_end_frame(s->ui); return; }
     panel_pixels=(int)ceil((double)PANEL_WIDTH*width/logical.x);
     if (panel_pixels>=width-16) { (void)henka_ui_end_frame(s->ui); return; }
@@ -336,9 +443,10 @@ static void update(henka_engine* engine,double elapsed,void* data)
         }
     }
     wheel=henka_input_get_mouse_wheel_delta(engine);
+    const double content=s->celestial_tab ? CELESTIAL_CONTENT : WEATHER_CONTENT;
     if (ui.mouse_position.x>=0 && ui.mouse_position.x<(float)panel_pixels && isfinite(wheel.y))
-        s->scroll=(float)fmax(0.0,fmin(fmax(0.0,PANEL_CONTENT-logical.y),(double)s->scroll-36.0*wheel.y));
-    else s->scroll=(float)fmin(s->scroll,fmax(0.0,PANEL_CONTENT-logical.y));
+        s->scroll=(float)fmax(0.0,fmin(fmax(0.0,content-logical.y),(double)s->scroll-36.0*wheel.y));
+    else s->scroll=(float)fmin(s->scroll,fmax(0.0,content-logical.y));
     panel(engine,s,logical.y);
     (void)henka_ui_end_frame(s->ui);
     if (s->running && isfinite(elapsed) && elapsed>0.0)
