@@ -1383,6 +1383,12 @@ endif()
 henka_enable_project_warnings(henka_scene_animation2d_tests)
 add_test(NAME henka_scene_animation2d_tests COMMAND henka_scene_animation2d_tests)
 
+add_executable(henka_animation_clip_draft_tests test_animation_clip_draft.c)
+target_include_directories(henka_animation_clip_draft_tests PRIVATE ${PROJECT_SOURCE_DIR}/examples/animation_workbench)
+target_link_libraries(henka_animation_clip_draft_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_animation_clip_draft_tests)
+add_test(NAME henka_animation_clip_draft_tests COMMAND henka_animation_clip_draft_tests)
+
 add_executable(henka_tilemap2d_tests test_tilemap2d.c)
 target_link_libraries(henka_tilemap2d_tests PRIVATE henka_runtime)
 if(NOT MSVC)
