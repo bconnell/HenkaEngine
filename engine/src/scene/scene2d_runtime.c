@@ -317,6 +317,113 @@ henka_result henka_sprite2d_clip_events(const henka_sprite2d_frame* frames, size
     return HENKA_SUCCESS;
 }
 
+
+static const henka_animation2d_state_def* animation_state_find(
+    const henka_animation2d_graph* graph, uint64_t id)
+{
+    size_t lo = 0U, hi = graph->state_count;
+    while (lo < hi)
+    {
+        size_t mid = lo + (hi-lo)/2U;
+        if (graph->states[mid].id < id) lo = mid+1U;
+        else hi = mid;
+    }
+    return lo < graph->state_count && graph->states[lo].id == id ? &graph->states[lo] : NULL;
+}
+
+static bool animation_graph_valid(const henka_animation2d_graph* graph)
+{
+    size_t total_frames = 0U;
+    if (graph == NULL || graph->states == NULL || graph->state_count == 0U ||
+        graph->state_count > HENKA_ANIMATION2D_MAX_STATES ||
+        graph->transition_count > HENKA_ANIMATION2D_MAX_TRANSITIONS ||
+        (graph->transition_count != 0U && graph->transitions == NULL)) return false;
+    for (size_t i = 0U; i < graph->state_count; ++i)
+    {
+        const henka_animation2d_state_def* state = &graph->states[i];
+        sprite_clip_schedule schedule;
+        if (state->id == 0U || (i != 0U && graph->states[i-1U].id >= state->id) ||
+            state->frame_count > HENKA_ANIMATION2D_MAX_TOTAL_FRAMES - total_frames ||
+            !clip_schedule(state->frames,state->frame_count,state->playback,&schedule)) return false;
+        total_frames += state->frame_count;
+    }
+    for (size_t i = 0U; i < graph->transition_count; ++i)
+    {
+        const henka_animation2d_transition* rule = &graph->transitions[i];
+        const henka_animation2d_state_def* from = animation_state_find(graph,rule->from_id);
+        if (from == NULL || animation_state_find(graph,rule->to_id) == NULL ||
+            rule->from_id == rule->to_id || (rule->required_flags & rule->forbidden_flags) != 0U ||
+            (rule->require_finished && from->playback != HENKA_SPRITE2D_ONCE)) return false;
+    }
+    return true;
+}
+
+henka_result henka_animation2d_start(const henka_animation2d_graph* graph, uint64_t state_id,
+    henka_animation2d_state* out_state, henka_sprite2d_sample* out_sample)
+{
+    const henka_animation2d_state_def* state;
+    henka_sprite2d_sample sample;
+    henka_result result;
+    if (out_state == NULL || out_sample == NULL || !animation_graph_valid(graph))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    state = animation_state_find(graph,state_id);
+    if (state == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_sprite2d_sample_clip(state->frames,state->frame_count,state->playback,0U,&sample);
+    if (result != HENKA_SUCCESS) return result;
+    *out_state = (henka_animation2d_state){state_id,0U};
+    *out_sample = sample;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_animation2d_step(const henka_animation2d_graph* graph,
+    const henka_animation2d_state* state, uint32_t flags, uint64_t delta_ticks,
+    henka_sprite2d_event* events, size_t capacity, uint64_t* required_count,
+    henka_animation2d_state* out_state, henka_animation2d_step_result* out_result)
+{
+    const henka_animation2d_state_def* selected;
+    const henka_animation2d_transition* best = NULL;
+    henka_animation2d_state next;
+    henka_animation2d_step_result step = {0};
+    henka_sprite2d_sample before;
+    henka_result result;
+    uint64_t start;
+    if (state == NULL || out_state == NULL || out_result == NULL || required_count == NULL ||
+        delta_ticks == 0U || (events == NULL && capacity != 0U) || !animation_graph_valid(graph))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    selected = animation_state_find(graph,state->state_id);
+    if (selected == NULL) return HENKA_ERROR_INVALID_STATE;
+    result = henka_sprite2d_sample_clip(selected->frames,selected->frame_count,
+        selected->playback,state->elapsed_ticks,&before);
+    if (result != HENKA_SUCCESS) return result;
+    for (size_t i = 0U; i < graph->transition_count; ++i)
+    {
+        const henka_animation2d_transition* rule = &graph->transitions[i];
+        if (rule->from_id != state->state_id || state->elapsed_ticks < rule->minimum_ticks ||
+            (flags & rule->required_flags) != rule->required_flags ||
+            (flags & rule->forbidden_flags) != 0U || (rule->require_finished && !before.finished))
+            continue;
+        if (best == NULL || rule->priority > best->priority) best = rule;
+    }
+    step.previous_id = state->state_id;
+    step.transitioned = best != NULL;
+    if (best != NULL) selected = animation_state_find(graph,best->to_id);
+    step.current_id = selected->id;
+    start = step.transitioned ? 0U : state->elapsed_ticks;
+    if (delta_ticks > UINT64_MAX - start) return HENKA_ERROR_NUMERIC_RANGE;
+    next = (henka_animation2d_state){selected->id,start+delta_ticks};
+    result = henka_sprite2d_sample_clip(selected->frames,selected->frame_count,selected->playback,start,&step.entry);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_sprite2d_sample_clip(selected->frames,selected->frame_count,selected->playback,
+        next.elapsed_ticks,&step.sample);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_sprite2d_clip_events(selected->frames,selected->frame_count,selected->playback,
+        start,next.elapsed_ticks,events,capacity,required_count);
+    if (result != HENKA_SUCCESS) return result;
+    *out_state = next;
+    *out_result = step;
+    return HENKA_SUCCESS;
+}
+
 static bool tint_valid(henka_vec4 t)
 {
     return t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f &&
