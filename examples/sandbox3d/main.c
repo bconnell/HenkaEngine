@@ -14062,6 +14062,7 @@ static bool sandbox3d_commit_game_authoring_object(
         sandbox3d_set_statusf(
             state,
             true,
+            false,
             "Game Inspector edit rejected: %s.",
             henka_result_to_string(result));
         return false;
@@ -36171,6 +36172,7 @@ details_group_authoring:
                             sandbox3d_set_statusf(
                                 state,
                                 true,
+                                false,
                                 "Selected authoring components could not be moved; source retained (%s).",
                                 henka_result_to_string(move_result));
                         }
@@ -39627,6 +39629,7 @@ details_group_authoring:
                         sandbox3d_set_statusf(
                             state,
                             true,
+                            false,
                             "Selected authoring components could not be moved; source retained (%s).",
                             henka_result_to_string(move_result));
                     }
