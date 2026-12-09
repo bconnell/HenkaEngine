@@ -349,7 +349,7 @@ static void update(henka_engine* engine,double elapsed,void* data)
     henka_sprite2d_submission frame={0};
     henka_world2d_debug_config debug={HENKA_WORLD2D_DEBUG_ALL,24,0.1f,0.25f};
     henka_world2d_overlay_config overlay={1,1000,0.02f,0,100,0,false};
-    size_t lines,items;
+    size_t lines=0U,items=0U;
     int width,height,window_width,window_height,panel_pixels;
     henka_result r;
     if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS ||
