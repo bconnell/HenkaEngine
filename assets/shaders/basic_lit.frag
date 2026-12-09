@@ -55,6 +55,8 @@ uniform float environmentSunAngularRadius;
 uniform vec3 environmentMoonDirection;
 uniform vec3 environmentMoonColor;
 uniform float environmentMoonIntensity;
+uniform float environmentMoonDiscIntensity;
+uniform float environmentMoonLitFraction;
 uniform float environmentMoonAngularRadius;
 uniform bool environmentStarsEnabled;
 uniform float environmentStarsIntensity;
@@ -675,6 +677,30 @@ float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float i
     return star * max(intensity, 0.0) * night * smoothstep(0.0, 0.08, up);
 }
 
+float evaluateMoonDisc(vec3 ray, vec3 moon, vec3 sun, float radius, float fraction)
+{
+    float chord = 2.0 * sin(max(radius, 0.0001) * 0.5);
+    float disc = 1.0 - smoothstep(chord * 0.8, chord * 1.2, length(ray - moon));
+    if (fraction >= 1.0 || disc <= 0.0) return disc;
+    if (fraction <= 0.0) return 0.0;
+    vec3 tangent = sun - moon * dot(sun, moon);
+    if (dot(tangent, tangent) < 0.00000001)
+    {
+        vec3 axis = abs(moon.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        tangent = axis - moon * dot(axis, moon);
+    }
+    tangent = normalize(tangent);
+    vec3 offset = ray - moon;
+    vec3 projected = offset - moon * dot(offset, moon);
+    vec3 p = projected / sin(max(radius, 0.0001));
+    float radial = dot(p, p);
+    float depth = sqrt(max(0.0, 1.0 - radial));
+    float cosine = 2.0 * fraction - 1.0;
+    float sine = sqrt(max(0.0, 1.0 - cosine * cosine));
+    float light = dot(p, tangent) * sine + depth * cosine;
+    return disc * step(0.0000001, light);
+}
+
 vec3 sampleProceduralEnvironment(vec3 direction)
 {
     float up = clamp(direction.y, -1.0, 1.0);
@@ -693,10 +719,11 @@ vec3 sampleProceduralEnvironment(vec3 direction)
         max(environmentSunColor, vec3(0.0)) * smoothstep(-0.02, 0.02, sunVector.y) *
         smoothstep(-0.01, 0.01, up), vec3(0.0));
     vec3 moonVector = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
-    float moonChord = 2.0 * sin(max(environmentMoonAngularRadius, 0.0001) * 0.5);
-    float moonDisc = 1.0 - smoothstep(moonChord * 0.8, moonChord * 1.2, length(direction - moonVector));
+    float moonDisc = evaluateMoonDisc(direction, moonVector, sunVector,
+        environmentMoonAngularRadius, environmentMoonLitFraction);
     float moonHalo = pow(max(dot(direction, moonVector), 0.0), 24.0) * 0.02;
-    sky += (moonDisc + moonHalo) * max(environmentMoonIntensity, 0.0) *
+    sky += (moonDisc * max(environmentMoonDiscIntensity, 0.0) +
+        moonHalo * max(environmentMoonIntensity, 0.0)) *
         max(environmentMoonColor, vec3(0.0)) * smoothstep(-0.02, 0.02, moonVector.y);
     sky += vec3(evaluateStarRadiance(direction, sunVector, environmentStarsEnabled,
         environmentStarsIntensity, environmentStarsRotation));

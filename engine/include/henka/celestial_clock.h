@@ -31,7 +31,7 @@ henka_result henka_celestial_clock_sample(const henka_celestial_clock* clock,
     int64_t offset_seconds, henka_celestial_sample* out);
 
 /* Explicit procedural-scene projection. Disables the artistic solar clock,
- * sets manual sun/moon directions, radii and intensities, and preserves
+ * sets manual sun/moon directions, radii, full Moon radiance and phase, and preserves
  * enable flags, colors, weather, stars, optics and borrowed resources.
  * Cursor is committed only after the existing scene setter succeeds.
  * Clock is caller-owned and is not serialized by the scene document. */

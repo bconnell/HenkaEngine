@@ -264,6 +264,9 @@ typedef struct henka_scene_environment_desc
     henka_scene_cloud_desc clouds;
     /* Optional atmospheric extinction per world unit; zero disables it. */
     float aerial_perspective_density;
+    /* Fraction of the lunar disc in darkness [0,1]. Zero preserves the
+     * legacy full disc. Moon intensity denotes full-disc radiance. */
+    float moon_dark_fraction;
 } henka_scene_environment_desc;
 
 #define HENKA_SCENE_MAX_REFLECTION_PROBES 8U

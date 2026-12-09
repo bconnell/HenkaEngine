@@ -4142,6 +4142,8 @@ henka_result henka_scene_set_environment(
 
     if (scene == NULL ||
         !henka_scene_cloud_validate(&environment.clouds) ||
+        !isfinite(environment.moon_dark_fraction) ||
+        environment.moon_dark_fraction < 0.0f || environment.moon_dark_fraction > 1.0f ||
         !isfinite(environment.aerial_perspective_density) ||
         environment.aerial_perspective_density < 0.0f ||
         environment.aerial_perspective_density > 0.1f ||

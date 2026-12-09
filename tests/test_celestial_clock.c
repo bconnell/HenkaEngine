@@ -45,6 +45,8 @@ int main(void)
     CHECK(same_direction(after.sun.direction, day.sun.direction));
     CHECK(same_direction(after.moon.direction, day.moon.direction));
     CHECK(after.sun.angular_radius == day.sun.angular_radius && after.moon.angular_radius == day.moon.angular_radius);
+    CHECK(after.moon.intensity == clock.full_moon_intensity &&
+        after.moon_dark_fraction == 1.0f - day.moon.illuminated_fraction);
     CHECK(after.sun.enabled == env.sun.enabled && after.moon.enabled == env.moon.enabled);
     CHECK(same_direction(after.sun.color, env.sun.color) && same_direction(after.moon.color, env.moon.color));
     CHECK(after.aerial_perspective_density == env.aerial_perspective_density && after.stars.rotation == env.stars.rotation);

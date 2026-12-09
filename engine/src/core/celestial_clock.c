@@ -55,7 +55,8 @@ henka_result henka_celestial_clock_seek(henka_scene* scene,
     environment.moon.manual_direction = true;
     environment.moon.direction = sample.moon.direction;
     environment.moon.angular_radius = sample.moon.angular_radius;
-    environment.moon.intensity = sample.moon_intensity;
+    environment.moon.intensity = clock->full_moon_intensity;
+    environment.moon_dark_fraction = 1.0f - sample.moon.illuminated_fraction;
     result = henka_scene_set_environment(scene, environment);
     if (result == HENKA_SUCCESS)
         clock->offset_seconds = offset_seconds;
