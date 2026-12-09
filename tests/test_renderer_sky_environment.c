@@ -55,6 +55,40 @@ static bool render_sky_sample(
     return henka_renderer_end_frame(renderer) == HENKA_SUCCESS;
 }
 
+/* Poison only the inherited pack state during the draw, not the test's
+ * own framebuffer read. The production BRDF readback must preserve it. */
+static bool render_sky_bake_with_pack_state(henka_renderer* renderer,
+    const henka_scene* scene,bool* ibl_ready)
+{
+    static const GLenum fields[] = {GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,
+        GL_PACK_SKIP_ROWS,GL_PACK_SKIP_PIXELS,GL_PACK_SWAP_BYTES};
+    static const GLint poisoned[] = {8,32,2,3,GL_TRUE};
+    GLint original[sizeof(fields)/sizeof(fields[0])];
+    bool valid = true;
+    if (henka_renderer_begin_frame(renderer) != HENKA_SUCCESS) return false;
+    henka_renderer_clear_frame(renderer);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+    {
+        glGetIntegerv(fields[i], &original[i]);
+        glPixelStorei(fields[i], poisoned[i]);
+    }
+    const henka_result result = henka_renderer_draw_scene(renderer, scene);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+    {
+        GLint actual=0;
+        glGetIntegerv(fields[i], &actual);
+        if (actual != poisoned[i]) valid=false;
+        glPixelStorei(fields[i], original[i]);
+    }
+    if (!valid || result!=HENKA_SUCCESS || glGetError()!=GL_NO_ERROR)
+    {
+        (void)henka_renderer_abort_frame(renderer);
+        return false;
+    }
+    henka_opengl_renderer_get_ibl_diagnostics(renderer, ibl_ready, NULL, 0U);
+    return henka_renderer_end_frame(renderer)==HENKA_SUCCESS;
+}
+
 #define HENKA_WEATHER_TEST_SIDE 64
 #define HENKA_WEATHER_TEST_BYTES (HENKA_WEATHER_TEST_SIDE * HENKA_WEATHER_TEST_SIDE * 4)
 
@@ -176,8 +210,8 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     }
     /* The production debounce is 250 ms; no polling loop or retry storm. */
     Sleep(300U);
-    failure = "paused procedural IBL bake";
-    if (!render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+    failure = "paused procedural IBL bake with inherited pixel-pack state";
+    if (!render_sky_bake_with_pack_state(engine->renderer, scene, &ibl_ready) ||
         !ibl_ready)
     {
         goto cleanup;

@@ -46,6 +46,11 @@ static int test_file(void)
     OK(henka_weather_track_save(&track,root,relative,bytes,sizeof(bytes)));
     OK(henka_weather_track_load(root,relative,bytes,sizeof(bytes),&decoded,&scratch));
     CHECK(decoded.ticks_per_second==60U);
+    saved=decoded;
+    CHECK(henka_weather_track_load(root,relative,&decoded,sizeof(decoded),&decoded,&scratch)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&decoded,&saved,sizeof(decoded))==0);
+    CHECK(henka_weather_track_load(root,relative,&scratch,sizeof(scratch),&decoded,&scratch)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&decoded,&saved,sizeof(decoded))==0);
     file=test_open(temp,"wbx"); CHECK(file!=NULL); owns_temp=true;
     CHECK(fputc(73,file)==73);
     { int status=fclose(file); file=NULL; CHECK(status==0); }
@@ -92,6 +97,15 @@ int main(void)
     OK(henka_weather_track_encode(&decoded,again,sizeof(again),&m));
     CHECK(n==m && memcmp(bytes,again,n)==0);
     saved=decoded;
+    CHECK(henka_weather_track_encode(&decoded,&decoded,sizeof(decoded),&m)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_weather_track_encode(&decoded,NULL,0U,&decoded.count)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_weather_track_encode(&decoded,&m,sizeof(m),&m)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_weather_track_decode(bytes,n,&decoded,&decoded)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_weather_track_decode(&decoded,n,&decoded,&scratch)==HENKA_ERROR_INVALID_ARGUMENT);
+    memcpy(&scratch,bytes,n);
+    CHECK(henka_weather_track_decode(&scratch,n,&decoded,&scratch)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&scratch,bytes,n)==0);
+    CHECK(memcmp(&decoded,&saved,sizeof(decoded))==0);
     for (size_t i=0U;i<n;++i)
     {
         CHECK(henka_weather_track_decode(bytes,i,&decoded,&scratch)==HENKA_ERROR_ASSET_SOURCE);

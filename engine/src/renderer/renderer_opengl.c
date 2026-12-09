@@ -92,6 +92,12 @@
 #ifndef GL_MAX_CUBE_MAP_TEXTURE_SIZE
 #define GL_MAX_CUBE_MAP_TEXTURE_SIZE 0x851C
 #endif
+#ifndef GL_PIXEL_PACK_BUFFER
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#endif
+#ifndef GL_PIXEL_PACK_BUFFER_BINDING
+#define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
+#endif
 
 #define HENKA_OPENGL_OCCLUSION_QUERY_CAPACITY 256U
 
@@ -2551,12 +2557,24 @@ static bool henka_opengl_allocate_ibl_cube(GLuint* out_texture, int resolution, 
     bool valid = false;
     int face;
     int mip;
+    int maximum_levels = 1;
+    GLint maximum_resolution = 0;
+    GLint previous_unpack_buffer = 0;
 
     if (out_texture == NULL || resolution <= 0 || levels <= 0)
         return false;
     *out_texture = 0U;
+    for (int size = resolution; size > 1; size /= 2)
+        ++maximum_levels;
+    if (levels > maximum_levels)
+        return false;
     henka_opengl_discard_prior_texture_errors("IBL cube texture allocation");
+    glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &maximum_resolution);
+    if (resolution > maximum_resolution)
+        return false;
     henka_opengl_capture_texture_binding_state(&texture_state);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
     glGenTextures(1, &texture);
     if (texture == 0U)
         goto cleanup;
@@ -2598,6 +2616,7 @@ cleanup:
         texture = 0U;
         (void)henka_opengl_collect_texture_errors("failed IBL cube texture cleanup");
     }
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
     henka_opengl_restore_texture_binding_state(&texture_state);
     *out_texture = texture;
     return valid;
@@ -2741,6 +2760,27 @@ static void henka_opengl_bind_environment_uniforms(
         scene->environment.stars.rotation);
 }
 
+/* A CPU pointer must never be interpreted as a PBO offset, and inherited
+ * pixel-store offsets must not write past this two-float destination. */
+static bool henka_opengl_read_ibl_brdf_sample(int x,int y,float sample[2])
+{
+    static const GLenum fields[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+        GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES};
+    GLint previous[sizeof(fields)/sizeof(fields[0])];
+    GLint previous_buffer = 0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previous_buffer);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glGetIntegerv(fields[i], &previous[i]);
+    g_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0U);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glPixelStorei(fields[i], i==0U ? 1 : 0);
+    glReadPixels(x, y, 1, 1, GL_RG, GL_FLOAT, sample);
+    for (size_t i=0U;i<sizeof(fields)/sizeof(fields[0]);++i)
+        glPixelStorei(fields[i], previous[i]);
+    g_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)previous_buffer);
+    return henka_opengl_collect_texture_errors("IBL BRDF LUT readback") == HENKA_SUCCESS;
+}
+
 static henka_result henka_opengl_build_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
@@ -2766,12 +2806,14 @@ static henka_result henka_opengl_build_ibl_resources(
     GLint previous_read_framebuffer = 0;
     GLint previous_program = 0;
     GLint previous_vertex_array = 0;
-    GLint previous_pack_alignment = 4;
+    GLint previous_unpack_buffer = 0;
+    GLint maximum_texture_size = 0;
     GLint previous_viewport[4] = {0, 0, 0, 0};
     GLboolean previous_scissor_enabled;
     GLboolean previous_depth_enabled;
     GLboolean previous_cull_enabled;
     GLboolean previous_blend_enabled;
+    GLboolean previous_color_mask[4];
     const henka_opengl_texture_data* source_data = NULL;
     bool procedural;
     henka_opengl_texture_binding_state texture_state;
@@ -2779,6 +2821,7 @@ static henka_result henka_opengl_build_ibl_resources(
     int face;
     int mip;
     int environment_levels;
+    henka_result storage_result;
 
     if (state == NULL || scene == NULL ||
         state->ibl_irradiance_program == 0U ||
@@ -2809,12 +2852,20 @@ static henka_result henka_opengl_build_ibl_resources(
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous_program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array);
     henka_opengl_capture_texture_binding_state(&texture_state);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &previous_pack_alignment);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum_texture_size);
     glGetIntegerv(GL_VIEWPORT, previous_viewport);
+    glGetBooleanv(GL_COLOR_WRITEMASK, previous_color_mask);
     previous_scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
     previous_depth_enabled = glIsEnabled(GL_DEPTH_TEST);
     previous_cull_enabled = glIsEnabled(GL_CULL_FACE);
     previous_blend_enabled = glIsEnabled(GL_BLEND);
+    if (maximum_texture_size < HENKA_IBL_BRDF_RESOLUTION)
+    {
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason), "BRDF LUT exceeds device texture limit");
+        goto ibl_failure;
+    }
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
     g_gl.GenFramebuffers(1, &framebuffer);
     if (framebuffer == 0U ||
         !henka_opengl_allocate_ibl_cube(&environment_cube, HENKA_IBL_ENVIRONMENT_RESOLUTION, environment_levels) ||
@@ -2830,6 +2881,14 @@ static henka_result henka_opengl_build_ibl_resources(
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, HENKA_IBL_BRDF_RESOLUTION, HENKA_IBL_BRDF_RESOLUTION, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    storage_result = henka_opengl_collect_texture_errors("IBL BRDF LUT storage");
+    if (storage_result != HENKA_SUCCESS)
+    {
+        (void)snprintf(state->ibl_failure_reason, sizeof(state->ibl_failure_reason),
+            "%s", storage_result == HENKA_ERROR_OUT_OF_MEMORY ?
+            "BRDF LUT storage exhausted GPU memory; fallback" : "BRDF LUT storage failed; fallback");
+        goto ibl_failure;
+    }
     projection = henka_mat4_perspective(3.14159265359f * 0.5f, 1.0f, 0.1f, 10.0f);
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
@@ -2838,6 +2897,7 @@ static henka_result henka_opengl_build_ibl_resources(
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glViewport(0, 0, HENKA_IBL_ENVIRONMENT_RESOLUTION, HENKA_IBL_ENVIRONMENT_RESOLUTION);
     g_gl.ActiveTexture(GL_TEXTURE0);
     if (!procedural)
@@ -2960,16 +3020,9 @@ static henka_result henka_opengl_build_ibl_resources(
     glDrawArrays(GL_TRIANGLES, 0, 3);
     {
         float brdf_lut_sample[2] = {0.0f, 0.0f};
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(
-            HENKA_IBL_BRDF_RESOLUTION / 2,
-            HENKA_IBL_BRDF_RESOLUTION / 2,
-            1,
-            1,
-            GL_RG,
-            GL_FLOAT,
-            brdf_lut_sample);
-        if (glGetError() != GL_NO_ERROR ||
+        if (!henka_opengl_read_ibl_brdf_sample(
+                HENKA_IBL_BRDF_RESOLUTION / 2,
+                HENKA_IBL_BRDF_RESOLUTION / 2, brdf_lut_sample) ||
             !isfinite(brdf_lut_sample[0]) || !isfinite(brdf_lut_sample[1]) ||
             fabsf(brdf_lut_sample[0]) + fabsf(brdf_lut_sample[1]) <= 0.0001f)
         {
@@ -2979,7 +3032,8 @@ static henka_result henka_opengl_build_ibl_resources(
     }
     g_gl.BindVertexArray((GLuint)previous_vertex_array);
     g_gl.UseProgram((GLuint)previous_program);
-    glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
+    glColorMask(previous_color_mask[0], previous_color_mask[1], previous_color_mask[2], previous_color_mask[3]);
     if (previous_scissor_enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -3017,7 +3071,8 @@ static henka_result henka_opengl_build_ibl_resources(
     return HENKA_SUCCESS;
 
 ibl_failure:
-    glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)previous_unpack_buffer);
+    glColorMask(previous_color_mask[0], previous_color_mask[1], previous_color_mask[2], previous_color_mask[3]);
     if (previous_scissor_enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     if (previous_depth_enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (previous_cull_enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);

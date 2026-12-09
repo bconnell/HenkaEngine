@@ -15,7 +15,8 @@ typedef struct henka_weather_track {
 henka_result henka_weather_track_validate(const henka_weather_track* track);
 /* Sorted unique tick edits. Erasures precede upserts, so replacing a key
  * in a full track is permitted. The final track must start at tick zero.
- * Loop period and tick rate belong to the existing track. */
+ * Loop period and tick rate belong to the existing track.
+ * Scratch must be disjoint from the track and edit array. */
 typedef struct henka_weather_edit {
     uint64_t tick;
     bool erase;
@@ -34,14 +35,17 @@ henka_result henka_weather_player_seek(henka_scene* scene,const henka_weather_tr
 henka_result henka_weather_player_advance(henka_scene* scene,const henka_weather_track* track,
     henka_weather_player* player,uint64_t delta_ticks);
 /* HWTK v1: little-endian binary32/uint fields, exact length, CRC32.
- * NULL/0 returns required bytes. Decode uses disjoint caller scratch;
- * destination unchanged on invalid data. CRC is not authentication. */
+ * NULL/0 returns required bytes. Track, output, required-size storage
+ * and decode scratch must be disjoint for their accessed spans.
+ * Destination unchanged on invalid data. CRC is not authentication. */
 henka_result henka_weather_track_encode(const henka_weather_track* track,void* bytes,
     size_t capacity,size_t* required);
 henka_result henka_weather_track_decode(const void* bytes,size_t size,
     henka_weather_track* track,henka_weather_track* scratch);
 /* Explicit trusted-root file I/O using confined relative paths and exclusive
- * sibling temporary creation. Preexisting temporary files are preserved. */
+ * sibling temporary creation. Preexisting temporary files are preserved.
+ * Load rejects overlap of the bounded read buffer, track and scratch
+ * before opening the file. Caller owns valid buffers and path strings. */
 henka_result henka_weather_track_save(const henka_weather_track* track,const char* root,
     const char* relative,void* bytes,size_t capacity);
 henka_result henka_weather_track_load(const char* root,const char* relative,void* bytes,

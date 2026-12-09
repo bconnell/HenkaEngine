@@ -13,6 +13,15 @@ _Static_assert(CHAR_BIT==8 && sizeof(float)==4 && FLT_RADIX==2 &&
 #define HWTK_HEADER 24U
 #define HWTK_KEY 108U
 
+/* Compare spans without end-address addition or unrelated pointer ordering.
+ * Callers still own the validity and lifetime of their supplied storage. */
+static bool spans_overlap(const void* a,size_t a_size,const void* b,size_t b_size)
+{
+    const uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    if (!a_size || !b_size) return false;
+    return x<=y ? y-x<a_size : x-y<b_size;
+}
+
 henka_result henka_weather_track_validate(const henka_weather_track* t)
 {
     henka_scene_weather_state sample;
@@ -23,8 +32,11 @@ henka_result henka_weather_track_validate(const henka_weather_track* t)
 henka_result henka_weather_track_edit(henka_weather_track* t,henka_weather_track* scratch,
     const henka_weather_edit* edits,size_t count)
 {
-    if (!scratch || scratch==t || count>2U*HENKA_SCENE_MAX_WEATHER_KEYS ||
-        (count && !edits) || henka_weather_track_validate(t)!=HENKA_SUCCESS)
+    if (!scratch || !t || count>2U*HENKA_SCENE_MAX_WEATHER_KEYS ||
+        (count && !edits) ||
+        spans_overlap(t,sizeof(*t),scratch,sizeof(*scratch)) ||
+        spans_overlap(scratch,sizeof(*scratch),edits,count*sizeof(*edits)) ||
+        henka_weather_track_validate(t)!=HENKA_SUCCESS)
         return HENKA_ERROR_INVALID_ARGUMENT;
     for (size_t i=0U;i<count;++i)
         if ((i && edits[i-1U].tick>=edits[i].tick) ||
@@ -181,9 +193,15 @@ henka_result henka_weather_track_encode(const henka_weather_track* t,void* bytes
     wire w={0};
     size_t size;
     uint32_t crc;
-    if (!required || (!bytes && capacity) || henka_weather_track_validate(t)!=HENKA_SUCCESS)
+    if (!required || !t || (!bytes && capacity) ||
+        spans_overlap(required,sizeof(*required),t,sizeof(*t)) ||
+        henka_weather_track_validate(t)!=HENKA_SUCCESS)
         return HENKA_ERROR_INVALID_ARGUMENT;
     size=HWTK_HEADER+t->count*HWTK_KEY+4U;
+    const size_t touched=capacity<size ? capacity : size;
+    if (bytes && (spans_overlap(bytes,touched,t,sizeof(*t)) ||
+        spans_overlap(bytes,touched,required,sizeof(*required))))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     w.length=size-4U;
     if (!write_track(&w,t)) return HENKA_ERROR_INVALID_ARGUMENT;
     *required=size;
@@ -200,9 +218,14 @@ henka_result henka_weather_track_decode(const void* bytes,size_t size,henka_weat
     wire w={0};
     uint32_t count=0U,rate=0U,crc=0U;
     uint64_t period=0U;
-    if (!bytes || !t || !scratch || t==scratch) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!bytes || !t || !scratch ||
+        spans_overlap(t,sizeof(*t),scratch,sizeof(*scratch)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     if (size<HWTK_HEADER+HWTK_KEY+4U || size>HENKA_WEATHER_TRACK_MAX_BYTES)
         return HENKA_ERROR_ASSET_SOURCE;
+    if (spans_overlap(bytes,size,t,sizeof(*t)) ||
+        spans_overlap(bytes,size,scratch,sizeof(*scratch)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     w.in=bytes; w.length=size; w.at=size-4U;
     if (!u32(&w,&crc) || crc!=crc32(w.in,size-4U)) return HENKA_ERROR_ASSET_SOURCE;
     w.at=0U; w.length=size-4U;
@@ -271,13 +294,17 @@ henka_result henka_weather_track_load(const char* root,const char* relative,void
     size_t size,limit;
     int extra;
     henka_result r;
-    if (!root || !relative || !*relative || !bytes || !capacity || !t || !scratch || t==scratch)
+    if (!root || !relative || !*relative || !bytes || !capacity || !t || !scratch)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    limit=capacity<HENKA_WEATHER_TRACK_MAX_BYTES ? capacity : HENKA_WEATHER_TRACK_MAX_BYTES;
+    if (spans_overlap(t,sizeof(*t),scratch,sizeof(*scratch)) ||
+        spans_overlap(bytes,limit,t,sizeof(*t)) ||
+        spans_overlap(bytes,limit,scratch,sizeof(*scratch)))
         return HENKA_ERROR_INVALID_ARGUMENT;
     r=henka_path_resolve_confined(root,relative,&path);
     if (r!=HENKA_SUCCESS) { henka_free(path); return r; }
     file=open_file(path,"rb"); henka_free(path);
     if (!file) return HENKA_ERROR_PLATFORM;
-    limit=capacity<HENKA_WEATHER_TRACK_MAX_BYTES ? capacity : HENKA_WEATHER_TRACK_MAX_BYTES;
     size=fread(bytes,1U,limit,file); extra=fgetc(file);
     r=ferror(file) ? HENKA_ERROR_PLATFORM : extra!=EOF ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
     if (fclose(file)!=0) r=HENKA_ERROR_PLATFORM;
