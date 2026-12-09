@@ -133,6 +133,25 @@ henka_result henka_scene_apply_sprite2d_sample(henka_scene* scene, henka_entity 
     const henka_sprite2d_sample* sample, const henka_animation2d_region_binding* bindings,
     size_t binding_count);
 
+/* Start validates every graph frame against the sorted atlas registry,
+ * then applies the first sample via the canonical scene setter. Graph and
+ * bindings remain immutable and caller-owned until playback ends.
+ * Outputs must be disjoint from each other and from graph/registry storage. */
+henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample);
+/* Advance a successfully started graph on an explicit fixed tick.
+ * State/result/count publish only on scene update success (LIMIT from
+ * event capacity returns required_count alone). Scratch may change on
+ * later scene failure; consume events only on SUCCESS. NULL/0 suppresses
+ * event writes but still advances the scene and reports the count.
+ * All caller storage must be valid and disjoint from scene ownership. */
+henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,henka_animation2d_state* state,uint32_t flags,uint64_t delta_ticks,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_sprite2d_event* scratch,size_t capacity,uint64_t* required_count,henka_animation2d_step_result* out_result);
+
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
