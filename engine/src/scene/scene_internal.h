@@ -48,6 +48,7 @@ struct henka_scene
     size_t entity_count;
     bool destroyed;
     size_t linked_physics_ref_count;
+    const void* linked_physics2d_owner;
     size_t linked_audio_ref_count;
     henka_camera camera;
     bool has_camera;
@@ -139,6 +140,8 @@ bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud);
 /* Internal lifetime bridge for runtime owners that borrow a scene link. */
 henka_result henka_scene_acquire_physics_link(henka_scene* scene);
 void henka_scene_release_physics_link(henka_scene* scene);
+henka_result henka_scene_acquire_physics2d_link(henka_scene* scene,const void* owner);
+void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner);
 henka_result henka_scene_acquire_audio_link(henka_scene* scene);
 void henka_scene_release_audio_link(henka_scene* scene);
 bool henka_scene_is_destroyed(const henka_scene* scene);

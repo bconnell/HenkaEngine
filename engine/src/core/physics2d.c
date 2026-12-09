@@ -170,3 +170,225 @@ henka_result henka_controller2d_step(const henka_controller2d_config* c,const he
     next.grounded=c->mode==HENKA_CONTROLLER2D_PLATFORMER && m.grounded;
     *p=m.position; *state=next; *out=m; return HENKA_SUCCESS;
 }
+
+
+/* Dynamic body solver deliberately uses the same planar bounds as the
+ * kinematic collision API, but owns no scene or renderer resources. */
+static bool body_valid(const henka_physics2d_body* body)
+{
+    return body->id != 0U && body->layer != 0U &&
+        valid_point(body->position) && valid_half(body->half) &&
+        valid_point(body->velocity) && isfinite(body->inverse_mass) &&
+        body->inverse_mass >= 0.0f && body->inverse_mass <= 10000.0f &&
+        (body->inverse_mass == 0.0f ?
+            body->velocity.x == 0.0f && body->velocity.y == 0.0f :
+            body->inverse_mass >= 0.0001f) &&
+        body->restitution >= 0.0f && body->restitution <= 1.0f &&
+        body->friction >= 0.0f && body->friction <= 1.0f &&
+        body->gravity_scale >= 0.0f && body->gravity_scale <= 10.0f;
+}
+
+static bool body_pair_selected(const henka_physics2d_body* a,const henka_physics2d_body* b)
+{
+    return (a->inverse_mass > 0.0f || b->inverse_mass > 0.0f) &&
+        (a->layer & b->mask) != 0U && (b->layer & a->mask) != 0U;
+}
+
+
+/* One bit per potential pair. Sweep order is spatial, but emission/solver
+ * order is canonical ID order. Fixed storage scales with the body limit. */
+#define BODY_PAIR_WORDS ((HENKA_PHYSICS2D_MAX_BODIES+63U)/64U)
+typedef struct body_pair_set {
+    uint64_t rows[HENKA_PHYSICS2D_MAX_BODIES][BODY_PAIR_WORDS];
+} body_pair_set;
+typedef struct body_sweep_bounds {
+    double min_x,max_x,min_y,max_y;
+    size_t index;
+} body_sweep_bounds;
+
+static void body_build_pairs(const henka_physics2d_body* bodies,size_t count,
+    double seconds,body_pair_set* set)
+{
+    body_sweep_bounds sorted[HENKA_PHYSICS2D_MAX_BODIES];
+    *set=(body_pair_set){0};
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_physics2d_body* body=&bodies[i];
+        const double x=body->position.x,y=body->position.y;
+        const double end_x=x+body->velocity.x*seconds,end_y=y+body->velocity.y*seconds;
+        body_sweep_bounds entry={fmin(x,end_x)-body->half.x,fmax(x,end_x)+body->half.x,
+            fmin(y,end_y)-body->half.y,fmax(y,end_y)+body->half.y,i};
+        size_t at=i;
+        while (at>0U && sorted[at-1U].min_x>entry.min_x)
+        {
+            sorted[at]=sorted[at-1U];
+            --at;
+        }
+        sorted[at]=entry;
+    }
+    for (size_t i=0U;i<count;++i)
+    {
+        const body_sweep_bounds* a=&sorted[i];
+        for (size_t j=i+1U;j<count;++j)
+        {
+            const body_sweep_bounds* b=&sorted[j];
+            size_t first,second;
+            if (b->min_x>a->max_x) break;
+            if (a->min_y>b->max_y || b->min_y>a->max_y ||
+                !body_pair_selected(&bodies[a->index],&bodies[b->index])) continue;
+            first=a->index<b->index ? a->index : b->index;
+            second=a->index<b->index ? b->index : a->index;
+            set->rows[first][second/64U] |= UINT64_C(1)<<(second%64U);
+        }
+    }
+}
+
+static bool body_pair_present(const body_pair_set* set,size_t first,size_t second)
+{
+    return (set->rows[first][second/64U] & (UINT64_C(1)<<(second%64U)))!=0U;
+}
+
+henka_result henka_physics2d_broadphase(const henka_physics2d_body* bodies,size_t count,
+    float seconds,henka_physics2d_pair* pairs,size_t capacity,size_t* required_count)
+{
+    body_pair_set set;
+    size_t required=0U;
+    if (required_count==NULL || !isfinite(seconds) || seconds<0.0f || seconds>0.1f ||
+        count>HENKA_PHYSICS2D_MAX_BODIES || (count && bodies==NULL) ||
+        (pairs==NULL && capacity!=0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count;++i)
+        if (!body_valid(&bodies[i]) || (i && bodies[i-1U].id>=bodies[i].id))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    body_build_pairs(bodies,count,seconds,&set);
+    for (size_t i=0U;i<count;++i)
+        for (size_t j=i+1U;j<count;++j)
+            if (body_pair_present(&set,i,j)) ++required;
+    *required_count=required;
+    if (pairs==NULL) return HENKA_SUCCESS;
+    if (capacity<required) return HENKA_ERROR_LIMIT;
+    required=0U;
+    for (size_t i=0U;i<count;++i)
+        for (size_t j=i+1U;j<count;++j)
+            if (body_pair_present(&set,i,j))
+                pairs[required++]=(henka_physics2d_pair){bodies[i].id,bodies[j].id};
+    return HENKA_SUCCESS;
+}
+
+static double body_overlap_axis(float ap,float ah,float bp,float bh)
+{
+    return (double)ah+bh-fabs((double)bp-ap);
+}
+
+/* The normal points from A toward B; stable input IDs break coincident
+ * center ties. No tangential impulse exceeds the Coulomb friction bound. */
+static bool body_solve_pair(henka_physics2d_body* a,henka_physics2d_body* b,float bounce_threshold)
+{
+    double ox,oy,nx=0.0,ny=0.0,depth,ia,ib,sum,vx,vy,vn,j=0.0,tangent,jt=0.0;
+    double ax,ay,bx,by,avx,avy,bvx,bvy;
+    if (!body_pair_selected(a,b)) return true;
+    ox=body_overlap_axis(a->position.x,a->half.x,b->position.x,b->half.x);
+    oy=body_overlap_axis(a->position.y,a->half.y,b->position.y,b->half.y);
+    if (ox<0.0 || oy<0.0 || (ox==0.0 && oy==0.0)) return true;
+    if (ox<oy) { nx=b->position.x>=a->position.x ? 1.0 : -1.0; depth=ox; }
+    else { ny=b->position.y>=a->position.y ? 1.0 : -1.0; depth=oy; }
+    ia=a->inverse_mass; ib=b->inverse_mass; sum=ia+ib;
+    vx=(double)b->velocity.x-a->velocity.x; vy=(double)b->velocity.y-a->velocity.y;
+    vn=vx*nx+vy*ny;
+    if (vn<0.0)
+    {
+        double restitution=-vn>bounce_threshold ? fmin(a->restitution,b->restitution) : 0.0;
+        double max_friction;
+        j=-(1.0+restitution)*vn/sum;
+        tangent=-vx*ny+vy*nx;
+        max_friction=sqrt((double)a->friction*b->friction)*j;
+        jt=fmax(-max_friction,fmin(max_friction,-tangent/sum));
+    }
+    ax=(double)a->position.x-nx*depth*ia/sum;
+    ay=(double)a->position.y-ny*depth*ia/sum;
+    bx=(double)b->position.x+nx*depth*ib/sum;
+    by=(double)b->position.y+ny*depth*ib/sum;
+    avx=(double)a->velocity.x-(nx*j-ny*jt)*ia;
+    avy=(double)a->velocity.y-(ny*j+nx*jt)*ia;
+    bvx=(double)b->velocity.x+(nx*j-ny*jt)*ib;
+    bvy=(double)b->velocity.y+(ny*j+nx*jt)*ib;
+    if (!valid_number(ax) || !valid_number(ay) || !valid_number(bx) || !valid_number(by) ||
+        !valid_number(avx) || !valid_number(avy) || !valid_number(bvx) || !valid_number(bvy))
+        return false;
+    if (ia>0.0)
+    {
+        if (nx!=0.0) a->position.x=safe_boundary(ax,nx>0.0 ? -1 : 1);
+        if (ny!=0.0) a->position.y=safe_boundary(ay,ny>0.0 ? -1 : 1);
+        a->velocity=(henka_vec2){(float)avx,(float)avy};
+    }
+    if (ib>0.0)
+    {
+        if (nx!=0.0) b->position.x=safe_boundary(bx,nx>0.0 ? 1 : -1);
+        if (ny!=0.0) b->position.y=safe_boundary(by,ny>0.0 ? 1 : -1);
+        b->velocity=(henka_vec2){(float)bvx,(float)bvy};
+    }
+    return valid_point(a->position) && valid_point(b->position);
+}
+
+henka_result henka_physics2d_step_bodies(const henka_physics2d_step_config* c,
+    const henka_physics2d_body* bodies,size_t count,henka_physics2d_body* out,size_t capacity)
+{
+    henka_physics2d_body work[HENKA_PHYSICS2D_MAX_BODIES];
+    body_pair_set candidates;
+    double min_half=LIMIT,dt;
+    if (c==NULL || !valid_point(c->gravity) || !isfinite(c->dt) || c->dt<=0.0f || c->dt>0.1f ||
+        !valid_number(c->bounce_threshold) || c->bounce_threshold<0.0f ||
+        c->substeps==0U || c->substeps>HENKA_PHYSICS2D_MAX_SUBSTEPS ||
+        c->solver_iterations==0U || c->solver_iterations>HENKA_PHYSICS2D_MAX_SOLVER_ITERATIONS ||
+        count>HENKA_PHYSICS2D_MAX_BODIES || (count && (bodies==NULL || out==NULL)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (capacity<count) return HENKA_ERROR_LIMIT;
+    for (size_t i=0U;i<count;++i)
+    {
+        if (!body_valid(&bodies[i]) || (i && bodies[i-1U].id>=bodies[i].id))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        work[i]=bodies[i];
+        min_half=fmin(min_half,fmin(bodies[i].half.x,bodies[i].half.y));
+    }
+    dt=(double)c->dt/c->substeps;
+    for (uint32_t substep=0U;substep<c->substeps;++substep)
+    {
+        for (size_t i=0U;i<count;++i)
+        {
+            henka_physics2d_body* body=&work[i];
+            double vx,vy,dx,dy,x,y;
+            if (body->inverse_mass==0.0f) continue;
+            vx=(double)body->velocity.x+c->gravity.x*(double)body->gravity_scale*dt;
+            vy=(double)body->velocity.y+c->gravity.y*(double)body->gravity_scale*dt;
+            dx=vx*dt; dy=vy*dt;
+            if (fabs(dx)>min_half*0.5 || fabs(dy)>min_half*0.5) return HENKA_ERROR_LIMIT;
+            x=(double)body->position.x+dx; y=(double)body->position.y+dy;
+            if (!valid_number(vx) || !valid_number(vy) || !valid_number(x) || !valid_number(y))
+                return HENKA_ERROR_NUMERIC_RANGE;
+            body->velocity=(henka_vec2){(float)vx,(float)vy};
+            body->position=(henka_vec2){(float)x,(float)y};
+        }
+        /* Position correction can create a new pair. Rebuild each pass;
+         * never rely on a stale candidate set for the whole substep. */
+        for (uint32_t iteration=0U;iteration<c->solver_iterations;++iteration)
+        {
+            body_build_pairs(work,count,0.0,&candidates);
+            for (size_t i=0U;i<count;++i)
+                for (size_t k=i+1U;k<count;++k)
+                    if (body_pair_present(&candidates,i,k) &&
+                        !body_solve_pair(&work[i],&work[k],c->bounce_threshold))
+                        return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        /* Reject unconverged constraints, including initially overlapping
+         * bodies squeezed between immovable obstacles. No partial publish. */
+        for (size_t i=0U;i<count;++i)
+            for (size_t k=i+1U;k<count;++k)
+                if (body_pair_selected(&work[i],&work[k]) &&
+                    body_overlap_axis(work[i].position.x,work[i].half.x,
+                        work[k].position.x,work[k].half.x)>0.001 &&
+                    body_overlap_axis(work[i].position.y,work[i].half.y,
+                        work[k].position.y,work[k].half.y)>0.001)
+                    return HENKA_ERROR_LIMIT;
+    }
+    for (size_t i=0U;i<count;++i) out[i]=work[i];
+    return HENKA_SUCCESS;
+}

@@ -55,4 +55,46 @@ henka_result henka_controller2d_step(const henka_controller2d_config* config,
     const henka_physics2d_box* boxes, size_t count, henka_controller2d_input input,
     float dt, henka_vec2* position, henka_controller2d_state* state, henka_physics2d_motion* out_motion);
 
+
+/* Translational axis-aligned rigid bodies. Sorted unique nonzero IDs give
+ * deterministic pair order. inverse_mass=0 is immovable and requires zero
+ * velocity. Both masks must accept the other layer. No rotation or hidden
+ * clock. Callers own body storage and synchronize canonical transforms. */
+#define HENKA_PHYSICS2D_MAX_BODIES 128U
+#define HENKA_PHYSICS2D_MAX_SUBSTEPS 32U
+#define HENKA_PHYSICS2D_MAX_SOLVER_ITERATIONS 32U
+typedef struct henka_physics2d_body {
+    henka_vec2 position, half, velocity;
+    uint64_t id;
+    uint32_t layer, mask;
+    float inverse_mass, restitution, friction, gravity_scale;
+} henka_physics2d_body;
+typedef struct henka_physics2d_step_config {
+    henka_vec2 gravity;
+    float dt, bounce_threshold;
+    uint32_t substeps, solver_iterations;
+} henka_physics2d_step_config;
+/* Bounded semi-implicit integration and sequential normal/friction impulses
+ * with mass-weighted separation. Reject a substep if its predicted movement
+ * exceeds half the smallest dynamic/solid half-extent, and reject unresolved
+ * penetration > 0.001 units. This is not general continuous collision
+ * detection. All outputs remain unchanged on failure. out may equal bodies;
+ * otherwise input/output arrays must be disjoint. No allocation. */
+henka_result henka_physics2d_step_bodies(const henka_physics2d_step_config* config,
+    const henka_physics2d_body* bodies, size_t count,
+    henka_physics2d_body* out, size_t capacity);
+
+
+/* Broadphase candidate pairs in ascending (first_id, second_id) order.
+ * Inclusive swept AABBs over [0,seconds] using current linear velocities,
+ * without gravity or acceleration. Conservative candidates, not impacts.
+ * Only reciprocal-mask pairs with at least one dynamic body are returned.
+ * NULL/0 measures exact capacity; LIMIT never writes partial pairs. */
+#define HENKA_PHYSICS2D_MAX_PAIRS ((HENKA_PHYSICS2D_MAX_BODIES * (HENKA_PHYSICS2D_MAX_BODIES-1U))/2U)
+typedef struct henka_physics2d_pair {
+    uint64_t first_id, second_id;
+} henka_physics2d_pair;
+henka_result henka_physics2d_broadphase(const henka_physics2d_body* bodies,size_t count,
+    float seconds,henka_physics2d_pair* pairs,size_t capacity,size_t* required_count);
+
 #endif
