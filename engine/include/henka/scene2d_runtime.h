@@ -50,6 +50,25 @@ typedef struct henka_sprite2d_sample {
 henka_result henka_sprite2d_sample_clip(const henka_sprite2d_frame* frames, size_t count,
     henka_sprite2d_playback playback, uint64_t ticks, henka_sprite2d_sample* out_sample);
 
+
+/* Ordered clip boundary events in (previous_tick, current_tick].
+ * Entry events identify the newly entered frame, including loop wraps;
+ * a one-shot emits a single completion at its duration, retaining its
+ * final frame. Tick zero is not emitted: sample it when starting a clip.
+ * NULL/0 counts exactly even for very large intervals. Output is bounded
+ * and transactional; on LIMIT, required_count is still returned.
+ * Frame input and both output buffers must be disjoint; keep frame input
+ * immutable for the duration of the call. */
+#define HENKA_SPRITE2D_MAX_EVENTS 65536U
+typedef struct henka_sprite2d_event {
+    uint64_t tick, region_id;
+    size_t frame_index;
+    bool reverse, finished;
+} henka_sprite2d_event;
+henka_result henka_sprite2d_clip_events(const henka_sprite2d_frame* frames, size_t count,
+    henka_sprite2d_playback playback, uint64_t previous_tick, uint64_t current_tick,
+    henka_sprite2d_event* events, size_t capacity, uint64_t* required_count);
+
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
