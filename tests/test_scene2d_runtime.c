@@ -179,6 +179,70 @@ static int test_animation_events(void)
                 }
     return 0;
 }
+
+static int test_animation_graph(void)
+{
+    const henka_sprite2d_frame idle[] = {{10,2},{11,2}};
+    const henka_sprite2d_frame walk[] = {{20,1},{21,1}};
+    const henka_sprite2d_frame attack[] = {{30,2},{31,2}};
+    const henka_animation2d_state_def states[] = {
+        {1,idle,2,HENKA_SPRITE2D_LOOP},{2,walk,2,HENKA_SPRITE2D_LOOP},
+        {3,attack,2,HENKA_SPRITE2D_ONCE}};
+    const henka_animation2d_transition transitions[] = {
+        {1,2,0,1,0,5,false},{1,3,0,2,0,10,false},{1,2,0,2,0,10,false},
+        {2,1,2,0,1,0,false},{3,1,0,0,0,0,true}};
+    const henka_animation2d_graph graph = {states,3,transitions,5};
+    henka_animation2d_state state, next, saved_state;
+    henka_animation2d_step_result step, saved_step;
+    henka_sprite2d_sample sample;
+    henka_sprite2d_event events[8], saved_events[8];
+    uint64_t n;
+    OK(henka_animation2d_start(&graph,1,&state,&sample));
+    CHECK(state.state_id == 1 && state.elapsed_ticks == 0 && sample.region_id == 10);
+    OK(henka_animation2d_step(&graph,&state,3,2,events,8,&n,&next,&step));
+    CHECK(step.transitioned && step.previous_id == 1 && step.current_id == 3 &&
+        step.entry.region_id == 30 && step.sample.region_id == 31 && n == 1 &&
+        events[0].tick == 2 && next.elapsed_ticks == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,2,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && step.sample.finished && n == 1 && events[0].finished);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 1 && next.elapsed_ticks == 1 && n == 0);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,1,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 2 && n == 1);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && next.elapsed_ticks == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,1,1,events,8,&n,&next,&step));
+    CHECK(!step.transitioned && next.state_id == 2);
+    state = next;
+    OK(henka_animation2d_step(&graph,&state,0,1,events,8,&n,&next,&step));
+    CHECK(step.transitioned && next.state_id == 1);
+    state = next;
+    memcpy(&saved_state,&next,sizeof(next));
+    memcpy(&saved_step,&step,sizeof(step));
+    memset(events,0xa5,sizeof(events)); memcpy(saved_events,events,sizeof(events));
+    CHECK(henka_animation2d_step(&graph,&state,0,8,events,1,&n,&next,&step) == HENKA_ERROR_LIMIT);
+    CHECK(n == 4 && memcmp(&next,&saved_state,sizeof(next)) == 0 &&
+        memcmp(&step,&saved_step,sizeof(step)) == 0 && memcmp(events,saved_events,sizeof(events)) == 0);
+    OK(henka_animation2d_step(&graph,&state,0,8,NULL,0,&n,&next,&step));
+    CHECK(n == 4 && next.state_id == 1 && next.elapsed_ticks == 9);
+    {
+        const henka_animation2d_transition bad[] = {{1,99,0,0,0,0,false}};
+        const henka_animation2d_graph invalid = {states,3,bad,1};
+        CHECK(henka_animation2d_step(&invalid,&state,0,1,events,8,&n,&next,&step) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(n == 4 && next.elapsed_ticks == 9 && memcmp(events,saved_events,sizeof(events)) == 0);
+    }
+    {
+        const henka_animation2d_state overflow = {1,UINT64_MAX};
+        CHECK(henka_animation2d_step(&graph,&overflow,0,1,events,8,&n,&next,&step) == HENKA_ERROR_NUMERIC_RANGE);
+        CHECK(n == 4 && next.elapsed_ticks == 9);
+    }
+    return 0;
+}
 static henka_sprite2d_item item(uint64_t id, uint64_t texture, int32_t layer, int32_t order, float x, float depth)
 {
     henka_sprite2d_item result = {0};
@@ -231,7 +295,7 @@ static int test_batches(void)
 }
 int main(void)
 {
-    if (test_camera() || test_animation() || test_animation_events() || test_batches()) return 1;
+    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches()) return 1;
     puts("2D camera, animation and 65536-item render preparation passed");
     return 0;
 }
