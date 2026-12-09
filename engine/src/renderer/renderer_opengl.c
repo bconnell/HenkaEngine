@@ -252,6 +252,7 @@ typedef struct henka_opengl_renderer_state
     bool dynamic_ibl_ready;
     bool dynamic_ibl_failed;
     uint64_t dynamic_ibl_updates;
+    Uint64 dynamic_ibl_last_update_counter;
     float dynamic_ibl_key[48];
     char ibl_failure_reason[64];
     const henka_texture* ibl_source_texture;
@@ -2370,6 +2371,7 @@ bloom_target_failure:
 #define HENKA_IBL_BRDF_RESOLUTION 128
 #define HENKA_DYNAMIC_IBL_RESOLUTION 32
 #define HENKA_DYNAMIC_IBL_LEVELS 6
+#define HENKA_DYNAMIC_IBL_REFRESH_INTERVAL_SECONDS 0.25
 #define HENKA_DYNAMIC_IBL_IRRADIANCE_RESOLUTION 8
 #define HENKA_REFLECTION_PROBE_RESOLUTION 64
 #define HENKA_REFLECTION_PROBE_PREFILTER_LEVELS 7
@@ -2489,6 +2491,7 @@ static void henka_opengl_delete_dynamic_ibl(henka_opengl_renderer_state* state)
     state->dynamic_ibl_framebuffer = 0U;
     state->dynamic_ibl_ready = false;
     state->dynamic_ibl_failed = false;
+    state->dynamic_ibl_last_update_counter = 0U;
 }
 
 static void henka_opengl_delete_ibl_resources(henka_opengl_renderer_state* state)
@@ -3162,6 +3165,8 @@ static void henka_opengl_sync_dynamic_ibl(
     GLboolean scissor, depth, cull, blend, color_mask[4];
     henka_opengl_texture_binding_state texture_state;
     bool success = false;
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const Uint64 frequency = SDL_GetPerformanceFrequency();
     const henka_mat4 projection = henka_mat4_perspective(
         3.14159265359f * 0.5f, 1.0f, 0.1f, 10.0f);
 
@@ -3171,6 +3176,15 @@ static void henka_opengl_sync_dynamic_ibl(
     if (state->dynamic_ibl_ready &&
         memcmp(state->dynamic_ibl_key, key, sizeof(key)) == 0)
         return;
+    /* Time-of-day and clouds can change every frame. Keep the last complete
+     * lighting result available while coalescing those changes to 4 Hz. */
+    if (state->dynamic_ibl_ready && frequency != 0U &&
+        now >= state->dynamic_ibl_last_update_counter &&
+        (double)(now - state->dynamic_ibl_last_update_counter) / (double)frequency <
+            HENKA_DYNAMIC_IBL_REFRESH_INTERVAL_SECONDS)
+    {
+        return;
+    }
     state->dynamic_ibl_ready = false;
 
     if (state->environment_program == 0U || state->ibl_irradiance_program == 0U ||
@@ -3283,6 +3297,7 @@ restore:
     }
     memcpy(state->dynamic_ibl_key, key, sizeof(key));
     state->dynamic_ibl_ready = true;
+    state->dynamic_ibl_last_update_counter = SDL_GetPerformanceCounter();
     ++state->dynamic_ibl_updates;
     state->ibl_failure_reason[0] = '\0';
 }
