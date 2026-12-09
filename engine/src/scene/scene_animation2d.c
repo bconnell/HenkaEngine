@@ -46,8 +46,8 @@ static bool region_exists(const henka_animation2d_region_binding* bindings,size_
     return lo<count && bindings[lo].region_id==id;
 }
 
-henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entity entity,
-    const henka_animation2d_graph* graph,uint64_t state_id,
+henka_result henka_scene_seek_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,uint64_t ticks,
     const henka_animation2d_region_binding* bindings,size_t count,
     henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample)
 {
@@ -71,9 +71,27 @@ henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entit
         for (size_t j=0U;j<graph->states[i].frame_count;++j)
             if (!region_exists(bindings,count,graph->states[i].frames[j].region_id))
                 return HENKA_ERROR_ASSET_SOURCE;
+    size_t lo=0U,hi=graph->state_count;
+    while (lo<hi)
+    {
+        const size_t mid=lo+(hi-lo)/2U;
+        if (graph->states[mid].id<state_id) lo=mid+1U; else hi=mid;
+    }
+    const henka_animation2d_state_def* selected=&graph->states[lo];
+    r=henka_sprite2d_sample_clip(selected->frames,selected->frame_count,selected->playback,ticks,&sample);
+    if (r!=HENKA_SUCCESS) return r;
+    candidate.elapsed_ticks=ticks;
     r=henka_scene_apply_sprite2d_sample(scene,entity,&sample,bindings,count);
     if (r==HENKA_SUCCESS) { *out_state=candidate; *out_sample=sample; }
     return r;
+}
+
+henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample)
+{
+    return henka_scene_seek_sprite2d_animation(scene,entity,graph,state_id,0U,bindings,count,out_state,out_sample);
 }
 
 henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity entity,

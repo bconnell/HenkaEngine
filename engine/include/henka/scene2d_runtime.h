@@ -141,6 +141,14 @@ henka_result henka_scene_start_sprite2d_animation(henka_scene* scene,henka_entit
     const henka_animation2d_graph* graph,uint64_t state_id,
     const henka_animation2d_region_binding* bindings,size_t count,
     henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample);
+/* Explicit timeline seek into the chosen state, with no transition or
+ * boundary event emission. Full graph/registry preflight and canonical
+ * scene update precede cursor publication; all uint64_t ticks are valid.
+ * A later step still enforces arithmetic overflow checks. */
+henka_result henka_scene_seek_sprite2d_animation(henka_scene* scene,henka_entity entity,
+    const henka_animation2d_graph* graph,uint64_t state_id,uint64_t ticks,
+    const henka_animation2d_region_binding* bindings,size_t count,
+    henka_animation2d_state* out_state,henka_sprite2d_sample* out_sample);
 /* Advance a successfully started graph on an explicit fixed tick.
  * State/result/count publish only on scene update success (LIMIT from
  * event capacity returns required_count alone). Scratch may change on

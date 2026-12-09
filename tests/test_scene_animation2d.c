@@ -63,7 +63,28 @@ int main(void)
     }
     CHECK(henka_scene_step_sprite2d_animation(scene,entity,&graph,&state,0,1,bindings,3,
         (henka_sprite2d_event*)(void*)&state,1,&count,&step)==HENKA_ERROR_INVALID_ARGUMENT);
-    puts("canonical sprite animation: region preflight, 10000 steps and failed scene updates, capacity and overlap checks");
+    for (uint64_t i=0U;i<10000U;++i)
+    {
+        const uint64_t ticks=(i&1U) ? UINT64_MAX-i : 10000U-i;
+        const uint64_t id=1U+(i%2U);
+        henka_sprite2d_sample expected;
+        CHECK(henka_sprite2d_sample_clip(defs[id-1U].frames,defs[id-1U].frame_count,defs[id-1U].playback,ticks,&expected)==HENKA_SUCCESS);
+        CHECK(henka_scene_seek_sprite2d_animation(scene,entity,&graph,id,ticks,bindings,3,&state,&sample)==HENKA_SUCCESS);
+        CHECK(state.state_id==id && state.elapsed_ticks==ticks && sample.region_id==expected.region_id &&
+            sample.frame_index==expected.frame_index && sample.elapsed_ticks==expected.elapsed_ticks &&
+            sample.finished==expected.finished && sample.reverse==expected.reverse);
+        CHECK(henka_scene_get_entity_sprite2d(scene,entity,&sprite)==HENKA_SUCCESS &&
+            sprite.region.x==(uint32_t)((sample.region_id/10U-1U)*16U));
+    }
+    {
+        const henka_animation2d_state prior=state;
+        const uint64_t prior_region=sample.region_id;
+        revision=henka_scene_get_render_revision(scene);
+        CHECK(henka_scene_seek_sprite2d_animation(scene,HENKA_INVALID_ENTITY,&graph,1,42,bindings,3,&state,&sample)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(state.state_id==prior.state_id && state.elapsed_ticks==prior.elapsed_ticks &&
+            sample.region_id==prior_region && henka_scene_get_render_revision(scene)==revision);
+    }
+    puts("canonical sprite animation: 10000 steps, failed updates, 10000 seeks, region and capacity checks");
     result=0;
 cleanup:
     henka_scene_destroy(scene);
