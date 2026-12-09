@@ -7,6 +7,7 @@ add_library(henka_runtime STATIC
     src/core/solar_position.c
     src/core/lunar_position.c
     src/core/celestial_clock.c
+    src/core/celestial_asset.c
     src/core/physics.c
     src/core/character_controller.c
     src/core/prefab.c
