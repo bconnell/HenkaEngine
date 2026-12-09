@@ -2065,6 +2065,10 @@ int main(void)
             henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
             !test_scene_document_patch_weather_value(first_path, 1U, UINT32_C(0x7FC00000)) ||
             henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal ||
+            henka_scene_document_save_file(document, ".", first_path) != HENKA_SUCCESS ||
+            !test_scene_document_patch_weather_value(first_path, 12U, UINT32_C(0x40000000)) ||
+            henka_scene_document_load_file(loaded, ".", first_path) != HENKA_ERROR_INVALID_ARGUMENT ||
             henka_scene_document_content_equal(document, loaded, &equal) != HENKA_SUCCESS || !equal)
         {
             fprintf(stderr, "malformed weather load changed destination\n");

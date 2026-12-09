@@ -393,6 +393,13 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
         !henka_opengl_renderer_moon_shadow_active(engine->renderer))
         goto cleanup;
+    failure = "new moon releases directional shadow ownership";
+    environment.moon_dark_fraction = 1.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        henka_opengl_renderer_moon_shadow_active(engine->renderer))
+        goto cleanup;
+    environment.moon_dark_fraction = 0.0f;
     failure = "sun owns daytime directional shadows";
     environment.time_of_day_hours = 12.0f;
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
@@ -510,6 +517,49 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             !render_weather_patch(engine->renderer,scene,replay) ||
             changed_weather_pixels(clear,replay)!=0U)
             goto cleanup;
+    }
+    failure = "lunar phase framebuffer response and live IBL identity";
+    {
+        unsigned char full[HENKA_WEATHER_TEST_BYTES];
+        unsigned char half[HENKA_WEATHER_TEST_BYTES];
+        unsigned char dark[HENKA_WEATHER_TEST_BYTES];
+        bool ready = false;
+        uint64_t updates = 0U, after = 0U;
+        camera.pitch_radians = 0.7f;
+        environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+        environment.time_of_day_enabled = true;
+        environment.sun.enabled = true;
+        environment.sun.manual_direction = true;
+        environment.sun.direction = (henka_vec3){-0.5f, 0.5f, 0.5f};
+        environment.sun.intensity = 0.0f;
+        environment.moon.enabled = true;
+        environment.moon.manual_direction = true;
+        environment.moon.direction = henka_vec3_scale(henka_camera_get_forward(&camera), -1.0f);
+        environment.moon.color = (henka_vec3){1.0f, 1.0f, 1.0f};
+        environment.moon.intensity = 2.0f;
+        environment.moon.angular_radius = 0.16f;
+        environment.moon_dark_fraction = 0.0f;
+        if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+            henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, full))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &ready, &updates);
+        if (!ready) goto cleanup;
+        environment.moon_dark_fraction = 0.5f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, half) ||
+            changed_weather_pixels(full, half) < 8U)
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &ready, &after);
+        if (!ready || after != updates + 1U) goto cleanup;
+        environment.moon_dark_fraction = 1.0f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_weather_patch(engine->renderer, scene, dark) ||
+            changed_weather_pixels(half, dark) < 8U ||
+            henka_opengl_renderer_moon_shadow_active(engine->renderer))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &ready, &after);
+        if (!ready || after != updates + 2U) goto cleanup;
     }
     context->passed = 1;
 
