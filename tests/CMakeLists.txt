@@ -1661,6 +1661,22 @@ endif()
 henka_enable_project_warnings(henka_star_catalog_atmosphere_tests)
 add_test(NAME henka_star_catalog_atmosphere_tests COMMAND henka_star_catalog_atmosphere_tests)
 
+add_executable(henka_star_preview_observation_tests ../examples/star_catalog_preview/test_preview_observation.c)
+target_link_libraries(henka_star_preview_observation_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_preview_observation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_preview_observation_tests)
+add_test(NAME henka_star_preview_observation_tests COMMAND henka_star_preview_observation_tests)
+
+add_executable(henka_star_preview_projection_tests ../examples/star_catalog_preview/test_preview_projection.c)
+target_link_libraries(henka_star_preview_projection_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_preview_projection_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_preview_projection_tests)
+add_test(NAME henka_star_preview_projection_tests COMMAND henka_star_preview_projection_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
