@@ -12486,7 +12486,7 @@ static void henka_test_sandbox3d_object_authoring_high_logical_id_selection(void
         HENKA_TEST_ASSERT(henka_authoring_mesh_add_edge(
             source, vertices[6], vertices[8], false, &high_edge_id) == HENKA_SUCCESS);
     }
-    for (index = 0U; index < 4U; ++index)
+    for (index = 0U; index < 64U; ++index)
     {
         HENKA_TEST_ASSERT(henka_authoring_mesh_remove_face(
             source, high_face_id) == HENKA_SUCCESS);
@@ -12514,6 +12514,7 @@ static void henka_test_sandbox3d_object_authoring_high_logical_id_selection(void
     HENKA_TEST_ASSERT(high_vertex_id > desc.max_vertices);
     HENKA_TEST_ASSERT(high_edge_id > desc.max_edges);
     HENKA_TEST_ASSERT(high_face_id > desc.max_faces);
+    HENKA_TEST_ASSERT(high_face_id / 64U >= 1U);
     HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_slot(
         source, high_vertex_id, &physical_slot) == HENKA_SUCCESS &&
         physical_slot < desc.max_vertices);
@@ -12584,6 +12585,30 @@ static void henka_test_sandbox3d_object_authoring_high_logical_id_selection(void
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_component_at(
         object, 1U, &selected_id) == HENKA_SUCCESS &&
         selected_id == high_face_id);
+    {
+        const uint32_t high_face_selection[] = {high_face_id};
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_replace_component_selection(
+            object, high_face_selection, 1U, high_face_id) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(
+            sandbox3d_authoring_object_get_selected_component_count(object) == 1U);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_component_at(
+            object, 0U, &selected_id) == HENKA_SUCCESS &&
+            selected_id == high_face_id);
+        HENKA_TEST_ASSERT(
+            sandbox3d_authoring_object_invert_component_selection(object) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(
+            sandbox3d_authoring_object_get_selected_component_count(object) == 1U);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_component_at(
+            object, 0U, &selected_id) == HENKA_SUCCESS &&
+            selected_id == stable_face_id);
+        HENKA_TEST_ASSERT(
+            sandbox3d_authoring_object_invert_component_selection(object) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(
+            sandbox3d_authoring_object_get_selected_component_count(object) == 1U);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_component_at(
+            object, 0U, &selected_id) == HENKA_SUCCESS &&
+            selected_id == high_face_id);
+    }
 
     sandbox3d_authoring_object_destroy(object);
     henka_authoring_mesh_destroy(source);
