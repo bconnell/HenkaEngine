@@ -16,6 +16,7 @@ add_library(henka_runtime STATIC
     src/core/celestial_asset.c
     src/core/celestial_geometry.c
     src/core/star_precession.c
+    src/core/star_catalog.c
     src/core/physics.c
     src/core/physics2d.c
     src/core/physics2d_world.c
