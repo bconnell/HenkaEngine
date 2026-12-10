@@ -8,6 +8,7 @@
 
 #include "preview_tile_layer.h"
 #include "edit_history.h"
+#include "preview_navigation.h"
 
 typedef struct preview_view
 {
@@ -18,6 +19,7 @@ typedef struct preview_view
     size_t capacity,scene_count,texture_count;
     henka_sprite2d_texture_binding* textures;
     henka_camera2d_viewport viewport;
+    henka_camera authored_camera;
 } preview_view;
 
 typedef struct preview_state
@@ -52,6 +54,7 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
     preview_view next = {0};
     henka_result r = henka_scene_document2d_create(document,
         henka_engine_get_asset_manager(engine), viewport, &next.projection);
+    if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(next.projection), &next.authored_camera);
     if (r == HENKA_SUCCESS) r = henka_scene_collect_sprite2d(henka_scene_document2d_scene(next.projection),
         NULL, 0U, &next.scene_count);
     if (r == HENKA_SUCCESS && next.scene_count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS) r = HENKA_ERROR_LIMIT;
@@ -169,6 +172,10 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
         r = henka_scene_document_set_object(candidate, &object);
     }
     if (r == HENKA_SUCCESS) r = build_view(c->engine, candidate, s->view.viewport, &s->tiles, &next);
+    /* Editing must not jump the inspection camera back to its authored pose. */
+    henka_camera inspection;
+    if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection), &inspection);
+    if (r == HENKA_SUCCESS) r = henka_scene_document2d_set_view_camera(next.projection, &inspection, next.viewport);
     if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(c->engine, NULL);
     if (r == HENKA_SUCCESS)
     {
@@ -296,6 +303,7 @@ static henka_result setup(henka_engine* engine, void* user_data)
     henka_result r = henka_engine_get_framebuffer_size(engine, &width, &height);
     if (r == HENKA_SUCCESS && (width <= 0 || height <= 0)) r = HENKA_ERROR_INVALID_STATE;
     if (r == HENKA_SUCCESS) r = henka_engine_set_scene_viewport(engine, (henka_viewport){0, 0, width, height});
+    if (r == HENKA_SUCCESS) r = henka_engine_set_mouse_capture(engine, false);
     if (r == HENKA_SUCCESS) r = reload_view(engine, s, (henka_camera2d_viewport){width, height});
     return r;
 }
@@ -305,8 +313,9 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     int ww, wh;
     if (henka_engine_get_window_size(engine, &ww, &wh) != HENKA_SUCCESS || ww <= 0 || wh <= 0) return;
     const henka_vec2 mouse = henka_input_get_mouse_position(engine);
-    const henka_vec2 screen = {(float)((double)mouse.x * s->view.viewport.width / ww),
-        (float)((double)mouse.y * s->view.viewport.height / wh)};
+    preview_pointer pointer;
+    if (!preview_scale_pointer(mouse.x,mouse.y,ww,wh,s->view.viewport.width,s->view.viewport.height,true,&pointer)) return;
+    const henka_vec2 screen = {pointer.x,pointer.y};
     const henka_scene* scene = henka_scene_document2d_scene(s->view.projection);
     henka_entity entity=HENKA_INVALID_ENTITY;
     size_t required;
@@ -352,6 +361,51 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     fflush(stdout);
 }
 
+static void navigate_view(henka_engine* engine, preview_view* view)
+{
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_HOME))
+    {
+        const henka_result reset=henka_scene_document2d_set_view_camera(view->projection,&view->authored_camera,view->viewport);
+        if (reset!=HENKA_SUCCESS) fprintf(stderr,"Camera reset rejected: %s\n",henka_result_to_string(reset));
+        return;
+    }
+    const bool pan=henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_MIDDLE) &&
+        !henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_MIDDLE);
+    const float wheel=henka_input_get_mouse_wheel_delta(engine).y;
+    if (!pan && wheel==0.0f) return;
+    int ww,wh;
+    if (henka_engine_get_window_size(engine,&ww,&wh)!=HENKA_SUCCESS) return;
+    const henka_vec2 mouse=henka_input_get_mouse_position(engine);
+    preview_pointer anchor;
+    if (!preview_scale_pointer(mouse.x,mouse.y,ww,wh,view->viewport.width,view->viewport.height,true,&anchor)) return;
+    henka_camera camera;
+    henka_result r=henka_scene_get_camera(henka_scene_document2d_scene(view->projection),&camera);
+    bool changed=false;
+    if (r==HENKA_SUCCESS && pan)
+    {
+        const henka_vec2 delta=henka_input_get_mouse_delta(engine);
+        preview_pointer movement;
+        if (preview_scale_pointer(delta.x,delta.y,ww,wh,view->viewport.width,view->viewport.height,false,&movement) &&
+            (movement.x!=0.0f || movement.y!=0.0f))
+        {
+            r=henka_camera2d_pan(&camera,view->viewport,(henka_vec2){movement.x,movement.y});
+            changed=r==HENKA_SUCCESS;
+        }
+    }
+    if (r==HENKA_SUCCESS && wheel!=0.0f)
+    {
+        float factor;
+        if (preview_wheel_factor(wheel,&factor) && factor!=1.0f)
+        {
+            r=henka_camera2d_zoom_at(&camera,view->viewport,(henka_vec2){anchor.x,anchor.y},factor,0.001f,1000000.0f);
+            changed=r==HENKA_SUCCESS;
+        }
+    }
+    if (r==HENKA_SUCCESS && changed)
+        r=henka_scene_document2d_set_view_camera(view->projection,&camera,view->viewport);
+    if (r!=HENKA_SUCCESS) fprintf(stderr,"Camera navigation rejected: %s\n",henka_result_to_string(r));
+}
+
 static void update(henka_engine* engine, double elapsed, void* user_data)
 {
     preview_state* s = user_data;
@@ -387,6 +441,7 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
             if (reload != HENKA_SUCCESS)
                 fprintf(stderr, "Reload rejected; retaining existing scene: %s\n", henka_result_to_string(reload));
         }
+        navigate_view(engine,&s->view);
         if (henka_input_was_mouse_button_pressed(engine, HENKA_MOUSE_BUTTON_LEFT))
             select_at_cursor(engine, s);
         if (s->editing) edit_controls(engine, s);
@@ -434,6 +489,7 @@ int main(int argc, char** argv)
     config.user_data = &state;
     puts(state.editing ? "Edit mode: click/Tab select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
         "Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
+    puts("Middle drag pans; wheel zooms at cursor; Home restores the authored camera. Navigation is not saved.");
     henka_result r = henka_engine_create(&config, &engine);
     if (r == HENKA_SUCCESS) r = henka_engine_run(engine);
     if (r == HENKA_SUCCESS && state.failure != HENKA_SUCCESS) r = state.failure;

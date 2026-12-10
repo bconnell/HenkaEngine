@@ -1661,6 +1661,13 @@ add_executable(henka_scene2d_preview_options_tests ../examples/scene2d_preview/t
 henka_enable_project_warnings(henka_scene2d_preview_options_tests)
 add_test(NAME henka_scene2d_preview_options_tests COMMAND henka_scene2d_preview_options_tests)
 
+add_executable(henka_scene2d_preview_navigation_tests ../examples/scene2d_preview/test_navigation.c)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview_navigation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview_navigation_tests)
+add_test(NAME henka_scene2d_preview_navigation_tests COMMAND henka_scene2d_preview_navigation_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)

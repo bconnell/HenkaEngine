@@ -176,13 +176,22 @@ const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
     return p == NULL ? NULL : p->textures;
 }
 
+henka_result henka_scene_document2d_set_view_camera(henka_scene_document2d* p,
+    const henka_camera* camera, henka_camera2d_viewport viewport)
+{
+    if (p == NULL || camera == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera next = *camera;
+    henka_result result = henka_camera2d_resize(&next, viewport);
+    if (result == HENKA_SUCCESS) result = henka_scene_set_camera(p->scene, &next);
+    return result;
+}
+
 henka_result henka_scene_document2d_resize(henka_scene_document2d* p, henka_camera2d_viewport viewport)
 {
     henka_camera camera;
     if (p == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result result = henka_scene_get_camera(p->scene, &camera);
-    if (result == HENKA_SUCCESS) result = henka_camera2d_resize(&camera, viewport);
-    if (result == HENKA_SUCCESS) result = henka_scene_set_camera(p->scene, &camera);
+    if (result == HENKA_SUCCESS) result = henka_scene_document2d_set_view_camera(p, &camera, viewport);
     return result;
 }
 

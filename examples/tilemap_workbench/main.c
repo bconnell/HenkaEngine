@@ -8,6 +8,7 @@
 #include <string.h>
 #include "tile_history.h"
 #include "../scene2d_preview/frame_limit.h"
+#include "../scene2d_preview/preview_navigation.h"
 
 /* A bounded single-layer asset tool, not a second scene-document owner. */
 #define TILE_TOOL_CHUNKS 256U
@@ -192,9 +193,9 @@ static bool cursor_cell(henka_engine* engine,const tile_tool* s,int32_t* x,int32
     int w,h;
     if (henka_engine_get_window_size(engine,&w,&h)!=HENKA_SUCCESS || w<=0 || h<=0) return false;
     const henka_vec2 m=henka_input_get_mouse_position(engine);
-    const henka_vec2 screen={(float)((double)m.x*s->viewport.width/w),(float)((double)m.y*s->viewport.height/h)};
-    if (!(screen.x>=0 && screen.y>=0 && (double)screen.x<s->viewport.width && (double)screen.y<s->viewport.height))
-        return false;
+    preview_pointer pointer;
+    if (!preview_scale_pointer(m.x,m.y,w,h,s->viewport.width,s->viewport.height,true,&pointer)) return false;
+    const henka_vec2 screen={pointer.x,pointer.y};
     henka_vec2 world;
     return henka_camera2d_screen_to_world(&s->camera,s->viewport,screen,&world)==HENKA_SUCCESS &&
         henka_tilemap2d_world_to_cell(world,layout.origin,layout.cell_size,x,y)==HENKA_SUCCESS;

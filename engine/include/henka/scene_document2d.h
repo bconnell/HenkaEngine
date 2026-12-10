@@ -28,6 +28,10 @@ henka_result henka_scene_document2d_object(const henka_scene_document2d* project
     henka_entity entity, henka_scene_document_id* out);
 const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
     const henka_scene_document2d* projection, size_t* count);
+/* Set only the projection's inspection camera; the authored document is unchanged.
+ * The camera must satisfy the planar view contract; aspect is resized to viewport. */
+henka_result henka_scene_document2d_set_view_camera(henka_scene_document2d* projection,
+    const henka_camera* camera, henka_camera2d_viewport viewport);
 henka_result henka_scene_document2d_resize(henka_scene_document2d* projection,
     henka_camera2d_viewport viewport);
 /* Existing one-shot frame submission contract; arrays and projection must
