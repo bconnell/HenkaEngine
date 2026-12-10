@@ -1619,3 +1619,9 @@ if(HENKA_TEST_NAMES)
             WORKING_DIRECTORY "${HENKA_TEST_WORKING_DIRECTORY}"
             TIMEOUT 300)
 endif()
+
+if(HENKA_BUILD_SCENE2D_PREVIEW)
+    add_executable(henka_scene2d_preview_frame_limit_tests ../examples/scene2d_preview/test_limit.c)
+    henka_enable_project_warnings(henka_scene2d_preview_frame_limit_tests)
+    add_test(NAME henka_scene2d_preview_frame_limit_tests COMMAND henka_scene2d_preview_frame_limit_tests)
+endif()
