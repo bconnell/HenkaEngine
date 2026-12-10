@@ -71,6 +71,7 @@ static inline henka_result star_preview_render_pixels(const star_preview_options
 static inline henka_result star_preview_load_pixels(const star_preview_options* options,
     uint32_t width,uint32_t height,float* pixels,size_t capacity,size_t* visible)
 {
+    if (!options || !pixels || !visible) return HENKA_ERROR_INVALID_ARGUMENT;
     star_preview_catalog catalog={0};
     henka_result r=star_preview_catalog_load(options,&catalog);
     if (r==HENKA_SUCCESS) r=star_preview_render_pixels(options,&catalog,width,height,pixels,capacity,visible);
