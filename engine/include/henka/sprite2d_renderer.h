@@ -33,6 +33,16 @@ henka_result henka_engine_submit_sprites2d(
     henka_engine* engine, const henka_sprite2d_submission* submission);
 
 
+/* Prepare and submit a caller-composed immutable sprite snapshot using the
+ * same checked atlas and viewport path as canonical scene submission. Queue
+ * ownership and borrowed scratch/binding lifetime are identical. Count
+ * above capacity returns LIMIT, pending submissions are rejected before
+ * writes, and failed validation never publishes a new frame. */
+henka_result henka_engine_submit_sprite_items2d(henka_engine* engine,
+    const henka_camera* camera,const henka_sprite2d_item* items,size_t count,
+    henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
+    const henka_sprite2d_texture_binding* textures,size_t texture_count);
+
 /* Collect the scene's canonical sprite components using its current camera
  * and engine viewport, prepare sorted draws and queue a one-shot frame.
  * All work arrays must have capacity for every scene sprite, including

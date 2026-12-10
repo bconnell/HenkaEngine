@@ -336,7 +336,7 @@ int main(void)
         defs[0].collision_layer=1U;
         defs[1].collision_layer=2U;
         defs[1].trigger=true;
-        if (henka_tilemap2d_build_sprites(&loaded,rect,defs,2U,layout,0.0f,0,0,items,3U,&count)!=HENKA_SUCCESS ||
+        if (henka_tilemap2d_build_all_sprites(&loaded,defs,2U,layout,0.0f,0,0,items,3U,&count)!=HENKA_SUCCESS ||
             count!=2U ||
             henka_tilemap2d_build_collision(&loaded,rect,defs,2U,layout,boxes,2U,&n)!=HENKA_SUCCESS ||
             n!=2U || boxes[0].id!=items[0].entity_id || boxes[1].id!=items[1].entity_id || !boxes[1].trigger ||
@@ -357,6 +357,38 @@ int main(void)
             !read_rgb(viewport.x+viewport.width/4,height/2,red) ||
             !read_rgb(viewport.x+3*viewport.width/4,height/2,green) ||
             red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5) goto cleanup;
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=false;
+        /* A canonical sprite snapshot and projected tiles share one
+         * checked submission, including stable picking in painter order. */
+        items[2]=items[1];
+        items[2].entity_id=9U;items[2].layer=1;
+        items[2].world.position.x=-0.5f;
+        items[2].world.scale.x=0.5f;items[2].world.scale.y=0.5f;
+        items[2].tint.w=0.5f;
+        if (henka_engine_submit_sprite_items2d(engine,&camera,items,3,draws,batches,2,&binding,1)!=HENKA_ERROR_LIMIT ||
+            henka_engine_submit_sprite_items2d(engine,&camera,items,3,draws,batches,3,&binding,1)!=HENKA_SUCCESS ||
+            henka_engine_submit_sprite_items2d(engine,&camera,items,3,draws,batches,3,&binding,1)!=HENKA_ERROR_INVALID_STATE)
+            goto cleanup;
+        frame=engine->sprite2d_submission;
+        if (frame.draw_count!=3U || frame.batch_count!=1U ||
+            henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+            henka_sprite2d_pick(&camera,v,(henka_vec2){(float)v.width*0.25f,(float)v.height*0.5f},
+                draws,frame.draw_count,&hit)!=HENKA_SUCCESS || hit==SIZE_MAX || draws[hit].entity_id!=9U)
+            goto cleanup;
+        ++items[2].region.texture_width;
+        if (henka_engine_submit_sprite_items2d(engine,&camera,items,3,draws,batches,3,&binding,1)!=HENKA_ERROR_ASSET_SOURCE ||
+            engine->sprite2d_pending) goto cleanup;
+        --items[2].region.texture_width;
+        if (henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=true;henka_renderer_clear_frame(engine->renderer);
+        if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS ||
+            !read_rgb(viewport.x+viewport.width/4,height/2+viewport.height*3/16,red) ||
+            !read_rgb(viewport.x+viewport.width/4,height/2,mixed) ||
+            !read_rgb(viewport.x+3*viewport.width/4,height/2,green) ||
+            red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5 ||
+            mixed[0]<115 || mixed[0]>200 || mixed[1]<115 || mixed[1]>200 ||
+            abs((int)mixed[0]-(int)mixed[1])>3) goto cleanup;
         if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
         frame_active=false;
     }
