@@ -82,6 +82,11 @@ typedef struct henka_tilemap2d_definition {
     uint32_t collision_layer;
     bool trigger, one_way;
 } henka_tilemap2d_definition;
+/* Validate all occupied tile identities against sorted definitions, not just
+ * a visible rectangle. No rendering, allocation or map mutation. Unknown
+ * tile IDs are asset-source errors. */
+henka_result henka_tilemap2d_validate_definitions(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count);
 typedef struct henka_tilemap2d_layout {
     henka_vec2 origin, cell_size;
     uint64_t id_base;

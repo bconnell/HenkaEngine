@@ -176,6 +176,33 @@ static bool close_requested(henka_engine* engine, void* user_data)
     return true;
 }
 
+/* Keyboard traversal includes hidden sprites, which geometric picking
+ * deliberately cannot select. Selection remains a persistent object ID. */
+static henka_result select_next(preview_state* s)
+{
+    const size_t count=henka_scene_document_get_object_count(s->document);
+    henka_scene_document_id first=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    bool after=s->selected==HENKA_INVALID_SCENE_DOCUMENT_ID;
+    for (size_t i=0;i<count;++i)
+    {
+        henka_scene_document_object o;
+        const henka_result r=henka_scene_document_get_object_at(s->document,i,&o);
+        if (r!=HENKA_SUCCESS) return r;
+        if (!o.sprite2d.enabled) continue;
+        if (first==HENKA_INVALID_SCENE_DOCUMENT_ID) first=o.id;
+        if (after)
+        {
+            s->selected=o.id;
+            printf("Selected object %llu (%s)%s\n",(unsigned long long)o.id,o.name,o.visible?"":" (hidden)");
+            return HENKA_SUCCESS;
+        }
+        if (o.id==s->selected) after=true;
+    }
+    s->selected=first;
+    printf("Selected object %llu\n",(unsigned long long)first);
+    return HENKA_SUCCESS;
+}
+
 static void edit_controls(henka_engine* engine, preview_state* s)
 {
     edit_context context = {engine, s};
@@ -191,6 +218,7 @@ static void edit_controls(henka_engine* engine, preview_state* s)
         r = preview_history_step(&s->history, false, apply_edit, &context);
     else if (ctrl && henka_input_was_key_pressed(engine, HENKA_KEY_Y))
         r = preview_history_step(&s->history, true, apply_edit, &context);
+    else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_TAB)) r=select_next(s);
     else if (!ctrl && s->selected != HENKA_INVALID_SCENE_DOCUMENT_ID)
     {
         henka_scene_document_object o;
@@ -330,7 +358,7 @@ int main(int argc, char** argv)
     config.on_update = update;
     config.on_close_requested = close_requested;
     config.user_data = &state;
-    puts(state.editing ? "Edit mode: select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
+    puts(state.editing ? "Edit mode: click/Tab select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
         "Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
     henka_result r = henka_engine_create(&config, &engine);
     if (r == HENKA_SUCCESS) r = henka_engine_run(engine);
@@ -340,7 +368,10 @@ int main(int argc, char** argv)
     if (engine) (void)henka_engine_submit_sprites2d(engine, NULL);
     view_destroy(&state.view);
     if (state.editing && preview_history_dirty(&state.history))
+    {
         fputs("Unsaved edit session ended without saving.\n", stderr);
+        if (r==HENKA_SUCCESS) r=HENKA_ERROR_INVALID_STATE;
+    }
     henka_scene_document_destroy(state.document);
     henka_scene_document_destroy(state.saved);
     if (engine) henka_engine_destroy(engine);
