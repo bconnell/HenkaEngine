@@ -69,6 +69,10 @@ henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, 
  * for writing. The caller retains map storage and scratch ownership. */
 henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
     const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+/* Create-only variant: publish complete encoded bytes without replacing
+ * an existing destination. Fails closed on unsupported filesystems. */
+henka_result henka_tilemap2d_create_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
 henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,
     const char* root, const char* relative, uint8_t* bytes, size_t capacity);
 

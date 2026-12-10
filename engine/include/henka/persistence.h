@@ -44,6 +44,12 @@ henka_result henka_settings_save_file(const henka_settings* settings, const char
 henka_result henka_file_atomic_replace(
     const char* prepared_path,
     const char* destination_path);
+/* Publish a complete, closed, caller-owned regular file at a new path
+ * without replacing an existing destination. Uses same-filesystem hard
+ * link creation; unsupported filesystems fail closed. The prepared name
+ * remains caller-owned on both success and failure; remove it after use,
+ * never modify its contents after publication. Not a durability guarantee. */
+henka_result henka_file_publish_new(const char* prepared_path,const char* destination_path);
 /*
  * Applies a bounded batch of integer keys to a candidate settings map, saves
  * it atomically, then publishes the in-memory map only after the file commit.

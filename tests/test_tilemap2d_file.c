@@ -33,8 +33,13 @@ int main(void)
     CHECK(henka_tilemap2d_set(&map, 16, 0, 42U) == HENKA_SUCCESS);
     CHECK(henka_tilemap2d_set(&small, 0, 0, 9U) == HENKA_SUCCESS);
     CHECK(henka_tilemap2d_encode(&map, expected, sizeof(expected), &size) == HENKA_SUCCESS && size == 44U);
-    file = test_open(path, "wbx"); CHECK(file); own_path = true;
-    { const int status = fclose(file); file = NULL; CHECK(status == 0); }
+    CHECK(henka_tilemap2d_create_file(&map, ".", path, bytes, sizeof(bytes)) == HENKA_SUCCESS);
+    own_path = true;
+    CHECK(henka_tilemap2d_set(&map, 16, 0, 43U) == HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_create_file(&map, ".", path, bytes, sizeof(bytes)) == HENKA_ERROR_PLATFORM);
+    CHECK(henka_tilemap2d_load_file(&loaded, ".", path, bytes, sizeof(bytes)) == HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_get(&loaded, 16, 0, &tile) == HENKA_SUCCESS && tile == 42U);
+    CHECK(henka_tilemap2d_set(&map, 16, 0, 42U) == HENKA_SUCCESS);
     CHECK(henka_tilemap2d_save_file(&map, ".", path, bytes, sizeof(bytes)) == HENKA_SUCCESS);
     CHECK(henka_tilemap2d_load_file(&loaded, ".", path, bytes, sizeof(bytes)) == HENKA_SUCCESS);
     CHECK(henka_tilemap2d_encode(&loaded, bytes, sizeof(bytes), &actual) == HENKA_SUCCESS && actual == size && memcmp(bytes, expected, size) == 0);
@@ -58,7 +63,7 @@ int main(void)
     CHECK(henka_tilemap2d_load_file(&loaded, ".", path, bytes, sizeof(bytes)) == HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(henka_tilemap2d_encode(&loaded, bytes, sizeof(bytes), &actual) == HENKA_SUCCESS && actual == size && memcmp(bytes, expected, size) == 0);
     CHECK(henka_tilemap2d_save_file(&map, ".", "../outside.h2tm", bytes, sizeof(bytes)) != HENKA_SUCCESS);
-    puts("H2TM file regression passed: round trip, bounds, overlap, traversal, exclusive temporary ownership and malformed-load preservation");
+    puts("H2TM file regression passed: exclusive publication, round trip, bounds, overlap, traversal, temporary ownership and malformed-load preservation");
     result = 0;
 cleanup:
     if (file) (void)fclose(file);

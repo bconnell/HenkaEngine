@@ -12,6 +12,7 @@ add_library(henka_runtime STATIC
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
+    src/core/file_publish_new.c
     src/core/weather_track.c
     src/core/solar_position.c
     src/core/lunar_position.c

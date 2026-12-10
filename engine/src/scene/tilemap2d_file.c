@@ -29,8 +29,8 @@ static FILE* tilemap_open(const char* path, const char* mode)
 #endif
 }
 
-henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
-    const char* root, const char* relative, uint8_t* bytes, size_t capacity)
+static henka_result save_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity, bool replace)
 {
     static const char suffix[] = ".h2tm-tmp";
     char *path = NULL, *temporary = NULL, *relative_temp = NULL;
@@ -60,8 +60,8 @@ henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
     { r = HENKA_ERROR_PLATFORM; goto cleanup; }
     if (fclose(file) != 0) { file = NULL; r = HENKA_ERROR_PLATFORM; goto cleanup; }
     file = NULL;
-    r = henka_file_atomic_replace(temporary, path);
-    if (r == HENKA_SUCCESS) owns = false;
+    r = replace ? henka_file_atomic_replace(temporary, path) : henka_file_publish_new(temporary, path);
+    if (r == HENKA_SUCCESS && replace) owns = false;
 cleanup:
     if (file) (void)fclose(file);
     if (owns) (void)remove(temporary);
@@ -69,6 +69,18 @@ cleanup:
     henka_free(temporary);
     henka_free(path);
     return r;
+}
+
+henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity)
+{
+    return save_file(map,root,relative,bytes,capacity,true);
+}
+
+henka_result henka_tilemap2d_create_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity)
+{
+    return save_file(map,root,relative,bytes,capacity,false);
 }
 
 henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,

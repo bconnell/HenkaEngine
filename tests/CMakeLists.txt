@@ -1661,3 +1661,8 @@ if(HENKA_BUILD_TILEMAP_WORKBENCH)
     henka_enable_project_warnings(henka_tilemap_history_tests)
     add_test(NAME henka_tilemap_history_tests COMMAND henka_tilemap_history_tests)
 endif()
+
+add_executable(henka_file_publish_new_tests test_file_publish_new.c)
+target_link_libraries(henka_file_publish_new_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_file_publish_new_tests)
+add_test(NAME henka_file_publish_new_tests COMMAND henka_file_publish_new_tests)

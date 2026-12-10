@@ -1,7 +1,6 @@
 #include <henka/engine.h>
 #include <henka/input.h>
 #include <henka/memory.h>
-#include <henka/persistence.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/tilemap2d_atlas.h>
 #include <math.h>
@@ -92,39 +91,6 @@ static henka_result reload(tile_tool* s)
     return r;
 }
 
-static FILE* open_exclusive(const char* path)
-{
-#if defined(_WIN32)
-    FILE* f=NULL;
-    if (fopen_s(&f,path,"wbx")!=0) return NULL;
-    return f;
-#else
-    return fopen(path,"wbx");
-#endif
-}
-
-/* First save is exclusive: a named existing asset is never replaced in new
- * mode. A process/power failure during creation can leave an incomplete
- * new file; ordinary saves use the existing atomic replacement primitive. */
-static henka_result create_new(tile_tool* s,size_t size)
-{
-    char* path=NULL;
-    henka_result r=henka_path_resolve_confined(s->root,s->path,&path);
-    if (r==HENKA_SUCCESS) r=henka_path_ensure_parent_directory(path);
-    if (r==HENKA_SUCCESS)
-    {
-        FILE* f=open_exclusive(path);
-        if (!f) r=HENKA_ERROR_PLATFORM;
-        else
-        {
-            if (fwrite(s->scratch,1U,size,f)!=size || fflush(f)!=0) r=HENKA_ERROR_PLATFORM;
-            if (fclose(f)!=0) r=HENKA_ERROR_PLATFORM;
-            if (r!=HENKA_SUCCESS) (void)remove(path);
-        }
-    }
-    henka_free(path);return r;
-}
-
 static henka_result save(tile_tool* s)
 {
     if (!s->new_file && !tile_history_dirty(s->history)) return HENKA_SUCCESS;
@@ -137,9 +103,10 @@ static henka_result save(tile_tool* s)
         if (r==HENKA_SUCCESS && (size!=s->saved_size || memcmp(s->scratch,s->saved,size)!=0))
             r=HENKA_ERROR_INVALID_STATE;
     }
-    if (r==HENKA_SUCCESS) r=henka_tilemap2d_encode(&s->live,s->scratch,TILE_TOOL_BYTES,&size);
+    if (r==HENKA_SUCCESS) r=henka_tilemap2d_encode(&s->live,NULL,0,&size);
     if (r==HENKA_SUCCESS)
-        r=s->new_file?create_new(s,size):henka_tilemap2d_save_file(&s->live,s->root,s->path,s->scratch,TILE_TOOL_BYTES);
+        r=s->new_file?henka_tilemap2d_create_file(&s->live,s->root,s->path,s->scratch,TILE_TOOL_BYTES):
+            henka_tilemap2d_save_file(&s->live,s->root,s->path,s->scratch,TILE_TOOL_BYTES);
     if (r==HENKA_SUCCESS)
     {
         memcpy(s->saved,s->scratch,size);s->saved_size=size;
@@ -152,7 +119,7 @@ static bool close_requested(henka_engine* engine,void* data)
 {
     const tile_tool* s=data;
     (void)engine;
-    if (tile_history_dirty(s->history))
+    if (s->history && tile_history_dirty(s->history))
     {
         fputs("Unsaved tile changes. F2 saves; Ctrl+F3 discards. Close again when clean.\n",stderr);
         return false;
@@ -233,6 +200,18 @@ static bool cursor_cell(henka_engine* engine,const tile_tool* s,int32_t* x,int32
         henka_tilemap2d_world_to_cell(world,layout.origin,layout.cell_size,x,y)==HENKA_SUCCESS;
 }
 
+static bool cursor_brush(henka_engine* engine,const tile_tool* s,henka_tilemap2d_rect* out)
+{
+    int32_t x,y;
+    if (!cursor_cell(engine,s,&x,&y)) return false;
+    const int32_t half=(int32_t)(s->brush/2U);
+    const henka_tilemap2d_rect rect={x-half,y-half,s->brush,s->brush};
+    if (rect.x < -HENKA_TILEMAP2D_COORD_LIMIT || rect.y < -HENKA_TILEMAP2D_COORD_LIMIT ||
+        (int64_t)rect.x+rect.width>HENKA_TILEMAP2D_COORD_LIMIT ||
+        (int64_t)rect.y+rect.height>HENKA_TILEMAP2D_COORD_LIMIT) return false;
+    *out=rect;return true;
+}
+
 static void controls(henka_engine* engine,tile_tool* s)
 {
     henka_result r=HENKA_SUCCESS;
@@ -249,16 +228,18 @@ static void controls(henka_engine* engine,tile_tool* s)
         s->selected=s->selected==(uint64_t)s->definition_count?1U:s->selected+1U;
     else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_R))
         s->brush=s->brush==1?3U:s->brush==3?5U:s->brush==5?9U:s->brush==9?15U:1U;
+    else if (!ctrl && henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_MIDDLE))
+    {
+        int32_t x,y;henka_tile2d_id tile;
+        if (!cursor_cell(engine,s,&x,&y)) return;
+        r=henka_tilemap2d_get(&s->live,x,y,&tile);
+        if (r==HENKA_SUCCESS && tile) s->selected=tile;
+    }
     else if (!ctrl && (henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_LEFT) ||
         henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_RIGHT)))
     {
-        int32_t x,y;
-        if (!cursor_cell(engine,s,&x,&y)) return;
-        const int32_t half=(int32_t)(s->brush/2U);
-        const henka_tilemap2d_rect rect={x-half,y-half,s->brush,s->brush};
-        if (rect.x < -HENKA_TILEMAP2D_COORD_LIMIT || rect.y < -HENKA_TILEMAP2D_COORD_LIMIT ||
-            (int64_t)rect.x+rect.width>HENKA_TILEMAP2D_COORD_LIMIT ||
-            (int64_t)rect.y+rect.height>HENKA_TILEMAP2D_COORD_LIMIT) r=HENKA_ERROR_NUMERIC_RANGE;
+        henka_tilemap2d_rect rect;
+        if (!cursor_brush(engine,s,&rect)) r=HENKA_ERROR_NUMERIC_RANGE;
         else r=tile_history_paint(s->history,&s->live,rect,
             henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_RIGHT)?0U:s->selected);
     }
@@ -281,21 +262,27 @@ static henka_result render(henka_engine* engine,tile_tool* s)
     henka_result r=henka_tilemap2d_build_sprites(&s->live,rect,s->definitions,s->definition_count,
         layout,0,0,0,s->items,TILE_TOOL_DRAWS,&count);
     if (r!=HENKA_SUCCESS) return r;
-    /* A transient center-cell ghost communicates the selected tile. It is
-     * never inserted into the map or encoded by the persistence path. */
-    int32_t x,y;
-    if (!s->frames && count<TILE_TOOL_DRAWS && cursor_cell(engine,s,&x,&y) &&
-        x<HENKA_TILEMAP2D_COORD_LIMIT && y<HENKA_TILEMAP2D_COORD_LIMIT)
+    /* Show the complete brush footprint using the same validated rectangle
+     * as the edit command. Transient ghosts never enter map persistence. */
+    henka_tilemap2d_rect brush;
+    if (!s->frames && cursor_brush(engine,s,&brush))
     {
-        henka_sprite2d_item ghost={0};
-        ghost.region=s->definitions[(size_t)(s->selected-1U)].region;
-        ghost.tint=(henka_vec4){1,1,1,0.45f};
-        ghost.entity_id=UINT64_MAX;ghost.texture_key=1;ghost.visible=true;ghost.layer=INT32_MAX;
-        const henka_scene2d_transform tr={{(float)((double)x+0.5),(float)((double)y+0.5)},0,
-            {16.0f/(float)ghost.region.width,16.0f/(float)ghost.region.height},0};
-        r=henka_scene2d_transform_encode(&tr,&ghost.world);
-        if (r!=HENKA_SUCCESS) return r;
-        s->items[count++]=ghost;
+        const size_t ghosts=(size_t)brush.width*brush.height;
+        if (ghosts>TILE_TOOL_DRAWS-count) return HENKA_ERROR_LIMIT;
+        for (uint32_t dy=0;dy<brush.height;++dy)
+            for (uint32_t dx=0;dx<brush.width;++dx)
+            {
+                henka_sprite2d_item ghost={0};
+                ghost.region=s->definitions[(size_t)(s->selected-1U)].region;
+                ghost.tint=(henka_vec4){1,1,1,0.45f};
+                ghost.entity_id=UINT64_MAX-(uint64_t)dy*brush.width-dx;
+                ghost.texture_key=1;ghost.visible=true;ghost.layer=INT32_MAX;
+                const henka_scene2d_transform tr={{(float)((double)brush.x+dx+0.5),(float)((double)brush.y+dy+0.5)},0,
+                    {16.0f/(float)ghost.region.width,16.0f/(float)ghost.region.height},0};
+                r=henka_scene2d_transform_encode(&tr,&ghost.world);
+                if (r!=HENKA_SUCCESS) return r;
+                s->items[count++]=ghost;
+            }
     }
     henka_sprite2d_submission frame={0};
     frame.camera=s->camera;frame.draws=s->draws;frame.batches=s->batches;
@@ -358,7 +345,7 @@ int main(int argc,char** argv)
     config.application_name="Henka Tilemap Workbench";
     config.window_width=960;config.window_height=720;config.enable_vsync=true;config.asset_base_path=s.root;
     config.on_initialize=setup;config.on_update=update;config.on_close_requested=close_requested;config.user_data=&s;
-    puts("Arrows pan, wheel zooms, Q/E select tile, R cycles brush, left paints, right erases, Ctrl+Z/Y undo/redo, F2 save, F5 reload, Ctrl+F3 discard.");
+    puts("Arrows pan, wheel zooms, Q/E select tile, R cycles brush, left paints, right erases, middle samples, Ctrl+Z/Y undo/redo, F2 save, F5 reload, Ctrl+F3 discard.");
     henka_result r=henka_engine_create(&config,&engine);
     if (r==HENKA_SUCCESS) r=henka_engine_run(engine);
     if (r==HENKA_SUCCESS && s.failure!=HENKA_SUCCESS) r=s.failure;
