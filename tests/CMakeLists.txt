@@ -1668,6 +1668,10 @@ endif()
 henka_enable_project_warnings(henka_scene2d_preview_navigation_tests)
 add_test(NAME henka_scene2d_preview_navigation_tests COMMAND henka_scene2d_preview_navigation_tests)
 
+add_executable(henka_tile_rectangle_selection_tests ../examples/tilemap_workbench/test_rectangle_selection.c)
+henka_enable_project_warnings(henka_tile_rectangle_selection_tests)
+add_test(NAME henka_tile_rectangle_selection_tests COMMAND henka_tile_rectangle_selection_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)

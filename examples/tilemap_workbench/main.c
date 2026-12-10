@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tile_history.h"
+#include "rectangle_selection.h"
 #include "../scene2d_preview/frame_limit.h"
 #include "../scene2d_preview/preview_navigation.h"
 
@@ -35,6 +36,9 @@ typedef struct tile_tool {
     tile_history* history;
     henka_tile2d_id selected;
     uint32_t brush;
+    bool rectangle_pending;
+    int32_t anchor_x,anchor_y;
+    henka_tile2d_id rectangle_tile;
     henka_camera camera;
     henka_camera2d_viewport viewport;
     double cx,cy;
@@ -63,12 +67,16 @@ static void status(const tile_tool* s)
     printf("Tile %llu/%zu | brush %ux%u | %s%s\n",(unsigned long long)s->selected,
         s->definition_count,(unsigned)s->brush,(unsigned)s->brush,
         tile_history_dirty(s->history)?"unsaved changes":"clean",s->new_file?" (new layer)":"");
+    if (s->rectangle_pending)
+        printf("Rectangle %s anchored at (%d,%d); Shift + same button commits, Backspace cancels.\n",
+            s->rectangle_tile?"fill":"erase",(int)s->anchor_x,(int)s->anchor_y);
     fflush(stdout);
 }
 
 static void reset_history(tile_tool* s)
 {
     memset(s->history,0,sizeof(*s->history));
+    s->rectangle_pending=false;
 }
 
 static henka_result reload(tile_tool* s)
@@ -213,16 +221,60 @@ static bool cursor_brush(henka_engine* engine,const tile_tool* s,henka_tilemap2d
     *out=rect;return true;
 }
 
+static bool cursor_rectangle(henka_engine* engine,const tile_tool* s,henka_tilemap2d_rect* out)
+{
+    int32_t x,y;
+    tile_selection_rect rectangle;
+    if (!cursor_cell(engine,s,&x,&y) ||
+        !tile_selection_rectangle(s->anchor_x,s->anchor_y,x,y,
+            -HENKA_TILEMAP2D_COORD_LIMIT,HENKA_TILEMAP2D_COORD_LIMIT-1,TILE_BRUSH_MAX_CELLS,&rectangle))
+        return false;
+    *out=(henka_tilemap2d_rect){rectangle.x,rectangle.y,rectangle.width,rectangle.height};
+    return true;
+}
+
+static henka_result rectangle_click(henka_engine* engine,tile_tool* s,bool erase)
+{
+    if (s->rectangle_pending)
+    {
+        if (erase!=(s->rectangle_tile==0U)) return HENKA_ERROR_INVALID_STATE;
+        henka_tilemap2d_rect rect;
+        if (!cursor_rectangle(engine,s,&rect)) return HENKA_ERROR_LIMIT;
+        const henka_result r=tile_history_paint(s->history,&s->live,rect,s->rectangle_tile);
+        if (r==HENKA_SUCCESS) s->rectangle_pending=false;
+        return r;
+    }
+    int32_t x,y;
+    if (!cursor_cell(engine,s,&x,&y) || x < -HENKA_TILEMAP2D_COORD_LIMIT ||
+        y < -HENKA_TILEMAP2D_COORD_LIMIT || x>=HENKA_TILEMAP2D_COORD_LIMIT || y>=HENKA_TILEMAP2D_COORD_LIMIT)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    s->anchor_x=x;s->anchor_y=y;
+    s->rectangle_tile=erase?0U:s->selected;
+    s->rectangle_pending=true;
+    return HENKA_SUCCESS;
+}
+
 static void controls(henka_engine* engine,tile_tool* s)
 {
     henka_result r=HENKA_SUCCESS;
     const bool ctrl=henka_input_is_key_down(engine,HENKA_KEY_LEFT_CTRL);
-    if (henka_input_was_key_pressed(engine,HENKA_KEY_F2)) r=save(s);
+    const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_BACKSPACE) && s->rectangle_pending)
+        s->rectangle_pending=false;
+    else if (henka_input_was_key_pressed(engine,HENKA_KEY_F2)) r=save(s);
     else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_F3)) r=reload(s);
     else if (henka_input_was_key_pressed(engine,HENKA_KEY_F5))
         r=tile_history_dirty(s->history)?HENKA_ERROR_INVALID_STATE:reload(s);
-    else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Z)) r=tile_history_step(s->history,&s->live,false);
-    else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Y)) r=tile_history_step(s->history,&s->live,true);
+    else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Z))
+    {
+        r=tile_history_step(s->history,&s->live,false);
+        if (r==HENKA_SUCCESS) s->rectangle_pending=false;
+    }
+    else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Y))
+    {
+        r=tile_history_step(s->history,&s->live,true);
+        if (r==HENKA_SUCCESS) s->rectangle_pending=false;
+    }
     else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Q))
         s->selected=s->selected==1?(uint64_t)s->definition_count:s->selected-1U;
     else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_E))
@@ -239,10 +291,12 @@ static void controls(henka_engine* engine,tile_tool* s)
     else if (!ctrl && (henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_LEFT) ||
         henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_RIGHT)))
     {
+        const bool erase=henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_RIGHT);
         henka_tilemap2d_rect rect;
-        if (!cursor_brush(engine,s,&rect)) r=HENKA_ERROR_NUMERIC_RANGE;
-        else r=tile_history_paint(s->history,&s->live,rect,
-            henka_input_was_mouse_button_pressed(engine,HENKA_MOUSE_BUTTON_RIGHT)?0U:s->selected);
+        if (shift) r=rectangle_click(engine,s,erase);
+        else if (s->rectangle_pending) r=HENKA_ERROR_INVALID_STATE;
+        else if (!cursor_brush(engine,s,&rect)) r=HENKA_ERROR_NUMERIC_RANGE;
+        else r=tile_history_paint(s->history,&s->live,rect,erase?0U:s->selected);
     }
     else return;
     if (r!=HENKA_SUCCESS) fprintf(stderr,"Tile operation rejected: %s\n",henka_result_to_string(r));
@@ -266,16 +320,18 @@ static henka_result render(henka_engine* engine,tile_tool* s)
     /* Show the complete brush footprint using the same validated rectangle
      * as the edit command. Transient ghosts never enter map persistence. */
     henka_tilemap2d_rect brush;
-    if (!s->frames && cursor_brush(engine,s,&brush))
+    if (!s->frames && (s->rectangle_pending?cursor_rectangle(engine,s,&brush):cursor_brush(engine,s,&brush)))
     {
+        const bool erase=s->rectangle_pending && s->rectangle_tile==0U;
+        const henka_tile2d_id ghost_tile=s->rectangle_pending && !erase?s->rectangle_tile:s->selected;
         const size_t ghosts=(size_t)brush.width*brush.height;
         if (ghosts>TILE_TOOL_DRAWS-count) return HENKA_ERROR_LIMIT;
         for (uint32_t dy=0;dy<brush.height;++dy)
             for (uint32_t dx=0;dx<brush.width;++dx)
             {
                 henka_sprite2d_item ghost={0};
-                ghost.region=s->definitions[(size_t)(s->selected-1U)].region;
-                ghost.tint=(henka_vec4){1,1,1,0.45f};
+                ghost.region=s->definitions[(size_t)(ghost_tile-1U)].region;
+                ghost.tint=erase?(henka_vec4){1,0.2f,0.2f,0.45f}:(henka_vec4){1,1,1,0.45f};
                 ghost.entity_id=UINT64_MAX-(uint64_t)dy*brush.width-dx;
                 ghost.texture_key=1;ghost.visible=true;ghost.layer=INT32_MAX;
                 const henka_scene2d_transform tr={{(float)((double)brush.x+dx+0.5),(float)((double)brush.y+dy+0.5)},0,
@@ -343,6 +399,7 @@ int main(int argc,char** argv)
     config.window_width=960;config.window_height=720;config.enable_vsync=true;config.asset_base_path=s.root;
     config.on_initialize=setup;config.on_update=update;config.on_close_requested=close_requested;config.user_data=&s;
     puts("Arrows pan, wheel zooms, Q/E select tile, R cycles brush, left paints, right erases, middle samples, Ctrl+Z/Y undo/redo, F2 save, F5 reload, Ctrl+F3 discard.");
+    puts("Shift+left or Shift+right twice fills or erases an inclusive rectangle (256 cells max); Backspace cancels.");
     henka_result r=henka_engine_create(&config,&engine);
     if (r==HENKA_SUCCESS) r=henka_engine_run(engine);
     if (r==HENKA_SUCCESS && s.failure!=HENKA_SUCCESS) r=s.failure;
