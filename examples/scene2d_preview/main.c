@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "frame_limit.h"
+#include "edit_history.h"
 
 typedef struct preview_view
 {
@@ -25,6 +26,11 @@ typedef struct preview_state
     preview_view view;
     uint32_t frame_limit, submitted;
     henka_result failure;
+    bool editing;
+    henka_scene_document* document;
+    henka_scene_document* saved;
+    henka_scene_document_id selected;
+    preview_edit_history history;
 } preview_state;
 
 static void view_destroy(preview_view* v)
@@ -36,17 +42,14 @@ static void view_destroy(preview_view* v)
     *v = (preview_view){0};
 }
 
-static henka_result reload_view(henka_engine* engine, preview_state* s, henka_camera2d_viewport viewport)
+static henka_result build_view(henka_engine* engine, const henka_scene_document* document,
+    henka_camera2d_viewport viewport, preview_view* out)
 {
-    henka_scene_document* document = NULL;
     preview_view next = {0};
-    henka_result r = henka_scene_document_create(&document);
-    if (r == HENKA_SUCCESS) r = henka_scene_document_load_file(document, s->root, s->relative_path);
-    if (r == HENKA_SUCCESS) r = henka_scene_document2d_create(document,
+    henka_result r = henka_scene_document2d_create(document,
         henka_engine_get_asset_manager(engine), viewport, &next.projection);
     if (r == HENKA_SUCCESS) r = henka_scene_collect_sprite2d(henka_scene_document2d_scene(next.projection),
         NULL, 0U, &next.capacity);
-    henka_scene_document_destroy(document);
     if (r == HENKA_SUCCESS && next.capacity > HENKA_SCENE_DOCUMENT_MAX_OBJECTS) r = HENKA_ERROR_LIMIT;
     if (r == HENKA_SUCCESS && next.capacity != 0U)
     {
@@ -55,17 +58,162 @@ static henka_result reload_view(henka_engine* engine, preview_state* s, henka_ca
         next.batches = henka_calloc(next.capacity, sizeof(*next.batches));
         if (!next.items || !next.draws || !next.batches) r = HENKA_ERROR_OUT_OF_MEMORY;
     }
-    if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(engine, NULL);
     if (r == HENKA_SUCCESS)
     {
         next.viewport = viewport;
-        view_destroy(&s->view);
-        s->view = next;
-        printf("Loaded %zu sprite objects from %s\n", s->view.capacity, s->relative_path);
-        fflush(stdout);
+        *out = next;
     }
     else view_destroy(&next);
     return r;
+}
+
+static henka_result reload_view(henka_engine* engine, preview_state* s, henka_camera2d_viewport viewport)
+{
+    henka_scene_document* document = NULL;
+    henka_scene_document* saved = NULL;
+    preview_view next = {0};
+    henka_result r = henka_scene_document_create(&document);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_load_file(document, s->root, s->relative_path);
+    if (r == HENKA_SUCCESS && s->editing) r = henka_scene_document_create(&saved);
+    if (r == HENKA_SUCCESS && s->editing) r = henka_scene_document_copy(saved, document);
+    if (r == HENKA_SUCCESS) r = build_view(engine, document, viewport, &next);
+    if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(engine, NULL);
+    if (r == HENKA_SUCCESS)
+    {
+        view_destroy(&s->view);
+        s->view = next;
+        henka_scene_document_destroy(s->document);
+        henka_scene_document_destroy(s->saved);
+        s->document = s->editing ? document : NULL;
+        s->saved = saved;
+        if (!s->editing) henka_scene_document_destroy(document);
+        s->selected = HENKA_INVALID_SCENE_DOCUMENT_ID;
+        s->history = (preview_edit_history){0};
+        printf("Loaded %zu sprite objects from %s\n", s->view.capacity, s->relative_path);
+        fflush(stdout);
+    }
+    else
+    {
+        view_destroy(&next);
+        henka_scene_document_destroy(saved);
+        henka_scene_document_destroy(document);
+    }
+    return r;
+}
+
+typedef struct edit_context { henka_engine* engine; preview_state* state; } edit_context;
+
+static henka_result apply_edit(void* context, const preview_edit_value* value)
+{
+    edit_context* c = context;
+    preview_state* s = c->state;
+    henka_scene_document* candidate = NULL;
+    henka_scene_document_object object;
+    preview_view next = {0};
+    henka_result r = henka_scene_document_create(&candidate);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_copy(candidate, s->document);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_get_object(candidate, value->id, &object);
+    if (r == HENKA_SUCCESS && !object.sprite2d.enabled) r = HENKA_ERROR_INVALID_STATE;
+    if (r == HENKA_SUCCESS)
+    {
+        object.transform.position.x = value->x;
+        object.transform.position.y = value->y;
+        object.sprite2d.layer = value->layer;
+        object.sprite2d.order = value->order;
+        object.visible = value->visible;
+        r = henka_scene_document_set_object(candidate, &object);
+    }
+    if (r == HENKA_SUCCESS) r = build_view(c->engine, candidate, s->view.viewport, &next);
+    if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(c->engine, NULL);
+    if (r == HENKA_SUCCESS)
+    {
+        view_destroy(&s->view);
+        s->view = next;
+        henka_scene_document_destroy(s->document);
+        s->document = candidate;
+        s->selected = value->id;
+    }
+    else
+    {
+        view_destroy(&next);
+        henka_scene_document_destroy(candidate);
+    }
+    return r;
+}
+
+static henka_result save_edits(preview_state* s)
+{
+    henka_scene_document* disk = NULL;
+    henka_scene_document* replacement = NULL;
+    bool equal = false;
+    henka_result r = henka_scene_document_create(&disk);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_load_file(disk, s->root, s->relative_path);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_content_equal(s->saved, disk, &equal);
+    henka_scene_document_destroy(disk);
+    if (r == HENKA_SUCCESS && !equal) return HENKA_ERROR_INVALID_STATE;
+    if (r == HENKA_SUCCESS) r = henka_scene_document_create(&replacement);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_copy(replacement, s->document);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_save_file(s->document, s->root, s->relative_path);
+    if (r == HENKA_SUCCESS)
+    {
+        henka_scene_document_destroy(s->saved);
+        s->saved = replacement;
+        preview_history_saved(&s->history);
+    }
+    else henka_scene_document_destroy(replacement);
+    return r;
+}
+
+static bool close_requested(henka_engine* engine, void* user_data)
+{
+    preview_state* s = user_data;
+    (void)engine;
+    if (s->editing && preview_history_dirty(&s->history))
+    {
+        fputs("Unsaved edits. F2 saves; Ctrl+F3 discards and reloads. Close again when clean.\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+static void edit_controls(henka_engine* engine, preview_state* s)
+{
+    edit_context context = {engine, s};
+    henka_result r = HENKA_SUCCESS;
+    const bool ctrl = henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL);
+    if (henka_input_was_key_pressed(engine, HENKA_KEY_F2))
+    {
+        if (preview_history_dirty(&s->history)) r = save_edits(s);
+    }
+    else if (ctrl && henka_input_was_key_pressed(engine, HENKA_KEY_F3))
+        r = reload_view(engine, s, s->view.viewport);
+    else if (ctrl && henka_input_was_key_pressed(engine, HENKA_KEY_Z))
+        r = preview_history_step(&s->history, false, apply_edit, &context);
+    else if (ctrl && henka_input_was_key_pressed(engine, HENKA_KEY_Y))
+        r = preview_history_step(&s->history, true, apply_edit, &context);
+    else if (!ctrl && s->selected != HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        henka_scene_document_object o;
+        r = henka_scene_document_get_object(s->document, s->selected, &o);
+        if (r == HENKA_SUCCESS && o.sprite2d.enabled)
+        {
+            const preview_edit_value before = {o.id, o.transform.position.x, o.transform.position.y,
+                o.sprite2d.layer, o.sprite2d.order, o.visible};
+            preview_edit_value after = before;
+            const float delta = henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT) ? 1.0f : 0.1f;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_LEFT)) after.x -= delta;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_RIGHT)) after.x += delta;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_UP)) after.y += delta;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_DOWN)) after.y -= delta;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_Q) && after.layer > INT32_MIN) --after.layer;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_E) && after.layer < INT32_MAX) ++after.layer;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_S) && after.order > INT32_MIN) --after.order;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_W) && after.order < INT32_MAX) ++after.order;
+            if (henka_input_was_key_pressed(engine, HENKA_KEY_H)) after.visible = !after.visible;
+            r = preview_history_edit(&s->history, &before, &after, apply_edit, &context);
+        }
+    }
+    if (r != HENKA_SUCCESS) fprintf(stderr, "Edit/save rejected: %s\n", henka_result_to_string(r));
 }
 
 static henka_result setup(henka_engine* engine, void* user_data)
@@ -97,11 +245,12 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
         r = henka_scene_document2d_object(s->view.projection, entity, &id);
         if (r == HENKA_SUCCESS)
         {
+            s->selected = id;
             const char* name = henka_scene_get_entity_name(scene, entity);
             printf("Selected object %llu (%s)\n", (unsigned long long)id, name ? name : "");
         }
     }
-    else if (r == HENKA_SUCCESS) puts("No sprite selected");
+    else if (r == HENKA_SUCCESS) { s->selected = HENKA_INVALID_SCENE_DOCUMENT_ID; puts("No sprite selected"); }
     if (r != HENKA_SUCCESS) fprintf(stderr, "Selection failed: %s\n", henka_result_to_string(r));
     fflush(stdout);
 }
@@ -136,12 +285,14 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
     {
         if (henka_input_was_key_pressed(engine, HENKA_KEY_F5))
         {
-            const henka_result reload = reload_view(engine, s, s->view.viewport);
+            const henka_result reload = s->editing && preview_history_dirty(&s->history) ?
+                HENKA_ERROR_INVALID_STATE : reload_view(engine, s, s->view.viewport);
             if (reload != HENKA_SUCCESS)
                 fprintf(stderr, "Reload rejected; retaining existing scene: %s\n", henka_result_to_string(reload));
         }
         if (henka_input_was_mouse_button_pressed(engine, HENKA_MOUSE_BUTTON_LEFT))
             select_at_cursor(engine, s);
+        if (s->editing) edit_controls(engine, s);
     }
     if (r == HENKA_SUCCESS) r = henka_scene_document2d_submit(engine, s->view.projection,
         s->view.items, s->view.draws, s->view.batches, s->view.capacity, &required);
@@ -159,13 +310,15 @@ int main(int argc, char** argv)
     preview_state state = {0};
     henka_engine* engine = NULL;
     henka_engine_config config = {0};
-    if ((argc != 3 && argc != 5) || !argv[1][0] || !argv[2][0] ||
+    if ((argc != 3 && argc != 4 && argc != 5) || !argv[1][0] || !argv[2][0] ||
+        (argc == 4 && strcmp(argv[3], "--edit") != 0) ||
         (argc == 5 && (strcmp(argv[3], "--frames") != 0 ||
             !preview_parse_frame_limit(argv[4], &state.frame_limit))))
     {
-        fprintf(stderr, "Usage: henka_scene2d_preview <project-root> <relative.hscene> [--frames 1..100000]\n");
+        fprintf(stderr, "Usage: henka_scene2d_preview <project-root> <relative.hscene> [--edit | --frames 1..100000]\n");
         return 2;
     }
+    state.editing = argc == 4;
     state.root = argv[1];
     state.relative_path = argv[2];
     config.application_name = "Henka 2D Scene Preview";
@@ -175,8 +328,10 @@ int main(int argc, char** argv)
     config.asset_base_path = state.root;
     config.on_initialize = setup;
     config.on_update = update;
+    config.on_close_requested = close_requested;
     config.user_data = &state;
-    puts("Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
+    puts(state.editing ? "Edit mode: select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
+        "Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
     henka_result r = henka_engine_create(&config, &engine);
     if (r == HENKA_SUCCESS) r = henka_engine_run(engine);
     if (r == HENKA_SUCCESS && state.failure != HENKA_SUCCESS) r = state.failure;
@@ -184,6 +339,10 @@ int main(int argc, char** argv)
         r = HENKA_ERROR_INVALID_STATE;
     if (engine) (void)henka_engine_submit_sprites2d(engine, NULL);
     view_destroy(&state.view);
+    if (state.editing && preview_history_dirty(&state.history))
+        fputs("Unsaved edit session ended without saving.\n", stderr);
+    henka_scene_document_destroy(state.document);
+    henka_scene_document_destroy(state.saved);
     if (engine) henka_engine_destroy(engine);
     if (r != HENKA_SUCCESS) fprintf(stderr, "Preview failed: %s\n", henka_result_to_string(r));
     return r == HENKA_SUCCESS ? 0 : 1;

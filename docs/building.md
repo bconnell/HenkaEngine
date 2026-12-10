@@ -505,3 +505,5 @@ confirmation; the script does not discover active processes itself.
 The command removes the exact generated build root selected for the current checkout. It
 preserves package output and package-local Sandbox settings; use the package
 lifecycle controls only when package retention requirements permit cleanup.
+
+The optional scene preview supports explicit `--edit` for experimental single-object edits, bounded undo/redo and save/reload. It remains read-only without that flag. See 2D foundations for controls, single-writer limits and pending native acceptance.
