@@ -1637,7 +1637,7 @@ henka_enable_project_warnings(henka_scene2d_preview_frame_limit_tests)
 add_test(NAME henka_scene2d_preview_frame_limit_tests COMMAND henka_scene2d_preview_frame_limit_tests)
 
 add_executable(henka_scene2d_preview_history_tests ../examples/scene2d_preview/test_history.c)
-target_include_directories(henka_scene2d_preview_history_tests PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+target_link_libraries(henka_scene2d_preview_history_tests PRIVATE henka_runtime)
 if(NOT MSVC)
     target_link_libraries(henka_scene2d_preview_history_tests PRIVATE m)
 endif()

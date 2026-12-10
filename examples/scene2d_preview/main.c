@@ -164,8 +164,11 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
     if (r == HENKA_SUCCESS && !object.sprite2d.enabled) r = HENKA_ERROR_INVALID_STATE;
     if (r == HENKA_SUCCESS)
     {
-        object.transform.position.x = value->x;
-        object.transform.position.y = value->y;
+        object.transform = value->transform;
+        object.sprite2d.region.pivot = value->pivot;
+        object.sprite2d.region.flip_x = value->flip_x;
+        object.sprite2d.region.flip_y = value->flip_y;
+        object.sprite2d.tint.w = value->opacity;
         object.sprite2d.layer = value->layer;
         object.sprite2d.order = value->order;
         object.visible = value->visible;
@@ -277,20 +280,46 @@ static void edit_controls(henka_engine* engine, preview_state* s)
         r = henka_scene_document_get_object(s->document, s->selected, &o);
         if (r == HENKA_SUCCESS && o.sprite2d.enabled)
         {
-            const preview_edit_value before = {o.id, o.transform.position.x, o.transform.position.y,
-                o.sprite2d.layer, o.sprite2d.order, o.visible};
+            const preview_edit_value before = {o.id,o.transform,o.sprite2d.region.pivot,o.sprite2d.tint.w,
+                o.sprite2d.layer,o.sprite2d.order,o.visible,o.sprite2d.region.flip_x,o.sprite2d.region.flip_y};
             preview_edit_value after = before;
-            const float delta = henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT) ? 1.0f : 0.1f;
-            if (henka_input_was_key_pressed(engine, HENKA_KEY_LEFT)) after.x -= delta;
-            if (henka_input_was_key_pressed(engine, HENKA_KEY_RIGHT)) after.x += delta;
-            if (henka_input_was_key_pressed(engine, HENKA_KEY_UP)) after.y += delta;
-            if (henka_input_was_key_pressed(engine, HENKA_KEY_DOWN)) after.y -= delta;
+            const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
+            const bool alt=henka_input_is_key_down(engine,HENKA_KEY_LEFT_ALT);
+            const float delta=shift?1.0f:0.1f;
+            const float dx=(henka_input_was_key_pressed(engine,HENKA_KEY_RIGHT)?1.0f:0.0f)-
+                (henka_input_was_key_pressed(engine,HENKA_KEY_LEFT)?1.0f:0.0f);
+            const float dy=(henka_input_was_key_pressed(engine,HENKA_KEY_UP)?1.0f:0.0f)-
+                (henka_input_was_key_pressed(engine,HENKA_KEY_DOWN)?1.0f:0.0f);
+            if (alt)
+            {
+                const float pivot_step=shift?0.25f:0.05f;
+                after.pivot.x=fmaxf(0.0f,fminf(1.0f,after.pivot.x+dx*pivot_step));
+                after.pivot.y=fmaxf(0.0f,fminf(1.0f,after.pivot.y-dy*pivot_step));
+            }
+            else
+            {
+                after.transform.position.x+=dx*delta;
+                after.transform.position.y+=dy*delta;
+            }
+            const float rotation=(float)(PREVIEW_EDIT_PI/(shift?4.0:12.0))*
+                ((henka_input_was_key_pressed(engine,HENKA_KEY_A)?1.0f:0.0f)-
+                 (henka_input_was_key_pressed(engine,HENKA_KEY_D)?1.0f:0.0f));
+            const bool grow=henka_input_was_key_pressed(engine,HENKA_KEY_R);
+            const bool shrink=henka_input_was_key_pressed(engine,HENKA_KEY_F);
+            const float factor=grow==shrink?1.0f:grow?1.25f:0.8f;
+            const float sx=shift&&!alt?1.0f:factor,sy=alt&&!shift?1.0f:factor;
+            r=preview_edit_adjust_pose(&after,rotation,sx,sy);
+            if (henka_input_was_key_pressed(engine,HENKA_KEY_X)) after.flip_x=!after.flip_x;
+            if (henka_input_was_key_pressed(engine,HENKA_KEY_Y)) after.flip_y=!after.flip_y;
+            const float opacity_step=(henka_input_was_key_pressed(engine,HENKA_KEY_M)?0.1f:0.0f)-
+                (henka_input_was_key_pressed(engine,HENKA_KEY_G)?0.1f:0.0f);
+            after.opacity=fmaxf(0.0f,fminf(1.0f,after.opacity+opacity_step));
             if (henka_input_was_key_pressed(engine, HENKA_KEY_Q) && after.layer > INT32_MIN) --after.layer;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_E) && after.layer < INT32_MAX) ++after.layer;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_S) && after.order > INT32_MIN) --after.order;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_W) && after.order < INT32_MAX) ++after.order;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_H)) after.visible = !after.visible;
-            r = preview_history_edit(&s->history, &before, &after, apply_edit, &context);
+            if (r == HENKA_SUCCESS) r = preview_history_edit(&s->history, &before, &after, apply_edit, &context);
         }
     }
     if (r != HENKA_SUCCESS) fprintf(stderr, "Edit/save rejected: %s\n", henka_result_to_string(r));
@@ -489,6 +518,7 @@ int main(int argc, char** argv)
     config.user_data = &state;
     puts(state.editing ? "Edit mode: click/Tab select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
         "Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
+    if (state.editing) puts("A/D rotate (Shift: 45 degrees), R/F scale (Alt: X only, Shift: Y only), Alt+arrows pivot, X/Y flip, G/M opacity.");
     puts("Middle drag pans; wheel zooms at cursor; Home restores the authored camera. Navigation is not saved.");
     henka_result r = henka_engine_create(&config, &engine);
     if (r == HENKA_SUCCESS) r = henka_engine_run(engine);
