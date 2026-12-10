@@ -103,6 +103,15 @@ henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_til
     const henka_tilemap2d_definition* definitions, size_t definition_count,
     henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+/* Project all occupied cells in canonical chunk/slot order, without scanning
+ * empty space between chunks. Uses the same cell identity and sprite geometry
+ * as region projection. NULL/0 counts; absolute draw-limit and insufficient
+ * capacity report the required count without writing items. On other errors
+ * outputs are unchanged. All caller storage must be disjoint and stable. */
+henka_result henka_tilemap2d_build_all_sprites(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
     const henka_tilemap2d_definition* definitions, size_t definition_count,
     henka_tilemap2d_layout layout, henka_physics2d_box* boxes, size_t capacity, size_t* out_count);

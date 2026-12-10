@@ -546,6 +546,8 @@ henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, h
     return build_sprites(map,rect,defs,definition_count,rules,rule_count,seed,layout,depth,layer,order,items,capacity,out_count);
 }
 
+#include "tilemap2d_sparse.inc"
+
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
     const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
     henka_physics2d_box* boxes, size_t capacity, size_t* out_count)
