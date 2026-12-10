@@ -84,6 +84,9 @@ flowchart LR
 
 ## Near-term priorities
 
+- Complete the 2D asset and scene-authoring path, editor mode, Play orchestration, package and external-project acceptance; preserve one transform and physics writer per entity.
+- Complete advanced sky and weather through authored clock/track bindings, production controls, deterministic playback, rendered consistency, resource budgets and representative device acceptance.
+- Close native content-production gaps in modeling, material/texture authoring and character animation with actual project save/reopen and runtime evidence.
 - Extend multi-scene project workflows and broaden unsaved-change tracking beyond the currently protected Scene Document and Terrain transitions.
 - Complete hierarchy and object-organization behavior across editing, history, persistence, runtime, and packaged workflows.
 - Finish remaining component-authoring workflows and improve asset/material authoring, camera navigation, and editor control usability.
@@ -226,7 +229,7 @@ non-overridden manager-owned material-asset state into existing mapped
 instances. Current local scene edits are adopted before refresh: the root
 remains instance placement and changed non-root transforms remain instance
 overrides. Scene Document save/reload preserves supported instance state, and
-HSCN v17 records explicit local-transform override metadata for non-root
+HSCN v19 retains explicit local-transform override metadata for non-root
 prefab members. Per-instance state belongs to the Scene Document, not the
 reusable `.hprefab` source asset; that asset format does not store per-instance
 material override payloads.
@@ -607,7 +610,7 @@ First-class 2D is in active integration; 2.5D remains a later composition goal. 
 
 Settings and save slots use confined paths, bounded identifiers, validated records, same-directory temporary files, flush/close-before-replace behavior, and failure retention of prior in-memory state.
 
-Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed V1 `.hscene` Scene Document path, material history, and workspace layout history are also available.
+Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v19 `.hscene` Scene Document path, material history, and workspace layout history are also available.
 
 ### Current Development
 
@@ -615,7 +618,7 @@ The next persistence work extends these bounded foundations into broader scene/p
 
 ### Future Work
 
-A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and V1 `.hscene` foundations.
+A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v19 `.hscene` foundations.
 
 ## Scripting and behavior authoring
 

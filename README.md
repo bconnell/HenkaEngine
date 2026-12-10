@@ -8,7 +8,7 @@ Henka Engine is an early-stage open-source C17 game engine and integrated
 development workspace. It has a native 3D runtime/editor path, terrain,
 rendering, physics, Audio foundations, modeling and content authoring,
 asset/material workflows, persistence, external-project support, and existing
-camera-side 2.5D foundations.
+2D runtime and camera-side 2.5D foundations.
 
 > **Project status:** Henka is an early-stage engine with integrated 3D and bounded 2D runtime foundations. Current work prioritizes completing the 2D product workflow, advanced sky and weather, native modeling, and remaining general game-authoring dependencies. First-class 2.5D will compose the mature shared systems. The repository's Sandbox is the engine sample and QA target. Games built with Henka live in separate repositories.
 
@@ -146,6 +146,10 @@ The following later capabilities remain outside this bounded Modeling scope:
 
 See [docs/authoring-mesh.md](docs/authoring-mesh.md) and
 [docs/showcase-assets.md](docs/showcase-assets.md).
+
+## 2D runtime and experimental workbenches
+
+Henka provides bounded native XY camera and sprite rendering APIs, fixed-tick animation, tile-layer operations and planar collision/rigid-body simulation. Sprite components share canonical scene transforms and identities. H2TM tile layers, HAG2 animation graphs and H2PW world checkpoints are explicit data formats rather than a complete Scene Document binding. Optional animation and physics workbenches support focused authoring experiments; the normal Sandbox is not yet a complete 2D editor. See [2D foundations](docs/2d-foundation.md) and [build instructions](docs/building.md#optional-native-workbenches).
 
 ## Terrain, world, and 2.5D
 

@@ -68,6 +68,23 @@ The sandbox stores local settings in:
 
 The sandbox persists display, camera, input, and workspace state. Short status messages are session-only.
 
+## Versioned content formats
+
+The key/value settings and save-slot layer is distinct from the versioned binary content and runtime snapshot contracts. The following formats have explicit owners; a separate asset is not automatically bound to a project or a Scene Document.
+
+| Format | Current writer | Authority and supported boundary |
+| --- | --- | --- |
+| `.hscene` / HSCN | v19 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v19. |
+| HAMS | v8 | [Authoring Mesh](authoring-mesh.md); editable mesh topology, UV seams, capacities and material bindings. Reads supported v2-v8. |
+| `.hprefab` | Versioned | [Current Capabilities](current-capabilities.md#prefabs--reusable-scene-objects); reusable source snapshot and provenance. |
+| H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |
+| HAG2 | v1 | [Animation graph assets](animation2d-asset.md); authored state graph, not live playback state. |
+| H2PW | v2 | [2D foundations](2d-foundation.md#portable-physics-checkpoints); explicit world checkpoint, reads v1, no native handles. |
+| HWTK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-weather-assets-and-explicit-playback); authored weather timeline, not an automatic scene scheduler. |
+| HCLK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-celestial-clock-asset); explicit astronomical clock. |
+
+Version and length validation, bounded storage and transactional publication apply to the declared format contracts. CRC fields detect corruption, not malicious modification or origin; not every format has a CRC. Explicit file replacement does not imply power-loss durability or symlink-aware confinement. Consult each format owner before migration or use in external games.
+
 ## Not provided by this layer
 
 - cloud saves

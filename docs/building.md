@@ -30,6 +30,7 @@ This page covers normal development builds, tests, packaging, visual evidence, e
 - [Renderer-free runtime build](#renderer-free-runtime-build)
 - [Dedicated server build and package](#dedicated-server-build-and-package)
 - [Tests](#tests)
+- [Optional native workbenches](#optional-native-workbenches)
 - [Run the Sandbox](#run-the-sandbox)
 - [Package the Sandbox](#package-the-sandbox)
 - [Visual evidence](#visual-evidence)

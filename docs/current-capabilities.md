@@ -686,12 +686,12 @@ Apply/Cancel, and undo/redo using the same transaction boundary.
 
 ### HAMS persistence
 
-HAMS v7 writes portable little-endian data through unique same-directory temporary files and reads v2-v6 compatibility sources.
+HAMS v8 writes portable little-endian data through unique same-directory temporary files and reads v2-v7 compatibility sources.
 
 HAMS v5 introduced persisted loose vertices and zero-face wire edges. HAMS v6
 extends that record format with explicit UV seam state. HAMS v7 retains the v6
 record layout and expands configured face-corner capacity beyond 32, up to the
-hard vertex bound. Legacy files are migrated in memory only and are not
+hard vertex bound. HAMS v8 retains those fields and adds material slots and region-to-slot bindings. Legacy files are migrated in memory only and are not
 silently rewritten.
 
 Native authoring sources can also be exported as bounded OBJ geometry with
@@ -844,7 +844,7 @@ Broader runtime/resource mapping, complete Inspector authoring, and debugger too
 
 ### Loose-component and wire/point authoring support
 
-The core authoring representation preserves explicit loose vertices and standalone wire edges with stable logical IDs, bounded reusable storage, explicit UV seam metadata, and HAMS v7 save/reload support.
+The core authoring representation preserves explicit loose vertices and standalone wire edges with stable logical IDs, bounded reusable storage, explicit UV seam metadata, and HAMS v8 save/reload support.
 
 The core modeling API also provides:
 
@@ -1084,13 +1084,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use the versioned HAMS format. The Sandbox Game Authoring V1
-path uses a bounded, checksummed v6 `.hscene` Scene Document for registered
-objects and bounded Lua/HenkaScript behavior attachments. Parent IDs and
-authored Audio listener/emitter values are validated during load; v1-v5
-documents migrate in memory without rewriting the source file.
-
-V1 documents load with behavior defaults for migration.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v19 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance and bounded Lua/HenkaScript behavior attachments. Readers accept v1-v19 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 

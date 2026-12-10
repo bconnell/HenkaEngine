@@ -204,6 +204,10 @@ Runtime-only physics state includes:
 - Play-generated velocities;
 - runtime pointers.
 
+### 2D runtime and authored-state boundary
+
+Scene-owned sprite components share the canonical entity identity and transform, but HSCN v19 does not persist sprite or tile-layer bindings. Prefab capture refuses unsupported runtime sprite components. The opt-in exclusive 2D physics scene link resolves stable body IDs against scene identities; the Sandbox bridge resolves persistent document object IDs and rejects competing authored 3D physics/controllers, parented objects and active Play. Conventional Play and binding changes are rejected while that link is active. The application owns the link lifetime and explicit H2PW checkpoint operations. This is not an automatic production 2D Play scheduler or editor component. See [2D foundations](2d-foundation.md).
+
 ### Interaction
 
 Authored interaction data includes:

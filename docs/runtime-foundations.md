@@ -21,6 +21,7 @@ Henka Engine provides reusable runtime foundations for samples, tools, the Sandb
 - [Viewport interaction](#viewport-interaction)
 - [Picking and gizmos](#picking-and-gizmos)
 - [Rigid-body physics](#rigid-body-physics)
+- [2D runtime integration](#2d-runtime-integration)
 - [Audio](#audio)
 - [Asset metadata](#asset-metadata)
 - [Interactions](#interactions)
@@ -1455,6 +1456,10 @@ The default remains synchronous. The optional Windows worker performs one bounde
 
 Automatic residency policy, background decode, and whole-resource eviction remain unfinished.
 
+## 2D runtime integration
+
+The dedicated 2D presentation path borrows ordered sprite data and texture bindings for one frame, uses the current scene camera and viewport, and draws before the normal UI overlay. Scene-owned sprite descriptors share existing transforms, visibility, generation-checked identities and render revisions. There is no parallel entity store. The current API does not automatically composite mixed 2D/3D geometry. The exclusive linked 2D physics world preserves canonical transforms and refuses competing physics writers; linked snapshot/restore is explicit and separate from Scene Document authoring. See [2D foundations](2d-foundation.md) for ownership, capacities, tick and collision contracts.
+
 ## Current limits
 
 The runtime foundation is intentionally incomplete in several areas.
@@ -1514,3 +1519,7 @@ In Rendered procedural scenes, the existing near/far directional shadow pair fol
 Scene-owned transient precipitation is controlled through `henka_scene_set_precipitation()`, `henka_scene_get_precipitation()`, and `henka_scene_advance_precipitation()`. Rain, snow and storm strengths are independent bounded values; horizontal wind and separate periodic rain/snow offsets are advanced deterministically by an explicit signed delta. The storm clock wraps every sixteen seconds. Scene clones retain the runtime descriptor. New scenes start with all effects disabled. The clock is independent of the celestial clock, so weather can move while solar time is paused. No allocations or particle entity churn are required. These transient values are deliberately outside the HSCN v19 authored environment schema; an application must initialize them after loading a scene. This does not persist precipitation, simulate accumulation, collide particles, play thunder audio or implement gameplay effects.
 
 Rendered HDR presentation consumes the transient weather descriptor through the existing tone pass. Rain streaks and snow flakes sample three camera-depth planes at 1.5, 3.5 and 7.5 world units, with periodic world-space particle fields, independent offsets and opaque-depth occlusion. The effect is a bounded sampled-volume approximation rather than a collision-aware particle system; no roof exclusion, accumulation, wet materials or transparent occluder handling is implied. Lightning adds a gradual display-space flash and a stylized world-azimuth bolt visible against the sky in perspective projection, with one pulse per sixteen-second cycle. This does not illuminate geometry physically, affect probes, or produce thunder audio. Weather contributes after temporal resolve; while active the renderer disables jitter/history reuse and publication to avoid contaminating surface history. The effect is disabled outside Rendered HDR presentation. No additional texture, buffer, draw pass or sampler is introduced. GPU timing and perceptual quality remain to be validated on the target device.
+
+### Explicit weather and astronomical clock assets
+
+The caller-owned HWTK track and playback cursor evaluate weather on integer ticks; HCLK stores an explicit astronomical clock. Applications select one owner for each advancing quantity: do not simultaneously advance independent scene weather phases and publish authored track phases. Clock evaluation supplies approximate solar/lunar lighting and phase; the equatorial geometry helper does not yet orient the rendered procedural starfield. See [advanced sky and weather](advanced-sky-weather.md) for the asset, cache, rendering and acceptance boundaries. No automatic HSCN track/clock binding or production editor control is implied.

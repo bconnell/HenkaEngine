@@ -1,6 +1,6 @@
 # Rigid-Body Physics
 
-Henka Engine includes a scoped rigid-body physics v1 layer for small runtime scenes and engine testing.
+Henka Engine includes a scoped 3D rigid-body physics v1 layer for small runtime scenes and engine testing. This document describes that 3D domain. A separate bounded 2D physics domain provides swept controllers, convex rigid bodies, joints, explicit checkpoints and exclusive canonical scene linkage; its contracts and limits are in [2D foundations](2d-foundation.md). The two physics domains must never compete to publish the same entity transform.
 
 ## Supported Behavior
 
@@ -193,7 +193,7 @@ path and are not implicitly serialized by the Scene Document bridge.
   blocking contacts, basic traversal across supported walkable planes, bounded
   kinematic-platform motion inheritance, configurable slope-aware grounding
   classification, and the accepted ground normal.
-- Continuous collision detection is not implemented; the demo and tests use normal fixed-step conditions.
+- Continuous collision detection is not implemented in this 3D solver; its demo and tests use normal fixed-step conditions. The separate 2D domain has bounded swept collision and conservative advancement.
 - Runtime body state such as transforms, velocities, contacts, and events is
   transient and is not saved. Supported authored sphere, box, and capsule Physics
   configuration is persisted through the Scene Document and materialized for
