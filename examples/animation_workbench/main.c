@@ -13,7 +13,18 @@
 #define MIN_HEIGHT 620.0f
 #define TICK_RATE 60.0
 
+typedef enum workbench_page { PAGE_CLIP, PAGE_RULES, PAGE_PLAYBACK } workbench_page;
 typedef struct workbench {
+    workbench_page page;
+    size_t rule_index;
+    char rule_fields[6][24];
+    bool rule_finished,rule_dirty;
+    henka_animation2d_state playback_cursor;
+    henka_sprite2d_sample playback_sample;
+    uint64_t playback_steps,playback_transitions,playback_events;
+    uint32_t playback_flags;
+    char flags_text[16];
+    bool flags_dirty;
     henka_scene* scene;
     henka_entity entity;
     henka_texture* atlas;
@@ -82,10 +93,10 @@ static bool seek(workbench* s,uint64_t tick,bool select_frame)
     else { pause_preview(s); report(s,"Preview failed",r); }
     return r==HENKA_SUCCESS;
 }
-static void publish_graph(workbench* s,const graph_draft* candidate,size_t active,size_t selected,const char* label)
+static bool publish_graph(workbench* s,const graph_draft* candidate,size_t active,size_t selected,const char* label)
 {
     if (!graph_draft_valid(candidate,4U) || active>=candidate->count || selected>=candidate->states[active].clip.count)
-    { report(s,"Invalid graph edit",HENKA_ERROR_INVALID_ARGUMENT); return; }
+    { report(s,"Invalid graph edit",HENKA_ERROR_INVALID_ARGUMENT); return false; }
     const uint64_t tick=frame_start(&candidate->states[active].clip,selected);
     const henka_result r=preview_graph(s,candidate,active,tick);
     if (r==HENKA_SUCCESS)
@@ -94,6 +105,7 @@ static void publish_graph(workbench* s,const graph_draft* candidate,size_t activ
         s->draft=*candidate; s->active=active; s->selected=selected; s->tick=tick; pause_preview(s); fields(s);
     }
     report(s,label,r);
+    return r==HENKA_SUCCESS;
 }
 static void publish(workbench* s,const clip_draft* candidate,size_t selected,const char* label)
 {
@@ -183,11 +195,10 @@ static void timeline(workbench* s)
     const float marker=bar.x+(last ? (float)((double)s->tick/(double)last*bar.width) : 0.0f);
     (void)henka_ui_overlay_rect(s->ui,(henka_ui_rect){marker-1,bar.y,2,bar.height},(henka_vec4){1,1,1,1});
 }
-static void panel(henka_engine* engine,workbench* s,float height)
+static void clip_panel(henka_engine* engine,workbench* s)
 {
     char label[96];
     bool changed=false;
-    (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"2D Animation Workbench");
     (void)snprintf(label,sizeof(label),"Frame %zu / %zu  |  60 ticks/sec",s->selected+1U,s->draft.states[s->active].clip.count);
     (void)henka_ui_label(s->ui,12,39,1,label);
     (void)henka_ui_label(s->ui,12,61,1,"Drag timeline to preview");
@@ -275,6 +286,218 @@ static void panel(henka_engine* engine,workbench* s,float height)
     }
     if (button(s,12,512,144,"graph_save","Save graph")) save_graph(engine,s);
     if (button(s,164,512,144,"graph_load","Load graph")) load_graph(engine,s);
+}
+
+static void read_rule_fields(workbench* s)
+{
+    if (s->rule_index>=s->draft.rule_count)
+        s->rule_index=s->draft.rule_count ? s->draft.rule_count-1U : 0U;
+    henka_animation2d_transition rule={0};
+    if (s->draft.rule_count) rule=s->draft.rules[s->rule_index];
+    else if (s->draft.count>=2U)
+    {
+        rule.from_id=s->draft.states[s->active].id;
+        rule.to_id=s->draft.states[(s->active+1U)%s->draft.count].id;
+    }
+    (void)snprintf(s->rule_fields[0],sizeof(s->rule_fields[0]),"%" PRIu64,rule.from_id);
+    (void)snprintf(s->rule_fields[1],sizeof(s->rule_fields[1]),"%" PRIu64,rule.to_id);
+    (void)snprintf(s->rule_fields[2],sizeof(s->rule_fields[2]),"%" PRIu64,rule.minimum_ticks);
+    (void)snprintf(s->rule_fields[3],sizeof(s->rule_fields[3]),"%" PRIu32,rule.required_flags);
+    (void)snprintf(s->rule_fields[4],sizeof(s->rule_fields[4]),"%" PRIu32,rule.forbidden_flags);
+    (void)snprintf(s->rule_fields[5],sizeof(s->rule_fields[5]),"%" PRId32,rule.priority);
+    s->rule_finished=rule.require_finished;
+    s->rule_dirty=false;
+}
+static bool parse_rule(const workbench* s,henka_animation2d_transition* out)
+{
+    uint64_t a[5];
+    int32_t priority;
+    for (size_t i=0U;i<5U;++i)
+        if (!clip_parse_uint(s->rule_fields[i],sizeof(s->rule_fields[i]),i<3U?UINT64_MAX:UINT32_MAX,&a[i]))
+            return false;
+    if (!clip_parse_int32(s->rule_fields[5],sizeof(s->rule_fields[5]),&priority)) return false;
+    *out=(henka_animation2d_transition){a[0],a[1],a[2],(uint32_t)a[3],(uint32_t)a[4],priority,s->rule_finished};
+    return true;
+}
+static bool clean_rules(workbench* s)
+{
+    if (!s->rule_dirty) return true;
+    report(s,"Apply, add or revert pending rule",HENKA_ERROR_INVALID_STATE);
+    return false;
+}
+static bool publish_rules(workbench* s,const graph_draft* candidate,size_t selected,const char* label)
+{
+    /* Rule-only edits preserve the exact clip cursor. */
+    const henka_result r=preview_graph(s,candidate,s->active,s->tick);
+    if (r!=HENKA_SUCCESS) { report(s,label,r); return false; }
+    s->undo=s->draft;
+    s->undo_active=s->active; s->undo_selected=s->selected;
+    s->undo_tick=s->tick; s->has_undo=true;
+    s->draft=*candidate; s->rule_index=selected;
+    pause_preview(s); read_rule_fields(s); report(s,label,HENKA_SUCCESS);
+    return true;
+}
+static void rules_panel(workbench* s)
+{
+    static const char* const names[]={"From state ID","To state ID","Minimum elapsed ticks",
+        "Required flags (decimal)","Forbidden flags (decimal)","Priority (signed)"};
+    static const char* const ids[]={"rule_from","rule_to","rule_min","rule_required","rule_forbidden","rule_priority"};
+    char label[96];
+    (void)snprintf(label,sizeof(label),"Rule %zu / %zu | %s",s->draft.rule_count?s->rule_index+1U:0U,
+        s->draft.rule_count,s->rule_dirty?"Pending":"Committed");
+    (void)henka_ui_label(s->ui,12,39,1,label);
+    if (button(s,12,61,144,"rule_prev","Previous rule") && clean_rules(s) && s->rule_index)
+    { --s->rule_index; read_rule_fields(s); }
+    if (button(s,164,61,144,"rule_next","Next rule") && clean_rules(s) && s->rule_index+1U<s->draft.rule_count)
+    { ++s->rule_index; read_rule_fields(s); }
+    for (size_t i=0U;i<6U;++i)
+    {
+        const float y=94.0f+44.0f*(float)i;
+        bool changed=false;
+        (void)henka_ui_label(s->ui,12,y,1,names[i]);
+        (void)henka_ui_text_field(s->ui,ids[i],(henka_ui_rect){12,y+17,296,24},
+            s->rule_fields[i],sizeof(s->rule_fields[i]),&changed);
+        if (changed) s->rule_dirty=true;
+    }
+    if (button(s,12,362,296,"rule_finished",s->rule_finished?"Require finished: Yes":"Require finished: No"))
+    { s->rule_finished=!s->rule_finished; s->rule_dirty=true; }
+    const bool apply=button(s,12,395,144,"rule_apply","Apply rule");
+    const bool add=button(s,164,395,144,"rule_add","Add rule");
+    if (apply || add)
+    {
+        henka_animation2d_transition rule;
+        graph_draft c=s->draft;
+        const size_t index=add?c.rule_count:s->rule_index;
+        if (!parse_rule(s,&rule) || !(add?graph_draft_insert_rule(&c,index,rule,4U):graph_draft_replace_rule(&c,index,rule,4U)))
+            report(s,"Invalid rule or capacity",HENKA_ERROR_INVALID_ARGUMENT);
+        else (void)publish_rules(s,&c,index,add?"Rule added":"Rule applied");
+    }
+    if (button(s,12,428,144,"rule_revert","Revert fields")) read_rule_fields(s);
+    if (button(s,164,428,144,"rule_remove","Remove rule") && clean_rules(s))
+    {
+        graph_draft c=s->draft;
+        if (graph_draft_erase_rule(&c,s->rule_index,4U)) (void)publish_rules(s,&c,s->rule_index,"Rule removed");
+        else report(s,"No rule to remove",HENKA_ERROR_INVALID_STATE);
+    }
+    if (button(s,12,461,144,"rule_earlier","Move earlier") && clean_rules(s) && s->rule_index)
+    {
+        graph_draft c=s->draft;
+        if (graph_draft_move_rule(&c,s->rule_index,s->rule_index-1U,4U))
+            (void)publish_rules(s,&c,s->rule_index-1U,"Rule reordered");
+    }
+    if (button(s,164,461,144,"rule_later","Move later") && clean_rules(s) && s->rule_index+1U<s->draft.rule_count)
+    {
+        graph_draft c=s->draft;
+        if (graph_draft_move_rule(&c,s->rule_index,s->rule_index+1U,4U))
+            (void)publish_rules(s,&c,s->rule_index+1U,"Rule reordered");
+    }
+    if (button(s,12,494,296,"rule_undo","Undo / redo graph") && clean_rules(s))
+    { undo_edit(s); read_rule_fields(s); }
+}
+static bool start_playback(workbench* s)
+{
+    henka_animation2d_state_def defs[GRAPH_DRAFT_MAX_STATES];
+    henka_animation2d_graph graph;
+    graph_draft_view(&s->draft,defs,&graph);
+    const henka_result r=henka_scene_start_sprite2d_animation(s->scene,s->entity,&graph,
+        s->draft.states[s->active].id,s->regions,4,&s->playback_cursor,&s->playback_sample);
+    pause_preview(s);
+    if (r==HENKA_SUCCESS)
+    { s->playback_steps=0U; s->playback_transitions=0U; s->playback_events=0U; }
+    report(s,"Graph reset",r);
+    return r==HENKA_SUCCESS;
+}
+static void playback_step(workbench* s)
+{
+    henka_animation2d_state_def defs[GRAPH_DRAFT_MAX_STATES];
+    henka_animation2d_graph graph;
+    henka_animation2d_step_result result;
+    uint64_t required=0U;
+    if (s->playback_steps==UINT64_MAX || s->playback_transitions==UINT64_MAX || s->playback_events>UINT64_MAX-4U)
+    { pause_preview(s); report(s,"Reset graph counters",HENKA_ERROR_LIMIT); return; }
+    graph_draft_view(&s->draft,defs,&graph);
+    henka_sprite2d_event events[4];
+    const henka_result r=henka_scene_step_sprite2d_animation(s->scene,s->entity,&graph,
+        &s->playback_cursor,s->playback_flags,1U,s->regions,4,events,4,&required,&result);
+    if (r!=HENKA_SUCCESS) { pause_preview(s); report(s,"Graph step failed",r); return; }
+    s->playback_sample=result.sample;
+    ++s->playback_steps;
+    if (result.transitioned) ++s->playback_transitions;
+    s->playback_events+=required;
+}
+static void playback_panel(workbench* s)
+{
+    char label[96];
+    (void)snprintf(label,sizeof(label),"State %" PRIu64 " | tick %" PRIu64,
+        s->playback_cursor.state_id,s->playback_cursor.elapsed_ticks);
+    (void)henka_ui_label(s->ui,12,39,1,label);
+    (void)snprintf(label,sizeof(label),"Region %" PRIu64 " | %s",s->playback_sample.region_id,
+        s->playback_sample.finished?"Finished":"Playing clip");
+    (void)henka_ui_label(s->ui,12,63,1,label);
+    (void)snprintf(label,sizeof(label),"Steps: %" PRIu64,s->playback_steps);
+    (void)henka_ui_label(s->ui,12,87,1,label);
+    (void)snprintf(label,sizeof(label),"Transitions: %" PRIu64,s->playback_transitions);
+    (void)henka_ui_label(s->ui,12,111,1,label);
+    (void)snprintf(label,sizeof(label),"Clip events: %" PRIu64,s->playback_events);
+    (void)henka_ui_label(s->ui,12,135,1,label);
+    (void)snprintf(label,sizeof(label),"Applied flags: %" PRIu32,s->playback_flags);
+    (void)henka_ui_label(s->ui,12,159,1,label);
+    (void)henka_ui_label(s->ui,12,183,1,"Pending flags (decimal)");
+    bool changed=false;
+    (void)henka_ui_text_field(s->ui,"preview_flags",(henka_ui_rect){12,205,296,24},
+        s->flags_text,sizeof(s->flags_text),&changed);
+    if (changed) { s->flags_dirty=true; pause_preview(s); }
+    if (button(s,12,238,144,"preview_apply","Apply flags"))
+    {
+        uint64_t flags;
+        if (clip_parse_uint(s->flags_text,sizeof(s->flags_text),UINT32_MAX,&flags))
+        { s->playback_flags=(uint32_t)flags; s->flags_dirty=false; report(s,"Flags applied",HENKA_SUCCESS); }
+        else report(s,"Invalid flags",HENKA_ERROR_INVALID_ARGUMENT);
+    }
+    if (button(s,164,238,144,"preview_revert","Revert flags"))
+    { (void)snprintf(s->flags_text,sizeof(s->flags_text),"%" PRIu32,s->playback_flags); s->flags_dirty=false; }
+    if (button(s,12,271,144,"preview_run",s->running?"Pause":"Run graph"))
+    {
+        if (s->running) pause_preview(s);
+        else if (!s->flags_dirty) { s->running=true; s->fraction=0.0; }
+        else report(s,"Apply or revert flags",HENKA_ERROR_INVALID_STATE);
+    }
+    if (button(s,164,271,144,"preview_step","Single tick"))
+    {
+        pause_preview(s);
+        if (!s->flags_dirty) playback_step(s);
+        else report(s,"Apply or revert flags",HENKA_ERROR_INVALID_STATE);
+    }
+    if (button(s,12,304,296,"preview_reset","Reset to selected state")) (void)start_playback(s);
+    (void)henka_ui_label(s->ui,12,342,1,"60 fixed ticks per second");
+    (void)henka_ui_label(s->ui,12,366,1,"Preview does not edit graph");
+}
+static void change_page(workbench* s,workbench_page page)
+{
+    if (page==s->page || (s->page==PAGE_RULES && !clean_rules(s))) return;
+    if (s->page==PAGE_PLAYBACK && s->flags_dirty)
+    { report(s,"Apply or revert flags",HENKA_ERROR_INVALID_STATE); return; }
+    pause_preview(s);
+    if (s->page==PAGE_PLAYBACK)
+    {
+        const henka_result r=preview_graph(s,&s->draft,s->active,s->tick);
+        if (r!=HENKA_SUCCESS) { report(s,"Restore clip preview",r); return; }
+    }
+    if (page==PAGE_PLAYBACK && !start_playback(s)) return;
+    if (page==PAGE_RULES) read_rule_fields(s);
+    if (page==PAGE_PLAYBACK)
+    { (void)snprintf(s->flags_text,sizeof(s->flags_text),"%" PRIu32,s->playback_flags); s->flags_dirty=false; }
+    s->page=page;
+}
+static void panel(henka_engine* engine,workbench* s,float height)
+{
+    (void)henka_ui_panel(s->ui,(henka_ui_rect){0,0,PANEL_WIDTH,height},"2D Animation Workbench");
+    if (s->page==PAGE_RULES) rules_panel(s);
+    else if (s->page==PAGE_PLAYBACK) playback_panel(s);
+    else clip_panel(engine,s);
+    if (button(s,12,543,92,"page_clip","Clips")) change_page(s,PAGE_CLIP);
+    if (button(s,114,543,92,"page_rules","Rules")) change_page(s,PAGE_RULES);
+    if (button(s,216,543,92,"page_play","Graph")) change_page(s,PAGE_PLAYBACK);
     (void)henka_ui_status_chip(s->ui,(henka_ui_rect){12,height-48,PANEL_WIDTH-24,24},s->status,s->warning);
 }
 static henka_result setup(henka_engine* engine,void* data)
@@ -340,7 +563,11 @@ static void update(henka_engine* engine,double elapsed,void* data)
         const double pending=s->fraction+fmin(elapsed,0.25)*TICK_RATE;
         const uint64_t ticks=(uint64_t)floor(pending);
         s->fraction=pending-(double)ticks;
-        if (ticks)
+        if (ticks && s->page==PAGE_PLAYBACK)
+        {
+            for (uint64_t i=0U;i<ticks && s->running;++i) playback_step(s);
+        }
+        else if (ticks)
         {
             const uint64_t period=clip_draft_period(&s->draft.states[s->active].clip);
             uint64_t next=s->tick+ticks;
