@@ -103,3 +103,5 @@ every ten seconds. Capture and smoke modes do not schedule this persistence;
 external games still need their own save policy and broader scheduling model.
 
 External games should define their own save policy, migration strategy, backup behavior, and data layout. The current Henka layer is a hardened local foundation. It is not a complete save system for shipped games.
+
+HSCN saves now require exclusive creation of the existing sibling `.tmp` path. A pre-existing temporary causes failure without modifying it or the saved document. This mirrors HAG2, H2PW and H2TM temporary ownership; it is not a general multiwriter transaction lock. The native Scene Document regression covers collision, baseline preservation and successful retry after the fixture owner removes its temporary.

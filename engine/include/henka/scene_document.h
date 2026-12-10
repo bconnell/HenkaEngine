@@ -388,8 +388,9 @@ henka_result henka_scene_document_remove_behavior(
 henka_result henka_scene_document_validate(const henka_scene_document* document);
 
 /* project_root is trusted by the caller; relative_path is always confined
- * beneath it. Saves are atomic and loads replace the document only after a
- * complete candidate has passed validation. */
+ * beneath it. Saves use exclusive sibling temporary creation and atomic
+ * replacement; existing temporary files are not modified or removed. Loads
+ * replace the document only after a complete candidate has passed validation. */
 henka_result henka_scene_document_save_file(
     const henka_scene_document* document,
     const char* project_root,

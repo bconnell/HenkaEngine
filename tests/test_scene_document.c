@@ -2013,6 +2013,52 @@ cleanup:
     return ok;
 }
 
+static bool test_scene_document_exclusive_temporary(void)
+{
+    const char* path = "scene-document-exclusive-regression.hscene";
+    const char* temporary = "scene-document-exclusive-regression.hscene.tmp";
+    henka_scene_document* document = NULL;
+    henka_scene_document* loaded = NULL;
+    FILE* file = NULL;
+    bool owns_path = false, owns_temporary = false, ok = false;
+    char name[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES];
+    if (henka_scene_document_create(&document) != HENKA_SUCCESS ||
+        henka_scene_document_create(&loaded) != HENKA_SUCCESS) goto cleanup;
+    file = fopen(path, "wbx");
+    if (file == NULL) goto cleanup;
+    owns_path = true;
+    { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
+    if (henka_scene_document_set_name(document, "Saved baseline") != HENKA_SUCCESS ||
+        henka_scene_document_save_file(document, ".", path) != HENKA_SUCCESS) goto cleanup;
+    file = fopen(temporary, "wbx");
+    if (file == NULL) goto cleanup;
+    owns_temporary = true;
+    if (fputc(73, file) != 73) goto cleanup;
+    { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
+    if (henka_scene_document_set_name(document, "Pending edit") != HENKA_SUCCESS ||
+        henka_scene_document_save_file(document, ".", path) != HENKA_ERROR_PLATFORM) goto cleanup;
+    file = fopen(temporary, "rb");
+    if (file == NULL || fgetc(file) != 73 || fgetc(file) != EOF) goto cleanup;
+    { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
+    if (henka_scene_document_load_file(loaded, ".", path) != HENKA_SUCCESS ||
+        henka_scene_document_get_name(loaded, name, sizeof(name)) != HENKA_SUCCESS ||
+        strcmp(name, "Saved baseline") != 0) goto cleanup;
+    if (remove(temporary) != 0) goto cleanup;
+    owns_temporary = false;
+    if (henka_scene_document_save_file(document, ".", path) != HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded, ".", path) != HENKA_SUCCESS ||
+        henka_scene_document_get_name(loaded, name, sizeof(name)) != HENKA_SUCCESS ||
+        strcmp(name, "Pending edit") != 0) goto cleanup;
+    ok = true;
+cleanup:
+    if (file != NULL) (void)fclose(file);
+    if (owns_temporary) (void)remove(temporary);
+    if (owns_path) (void)remove(path);
+    henka_scene_document_destroy(loaded);
+    henka_scene_document_destroy(document);
+    return ok;
+}
+
 int main(void)
 {
     const char* first_path = "build/test_tmp/scene_document_slice_b.hscene";
@@ -2073,6 +2119,11 @@ int main(void)
         henka_scene_document_create(&exhausted) != HENKA_SUCCESS ||
         henka_scene_document_create(&camera_document) != HENKA_SUCCESS)
     {
+        goto cleanup;
+    }
+    if (!test_scene_document_exclusive_temporary())
+    {
+        fprintf(stderr, "scene document temporary ownership regression failed\n");
         goto cleanup;
     }
     if (!test_scene_document_sprite2d())

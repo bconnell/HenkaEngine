@@ -3337,6 +3337,7 @@ henka_result henka_scene_document_save_file(
     FILE* file = NULL;
     henka_result result = HENKA_SUCCESS;
     size_t relative_length;
+    bool owns_temporary = false;
 
     if (document == NULL || project_root == NULL || relative_path == NULL || relative_path[0] == '\0' ||
         henka_scene_document_validate(document) != HENKA_SUCCESS)
@@ -3390,12 +3391,14 @@ henka_result henka_scene_document_save_file(
     henka_scene_document_write_u32(header + 20U, (uint32_t)document->storage->object_count);
     henka_scene_document_write_u64(header + 24U, document->storage->next_id);
     henka_scene_document_write_u32(header + 32U, henka_scene_document_checksum(payload, payload_size));
-    file = henka_scene_document_open_file(temporary_path, "wb");
+    /* Never truncate or remove an existing sibling temporary file. */
+    file = henka_scene_document_open_file(temporary_path, "wbx");
     if (file == NULL)
     {
         result = HENKA_ERROR_PLATFORM;
         goto save_cleanup;
     }
+    owns_temporary = true;
     if (fwrite(header, 1U, sizeof(header), file) != sizeof(header) ||
         fwrite(payload, 1U, payload_size, file) != payload_size || fflush(file) != 0)
     {
@@ -3412,10 +3415,11 @@ henka_result henka_scene_document_save_file(
     }
     file = NULL;
     result = henka_file_atomic_replace(temporary_path, path);
+    if (result == HENKA_SUCCESS) owns_temporary = false;
 
 save_cleanup:
     if (file != NULL) fclose(file);
-    if (result != HENKA_SUCCESS && temporary_path != NULL) remove(temporary_path);
+    if (owns_temporary) (void)remove(temporary_path);
     henka_free(payload);
     henka_free(temporary_path);
     henka_free(temporary_relative_path);
