@@ -61,6 +61,17 @@ henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
 henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
 
 
+/* Confined H2TM file operations use the existing layer codec. Scratch must
+ * be disjoint from the map and its complete chunk allocation. Loading is
+ * transactional and reads at most the destination's maximum encoded size
+ * or supplied byte capacity, whichever is smaller. Save uses an exclusive
+ * sibling temporary file; an existing temporary is never removed or opened
+ * for writing. The caller retains map storage and scratch ownership. */
+henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+
 /* Resolved tile definitions are immutable and sorted by unique tile ID.
  * Collision layer zero means noncolliding; trigger and one-way are mutually
  * exclusive. A centered atlas pivot is required for cell-filling sprites. */
