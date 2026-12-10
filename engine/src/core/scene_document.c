@@ -1,4 +1,5 @@
 #include <henka/scene_document.h>
+#include <henka/scene2d_runtime.h>
 
 #include "../scene/scene_internal.h"
 
@@ -32,6 +33,8 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_AUDIO_SPATIAL UINT32_C(256)
 #define HENKA_SCENE_DOCUMENT_FLAG_AUDIO_STREAMING UINT32_C(512)
 #define HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED UINT32_C(1024)
+#define HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D UINT32_C(2048)
+#define HENKA_SCENE_DOCUMENT_SPRITE2D_VALUE_COUNT 23U
 #define HENKA_SCENE_DOCUMENT_CAMERA_VALUE_COUNT 14U
 #define HENKA_SCENE_DOCUMENT_ENVIRONMENT_VALUE_COUNT 49U
 #define HENKA_SCENE_DOCUMENT_WEATHER_VALUE_COUNT 12U
@@ -54,7 +57,8 @@
     HENKA_SCENE_DOCUMENT_FLAG_AUDIO_LOOPING | \
     HENKA_SCENE_DOCUMENT_FLAG_AUDIO_SPATIAL | \
     HENKA_SCENE_DOCUMENT_FLAG_AUDIO_STREAMING | \
-    HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED)
+    HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED | \
+    HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -514,6 +518,23 @@ static bool henka_scene_document_valid_audio_listener(henka_audio_listener liste
         isfinite(right_length) != 0 && right_length > 0.0001f;
 }
 
+static henka_result henka_scene_document_validate_sprite2d(const henka_scene_document_object* object)
+{
+    const henka_scene_document_sprite2d* s = &object->sprite2d;
+    if (!s->enabled) return HENKA_SUCCESS;
+    if (object->source.kind != HENKA_SCENE_DOCUMENT_SOURCE_NONE ||
+        object->renderer.material_override || object->renderer.material_path[0] != '\0' ||
+        object->renderer.texture_override_mask != 0U || object->physics.enabled ||
+        object->character_controller.enabled ||
+        henka_scene_document_validate_path(s->atlas_path, false) != HENKA_SUCCESS ||
+        henka_texture_descriptor_validate(&s->descriptor) != HENKA_SUCCESS ||
+        s->descriptor.vertical_flip != s->region.texture_vertically_flipped)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_sprite2d_item item = {object->transform, s->region, s->tint,
+        object->id, 1U, 0U, s->layer, s->order, object->visible && object->renderer.enabled};
+    return henka_sprite2d_validate_item(&item);
+}
+
 static henka_result henka_scene_document_validate_object(
     const henka_scene_document_object* object)
 {
@@ -794,6 +815,8 @@ static henka_result henka_scene_document_validate_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_scene_document_validate_sprite2d(object) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     if (object->behavior_count > HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT)
     {
         return HENKA_ERROR_LIMIT;
@@ -812,6 +835,17 @@ static henka_result henka_scene_document_validate_object(
             }
         }
     }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document_sprite2d_component(const henka_scene_document_object* object,
+    uint64_t texture_key, henka_scene_sprite2d* out_sprite)
+{
+    if (object == NULL || !object->sprite2d.enabled || texture_key == 0U || out_sprite == NULL ||
+        henka_scene_document_validate_object(object) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_scene_document_sprite2d* s = &object->sprite2d;
+    *out_sprite = (henka_scene_sprite2d){s->region, s->tint, texture_key, 0U, s->layer, s->order};
     return HENKA_SUCCESS;
 }
 
@@ -1392,6 +1426,14 @@ henka_result henka_scene_document_add_object(
     {
         return result;
     }
+    if (candidate.sprite2d.enabled)
+    {
+        henka_texture_descriptor canonical;
+        if (henka_texture_descriptor_normalize(&candidate.sprite2d.descriptor, &canonical) != HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        candidate.sprite2d.descriptor = canonical;
+    }
+    else candidate.sprite2d = (henka_scene_document_sprite2d){0};
     document->storage->objects[document->storage->object_count++] = candidate;
     document->storage->next_id = next_id;
     *out_id = candidate.id;
@@ -1481,7 +1523,16 @@ henka_result henka_scene_document_set_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    document->storage->objects[index] = *object;
+    henka_scene_document_object candidate = *object;
+    if (candidate.sprite2d.enabled)
+    {
+        henka_texture_descriptor canonical;
+        if (henka_texture_descriptor_normalize(&candidate.sprite2d.descriptor, &canonical) != HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        candidate.sprite2d.descriptor = canonical;
+    }
+    else candidate.sprite2d = (henka_scene_document_sprite2d){0};
+    document->storage->objects[index] = candidate;
     return HENKA_SUCCESS;
 }
 
@@ -2018,6 +2069,14 @@ static bool henka_scene_document_payload_size(
         {
             return false;
         }
+        if (object->sprite2d.enabled)
+        {
+            const size_t path_length = strlen(object->sprite2d.atlas_path);
+            if (path_length > UINT16_MAX ||
+                !henka_scene_document_size_add(&size,
+                    2U + path_length + HENKA_SCENE_DOCUMENT_SPRITE2D_VALUE_COUNT * sizeof(uint32_t)))
+                return false;
+        }
         for (size_t behavior_index = 0U;
              behavior_index < object->behavior_count;
              ++behavior_index)
@@ -2120,6 +2179,9 @@ static void henka_scene_document_writer_string(
     henka_scene_document_writer_bytes(writer, value, length);
 }
 
+static void henka_scene_document_encode_sprite2d(henka_scene_document_writer* writer,
+    const henka_scene_document_sprite2d* s);
+
 static void henka_scene_document_encode_object(
     henka_scene_document_writer* writer,
     const henka_scene_document_object* object)
@@ -2137,6 +2199,7 @@ static void henka_scene_document_encode_object(
     if (object->audio.streaming) flags |= HENKA_SCENE_DOCUMENT_FLAG_AUDIO_STREAMING;
     if (object->character_controller.enabled)
         flags |= HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED;
+    if (object->sprite2d.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D;
 
     henka_scene_document_writer_u64(writer, object->id);
     henka_scene_document_writer_u64(writer, object->parent_id);
@@ -2323,6 +2386,7 @@ static void henka_scene_document_encode_object(
     henka_scene_document_writer_float(writer, object->character_controller.slope_limit_degrees);
     henka_scene_document_writer_u32(writer, object->character_controller.layer);
     henka_scene_document_writer_u32(writer, object->character_controller.mask);
+    if (object->sprite2d.enabled) henka_scene_document_encode_sprite2d(writer, &object->sprite2d);
 }
 
 static void henka_scene_document_encode_environment(
@@ -2560,6 +2624,8 @@ static bool henka_scene_document_reader_string(
     destination[length] = '\0';
     return true;
 }
+
+#include "scene_document_sprite2d_codec.inc"
 
 static bool henka_scene_document_decode_environment(
     henka_scene_document_reader* reader,
@@ -2817,6 +2883,8 @@ static bool henka_scene_document_decode_object(
             !henka_scene_document_reader_u64(reader, &object->parent_id)) ||
         !henka_scene_document_reader_u32(reader, &flags) ||
         (flags & ~HENKA_SCENE_DOCUMENT_KNOWN_FLAGS) != 0U ||
+        (format_version < HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION &&
+            (flags & HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D) != 0U) ||
         (format_version < HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V3 &&
             (flags & (HENKA_SCENE_DOCUMENT_FLAG_AUDIO_ENABLED |
                 HENKA_SCENE_DOCUMENT_FLAG_AUDIO_LOOPING |
@@ -3117,6 +3185,8 @@ static bool henka_scene_document_decode_object(
     object->physics.is_trigger = (flags & HENKA_SCENE_DOCUMENT_FLAG_TRIGGER) != 0U;
     object->character_controller.enabled =
         (flags & HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED) != 0U;
+    if ((flags & HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D) != 0U &&
+        !henka_scene_document_decode_sprite2d(reader, &object->sprite2d)) return false;
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;
 }
 
@@ -3455,6 +3525,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V16 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
+            format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -3590,7 +3661,7 @@ henka_result henka_scene_document_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
-    if (format_version >= HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+    if (format_version >= HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 &&
         (!henka_scene_document_reader_float(&reader, &candidate->environment.moon_dark_fraction) ||
          !henka_scene_document_validate_environment_value(&candidate->environment)))
     {

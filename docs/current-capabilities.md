@@ -49,7 +49,7 @@ See [architecture.md](architecture.md), [runtime-foundations.md](runtime-foundat
 
 - The Sandbox exposes Wireframe, Solid, Material Preview, and Rendered Scene View policies through the OpenGL renderer path.
 - Rendered mode consumes imported PBR materials, scene lighting, HDR targets, bounded environment/IBL fallbacks, directional and bounded local-light shadows, fog, bloom, tone mapping, AO, and a temporal reconstruction foundation.
-- Scene-owned render settings, environment, value-owned local lights, and reflection probes persist through the current Scene Document v19 path and are consumed by Play and packaged Rendered startup within the bounded renderer scope.
+- Scene-owned render settings, environment, value-owned local lights, and reflection probes persist through the current Scene Document v20 path and are consumed by Play and packaged Rendered startup within the bounded renderer scope.
 - The renderer boundary is isolated from renderer-independent runtime and authoring data.
 
 ### Remaining hardening
@@ -60,7 +60,7 @@ See [architecture.md](architecture.md) and [runtime-foundations.md](runtime-foun
 
 ### Advanced sky and weather
 
-The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v19 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
+The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v20 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
 
 See [advanced sky and weather](advanced-sky-weather.md).
 
@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. Saves use v19 format.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. Saves use v20 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v19 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v20 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -420,7 +420,7 @@ remain open.
   payloads. Non-overridden borrowed material assets refresh through their
   owning asset authority; persisted asset-backed overrides fail closed rather
   than being flattened into inline material state.
-- HSCN v19 retains prefab-instance provenance and explicit non-root local
+- HSCN v20 retains prefab-instance provenance and explicit non-root local
   transform override metadata for a prefab-backed object group:
   the project-relative prefab path, instance-root ID, durable source ID, and
   source revision. The document validator rejects missing or mismatched
@@ -1084,7 +1084,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v19 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance and bounded Lua/HenkaScript behavior attachments. Readers accept v1-v19 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v20 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance and bounded Lua/HenkaScript behavior attachments. Readers accept v1-v20 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 

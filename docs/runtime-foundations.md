@@ -541,7 +541,7 @@ Scenes support a bounded four-light point/spot list with:
 - spot cones.
 
 Historically, HSCN v12 introduced persisted value-owned light descriptors and
-local reflection-probe volumes. The current writer emits HSCN v19. The renderer
+local reflection-probe volumes. The current writer emits HSCN v20. The renderer
 derives GPU shadow and probe-capture resources after load; those runtime
 resources are not document state.
 
