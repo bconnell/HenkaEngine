@@ -1,5 +1,6 @@
 add_library(henka_runtime STATIC
     src/core/math.c
+    src/core/texture_descriptor.c
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
     src/scene/scene_animation2d.c

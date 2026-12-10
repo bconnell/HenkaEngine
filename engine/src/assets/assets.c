@@ -555,27 +555,6 @@ static bool henka_texture_descriptors_equal(
         left->anisotropy == right->anisotropy;
 }
 
-static void henka_texture_descriptor_canonicalize(henka_texture_descriptor* descriptor)
-{
-    unsigned int anisotropy_units;
-
-    if (descriptor == NULL)
-    {
-        return;
-    }
-    if (descriptor->anisotropy == 0.0f)
-    {
-        descriptor->anisotropy = 0.0f;
-        return;
-    }
-    if (descriptor->anisotropy > 16.0f)
-    {
-        descriptor->anisotropy = 16.0f;
-    }
-    anisotropy_units = (unsigned int)floorf(descriptor->anisotropy * 1000.0f + 0.5f);
-    descriptor->anisotropy = (float)anisotropy_units / 1000.0f;
-}
-
 static henka_result henka_assets_make_texture_cache_key(
     const char* path,
     const henka_texture_descriptor* descriptor,
@@ -598,8 +577,8 @@ static henka_result henka_assets_make_texture_cache_key(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    canonical_descriptor = *descriptor;
-    henka_texture_descriptor_canonicalize(&canonical_descriptor);
+    if (henka_texture_descriptor_normalize(descriptor,&canonical_descriptor)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     defaults = henka_texture_descriptor_default_color();
     base_key = NULL;
     result = henka_assets_make_canonical_key(path, &base_key);
@@ -2081,8 +2060,8 @@ henka_result henka_assets_reload_texture_with_descriptor(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    canonical_descriptor = *descriptor;
-    henka_texture_descriptor_canonicalize(&canonical_descriptor);
+    if (henka_texture_descriptor_normalize(descriptor,&canonical_descriptor)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_assets_make_texture_cache_key(
         path,
         &canonical_descriptor,
@@ -2212,8 +2191,8 @@ henka_result henka_assets_load_texture_with_descriptor(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    canonical_descriptor = *descriptor;
-    henka_texture_descriptor_canonicalize(&canonical_descriptor);
+    if (henka_texture_descriptor_normalize(descriptor,&canonical_descriptor)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
     key = NULL;
     source_path = NULL;
@@ -2443,8 +2422,8 @@ henka_result henka_assets_apply_sprite2d_atlas(henka_asset_manager* manager,
         henka_assets_get_texture_metadata(manager,texture,&metadata)!=HENKA_SUCCESS ||
         !metadata.loaded || metadata.fallback || !metadata.reload_supported || !metadata.has_texture_descriptor)
         return HENKA_ERROR_ASSET_SOURCE;
-    henka_texture_descriptor canonical=*descriptor;
-    henka_texture_descriptor_canonicalize(&canonical);
+    henka_texture_descriptor canonical;
+    if (henka_texture_descriptor_normalize(descriptor,&canonical)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!henka_texture_descriptors_equal(&canonical,&metadata.texture_descriptor)) return HENKA_ERROR_ASSET_SOURCE;
     result=henka_texture_get_info(texture,&info);
     if (result!=HENKA_SUCCESS) return result;
@@ -6384,8 +6363,8 @@ henka_result henka_assets_retry_failed_texture_with_descriptor(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    canonical_descriptor = *descriptor;
-    henka_texture_descriptor_canonicalize(&canonical_descriptor);
+    if (henka_texture_descriptor_normalize(descriptor,&canonical_descriptor)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     key = NULL;
     result = henka_assets_make_texture_cache_key(
         path,
