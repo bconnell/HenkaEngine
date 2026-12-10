@@ -48,6 +48,16 @@ henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
     const henka_sprite2d_texture_binding* textures, size_t texture_count,
     size_t* required_count);
 
+/* Resolve a confined file-backed RGBA8 atlas for sprites or tile layers,
+ * without requiring a scene entity. The existing cache owns the returned
+ * texture. Validates actual dimensions/orientation and canonical descriptor;
+ * rejects fallback and runtime-only identities. Output is unchanged on
+ * failure; normal cache entries may remain. Caller owns the key namespace. */
+henka_result henka_assets_resolve_sprite2d_atlas(henka_asset_manager* manager,
+    const char* path,const henka_texture_descriptor* descriptor,
+    const henka_sprite2d_region* region,uint64_t texture_key,
+    henka_sprite2d_texture_binding* out_binding);
+
 /* Apply a file-backed atlas to an existing canonical scene entity. The
  * manager resolves the confined asset path and descriptor using its normal
  * cache. Runtime-only identities, fallback textures, incompatible formats,

@@ -8,6 +8,7 @@
 #include <henka/engine.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/scene_document2d.h>
+#include <henka/tilemap2d_atlas.h>
 #include <henka/physics2d_tools.h>
 #include "../engine/src/henka_internal.h"
 
@@ -279,6 +280,13 @@ int main(void)
         sprite.tint=(henka_vec4){1,1,1,1};
         sprite.texture_key=3U;
         revision=henka_scene_get_render_revision(scene);
+        if (henka_assets_resolve_sprite2d_atlas(assets,"assets/textures/cube_albedo.png",
+                &descriptor,&sprite.region,8U,&resolved)!=HENKA_SUCCESS ||
+            resolved.key!=8U || resolved.texture!=file_texture ||
+            henka_scene_get_render_revision(scene)!=revision ||
+            henka_assets_resolve_sprite2d_atlas(assets,"assets/textures/__sprite_atlas_missing__.png",
+                &descriptor,&sprite.region,9U,&resolved)==HENKA_SUCCESS ||
+            resolved.key!=8U || resolved.texture!=file_texture) goto cleanup;
         if (henka_assets_apply_sprite2d_atlas(assets,scene,entity,"assets/textures/cube_albedo.png",
                 &descriptor,&sprite,&resolved)!=HENKA_SUCCESS ||
             resolved.key!=3U || resolved.texture!=file_texture ||
@@ -306,6 +314,52 @@ int main(void)
     }
     failure="document2d projection and submission";
     if (!check_document2d(engine, &camera, viewport)) goto cleanup;
+    failure="persisted tile grid to sprite batches, collision and framebuffer";
+    {
+        henka_tilemap2d_chunk source_storage[1], loaded_storage[1];
+        henka_tilemap2d source, loaded;
+        const henka_tilemap2d_atlas_grid grid={2,1,0,0,1,1,2,1,0,0,1.0f,false};
+        henka_tilemap2d_definition defs[2];
+        const henka_tilemap2d_layout layout={{-1.0f,-0.5f},{1.0f,1.0f},1U};
+        const henka_tilemap2d_rect rect={0,0,2,1};
+        const henka_camera2d_viewport v={viewport.width,viewport.height};
+        henka_physics2d_box boxes[2];
+        uint8_t bytes[44];
+        size_t n, count, hit;
+        if (henka_tilemap2d_grid_definitions(&grid,1U,defs,2U,&count)!=HENKA_SUCCESS || count!=2U ||
+            henka_tilemap2d_init(&source,source_storage,1U)!=HENKA_SUCCESS ||
+            henka_tilemap2d_init(&loaded,loaded_storage,1U)!=HENKA_SUCCESS ||
+            henka_tilemap2d_set(&source,0,0,1U)!=HENKA_SUCCESS ||
+            henka_tilemap2d_set(&source,1,0,2U)!=HENKA_SUCCESS ||
+            henka_tilemap2d_encode(&source,bytes,sizeof(bytes),&n)!=HENKA_SUCCESS || n!=sizeof(bytes) ||
+            henka_tilemap2d_decode(&loaded,bytes,n)!=HENKA_SUCCESS) goto cleanup;
+        defs[0].collision_layer=1U;
+        defs[1].collision_layer=2U;
+        defs[1].trigger=true;
+        if (henka_tilemap2d_build_sprites(&loaded,rect,defs,2U,layout,0.0f,0,0,items,3U,&count)!=HENKA_SUCCESS ||
+            count!=2U ||
+            henka_tilemap2d_build_collision(&loaded,rect,defs,2U,layout,boxes,2U,&n)!=HENKA_SUCCESS ||
+            n!=2U || boxes[0].id!=items[0].entity_id || boxes[1].id!=items[1].entity_id || !boxes[1].trigger ||
+            henka_sprite2d_prepare(&camera,v,items,count,draws,batches,3U,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
+            frame.draw_count!=2U || frame.batch_count!=1U ||
+            henka_sprite2d_pick(&camera,v,(henka_vec2){v.width*0.25f,v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
+            hit==SIZE_MAX || draws[hit].entity_id!=boxes[0].id ||
+            henka_sprite2d_pick(&camera,v,(henka_vec2){v.width*0.75f,v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
+            hit==SIZE_MAX || draws[hit].entity_id!=boxes[1].id) goto cleanup;
+        binding=(henka_sprite2d_texture_binding){1U,managed_atlas};
+        frame.camera=camera; frame.draws=draws; frame.batches=batches;
+        frame.textures=&binding; frame.texture_count=1U;
+        if (henka_engine_submit_sprites2d(engine,&frame)!=HENKA_SUCCESS ||
+            henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+            henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=true; henka_renderer_clear_frame(engine->renderer);
+        if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS ||
+            !read_rgb(viewport.x+viewport.width/4,height/2,red) ||
+            !read_rgb(viewport.x+3*viewport.width/4,height/2,green) ||
+            red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5) goto cleanup;
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=false;
+    }
     failure="physics debug overlay native readback";
     {
         const henka_world2d_debug_line line={{-0.6f,0},{0.6f,0},1,2,HENKA_WORLD2D_DEBUG_CONTACT};
