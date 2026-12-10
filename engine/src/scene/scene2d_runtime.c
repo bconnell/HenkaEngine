@@ -540,3 +540,42 @@ henka_result henka_sprite2d_prepare(const henka_camera* c, henka_camera2d_viewpo
     *out_draw_count = used; *out_batch_count = batch_count;
     return HENKA_SUCCESS;
 }
+
+/* Match the two triangles emitted by the sprite renderer. Double precision
+ * avoids float overflow/cancellation in the edge tests. Degenerate triangles
+ * have no geometric area and cannot be selected. */
+static double pick_edge(henka_vec3 a,henka_vec3 b,double x,double y)
+{
+    return ((double)b.x-a.x)*(y-a.y)-((double)b.y-a.y)*(x-a.x);
+}
+static bool pick_triangle(henka_vec3 a,henka_vec3 b,henka_vec3 c,double x,double y)
+{
+    const double area=pick_edge(a,b,c.x,c.y);
+    const double ab=pick_edge(a,b,x,y),bc=pick_edge(b,c,x,y),ca=pick_edge(c,a,x,y);
+    return (area>0.0 && ab>=0.0 && bc>=0.0 && ca>=0.0) ||
+        (area<0.0 && ab<=0.0 && bc<=0.0 && ca<=0.0);
+}
+henka_result henka_sprite2d_pick(const henka_camera* c,henka_camera2d_viewport v,
+    henka_vec2 screen,const henka_sprite2d_draw* draws,size_t count,size_t* out_draw_index)
+{
+    size_t hit=SIZE_MAX;
+    if (!view_valid(c,v) || !isfinite(screen.x) || !isfinite(screen.y) || !out_draw_index ||
+        count>HENKA_SPRITE2D_MAX_DRAWS || (count && !draws)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const bool inside=screen.x>=0.0f && screen.y>=0.0f &&
+        screen.x<(float)v.width && screen.y<(float)v.height;
+    const double scale=scale_of(c,v);
+    const double x=c->position.x+((double)screen.x-v.width*0.5)/scale;
+    const double y=c->position.y-((double)screen.y-v.height*0.5)/scale;
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_sprite2d_draw* d=&draws[i];
+        if (!d->entity_id) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0U;j<4U;++j)
+            if (!bounded(d->vertices[j].position.x) || !bounded(d->vertices[j].position.y))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        if (inside && (pick_triangle(d->vertices[0].position,d->vertices[1].position,d->vertices[2].position,x,y) ||
+            pick_triangle(d->vertices[0].position,d->vertices[2].position,d->vertices[3].position,x,y))) hit=i;
+    }
+    *out_draw_index=hit;
+    return HENKA_SUCCESS;
+}
