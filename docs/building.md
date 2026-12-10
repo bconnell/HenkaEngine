@@ -278,7 +278,7 @@ Bundled third-party sources are not instrumented by this gate. Graphical, packag
 
 ## Optional native workbenches
 
-The graphical build exposes experimental `henka_weather_workbench` and `henka_physics2d_workbench` targets excluded from the default build. Build either explicitly with `cmake --build <configured-build-directory> --target henka_weather_workbench --config Debug` (substitute the physics target as needed). The `henka_animation_workbench` target requires configuring with `-DHENKA_BUILD_ANIMATION_WORKBENCH=ON`. These examples are not included in the normal package. Their registered helper tests do not establish interactive workbench acceptance.
+The graphical build exposes experimental `henka_weather_workbench` and `henka_physics2d_workbench` targets excluded from the default build. Build either explicitly with `cmake --build <configured-build-directory> --target henka_weather_workbench --config Debug` (substitute the physics target as needed). The `henka_animation_workbench` target requires configuring with `-DHENKA_BUILD_ANIMATION_WORKBENCH=ON`. The read-only `henka_scene2d_preview` target similarly requires `-DHENKA_BUILD_SCENE2D_PREVIEW=ON`; invoke it with a trusted project root and a confined relative `.hscene` path. See [2D foundations](2d-foundation.md) for controls and acceptance boundaries. These examples are not included in the normal package. Their registered helper tests do not establish interactive workbench acceptance.
 
 ## Run the Sandbox
 
