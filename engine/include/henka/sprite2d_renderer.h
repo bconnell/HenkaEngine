@@ -3,6 +3,7 @@
 
 #include <henka/scene2d_runtime.h>
 #include <henka/texture.h>
+#include <henka/assets.h>
 
 /* Sorted unique keys with live caller-owned or registered asset-manager-owned
  * RGBA8 textures from this engine. Fallback aliases are never atlases. */
@@ -46,5 +47,17 @@ henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
     henka_sprite2d_draw* draws, henka_sprite2d_batch* batches, size_t capacity,
     const henka_sprite2d_texture_binding* textures, size_t texture_count,
     size_t* required_count);
+
+/* Apply a file-backed atlas to an existing canonical scene entity. The
+ * manager resolves the confined asset path and descriptor using its normal
+ * cache. Runtime-only identities, fallback textures, incompatible formats,
+ * atlas dimensions and orientation are rejected. The scene component and
+ * output binding are published only on success. The manager may retain a
+ * normal cache entry after a failed edit. The caller owns the texture-key
+ * namespace, retains the authored path/descriptor, and includes the returned
+ * borrowed binding in its sorted submission table. No ownership transfer. */
+henka_result henka_assets_apply_sprite2d_atlas(henka_asset_manager* manager,
+    henka_scene* scene,henka_entity entity,const char* path,const henka_texture_descriptor* descriptor,
+    const henka_scene_sprite2d* sprite,henka_sprite2d_texture_binding* out_binding);
 
 #endif

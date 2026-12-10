@@ -44,6 +44,7 @@ int main(void)
     bool frame_active=false;
     const char* failure="create engine";
     config.application_name="Henka native sprite batch regression";
+    config.asset_base_path=".";
     config.window_width=160; config.window_height=160;
     if (henka_engine_create(&config,&engine)!=HENKA_SUCCESS) goto cleanup;
     failure="texture";
@@ -172,6 +173,50 @@ int main(void)
         if (henka_assets_end_texture_residency_frame(assets)!=HENKA_SUCCESS ||
             henka_assets_get_texture_residency_diagnostics(assets,&residency)!=HENKA_SUCCESS ||
             residency.pinned_texture_count!=0U) goto cleanup;
+    }
+    failure="file-backed atlas authoring";
+    {
+        henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+        const henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
+        henka_texture* file_texture=NULL;
+        henka_texture_info info;
+        const henka_entity entity=henka_scene_create_entity(scene);
+        henka_scene_sprite2d sprite={0}, read;
+        henka_sprite2d_texture_binding resolved={77U,NULL};
+        uint64_t revision;
+        if (!assets || entity==HENKA_INVALID_ENTITY ||
+            henka_assets_load_texture_with_descriptor(assets,"assets/textures/cube_albedo.png",&descriptor,&file_texture)!=HENKA_SUCCESS ||
+            henka_texture_get_info(file_texture,&info)!=HENKA_SUCCESS || !info.backend_ready ||
+            info.fallback_alias || info.width<=0 || info.height<=0) goto cleanup;
+        sprite.region=(henka_sprite2d_region){(uint32_t)info.width,(uint32_t)info.height,0,0,
+            (uint32_t)info.width,(uint32_t)info.height,16.0f,{0.5f,0.5f},false,false,descriptor.vertical_flip};
+        sprite.tint=(henka_vec4){1,1,1,1};
+        sprite.texture_key=3U;
+        revision=henka_scene_get_render_revision(scene);
+        if (henka_assets_apply_sprite2d_atlas(assets,scene,entity,"assets/textures/cube_albedo.png",
+                &descriptor,&sprite,&resolved)!=HENKA_SUCCESS ||
+            resolved.key!=3U || resolved.texture!=file_texture ||
+            henka_scene_get_render_revision(scene)!=revision+1U ||
+            henka_scene_get_entity_sprite2d(scene,entity,&read)!=HENKA_SUCCESS || read.texture_key!=3U)
+            goto cleanup;
+        revision=henka_scene_get_render_revision(scene);
+        sprite.region.texture_width+=1U;
+        if (henka_assets_apply_sprite2d_atlas(assets,scene,entity,"assets/textures/cube_albedo.png",
+                &descriptor,&sprite,&resolved)!=HENKA_ERROR_ASSET_SOURCE ||
+            resolved.key!=3U || resolved.texture!=file_texture || henka_scene_get_render_revision(scene)!=revision)
+            goto cleanup;
+        sprite.region.texture_width-=1U;
+        if (henka_assets_apply_sprite2d_atlas(assets,scene,entity,"../outside.png",&descriptor,&sprite,&resolved)==HENKA_SUCCESS ||
+            henka_assets_apply_sprite2d_atlas(assets,scene,entity,"assets/textures/__sprite_atlas_missing__.png",
+                &descriptor,&sprite,&resolved)==HENKA_SUCCESS ||
+            henka_assets_apply_sprite2d_atlas(assets,scene,entity,"runtime/sprite-regression-atlas",
+                &descriptor,&sprite,&resolved)==HENKA_SUCCESS ||
+            resolved.key!=3U || resolved.texture!=file_texture ||
+            henka_scene_get_render_revision(scene)!=revision ||
+            henka_scene_get_entity_sprite2d(scene,entity,&read)!=HENKA_SUCCESS || read.texture_key!=3U ||
+            read.region.texture_width!=(uint32_t)info.width)
+            goto cleanup;
+        henka_scene_destroy_entity(scene,entity);
     }
     failure="physics debug overlay native readback";
     {

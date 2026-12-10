@@ -1,4 +1,5 @@
 #include "henka_internal.h"
+#include "../sprite2d_texture_contract.h"
 
 #include <henka/model.h>
 #include <henka/prefab.h>
@@ -2408,6 +2409,52 @@ henka_result henka_assets_load_texture_with_descriptor(
             manager->texture_uploaded_bytes += texture_info.resident_gpu_bytes;
     }
     *out_texture = texture;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_apply_sprite2d_atlas(henka_asset_manager* manager,
+    henka_scene* scene,henka_entity entity,const char* path,const henka_texture_descriptor* descriptor,
+    const henka_scene_sprite2d* sprite,henka_sprite2d_texture_binding* out_binding)
+{
+    henka_texture* texture=NULL;
+    henka_sprite2d_item item={0};
+    henka_asset_metadata metadata;
+    henka_texture_info info;
+    if (!manager || !manager->engine || !manager->engine->renderer || !scene || !path || !path[0] ||
+        !descriptor || !sprite || !out_binding || sprite->material_key!=0U ||
+        henka_texture_descriptor_validate(descriptor)!=HENKA_SUCCESS ||
+        descriptor->vertical_flip!=sprite->region.texture_vertically_flipped)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=henka_scene_get_entity_transform(scene,entity,&item.world);
+    if (result!=HENKA_SUCCESS) return result;
+    item.entity_id=entity;
+    item.region=sprite->region;
+    item.tint=sprite->tint;
+    item.texture_key=sprite->texture_key;
+    item.material_key=sprite->material_key;
+    item.layer=sprite->layer;
+    item.order=sprite->order;
+    item.visible=true;
+    result=henka_sprite2d_validate_item(&item);
+    if (result!=HENKA_SUCCESS) return result;
+    result=henka_assets_load_texture_with_descriptor(manager,path,descriptor,&texture);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!henka_sprite2d_texture_ready(manager->engine->renderer,texture) || !texture->asset_manager_owned ||
+        henka_assets_get_texture_metadata(manager,texture,&metadata)!=HENKA_SUCCESS ||
+        !metadata.loaded || metadata.fallback || !metadata.reload_supported || !metadata.has_texture_descriptor)
+        return HENKA_ERROR_ASSET_SOURCE;
+    henka_texture_descriptor canonical=*descriptor;
+    henka_texture_descriptor_canonicalize(&canonical);
+    if (!henka_texture_descriptors_equal(&canonical,&metadata.texture_descriptor)) return HENKA_ERROR_ASSET_SOURCE;
+    result=henka_texture_get_info(texture,&info);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!info.backend_ready || info.width<=0 || info.height<=0 ||
+        (uint32_t)info.width!=sprite->region.texture_width || (uint32_t)info.height!=sprite->region.texture_height ||
+        info.descriptor.vertical_flip!=sprite->region.texture_vertically_flipped)
+        return HENKA_ERROR_ASSET_SOURCE;
+    result=henka_scene_set_entity_sprite2d(scene,entity,sprite);
+    if (result!=HENKA_SUCCESS) return result;
+    *out_binding=(henka_sprite2d_texture_binding){sprite->texture_key,texture};
     return HENKA_SUCCESS;
 }
 
