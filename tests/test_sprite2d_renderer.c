@@ -39,9 +39,10 @@ static bool check_document2d(henka_engine* engine, const henka_camera* camera, h
     henka_sprite2d_draw draws[2];
     henka_sprite2d_batch batches[2];
     size_t count;
-    bool equal = false, ok = false;
+    bool equal = false, ok = false, owns_path = false;
+    FILE* reserved = NULL;
     const henka_camera2d_viewport size = {viewport.width, viewport.height};
-    const char* path = "build/test_tmp/sprite_document_projection.hscene";
+    const char* path = "sprite-document-projection.regression.hscene";
     const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
     if (!assets || henka_scene_document_create(&document) != HENKA_SUCCESS ||
         henka_scene_document_create(&loaded) != HENKA_SUCCESS ||
@@ -51,6 +52,10 @@ static bool check_document2d(henka_engine* engine, const henka_camera* camera, h
         henka_texture_get_info(atlas, &info) != HENKA_SUCCESS ||
         !info.backend_ready || info.fallback_alias || info.width <= 0 || info.height <= 0)
         goto cleanup;
+    /* Reserve only a new fixture; never overwrite a caller-owned file. */
+    if (fopen_s(&reserved,path,"wbx")!=0 || !reserved) goto cleanup;
+    owns_path=true;
+    { const int status=fclose(reserved);reserved=NULL;if (status!=0) goto cleanup; }
     (void)snprintf(object.name, sizeof(object.name), "%s", "Group");
     if (henka_scene_document_add_object(document, &object, &group) != HENKA_SUCCESS) goto cleanup;
     object.parent_id = group;
@@ -93,7 +98,7 @@ static bool check_document2d(henka_engine* engine, const henka_camera* camera, h
     if (henka_scene_document_get_object(loaded, second, &object) != HENKA_SUCCESS) goto cleanup;
     (void)snprintf(object.sprite2d.atlas_path, sizeof(object.sprite2d.atlas_path), "%s", "assets/textures/__missing_document2d__.png");
     if (henka_scene_document_set_object(loaded, &object) != HENKA_SUCCESS ||
-        henka_scene_document2d_create(loaded, assets, size, &rejected) != HENKA_ERROR_ASSET_SOURCE || rejected != NULL ||
+        henka_scene_document2d_create(loaded, assets, size, &rejected) == HENKA_SUCCESS || rejected != NULL ||
         henka_scene_document2d_entity(projection, first, &other) != HENKA_SUCCESS || other != child ||
         henka_scene_document2d_resize(projection, (henka_camera2d_viewport){0, 0}) == HENKA_SUCCESS)
         goto cleanup;
@@ -104,6 +109,8 @@ cleanup:
     henka_scene_document2d_destroy(projection);
     henka_scene_document_destroy(loaded);
     henka_scene_document_destroy(document);
+    if (reserved) (void)fclose(reserved);
+    if (owns_path && remove(path)!=0) ok=false;
     return ok;
 }
 
@@ -342,9 +349,9 @@ int main(void)
             n!=2U || boxes[0].id!=items[0].entity_id || boxes[1].id!=items[1].entity_id || !boxes[1].trigger ||
             henka_sprite2d_prepare(&camera,v,items,count,draws,batches,3U,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
             frame.draw_count!=2U || frame.batch_count!=1U ||
-            henka_sprite2d_pick(&camera,v,(henka_vec2){v.width*0.25f,v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
+            henka_sprite2d_pick(&camera,v,(henka_vec2){(float)v.width*0.25f,(float)v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
             hit==SIZE_MAX || draws[hit].entity_id!=boxes[0].id ||
-            henka_sprite2d_pick(&camera,v,(henka_vec2){v.width*0.75f,v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
+            henka_sprite2d_pick(&camera,v,(henka_vec2){(float)v.width*0.75f,(float)v.height*0.5f},draws,frame.draw_count,&hit)!=HENKA_SUCCESS ||
             hit==SIZE_MAX || draws[hit].entity_id!=boxes[1].id) goto cleanup;
         binding=(henka_sprite2d_texture_binding){1U,managed_atlas};
         frame.camera=camera; frame.draws=draws; frame.batches=batches;

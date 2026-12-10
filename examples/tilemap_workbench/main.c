@@ -284,12 +284,8 @@ static henka_result render(henka_engine* engine,tile_tool* s)
                 s->items[count++]=ghost;
             }
     }
-    henka_sprite2d_submission frame={0};
-    frame.camera=s->camera;frame.draws=s->draws;frame.batches=s->batches;
-    frame.textures=&s->texture;frame.texture_count=1;
-    r=henka_sprite2d_prepare(&s->camera,s->viewport,s->items,count,s->draws,s->batches,
-        TILE_TOOL_DRAWS,&frame.draw_count,&frame.batch_count);
-    return r==HENKA_SUCCESS?henka_engine_submit_sprites2d(engine,&frame):r;
+    return henka_engine_submit_sprite_items2d(engine,&s->camera,s->items,count,
+        s->draws,s->batches,TILE_TOOL_DRAWS,&s->texture,1U);
 }
 
 static void update(henka_engine* engine,double elapsed,void* data)
