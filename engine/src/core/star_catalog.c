@@ -2,15 +2,8 @@
 #include <math.h>
 #include <stdbool.h>
 
-static bool range(double x, double lo, double hi)
-{
-    return isfinite(x) && x >= lo && x <= hi;
-}
-static bool overlap(const void* a, size_t n, const void* b, size_t m)
-{
-    const uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
-    return n && m && (x <= y ? y-x < n : x-y < m);
-}
+#include "star_catalog_internal.h"
+
 static henka_vec3 direction(const henka_star_frame* frame, const henka_star_catalog_entry* e)
 {
     const double rad = 0.017453292519943295769;
@@ -28,10 +21,10 @@ henka_result henka_star_catalog_project(double tt, double ut1, double latitude, 
 {
     if (count > HENKA_STAR_CATALOG_MAX_ENTRIES || capacity > HENKA_STAR_CATALOG_MAX_ENTRIES ||
         (!entries && count) || (!samples && capacity) || !out_count ||
-        !range(minimum,-1,1) || !range(magnitude,-30,30) ||
-        overlap(entries,count*sizeof(*entries),samples,capacity*sizeof(*samples)) ||
-        overlap(entries,count*sizeof(*entries),out_count,sizeof(*out_count)) ||
-        overlap(samples,capacity*sizeof(*samples),out_count,sizeof(*out_count)))
+        !catalog_range(minimum,-1,1) || !catalog_range(magnitude,-30,30) ||
+        catalog_overlap(entries,count*sizeof(*entries),samples,capacity*sizeof(*samples)) ||
+        catalog_overlap(entries,count*sizeof(*entries),out_count,sizeof(*out_count)) ||
+        catalog_overlap(samples,capacity*sizeof(*samples),out_count,sizeof(*out_count)))
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_star_frame frame;
     const henka_result result = henka_star_j2000_frame_evaluate(tt,ut1,latitude,longitude,&frame);
@@ -39,9 +32,7 @@ henka_result henka_star_catalog_project(double tt, double ut1, double latitude, 
     for (size_t i=0U; i<count; ++i)
     {
         const henka_star_catalog_entry* e = &entries[i];
-        if (!e->id || (i && entries[i-1U].id >= e->id) ||
-            !range(e->right_ascension_degrees,0,360) || !range(e->declination_degrees,-90,90) ||
-            !range(e->magnitude,-30,30)) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!catalog_entry_valid(e,i ? entries[i-1U].id : 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
     }
     size_t needed = 0U;
     for (size_t i=0U; i<count; ++i)
