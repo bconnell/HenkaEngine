@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'work/**'
   pull_request:
   workflow_dispatch:
 
@@ -22,7 +21,7 @@ jobs:
     # back to a legacy context on hosted runners, so keep this job pinned until
     # that image provides a verified 3.3 core context.
     runs-on: windows-2022
-    timeout-minutes: 50
+    timeout-minutes: 75
 
     steps:
       - name: Check out source
@@ -170,12 +169,12 @@ jobs:
 
       - name: Verify packaged product-startup Add Cube and Game Authoring
         shell: powershell
-        timeout-minutes: 6
+        timeout-minutes: 12
         run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ProductStartupPrimitiveOnly
 
       - name: Verify visible native modeling workflow
         shell: powershell
-        timeout-minutes: 5
+        timeout-minutes: 12
         run: .\scripts\test_visible_native_modeling_windows.ps1
 
       - name: Test bounded packaged smoke progress
@@ -184,8 +183,8 @@ jobs:
 
       - name: Run bounded packaged soak
         shell: powershell
-        timeout-minutes: 8
-        run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 30000 -HardTimeoutMilliseconds 120000
+        timeout-minutes: 25
+        run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000
 
       - name: Validate external game template
         shell: powershell

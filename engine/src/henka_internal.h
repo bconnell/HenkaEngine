@@ -19,6 +19,7 @@
 #include <henka/scene.h>
 #include <henka/shader.h>
 #include <henka/texture.h>
+#include <henka/sprite2d_renderer.h>
 
 #include "scene/scene_internal.h"
 
@@ -526,6 +527,8 @@ struct henka_engine
     struct henka_renderer* renderer;
     struct henka_asset_manager* asset_manager;
     struct henka_scene* active_scene;
+    henka_sprite2d_submission sprite2d_submission;
+    bool sprite2d_pending;
     struct henka_ui_context* active_ui;
     henka_engine_ui_font_resource_update* pending_ui_font_resource_update;
     char* application_name;
@@ -745,6 +748,7 @@ henka_result henka_opengl_renderer_begin_frame(struct henka_renderer* renderer);
 henka_result henka_opengl_renderer_abort_frame(struct henka_renderer* renderer);
 void henka_opengl_renderer_clear_frame(struct henka_renderer* renderer);
 henka_result henka_opengl_renderer_draw_scene(struct henka_renderer* renderer, const struct henka_scene* scene);
+henka_result henka_opengl_renderer_draw_sprites2d(henka_renderer* renderer, const henka_sprite2d_submission* submission);
 henka_result henka_opengl_renderer_draw_ui(struct henka_renderer* renderer, const struct henka_ui_context* ui_context);
 henka_result henka_opengl_renderer_end_frame(struct henka_renderer* renderer);
 henka_result henka_opengl_renderer_create_tool_window_target(struct henka_renderer* renderer, henka_window_id window_id);
@@ -817,6 +821,9 @@ void henka_opengl_renderer_get_ibl_diagnostics(
     bool* out_ready,
     char* out_failure,
     size_t failure_capacity);
+bool henka_opengl_renderer_moon_shadow_active(const struct henka_renderer* renderer);
+void henka_opengl_renderer_get_dynamic_ibl_diagnostics(
+    const struct henka_renderer* renderer, bool* out_ready, uint64_t* out_updates);
 void henka_opengl_renderer_get_temporal_diagnostics(
     const struct henka_renderer* renderer,
     bool* out_history_ready,

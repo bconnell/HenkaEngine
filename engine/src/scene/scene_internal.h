@@ -37,6 +37,8 @@ typedef struct henka_scene_entity_record
     henka_interaction_desc interaction;
     char* interaction_prompt;
     bool renderer_enabled;
+    bool has_sprite2d;
+    henka_scene_sprite2d sprite2d;
 } henka_scene_entity_record;
 
 struct henka_scene
@@ -46,6 +48,7 @@ struct henka_scene
     size_t entity_count;
     bool destroyed;
     size_t linked_physics_ref_count;
+    const void* linked_physics2d_owner;
     size_t linked_audio_ref_count;
     henka_camera camera;
     bool has_camera;
@@ -54,6 +57,7 @@ struct henka_scene
     float light_intensity;
     henka_vec3 ambient_color;
     henka_scene_environment_desc environment;
+    henka_scene_precipitation_desc precipitation;
     henka_scene_reflection_probe_desc reflection_probes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_active[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t render_revision;
@@ -137,6 +141,8 @@ bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud);
 /* Internal lifetime bridge for runtime owners that borrow a scene link. */
 henka_result henka_scene_acquire_physics_link(henka_scene* scene);
 void henka_scene_release_physics_link(henka_scene* scene);
+henka_result henka_scene_acquire_physics2d_link(henka_scene* scene,const void* owner);
+void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner);
 henka_result henka_scene_acquire_audio_link(henka_scene* scene);
 void henka_scene_release_audio_link(henka_scene* scene);
 bool henka_scene_is_destroyed(const henka_scene* scene);

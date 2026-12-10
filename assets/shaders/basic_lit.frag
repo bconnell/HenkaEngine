@@ -55,6 +55,12 @@ uniform float environmentSunAngularRadius;
 uniform vec3 environmentMoonDirection;
 uniform vec3 environmentMoonColor;
 uniform float environmentMoonIntensity;
+uniform float environmentMoonDiscIntensity;
+uniform float environmentMoonLitFraction;
+uniform float environmentMoonAngularRadius;
+uniform bool environmentStarsEnabled;
+uniform float environmentStarsIntensity;
+uniform float environmentStarsRotation;
 uniform sampler2D environmentTexture;
 uniform bool useEnvironmentTexture;
 uniform float environmentRotation;
@@ -67,6 +73,7 @@ uniform sampler2D iblBrdfLut;
 uniform float iblPrefilterMaxLod;
 uniform float iblDiagnosticPrefilterLod;
 uniform bool useIBL;
+uniform bool useDynamicIBL;
 uniform int iblDiagnosticMode;
 const int IBL_DIAGNOSTIC_NORMAL_COLOR = 1;
 const int IBL_DIAGNOSTIC_DIFFUSE_ONLY = 2;
@@ -139,6 +146,7 @@ uniform int alphaMode;
 uniform float alphaCutoff;
 uniform sampler2D shadowMap;
 uniform bool useShadowMap;
+uniform bool shadowSourceMoon;
 uniform sampler2D cascadeShadowMap;
 uniform bool useCascadeShadowMap;
 uniform float cascadeSplitDistance;
@@ -528,13 +536,21 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     float opticalMass = clamp((2.0 + shellRatio) /
         (sqrt(viewElevation * viewElevation + shellRatio * (2.0 + shellRatio)) + viewElevation), 1.0, 16.0);
     float density = clamp(parameters.z, 0.0, 8.0);
-    float rayleigh = 1.0 - exp(-clamp(parameters.x * density * opticalMass, 0.0, 32.0));
+    float rayleighDepth = parameters.x * density * opticalMass;
+    float mieDepth = parameters.y * density * (0.65 + 0.35 * parameters.w) * opticalMass;
+    // Competing extinction mechanisms share one interaction probability.
+    // The thin-path expansion avoids subtracting nearly equal floats.
+    float depthSum = rayleighDepth + mieDepth;
+    float opticalDepth = clamp(depthSum, 0.0, 32.0);
+    float interaction = opticalDepth < 0.001 ?
+        opticalDepth * (1.0 - 0.5 * opticalDepth) : 1.0 - exp(-opticalDepth);
+    float rayleighWeight = depthSum > 0.0 ? rayleighDepth / depthSum : 0.0;
+    float rayleigh = interaction * rayleighWeight;
+    float mie = interaction * (1.0 - rayleighWeight);
     float rayleighPhase = 0.75 * (1.0 + cosine * cosine);
     float g = clamp(optics.x, -0.99, 0.99);
     float miePhase = clamp((1.0 - g * g) /
         pow(max(1.0 + g * g - 2.0 * g * cosine, 0.001), 1.5), 0.0, 8.0);
-    float mie = 1.0 - exp(-clamp(parameters.y * density *
-        (0.65 + 0.35 * parameters.w) * opticalMass, 0.0, 32.0));
     float horizon = exp(-abs(up) * 5.0) * clamp(horizonIntensity, 0.0, 16.0);
     vec3 ozone = exp(-clamp(optics.y * density * opticalMass * 0.05, 0.0, 8.0) *
         vec3(0.35, 0.65, 0.10));
@@ -542,7 +558,13 @@ vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
     vec3 mieColor = mix(vec3(1.0, 0.58, 0.30), vec3(1.0, 0.91, 0.78),
         smoothstep(0.0, 0.45, sunVector.y)) * mie * miePhase * (0.04 + 0.12 * horizon);
     float ambientDay = mix(0.18, 1.0, solarDay);
-    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor) * ozone * solarDay;
+    // Approximate higher scattering orders with a bounded isotropic closure.
+    // The interaction probability is zero in vacuum. Escape/absorption
+    // weights attenuate subsequent orders instead of summing unbounded energy.
+    vec3 meanScatter = mix(vec3(0.82, 0.70, 0.58), vec3(0.24, 0.43, 0.95), rayleighWeight);
+    float retention = 0.35 * interaction;
+    vec3 higherOrders = meanScatter * interaction * retention * (1.0 + retention);
+    vec3 sky = gradient * ambientDay + (rayleighColor + mieColor + higherOrders) * ozone * solarDay;
     return max(mix(sky, groundAlbedo * ambientDay, max(-up, 0.0) * 0.65), vec3(0.0));
 }
 
@@ -574,7 +596,10 @@ float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)
     float scale = max(motion.x, 1.0);
     vec2 q = mod(p.xz, scale * 256.0) / scale - motion.yz;
     vec3 v = vec3(q.x, h * 2.0, q.y);
-    float n = 0.7 * cloudNoise(v) + 0.3 * cloudNoise(v * 4.0);
+    float coarse = 0.7 * cloudNoise(v);
+    // Conservative upper bound: avoid detail noise only for guaranteed empty space.
+    if (coarse + 0.3 < 1.0 - shape.x - 0.000001) return 0.0;
+    float n = coarse + 0.3 * cloudNoise(v * 4.0);
     float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));
     return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;
 }
@@ -614,6 +639,11 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     vec3 light = vec3(0.0);
     vec3 ambient = vec3(0.045, 0.065, 0.10) *
         mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));
+    float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
+    vec3 solarSource = solar * phase * smoothstep(0.0, 0.08, sun.y);
+    vec3 lunarSource = lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
+    bool sunActive = any(greaterThan(solarSource, vec3(0.0)));
+    bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));
     for (int i = 0; i < 12; ++i)
     {
         if (i >= steps || trans < 0.002) break;
@@ -622,15 +652,53 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
         float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
         if (a > 0.0001)
         {
-            float shade = exp(-cloudDensityAt(p + sun * shape.w * 0.25, shape, motion) * 0.6);
-            float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
-            vec3 source = ambient + solar * shade * phase * smoothstep(0.0, 0.08, sun.y) +
-                lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
+            vec3 source = ambient;
+            if (sunActive) source += solarSource * cloudTransmission(p, sun, shape, motion);
+            if (moonActive) source += lunarSource * cloudTransmission(p, moon, shape, motion);
             light += trans * a * source;
             trans *= 1.0 - a;
         }
     }
     return max(sky * trans + light, vec3(0.0));
+}
+
+float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float intensity, float rotation)
+{
+    if (!enabled || intensity <= 0.0) return 0.0;
+    float up = clamp(direction.y, -1.0, 1.0);
+    float night = 1.0 - smoothstep(-0.10, 0.10, sunVector.y);
+    if (night <= 0.0 || up <= 0.0) return 0.0;
+    float a = mod(rotation, 2.0 * PI);
+    float c = cos(a), s = sin(a);
+    vec3 starCell = vec3(c * direction.x + s * direction.z, direction.y,
+        -s * direction.x + c * direction.z) * 96.0;
+    float star = step(0.9975, starHash(floor(starCell)));
+    return star * max(intensity, 0.0) * night * smoothstep(0.0, 0.08, up);
+}
+
+float evaluateMoonDisc(vec3 ray, vec3 moon, vec3 sun, float radius, float fraction)
+{
+    float chord = 2.0 * sin(max(radius, 0.0001) * 0.5);
+    float disc = 1.0 - smoothstep(chord * 0.8, chord * 1.2, length(ray - moon));
+    if (fraction >= 1.0 || disc <= 0.0) return disc;
+    if (fraction <= 0.0) return 0.0;
+    vec3 tangent = sun - moon * dot(sun, moon);
+    if (dot(tangent, tangent) < 0.00000001)
+    {
+        vec3 axis = abs(moon.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        tangent = axis - moon * dot(axis, moon);
+    }
+    tangent = normalize(tangent);
+    vec3 offset = ray - moon;
+    vec3 projected = offset - moon * dot(offset, moon);
+    vec3 p = projected / sin(max(radius, 0.0001));
+    float radial = dot(p, p);
+    float depth = sqrt(max(0.0, 1.0 - radial));
+    float cosine = 2.0 * fraction - 1.0;
+    float sine = sqrt(max(0.0, 1.0 - cosine * cosine));
+    float light = dot(p, tangent) * sine + depth * cosine;
+    return disc * step(0.0000001, light);
 }
 
 vec3 sampleProceduralEnvironment(vec3 direction)
@@ -650,6 +718,15 @@ vec3 sampleProceduralEnvironment(vec3 direction)
     sky = max(sky + (sunDisc + sunHalo) * max(environmentSunIntensity, 0.0) *
         max(environmentSunColor, vec3(0.0)) * smoothstep(-0.02, 0.02, sunVector.y) *
         smoothstep(-0.01, 0.01, up), vec3(0.0));
+    vec3 moonVector = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
+    float moonDisc = evaluateMoonDisc(direction, moonVector, sunVector,
+        environmentMoonAngularRadius, environmentMoonLitFraction);
+    float moonHalo = pow(max(dot(direction, moonVector), 0.0), 24.0) * 0.02;
+    sky += (moonDisc * max(environmentMoonDiscIntensity, 0.0) +
+        moonHalo * max(environmentMoonIntensity, 0.0)) *
+        max(environmentMoonColor, vec3(0.0)) * smoothstep(-0.02, 0.02, moonVector.y);
+    sky += vec3(evaluateStarRadiance(direction, sunVector, environmentStarsEnabled,
+        environmentStarsIntensity, environmentStarsRotation));
     return cloudComposite(sky, vec3(0.0), direction, sunVector,
         environmentSunColor * environmentSunIntensity,
         safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0)),
@@ -1015,7 +1092,7 @@ void main()
                 surfaceSheenColor * (1.0 - surfaceMetallic) * 0.35;
             baseLayerTransmission *= max(sheenTransmission, vec3(0.0));
         }
-        float shadow = shadowFactor(normal, lightDir);
+        float shadow = shadowSourceMoon ? 1.0 : shadowFactor(normal, lightDir);
         color += (diffuse + specular) * baseLayerTransmission * radiance * nDotL * shadow;
         color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
             subsurfaceDirectProfile(normal, lightDir, viewDirection, surfaceThickness, surfaceCurvature) * radiance * shadow;
@@ -1025,10 +1102,8 @@ void main()
         color += albedo * volumeTransmittance * surfaceTransmission *
             (vec3(1.0) - fresnel) * directTransmission * radiance * shadow * 0.35;
 
-        /* The shared scene moon is a bounded second directional source. It is
-         * intentionally shadowless in this slice: the directional sun shadow
-         * contract remains authoritative, while the moon descriptor now
-         * contributes consistently to Rendered PBR materials. */
+        /* The selected celestial source owns the existing directional
+         * cascades. The other source remains independent and unshadowed. */
         if (useEnvironment && environmentMoonIntensity > 0.0)
         {
             vec3 moonLightDir = safeNormalize(-environmentMoonDirection, vec3(0.0, 1.0, 0.0));
@@ -1040,6 +1115,8 @@ void main()
             if (useEnvironment && environmentMode == 2 && environmentCloudMotion.w > 0.0)
                 moonRadiance *= mix(1.0, cloudTransmission(fragWorldPosition, moonLightDir,
                     environmentCloudShape, environmentCloudMotion), environmentCloudMotion.w);
+            if (shadowSourceMoon)
+                moonRadiance *= shadowFactor(normal, moonLightDir);
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
             float moonNDotH = saturate(dot(normal, moonHalfVector));
@@ -1098,10 +1175,11 @@ void main()
             baseLayerTransmission * occlusion, vec3(65504.0));
         if (useEnvironment)
         {
-            vec3 environmentDiffuse = useIBL ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
-            vec3 environmentBackScatter = useIBL ?
+            bool derivedLighting = useIBL || useDynamicIBL;
+            vec3 environmentDiffuse = derivedLighting ? texture(iblIrradianceMap, normal).rgb : sampleEnvironment(normal);
+            vec3 environmentBackScatter = derivedLighting ?
                 texture(iblIrradianceMap, -normal).rgb : sampleEnvironment(-normal);
-            if (useIBL)
+            if (derivedLighting)
             {
                 environmentDiffuse *= max(environmentIntensity, 0.0);
                 environmentBackScatter *= max(environmentIntensity, 0.0);
@@ -1130,7 +1208,7 @@ void main()
              * can turn a smooth studio gradient into a broad visible band. */
             vec3 blurredReflectionDirection = reflectionDirection;
             blurredReflectionDirection = parallaxCorrectReflectionDirection(blurredReflectionDirection);
-            vec3 environmentSpecular = sampleEnvironment(blurredReflectionDirection);
+            vec3 environmentSpecular = vec3(0.0);
             float environmentPrefilterLod =
                 clamp(surfaceRoughness, 0.0, 1.0) *
                 clamp(iblPrefilterMaxLod, 0.0, 1024.0);
@@ -1150,9 +1228,9 @@ void main()
                     0.0,
                     1024.0);
             }
-            if (useIBL)
+            if (derivedLighting)
             {
-                if (useReflectionProbeMap)
+                if (useIBL && useReflectionProbeMap)
                 {
                     environmentSpecular = textureLod(
                         reflectionProbeMap,
@@ -1179,6 +1257,10 @@ void main()
                         environmentPrefilterLod).rgb * max(environmentIntensity, 0.0);
                 }
             }
+            else
+            {
+                environmentSpecular = sampleEnvironment(blurredReflectionDirection);
+            }
             vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
             color += min(
                 environmentDiffuse * ((1.0 - surfaceTransmission) * (1.0 - surfaceMetallic) * albedo * diffuseEnergyWeight / PI) *
@@ -1187,7 +1269,11 @@ void main()
                     (0.35 + 0.65 * (1.0 - surfaceRoughness)) +
                 environmentBackScatter * albedo * surfaceSubsurfaceColor * surfaceSubsurface *
                     (0.08 + 0.12 * surfaceThickness) * occlusion +
-                sampleEnvironment(transmissionDirection) * albedo * surfaceTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55,
+                (surfaceTransmission > 0.0 ?
+                    (useDynamicIBL ? textureLod(iblPrefilterMap, transmissionDirection, 0.0).rgb *
+                        max(environmentIntensity, 0.0) : sampleEnvironment(transmissionDirection)) *
+                    albedo * surfaceTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55 :
+                    vec3(0.0)),
                 vec3(65504.0));
         }
         for (int lightIndex = 0; lightIndex < 4; ++lightIndex)

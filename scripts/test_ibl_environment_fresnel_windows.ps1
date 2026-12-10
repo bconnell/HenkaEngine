@@ -5,6 +5,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-EnvironmentTransmissionFresnel {
+    param([string]$Source)
+
+    return [regex]::IsMatch(
+        $Source,
+        '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*surfaceTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)')
+}
+
 $shaderPath = Join-Path $RepositoryRoot 'assets/shaders/basic_lit.frag'
 $shader = Get-Content -LiteralPath $shaderPath -Raw
 $missing = @()
@@ -26,7 +34,7 @@ if ($environmentBlock -notmatch 'vec3 environmentFresnel\s*=\s*(?:fresnelSchlick
 if ($environmentBlock -notmatch 'environmentSpecular\s*\*\s*\(environmentFresnel\s*\*\s*brdf\.x\s*\+\s*brdf\.y\)') {
     $missing += 'environment Fresnel used by IBL specular response'
 }
-if ($environmentBlock -notmatch 'sampleEnvironment\(transmissionDirection\).*?\(1\.0\s*-\s*environmentFresnel\)') {
+if (-not (Test-EnvironmentTransmissionFresnel -Source $environmentBlock)) {
     $missing += 'environment Fresnel used by IBL transmission response'
 }
 if ($environmentBlock -match 'environmentSpecular\s*\*\s*\((?<![A-Za-z])fresnel\s*\*\s*brdf\.x') {
@@ -47,4 +55,16 @@ if ($missing.Count -gt 0) {
     throw "IBL environment Fresnel contract failed: $($missing -join ', ')"
 }
 
+$negativeEnvironmentBlock = [regex]::Replace(
+    $environmentBlock,
+    '\(1\.0\s*-\s*environmentFresnel\)',
+    '(1.0)')
+if ($negativeEnvironmentBlock -ceq $environmentBlock) {
+    throw 'Could not construct the missing-transmission-Fresnel negative control.'
+}
+if (Test-EnvironmentTransmissionFresnel -Source $negativeEnvironmentBlock) {
+    throw 'IBL transmission Fresnel negative control unexpectedly passed.'
+}
+
 Write-Output 'IBL environment Fresnel contract passed.'
+Write-Output 'IBL transmission Fresnel negative control passed.'

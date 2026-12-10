@@ -540,7 +540,7 @@ Scenes support a bounded four-light point/spot list with:
 - spot cones.
 
 Historically, HSCN v12 introduced persisted value-owned light descriptors and
-local reflection-probe volumes. The current writer emits HSCN v18. The renderer
+local reflection-probe volumes. The current writer emits HSCN v19. The renderer
 derives GPU shadow and probe-capture resources after load; those runtime
 resources are not document state.
 
@@ -1373,7 +1373,7 @@ The shared environment descriptor supports:
 - headless-safe time-of-day advancement;
 - bounded procedural moon disc;
 - bounded star presentation;
-- shadowless bounded moon direct-light contribution for Rendered PBR materials;
+- bounded moon direct lighting for Rendered PBR materials, with the existing directional cascades assigned to the dominant visible source in procedural scenes;
 - four shared starting presets.
 
 Rendered sky and material environment sampling consume the same descriptor.
@@ -1390,8 +1390,7 @@ path, Rayleigh and directional Mie phase terms, ozone extinction, and a
 solar-elevation transition. Authored atmosphere height, planetary radius,
 anisotropy, density, turbidity, ground albedo, and other scattering parameters
 participate in both background and analytical material sampling. This is an
-artist-controllable approximation, not a multiple-scattering atmospheric
-simulation. Automatic solar direction is evaluated from the scene time, and
+artist-controllable approximation with a bounded second/third-order isotropic closure, not a full multiple-scattering atmospheric simulation. Automatic solar direction is evaluated from the scene time, and
 both sun and moon descriptors use incident-light direction. Visible stars
 rotate in world space. The Material Preview policy retains its independent
 preview lighting and neutral background.
@@ -1402,18 +1401,19 @@ waits for 250 milliseconds of stable evaluated radiance before building.
 Camera movement, scene geometry edits, and intensity changes do not require
 a new sky convolution. While edits are pending or derivation fails, the
 analytical path remains available; an old cubemap cannot be used for a
-different procedural descriptor. Advancing time-of-day and Gradient mode
-use the analytical path and release prior derived resources. This avoids a
-complete convolution on every animation frame. Scene-probe capture includes
+different procedural descriptor. Advancing time-of-day releases the paused
+high-resolution resources and uses bounded live lighting; Gradient mode
+releases derived resources and uses analytical lighting. This avoids a
+full high-resolution GGX convolution on every animation frame. Scene-probe capture includes
 the visible sky in its background when derived IBL is available.
 
 Sandbox Environment settings persist and reload the bounded scalar/celestial descriptor through the transactional settings file. The stress path exercises an in-memory save/load round trip before rendering. Utility presets use the same scene setter.
 
 Future environment work includes:
 
-- dedicated moon shadow maps;
+- simultaneous independent sun and moon shadow maps (dominant-source cascades are supported);
 - arbitrary HDRI/cubemap identity persistence;
-- budgeted incremental convolution for continuously advancing procedural skies;
+- incremental high-quality GGX convolution for continuously advancing procedural skies (bounded live diffuse and mip reflections are available);
 - editor environment-asset authoring;
 - transactional environment hot reload;
 - weather/cloud layers.
@@ -1493,8 +1493,24 @@ These items are tracked in the [roadmap](roadmap.md) and subsystem documentation
 
 Procedural environments support opt-in world-space cloud slabs through the scene environment API. Initialize cloud parameters with `henka_scene_cloud_default()`, then enable and assign them with the existing environment setter. Coverage, extinction density, base altitude, thickness, horizontal noise scale, wind, periodic phase and direct-light shadow strength are validated before committing scene state. Wind advances with the environment clock, including reverse playback. The cloud field repeats every 256 noise cells. An all-zero descriptor preserves legacy behavior.
 
-The sky integrates up to twelve view samples; analytical material fallback uses three samples. Direct sun and moon cloud attenuation uses three samples. The same periodic field is used for all three paths. Paused procedural cubemap keys include cloud radiance parameters and phase; the cubemap uses a fixed world reference origin while the visible clouds follow the camera in world space. Aerial perspective is an optional bounded exponential extinction term with directional atmosphere color and is independent of existing fog. This is a bounded single-layer approximation, not a full multiple-scattering or precipitation simulation. Animated environments retain the analytical lighting fallback.
+The sky integrates up to twelve view samples; analytical material fallback uses three samples. Direct sun and moon cloud attenuation uses three samples. The same periodic field is used for all three paths. Paused procedural cubemap keys include cloud radiance parameters and phase; the cubemap uses a fixed world reference origin while the visible clouds follow the camera in world space. Aerial perspective is an optional bounded exponential extinction term with directional atmosphere color and is independent of existing fog. This is a bounded single-layer approximation, not a full multiple-scattering or precipitation simulation. Animated environments use the bounded live IBL path described below, falling back analytically on derivation failure.
 
-HSCN v18 persists the validated cloud descriptor and aerial extinction in a 48-byte weather extension before the scene-name field. Earlier versions load disabled weather and zero extinction without rewriting their source. Invalid flags or numeric values reject the complete candidate before document publication. Editor weather controls remain outstanding.
+HSCN v18 introduced the validated cloud descriptor and aerial extinction in a 48-byte weather extension before the scene-name field. HSCN v19 adds a four-byte lunar dark fraction after that extension; v1-v18 use zero (the original fully illuminated disc). Earlier versions load disabled weather and zero extinction without rewriting their source. Invalid flags or numeric values reject the complete candidate before document publication. Editor weather controls remain outstanding.
 
 The caller-driven `henka_scene_blend_weather()` API applies validated weather endpoints to a procedural scene at a finite factor from zero to one. It preserves the existing scene clock and non-weather environment fields, fades extinction at clear/cloudy boundaries, and interpolates periodic wind phase along the shortest arc. Games may supply their own transition duration/easing; the engine stores no second weather authority. Exact endpoint values are preserved, and invalid requests leave the scene unchanged. This API is a weather transition primitive, not precipitation simulation or HDR environment crossfading.
+
+### Live procedural environment lighting
+
+Advancing procedural environments derive a 32×32 radiance cubemap (all six faces, six mip levels) and 8×8 cosine-convolved irradiance cubemap. The renderer updates the complete pair only when the evaluated radiance key changes, using the same procedural sky shader as the background. Twelve draws, one mip generation, 68,592 bytes of RGBA16F texture payload and no readback or repeated texture allocation are required per successful changed-sky update (storage excludes driver overhead). Exact-key reuse requires no convolution work. Scene intensity remains a consumer multiplier. Live roughness uses ordinary cubemap mips, not GGX prefiltering; the full paused IBL path remains distinct. On failure the renderer discards the live pair and uses analytical lighting until a mode change resets the failure latch. Local reflection probes remain disabled during advancing skies. Full incremental GGX convolution, device timing and integrated visual acceptance remain outstanding.
+
+### Higher-order atmospheric approximation and celestial shadows
+
+The shared atmosphere shader adds a bounded isotropic approximation to second and third scattering orders, derived from optical interaction probability and spectral Rayleigh/Mie weighting. It vanishes at zero density and is attenuated by ozone and solar elevation. This is not a physically solved multiple-scattering radiative transfer model. Analytical material fallback includes the same moon disc and halo as the visible sky (stars remain a background/derived-cubemap detail).
+
+In Rendered procedural scenes, the existing near/far directional shadow pair follows whichever is stronger: the primary scene directional light or visible moon, using luminance-weighted intensity and the moon horizon visibility function. Ties retain the primary source. Only the selected contribution samples these maps; the other remains unshadowed. No additional shadow allocations or texture units are needed. Automatic solar direct intensity reaches zero below the horizon; manual directional lighting remains authored. Legacy/custom materials without the optional shadow ownership uniform do not sample the moon-owned maps. Probe captures do not reuse camera-specific directional depth maps. Independent simultaneous celestial shadows and integrated occluder image acceptance are still outstanding.
+
+### Runtime precipitation authority
+
+Scene-owned transient precipitation is controlled through `henka_scene_set_precipitation()`, `henka_scene_get_precipitation()`, and `henka_scene_advance_precipitation()`. Rain, snow and storm strengths are independent bounded values; horizontal wind and separate periodic rain/snow offsets are advanced deterministically by an explicit signed delta. The storm clock wraps every sixteen seconds. Scene clones retain the runtime descriptor. New scenes start with all effects disabled. The clock is independent of the celestial clock, so weather can move while solar time is paused. No allocations or particle entity churn are required. These transient values are deliberately outside the HSCN v19 authored environment schema; an application must initialize them after loading a scene. This does not persist precipitation, simulate accumulation, collide particles, play thunder audio or implement gameplay effects.
+
+Rendered HDR presentation consumes the transient weather descriptor through the existing tone pass. Rain streaks and snow flakes sample three camera-depth planes at 1.5, 3.5 and 7.5 world units, with periodic world-space particle fields, independent offsets and opaque-depth occlusion. The effect is a bounded sampled-volume approximation rather than a collision-aware particle system; no roof exclusion, accumulation, wet materials or transparent occluder handling is implied. Lightning adds a gradual display-space flash and a stylized world-azimuth bolt visible against the sky in perspective projection, with one pulse per sixteen-second cycle. This does not illuminate geometry physically, affect probes, or produce thunder audio. Weather contributes after temporal resolve; while active the renderer disables jitter/history reuse and publication to avoid contaminating surface history. The effect is disabled outside Rendered HDR presentation. No additional texture, buffer, draw pass or sampler is introduced. GPU timing and perceptual quality remain to be validated on the target device.

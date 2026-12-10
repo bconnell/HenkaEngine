@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <henka/memory.h>
+#include <henka/scene2d_runtime.h>
 
 #include "../core/checked.h"
 
@@ -54,6 +55,7 @@ static void henka_scene_release_if_destroyed(henka_scene* scene)
 {
     if (scene != NULL && scene->destroyed &&
         scene->linked_physics_ref_count == 0U &&
+        scene->linked_physics2d_owner == NULL &&
         scene->linked_audio_ref_count == 0U)
     {
         henka_free(scene);
@@ -65,6 +67,10 @@ henka_result henka_scene_acquire_physics_link(henka_scene* scene)
     if (scene == NULL || scene->destroyed)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (scene->linked_physics2d_owner != NULL)
+    {
+        return HENKA_ERROR_INVALID_STATE;
     }
     if (scene->linked_physics_ref_count == SIZE_MAX)
     {
@@ -81,6 +87,24 @@ void henka_scene_release_physics_link(henka_scene* scene)
         return;
     }
     --scene->linked_physics_ref_count;
+    henka_scene_release_if_destroyed(scene);
+}
+
+henka_result henka_scene_acquire_physics2d_link(henka_scene* scene,const void* owner)
+{
+    if (scene == NULL || scene->destroyed || owner == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->linked_physics_ref_count != 0U || scene->linked_physics2d_owner != NULL)
+        return HENKA_ERROR_INVALID_STATE;
+    scene->linked_physics2d_owner = owner;
+    return HENKA_SUCCESS;
+}
+
+void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner)
+{
+    if (scene == NULL || owner == NULL || scene->linked_physics2d_owner != owner)
+        return;
+    scene->linked_physics2d_owner = NULL;
     henka_scene_release_if_destroyed(scene);
 }
 
@@ -2021,6 +2045,9 @@ static henka_result henka_scene_grow(henka_scene* scene)
 
     for (index = scene->entity_capacity; index < new_capacity; ++index)
     {
+        /* realloc does not initialize newly allocated entity slots. Start
+         * from a fully defined value before applying nonzero defaults. */
+        new_entities[index] = (henka_scene_entity_record){0};
         new_entities[index].active = false;
         new_entities[index].generation = 1U;
         new_entities[index].visible = true;
@@ -2119,6 +2146,7 @@ henka_result henka_scene_clone(
     clone->light_intensity = source->light_intensity;
     clone->ambient_color = source->ambient_color;
     clone->environment = source->environment;
+    clone->precipitation = source->precipitation;
     memcpy(clone->reflection_probes, source->reflection_probes, sizeof(clone->reflection_probes));
     memcpy(clone->reflection_probe_active, source->reflection_probe_active, sizeof(clone->reflection_probe_active));
     clone->render_revision = source->render_revision;
@@ -2191,12 +2219,14 @@ henka_result henka_scene_replace_contents(
     henka_scene temporary;
     size_t index;
     size_t destination_physics_links;
+    const void* destination_physics2d_owner;
     size_t destination_audio_links;
 
     if (destination == NULL || prepared_source == NULL ||
         destination == prepared_source || destination->destroyed ||
         prepared_source->destroyed ||
         prepared_source->linked_physics_ref_count != 0U ||
+        prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
         destination->entity_capacity != prepared_source->entity_capacity ||
         destination->entity_count != prepared_source->entity_count)
@@ -2215,13 +2245,16 @@ henka_result henka_scene_replace_contents(
     }
 
     destination_physics_links = destination->linked_physics_ref_count;
+    destination_physics2d_owner = destination->linked_physics2d_owner;
     destination_audio_links = destination->linked_audio_ref_count;
     temporary = *destination;
     *destination = *prepared_source;
     *prepared_source = temporary;
     destination->linked_physics_ref_count = destination_physics_links;
+    destination->linked_physics2d_owner = destination_physics2d_owner;
     destination->linked_audio_ref_count = destination_audio_links;
     prepared_source->linked_physics_ref_count = 0U;
+    prepared_source->linked_physics2d_owner = NULL;
     prepared_source->linked_audio_ref_count = 0U;
     return HENKA_SUCCESS;
 }
@@ -2234,6 +2267,7 @@ henka_result henka_scene_replace_contents_structural(
     size_t destination_active_count;
     size_t prepared_active_count;
     size_t destination_physics_links;
+    const void* destination_physics2d_owner;
     size_t destination_audio_links;
     size_t index;
     bool removes_existing_identity;
@@ -2242,6 +2276,7 @@ henka_result henka_scene_replace_contents_structural(
         destination == prepared_source || destination->destroyed ||
         prepared_source->destroyed ||
         prepared_source->linked_physics_ref_count != 0U ||
+        prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
         destination->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
         prepared_source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
@@ -2299,10 +2334,11 @@ henka_result henka_scene_replace_contents_structural(
     }
 
     destination_physics_links = destination->linked_physics_ref_count;
+    destination_physics2d_owner = destination->linked_physics2d_owner;
     destination_audio_links = destination->linked_audio_ref_count;
 
     if (removes_existing_identity &&
-        (destination_physics_links != 0U ||
+        (destination_physics_links != 0U || destination_physics2d_owner != NULL ||
             destination_audio_links != 0U))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2313,8 +2349,10 @@ henka_result henka_scene_replace_contents_structural(
     *prepared_source = temporary;
 
     destination->linked_physics_ref_count = destination_physics_links;
+    destination->linked_physics2d_owner = destination_physics2d_owner;
     destination->linked_audio_ref_count = destination_audio_links;
     prepared_source->linked_physics_ref_count = 0U;
+    prepared_source->linked_physics2d_owner = NULL;
     prepared_source->linked_audio_ref_count = 0U;
 
     return HENKA_SUCCESS;
@@ -2342,11 +2380,7 @@ void henka_scene_destroy(henka_scene* scene)
     scene->entities = NULL;
     scene->entity_capacity = 0U;
     scene->entity_count = 0U;
-    if (scene->linked_physics_ref_count == 0U &&
-        scene->linked_audio_ref_count == 0U)
-    {
-        henka_free(scene);
-    }
+    henka_scene_release_if_destroyed(scene);
 }
 
 uint64_t henka_scene_get_render_revision(const henka_scene* scene)
@@ -2391,6 +2425,8 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
             scene->entities[index].active = true;
             scene->entities[index].visible = true;
             scene->entities[index].renderer_enabled = true;
+            scene->entities[index].has_sprite2d = false;
+            scene->entities[index].sprite2d = (henka_scene_sprite2d){0};
             scene->entities[index].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
             scene->entities[index].parent = HENKA_INVALID_ENTITY;
             scene->entities[index].transform = henka_transform_identity();
@@ -2440,6 +2476,8 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     scene->entities[scene->entity_count].active = true;
     scene->entities[scene->entity_count].visible = true;
     scene->entities[scene->entity_count].renderer_enabled = true;
+    scene->entities[scene->entity_count].has_sprite2d = false;
+    scene->entities[scene->entity_count].sprite2d = (henka_scene_sprite2d){0};
     scene->entities[scene->entity_count].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
     scene->entities[scene->entity_count].parent = HENKA_INVALID_ENTITY;
     scene->entities[scene->entity_count].transform = henka_transform_identity();
@@ -2502,6 +2540,8 @@ void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
     }
 
     record->active = false;
+    record->has_sprite2d = false;
+    record->sprite2d = (henka_scene_sprite2d){0};
     henka_scene_advance_entity_generation(record);
     record->visible = true;
     record->renderer_enabled = true;
@@ -3048,6 +3088,110 @@ henka_result henka_scene_set_entity_selection_owner(
      * owner is irreversible through the public scene authority. */
     record->selection_owner = owner;
     henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+
+static henka_sprite2d_item henka_scene_sprite2d_item(const henka_scene_entity_record* record,
+    henka_entity entity, const henka_scene_sprite2d* sprite)
+{
+    henka_sprite2d_item item = {0};
+    item.world = record->transform;
+    item.region = sprite->region;
+    item.tint = sprite->tint;
+    item.entity_id = entity;
+    item.texture_key = sprite->texture_key;
+    item.material_key = sprite->material_key;
+    item.layer = sprite->layer;
+    item.order = sprite->order;
+    item.visible = record->visible && record->renderer_enabled;
+    return item;
+}
+
+static bool henka_scene_sprite2d_equal(const henka_scene_sprite2d* a,
+    const henka_scene_sprite2d* b)
+{
+    const henka_sprite2d_region* x = &a->region;
+    const henka_sprite2d_region* y = &b->region;
+    return a->texture_key == b->texture_key && a->material_key == b->material_key &&
+        a->layer == b->layer && a->order == b->order &&
+        a->tint.x == b->tint.x && a->tint.y == b->tint.y &&
+        a->tint.z == b->tint.z && a->tint.w == b->tint.w &&
+        x->texture_width == y->texture_width && x->texture_height == y->texture_height &&
+        x->x == y->x && x->y == y->y && x->width == y->width && x->height == y->height &&
+        x->pixels_per_unit == y->pixels_per_unit && x->pivot.x == y->pivot.x &&
+        x->pivot.y == y->pivot.y && x->flip_x == y->flip_x && x->flip_y == y->flip_y &&
+        x->texture_vertically_flipped == y->texture_vertically_flipped;
+}
+
+henka_result henka_scene_set_entity_sprite2d(henka_scene* scene, henka_entity entity,
+    const henka_scene_sprite2d* sprite)
+{
+    henka_scene_entity_record* record = henka_scene_get_entity_record(scene,entity);
+    if (record == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sprite != NULL)
+    {
+        henka_sprite2d_item item = henka_scene_sprite2d_item(record,entity,sprite);
+        henka_result result = henka_sprite2d_validate_item(&item);
+        if (result != HENKA_SUCCESS) return result;
+        if (record->has_sprite2d && henka_scene_sprite2d_equal(&record->sprite2d,sprite))
+            return HENKA_SUCCESS;
+    }
+    else if (!record->has_sprite2d) return HENKA_SUCCESS;
+
+    if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    record->sprite2d = sprite != NULL ? *sprite : (henka_scene_sprite2d){0};
+    record->has_sprite2d = sprite != NULL;
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+bool henka_scene_has_entity_sprite2d(const henka_scene* scene, henka_entity entity)
+{
+    const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene,entity);
+    return record != NULL && record->has_sprite2d;
+}
+
+henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_entity entity,
+    henka_scene_sprite2d* out_sprite)
+{
+    const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene,entity);
+    if (record == NULL || out_sprite == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!record->has_sprite2d) return HENKA_ERROR_INVALID_STATE;
+    *out_sprite = record->sprite2d;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count)
+{
+    size_t count = 0U;
+    if (scene == NULL || scene->destroyed || out_count == NULL ||
+        (items == NULL && capacity != 0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0U; i < scene->entity_capacity; ++i)
+    {
+        const henka_scene_entity_record* record = &scene->entities[i];
+        henka_sprite2d_item item;
+        henka_result result;
+        if (!record->active || !record->has_sprite2d) continue;
+        if (count == HENKA_SPRITE2D_MAX_DRAWS) return HENKA_ERROR_LIMIT;
+        item = henka_scene_sprite2d_item(record,henka_scene_make_entity(i,record->generation),
+            &record->sprite2d);
+        result = henka_sprite2d_validate_item(&item);
+        if (result != HENKA_SUCCESS) return result;
+        ++count;
+    }
+    *out_count = count;
+    if (items == NULL) return HENKA_SUCCESS;
+    if (capacity < count) return HENKA_ERROR_LIMIT;
+    count = 0U;
+    for (size_t i = 0U; i < scene->entity_capacity; ++i)
+    {
+        const henka_scene_entity_record* record = &scene->entities[i];
+        if (!record->active || !record->has_sprite2d) continue;
+        items[count++] = henka_scene_sprite2d_item(record,
+            henka_scene_make_entity(i,record->generation),&record->sprite2d);
+    }
     return HENKA_SUCCESS;
 }
 
@@ -4141,6 +4285,8 @@ henka_result henka_scene_set_environment(
 
     if (scene == NULL ||
         !henka_scene_cloud_validate(&environment.clouds) ||
+        !isfinite(environment.moon_dark_fraction) ||
+        environment.moon_dark_fraction < 0.0f || environment.moon_dark_fraction > 1.0f ||
         !isfinite(environment.aerial_perspective_density) ||
         environment.aerial_perspective_density < 0.0f ||
         environment.aerial_perspective_density > 0.1f ||
@@ -4270,7 +4416,7 @@ henka_result henka_scene_set_environment(
         scene->light_direction = direction;
         scene->light_color = environment.sun.color;
         scene->light_intensity = environment.sun.intensity *
-            (environment.sun.manual_direction ? 1.0f : fmaxf(elevation, 0.03f));
+            (environment.sun.manual_direction ? 1.0f : fmaxf(elevation, 0.0f));
     }
     if (scene->environment.moon.enabled && !scene->environment.moon.manual_direction)
     {
@@ -4375,6 +4521,34 @@ static float henka_scene_weather_mix_phase(float a, float b, float factor)
     return henka_scene_wrap_environment_phase((double)a + delta * (double)factor, 256.0);
 }
 
+static henka_scene_cloud_desc henka_scene_mix_clouds(
+    henka_scene_cloud_desc a,henka_scene_cloud_desc b,float factor)
+{
+    bool enabled_a=a.enabled,enabled_b=b.enabled;
+    if (factor==0.0f) return a;
+    if (factor==1.0f) return b;
+    if (henka_scene_cloud_is_empty(&a) && henka_scene_cloud_is_empty(&b)) return a;
+    if (henka_scene_cloud_is_empty(&a)) a=b;
+    if (henka_scene_cloud_is_empty(&b)) b=a;
+    if (!enabled_a) a.density=0.0f;
+    if (!enabled_b) b.density=0.0f;
+    return (henka_scene_cloud_desc){
+        enabled_a || enabled_b,
+        henka_scene_weather_mix(a.coverage,b.coverage,factor),
+        henka_scene_weather_mix(a.density,b.density,factor),
+        henka_scene_weather_mix(a.base_height,b.base_height,factor),
+        henka_scene_weather_mix(a.thickness,b.thickness,factor),
+        henka_scene_weather_mix(a.horizontal_scale,b.horizontal_scale,factor),
+        {henka_scene_weather_mix(a.wind.x,b.wind.x,factor),
+         henka_scene_weather_mix(a.wind.y,b.wind.y,factor)},
+        {henka_scene_weather_mix_phase(a.offset.x,b.offset.x,factor),
+         henka_scene_weather_mix_phase(a.offset.y,b.offset.y,factor)},
+        henka_scene_weather_mix(a.shadow_strength,b.shadow_strength,factor)};
+}
+static bool henka_scene_weather_cloud_valid(const henka_scene_cloud_desc* cloud,float aerial)
+{
+    return henka_scene_cloud_validate(cloud) && isfinite(aerial) && aerial>=0.0f && aerial<=0.1f;
+}
 henka_result henka_scene_blend_weather(
     henka_scene* scene,
     const henka_scene_environment_desc* from,
@@ -4382,67 +4556,18 @@ henka_result henka_scene_blend_weather(
     float factor)
 {
     henka_scene_environment_desc candidate;
-    henka_scene_cloud_desc a;
-    henka_scene_cloud_desc b;
-    bool enabled_a;
-    bool enabled_b;
-
-    if (scene == NULL || from == NULL || to == NULL ||
-        !isfinite(factor) || factor < 0.0f || factor > 1.0f ||
-        !henka_scene_cloud_validate(&from->clouds) ||
-        !henka_scene_cloud_validate(&to->clouds) ||
-        !isfinite(from->aerial_perspective_density) ||
-        !isfinite(to->aerial_perspective_density) ||
-        from->aerial_perspective_density < 0.0f || from->aerial_perspective_density > 0.1f ||
-        to->aerial_perspective_density < 0.0f || to->aerial_perspective_density > 0.1f)
+    if (scene==NULL || from==NULL || to==NULL || !isfinite(factor) ||
+        factor<0.0f || factor>1.0f ||
+        !henka_scene_weather_cloud_valid(&from->clouds,from->aerial_perspective_density) ||
+        !henka_scene_weather_cloud_valid(&to->clouds,to->aerial_perspective_density))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (scene->environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
+    if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         return HENKA_ERROR_INVALID_STATE;
-
-    candidate = scene->environment;
-    if (factor == 0.0f || factor == 1.0f)
-    {
-        const henka_scene_environment_desc* endpoint = factor == 0.0f ? from : to;
-        candidate.clouds = endpoint->clouds;
-        candidate.aerial_perspective_density = endpoint->aerial_perspective_density;
-        return henka_scene_set_environment(scene, candidate);
-    }
-
-    a = from->clouds;
-    b = to->clouds;
-    enabled_a = a.enabled;
-    enabled_b = b.enabled;
-    candidate.aerial_perspective_density = henka_scene_weather_mix(
-        from->aerial_perspective_density, to->aerial_perspective_density, factor);
-    if (henka_scene_cloud_is_empty(&a) && henka_scene_cloud_is_empty(&b))
-    {
-        candidate.clouds = a;
-        return henka_scene_set_environment(scene, candidate);
-    }
-
-    /* An unauthored endpoint borrows the other endpoint's valid spatial
-     * parameters; only its extinction fades in or out. */
-    if (henka_scene_cloud_is_empty(&a))
-        a = b;
-    if (henka_scene_cloud_is_empty(&b))
-        b = a;
-    if (!enabled_a)
-        a.density = 0.0f;
-    if (!enabled_b)
-        b.density = 0.0f;
-    candidate.clouds = (henka_scene_cloud_desc){
-        enabled_a || enabled_b,
-        henka_scene_weather_mix(a.coverage, b.coverage, factor),
-        henka_scene_weather_mix(a.density, b.density, factor),
-        henka_scene_weather_mix(a.base_height, b.base_height, factor),
-        henka_scene_weather_mix(a.thickness, b.thickness, factor),
-        henka_scene_weather_mix(a.horizontal_scale, b.horizontal_scale, factor),
-        {henka_scene_weather_mix(a.wind.x, b.wind.x, factor),
-         henka_scene_weather_mix(a.wind.y, b.wind.y, factor)},
-        {henka_scene_weather_mix_phase(a.offset.x, b.offset.x, factor),
-         henka_scene_weather_mix_phase(a.offset.y, b.offset.y, factor)},
-        henka_scene_weather_mix(a.shadow_strength, b.shadow_strength, factor)};
-    return henka_scene_set_environment(scene, candidate);
+    candidate=scene->environment;
+    candidate.clouds=henka_scene_mix_clouds(from->clouds,to->clouds,factor);
+    candidate.aerial_perspective_density=henka_scene_weather_mix(
+        from->aerial_perspective_density,to->aerial_perspective_density,factor);
+    return henka_scene_set_environment(scene,candidate);
 }
 
 henka_result henka_scene_get_environment(
@@ -4493,6 +4618,214 @@ henka_result henka_scene_advance_environment_time(
                 (double)environment.clouds.horizontal_scale, 256.0);
     }
     return henka_scene_set_environment(scene, environment);
+}
+
+static bool henka_scene_precipitation_unit(float value)
+{
+    return isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
+
+static bool henka_scene_precipitation_offset(henka_vec3 offset)
+{
+    return isfinite(offset.x) && offset.x >= 0.0f && offset.x < 256.0f &&
+        isfinite(offset.y) && offset.y >= 0.0f && offset.y < 256.0f &&
+        isfinite(offset.z) && offset.z >= 0.0f && offset.z < 256.0f;
+}
+
+static bool henka_scene_precipitation_valid(const henka_scene_precipitation_desc* value)
+{
+    return henka_scene_precipitation_unit(value->rain) &&
+        henka_scene_precipitation_unit(value->snow) &&
+        henka_scene_precipitation_unit(value->storm_strength) &&
+        isfinite(value->wind.x) && fabsf(value->wind.x) <= 100.0f &&
+        isfinite(value->wind.y) && fabsf(value->wind.y) <= 100.0f &&
+        henka_scene_precipitation_offset(value->rain_offset) &&
+        henka_scene_precipitation_offset(value->snow_offset) &&
+        isfinite(value->storm_phase) && value->storm_phase >= 0.0f &&
+        value->storm_phase < 16.0f;
+}
+
+henka_result henka_scene_set_precipitation(
+    henka_scene* scene, henka_scene_precipitation_desc precipitation)
+{
+    if (scene == NULL || !henka_scene_precipitation_valid(&precipitation))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!henka_scene_render_revision_available(scene))
+        return HENKA_ERROR_LIMIT;
+    scene->precipitation = precipitation;
+    henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_get_precipitation(
+    const henka_scene* scene, henka_scene_precipitation_desc* out_precipitation)
+{
+    if (scene == NULL || out_precipitation == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_precipitation = scene->precipitation;
+    return HENKA_SUCCESS;
+}
+
+static henka_vec3 henka_scene_precipitation_advance_offset(
+    henka_vec3 offset, henka_vec2 wind, double seconds, double fall_speed)
+{
+    return (henka_vec3){
+        henka_scene_wrap_environment_phase((double)offset.x + seconds * (double)wind.x, 256.0),
+        henka_scene_wrap_environment_phase((double)offset.y - seconds * fall_speed, 256.0),
+        henka_scene_wrap_environment_phase((double)offset.z + seconds * (double)wind.y, 256.0)};
+}
+
+henka_result henka_scene_advance_precipitation(
+    henka_scene* scene, float delta_seconds)
+{
+    henka_scene_precipitation_desc candidate;
+    if (scene == NULL || !isfinite(delta_seconds) ||
+        delta_seconds < -86400.0f || delta_seconds > 86400.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    candidate = scene->precipitation;
+    if (delta_seconds == 0.0f ||
+        (candidate.rain == 0.0f && candidate.snow == 0.0f && candidate.storm_strength == 0.0f))
+        return HENKA_SUCCESS;
+    if (candidate.rain > 0.0f)
+        candidate.rain_offset = henka_scene_precipitation_advance_offset(
+            candidate.rain_offset, candidate.wind, (double)delta_seconds, 18.0);
+    if (candidate.snow > 0.0f)
+        candidate.snow_offset = henka_scene_precipitation_advance_offset(
+            candidate.snow_offset, candidate.wind, (double)delta_seconds, 2.0);
+    if (candidate.storm_strength > 0.0f)
+        candidate.storm_phase = henka_scene_wrap_environment_phase(
+            (double)candidate.storm_phase + (double)delta_seconds, 16.0);
+    return henka_scene_set_precipitation(scene, candidate);
+}
+
+
+static bool henka_scene_weather_state_valid(const henka_scene_weather_state* state)
+{
+    return state!=NULL &&
+        henka_scene_weather_cloud_valid(&state->clouds,state->aerial_perspective_density) &&
+        henka_scene_precipitation_valid(&state->precipitation);
+}
+static henka_vec3 henka_scene_weather_offset_mix(henka_vec3 a,henka_vec3 b,float factor)
+{
+    return (henka_vec3){henka_scene_weather_mix_phase(a.x,b.x,factor),
+        henka_scene_weather_mix_phase(a.y,b.y,factor),
+        henka_scene_weather_mix_phase(a.z,b.z,factor)};
+}
+static float henka_scene_weather_storm_mix(float a,float b,float factor)
+{
+    double delta=(double)b-a;
+    if (delta>8.0) delta-=16.0;
+    else if (delta<-8.0) delta+=16.0;
+    return henka_scene_wrap_environment_phase((double)a+delta*factor,16.0);
+}
+static henka_scene_weather_state henka_scene_weather_interpolate(
+    const henka_scene_weather_state* a,const henka_scene_weather_state* b,float factor)
+{
+    henka_scene_weather_state result={0};
+    if (factor==0.0f) return *a;
+    if (factor==1.0f) return *b;
+    result.clouds=henka_scene_mix_clouds(a->clouds,b->clouds,factor);
+    result.aerial_perspective_density=henka_scene_weather_mix(
+        a->aerial_perspective_density,b->aerial_perspective_density,factor);
+    result.precipitation.rain=henka_scene_weather_mix(a->precipitation.rain,b->precipitation.rain,factor);
+    result.precipitation.snow=henka_scene_weather_mix(a->precipitation.snow,b->precipitation.snow,factor);
+    result.precipitation.wind=(henka_vec2){
+        henka_scene_weather_mix(a->precipitation.wind.x,b->precipitation.wind.x,factor),
+        henka_scene_weather_mix(a->precipitation.wind.y,b->precipitation.wind.y,factor)};
+    result.precipitation.rain_offset=henka_scene_weather_offset_mix(
+        a->precipitation.rain_offset,b->precipitation.rain_offset,factor);
+    result.precipitation.snow_offset=henka_scene_weather_offset_mix(
+        a->precipitation.snow_offset,b->precipitation.snow_offset,factor);
+    result.precipitation.storm_strength=henka_scene_weather_mix(
+        a->precipitation.storm_strength,b->precipitation.storm_strength,factor);
+    result.precipitation.storm_phase=henka_scene_weather_storm_mix(
+        a->precipitation.storm_phase,b->precipitation.storm_phase,factor);
+    return result;
+}
+henka_result henka_scene_weather_sample(const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick,henka_scene_weather_state* out)
+{
+    size_t lo=0U,hi=count;
+    uint64_t right_tick;
+    const henka_scene_weather_key* left;
+    const henka_scene_weather_key* right;
+    double fraction;
+    henka_scene_weather_state result;
+    if (keys==NULL || out==NULL || count==0U || count>HENKA_SCENE_MAX_WEATHER_KEYS ||
+        keys[0].tick!=0U || (loop_period && loop_period<=keys[count-1U].tick))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count;++i)
+        if (!henka_scene_weather_state_valid(&keys[i].state) ||
+            keys[i].curve<HENKA_SCENE_WEATHER_HOLD || keys[i].curve>HENKA_SCENE_WEATHER_SMOOTH ||
+            (i && keys[i-1U].tick>=keys[i].tick)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (loop_period) tick%=loop_period;
+    /* Upper bound identifies the outgoing segment, with exact authored
+     * keys and the clamped last sample handled without float arithmetic. */
+    while (lo<hi)
+    {
+        size_t mid=lo+(hi-lo)/2U;
+        if (keys[mid].tick<=tick) lo=mid+1U;
+        else hi=mid;
+    }
+    left=&keys[lo-1U];
+    if (tick==left->tick || left->curve==HENKA_SCENE_WEATHER_HOLD ||
+        (lo==count && !loop_period) || count==1U)
+    { *out=left->state; return HENKA_SUCCESS; }
+    right=lo<count ? &keys[lo] : &keys[0];
+    right_tick=lo<count ? right->tick : loop_period;
+    fraction=(double)(tick-left->tick)/(double)(right_tick-left->tick);
+    if (left->curve==HENKA_SCENE_WEATHER_SMOOTH)
+        fraction=fraction*fraction*(3.0-2.0*fraction);
+    result=henka_scene_weather_interpolate(&left->state,&right->state,(float)fraction);
+    if (!henka_scene_weather_state_valid(&result)) return HENKA_ERROR_NUMERIC_RANGE;
+    *out=result; return HENKA_SUCCESS;
+}
+static bool henka_scene_weather_equal(const henka_scene_weather_state* a,const henka_scene_weather_state* b)
+{
+    const henka_scene_cloud_desc* x=&a->clouds,*y=&b->clouds;
+    const henka_scene_precipitation_desc* p=&a->precipitation,*q=&b->precipitation;
+    return a->aerial_perspective_density==b->aerial_perspective_density &&
+        x->enabled==y->enabled && x->coverage==y->coverage && x->density==y->density &&
+        x->base_height==y->base_height && x->thickness==y->thickness && x->horizontal_scale==y->horizontal_scale &&
+        x->wind.x==y->wind.x && x->wind.y==y->wind.y && x->offset.x==y->offset.x &&
+        x->offset.y==y->offset.y && x->shadow_strength==y->shadow_strength &&
+        p->rain==q->rain && p->snow==q->snow && p->wind.x==q->wind.x && p->wind.y==q->wind.y &&
+        p->rain_offset.x==q->rain_offset.x && p->rain_offset.y==q->rain_offset.y &&
+        p->rain_offset.z==q->rain_offset.z && p->snow_offset.x==q->snow_offset.x &&
+        p->snow_offset.y==q->snow_offset.y && p->snow_offset.z==q->snow_offset.z &&
+        p->storm_strength==q->storm_strength && p->storm_phase==q->storm_phase;
+}
+henka_result henka_scene_get_weather(const henka_scene* scene,henka_scene_weather_state* out)
+{
+    if (scene==NULL || scene->destroyed || out==NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=(henka_scene_weather_state){scene->environment.clouds,
+        scene->environment.aerial_perspective_density,scene->precipitation};
+    return HENKA_SUCCESS;
+}
+henka_result henka_scene_apply_weather(henka_scene* scene,const henka_scene_weather_state* weather)
+{
+    henka_scene_weather_state current;
+    if (!henka_scene_weather_state_valid(weather) ||
+        henka_scene_get_weather(scene,&current)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
+        return HENKA_ERROR_INVALID_STATE;
+    if (henka_scene_weather_equal(&current,weather)) return HENKA_SUCCESS;
+    if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    /* All changed fields have already passed the same domain validators
+     * as the individual setters. No solar or derived light state changes. */
+    scene->environment.clouds=weather->clouds;
+    scene->environment.aerial_perspective_density=weather->aerial_perspective_density;
+    scene->precipitation=weather->precipitation;
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+henka_result henka_scene_apply_weather_track(henka_scene* scene,const henka_scene_weather_key* keys,
+    size_t count,uint64_t loop_period,uint64_t tick)
+{
+    henka_scene_weather_state sample;
+    henka_result result=henka_scene_weather_sample(keys,count,loop_period,tick,&sample);
+    return result==HENKA_SUCCESS ? henka_scene_apply_weather(scene,&sample) : result;
 }
 
 static henka_result henka_scene_validate_reflection_probe(

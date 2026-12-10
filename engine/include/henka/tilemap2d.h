@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <henka/math.h>
 #include <henka/result.h>
+#include <henka/scene2d_runtime.h>
+#include <henka/physics2d.h>
 
 #define HENKA_TILEMAP2D_CHUNK_SIDE 16
 #define HENKA_TILEMAP2D_CHUNK_CELLS 256U
@@ -47,5 +49,78 @@ henka_result henka_tilemap2d_query(const henka_tilemap2d* map, henka_tilemap2d_r
 /* Floor-based mapping: each cell covers [origin+n*size, origin+(n+1)*size). */
 henka_result henka_tilemap2d_world_to_cell(henka_vec2 world, henka_vec2 origin, henka_vec2 cell_size,
     int32_t* out_x, int32_t* out_y);
+
+
+/* Canonical versioned little-endian layer payload; no allocation or file I/O.
+ * Buffers, map storage and output size must be disjoint. NULL/0 measures.
+ * Insufficient capacity reports required size without writing bytes. */
+henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
+    size_t capacity, size_t* out_size);
+/* Replace an initialized layer only after validating the complete payload,
+ * canonical ordering, exact size and destination chunk capacity. */
+henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
+
+
+/* Resolved tile definitions are immutable and sorted by unique tile ID.
+ * Collision layer zero means noncolliding; trigger and one-way are mutually
+ * exclusive. A centered atlas pivot is required for cell-filling sprites. */
+typedef struct henka_tilemap2d_definition {
+    henka_tile2d_id tile;
+    henka_sprite2d_region region;
+    uint64_t texture_key, material_key;
+    uint32_t collision_layer;
+    bool trigger, one_way;
+} henka_tilemap2d_definition;
+typedef struct henka_tilemap2d_layout {
+    henka_vec2 origin, cell_size;
+    uint64_t id_base;
+} henka_tilemap2d_layout;
+/* IDs are stable by cell coordinate and caller-provided namespace base.
+ * Reserve a disjoint span of (2*COORD_LIMIT+1)^2 IDs per layer.
+ * Arrays and count must not alias map or definitions. NULL/0 counts only;
+ * invalid input or insufficient capacity never writes partial arrays. */
+henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, henka_physics2d_box* boxes, size_t capacity, size_t* out_count);
+
+
+/* Reversible compare-and-swap brush command. Entries must be unique and
+ * sorted by chunk Y, chunk X, local slot. before/after may be zero but must
+ * differ. All expected values and final capacity are checked before edits.
+ * Reverse applies the same command with expected and replacement swapped. */
+typedef struct henka_tilemap2d_edit {
+    int32_t x, y;
+    henka_tile2d_id before, after;
+} henka_tilemap2d_edit;
+henka_result henka_tilemap2d_apply_edits(henka_tilemap2d* map,
+    const henka_tilemap2d_edit* edits, size_t count, bool reverse);
+
+#define HENKA_TILEMAP2D_MAX_RULES 4096U
+/* Match the existing same-terrain adjacency mask without mutating terrain.
+ * Highest priority wins; equally ranked matches use positive relative
+ * weights and a reproducible coordinate/seed hash in authored rule order.
+ * No match returns the canonical terrain ID; empty cells return zero. */
+typedef struct henka_tilemap2d_rule {
+    henka_tile2d_id terrain, variant;
+    uint8_t required, forbidden;
+    int32_t priority;
+    uint32_t weight;
+} henka_tilemap2d_rule;
+henka_result henka_tilemap2d_resolve_variant(const henka_tilemap2d* map, int32_t x, int32_t y,
+    const henka_tilemap2d_rule* rules, size_t count, uint64_t seed, henka_tile2d_id* out_variant);
+
+
+/* Rules must be grouped by ascending terrain ID; authored order within
+ * each group is preserved. Visual variants never change collision IDs. */
+#define HENKA_TILEMAP2D_MAX_TERRAIN_RULES 256U
+henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    const henka_tilemap2d_rule* rules, size_t rule_count, uint64_t seed,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
 
 #endif

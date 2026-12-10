@@ -128,6 +128,180 @@ large_done:
             CHECK(memcmp(map.chunks[i].tiles,reference.chunks[i].tiles,sizeof(map.chunks[i].tiles)) == 0);
         }
     }
+
+    {
+        henka_tilemap2d restored, limited;
+        henka_tilemap2d_chunk restored_storage[4], limited_storage[1];
+        uint8_t bytes[128], copy[128], corrupt[128];
+        size_t length, length2;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,16,16,UINT64_MAX));
+        OK(henka_tilemap2d_set(&map,-16,-16,7));
+        OK(henka_tilemap2d_set(&map,-15,-16,8));
+        OK(henka_tilemap2d_set(&map,0,-16,9));
+        OK(henka_tilemap2d_encode(&map,NULL,0,&length));
+        CHECK(length == 76U);
+        memset(bytes,0xa5,sizeof(bytes));
+        CHECK(henka_tilemap2d_encode(&map,bytes,length-1,&length2) == HENKA_ERROR_LIMIT);
+        CHECK(length2 == length);
+        for (size_t i=0; i<sizeof(bytes); ++i) CHECK(bytes[i] == 0xa5);
+        OK(henka_tilemap2d_encode(&map,bytes,sizeof(bytes),&length));
+        CHECK(memcmp(bytes,"H2TM",4) == 0 && bytes[4] == 1 && bytes[8] == 4);
+        OK(henka_tilemap2d_init(&restored,restored_storage,4));
+        OK(henka_tilemap2d_set(&restored,100,100,42));
+        OK(henka_tilemap2d_decode(&restored,bytes,length));
+        CHECK(restored.count == 3);
+        OK(henka_tilemap2d_get(&restored,16,16,&id)); CHECK(id == UINT64_MAX);
+        OK(henka_tilemap2d_get(&restored,100,100,&id)); CHECK(id == 0);
+        OK(henka_tilemap2d_encode(&restored,copy,sizeof(copy),&length2));
+        CHECK(length2 == length && memcmp(bytes,copy,length) == 0);
+
+        /* Every truncated prefix, trailing data and malformed record fail
+         * without changing the existing layer. */
+        for (size_t i=0; i<length; ++i)
+            CHECK(henka_tilemap2d_decode(&restored,bytes,i) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_tilemap2d_decode(&restored,bytes,length+1) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); corrupt[4] = 2;
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memset(corrupt+12,255,4);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memset(corrupt+20,0,8);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memcpy(corrupt+28,corrupt+12,16);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        memcpy(corrupt,bytes,length); memcpy(corrupt+12,bytes+60,16);
+        CHECK(henka_tilemap2d_decode(&restored,corrupt,length) == HENKA_ERROR_INVALID_ARGUMENT);
+        OK(henka_tilemap2d_encode(&restored,copy,sizeof(copy),&length2));
+        CHECK(length2 == length && memcmp(bytes,copy,length) == 0);
+        OK(henka_tilemap2d_init(&limited,limited_storage,1));
+        OK(henka_tilemap2d_set(&limited,2,2,99));
+        CHECK(henka_tilemap2d_decode(&limited,bytes,length) == HENKA_ERROR_LIMIT);
+        OK(henka_tilemap2d_get(&limited,2,2,&id)); CHECK(id == 99 && limited.count == 1);
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_encode(&map,bytes,sizeof(bytes),&length)); CHECK(length == 12);
+        OK(henka_tilemap2d_decode(&restored,bytes,length)); CHECK(restored.count == 0);
+    }
+
+    {
+        const henka_tilemap2d_definition defs[] = {
+            {11,{32,16,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},7,0,1,false,false},
+            {22,{32,16,16,0,16,16,16.0f,{0.5f,0.5f},false,false,false},7,0,2,true,false},
+            {33,{32,16,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},7,0,0,false,false}
+        };
+        const henka_tilemap2d_layout layout = {{0,0},{2,2},1};
+        const henka_tilemap2d_rect rect = {-1,0,3,1};
+        henka_sprite2d_item items[3], before[3];
+        henka_physics2d_box boxes[3], prior[3];
+        henka_physics2d_motion motion;
+        size_t sprites, obstacles;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,-1,0,11));
+        OK(henka_tilemap2d_set(&map,0,0,22));
+        OK(henka_tilemap2d_set(&map,1,0,33));
+        memset(items,0,sizeof(items)); memcpy(before,items,sizeof(items));
+        CHECK(henka_tilemap2d_build_sprites(&map,rect,defs,3,layout,0,3,4,items,2,&sprites) == HENKA_ERROR_LIMIT);
+        CHECK(sprites == 3 && memcmp(items,before,sizeof(items)) == 0);
+        OK(henka_tilemap2d_build_sprites(&map,rect,defs,3,layout,0,3,4,items,3,&sprites));
+        CHECK(sprites == 3 && items[0].world.position.x == -1.0f &&
+            items[1].world.position.x == 1.0f && items[0].world.scale.x == 2.0f &&
+            items[0].layer == 3 && items[0].order == 4 && items[1].region.x == 16);
+        memset(boxes,0,sizeof(boxes)); memcpy(prior,boxes,sizeof(boxes));
+        CHECK(henka_tilemap2d_build_collision(&map,rect,defs,3,layout,boxes,1,&obstacles) == HENKA_ERROR_LIMIT);
+        CHECK(obstacles == 2 && memcmp(boxes,prior,sizeof(boxes)) == 0);
+        OK(henka_tilemap2d_build_collision(&map,rect,defs,3,layout,boxes,3,&obstacles));
+        CHECK(obstacles == 2 && boxes[0].id == items[0].entity_id &&
+            boxes[1].id == items[1].entity_id && boxes[1].trigger && boxes[1].layer == 2);
+        OK(henka_physics2d_move_box(boxes,obstacles,(henka_vec2){-1,5},
+            (henka_vec2){0.25f,0.25f},(henka_vec2){0,-10},1,false,&motion));
+        CHECK(motion.grounded && motion.ground_id == boxes[0].id && motion.position.y == 2.25f);
+        OK(henka_tilemap2d_build_sprites(&map,(henka_tilemap2d_rect){0,0,1,1},
+            defs,3,layout,0,3,4,items,3,&sprites));
+        CHECK(sprites == 1 && items[0].entity_id == boxes[1].id);
+        memcpy(before,items,sizeof(items)); memcpy(prior,boxes,sizeof(boxes));
+        OK(henka_tilemap2d_set(&map,1,0,44));
+        CHECK(henka_tilemap2d_build_sprites(&map,rect,defs,3,layout,0,3,4,items,3,&sprites) == HENKA_ERROR_ASSET_SOURCE);
+        CHECK(henka_tilemap2d_build_collision(&map,rect,defs,3,layout,boxes,3,&obstacles) == HENKA_ERROR_ASSET_SOURCE);
+        CHECK(memcmp(items,before,sizeof(items)) == 0 && memcmp(boxes,prior,sizeof(boxes)) == 0);
+    }
+
+    {
+        henka_tilemap2d_chunk single[1];
+        const henka_tilemap2d_edit move[] = {{-1,0,7,0},{0,0,0,9}};
+        const henka_tilemap2d_edit duplicate[] = {{-1,0,7,8},{-1,0,7,9}};
+        const henka_tilemap2d_edit over[] = {{0,0,0,9}};
+        OK(henka_tilemap2d_init(&map,single,1));
+        OK(henka_tilemap2d_set(&map,-1,0,7));
+        CHECK(henka_tilemap2d_apply_edits(&map,duplicate,2,false) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_tilemap2d_apply_edits(&map,over,1,false) == HENKA_ERROR_LIMIT);
+        OK(henka_tilemap2d_get(&map,-1,0,&id)); CHECK(id == 7 && map.count == 1);
+        OK(henka_tilemap2d_apply_edits(&map,move,2,false));
+        OK(henka_tilemap2d_get(&map,0,0,&id)); CHECK(id == 9 && map.count == 1);
+        CHECK(henka_tilemap2d_apply_edits(&map,move,2,false) == HENKA_ERROR_INVALID_STATE);
+        OK(henka_tilemap2d_apply_edits(&map,move,2,true));
+        OK(henka_tilemap2d_get(&map,-1,0,&id)); CHECK(id == 7 && map.count == 1);
+        OK(henka_tilemap2d_get(&map,0,0,&id)); CHECK(id == 0);
+    }
+    {
+        const henka_tilemap2d_rule rules[] = {
+            {7,70,0,0,0,1}, {7,71,2,1,5,1}, {7,72,2,1,5,3}, {7,73,3,0,10,1}
+        };
+        const henka_tilemap2d_rule invalid = {7,71,1,1,0,1};
+        size_t a = 0, b = 0;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,-1,0,7));
+        OK(henka_tilemap2d_resolve_variant(&map,-1,0,rules,4,0,&id)); CHECK(id == 70);
+        OK(henka_tilemap2d_set(&map,0,0,7));
+        for (uint64_t seed=0; seed<1000; ++seed)
+        {
+            henka_tile2d_id again;
+            OK(henka_tilemap2d_resolve_variant(&map,-1,0,rules,4,seed,&id));
+            OK(henka_tilemap2d_resolve_variant(&map,-1,0,rules,4,seed,&again));
+            CHECK(id == again && (id == 71 || id == 72));
+            if (id == 71) ++a; else ++b;
+        }
+        CHECK(a > 150 && a < 350 && a+b == 1000);
+        OK(henka_tilemap2d_set(&map,-1,1,7));
+        OK(henka_tilemap2d_resolve_variant(&map,-1,0,rules,4,0,&id)); CHECK(id == 73);
+        CHECK(henka_tilemap2d_resolve_variant(&map,-1,0,&invalid,1,0,&id) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(id == 73);
+        OK(henka_tilemap2d_resolve_variant(&map,-1,0,NULL,0,0,&id)); CHECK(id == 7);
+        OK(henka_tilemap2d_resolve_variant(&map,10,10,rules,4,0,&id)); CHECK(id == 0);
+    }
+
+    {
+        const henka_tilemap2d_definition defs[] = {
+            {7,{32,16,0,0,16,16,16.0f,{0.5f,0.5f},false,false,false},1,0,1,false,false},
+            {8,{32,16,16,0,16,16,16.0f,{0.5f,0.5f},false,false,false},1,0,0,false,false}
+        };
+        const henka_tilemap2d_rule rule = {7,8,2,0,1,1};
+        const henka_tilemap2d_rule invalid[] = {{8,7,0,0,0,1},{7,8,0,0,0,1}};
+        const henka_tilemap2d_layout layout = {{0,0},{1,1},1};
+        const henka_tilemap2d_rect rect = {-1,0,2,1};
+        henka_sprite2d_item items[2], saved_items[2];
+        henka_sprite2d_draw draws[2];
+        henka_sprite2d_batch batches[2];
+        henka_physics2d_box boxes[2];
+        henka_camera camera = {0};
+        const henka_camera2d_viewport viewport = {640,480};
+        size_t n, b, d;
+        OK(henka_tilemap2d_init(&map,storage,16));
+        OK(henka_tilemap2d_set(&map,-1,0,7));
+        OK(henka_tilemap2d_set(&map,0,0,7));
+        OK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,2,&rule,1,10,layout,0,0,0,items,2,&n));
+        CHECK(n == 2 && items[0].region.x == 16 && items[1].region.x == 0);
+        OK(henka_tilemap2d_build_collision(&map,rect,defs,2,layout,boxes,2,&b));
+        CHECK(b == 2 && boxes[0].id == items[0].entity_id);
+        camera.position.z = 10.0f; camera.near_plane = 0.1f; camera.far_plane = 100.0f;
+        camera.movement_speed = 5.0f; camera.fast_movement_multiplier = 2.0f;
+        OK(henka_camera2d_configure(&camera,viewport,(henka_vec2){0,0},4));
+        OK(henka_sprite2d_prepare(&camera,viewport,items,n,draws,batches,2,&d,&b));
+        CHECK(d == 2 && b == 1 && draws[0].vertices[0].uv.x == 0.5f);
+        memcpy(saved_items,items,sizeof(items));
+        CHECK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,1,&rule,1,10,layout,0,0,0,items,2,&n) == HENKA_ERROR_ASSET_SOURCE);
+        CHECK(henka_tilemap2d_build_terrain_sprites(&map,rect,defs,2,invalid,2,10,layout,0,0,0,items,2,&n) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(memcmp(saved_items,items,sizeof(items)) == 0);
+        OK(henka_tilemap2d_get(&map,-1,0,&id)); CHECK(id == 7);
+    }
     puts("Sparse tilemap, transactional editing, adjacency and 65536-cell fixture passed");
     return 0;
 }

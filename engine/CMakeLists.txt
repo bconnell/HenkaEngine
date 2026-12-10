@@ -2,11 +2,26 @@ add_library(henka_runtime STATIC
     src/core/math.c
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
+    src/scene/scene_animation2d.c
+    src/scene/animation2d_asset.c
+    src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
+    src/core/weather_track.c
+    src/core/solar_position.c
+    src/core/lunar_position.c
+    src/core/celestial_clock.c
+    src/core/celestial_asset.c
+    src/core/celestial_geometry.c
     src/core/physics.c
+    src/core/physics2d.c
+    src/core/physics2d_world.c
+    src/core/physics2d_checkpoint.c
+    src/core/physics2d_checkpoint_file.c
+    src/core/physics2d_tools.c
+    src/scene/controller2d_scene.c
     src/core/character_controller.c
     src/core/prefab.c
     src/core/result.c

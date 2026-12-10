@@ -640,6 +640,88 @@ static void henka_test_sandbox3d_object_authoring_triangulate_face(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_object_authoring_triangulates_closed_face(void)
+{
+    henka_engine_config config = {0};
+    const henka_authoring_mesh_desc desc = {64U, 128U, 64U, 8U};
+    henka_engine* engine = NULL;
+    henka_scene* scene = NULL;
+    henka_authoring_mesh* source = NULL;
+    sandbox3d_authoring_object* object = NULL;
+    henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_mesh_counts before;
+    henka_authoring_mesh_counts after;
+    uint32_t selected_id = HENKA_AUTHORING_INVALID_ID;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    bool passed = false;
+
+    config.application_name = "Henka Closed-Manifold Face Triangulation Test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.enable_vsync = false;
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_authoring_mesh_create_box(&desc, 2.0f, 2.0f, 2.0f, &source) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_id_at(source, 0U, &face_id) != HENKA_SUCCESS ||
+        henka_test_create_authoring_object_from_source(
+            engine, scene, source, "Closed-Manifold Triangulation", &entity, &object) !=
+            HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    henka_authoring_mesh_destroy(source);
+    source = NULL;
+    sandbox3d_authoring_object_set_selection_mode(
+        object, SANDBOX3D_AUTHORING_SELECTION_FACE);
+    if (sandbox3d_authoring_object_select_component(object, face_id, false) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    before = henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object));
+    if (before.vertices != 8U || before.edges != 12U || before.faces != 6U ||
+        sandbox3d_authoring_object_triangulate_selected_face(object) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    after = henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object));
+    if (after.vertices != before.vertices || after.edges != before.edges + 1U ||
+        after.faces != before.faces + 1U ||
+        henka_authoring_mesh_get_face(
+            sandbox3d_authoring_object_get_mesh(object), face_id) == NULL ||
+        henka_authoring_mesh_get_face(
+            sandbox3d_authoring_object_get_mesh(object), face_id)->corner_count != 3U ||
+        !henka_authoring_mesh_validate(sandbox3d_authoring_object_get_mesh(object)) ||
+        sandbox3d_authoring_object_get_selected_component_count(object) != 1U ||
+        sandbox3d_authoring_object_get_selected_component_at(object, 0U, &selected_id) !=
+            HENKA_SUCCESS || selected_id != face_id)
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_authoring_object_undo(object) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces !=
+            before.faces ||
+        sandbox3d_authoring_object_redo(object) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces !=
+            after.faces ||
+        !henka_authoring_mesh_validate(sandbox3d_authoring_object_get_mesh(object)))
+    {
+        goto cleanup;
+    }
+    passed = true;
+
+cleanup:
+    if (!passed)
+    {
+        (void)fprintf(stderr,
+            "closed-manifold Sandbox face triangulation, selection, or history failed\n");
+        ++g_henka_test_failures;
+    }
+    if (source != NULL) henka_authoring_mesh_destroy(source);
+    henka_test_destroy_authoring_object(scene, entity, object);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_object_authoring_poke_face(void)
 {
     henka_engine_config config = {0};
@@ -13353,6 +13435,7 @@ void henka_test_sandbox3d_object_authoring(void)
 {
     henka_test_sandbox3d_object_authoring_scene_policy();
     henka_test_sandbox3d_object_authoring_triangulate_face();
+    henka_test_sandbox3d_object_authoring_triangulates_closed_face();
     henka_test_sandbox3d_object_authoring_poke_face();
     henka_test_sandbox3d_modeling_operator_triangulate_face();
     henka_test_sandbox3d_modeling_operator_triangulate_faces();

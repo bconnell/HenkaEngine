@@ -424,6 +424,40 @@ henka_result henka_animation2d_step(const henka_animation2d_graph* graph,
     return HENKA_SUCCESS;
 }
 
+
+henka_result henka_scene_apply_sprite2d_sample(henka_scene* scene, henka_entity entity,
+    const henka_sprite2d_sample* sample, const henka_animation2d_region_binding* bindings,
+    size_t binding_count)
+{
+    henka_scene_sprite2d sprite;
+    henka_result result;
+    size_t lo=0U, hi=binding_count;
+    if (sample==NULL || sample->region_id==0U || bindings==NULL || binding_count==0U ||
+        binding_count>HENKA_ANIMATION2D_MAX_REGIONS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<binding_count;++i)
+    {
+        henka_sprite2d_quad quad;
+        if (!bindings[i].region_id || !bindings[i].texture_key ||
+            (i && bindings[i-1U].region_id>=bindings[i].region_id) ||
+            henka_sprite2d_build_quad(&bindings[i].region,&quad)!=HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    while (lo<hi)
+    {
+        size_t mid=lo+(hi-lo)/2U;
+        if (bindings[mid].region_id<sample->region_id) lo=mid+1U;
+        else hi=mid;
+    }
+    if (lo==binding_count || bindings[lo].region_id!=sample->region_id)
+        return HENKA_ERROR_ASSET_SOURCE;
+    result=henka_scene_get_entity_sprite2d(scene,entity,&sprite);
+    if (result!=HENKA_SUCCESS) return result;
+    sprite.region=bindings[lo].region;
+    sprite.texture_key=bindings[lo].texture_key;
+    return henka_scene_set_entity_sprite2d(scene,entity,&sprite);
+}
+
 static bool tint_valid(henka_vec4 t)
 {
     return t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f &&
@@ -450,6 +484,13 @@ static bool make_draw(const henka_sprite2d_item* item, size_t index, henka_sprit
     }
     return true;
 }
+henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item)
+{
+    henka_sprite2d_draw candidate;
+    return item != NULL && make_draw(item,0U,&candidate) ?
+        HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static int compare_draw(const void* a, const void* b)
 {
     const henka_sprite2d_draw* l = a; const henka_sprite2d_draw* r = b;
