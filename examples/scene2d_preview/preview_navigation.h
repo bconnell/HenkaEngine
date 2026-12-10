@@ -15,6 +15,7 @@ static inline bool preview_scale_pointer(float x,float y,int ww,int wh,int fw,in
 {
     if (!out || ww<=0 || wh<=0 || fw<=0 || fh<=0 || fw>16384 || fh>16384 ||
         !isfinite(x) || !isfinite(y)) return false;
+    if (inside && !(x>=0.0f && y>=0.0f && (double)x<ww && (double)y<wh)) return false;
     const double sx=(double)x*fw/ww,sy=(double)y*fh/wh;
     if (fabs(sx)>FLT_MAX || fabs(sy)>FLT_MAX) return false;
     const preview_pointer next={(float)sx,(float)sy};

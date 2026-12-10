@@ -19,6 +19,8 @@ int main(void)
     CHECK(p.x==-10.0f && p.y==30.0f);
     CHECK(!preview_scale_pointer(-1.0f,0.0f,100,100,200,300,true,&p));
     CHECK(!preview_scale_pointer(100.0f,0.0f,100,100,200,300,true,&p));
+    CHECK(!preview_scale_pointer(-FLT_TRUE_MIN,0.0f,16384,16384,1,1,true,&p));
+    CHECK(!preview_scale_pointer(0.0f,-FLT_TRUE_MIN,16384,16384,1,1,true,&p));
     CHECK(!preview_scale_pointer(0.0f,100.0f,100,100,200,300,true,&p));
     CHECK(!preview_scale_pointer(NAN,0.0f,100,100,200,300,false,&p));
     CHECK(!preview_scale_pointer(0.0f,INFINITY,100,100,200,300,false,&p));

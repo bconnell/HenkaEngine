@@ -3463,7 +3463,9 @@ static henka_result henka_scene_document_read_file(
         fclose(file);
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    if (fread(data, 1U, size, file) != size || fclose(file) != 0)
+    const size_t read_size = fread(data, 1U, size, file);
+    const int close_result = fclose(file);
+    if (read_size != size || close_result != 0)
     {
         henka_free(data);
         return HENKA_ERROR_PLATFORM;
