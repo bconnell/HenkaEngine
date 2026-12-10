@@ -2,7 +2,7 @@
 #include <henka/input.h>
 #include <henka/ui.h>
 #include <henka/sprite2d_renderer.h>
-#include "graph_draft.h"
+#include "graph_history.h"
 #include <henka/animation2d_asset.h>
 #include "numeric_fields.h"
 #include <inttypes.h>
@@ -35,12 +35,13 @@ typedef struct workbench {
     henka_sprite2d_item item;
     henka_sprite2d_draw draw;
     henka_sprite2d_batch batch;
-    graph_draft draft,undo;
-    size_t active,undo_active,selected,undo_selected;
+    graph_draft draft;
+    graph_history history;
+    size_t active,selected;
     unsigned char asset_bytes[GRAPH_DRAFT_MAX_BYTES];
-    uint64_t tick,undo_tick;
+    uint64_t tick;
     double fraction;
-    bool running,has_undo,warning;
+    bool running,warning;
     int view_width,view_height;
     char status[128],tick_text[32],duration_text[16];
 } workbench;
@@ -93,6 +94,11 @@ static bool seek(workbench* s,uint64_t tick,bool select_frame)
     else { pause_preview(s); report(s,"Preview failed",r); }
     return r==HENKA_SUCCESS;
 }
+static void record_history(workbench* s)
+{
+    const graph_history_entry entry={s->draft,s->active,s->selected,s->rule_index,s->tick};
+    graph_history_record(&s->history,&entry);
+}
 static bool publish_graph(workbench* s,const graph_draft* candidate,size_t active,size_t selected,const char* label)
 {
     if (!graph_draft_valid(candidate,4U) || active>=candidate->count || selected>=candidate->states[active].clip.count)
@@ -101,7 +107,7 @@ static bool publish_graph(workbench* s,const graph_draft* candidate,size_t activ
     const henka_result r=preview_graph(s,candidate,active,tick);
     if (r==HENKA_SUCCESS)
     {
-        s->undo=s->draft; s->undo_active=s->active; s->undo_selected=s->selected; s->undo_tick=s->tick; s->has_undo=true;
+        record_history(s);
         s->draft=*candidate; s->active=active; s->selected=selected; s->tick=tick; pause_preview(s); fields(s);
     }
     report(s,label,r);
@@ -113,20 +119,21 @@ static void publish(workbench* s,const clip_draft* candidate,size_t selected,con
     graph.states[s->active].clip=*candidate;
     publish_graph(s,&graph,s->active,selected,label);
 }
-static void undo_edit(workbench* s)
+static void read_rule_fields(workbench* s);
+static void move_history(workbench* s,bool redo)
 {
-    if (!s->has_undo) { report(s,"No history entry",HENKA_ERROR_INVALID_STATE); return; }
-    const henka_result r=preview_graph(s,&s->undo,s->undo_active,s->undo_tick);
+    const graph_history_entry* entry=graph_history_peek(redo?&s->history.redo:&s->history.undo);
+    if (!entry) { report(s,redo?"No redo entry":"No undo entry",HENKA_ERROR_INVALID_STATE); return; }
+    const henka_result r=preview_graph(s,&entry->draft,entry->active,entry->tick);
     if (r==HENKA_SUCCESS)
     {
-        const graph_draft prior=s->draft;
-        const size_t active=s->active,index=s->selected;
-        const uint64_t tick=s->tick;
-        s->draft=s->undo; s->active=s->undo_active; s->selected=s->undo_selected; s->tick=s->undo_tick;
-        s->undo=prior; s->undo_active=active; s->undo_selected=index; s->undo_tick=tick;
-        pause_preview(s); fields(s);
+        const graph_history_entry current={s->draft,s->active,s->selected,s->rule_index,s->tick};
+        (void)graph_history_move(&s->history,redo,&current);
+        s->draft=entry->draft; s->active=entry->active; s->selected=entry->selected;
+        s->rule_index=entry->rule_index; s->tick=entry->tick;
+        pause_preview(s); fields(s); read_rule_fields(s);
     }
-    report(s,"Undo / redo",r);
+    report(s,redo?"Redo graph":"Undo graph",r);
 }
 static void select_state(workbench* s,size_t active)
 {
@@ -258,13 +265,14 @@ static void clip_panel(henka_engine* engine,workbench* s)
     { clip_draft c=s->draft.states[s->active].clip; if (clip_draft_move(&c,s->selected,s->selected-1U)) publish(s,&c,s->selected-1U,"Frame moved"); }
     if (button(s,164,355,144,"right","Move later") && s->selected+1U<s->draft.states[s->active].clip.count)
     { clip_draft c=s->draft.states[s->active].clip; if (clip_draft_move(&c,s->selected,s->selected+1U)) publish(s,&c,s->selected+1U,"Frame moved"); }
-    if (button(s,12,388,144,"remove","Remove frame"))
+    if (button(s,12,388,112,"remove","Remove frame"))
     {
         clip_draft c=s->draft.states[s->active].clip;
         if (clip_draft_erase(&c,s->selected)) publish(s,&c,s->selected<c.count?s->selected:c.count-1U,"Frame removed");
         else report(s,"At least one frame required",HENKA_ERROR_INVALID_STATE);
     }
-    if (button(s,164,388,144,"undo","Undo / redo")) undo_edit(s);
+    if (button(s,132,388,84,"undo","Undo")) move_history(s,false);
+    if (button(s,224,388,84,"redo","Redo")) move_history(s,true);
     (void)snprintf(label,sizeof(label),"State %" PRIu64 " (%zu/%zu), rules %zu",
         s->draft.states[s->active].id,s->active+1U,s->draft.count,s->draft.rule_count);
     (void)henka_ui_label(s->ui,12,424,1,label);
@@ -330,9 +338,7 @@ static bool publish_rules(workbench* s,const graph_draft* candidate,size_t selec
     /* Rule-only edits preserve the exact clip cursor. */
     const henka_result r=preview_graph(s,candidate,s->active,s->tick);
     if (r!=HENKA_SUCCESS) { report(s,label,r); return false; }
-    s->undo=s->draft;
-    s->undo_active=s->active; s->undo_selected=s->selected;
-    s->undo_tick=s->tick; s->has_undo=true;
+    record_history(s);
     s->draft=*candidate; s->rule_index=selected;
     pause_preview(s); read_rule_fields(s); report(s,label,HENKA_SUCCESS);
     return true;
@@ -391,8 +397,8 @@ static void rules_panel(workbench* s)
         if (graph_draft_move_rule(&c,s->rule_index,s->rule_index+1U,4U))
             (void)publish_rules(s,&c,s->rule_index+1U,"Rule reordered");
     }
-    if (button(s,12,494,296,"rule_undo","Undo / redo graph") && clean_rules(s))
-    { undo_edit(s); read_rule_fields(s); }
+    if (button(s,12,494,144,"rule_undo","Undo graph") && clean_rules(s)) move_history(s,false);
+    if (button(s,164,494,144,"rule_redo","Redo graph") && clean_rules(s)) move_history(s,true);
 }
 static bool start_playback(workbench* s)
 {

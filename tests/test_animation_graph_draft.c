@@ -1,4 +1,4 @@
-#include "graph_draft.h"
+#include "graph_history.h"
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); return 1; } } while (0)
 static int test_rule_edits(void)
@@ -55,6 +55,54 @@ static int test_rule_edits(void)
     CHECK(graph_draft_remove(&d,2,4));
     return 0;
 }
+static graph_history history_fixture;
+static int test_history(void)
+{
+    henka_sprite2d_frame frames[]={{1,2},{2,3}};
+    henka_animation2d_state_def defs[]={{4,frames,1,HENKA_SPRITE2D_ONCE},{9,frames+1,1,HENKA_SPRITE2D_LOOP}};
+    henka_animation2d_transition rule={4,9,0,1,2,7,false};
+    const henka_animation2d_graph input={defs,2,&rule,1};
+    graph_history_entry current={0};
+    CHECK(graph_draft_import(&input,4,&current.draft));
+    graph_history* h=&history_fixture;
+    for (uint64_t cycle=0U;cycle<10000U;++cycle)
+    {
+        h->undo.start=h->undo.count=h->redo.start=h->redo.count=0U;
+        const uint64_t base=cycle*32U;
+        CHECK(!graph_history_move(h,false,&current));
+        for (uint64_t i=0U;i<12U;++i)
+        {
+            current.draft.rules[0].minimum_ticks=base+i;
+            current.tick=i;
+            graph_history_record(h,&current);
+        }
+        CHECK(h->undo.count==GRAPH_HISTORY_DEPTH && h->redo.count==0U);
+        current.draft.rules[0].minimum_ticks=base+12U;
+        current.tick=12U;
+        for (uint64_t i=12U;i>4U;--i)
+        {
+            const graph_history_entry* e=graph_history_peek(&h->undo);
+            CHECK(e && e->draft.rules[0].minimum_ticks==base+i-1U && e->tick==i-1U);
+            CHECK(graph_history_move(h,false,&current));
+            current=*e;
+        }
+        CHECK(!graph_history_move(h,false,&current));
+        for (uint64_t i=4U;i<12U;++i)
+        {
+            const graph_history_entry* e=graph_history_peek(&h->redo);
+            CHECK(e && e->draft.rules[0].minimum_ticks==base+i+1U && e->tick==i+1U);
+            CHECK(graph_history_move(h,true,&current));
+            current=*e;
+        }
+        CHECK(!graph_history_move(h,true,&current));
+        const graph_history_entry* e=graph_history_peek(&h->undo);
+        CHECK(e && graph_history_move(h,false,&current));
+        current=*e;
+        graph_history_record(h,&current);
+        CHECK(h->redo.count==0U && h->undo.count==GRAPH_HISTORY_DEPTH);
+    }
+    return 0;
+}
 int main(void)
 {
     henka_sprite2d_frame frames[]={{1,2},{2,3},{4,1}};
@@ -90,6 +138,7 @@ int main(void)
     CHECK(!graph_draft_duplicate(&d,0,4));
     CHECK(graph_draft_valid(&d,4));
     CHECK(test_rule_edits()==0);
-    puts("graph draft: 10000 state cycles and 10000 transition cycles; order, replacement, capacity and rollback passed");
+    CHECK(test_history()==0);
+    puts("graph draft: 10000 state cycles and 10000 transition cycles; 10000 history cycles; order, replacement, capacity and rollback passed");
     return 0;
 }
