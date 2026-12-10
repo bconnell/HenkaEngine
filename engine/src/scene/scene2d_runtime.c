@@ -579,3 +579,33 @@ henka_result henka_sprite2d_pick(const henka_camera* c,henka_camera2d_viewport v
     *out_draw_index=hit;
     return HENKA_SUCCESS;
 }
+
+henka_result henka_scene_pick_sprite2d(const henka_scene* scene,henka_camera2d_viewport v,
+    henka_vec2 screen,henka_sprite2d_item* items,henka_sprite2d_draw* draws,
+    henka_sprite2d_batch* batches,size_t capacity,size_t* required_count,henka_entity* out_entity)
+{
+    henka_camera camera;
+    size_t count=SIZE_MAX,draw_count,batch_count,hit;
+    if (!scene || !required_count || !out_entity || (const void*)required_count==(const void*)out_entity ||
+        capacity>HENKA_SPRITE2D_MAX_DRAWS || (capacity && (!items || !draws || !batches)) ||
+        !isfinite(screen.x) || !isfinite(screen.y)) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_scene_get_camera(scene,&camera);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!view_valid(&camera,v)) return HENKA_ERROR_INVALID_ARGUMENT;
+    r=henka_scene_collect_sprite2d(scene,capacity?items:NULL,capacity,&count);
+    if (r!=HENKA_SUCCESS && r!=HENKA_ERROR_LIMIT) return r;
+    if (r==HENKA_ERROR_LIMIT || count>capacity)
+    {
+        /* Collect may return LIMIT before measuring a scene over its absolute
+         * sprite limit. Do not read count unless it was initialized. */
+        if (count<=HENKA_SPRITE2D_MAX_DRAWS) *required_count=count;
+        return HENKA_ERROR_LIMIT;
+    }
+    r=henka_sprite2d_prepare(&camera,v,items,count,draws,batches,capacity,&draw_count,&batch_count);
+    if (r!=HENKA_SUCCESS) return r;
+    r=henka_sprite2d_pick(&camera,v,screen,draws,draw_count,&hit);
+    if (r!=HENKA_SUCCESS) return r;
+    *required_count=count;
+    *out_entity=hit==SIZE_MAX?HENKA_INVALID_ENTITY:draws[hit].entity_id;
+    return HENKA_SUCCESS;
+}
