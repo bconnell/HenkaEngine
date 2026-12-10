@@ -61,7 +61,10 @@ int main(void)
     CHECK(henka_star_catalog_asset_encode(large,2,bytes,sizeof(bytes),&n)==HENKA_ERROR_INVALID_ARGUMENT && n==99);
     large[1].id=2; large[1].magnitude=NAN;
     CHECK(henka_star_catalog_asset_encode(large,2,bytes,sizeof(bytes),&n)==HENKA_ERROR_INVALID_ARGUMENT && n==99);
-    f=open_test(path,"wbx"); CHECK(f); own_path=true; {int rc=fclose(f);f=NULL;CHECK(rc==0);}
+    CHECK(henka_star_catalog_asset_create(input,3,".",path,bytes,sizeof(bytes))==HENKA_SUCCESS);own_path=true;
+    CHECK(henka_star_catalog_asset_create(input,2,".",path,bytes,sizeof(bytes))==HENKA_ERROR_PLATFORM);
+    CHECK(henka_star_catalog_asset_load(".",path,bytes,sizeof(bytes),out,3,&k)==HENKA_SUCCESS && k==3);
+    for (size_t i=0;i<3;++i) CHECK(equal(&out[i],&input[i]));
     CHECK(henka_star_catalog_asset_save(input,3,".",path,bytes,sizeof(bytes))==HENKA_SUCCESS);
     f=open_test(temp,"wbx"); CHECK(f); own_temp=true; CHECK(fputc(73,f)==73); {int rc=fclose(f);f=NULL;CHECK(rc==0);}
     CHECK(henka_star_catalog_asset_save(input,2,".",path,bytes,sizeof(bytes))==HENKA_ERROR_PLATFORM);
@@ -73,7 +76,7 @@ int main(void)
     f=open_test(path,"ab");CHECK(f && fputc(1,f)==1);{int rc=fclose(f);f=NULL;CHECK(rc==0);}
     CHECK(henka_star_catalog_asset_load(".",path,bytes,sizeof(bytes),out,3,&k)==HENKA_ERROR_LIMIT);
     for (size_t i=0;i<3;++i) CHECK(equal(&out[i],&input[i]));
-    puts("HSTR: 65536-entry round trip, 800 bit flips, 100 truncated prefixes, bounds, alias and filesystem checks passed");
+    puts("HSTR: 65536-entry round trip, 800 bit flips, 100 truncated prefixes, bounds, alias, exclusive publication and filesystem checks passed");
     result=0;
 cleanup:
     if (f) (void)fclose(f);

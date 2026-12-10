@@ -20,6 +20,7 @@ endif()
 
 option(HENKA_BUILD_TESTS "Build Henka Engine tests." ON)
 option(HENKA_BUILD_EXAMPLES "Build Henka Engine example applications." ON)
+option(HENKA_BUILD_STAR_CATALOG_IMPORT "Build the headless astronomical CSV importer." OFF)
 option(HENKA_BUILD_ANIMATION_WORKBENCH "Build the experimental 2D animation authoring workbench." OFF)
 option(HENKA_BUILD_CLIENT "Build the graphical Henka client and compatibility target." ON)
 option(HENKA_BUILD_DEDICATED_SERVER "Build the renderer-free dedicated server." ON)
@@ -281,6 +282,10 @@ if(HENKA_ENABLE_LUA)
 endif()
 
 add_subdirectory(engine)
+
+if(HENKA_BUILD_STAR_CATALOG_IMPORT)
+    add_subdirectory(examples/star_catalog_import)
+endif()
 
 if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
     add_subdirectory(examples/sandbox3d)

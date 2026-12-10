@@ -1635,3 +1635,16 @@ if(HENKA_TEST_NAMES)
             WORKING_DIRECTORY "${HENKA_TEST_WORKING_DIRECTORY}"
             TIMEOUT 300)
 endif()
+
+add_executable(henka_file_publish_new_tests test_file_publish_new.c)
+target_link_libraries(henka_file_publish_new_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_file_publish_new_tests)
+add_test(NAME henka_file_publish_new_tests COMMAND henka_file_publish_new_tests)
+
+add_executable(henka_star_catalog_csv_tests ../examples/star_catalog_import/test_star_catalog_csv.c)
+target_link_libraries(henka_star_catalog_csv_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_csv_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_csv_tests)
+add_test(NAME henka_star_catalog_csv_tests COMMAND henka_star_catalog_csv_tests)

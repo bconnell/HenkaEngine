@@ -86,3 +86,5 @@ every ten seconds. Capture and smoke modes do not schedule this persistence;
 external games still need their own save policy and broader scheduling model.
 
 External games should define their own save policy, migration strategy, backup behavior, and data layout. The current Henka layer is a hardened local foundation. It is not a complete save system for shipped games.
+
+The shared create-only publication primitive publishes an already complete, closed, caller-owned regular file by a same-filesystem hard link. A pre-existing destination is never replaced. The prepared name remains caller-owned and is removed by the caller; after publication its content must not be modified. Filesystems without hard-link support fail closed. This protects visibility of complete files, not power-loss durability or untrusted-root symlink confinement. A cleanup failure can leave the owned temporary name; existing temporary collision guards prevent unsafe retry. The actual POSIX primitive and exclusive publication regression were executed under GCC C17 strict warnings, ASan and UBSan; Windows native execution is pending.

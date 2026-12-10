@@ -17,6 +17,10 @@ henka_result henka_star_catalog_asset_decode(const void* bytes, size_t size,
  * publishes decoded entries on success, and may change scratch on failure. */
 henka_result henka_star_catalog_asset_save(const henka_star_catalog_entry* entries,
     size_t count, const char* root, const char* relative, void* scratch, size_t capacity);
+/* Create-only publication; fails if the destination exists or the filesystem
+ * cannot atomically publish a new link. No partially written destination. */
+henka_result henka_star_catalog_asset_create(const henka_star_catalog_entry* entries,
+    size_t count, const char* root, const char* relative, void* scratch, size_t capacity);
 henka_result henka_star_catalog_asset_load(const char* root, const char* relative,
     void* scratch, size_t scratch_capacity, henka_star_catalog_entry* entries,
     size_t capacity, size_t* out_count);

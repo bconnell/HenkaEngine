@@ -500,3 +500,5 @@ confirmation; the script does not discover active processes itself.
 The command removes the exact generated build root selected for the current checkout. It
 preserves package output and package-local Sandbox settings; use the package
 lifecycle controls only when package retention requirements permit cleanup.
+
+The headless astronomical catalog importer is opt-in with `-DHENKA_BUILD_STAR_CATALOG_IMPORT=ON`, independent of the graphical client. Build target `henka_star_catalog_import`; invoke `henka_star_catalog_import <project-root> <source.csv> <destination.hstr> [--replace]`. CSV must use the exact header `id,ra_degrees,dec_degrees,magnitude` and J2000 coordinates. Default publication refuses existing destinations; explicit replacement is atomic. See advanced sky/weather staging for data bounds, source provenance and uncompleted renderer integration.

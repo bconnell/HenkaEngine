@@ -105,8 +105,8 @@ static FILE* open_file(const char* path,const char* mode)
     return fopen(path,mode);
 #endif
 }
-henka_result henka_star_catalog_asset_save(const henka_star_catalog_entry* entries,
-    size_t count,const char* root,const char* relative,void* scratch,size_t capacity)
+static henka_result save_asset(const henka_star_catalog_entry* entries,
+    size_t count,const char* root,const char* relative,void* scratch,size_t capacity,bool replace)
 {
     static const char suffix[]=".hstr-tmp";
     char *path=NULL,*temporary=NULL,*relative_temp=NULL;
@@ -132,13 +132,23 @@ henka_result henka_star_catalog_asset_save(const henka_star_catalog_entry* entri
     owns=true;
     if (fwrite(scratch,1U,size,file)!=size || fflush(file)!=0) {r=HENKA_ERROR_PLATFORM;goto cleanup;}
     if (fclose(file)!=0) {file=NULL;r=HENKA_ERROR_PLATFORM;goto cleanup;}
-    file=NULL; r=henka_file_atomic_replace(temporary,path);
-    if (r==HENKA_SUCCESS) owns=false;
+    file=NULL; r=replace?henka_file_atomic_replace(temporary,path):henka_file_publish_new(temporary,path);
+    if (r==HENKA_SUCCESS && replace) owns=false;
 cleanup:
     if (file) (void)fclose(file);
     if (owns) (void)remove(temporary);
     henka_free(relative_temp); henka_free(temporary); henka_free(path);
     return r;
+}
+henka_result henka_star_catalog_asset_save(const henka_star_catalog_entry* entries,
+    size_t count,const char* root,const char* relative,void* scratch,size_t capacity)
+{
+    return save_asset(entries,count,root,relative,scratch,capacity,true);
+}
+henka_result henka_star_catalog_asset_create(const henka_star_catalog_entry* entries,
+    size_t count,const char* root,const char* relative,void* scratch,size_t capacity)
+{
+    return save_asset(entries,count,root,relative,scratch,capacity,false);
 }
 henka_result henka_star_catalog_asset_load(const char* root,const char* relative,
     void* scratch,size_t scratch_capacity,henka_star_catalog_entry* entries,size_t capacity,size_t* out_count)
