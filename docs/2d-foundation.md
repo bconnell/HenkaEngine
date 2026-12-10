@@ -1,6 +1,12 @@
 # 2D foundations
 
-Henka includes reusable 2D building blocks for XY transforms and sprite geometry, orthographic camera math, timed atlas clips, CPU sprite preparation, and sparse tilemap data. These APIs are foundations; they do not yet provide a complete first-class 2D game creation and runtime workflow.
+The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches are not production editor modes. Scene Document sprite/tilemap authoring, managed asset bindings, transition editing, automatic Play integration, picking, mixed-dimensional composition, and packaged/external 2D acceptance remain open.
+
+## Current integration boundary
+
+The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
+
+The detailed sections below preserve the chronological implementation and isolated evidence record. Statements that native or hosted validation was pending refer to those historical staging candidates; the consolidated registered tests have since passed the cited PR gate. Later sections supersede earlier missing-feature descriptions. Optional workbench builds and production editor integration are not inferred from that result.
 
 ## Coordinate and sprite geometry contracts
 

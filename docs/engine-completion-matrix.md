@@ -1,6 +1,6 @@
-# 3D Engine Completion Matrix
+# Engine Completion Matrix
 
-This matrix records the current 3D engine boundary across the production
+This matrix records the current engine boundary across the production
 implementation, public APIs, editor paths, persistence, runtime use,
 packaging, and executable validation. It is an evidence summary, not a claim
 that every future engine feature is complete.
@@ -31,8 +31,10 @@ inside the declared scope does lower it.
 
 ## Current closure blockers
 
-These are the material open items that currently prevent the 3D completion gate
-from closing:
+These are material open items that prevent full product completion:
+
+- **2D:** dedicated runtime systems are present; production editor, Scene Document, Play and package integration remain open.
+- **Sky and weather:** runtime and asset foundations are integrated; production authoring, orchestration and device acceptance remain open.
 
 - **Editor workspace:** bundled scalable typography and persisted editor scale
   are implemented; broader desktop usability, long-label presentation, dense
@@ -42,6 +44,10 @@ from closing:
 - **Cross-subsystem completion:** hierarchy, broader persistence,
   project/external-project workflows, and complete runtime/package coverage
   remain foundations rather than closed product workflows.
+
+## Consolidated validation evidence
+
+The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
 
 ## Current matrix
 
@@ -70,7 +76,7 @@ from closing:
 | Diagnostics and validation | CTest executable regressions, repository/public-content/integrity gates, package provenance, application-local automation, and visual-evidence capture | `tests/`, `scripts/check_*`, `scripts/test_*`, `scripts/materialize_exact_candidate_windows.ps1`; exact publication validation | Exact candidate can be materialized from Git object state and tested independently; human visual QA remains authoritative for perceptual claims | **Available within Windows validation scope** | More complete semantic visual coverage and broader non-Windows validation remain open. |
 | MCP and semantic automation | Current Sandbox MCP/stdio and application-local semantic action scope used for deterministic QA and inspection | `examples/sandbox3d/mcp_server.c`, MCP headers/tests, MCP scripts | Current scope is executable and testable; no new MCP surface is implied by this matrix | **Foundation (frozen)** | Freeze remains in force until the 3D completion audit identifies a necessary product gap. |
 | 2.5D | Camera presets, orthographic framing/zoom, stable vertical basis, and Sandbox persistence | Camera APIs/tests and Sandbox camera tools | Current camera foundation is usable in the 3D editor | **Foundation** | First-class 2.5D remains deferred until the current general 3D and first-class 2D completion boundaries have closed. |
-| 2D | XY transforms, sprite geometry, orthographic camera helpers, timed atlas clips, CPU sprite preparation, and sparse tilemap data | Public scene2d, sprite2d, scene2d_runtime, and tilemap2d APIs with their runtime implementations and tests | Standalone APIs and tests exist; a complete scene-owned asset, persistence, editor, GPU-rendering, Play, and package workflow is not available | **Foundation** | First-class 2D integration remains queued after the general 3D completion boundary; existing foundations do not close that workflow. |
+| 2D | XY transforms, canonical sprite components and GPU queue, camera helpers, fixed-tick animation, sparse tile layers, planar controllers, convex physics and joints | `scene2d_runtime.h`, `sprite2d_renderer.h`, `animation2d_asset.h`, `tilemap2d.h`, `physics2d_world.h`, `physics2d_tools.h`; registered runtime/renderer tests | H2TM layer, HAG2 graph and H2PW checkpoint formats; explicit scene linkage and rendering; optional workbenches are not packaged production editor workflows | **Foundation** | Complete asset-manager bindings, Scene Document authoring, editor history, Play orchestration, mixed-dimensional rendering and end-to-end package/external acceptance. |
 | Animation and character production | No complete rigging, skinning, animation authoring, or runtime production workflow | Public headers and roadmap references are foundation hooks, not completion evidence | No complete persistence/editor/package chain exists | **Planned** | Requires a deliberate production asset and runtime animation campaign. |
 
 The Native modeling row's bounded boundary-fill scope includes one or more
@@ -127,7 +133,7 @@ scope are future expansion and do not change the status of this boundary.
 | Geometry submission and draw state | Runtime scene meshes, indexed parts, depth/cull/blend state, scene viewport targets, and terrain draw submission | `renderer_opengl.c`; mesh/renderer tests; packaged Sandbox startup and scene rendering | **Available within OpenGL scope** | Broader geometry-quality and modeling claims remain owned by the authoring/assets rows. |
 | PBR material evaluation | Bounded base color, metallic/roughness, normal, occlusion, emission, transmission, clearcoat, sheen, and subsurface inputs in the Rendered path | `assets/shaders/basic_lit.frag`; shader contracts and material tests; packaged material/reference paths | **Available within bounded Rendered evaluation scope** | Material authoring, texture generation quality, and broader probe/post-processing workflows remain with Assets/Materials and later expansion rows. |
 | Direct lighting and shadows | Scene directional, local spot, point, and bounded near/cascade shadow paths with PCF and contact response | `basic_lit.frag`; `renderer_opengl.c`; shadow tests and packaged shadow evidence | **Available within bounded scope** | Broader lighting authoring and visual-quality expansion remain open; the repaired near-directional regression must remain protected. |
-| Environment, IBL, and reflection probes | Scene sky/environment, HDR-to-cubemap conversion, irradiance, prefiltered specular, BRDF LUT, bounded local probes, distinct source/destination probe-prefilter resources, and probe blending | `henka_opengl_build_ibl_resources`; OpenGL probe-prefilter path; IBL shader contracts; IBL/probe tests and diagnostic captures | **Available within bounded Windows/OpenGL scope** | The historical localized reflection-knot regression remains protected and is not reproduced on exact current main. Probe-grid authoring, broader HDRI workflows, and other backends remain future expansion. |
+| Environment, IBL, and reflection probes | Scene sky/environment, HDR conversion, irradiance, prefiltered specular, BRDF LUT, local probes and blending, procedural clouds, live IBL, approximate solar/lunar light, phase and shared stars | `henka_opengl_build_ibl_resources`; OpenGL sky/probe paths; IBL/probe/sky tests and diagnostic captures | **Available within bounded Windows/OpenGL scope** | Advanced sky authoring, clock and weather track binding, star orientation, calibrated scattering, probe-grid authoring, representative GPU timing and other backends remain open. |
 | Post-processing and reconstruction | HDR target, bloom, tone mapping, AO, SSGI, SSR, motion/reactive inputs, temporal history, and bounded fallback behavior | `henka_opengl_present_hdr`; embedded post shaders; post-effect tests and diagnostics | **Available within bounded packaged OpenGL scope** | Advanced reconstruction, broader effect authoring, and cross-backend presentation remain future expansion. |
 | Texture, color, and sampling | Bounded OpenGL texture formats, color-space descriptors, mip/filter/wrap state, anisotropy, and material texture binding | `engine/include/henka/texture.h`; `texture.c`; OpenGL texture upload path; texture/material tests | **Available within bounded texture scope** | High-resolution residency, broader compressed-format coverage, and material-detail quality remain open expansions. |
 | Renderer resource lifetime and resize | Transactional IBL/HDR/bloom/temporal/probe target creation, failure fallback, deletion, memory accounting, and viewport-driven recreation | `renderer_opengl.c`; renderer diagnostics; resize, failure, probe, and package smoke coverage | **Available within bounded OpenGL scope** | Longer-duration soak and device-loss recovery remain broader platform-hardening work. |

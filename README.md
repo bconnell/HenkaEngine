@@ -10,7 +10,7 @@ rendering, physics, Audio foundations, modeling and content authoring,
 asset/material workflows, persistence, external-project support, and existing
 camera-side 2.5D foundations.
 
-> **Project status:** Henka is an early-stage engine foundation. The active product sequence is to complete the current general 3D engine boundary first. First-class 2D follows that closure, then first-class 2.5D on the same shared architecture. The repository's Sandbox is the engine sample and QA target. Games built with Henka live in separate repositories.
+> **Project status:** Henka is an early-stage engine with integrated 3D and bounded 2D runtime foundations. Current work prioritizes completing the 2D product workflow, advanced sky and weather, native modeling, and remaining general game-authoring dependencies. First-class 2.5D will compose the mature shared systems. The repository's Sandbox is the engine sample and QA target. Games built with Henka live in separate repositories.
 
 ## At a glance
 
@@ -23,7 +23,7 @@ camera-side 2.5D foundations.
 | Future renderer direction | Vulkan / Direct3D 12 / Metal through backend isolation |
 | Editor | Native integrated workspace |
 | Game project boundary | Separate external projects supported through validated templates |
-| Dimensional roadmap | Complete current 3D boundary → first-class 2D → first-class 2.5D |
+| Dimensional roadmap | Complete 2D and remaining 3D workflows → integrated 2.5D |
 | License | MIT |
 
 Integrated authoring is underway alongside runtime and workspace hardening. The
@@ -45,6 +45,8 @@ runtime, packaging, and external-project validation.
 - Terrain streaming, editing, persistence, material layers, and collision ownership
 - Bounded rigid-body physics with Sandbox inspection
 - Bounded game-audio foundation with buses, spatial emitters, scene/Play integration, SDL3 output, and external public-API validation
+- Scene-owned 2D sprites, ordered GPU submission, tile layers, fixed-tick animation and planar physics foundations
+- Procedural sky, deterministic weather tracks and approximate astronomical clock foundations
 - Perspective, side, top-down, and isometric 2.5D camera foundations
 - Headless/dedicated-server and external-project template foundations
 - Provenanced, packaged Windows Sandbox builds
@@ -70,7 +72,7 @@ runtime, packaging, and external-project validation.
 | External projects | Foundation | Current separate game/server templates with Windows validation |
 | Game authoring | Foundation | Persistent scene names; New Scene; Save/Save As; Open with a refreshable, paginated project `.hscene` catalog with live path filtering and manual relative-path entry; move saved scenes to unused project-relative paths with manifest rollback; duplicate saved scenes without changing the active scene; delete a selected inactive, non-startup saved scene after confirmation; choose the project startup scene independently from Open Scene; Reload; Save/Discard/Cancel for dirty scene, Terrain, and project startup-scene settings during transitions and window close; isolated runtime Play scenes |
 | Prefabs | Available | Bounded reusable `.hprefab` capture/save/load/update, editor Create/Place/Update From Selected/Apply/Revert/Unpack/Delete workflow, durable supported instance overrides, and packaged/external public-API proof |
-| 2D | Foundation | XY transforms and sprite geometry, orthographic camera helpers, timed atlas clips, CPU sprite preparation, and sparse tilemap data are available; dedicated rendering and complete scene/editor/runtime workflows remain open |
+| 2D | Foundation | Scene-owned sprites, explicit GPU submission, camera helpers, HAG2 animation graphs, H2TM tile layers, planar controllers, convex rigid-body simulation and H2PW checkpoints; complete editor, Play and package workflow remains open |
 | Audio | Available | Bounded resident/streamed PCM WAV, Ogg Vorbis, MP3, and FLAC playback, fixed voices, bus gains, entity spatialization, deterministic stereo PCM mixing, authored listener/editor controls, supported Lua/HenkaScript controls, and caller-pumped SDL3 output/recovery |
 | Scripting/behaviors | In Progress | Current bounded HenkaScript/Lua lifecycle adapters, Scene Document binding, Play dispatch, persistence, and cross-language events |
 
@@ -159,9 +161,7 @@ The current 2.5D foundation is camera-side:
 - Isometric
 - Orthographic zoom
 
-These presets are available within the 3D editor. First-class 2.5D is planned
-after general 3D and first-class 2D support. Sprites, texture regions, layered depth, parallax, animation, and
-movement constraints remain future work. See [docs/terrain.md](docs/terrain.md)
+These presets are available within the 3D editor. Dedicated 2D sprite, texture-region, animation, camera and physics foundations are implemented separately. Integrated 2.5D rendering, layered depth, parallax and movement constraints remain open. See [docs/terrain.md](docs/terrain.md)
 and [docs/roadmap.md](docs/roadmap.md).
 
 ## Platform direction
@@ -243,9 +243,9 @@ current public Audio workflow. Complete game project serialization remains futur
 ### Start here
 
 - [Detailed current capabilities](docs/current-capabilities.md)
-- [3D engine completion matrix](docs/engine-completion-matrix.md)
+- [Engine completion matrix](docs/engine-completion-matrix.md)
 - [Roadmap](docs/roadmap.md)
-- [Post-3D dimensional roadmap](docs/roadmap-next-phases.md)
+- [Dimensional expansion roadmap](docs/roadmap-next-phases.md)
 - [Architecture](docs/architecture.md)
 - [Building and validation](docs/building.md)
 - [Documentation presentation standard](docs/documentation-style.md)
@@ -258,6 +258,9 @@ current public Audio workflow. Complete game project serialization remains futur
 - [Model loading](docs/model-loading.md)
 - [Terrain](docs/terrain.md)
 - [Physics](docs/physics.md)
+- [2D runtime and authoring foundations](docs/2d-foundation.md)
+- [2D animation graph assets](docs/animation2d-asset.md)
+- [Advanced sky and weather](docs/advanced-sky-weather.md)
 - [Audio runtime](docs/audio.md)
 - [MCP QA harness](docs/mcp-qa-harness.md)
 - [Editor controls and Sandbox help](docs/editor-controls.md) · [offline help](docs/help/sandbox3d.md)
@@ -301,15 +304,7 @@ contracts owned by the linked documentation above.
 
 ## Roadmap
 
-The current focus is a practical 3D game-authoring workflow: multi-scene project
-management, the remaining unsaved-change cases, hierarchy and object
-organization, remaining component-authoring workflows, and editor usability.
-Other unfinished 3D capabilities remain tracked in the
-[completion matrix](docs/engine-completion-matrix.md).
-
-First-class 2D follows completion of the general 3D boundary, and first-class
-2.5D follows the mature 2D foundation. See the [roadmap](docs/roadmap.md) for
-the current direction and remaining work.
+The current focus is a practical game-authoring workflow across dimensions. Complete the 2D editor/runtime/persistence/package boundary, advance sky and weather authoring, then complete native modeling and remaining content/gameplay dependencies. Keep existing 3D workflows and regression evidence intact. See the [completion matrix](docs/engine-completion-matrix.md) and [roadmap](docs/roadmap.md) for remaining acceptance requirements. Integrated first-class 2.5D remains a later closure goal.
 
 ## Support Henka Engine
 

@@ -2,7 +2,7 @@
 
 This is the detailed, code-backed inventory for the current Henka Engine checkout. It records implemented foundations and their boundaries without turning the public README into an implementation ledger.
 
-README capability statuses are maintained in the small public contract at [capability-statuses.tsv](capability-statuses.tsv); each entry names the authoritative section below. The cross-path evidence summary is maintained in the [3D engine completion matrix](engine-completion-matrix.md).
+README capability statuses are maintained in the small public contract at [capability-statuses.tsv](capability-statuses.tsv); each entry names the authoritative section below. The cross-path evidence summary is maintained in the [engine completion matrix](engine-completion-matrix.md).
 
 > **Reading rule:** This document separates implemented capability from incomplete or planned work. A long list of foundations does not imply production readiness.
 
@@ -49,7 +49,7 @@ See [architecture.md](architecture.md), [runtime-foundations.md](runtime-foundat
 
 - The Sandbox exposes Wireframe, Solid, Material Preview, and Rendered Scene View policies through the OpenGL renderer path.
 - Rendered mode consumes imported PBR materials, scene lighting, HDR targets, bounded environment/IBL fallbacks, directional and bounded local-light shadows, fog, bloom, tone mapping, AO, and a temporal reconstruction foundation.
-- Scene-owned render settings, environment, value-owned local lights, and reflection probes persist through the supported Scene Document v17 path and are consumed by Play and packaged Rendered startup within the bounded renderer scope.
+- Scene-owned render settings, environment, value-owned local lights, and reflection probes persist through the current Scene Document v19 path and are consumed by Play and packaged Rendered startup within the bounded renderer scope.
 - The renderer boundary is isolated from renderer-independent runtime and authoring data.
 
 ### Remaining hardening
@@ -57,6 +57,12 @@ See [architecture.md](architecture.md), [runtime-foundations.md](runtime-foundat
 These rendering paths remain subject to broader manual visual validation.
 
 See [architecture.md](architecture.md) and [runtime-foundations.md](runtime-foundations.md).
+
+### Advanced sky and weather
+
+The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v19 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
+
+See [advanced sky and weather](advanced-sky-weather.md).
 
 ## Assets / Materials
 
@@ -414,7 +420,7 @@ remain open.
   payloads. Non-overridden borrowed material assets refresh through their
   owning asset authority; persisted asset-backed overrides fail closed rather
   than being flattened into inline material state.
-- HSCN v17 persists prefab-instance provenance and explicit non-root local
+- HSCN v19 retains prefab-instance provenance and explicit non-root local
   transform override metadata for a prefab-backed object group:
   the project-relative prefab path, instance-root ID, durable source ID, and
   source revision. The document validator rejects missing or mismatched
@@ -1037,7 +1043,13 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 ## 2D
 
-Reusable 2D foundations cover XY transforms and sprite geometry, orthographic camera math, timed atlas-clip sampling, CPU sprite render preparation, and sparse tilemap data. A dedicated 2D GPU renderer, scene-owned and persisted sprite workflow, complete tilemap authoring, 2D physics/controllers, and a packaged first-class 2D game workflow remain incomplete.
+> **Status:** Foundation
+
+The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches are not production editor modes. Scene Document sprite/tilemap authoring, managed asset bindings, transition editing, automatic Play integration, picking, mixed-dimensional composition, and packaged/external 2D acceptance remain open.
+
+The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
+
+See [2D foundations](2d-foundation.md) and [animation assets](animation2d-asset.md).
 
 ## Networking / Dedicated Server
 
