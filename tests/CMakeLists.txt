@@ -1653,6 +1653,14 @@ endif()
 henka_enable_project_warnings(henka_star_catalog_preview_tests)
 add_test(NAME henka_star_catalog_preview_tests COMMAND henka_star_catalog_preview_tests)
 
+add_executable(henka_star_catalog_atmosphere_tests test_star_catalog_atmosphere.c)
+target_link_libraries(henka_star_catalog_atmosphere_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_atmosphere_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_atmosphere_tests)
+add_test(NAME henka_star_catalog_atmosphere_tests COMMAND henka_star_catalog_atmosphere_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
