@@ -206,7 +206,7 @@ Runtime-only physics state includes:
 
 ### 2D runtime and authored-state boundary
 
-Scene-owned sprite components share the canonical entity identity and transform, but HSCN v20 persists optional authored sprite values, but not runtime resource keys or tile-layer bindings. The conventional 3D bridge rejects authored sprites until a dedicated consumer is integrated. Prefab capture refuses unsupported runtime sprite components. The opt-in exclusive 2D physics scene link resolves stable body IDs against scene identities; the Sandbox bridge resolves persistent document object IDs and rejects competing authored 3D physics/controllers, parented objects and active Play. Conventional Play and binding changes are rejected while that link is active. The application owns the link lifetime and explicit H2PW checkpoint operations. This is not an automatic production 2D Play scheduler or editor component. See [2D foundations](2d-foundation.md).
+Scene-owned sprite components share the canonical entity identity and transform, and HSCN v20 persists optional authored sprite values, but not runtime resource keys or tile-layer bindings. The conventional 3D bridge rejects authored sprites until a dedicated consumer is integrated. Prefab capture refuses unsupported runtime sprite components. The opt-in exclusive 2D physics scene link resolves stable body IDs against scene identities; the Sandbox bridge resolves persistent document object IDs and rejects competing authored 3D physics/controllers, parented objects and active Play. Conventional Play and binding changes are rejected while that link is active. The application owns the link lifetime and explicit H2PW checkpoint operations. This is not an automatic production 2D Play scheduler or editor component. See [2D foundations](2d-foundation.md).
 
 ### Interaction
 
@@ -367,3 +367,5 @@ The Sandbox executable remains the composition root. Current scene-authoring wor
 - persistence and validation.
 
 Large unrelated `main.c` rewrites are outside this architecture direction.
+
+The dedicated `henka_scene_document2d` presentation projection owns a derived canonical scene, bidirectional object/entity lookup and a deduplicated atlas binding table. It borrows the existing asset manager, requires a canonical 2D authored camera, and publishes only after complete validation. The conventional 3D editor remains a separate consumer; gameplay and editor mode integration are not established by this projection.

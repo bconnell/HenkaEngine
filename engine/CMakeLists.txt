@@ -93,6 +93,7 @@ henka_enable_project_warnings(henka_runtime)
 if(HENKA_BUILD_CLIENT)
     add_library(henka STATIC
         src/assets/assets.c
+        src/scene/scene_document2d.c
         src/assets/material_asset_file.c
         src/core/action.c
         src/assets/model_obj.c

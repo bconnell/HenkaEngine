@@ -1222,3 +1222,5 @@ Major open areas include:
 - remaining renderer and Terrain visual validation.
 
 The Giraffe and Rocket are deterministic imported/generated reference assets maintained by the repository. They exercise current import, material, editing, persistence, packaging, and rendering workflows when explicitly loaded by showcase or regression paths. They are not ordinary startup content and do not establish complete arbitrary production-asset authoring coverage. See [showcase-assets.md](showcase-assets.md).
+
+The staged 2D document presentation API projects file-backed HSCN v20 sprite/group objects into a new canonical scene with shared managed atlases and stable document/entity lookup. It explicitly refuses unsupported gameplay components. Native integration and production editor/Play acceptance remain pending.

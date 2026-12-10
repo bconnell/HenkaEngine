@@ -1,0 +1,197 @@
+#include <henka/scene_document2d.h>
+#include <henka/engine.h>
+#include <henka/memory.h>
+
+typedef struct document2d_entry
+{
+    henka_scene_document_id id, parent;
+    henka_entity entity;
+} document2d_entry;
+
+struct henka_scene_document2d
+{
+    henka_scene* scene;
+    henka_asset_manager* assets;
+    size_t count, texture_count;
+    document2d_entry* entries;
+    henka_sprite2d_texture_binding* textures;
+};
+
+static size_t find_id(const henka_scene_document2d* p, henka_scene_document_id id)
+{
+    for (size_t i = 0U; i < p->count; ++i)
+        if (p->entries[i].id == id) return i;
+    return SIZE_MAX;
+}
+
+void henka_scene_document2d_destroy(henka_scene_document2d* p)
+{
+    if (p == NULL) return;
+    henka_scene_destroy(p->scene);
+    henka_free(p->textures);
+    henka_free(p->entries);
+    henka_free(p);
+}
+
+static bool supported(const henka_scene_document_object* o)
+{
+    henka_scene2d_transform planar;
+    return o->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_NONE &&
+        !o->renderer.material_override && o->renderer.material_path[0] == '\0' &&
+        o->renderer.texture_override_mask == 0U && !o->physics.enabled &&
+        !o->character_controller.enabled && !o->audio.enabled &&
+        !o->interaction.enabled && o->behavior_count == 0U &&
+        henka_scene2d_transform_decode(&o->transform, &planar) == HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document2d_create(const henka_scene_document* document,
+    henka_asset_manager* assets, henka_camera2d_viewport viewport,
+    henka_scene_document2d** out)
+{
+    henka_camera camera;
+    henka_scene_document2d* p = NULL;
+    henka_result result;
+    size_t count, sprite_count = 0U, actual_count;
+    if (document == NULL || assets == NULL || out == NULL || *out != NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_scene_document_validate(document);
+    if (result != HENKA_SUCCESS) return result;
+    if (!henka_scene_document_has_camera(document)) return HENKA_ERROR_INVALID_STATE;
+    result = henka_scene_document_get_camera(document, &camera);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_camera2d_resize(&camera, viewport);
+    if (result != HENKA_SUCCESS) return result;
+    count = henka_scene_document_get_object_count(document);
+    if (count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS) return HENKA_ERROR_LIMIT;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        henka_scene_document_object o;
+        result = henka_scene_document_get_object_at(document, i, &o);
+        if (result != HENKA_SUCCESS) return result;
+        if (!supported(&o)) return HENKA_ERROR_INVALID_STATE;
+        if (o.sprite2d.enabled) ++sprite_count;
+    }
+    p = henka_calloc(1U, sizeof(*p));
+    if (p == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    p->assets = assets;
+    p->count = count;
+    if (count != 0U) p->entries = henka_calloc(count, sizeof(*p->entries));
+    if (sprite_count != 0U) p->textures = henka_calloc(sprite_count, sizeof(*p->textures));
+    if ((count != 0U && p->entries == NULL) || (sprite_count != 0U && p->textures == NULL))
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto fail;
+    }
+    result = henka_scene_create(&p->scene);
+    if (result != HENKA_SUCCESS) goto fail;
+    result = henka_scene_set_camera(p->scene, &camera);
+    if (result != HENKA_SUCCESS) goto fail;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        henka_scene_document_object o;
+        result = henka_scene_document_get_object_at(document, i, &o);
+        if (result != HENKA_SUCCESS) goto fail;
+        const henka_entity entity = henka_scene_create_entity_named(p->scene, o.name);
+        if (entity == HENKA_INVALID_ENTITY) { result = HENKA_ERROR_OUT_OF_MEMORY; goto fail; }
+        p->entries[i] = (document2d_entry){o.id, o.parent_id, entity};
+        result = henka_scene_set_entity_transform(p->scene, entity, o.transform);
+        if (result == HENKA_SUCCESS) result = henka_scene_set_entity_visible(p->scene, entity, o.visible);
+        if (result == HENKA_SUCCESS) result = henka_scene_set_entity_renderer_enabled(p->scene, entity, o.renderer.enabled);
+        if (result != HENKA_SUCCESS) goto fail;
+    }
+    /* The document stores world transforms. Parenting preserves them. */
+    for (size_t i = 0U; i < count; ++i)
+    {
+        if (p->entries[i].parent == HENKA_INVALID_SCENE_DOCUMENT_ID) continue;
+        const size_t parent = find_id(p, p->entries[i].parent);
+        if (parent == SIZE_MAX) { result = HENKA_ERROR_INVALID_ARGUMENT; goto fail; }
+        result = henka_scene_set_entity_parent(p->scene, p->entries[i].entity,
+            p->entries[parent].entity, HENKA_SCENE_PARENT_KEEP_WORLD);
+        if (result != HENKA_SUCCESS) goto fail;
+    }
+    for (size_t i = 0U; i < count; ++i)
+    {
+        henka_scene_document_object o;
+        henka_scene_sprite2d sprite;
+        henka_sprite2d_texture_binding binding;
+        result = henka_scene_document_get_object_at(document, i, &o);
+        if (result != HENKA_SUCCESS) goto fail;
+        if (!o.sprite2d.enabled) continue;
+        result = henka_scene_document_sprite2d_component(&o, (uint64_t)p->texture_count + 1U, &sprite);
+        if (result == HENKA_SUCCESS)
+            result = henka_assets_apply_sprite2d_atlas(assets, p->scene, p->entries[i].entity,
+                o.sprite2d.atlas_path, &o.sprite2d.descriptor, &sprite, &binding);
+        if (result != HENKA_SUCCESS) goto fail;
+        size_t existing = 0U;
+        while (existing < p->texture_count && p->textures[existing].texture != binding.texture) ++existing;
+        if (existing == p->texture_count) p->textures[p->texture_count++] = binding;
+        else
+        {
+            sprite.texture_key = p->textures[existing].key;
+            result = henka_scene_set_entity_sprite2d(p->scene, p->entries[i].entity, &sprite);
+            if (result != HENKA_SUCCESS) goto fail;
+        }
+    }
+    result = henka_scene_collect_sprite2d(p->scene, NULL, 0U, &actual_count);
+    if (result != HENKA_SUCCESS) goto fail;
+    if (actual_count != sprite_count) { result = HENKA_ERROR_INVALID_STATE; goto fail; }
+    *out = p;
+    return HENKA_SUCCESS;
+fail:
+    henka_scene_document2d_destroy(p);
+    return result;
+}
+
+const henka_scene* henka_scene_document2d_scene(const henka_scene_document2d* p)
+{
+    return p == NULL ? NULL : p->scene;
+}
+
+henka_result henka_scene_document2d_entity(const henka_scene_document2d* p,
+    henka_scene_document_id id, henka_entity* out)
+{
+    if (p == NULL || out == NULL || id == HENKA_INVALID_SCENE_DOCUMENT_ID)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t index = find_id(p, id);
+    if (index == SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = p->entries[index].entity;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document2d_object(const henka_scene_document2d* p,
+    henka_entity entity, henka_scene_document_id* out)
+{
+    if (p == NULL || out == NULL || entity == HENKA_INVALID_ENTITY)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0U; i < p->count; ++i)
+        if (p->entries[i].entity == entity) { *out = p->entries[i].id; return HENKA_SUCCESS; }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
+    const henka_scene_document2d* p, size_t* count)
+{
+    if (count == NULL) return NULL;
+    *count = p == NULL ? 0U : p->texture_count;
+    return p == NULL ? NULL : p->textures;
+}
+
+henka_result henka_scene_document2d_resize(henka_scene_document2d* p, henka_camera2d_viewport viewport)
+{
+    henka_camera camera;
+    if (p == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result = henka_scene_get_camera(p->scene, &camera);
+    if (result == HENKA_SUCCESS) result = henka_camera2d_resize(&camera, viewport);
+    if (result == HENKA_SUCCESS) result = henka_scene_set_camera(p->scene, &camera);
+    return result;
+}
+
+henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_scene_document2d* p,
+    henka_sprite2d_item* items, henka_sprite2d_draw* draws, henka_sprite2d_batch* batches,
+    size_t capacity, size_t* required)
+{
+    if (engine == NULL || p == NULL || henka_engine_get_asset_manager(engine) != p->assets)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_engine_submit_scene_sprites2d(engine, p->scene, items, draws, batches,
+        capacity, p->textures, p->texture_count, required);
+}
