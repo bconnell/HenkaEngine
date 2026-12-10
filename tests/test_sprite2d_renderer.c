@@ -26,6 +26,7 @@ int main(void)
     henka_engine* engine=NULL;
     henka_scene* scene=NULL;
     henka_texture* atlas=NULL;
+    henka_texture* managed_atlas=NULL;
     henka_texture* white=NULL;
     henka_texture_descriptor td=henka_texture_descriptor_default_data();
     const unsigned char pixels[8]={255,0,0,255,0,255,0,255};
@@ -137,6 +138,41 @@ int main(void)
     failure="end frame";
     if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
     frame_active=false;
+    failure="manager-owned atlas submission and framebuffer readback";
+    {
+        henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+        henka_texture_residency_diagnostics residency;
+        size_t required=0U;
+        const henka_sprite2d_texture_binding* const saved_binding=frame.textures;
+        if (!assets || henka_assets_adopt_runtime_texture(assets,"runtime/sprite-regression-atlas",
+            atlas,&managed_atlas)!=HENKA_SUCCESS || managed_atlas!=atlas) goto cleanup;
+        atlas=NULL; /* Ownership transferred to the existing asset manager. */
+        binding.texture=managed_atlas;
+        if (saved_binding!=&binding ||
+            henka_engine_submit_scene_sprites2d(engine,scene,items,draws,batches,3,&binding,1,&required)!=HENKA_SUCCESS ||
+            required!=3U || !engine->sprite2d_pending) goto cleanup;
+        frame=engine->sprite2d_submission;
+        if (henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+            henka_assets_begin_texture_residency_frame(assets,1U)!=HENKA_SUCCESS ||
+            henka_assets_pin_texture_for_residency_frame(assets,managed_atlas)!=HENKA_SUCCESS ||
+            henka_assets_get_texture_residency_diagnostics(assets,&residency)!=HENKA_SUCCESS ||
+            residency.pinned_texture_count!=1U) goto cleanup;
+        if (henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=true; henka_renderer_clear_frame(engine->renderer);
+        if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS) goto cleanup;
+        {
+            const int cx=viewport.x+viewport.width/2,cy=height/2;
+            const int half_height=viewport.height/2;
+            if (!read_rgb(cx-half_height/2,cy+half_height*3/8,red) ||
+                !read_rgb(cx+half_height/2,cy,green) ||
+                red[0]<245 || red[1]>5 || green[1]<245 || green[0]>5) goto cleanup;
+        }
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        frame_active=false;
+        if (henka_assets_end_texture_residency_frame(assets)!=HENKA_SUCCESS ||
+            henka_assets_get_texture_residency_diagnostics(assets,&residency)!=HENKA_SUCCESS ||
+            residency.pinned_texture_count!=0U) goto cleanup;
+    }
     failure="physics debug overlay native readback";
     {
         const henka_world2d_debug_line line={{-0.6f,0},{0.6f,0},1,2,HENKA_WORLD2D_DEBUG_CONTACT};
@@ -166,6 +202,8 @@ int main(void)
     exit_code=0;
 cleanup:
     if (frame_active) (void)henka_renderer_abort_frame(engine->renderer);
+    if (engine && henka_engine_get_asset_manager(engine))
+        (void)henka_assets_end_texture_residency_frame(henka_engine_get_asset_manager(engine));
     if (scene) henka_scene_destroy(scene);
     if (white) henka_texture_destroy(white);
     if (atlas) henka_texture_destroy(atlas);
