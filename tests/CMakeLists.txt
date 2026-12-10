@@ -1632,18 +1632,6 @@ file(COPY "${PROJECT_SOURCE_DIR}/tests/fixtures" DESTINATION "${CMAKE_BINARY_DIR
 # its parent exists before the first test starts (including sanitizer runs).
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/build/test_tmp")
 
-# Keep this block after every add_test call so late registrations receive the
-# same canonical-local working-directory and timeout contract.
-get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
-if(HENKA_TEST_NAMES)
-    set(HENKA_TEST_WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
-    set_tests_properties(
-        ${HENKA_TEST_NAMES}
-        PROPERTIES
-            WORKING_DIRECTORY "${HENKA_TEST_WORKING_DIRECTORY}"
-            TIMEOUT 300)
-endif()
-
 add_executable(henka_scene2d_preview_frame_limit_tests ../examples/scene2d_preview/test_limit.c)
 henka_enable_project_warnings(henka_scene2d_preview_frame_limit_tests)
 add_test(NAME henka_scene2d_preview_frame_limit_tests COMMAND henka_scene2d_preview_frame_limit_tests)
@@ -1672,3 +1660,15 @@ add_test(NAME henka_file_publish_new_tests COMMAND henka_file_publish_new_tests)
 add_executable(henka_scene2d_preview_options_tests ../examples/scene2d_preview/test_preview_options.c)
 henka_enable_project_warnings(henka_scene2d_preview_options_tests)
 add_test(NAME henka_scene2d_preview_options_tests COMMAND henka_scene2d_preview_options_tests)
+
+# Keep this block after every add_test call so late registrations receive the
+# same canonical-local working-directory and timeout contract.
+get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
+if(HENKA_TEST_NAMES)
+    set(HENKA_TEST_WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+    set_tests_properties(
+        ${HENKA_TEST_NAMES}
+        PROPERTIES
+            WORKING_DIRECTORY "${HENKA_TEST_WORKING_DIRECTORY}"
+            TIMEOUT 300)
+endif()
