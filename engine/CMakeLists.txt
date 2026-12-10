@@ -19,6 +19,7 @@ add_library(henka_runtime STATIC
     src/core/star_precession.c
     src/core/star_catalog.c
     src/core/star_catalog_asset.c
+    src/core/star_catalog_raster.c
     src/core/physics.c
     src/core/physics2d.c
     src/core/physics2d_world.c
