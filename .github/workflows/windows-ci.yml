@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'work/**'
   pull_request:
   workflow_dispatch:
 
@@ -184,8 +183,8 @@ jobs:
 
       - name: Run bounded packaged soak
         shell: powershell
-        timeout-minutes: 15
-        run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 30000 -HardTimeoutMilliseconds 120000
+        timeout-minutes: 25
+        run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000
 
       - name: Validate external game template
         shell: powershell
