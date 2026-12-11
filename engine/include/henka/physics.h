@@ -12,6 +12,10 @@
 
 typedef struct henka_physics_world henka_physics_world;
 typedef uint32_t henka_physics_body_id;
+typedef uint32_t henka_physics_joint_id;
+#define HENKA_INVALID_PHYSICS_JOINT_ID ((henka_physics_joint_id)0)
+#define HENKA_PHYSICS_MAX_JOINTS 64U
+#define HENKA_PHYSICS_JOINT_ITERATIONS 16U
 
 #define HENKA_INVALID_PHYSICS_BODY_ID ((henka_physics_body_id)0)
 #define HENKA_PHYSICS_ALL_LAYERS UINT32_MAX
@@ -132,6 +136,50 @@ typedef struct henka_physics_body_state
     bool colliding;
     bool grounded;
 } henka_physics_body_state;
+
+typedef enum henka_physics_joint_type
+{
+    HENKA_PHYSICS_JOINT_DISTANCE=0,
+    HENKA_PHYSICS_JOINT_SPRING,
+    HENKA_PHYSICS_JOINT_FIXED,
+    HENKA_PHYSICS_JOINT_HINGE,
+    HENKA_PHYSICS_JOINT_SLIDER
+} henka_physics_joint_type;
+
+/* Anchors are unscaled body-local offsets from the body origin. The axis
+ * is a unit world-space direction at creation, captured in both local
+ * frames. Distance/spring use rest_length; spring additionally uses
+ * stiffness and damping. Slider limits are signed along the captured
+ * axis; a disabled limit leaves the axial degree of freedom unconstrained.
+ * Fixed and slider preserve the relative rotation at creation. */
+typedef struct henka_physics_joint_desc
+{
+    henka_physics_joint_type type;
+    henka_physics_body_id body_a,body_b;
+    henka_vec3 anchor_a,anchor_b,axis;
+    float rest_length,stiffness,damping;
+    bool limits_enabled;
+    float lower_limit,upper_limit;
+} henka_physics_joint_desc;
+
+typedef struct henka_physics_joint_state
+{
+    henka_physics_joint_id id;
+    henka_physics_joint_desc desc;
+    henka_vec3 axis_a,axis_b;
+    henka_quat relative_rotation;
+} henka_physics_joint_state;
+
+/* Runtime joints are world owned, ordered by stable never-reused IDs.
+ * Destroying either endpoint removes incident joints. Reset retains the
+ * authored runtime configuration. At least one endpoint must be dynamic.
+ * Joints do not change collision filters. */
+henka_result henka_physics_joint_create(henka_physics_world* world,
+    const henka_physics_joint_desc* desc,henka_physics_joint_id* out_joint);
+henka_result henka_physics_joint_destroy(henka_physics_world* world,henka_physics_joint_id joint);
+henka_result henka_physics_joint_get_state(const henka_physics_world* world,
+    henka_physics_joint_id joint,henka_physics_joint_state* out_state);
+size_t henka_physics_world_get_joint_count(const henka_physics_world* world);
 
 typedef struct henka_physics_contact
 {

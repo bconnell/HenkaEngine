@@ -41,6 +41,9 @@ struct henka_physics_world
     float fixed_timestep;
     float accumulator;
     bool continuous_collision;
+    henka_physics_joint_id next_joint_id;
+    size_t joint_count;
+    henka_physics_joint_state joints[HENKA_PHYSICS_MAX_JOINTS];
     henka_physics_contact* contacts;
     size_t contact_count;
     size_t contact_capacity;
@@ -3655,6 +3658,8 @@ static henka_result henka_physics_prepare_candidate(
     return HENKA_SUCCESS;
 }
 
+#include "physics_joints.inc"
+
 static henka_result henka_physics_simulate_candidate(
     henka_physics_world* world,
     float delta_seconds)
@@ -3715,6 +3720,16 @@ static henka_result henka_physics_simulate_candidate(
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
         }
+    }
+    if (world->joint_count)
+    {
+        const henka_result result=physics_joint_solve(world,delta_seconds);
+        if (result!=HENKA_SUCCESS) return result;
+    }
+    for (index=0U;index<world->body_capacity;++index)
+    {
+        henka_physics_body_record* body=&world->bodies[index];
+        if (!body->active) continue;
         if (body->state.type == HENKA_PHYSICS_BODY_DYNAMIC || body->state.type == HENKA_PHYSICS_BODY_KINEMATIC)
         {
             double angular_speed;
@@ -4044,6 +4059,7 @@ henka_result henka_physics_world_create(henka_physics_world** out_world)
     world->gravity = (henka_vec3){0.0f, -9.81f, 0.0f};
     world->fixed_timestep = 1.0f / 60.0f;
     world->next_body_id = 1U;
+    world->next_joint_id = 1U;
     *out_world = world;
     return HENKA_SUCCESS;
 }
@@ -4456,6 +4472,7 @@ henka_result henka_physics_body_destroy(henka_physics_world* world, henka_physic
         henka_scene_release_physics_link(linked_scene);
     }
     henka_physics_release_body_owned_data(record);
+    physics_joint_remove_incident(world,body);
     memset(record, 0, sizeof(*record));
     --world->body_count;
     return HENKA_SUCCESS;
@@ -4563,6 +4580,14 @@ henka_result henka_physics_body_set_type(henka_physics_world* world, henka_physi
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (type!=HENKA_PHYSICS_BODY_DYNAMIC)
+        for (size_t i=0;i<world->joint_count;++i)
+        {
+            const henka_physics_joint_desc* j=&world->joints[i].desc;
+            if (j->body_a!=body && j->body_b!=body) continue;
+            const henka_physics_body_record* other=henka_physics_find_body_const(world,j->body_a==body?j->body_b:j->body_a);
+            if (!other || other->state.type!=HENKA_PHYSICS_BODY_DYNAMIC) return HENKA_ERROR_INVALID_STATE;
+        }
     record->state.type = type;
     if (type != HENKA_PHYSICS_BODY_DYNAMIC)
     {
