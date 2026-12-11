@@ -54,6 +54,20 @@ size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projectio
  * the authored camera. They never mutate canonical scene transforms. */
 bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
 #define HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS 16U
+#define HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES 16U
+#define HENKA_SCENE_DOCUMENT2D_MAX_GRAPH_FRAMES 65536U
+#define HENKA_SCENE_DOCUMENT2D_MAX_GRAPH_TRANSITIONS 16384U
+typedef struct henka_document2d_animation_status {
+    henka_scene_document_id object;
+    henka_animation2d_state animation;
+    henka_animation2d_step_result step;
+    uint64_t event_count;
+    henka_sprite2d_event event;
+} henka_document2d_animation_status;
+size_t henka_scene_document2d_animation_count(const henka_scene_document2d* projection);
+size_t henka_scene_document2d_graph_count(const henka_scene_document2d* projection);
+henka_result henka_scene_document2d_animation_status(const henka_scene_document2d* projection,
+    henka_scene_document_id object,henka_document2d_animation_status* out);
 /* The presentation tick is explicit; tick zero is the authored reset.
  * No authoring mutations, and no per-tick allocations. The candidate
  * effect geometry is checked before publishing a new tick. Inspection
