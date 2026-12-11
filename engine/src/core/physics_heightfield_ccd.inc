@@ -80,6 +80,8 @@ static henka_result physics_ccd_height_probe(const henka_physics_body_state* bod
     leave=fmin(leave,*fraction);
     if (enter>leave) return HENKA_SUCCESS;
     double time=enter;
+    uint32_t x=physics_height_cell(px+vx*time,vx,nx);
+    uint32_t z=physics_height_cell(pz+vz*time,vz,nz);
     const double skin=duration==0?1e-5:0;
     const bool trigger=body->collider.is_trigger || field->collider.is_trigger;
     for (;;)
@@ -87,9 +89,9 @@ static henka_result physics_ccd_height_probe(const henka_physics_body_state* bod
         if (!*budget) return HENKA_ERROR_LIMIT;
         --*budget;
         const double gx=px+vx*time,gz=pz+vz*time;
-        const uint32_t x=physics_height_cell(gx,vx,nx),z=physics_height_cell(gz,vz,nz);
-        const double end=fmin(leave,fmin(physics_height_next(px,vx,x,time),
-            physics_height_next(pz,vz,z,time)));
+        const double next_x=physics_height_next(px,vx,x,time);
+        const double next_z=physics_height_next(pz,vz,z,time);
+        const double end=fmin(leave,fmin(next_x,next_z));
         const double length=end-time;
         if (length<0) return HENKA_ERROR_NUMERIC_RANGE;
         const double tx=fmax(0,fmin(1,gx-x)),tz=fmax(0,fmin(1,gz-z));
@@ -158,11 +160,19 @@ static henka_result physics_ccd_height_probe(const henka_physics_body_state* bod
         }
         if (end>=leave) return HENKA_SUCCESS;
         if (!(end>time)) return HENKA_ERROR_LIMIT;
+        /* Advance grid indices explicitly. A floating-point evaluation
+         * exactly at an edge must not repeatedly select the previous cell. */
+        if (next_x==end)
+        {
+            if ((vx>0 && x+1U>=nx-1U) || (vx<0 && x==0)) return HENKA_SUCCESS;
+            x=vx>0?x+1U:x-1U;
+        }
+        if (next_z==end)
+        {
+            if ((vz>0 && z+1U>=nz-1U) || (vz<0 && z==0)) return HENKA_SUCCESS;
+            z=vz>0?z+1U:z-1U;
+        }
         time=end;
-        /* Cross in the direction of motion even if evaluation at the
-         * shared fraction rounded to the preceding grid cell. */
-        const double next=nextafter(time,leave);
-        if (next>time && next<leave) time=next;
     }
 }
 
