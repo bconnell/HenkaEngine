@@ -4034,6 +4034,8 @@ static henka_result physics_coupled_velocity_solve(henka_physics_world* world,do
     return physics_coupled_contact_rows(world,dt,world->contacts,world->contact_count);
 }
 
+#include "physics_global_contacts.inc"
+
 static henka_result henka_physics_simulate_candidate(
     henka_physics_world* world,
     float delta_seconds)
@@ -4179,6 +4181,7 @@ static henka_result henka_physics_simulate_candidate(
     world->contact_count = 0U;
     world->current_pair_count = 0U;
     size_t triangle_budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
+    const bool global_contacts=physics_global_contacts_enabled(world);
     if (world->continuous_collision)
     {
         if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
@@ -4252,10 +4255,16 @@ static henka_result henka_physics_simulate_candidate(
                     {
                         b->state.grounded = true;
                     }
-                    const henka_result resolved=(oriented || world->continuous_collision)?
-                        physics_ccd_resolve(a,b,&contact,&triangle_budget):
-                        (henka_physics_resolve_contact(a,b,&contact)?HENKA_SUCCESS:HENKA_ERROR_NUMERIC_RANGE);
-                    if (resolved!=HENKA_SUCCESS) return resolved;
+                    /* Advanced worlds collect all final-pose constraints
+                     * before any final response mutates a body. Legacy
+                     * primitive-only worlds keep their established path. */
+                    if (!global_contacts)
+                    {
+                        const henka_result resolved=(oriented || world->continuous_collision)?
+                            physics_ccd_resolve(a,b,&contact,&triangle_budget):
+                            (henka_physics_resolve_contact(a,b,&contact)?HENKA_SUCCESS:HENKA_ERROR_NUMERIC_RANGE);
+                        if (resolved!=HENKA_SUCCESS) return resolved;
+                    }
                     if (!henka_physics_body_candidate_valid(a) ||
                         !henka_physics_body_candidate_valid(b))
                     {
@@ -4266,7 +4275,9 @@ static henka_result henka_physics_simulate_candidate(
         }
     }
     {
-        const henka_result coupled=physics_coupled_velocity_solve(world,delta_seconds);
+        const henka_result coupled=global_contacts?
+            physics_global_contacts_solve(world,delta_seconds,&triangle_budget):
+            physics_coupled_velocity_solve(world,delta_seconds);
         if (coupled!=HENKA_SUCCESS) return coupled;
     }
     for (index=0;index<world->body_capacity;++index)
