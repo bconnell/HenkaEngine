@@ -3553,6 +3553,14 @@ static henka_result henka_physics_prepare_candidate(
             return HENKA_ERROR_OUT_OF_MEMORY;
         }
         memcpy(candidate->bodies, world->bodies, allocation_size);
+        /* No candidate owns a borrowed pointer, even if a later allocation
+         * fails before the remaining records have been copied. */
+        for (size_t index=0U;index<world->body_capacity;++index)
+        {
+            candidate->bodies[index].owned_heightfield_heights_millimeters=NULL;
+            candidate->bodies[index].owned_triangle_mesh_vertices=NULL;
+            candidate->bodies[index].owned_triangle_mesh_indices=NULL;
+        }
         for (size_t index = 0U; index < world->body_capacity; ++index)
         {
             henka_physics_body_record* body = &candidate->bodies[index];
