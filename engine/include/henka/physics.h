@@ -36,7 +36,8 @@ typedef enum henka_physics_shape_type
     HENKA_PHYSICS_SHAPE_PLANE,
     HENKA_PHYSICS_SHAPE_HEIGHTFIELD,
     HENKA_PHYSICS_SHAPE_CAPSULE,
-    HENKA_PHYSICS_SHAPE_TRIANGLE_MESH
+    HENKA_PHYSICS_SHAPE_TRIANGLE_MESH,
+    HENKA_PHYSICS_SHAPE_ORIENTED_BOX
 } henka_physics_shape_type;
 
 typedef enum henka_physics_event_type
@@ -223,6 +224,9 @@ henka_physics_collider_desc henka_physics_collider_capsule(
     float radius,
     float half_height);
 henka_physics_collider_desc henka_physics_collider_box(henka_vec3 half_extents);
+/* Explicit rotated box. Dimensions are local half extents, scaled by the
+ * transform and rotated about the collider center. Existing BOX remains AABB. */
+henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_extents);
 henka_physics_collider_desc henka_physics_collider_plane(henka_vec3 normal, float offset);
 /*
  * The input height array is borrowed for this call only. A body created or
