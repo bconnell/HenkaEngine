@@ -3421,7 +3421,9 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
         }
         if (first==SIZE_MAX) return HENKA_SUCCESS;
         if (!physics_ccd_observe(w,earliest)) return HENKA_ERROR_OUT_OF_MEMORY;
-        if (!physics_ccd_resolve(&w->bodies[first],&w->bodies[second],&earliest))
+        if (!physics_ccd_resolve(&w->bodies[first],&w->bodies[second],&earliest) ||
+            !henka_physics_body_candidate_valid(&w->bodies[first]) ||
+            !henka_physics_body_candidate_valid(&w->bodies[second]))
             return HENKA_ERROR_NUMERIC_RANGE;
         remaining-=travel;
     }

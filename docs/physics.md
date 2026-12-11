@@ -187,7 +187,7 @@ path and are not implicitly serialized by the Scene Document bridge.
   dynamic or kinematic mesh bodies, and arbitrary concave Scene Document
   authoring remain outside the supported boundary.
 - The character-controller foundation provides an upright capsule body, but it
-  does not yet provide swept movement, advanced slope traversal or response,
+  gains staged swept movement when world CCD is enabled, but does not yet provide advanced slope traversal or response,
   advanced moving-platform behavior, step offsets, vehicles, cloth, soft
   bodies, fluids, or ragdolls. It provides contact-aware planar sliding against
   blocking contacts, basic traversal across supported walkable planes, bounded

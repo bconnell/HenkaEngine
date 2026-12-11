@@ -2751,7 +2751,7 @@ static void henka_test_physics_continuous_rollback(void)
 static void henka_test_physics_continuous_query_boundaries(void)
 {
     henka_physics_world* w=NULL;
-    henka_physics_body_id body,terrain,near,far;
+    henka_physics_body_id body,terrain,corner_body,filtered_body;
     int32_t heights[]={0,0,0,0};
     HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
     henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
@@ -2768,10 +2768,10 @@ static void henka_test_physics_continuous_query_boundaries(void)
     desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
         henka_physics_collider_box((henka_vec3){0.5f,0.5f,0.5f}),(henka_vec3){0,2.9f,0.9f});
     /* Inflated AABB intersects; the real rounded corner does not. */
-    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&near)==HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,near,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&corner_body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,corner_body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
     desc.transform.position=(henka_vec3){3,2,0};desc.collider.layer=2U;desc.collider.mask=2U;
-    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&far)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&filtered_body)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
     henka_physics_world_destroy(w);
 }
