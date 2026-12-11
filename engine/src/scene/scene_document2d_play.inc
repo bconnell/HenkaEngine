@@ -581,13 +581,13 @@ const henka_world2d* henka_play2d_world(const henka_play2d* p)
 
 henka_result henka_play2d_world_force(henka_play2d* p,uint64_t id,henka_vec2 force,henka_vec2 offset)
 {
-    if (!p || !p->world) return HENKA_ERROR_INVALID_STATE;
+    if (!p || !p->world || p->dispatching) return HENKA_ERROR_INVALID_STATE;
     return henka_world2d_add_force(&p->world->committed,id,force,offset);
 }
 
 henka_result henka_play2d_world_impulse(henka_play2d* p,uint64_t id,henka_vec2 impulse,henka_vec2 offset)
 {
-    if (!p || !p->world) return HENKA_ERROR_INVALID_STATE;
+    if (!p || !p->world || p->dispatching) return HENKA_ERROR_INVALID_STATE;
     return henka_world2d_add_impulse(&p->world->committed,id,impulse,offset);
 }
 
