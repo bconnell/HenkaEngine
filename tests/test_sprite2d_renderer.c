@@ -122,6 +122,7 @@ static bool check_parallax2d(henka_engine* engine,const henka_camera* camera,hen
 {
     henka_scene_document *document=NULL,*loaded=NULL;
     henka_scene_document2d* projection=NULL;
+    henka_scene_document2d* repeated=NULL;
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
     henka_scene_document_object object=henka_scene_document_object_default();
     henka_scene_document_id first,second;
@@ -178,9 +179,31 @@ static bool check_parallax2d(henka_engine* engine,const henka_camera* camera,hen
     if (henka_scene_document2d_set_view_camera(projection,camera,size)!=HENKA_SUCCESS ||
         henka_scene_document2d_collect(projection,items,2,&count)!=HENKA_SUCCESS ||
         items[0].world.position.x!=0 || items[0].world.position.y!=0) goto cleanup;
+    if (henka_scene_document_get_object(loaded,first,&object)!=HENKA_SUCCESS) goto cleanup;
+    object.parallax2d_factor=(henka_vec2){1,1};
+    object.parallax2d_repeat_x=true;object.parallax2d_repeat_y=true;
+    if (henka_scene_document_set_object(loaded,&object)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create(loaded,assets,size,&repeated)!=HENKA_SUCCESS ||
+        henka_scene_document2d_max_items(repeated,&count)!=HENKA_SUCCESS ||
+        count!=2U+HENKA_SPRITE2D_MAX_REPEAT_COPIES) goto cleanup;
+    shifted=*camera;shifted.position.x=20;
+    if (henka_scene_document2d_set_view_camera(repeated,&shifted,size)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(repeated,NULL,0,&count)!=HENKA_SUCCESS || count<=2) goto cleanup;
+    henka_sprite2d_item repeated_items[2U+HENKA_SPRITE2D_MAX_REPEAT_COPIES];
+    if (henka_scene_document2d_collect(repeated,repeated_items,2U+HENKA_SPRITE2D_MAX_REPEAT_COPIES,&count)!=HENKA_SUCCESS ||
+        henka_scene_document2d_entity(repeated,first,&entity)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=2;i<count;++i)
+        if (repeated_items[i].entity_id!=entity || repeated_items[i].texture_key!=repeated_items[0].texture_key)
+            goto cleanup;
+    shifted.orthographic_height=10000;
+    if (henka_scene_document2d_set_view_camera(repeated,&shifted,size)!=HENKA_ERROR_LIMIT) goto cleanup;
+    henka_camera retained;
+    if (henka_scene_get_camera(henka_scene_document2d_scene(repeated),&retained)!=HENKA_SUCCESS ||
+        retained.orthographic_height!=camera->orthographic_height || retained.position.x!=20) goto cleanup;
     ok=true;
 cleanup:
     (void)henka_engine_submit_sprites2d(engine,NULL);
+    henka_scene_document2d_destroy(repeated);
     henka_scene_document2d_destroy(projection);
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(document);
     if (f) (void)fclose(f);

@@ -17,6 +17,7 @@ typedef struct preview_view
     henka_sprite2d_draw* draws;
     henka_sprite2d_batch* batches;
     size_t capacity,scene_count,document_count,texture_count;
+    uint64_t external_tile_key;
     henka_sprite2d_texture_binding* textures;
     henka_camera2d_viewport viewport;
     henka_camera authored_camera;
@@ -59,8 +60,9 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
         NULL, 0U, &next.scene_count);
     if (r == HENKA_SUCCESS && next.scene_count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS) r = HENKA_ERROR_LIMIT;
     if (r==HENKA_SUCCESS) r=henka_scene_document2d_collect(next.projection,NULL,0U,&next.document_count);
-    if (r==HENKA_SUCCESS && tiles->count>HENKA_SPRITE2D_MAX_DRAWS-next.document_count) r=HENKA_ERROR_LIMIT;
-    if (r==HENKA_SUCCESS) next.capacity=next.document_count+tiles->count;
+    if (r==HENKA_SUCCESS) r=henka_scene_document2d_max_items(next.projection,&next.capacity);
+    if (r==HENKA_SUCCESS && tiles->count>HENKA_SPRITE2D_MAX_DRAWS-next.capacity) r=HENKA_ERROR_LIMIT;
+    if (r==HENKA_SUCCESS) next.capacity+=tiles->count;
     if (r == HENKA_SUCCESS && next.capacity != 0U)
     {
         next.items = henka_calloc(next.capacity, sizeof(*next.items));
@@ -94,6 +96,7 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
             for (size_t i=0U;i<scene_textures;++i)
                 if (bindings[i].texture==tiles->texture.texture) {tile_key=bindings[i].key;break;}
             if (tile_key==tiles->texture.key) next.textures[next.texture_count++]=tiles->texture;
+            next.external_tile_key=tile_key;
             for (size_t i=0U;i<tiles->count;++i)
             {
                 next.items[next.document_count+i]=tiles->items[i];
@@ -102,7 +105,7 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
             henka_camera camera;
             size_t draws,batches;
             r=henka_scene_get_camera(scene,&camera);
-            if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,viewport,next.items,next.capacity,
+            if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,viewport,next.items,next.document_count+tiles->count,
                 next.draws,next.batches,next.capacity,&draws,&batches);
         }
     }
@@ -354,6 +357,23 @@ static henka_result setup(henka_engine* engine, void* user_data)
     return r;
 }
 
+/* Refresh only the active item range. Repeated backgrounds may change its
+ * count when the camera moves; the external overlay follows that range. */
+static henka_result refresh_items(preview_view* v,const preview_tile_layer* tiles)
+{
+    if (tiles->count>v->capacity) return HENKA_ERROR_INVALID_STATE;
+    size_t count=0U;
+    henka_result r=henka_scene_document2d_collect(v->projection,v->items,v->capacity-tiles->count,&count);
+    if (r!=HENKA_SUCCESS) return r;
+    if (count>v->capacity-tiles->count) return HENKA_ERROR_LIMIT;
+    for (size_t i=0U;i<tiles->count;++i)
+    {
+        v->items[count+i]=tiles->items[i];
+        v->items[count+i].texture_key=v->external_tile_key;
+    }
+    v->document_count=count;return HENKA_SUCCESS;
+}
+
 static void select_at_cursor(henka_engine* engine, preview_state* s)
 {
     int ww, wh;
@@ -371,10 +391,9 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     {
         henka_camera camera;
         size_t draws,batches,hit=SIZE_MAX;
-        r=henka_scene_document2d_collect(s->view.projection,s->view.items,s->view.document_count,&required);
-        if (r==HENKA_SUCCESS && required!=s->view.document_count) r=HENKA_ERROR_INVALID_STATE;
+        r=refresh_items(&s->view,&s->tiles);
         if (r==HENKA_SUCCESS) r=henka_scene_get_camera(scene,&camera);
-        if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,s->view.viewport,s->view.items,s->view.capacity,
+        if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,s->view.viewport,s->view.items,s->view.document_count+s->tiles.count,
             s->view.draws,s->view.batches,s->view.capacity,&draws,&batches);
         if (r==HENKA_SUCCESS) r=henka_sprite2d_pick(&camera,s->view.viewport,screen,s->view.draws,draws,&hit);
         if (r==HENKA_SUCCESS && hit!=SIZE_MAX)
@@ -389,7 +408,10 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
                 printf("Tile (%d,%d), read-only in scene preview\n",(int)x,(int)y);
                 fflush(stdout);return;
             }
-            if (draw->source_index>=s->view.scene_count)
+            henka_scene_document_id resolved;
+            if (henka_scene_document2d_object(s->view.projection,(henka_entity)draw->entity_id,&resolved)==HENKA_SUCCESS)
+                entity=(henka_entity)draw->entity_id;
+            else
             {
                 henka_scene_document_id layer;
                 int32_t x,y;
@@ -401,7 +423,6 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
                     fflush(stdout);return;
                 }
             }
-            else entity=(henka_entity)draw->entity_id;
         }
     }
     else r=henka_scene_pick_sprite2d(scene,s->view.viewport,screen,
@@ -510,10 +531,9 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
     if (r==HENKA_SUCCESS && s->view.textures)
     {
         henka_camera camera;
-        r=henka_scene_document2d_collect(s->view.projection,s->view.items,s->view.document_count,&required);
-        if (r==HENKA_SUCCESS && required!=s->view.document_count) r=HENKA_ERROR_INVALID_STATE;
+        r=refresh_items(&s->view,&s->tiles);
         if (r==HENKA_SUCCESS) r=henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection),&camera);
-        if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,s->view.items,s->view.capacity,
+        if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,s->view.items,s->view.document_count+s->tiles.count,
             s->view.draws,s->view.batches,s->view.capacity,s->view.textures,s->view.texture_count);
     }
     else if (r == HENKA_SUCCESS) r = henka_scene_document2d_submit(engine, s->view.projection,

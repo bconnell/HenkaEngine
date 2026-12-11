@@ -37,10 +37,12 @@ if(NOT last_output MATCHES "Sprite 1: Player fixture" OR
 endif()
 run(success camera 1 1 2 0.25 8 bounds -20 -10 20 10 pixel 32 2)
 run(success parallax 2 0.5 0)
+run(success repeat 2 both)
 run(success inspect)
 if(NOT last_output MATCHES "camera profile dead 1 2 lookahead 0.25 response 8" OR
    NOT last_output MATCHES "bounds -20 -10 20 10" OR
-   NOT last_output MATCHES "pixel 32 2" OR NOT last_output MATCHES "parallax 0.5 0")
+   NOT last_output MATCHES "pixel 32 2" OR NOT last_output MATCHES "parallax 0.5 0" OR
+   NOT last_output MATCHES "repeat both")
     fail("Camera and parallax metadata not persisted: ${last_output}")
 endif()
 file(SHA256 "${path}" before)
@@ -48,6 +50,8 @@ run(failure camera 1 1 2 0.25 -1)
 run(failure camera 1 1 2 0.25 8 pixel 32 0)
 run(failure parallax 1 0.5 0)
 run(failure parallax 2 -1 0)
+run(failure repeat 2 invalid)
+run(failure repeat 1 both)
 run(failure configure 2 topdown 0.2 0.2 6 60 0 0 10 1 0 0 fixed)
 run(failure configure 1 platformer 0.25 0.5 5 0 18 7 25 3 6 8 follow)
 run(failure configure 1 platformer 0.25 0.5 5 30 18 7 25 3 6 8 follow ../outside.hag2 1)

@@ -42,7 +42,8 @@ static void usage(void)
         "    <collision-mask> <coyote-ticks> <buffer-ticks> <follow|fixed> [<graph.hag2> <initial-state>]\n"
         "  camera <object-id> <dead-x> <dead-y> <lookahead> <response> [bounds <min-x> <min-y> <max-x> <max-y>] [pixel <ppu> <zoom>]\n"
         "  camera-default <object-id>\n"
-        "  parallax <object-id> <factor-x> <factor-y> | parallax-off <object-id>\n",stderr);
+        "  parallax <object-id> <factor-x> <factor-y> | parallax-off <object-id>\n"
+        "  repeat <object-id> <x|y|both|none>\n",stderr);
 }
 
 static void inspect(const henka_scene_document* doc)
@@ -55,7 +56,11 @@ static void inspect(const henka_scene_document* doc)
         if (!o.sprite2d.enabled) continue;
         printf("Sprite %llu: %s%s\n",(unsigned long long)o.id,o.name,o.player2d.enabled?" [player]":"");
         if (o.parallax2d_enabled)
+        {
             printf("  parallax %.9g %.9g\n",(double)o.parallax2d_factor.x,(double)o.parallax2d_factor.y);
+            printf("  repeat %s\n",o.parallax2d_repeat_x?(o.parallax2d_repeat_y?"both":"x"):
+                o.parallax2d_repeat_y?"y":"none");
+        }
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
         const henka_controller2d_config* c=&p->controller;
@@ -180,6 +185,14 @@ int main(int argc,char** argv)
     else if (strcmp(argv[3],"parallax")==0 && argc==7 && object.sprite2d.enabled &&
         parse_real(argv[5],&object.parallax2d_factor.x) && parse_real(argv[6],&object.parallax2d_factor.y))
         object.parallax2d_enabled=true;
+    else if (strcmp(argv[3],"repeat")==0 && argc==6 && object.parallax2d_enabled)
+    {
+        if (strcmp(argv[5],"both")==0) {object.parallax2d_repeat_x=true;object.parallax2d_repeat_y=true;}
+        else if (strcmp(argv[5],"x")==0) {object.parallax2d_repeat_x=true;object.parallax2d_repeat_y=false;}
+        else if (strcmp(argv[5],"y")==0) {object.parallax2d_repeat_x=false;object.parallax2d_repeat_y=true;}
+        else if (strcmp(argv[5],"none")==0) {object.parallax2d_repeat_x=false;object.parallax2d_repeat_y=false;}
+        else {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
+    }
     else if (strcmp(argv[3],"parallax-off")==0 && argc==5 && object.sprite2d.enabled)
     {
         object.parallax2d_enabled=false;object.parallax2d_factor=(henka_vec2){0};
