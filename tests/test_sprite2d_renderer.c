@@ -480,6 +480,109 @@ cleanup:
     return ok;
 }
 
+/* Exercise the actual fragment shader with lighting obtained from a saved
+ * canonical scene, not a CPU-only substitute. White runtime texture
+ * isolates the illumination and the shadow from atlas artwork. */
+static bool check_light2d(henka_engine* engine,const henka_camera* camera,henka_viewport viewport,
+    henka_texture* white)
+{
+    const char* path="light2d-renderer-regression.hscene";
+    henka_scene_document *d=NULL,*loaded=NULL;
+    henka_scene_document2d* projection=NULL;
+    henka_scene_document2d* rejected=NULL;
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_scene_document_object o=henka_scene_document_object_default();
+    henka_scene_document_id ambient,point,blocker;
+    FILE* f=NULL;
+    bool owned=false,active=false,ok=false,equal=false;
+    const henka_camera2d_viewport size={viewport.width,viewport.height};
+    const int cx=viewport.x+viewport.width/2;
+    int framebuffer_width,framebuffer_height;
+    if (henka_engine_get_framebuffer_size(engine,&framebuffer_width,&framebuffer_height)!=HENKA_SUCCESS ||
+        !assets || !white || viewport.width<32 || viewport.height<32) goto cleanup;
+    const int cy=framebuffer_height-viewport.y-viewport.height/2;
+    if (henka_scene_document_create(&d)!=HENKA_SUCCESS || henka_scene_document_create(&loaded)!=HENKA_SUCCESS ||
+        henka_scene_document_set_camera(d,camera)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_POINT,.color={1,1,1},
+        .radius=2,.intensity=2,.minimum_layer=0,.maximum_layer=0,.mask=UINT32_C(0x80000000)};
+    o.transform.position.x=-0.5f;
+    if (henka_scene_document_add_object(d,&o,&point)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create(d,assets,size,&rejected)==HENKA_SUCCESS || rejected) goto cleanup;
+    o=henka_scene_document_object_default();
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_AMBIENT,.color={0.04f,0.04f,0.04f},
+        .minimum_layer=0,.maximum_layer=0};
+    if (henka_scene_document_add_object(d,&o,&ambient)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_OCCLUDER,
+        .mask=UINT32_C(0x80000000),.half={0.15f,0.25f}};
+    if (henka_scene_document_add_object(d,&o,&blocker)!=HENKA_SUCCESS) goto cleanup;
+    if (fopen_s(&f,path,"wbx")!=0 || !f) goto cleanup;
+    owned=true;
+    {const int closed=fclose(f);f=NULL;if (closed!=0) goto cleanup;}
+    if (henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document2d_create(loaded,assets,size,&projection)!=HENKA_SUCCESS) goto cleanup;
+    const henka_light2d_frame* lighting=henka_scene_document2d_lighting(projection);
+    if (!lighting || lighting->point_count!=1U || lighting->occluder_count!=1U ||
+        lighting->points[0].shadow_mask!=UINT32_C(0x80000000)) goto cleanup;
+    henka_sprite2d_item item={0};
+    item.world=henka_transform_identity();
+    item.world.scale=(henka_vec3){2,2,1};
+    item.region=(henka_sprite2d_region){1,1,0,0,1,1,1,{0.5f,0.5f},false,false,false};
+    item.entity_id=1;item.texture_key=1;item.tint=(henka_vec4){1,1,1,1};item.visible=true;
+    henka_sprite2d_draw draw;
+    henka_sprite2d_batch batch;
+    henka_sprite2d_texture_binding binding={1,white};
+    unsigned char lit[4],shadow[4],unmasked[4],unlit[4];
+    henka_light2d_frame altered=*lighting;
+    altered.occluders[0].mask=1U;
+    for (unsigned pass=0;pass<3U;++pass)
+    {
+        item.layer=pass==2U?1:0;
+        const henka_light2d_frame* selected=pass==1U?&altered:lighting;
+        if (henka_engine_submit_sprite_items2d_lit(engine,camera,&item,1,&draw,&batch,1,&binding,1,selected)!=HENKA_SUCCESS)
+            goto cleanup;
+        const henka_sprite2d_submission queued=engine->sprite2d_submission;
+        if (queued.lighting!=selected || queued.draw_count!=1U ||
+            henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+            henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        active=true;henka_renderer_clear_frame(engine->renderer);
+        if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&queued)!=HENKA_SUCCESS) goto cleanup;
+        if (pass==0)
+        {
+            if (!read_rgb(cx-viewport.width/4,cy,lit) || !read_rgb(cx+viewport.width/4,cy,shadow) ||
+                lit[0]<235 || shadow[0]>85 || lit[0]<=shadow[0]+120) goto cleanup;
+        }
+        else if (pass==1)
+        {
+            if (!read_rgb(cx+viewport.width/4,cy,unmasked) || unmasked[0]<150 ||
+                unmasked[0]<=shadow[0]+70) goto cleanup;
+        }
+        else if (!read_rgb(cx+viewport.width/4,cy,unlit) || unlit[0]<245) goto cleanup;
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        active=false;
+    }
+    /* No extra texture or lighting queue can be published from a bad frame. */
+    altered.points[0].radius=0;
+    if (henka_engine_submit_sprite_items2d_lit(engine,camera,&item,1,&draw,&batch,1,&binding,1,&altered)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_engine_sprites2d_pending(engine)) goto cleanup;
+    if (henka_scene_document_get_object(loaded,ambient,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.visible=false;
+    if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create(loaded,assets,size,&rejected)!=HENKA_SUCCESS ||
+        henka_scene_document2d_lighting(rejected)!=NULL) goto cleanup;
+    ok=true;
+cleanup:
+    (void)henka_engine_submit_sprites2d(engine,NULL);
+    if (active) (void)henka_renderer_end_frame(engine->renderer);
+    henka_scene_document2d_destroy(rejected);henka_scene_document2d_destroy(projection);
+    henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
+    if (f) (void)fclose(f);
+    if (owned && remove(path)!=0) ok=false;
+    if (!ok) fputs("Persisted 2D lighting framebuffer fixture failed\n",stderr);
+    return ok;
+}
+
 int main(void)
 {
     henka_engine_config config={0};
@@ -690,6 +793,8 @@ int main(void)
     if (!check_document2d_layers(engine, &camera, viewport)) goto cleanup;
     if (!check_play2d(engine,&camera,viewport)) goto cleanup;
     if (!check_parallax2d(engine,&camera,viewport)) goto cleanup;
+    failure="persisted 2D per-fragment lighting and shadow readback";
+    if (!check_light2d(engine,&camera,viewport,white)) goto cleanup;
     failure="persisted tile grid to sprite batches, collision and framebuffer";
     {
         henka_tilemap2d_chunk source_storage[1], loaded_storage[1];
