@@ -91,3 +91,48 @@ henka_result henka_tileset2d_asset_create_file(const henka_tileset2d_asset* asse
 {
     return save_file(asset,root,relative,bytes,capacity,false);
 }
+
+struct henka_tileset2d_loaded
+{
+    henka_tileset2d_asset asset;
+    henka_tileset2d_collision* collisions;
+    henka_tilemap2d_rule* rules;
+};
+
+void henka_tileset2d_close(henka_tileset2d_loaded* loaded)
+{
+    if (!loaded) return;
+    henka_free(loaded->rules);
+    henka_free(loaded->collisions);
+    henka_free(loaded);
+}
+
+const henka_tileset2d_asset* henka_tileset2d_view(const henka_tileset2d_loaded* loaded)
+{
+    return loaded?&loaded->asset:NULL;
+}
+
+henka_result henka_tileset2d_open(const char* root,const char* relative,henka_tileset2d_loaded** out)
+{
+    if (!root || !relative || !*relative || !out || *out) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_tileset2d_loaded* loaded=NULL;
+    unsigned char* bytes=henka_malloc(HENKA_TILESET2D_ASSET_MAX_BYTES);
+    if (!bytes) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_tileset2d_header header;
+    size_t size;
+    henka_result r=henka_tileset2d_asset_read_file(root,relative,bytes,HENKA_TILESET2D_ASSET_MAX_BYTES,&size,&header);
+    if (r!=HENKA_SUCCESS) goto cleanup;
+    loaded=henka_calloc(1U,sizeof(*loaded));
+    if (!loaded) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    if (header.collision_count) loaded->collisions=henka_calloc(header.collision_count,sizeof(*loaded->collisions));
+    if (header.rule_count) loaded->rules=henka_calloc(header.rule_count,sizeof(*loaded->rules));
+    if ((header.collision_count && !loaded->collisions) || (header.rule_count && !loaded->rules))
+    {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    const henka_tileset2d_storage storage={loaded->collisions,loaded->rules,header.collision_count,header.rule_count};
+    r=henka_tileset2d_asset_decode(bytes,size,&storage,&loaded->asset);
+    if (r==HENKA_SUCCESS) {*out=loaded;loaded=NULL;}
+cleanup:
+    henka_tileset2d_close(loaded);
+    henka_free(bytes);
+    return r;
+}

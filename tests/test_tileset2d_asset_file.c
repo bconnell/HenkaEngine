@@ -26,8 +26,11 @@ int main(void)
     bool own_file=false,own_temp=false;
     int status=1;
     FILE* f=NULL;
+    henka_tileset2d_loaded* loaded=NULL;
     CHECK(henka_tileset2d_asset_create_file(&source,".",path,bytes,sizeof(bytes))==HENKA_SUCCESS);
     own_file=true;
+    CHECK(henka_tileset2d_open(".",path,&loaded)==HENKA_SUCCESS && henka_tileset2d_view(loaded)->header.seed==7);
+    CHECK(henka_tileset2d_open(".",path,&loaded)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(henka_tileset2d_asset_read_file(".",path,saved,sizeof(saved),&n,&h)==HENKA_SUCCESS && n==sizeof(saved) && h.seed==7);
     CHECK(henka_tileset2d_asset_create_file(&replacement,".",path,bytes,sizeof(bytes))!=HENKA_SUCCESS);
     CHECK(henka_tileset2d_asset_read_file(".",path,bytes,sizeof(bytes),&n,&h)==HENKA_SUCCESS && !memcmp(saved,bytes,n));
@@ -48,8 +51,10 @@ int main(void)
     n=123;h.seed=321;
     CHECK(henka_tileset2d_asset_read_file(".",path,bytes,sizeof(bytes)-1U,&n,&h)==HENKA_ERROR_LIMIT && n==123 && h.seed==321);
     CHECK(henka_tileset2d_asset_read_file(".","../outside.h2ts",bytes,sizeof(bytes),&n,&h)!=HENKA_SUCCESS && n==123 && h.seed==321);
+    CHECK(henka_tileset2d_view(loaded)->header.seed==7 && henka_tileset2d_view(loaded)->collisions[0].layer==1);
     status=0;
 cleanup:
+    henka_tileset2d_close(loaded);
     if (f) (void)fclose(f);
     if (own_temp && remove(temp)!=0) status=1;
     if (own_file && remove(path)!=0) status=1;

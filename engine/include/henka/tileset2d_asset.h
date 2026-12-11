@@ -59,4 +59,12 @@ henka_result henka_tileset2d_asset_save_file(const henka_tileset2d_asset* asset,
 henka_result henka_tileset2d_asset_create_file(const henka_tileset2d_asset* asset,
     const char* root,const char* relative,void* bytes,size_t capacity);
 
+/* Convenience ownership for real file-backed consumers. Opens one validated
+ * snapshot and allocates only the inspected record arrays. *out must be NULL.
+ * Borrowed view remains valid until destruction; no implicit file watching. */
+typedef struct henka_tileset2d_loaded henka_tileset2d_loaded;
+henka_result henka_tileset2d_open(const char* root,const char* relative,henka_tileset2d_loaded** out);
+const henka_tileset2d_asset* henka_tileset2d_view(const henka_tileset2d_loaded* loaded);
+void henka_tileset2d_close(henka_tileset2d_loaded* loaded);
+
 #endif
