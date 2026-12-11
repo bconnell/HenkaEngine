@@ -200,3 +200,7 @@ path and are not implicitly serialized by the Scene Document bridge.
   Play as described above.
 
 Manual desktop QA remains necessary for judging collision feel, debug overlay clarity, and how physics interaction feels beside viewport tools.
+
+## Staged primitive continuous collision mode
+
+An explicit world opt-in uses relative translational casts for existing sphere, upright capsule, AABB and static plane pairs. Rounded Minkowski cores use a monotone distance derivative and earliest-entry search; box pairs use exact slabs. The fixed tick integrates forces once, advances all moving bodies to the earliest blocking impact, uses the existing impulse/friction response, then advances the remainder. Nonblocking swept triggers and prescribed-body contacts are observed only over actual traveled segments. Events preserve the existing tick observation history; final contact queries include touching primitives. The existing transaction publishes scene poses only after success. The impact and allocated body-slot budgets are explicit, and exhaustion refuses the whole fixed step. Heightfields and triangle meshes still use discrete response; angular sweeps, oriented boxes and gameplay-specific stepping are outside this initial CCD scope. Default world behavior is unchanged. Native execution pending.
