@@ -39,7 +39,10 @@ static void usage(void)
         "  henka_player2d_tool <root> <scene.hscene> remove <object-id>\n"
         "  henka_player2d_tool <root> <scene.hscene> configure <object-id> <platformer|topdown>\n"
         "    <half-x> <half-y> <speed> <acceleration> <gravity> <jump-speed> <terminal-speed>\n"
-        "    <collision-mask> <coyote-ticks> <buffer-ticks> <follow|fixed> [<graph.hag2> <initial-state>]\n",stderr);
+        "    <collision-mask> <coyote-ticks> <buffer-ticks> <follow|fixed> [<graph.hag2> <initial-state>]\n"
+        "  camera <object-id> <dead-x> <dead-y> <lookahead> <response> [bounds <min-x> <min-y> <max-x> <max-y>] [pixel <ppu> <zoom>]\n"
+        "  camera-default <object-id>\n"
+        "  parallax <object-id> <factor-x> <factor-y> | parallax-off <object-id>\n",stderr);
 }
 
 static void inspect(const henka_scene_document* doc)
@@ -51,6 +54,8 @@ static void inspect(const henka_scene_document* doc)
         if (henka_scene_document_get_object_at(doc,i,&o)!=HENKA_SUCCESS) continue;
         if (!o.sprite2d.enabled) continue;
         printf("Sprite %llu: %s%s\n",(unsigned long long)o.id,o.name,o.player2d.enabled?" [player]":"");
+        if (o.parallax2d_enabled)
+            printf("  parallax %.9g %.9g\n",(double)o.parallax2d_factor.x,(double)o.parallax2d_factor.y);
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
         const henka_controller2d_config* c=&p->controller;
@@ -60,6 +65,18 @@ static void inspect(const henka_scene_document* doc)
         printf("  mask %lu coyote %u buffer %u camera %s graph %s state %llu\n",
             (unsigned long)c->mask,(unsigned)c->coyote_ticks,(unsigned)c->buffer_ticks,p->follow_camera?"follow":"fixed",
             p->animation_path[0]?p->animation_path:"(none)",(unsigned long long)p->initial_state);
+        if (p->camera_profile_enabled)
+        {
+            const henka_camera2d_profile* v=&p->camera_profile;
+            printf("  camera profile dead %.9g %.9g lookahead %.9g response %.9g\n",
+                (double)v->follow.dead_zone.x,(double)v->follow.dead_zone.y,
+                (double)v->follow.look_ahead_seconds,(double)v->follow.responsiveness);
+            if (v->bounded)
+                printf("  bounds %.9g %.9g %.9g %.9g\n",(double)v->bounds.minimum.x,
+                    (double)v->bounds.minimum.y,(double)v->bounds.maximum.x,(double)v->bounds.maximum.y);
+            if (v->pixel_aligned)
+                printf("  pixel %.9g %u\n",(double)v->pixels_per_unit,(unsigned)v->integer_zoom);
+        }
     }
 }
 
@@ -89,7 +106,38 @@ static bool parse_player(int argc,char** argv,henka_scene_document_player2d* out
         memcpy(p.animation_path,argv[17],length+1U);
     }
     if (henka_controller2d_validate_config(c)!=HENKA_SUCCESS) return false;
+    p.camera_profile_enabled=out->camera_profile_enabled;
+    p.camera_profile=out->camera_profile;
     *out=p;return true;
+}
+
+static bool parse_camera(int argc,char** argv,henka_scene_document_player2d* player)
+{
+    henka_camera2d_profile p={0};
+    if (!player->enabled || argc<9 ||
+        !parse_real(argv[5],&p.follow.dead_zone.x) || !parse_real(argv[6],&p.follow.dead_zone.y) ||
+        !parse_real(argv[7],&p.follow.look_ahead_seconds) || !parse_real(argv[8],&p.follow.responsiveness))
+        return false;
+    for (int i=9;i<argc;)
+    {
+        if (strcmp(argv[i],"bounds")==0 && !p.bounded && argc-i>=5)
+        {
+            if (!parse_real(argv[i+1],&p.bounds.minimum.x) || !parse_real(argv[i+2],&p.bounds.minimum.y) ||
+                !parse_real(argv[i+3],&p.bounds.maximum.x) || !parse_real(argv[i+4],&p.bounds.maximum.y)) return false;
+            p.bounded=true;i+=5;
+        }
+        else if (strcmp(argv[i],"pixel")==0 && !p.pixel_aligned && argc-i>=3)
+        {
+            uint64_t zoom;
+            if (!parse_real(argv[i+1],&p.pixels_per_unit) || !parse_uint(argv[i+2],64U,&zoom) || !zoom)
+                return false;
+            p.integer_zoom=(uint32_t)zoom;p.pixel_aligned=true;i+=3;
+        }
+        else return false;
+    }
+    if (henka_camera2d_validate_profile(&p)!=HENKA_SUCCESS) return false;
+    player->camera_profile=p;player->camera_profile_enabled=true;
+    return true;
 }
 
 int main(int argc,char** argv)
@@ -122,6 +170,19 @@ int main(int argc,char** argv)
             if (other.parent_id==id || (other.id!=id && other.player2d.enabled))
             {r=HENKA_ERROR_INVALID_STATE;goto cleanup;}
         }
+    }
+    else if (strcmp(argv[3],"camera")==0 && parse_camera(argc,argv,&object.player2d)) {}
+    else if (strcmp(argv[3],"camera-default")==0 && argc==5 && object.player2d.enabled)
+    {
+        object.player2d.camera_profile_enabled=false;
+        object.player2d.camera_profile=(henka_camera2d_profile){0};
+    }
+    else if (strcmp(argv[3],"parallax")==0 && argc==7 && object.sprite2d.enabled &&
+        parse_real(argv[5],&object.parallax2d_factor.x) && parse_real(argv[6],&object.parallax2d_factor.y))
+        object.parallax2d_enabled=true;
+    else if (strcmp(argv[3],"parallax-off")==0 && argc==5 && object.sprite2d.enabled)
+    {
+        object.parallax2d_enabled=false;object.parallax2d_factor=(henka_vec2){0};
     }
     else {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
     r=henka_scene_document_create(&candidate);

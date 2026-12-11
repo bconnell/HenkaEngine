@@ -118,6 +118,76 @@ cleanup:
 }
 
 /* Persisted composition must use real H2TM bytes and the existing atlas cache. */
+static bool check_parallax2d(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
+{
+    henka_scene_document *document=NULL,*loaded=NULL;
+    henka_scene_document2d* projection=NULL;
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    henka_scene_document_id first,second;
+    henka_entity entity;
+    henka_texture* atlas=NULL;
+    henka_texture_info info;
+    henka_sprite2d_item items[2];
+    henka_sprite2d_draw draws[2];
+    henka_sprite2d_batch batches[2];
+    henka_transform canonical;
+    henka_camera shifted=*camera;
+    const henka_camera2d_viewport size={viewport.width,viewport.height};
+    size_t count;
+    bool owned=false,ok=false,equal=false;
+    const char* path="parallax2d-regression.hscene";
+    FILE* f=NULL;
+    const henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
+    if (!assets || henka_scene_document_create(&document)!=HENKA_SUCCESS ||
+        henka_scene_document_create(&loaded)!=HENKA_SUCCESS ||
+        henka_scene_document_set_camera(document,camera)!=HENKA_SUCCESS ||
+        henka_assets_load_texture_with_descriptor(assets,"assets/textures/cube_albedo.png",&descriptor,&atlas)!=HENKA_SUCCESS ||
+        henka_texture_get_info(atlas,&info)!=HENKA_SUCCESS || !info.backend_ready || info.fallback_alias ||
+        info.width<=0 || info.height<=0) goto cleanup;
+    object.sprite2d.enabled=true;object.sprite2d.descriptor=descriptor;
+    (void)snprintf(object.sprite2d.atlas_path,sizeof(object.sprite2d.atlas_path),"%s","assets/textures/cube_albedo.png");
+    object.sprite2d.region=(henka_sprite2d_region){(uint32_t)info.width,(uint32_t)info.height,0,0,
+        (uint32_t)info.width,(uint32_t)info.height,(float)info.width,{0.5f,0.5f},false,false,descriptor.vertical_flip};
+    object.sprite2d.tint=(henka_vec4){1,1,1,1};
+    object.parallax2d_enabled=true;object.parallax2d_factor=(henka_vec2){0.25f,0};
+    if (henka_scene_document_add_object(document,&object,&first)!=HENKA_SUCCESS) goto cleanup;
+    object.parallax2d_enabled=false;
+    if (henka_scene_document_add_object(document,&object,&second)!=HENKA_SUCCESS) goto cleanup;
+    if (fopen_s(&f,path,"wbx")!=0 || !f) goto cleanup;
+    owned=true;
+    {const int closed=fclose(f);f=NULL;if (closed!=0) goto cleanup;}
+    if (henka_scene_document_save_file(document,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create(loaded,assets,size,&projection)!=HENKA_SUCCESS ||
+        !henka_scene_document2d_has_parallax(projection) ||
+        henka_scene_document2d_entity(projection,first,&entity)!=HENKA_SUCCESS) goto cleanup;
+    shifted.position.x+=4;shifted.position.y+=2;
+    if (henka_scene_document2d_set_view_camera(projection,&shifted,size)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(projection,items,2,&count)!=HENKA_SUCCESS || count!=2 ||
+        items[0].world.position.x!=3 || items[0].world.position.y!=2 ||
+        items[1].world.position.x!=0 || items[1].world.position.y!=0 ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(projection),entity,&canonical)!=HENKA_SUCCESS ||
+        canonical.position.x!=0 || canonical.position.y!=0 ||
+        henka_scene_document_content_equal(document,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    if (henka_scene_document2d_submit(engine,projection,items,draws,batches,2,&count)!=HENKA_SUCCESS) goto cleanup;
+    count=99;items[0].entity_id=UINT64_MAX;
+    if (henka_scene_document2d_submit(engine,projection,items,draws,batches,2,&count)!=HENKA_ERROR_INVALID_STATE ||
+        count!=99 || items[0].entity_id!=UINT64_MAX ||
+        henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
+    if (henka_scene_document2d_set_view_camera(projection,camera,size)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(projection,items,2,&count)!=HENKA_SUCCESS ||
+        items[0].world.position.x!=0 || items[0].world.position.y!=0) goto cleanup;
+    ok=true;
+cleanup:
+    (void)henka_engine_submit_sprites2d(engine,NULL);
+    henka_scene_document2d_destroy(projection);
+    henka_scene_document_destroy(loaded);henka_scene_document_destroy(document);
+    if (f) (void)fclose(f);
+    if (owned && remove(path)!=0) ok=false;
+    return ok;
+}
+
 static bool check_document2d_layers(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
 {
     const char* layer_path="tile-document-projection.regression.h2tm";
@@ -596,6 +666,7 @@ int main(void)
     if (!check_document2d(engine, &camera, viewport)) goto cleanup;
     if (!check_document2d_layers(engine, &camera, viewport)) goto cleanup;
     if (!check_play2d(engine,&camera,viewport)) goto cleanup;
+    if (!check_parallax2d(engine,&camera,viewport)) goto cleanup;
     failure="persisted tile grid to sprite batches, collision and framebuffer";
     {
         henka_tilemap2d_chunk source_storage[1], loaded_storage[1];
