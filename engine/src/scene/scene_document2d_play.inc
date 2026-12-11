@@ -33,6 +33,9 @@ struct henka_play2d
     henka_entity entity;
     henka_camera2d_viewport viewport;
     henka_camera continuous_camera;
+    henka_camera2d_effect camera_effect;
+    uint64_t camera_effect_start;
+    bool camera_effect_pending,camera_effect_visible;
     henka_animation2d_graph graph;
     henka_play2d_status status;
     henka_physics2d_box* triggers;
@@ -77,6 +80,24 @@ henka_result henka_play2d_get_status(const henka_play2d* p,henka_play2d_status* 
     return HENKA_SUCCESS;
 }
 
+henka_result henka_play2d_camera_effect(henka_play2d* p,const henka_camera2d_effect* effect)
+{
+    if (!p || henka_camera2d_effect_validate(effect)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching || p->status.tick==UINT64_MAX) return HENKA_ERROR_INVALID_STATE;
+    if (p->authored.camera_profile_enabled && p->authored.camera_profile.pixel_aligned &&
+        effect->zoom_delta!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    p->camera_effect=*effect;p->camera_effect_start=p->status.tick+1U;
+    p->camera_effect_pending=true;return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_cancel_camera_effect(henka_play2d* p)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    p->camera_effect_pending=false;return HENKA_SUCCESS;
+}
+
 henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewport)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -86,6 +107,9 @@ henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewpor
         (henka_camera2d_profile){.follow={{1,1},0.1f,8}};
     henka_result r=henka_camera2d_apply_profile(&p->continuous_camera,viewport,&profile,false,
         (henka_vec2){0,0},(henka_vec2){0,0},0,&continuous,&view);
+    if (r==HENKA_SUCCESS && p->camera_effect_pending && p->status.tick>=p->camera_effect_start)
+        r=henka_camera2d_effect_sample(&continuous,viewport,&profile,&p->camera_effect,
+            p->status.tick-p->camera_effect_start,&view);
     if (r==HENKA_SUCCESS) r=henka_scene_document2d_set_view_camera(p->projection,&view,viewport);
     if (r==HENKA_SUCCESS) {p->viewport=viewport;p->continuous_camera=continuous;}
     return r;
@@ -919,12 +943,18 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     sprite.region.flip_x=p->original_sprite.region.flip_x!=next.controller.facing_left;
     henka_camera camera,continuous=p->continuous_camera;
     const henka_camera* follow=NULL;
-    if (p->authored.follow_camera || p->authored.camera_profile_enabled)
+    const bool effect_now=p->camera_effect_pending &&
+        next.tick+1U-p->camera_effect_start<p->camera_effect.duration_ticks;
+    if (p->authored.follow_camera || p->authored.camera_profile_enabled ||
+        effect_now || p->camera_effect_visible)
     {
         const henka_camera2d_profile profile=p->authored.camera_profile_enabled?p->authored.camera_profile:
             (henka_camera2d_profile){.follow={{1,1},0.1f,8}};
         r=henka_camera2d_apply_profile(&p->continuous_camera,p->viewport,&profile,p->authored.follow_camera,
             planar.position,next.controller.velocity,dt,&continuous,&camera);
+        if (r==HENKA_SUCCESS && effect_now)
+            r=henka_camera2d_effect_sample(&continuous,p->viewport,&profile,&p->camera_effect,
+                next.tick+1U-p->camera_effect_start,&camera);
         if (r!=HENKA_SUCCESS) return r;
         if (p->projection->has_parallax)
         {
@@ -974,6 +1004,8 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     }
     p->projection->particle_tick=next.tick;
     p->continuous_camera=continuous;
+    p->camera_effect_visible=effect_now;
+    if (!effect_now) p->camera_effect_pending=false;
     p->status=next;
     play_dispatch_gameplay(p,fire);
     return HENKA_SUCCESS;

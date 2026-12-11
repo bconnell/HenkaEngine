@@ -586,6 +586,8 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
         henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
         probe.fixed || henka_audio_system_get_active_voice_count(audio)) goto cleanup;
+    const henka_camera2d_effect camera_effect={123U,8U,4U,{8,6},0.25f};
+    if (henka_play2d_camera_effect(restart,&camera_effect)!=HENKA_SUCCESS) goto cleanup;
     bool detoured=false;
     size_t audio_events=0;
     for (size_t i=0;i<60U;++i)

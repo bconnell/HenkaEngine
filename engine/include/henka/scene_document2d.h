@@ -290,4 +290,11 @@ henka_result henka_play2d_bind_audio_cues(henka_play2d* play,henka_audio_system*
 henka_result henka_play2d_get_gameplay_report(const henka_play2d* play,
     henka_play2d_gameplay_report* out);
 
+/* Queue a presentation-only shake/zoom effect for the next successful
+ * tick. Replacement/cancellation do not change the current camera until
+ * the next successful tick; resize re-samples the committed effect age.
+ * Pixel-aligned profiles refuse continuous zoom pulses. */
+henka_result henka_play2d_camera_effect(henka_play2d* play,const henka_camera2d_effect* effect);
+henka_result henka_play2d_cancel_camera_effect(henka_play2d* play);
+
 #endif

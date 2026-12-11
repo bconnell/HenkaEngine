@@ -16,6 +16,29 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_camera_effect(void)
+{
+    const henka_camera2d_viewport viewport={801,601};
+    henka_camera base=camera(),a,b;
+    OK(henka_camera2d_configure(&base,viewport,(henka_vec2){0,0},6));
+    henka_camera2d_profile profile={0};
+    const henka_camera2d_effect effect={UINT64_C(1234567),20U,7U,{20,10},0.5f};
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a));
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&b));
+    CHECK(a.position.x==b.position.x && a.position.y==b.position.y);
+    CHECK(close_to(a.orthographic_height,9) && base.orthographic_height==6);
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,UINT64_MAX,&a));
+    CHECK(a.position.x==base.position.x && a.position.y==base.position.y && a.orthographic_height==6);
+    profile.pixel_aligned=true;profile.pixels_per_unit=16;profile.integer_zoom=2;
+    CHECK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(a.orthographic_height==6);
+    henka_camera2d_effect shake=effect;shake.zoom_delta=0;
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&shake,3,&a));
+    henka_vec2 pixel;
+    OK(henka_camera2d_world_to_screen(&a,viewport,(henka_vec2){0,0},&pixel));
+    CHECK(close_to(pixel.x,roundf(pixel.x)) && close_to(pixel.y,roundf(pixel.y)));
+    return 0;
+}
 static int test_particles(void)
 {
     henka_sprite2d_item source={0},items[128],again[128];
@@ -452,7 +475,7 @@ static int test_picking(void)
 }
 int main(void)
 {
-    if (test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0 || test_particles()!=0) return 1;
+    if (test_camera_effect()!=0 || test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0 || test_particles()!=0) return 1;
     if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
     puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;

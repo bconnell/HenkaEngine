@@ -53,6 +53,21 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
     henka_camera* continuous,henka_camera* presentation);
 henka_result henka_camera2d_parallax(henka_vec2 camera_delta, henka_vec2 factor, henka_vec2* out_offset);
 
+/* Presentation-only fixed-tick damped shake and zoom pulse. Amplitudes
+ * are framebuffer pixels. Zoom delta is relative to the base height;
+ * pixel-aligned profiles reject nonzero zoom pulses. No hidden clock,
+ * RNG state, accumulated drift or mutation of the continuous camera. */
+typedef struct henka_camera2d_effect {
+    uint64_t seed;
+    uint32_t duration_ticks,period_ticks;
+    henka_vec2 shake_pixels;
+    float zoom_delta;
+} henka_camera2d_effect;
+henka_result henka_camera2d_effect_validate(const henka_camera2d_effect* effect);
+henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,const henka_camera2d_effect* effect,
+    uint64_t elapsed_ticks,henka_camera* presentation);
+
 /* Caller owns immutable frame table; ticks are caller-selected units. Ping
  * pong traverses endpoints once per period. No allocations or hidden timer. */
 #define HENKA_SPRITE2D_MAX_FRAMES 4096U

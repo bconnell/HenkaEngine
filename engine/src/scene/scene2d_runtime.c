@@ -247,6 +247,52 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
     }
     *continuous=next;*presentation=view;return HENKA_SUCCESS;
 }
+henka_result henka_camera2d_effect_validate(const henka_camera2d_effect* e)
+{
+    if (!e || !e->duration_ticks || e->duration_ticks>3600U ||
+        !e->period_ticks || e->period_ticks>3600U ||
+        !isfinite(e->shake_pixels.x) || !isfinite(e->shake_pixels.y) ||
+        e->shake_pixels.x<0 || e->shake_pixels.y<0 ||
+        e->shake_pixels.x>4096 || e->shake_pixels.y>4096 ||
+        !isfinite(e->zoom_delta) || e->zoom_delta< -0.75f || e->zoom_delta>3.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,const henka_camera2d_effect* effect,
+    uint64_t elapsed,henka_camera* presentation)
+{
+    if (!base || !presentation || henka_camera2d_validate_profile(profile)!=HENKA_SUCCESS ||
+        henka_camera2d_effect_validate(effect)!=HENKA_SUCCESS ||
+        (profile->pixel_aligned && effect->zoom_delta!=0.0f))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera next=*base;
+    henka_result r=henka_camera2d_resize(&next,viewport);
+    if (r!=HENKA_SUCCESS) return r;
+    if (elapsed<effect->duration_ticks)
+    {
+        const double pi=3.14159265358979323846;
+        const double progress=(double)elapsed/effect->duration_ticks;
+        const double envelope=1.0-progress;
+        const double phase=2.0*pi*((double)(elapsed%effect->period_ticks)/effect->period_ticks);
+        const double seed_x=2.0*pi*(double)(effect->seed&UINT64_C(65535))/65536.0;
+        const double seed_y=2.0*pi*(double)((effect->seed>>16)&UINT64_C(65535))/65536.0;
+        const double height=(double)next.orthographic_height*(1.0+effect->zoom_delta*sin(pi*progress));
+        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
+        next.orthographic_height=(float)height;
+        const double scale=scale_of(&next,viewport);
+        if (!set_center(&next,next.position.x+effect->shake_pixels.x*envelope*envelope*sin(phase+seed_x)/scale,
+            next.position.y+effect->shake_pixels.y*envelope*envelope*cos(phase+seed_y)/scale))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    henka_camera ignored,view;
+    r=henka_camera2d_apply_profile(&next,viewport,profile,false,(henka_vec2){0,0},
+        (henka_vec2){0,0},0,&ignored,&view);
+    if (r==HENKA_SUCCESS) *presentation=view;
+    return r;
+}
+
 henka_result henka_camera2d_parallax(henka_vec2 delta, henka_vec2 factor, henka_vec2* out)
 {
     double x, y;
