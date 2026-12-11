@@ -9,11 +9,13 @@
 #include <henka/audio.h>
 #include <henka/camera.h>
 #include <henka/physics.h>
+#include <henka/physics2d.h>
 #include <henka/result.h>
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(22)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(23)
+#define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
 #define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 UINT32_C(19)
@@ -242,6 +244,19 @@ typedef struct henka_scene_document_tilemap2d
     char tileset_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
 } henka_scene_document_tilemap2d;
 
+/* Explicit player binding for a root sprite. Optional HAG2 graph uses
+ * 1-based row-major uniform atlas cells of the authored sprite's size.
+ * Authored controller half extents are world units, not sprite pixels.
+ * Camera following is optional; runtime cursor/velocity are never saved. */
+typedef struct henka_scene_document_player2d
+{
+    bool enabled;
+    henka_controller2d_config controller;
+    bool follow_camera;
+    char animation_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint64_t initial_state;
+} henka_scene_document_player2d;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -261,6 +276,7 @@ typedef struct henka_scene_document_object
     henka_scene_document_id parent_id;
     henka_scene_document_sprite2d sprite2d;
     henka_scene_document_tilemap2d tilemap2d;
+    henka_scene_document_player2d player2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

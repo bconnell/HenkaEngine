@@ -206,7 +206,7 @@ Runtime-only physics state includes:
 
 ### 2D runtime and authored-state boundary
 
-Scene-owned sprite components share the canonical entity identity and transform, and HSCN v20 introduced optional authored sprite values, v21 added H2TM layer and atlas references, and v22 adds optional H2TS terrain and collision metadata references. Runtime resource keys are not persisted. The conventional 3D bridge rejects authored sprites and tile-layer objects; the dedicated 2D presentation consumer remains an opt-in preview. Prefab capture refuses unsupported runtime sprite components. The opt-in exclusive 2D physics scene link resolves stable body IDs against scene identities; the Sandbox bridge resolves persistent document object IDs and rejects competing authored 3D physics/controllers, parented objects and active Play. Conventional Play and binding changes are rejected while that link is active. The application owns the link lifetime and explicit H2PW checkpoint operations. This is not an automatic production 2D Play scheduler or editor component. See [2D foundations](2d-foundation.md).
+Scene-owned sprite components share the canonical entity identity and transform, and HSCN v20 introduced optional authored sprite values, v21 added H2TM layer and atlas references, v22 adds optional H2TS terrain and collision metadata references, and v23 adds an optional authored player controller and graph binding. Runtime resource keys are not persisted. The conventional 3D bridge rejects authored sprites and tile-layer objects; the dedicated 2D presentation consumer remains an opt-in preview. Prefab capture refuses unsupported runtime sprite components. The opt-in exclusive 2D physics scene link resolves stable body IDs against scene identities; the Sandbox bridge resolves persistent document object IDs and rejects competing authored 3D physics/controllers, parented objects and active Play. Conventional Play and binding changes are rejected while that link is active. The application owns the link lifetime and explicit H2PW checkpoint operations. This is not an automatic production 2D Play scheduler or editor component. See [2D foundations](2d-foundation.md).
 
 ### Interaction
 
@@ -283,7 +283,7 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v22 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v23 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -292,7 +292,7 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v22 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v23 and applies defaults
 for fields absent from older versions without rewriting the source file.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.

@@ -1709,6 +1709,28 @@ if(TARGET henka_tileset2d_tool)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tileset2d_tool.cmake")
 endif()
 
+add_executable(henka_play2d_clock_tests ../examples/scene2d_preview/test_play_clock.c)
+target_link_libraries(henka_play2d_clock_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_play2d_clock_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_play2d_clock_tests)
+add_test(NAME henka_play2d_clock_tests COMMAND henka_play2d_clock_tests)
+
+if(TARGET henka_player2d_tool)
+    add_executable(henka_player2d_tool_fixture test_player2d_tool_fixture.c)
+    target_link_libraries(henka_player2d_tool_fixture PRIVATE henka_runtime)
+    if(NOT MSVC)
+        target_link_libraries(henka_player2d_tool_fixture PRIVATE m)
+    endif()
+    henka_enable_project_warnings(henka_player2d_tool_fixture)
+    add_test(NAME henka_player2d_tool_tests COMMAND "${CMAKE_COMMAND}"
+        "-DTOOL=$<TARGET_FILE:henka_player2d_tool>"
+        "-DFIXTURE=$<TARGET_FILE:henka_player2d_tool_fixture>"
+        "-DROOT=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_player2d_tool.cmake")
+endif()
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)

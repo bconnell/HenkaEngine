@@ -132,6 +132,10 @@ static bool config_valid(const henka_controller2d_config* c)
         valid_number(c->gravity) && c->gravity>=0 && valid_number(c->jump_speed) && c->jump_speed>=0 &&
         valid_number(c->terminal_speed) && c->terminal_speed>0 && c->coyote_ticks<=120 && c->buffer_ticks<=120;
 }
+henka_result henka_controller2d_validate_config(const henka_controller2d_config* c)
+{
+    return config_valid(c)?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
 henka_result henka_controller2d_step(const henka_controller2d_config* c,const henka_physics2d_box* boxes,size_t count,
     henka_controller2d_input input,float dt,henka_vec2* p,henka_controller2d_state* state,henka_physics2d_motion* out)
 {

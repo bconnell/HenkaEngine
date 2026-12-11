@@ -3124,6 +3124,41 @@ static bool henka_scene_sprite2d_equal(const henka_scene_sprite2d* a,
         x->texture_vertically_flipped == y->texture_vertically_flipped;
 }
 
+henka_result henka_scene_apply_player2d_frame(henka_scene* scene,henka_entity entity,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera)
+{
+    if (!scene || !transform || !sprite) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene_entity_record* record=henka_scene_get_entity_record(scene,entity);
+    if (!record || !record->has_sprite2d) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (record->parent!=HENKA_INVALID_ENTITY || henka_scene_entity_has_child(scene,entity) ||
+        scene->linked_physics_ref_count || scene->linked_physics2d_owner ||
+        henka_scene_is_entity_transform_locked(scene,entity)) return HENKA_ERROR_INVALID_STATE;
+    if (!henka_transform_is_valid(*transform) || (camera && !henka_camera_is_valid(camera)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_transform next=henka_transform_sanitize(*transform);
+    if (!henka_scene_validate_hierarchy_subtree(scene,entity,next,0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_sprite2d_item item=henka_scene_sprite2d_item(record,entity,sprite);
+    item.world=next;
+    henka_result r=henka_sprite2d_validate_item(&item);
+    if (r!=HENKA_SUCCESS) return r;
+    const bool pose_changed=!henka_scene_transform_equal(record->local_transform,next) ||
+        !henka_scene_transform_equal(record->transform,next);
+    const bool sprite_changed=!henka_scene_sprite2d_equal(&record->sprite2d,sprite);
+    const bool camera_changed=camera && (!scene->has_camera || !henka_scene_cameras_equal(&scene->camera,camera));
+    if ((pose_changed || sprite_changed) && !henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    if (camera_changed && !henka_scene_camera_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    if (pose_changed)
+    {
+        record->local_transform=next;
+        henka_scene_apply_hierarchy_subtree(scene,entity,next,0U);
+    }
+    if (sprite_changed) record->sprite2d=*sprite;
+    if (camera_changed) {scene->camera=*camera;scene->has_camera=true;}
+    if (pose_changed || sprite_changed) (void)henka_scene_bump_render_revision(scene);
+    else if (camera_changed) (void)henka_scene_bump_camera_revision(scene);
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_scene_set_entity_sprite2d(henka_scene* scene, henka_entity entity,
     const henka_scene_sprite2d* sprite)
 {

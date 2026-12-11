@@ -42,6 +42,8 @@ typedef struct henka_controller2d_config {
     uint32_t mask;
     uint32_t coyote_ticks, buffer_ticks;
 } henka_controller2d_config;
+/* Validate authored controller settings without advancing simulation. */
+henka_result henka_controller2d_validate_config(const henka_controller2d_config* config);
 typedef struct henka_controller2d_state {
     henka_vec2 velocity;
     uint32_t coyote_left, buffer_left;
