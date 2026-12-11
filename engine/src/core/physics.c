@@ -24,6 +24,7 @@ typedef struct henka_physics_body_record
     size_t owned_triangle_mesh_vertex_count;
     size_t owned_triangle_mesh_index_count;
     bool scene_link_registered;
+    henka_physics_traversal_request traversal;
 } henka_physics_body_record;
 
 typedef struct henka_physics_pair
@@ -3594,6 +3595,8 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
     return HENKA_SUCCESS;
 }
 
+#include "physics_character_traversal.inc"
+
 static bool henka_physics_emit_events(henka_physics_world* world)
 {
     size_t current_index;
@@ -3968,7 +3971,13 @@ static henka_result henka_physics_simulate_candidate(
     size_t triangle_budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
     if (world->continuous_collision)
     {
-        const henka_result result=physics_ccd_move(world,delta_seconds,&triangle_budget);
+        if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+        physics_traversal_tick traversal[HENKA_PHYSICS_CCD_MAX_BODY_SLOTS]={0};
+        henka_result result=physics_traversal_begin(world,delta_seconds,&triangle_budget,traversal);
+        if (result!=HENKA_SUCCESS) return result;
+        result=physics_ccd_move(world,delta_seconds,&triangle_budget);
+        if (result!=HENKA_SUCCESS) return result;
+        result=physics_traversal_end(world,&triangle_budget,traversal);
         if (result!=HENKA_SUCCESS) return result;
     }
     for (index = 0U; index < world->body_capacity; ++index)
@@ -4043,6 +4052,8 @@ static henka_result henka_physics_simulate_candidate(
             }
         }
     }
+    for (index=0;index<world->body_capacity;++index)
+        world->bodies[index].traversal=(henka_physics_traversal_request){0};
     if (!henka_physics_emit_events(world))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
@@ -4733,6 +4744,7 @@ henka_result henka_physics_body_set_transform(henka_physics_world* world, henka_
         return scene_result;
     }
     record->state.transform = transform;
+    record->traversal=(henka_physics_traversal_request){0};
     if (clear_velocity)
     {
         record->state.linear_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
@@ -4765,6 +4777,7 @@ henka_result henka_physics_body_sync_from_scene(
     }
 
     record->state.transform = transform;
+    record->traversal=(henka_physics_traversal_request){0};
     if (clear_velocity)
     {
         record->state.linear_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
@@ -4793,6 +4806,7 @@ henka_result henka_physics_body_set_type(henka_physics_world* world, henka_physi
             if (!other || other->state.type!=HENKA_PHYSICS_BODY_DYNAMIC) return HENKA_ERROR_INVALID_STATE;
         }
     record->state.type = type;
+    record->traversal=(henka_physics_traversal_request){0};
     if (type != HENKA_PHYSICS_BODY_DYNAMIC)
     {
         record->state.mass = 0.0f;
@@ -4856,6 +4870,7 @@ henka_result henka_physics_body_set_collider(henka_physics_world* world, henka_p
     }
     henka_physics_release_body_owned_data(record);
     record->state.collider = collider;
+    record->traversal=(henka_physics_traversal_request){0};
     record->owned_heightfield_heights_millimeters = heightfield_copy;
     record->owned_heightfield_sample_count = sample_count;
     record->owned_triangle_mesh_vertices = triangle_mesh_vertices;
@@ -4893,6 +4908,30 @@ henka_result henka_physics_body_set_linear_velocity(henka_physics_world* world, 
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     record->state.linear_velocity = velocity;
+    record->traversal=(henka_physics_traversal_request){0};
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_physics_prepare_character_motion(henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 velocity,henka_physics_traversal_request request)
+{
+    henka_physics_body_record* record=henka_physics_find_body(world,body);
+    if (!record || !henka_physics_is_finite_vec3(velocity)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (request.active)
+    {
+        if (!world->continuous_collision || record->state.type!=HENKA_PHYSICS_BODY_DYNAMIC ||
+            record->state.collider.shape!=HENKA_PHYSICS_SHAPE_CAPSULE || record->state.collider.is_trigger)
+            return HENKA_ERROR_INVALID_STATE;
+        const double height=2*((double)henka_physics_capsule_radius(&record->state)+
+            henka_physics_capsule_half_height(&record->state));
+        if (!isfinite(request.step_height) || !isfinite(request.snap_distance) ||
+            request.step_height<0 || request.snap_distance<0 || request.step_height>height ||
+            request.snap_distance>height || !isfinite(request.slope_cosine) ||
+            request.slope_cosine<0 || request.slope_cosine>1 ||
+            !henka_physics_is_finite_vec3(request.drive)) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    record->state.linear_velocity=velocity;
+    record->traversal=request.active?request:(henka_physics_traversal_request){0};
     return HENKA_SUCCESS;
 }
 
@@ -5129,6 +5168,7 @@ henka_result henka_physics_world_reset(henka_physics_world* world)
             world->bodies[index].state.grounded = false;
             world->bodies[index].force = (henka_vec3){0.0f, 0.0f, 0.0f};
             world->bodies[index].torque = (henka_vec3){0.0f, 0.0f, 0.0f};
+            world->bodies[index].traversal=(henka_physics_traversal_request){0};
         }
     }
     world->accumulator = 0.0f;
