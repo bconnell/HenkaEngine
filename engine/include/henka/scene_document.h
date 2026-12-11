@@ -278,6 +278,10 @@ typedef struct henka_scene_document_light2d {
     henka_vec2 half;
 } henka_scene_document_light2d;
 
+typedef enum henka_particle2d_activation {
+    HENKA_PARTICLE2D_AUTOSTART=0,HENKA_PARTICLE2D_TRIGGER_BEGIN,HENKA_PARTICLE2D_GRAPH_ENTRY
+} henka_particle2d_activation;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -311,10 +315,7 @@ typedef struct henka_scene_document_object
     henka_particle2d_config particle2d;
     /* Event-driven finite emitters restart on a matching committed event.
      * A zero binding matches any tile layer or entered graph state. */
-    enum henka_particle2d_activation {
-        HENKA_PARTICLE2D_AUTOSTART=0,HENKA_PARTICLE2D_TRIGGER_BEGIN,
-        HENKA_PARTICLE2D_GRAPH_ENTRY
-    } particle2d_activation;
+    henka_particle2d_activation particle2d_activation;
     uint64_t particle2d_event_id;
 } henka_scene_document_object;
 

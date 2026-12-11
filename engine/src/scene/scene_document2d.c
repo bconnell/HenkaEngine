@@ -30,6 +30,10 @@ typedef struct document2d_emitter
     size_t entry;
     henka_particle2d_config config;
     size_t maximum;
+    henka_particle2d_activation activation;
+    uint64_t event_id;
+    uint64_t epoch;
+    bool active;
 } document2d_emitter;
 
 struct henka_scene_document2d
@@ -43,6 +47,7 @@ struct henka_scene_document2d
     document2d_emitter* emitters;
     size_t emitter_count,particle_maximum;
     uint64_t particle_tick;
+    bool particle_play_mode;
     henka_vec2 authored_camera_center;
     document2d_entry* entries;
     henka_sprite2d_texture_binding* textures;
@@ -183,7 +188,8 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
             size_t maximum;
             result=henka_particle2d_validate(&o.particle2d,&maximum);
             if (result!=HENKA_SUCCESS) goto fail;
-            p->emitters[p->emitter_count++]=(document2d_emitter){i,o.particle2d,maximum};
+            p->emitters[p->emitter_count++]=(document2d_emitter){.entry=i,.config=o.particle2d,.maximum=maximum,
+                .activation=o.particle2d_activation,.event_id=o.particle2d_event_id};
             p->particle_maximum+=maximum;
         }
         if (o.parallax2d_enabled && (o.parallax2d_repeat_x || o.parallax2d_repeat_y))
@@ -356,6 +362,12 @@ uint64_t henka_scene_document2d_particle_tick(const henka_scene_document2d* p)
     return p?p->particle_tick:0U;
 }
 
+static uint64_t document2d_particle_age(const henka_scene_document2d* p,const document2d_emitter* emitter,uint64_t tick)
+{
+    if (!p->particle_play_mode || emitter->activation==HENKA_PARTICLE2D_AUTOSTART) return tick;
+    return emitter->active && tick>=emitter->epoch?tick-emitter->epoch:0U;
+}
+
 static henka_result document2d_preflight_particles(const henka_scene_document2d* p,uint64_t tick,size_t* count)
 {
     size_t total=0;
@@ -365,7 +377,8 @@ static henka_result document2d_preflight_particles(const henka_scene_document2d*
         henka_sprite2d_item source;
         henka_result r=document2d_source_item(p,&p->entries[emitter->entry],&source);
         size_t n=0;
-        if (r==HENKA_SUCCESS) r=henka_particle2d_sample(&emitter->config,&source,tick,NULL,0,&n);
+        if (r==HENKA_SUCCESS) r=henka_particle2d_sample(&emitter->config,&source,
+            document2d_particle_age(p,emitter,tick),NULL,0,&n);
         if (r!=HENKA_SUCCESS) return r;
         if (n>emitter->maximum) return HENKA_ERROR_INVALID_STATE;
         total+=n;
@@ -376,6 +389,7 @@ static henka_result document2d_preflight_particles(const henka_scene_document2d*
 henka_result henka_scene_document2d_set_particle_tick(henka_scene_document2d* p,uint64_t tick)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->particle_play_mode) return HENKA_ERROR_INVALID_STATE;
     size_t n;
     const henka_result r=document2d_preflight_particles(p,tick,&n);
     if (r==HENKA_SUCCESS) p->particle_tick=tick;
@@ -471,7 +485,7 @@ henka_result henka_scene_document2d_collect(const henka_scene_document2d* p,
             if (i==sprites) return HENKA_ERROR_INVALID_STATE;
             size_t n=0,room=sprites+extra+particles-at;
             if (room>emitter->maximum) room=emitter->maximum;
-            r=henka_particle2d_sample(&emitter->config,&items[i],p->particle_tick,items+at,room,&n);
+            r=henka_particle2d_sample(&emitter->config,&items[i],document2d_particle_age(p,emitter,p->particle_tick),items+at,room,&n);
             if (r!=HENKA_SUCCESS) return r;
             items[i].visible=false;at+=n;
         }

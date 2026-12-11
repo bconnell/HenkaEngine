@@ -185,6 +185,73 @@ static henka_result play_graph_load(henka_play2d* p,const char* root)
     return r;
 }
 
+/* Validate event sources only in Play: the independent inspection preview
+ * can sample the authored effect without requiring a player or event. */
+static henka_result play_prepare_emitter_bindings(henka_play2d* p)
+{
+    for (size_t i=0;i<p->projection->emitter_count;++i)
+    {
+        const document2d_emitter* emitter=&p->projection->emitters[i];
+        if (emitter->activation==HENKA_PARTICLE2D_AUTOSTART) continue;
+        bool found=false;
+        if (emitter->activation==HENKA_PARTICLE2D_TRIGGER_BEGIN)
+        {
+            for (size_t j=0;j<p->trigger_count;++j)
+            {
+                henka_scene_document_id owner;
+                int32_t x,y;
+                if (henka_scene_document2d_tile_cell(p->projection,p->triggers[j].id,&owner,&x,&y)!=HENKA_SUCCESS)
+                    return HENKA_ERROR_INVALID_STATE;
+                if (!emitter->event_id || owner==emitter->event_id) {found=true;break;}
+            }
+        }
+        else if (emitter->activation==HENKA_PARTICLE2D_GRAPH_ENTRY)
+        {
+            for (size_t j=0;j<p->graph.state_count;++j)
+                if (!emitter->event_id || p->graph.states[j].id==emitter->event_id) {found=true;break;}
+        }
+        if (!found) return HENKA_ERROR_INVALID_STATE;
+    }
+    p->projection->particle_play_mode=true;
+    return HENKA_SUCCESS;
+}
+
+static henka_result play_particle_candidate(const henka_play2d* p,uint64_t tick,size_t event_count,
+    const henka_animation2d_step_result* graph,bool active[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS],
+    uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS])
+{
+    for (size_t i=0;i<p->projection->emitter_count;++i)
+    {
+        const document2d_emitter* emitter=&p->projection->emitters[i];
+        active[i]=emitter->active;epochs[i]=emitter->epoch;
+        bool fire=false;
+        if (emitter->activation==HENKA_PARTICLE2D_TRIGGER_BEGIN)
+        {
+            for (size_t j=0;j<event_count;++j)
+            {
+                if (p->next_events[j].kind!=HENKA_PLAY2D_TRIGGER_BEGIN) continue;
+                henka_scene_document_id owner;
+                int32_t x,y;
+                if (henka_scene_document2d_tile_cell(p->projection,p->next_events[j].cell_id,&owner,&x,&y)!=HENKA_SUCCESS)
+                    return HENKA_ERROR_INVALID_STATE;
+                if (!emitter->event_id || owner==emitter->event_id) {fire=true;break;}
+            }
+        }
+        else if (emitter->activation==HENKA_PARTICLE2D_GRAPH_ENTRY)
+            fire=graph->transitioned && (!emitter->event_id || graph->current_id==emitter->event_id);
+        if (fire) {active[i]=true;epochs[i]=tick-1U;}
+        const uint64_t age=emitter->activation==HENKA_PARTICLE2D_AUTOSTART?tick:
+            active[i]?tick-epochs[i]:0U;
+        henka_sprite2d_item source;
+        henka_result r=document2d_source_item(p->projection,&p->projection->entries[emitter->entry],&source);
+        size_t n=0;
+        if (r==HENKA_SUCCESS) r=henka_particle2d_sample(&emitter->config,&source,age,NULL,0,&n);
+        if (r!=HENKA_SUCCESS) return r;
+        if (n>emitter->maximum) return HENKA_ERROR_INVALID_STATE;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_play2d_create(const henka_scene_document* document,
     henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,henka_play2d** out)
 {
@@ -229,6 +296,7 @@ henka_result henka_play2d_create(const henka_scene_document* document,
     if (r==HENKA_SUCCESS) r=henka_play2d_resize(p,viewport);
     if (r==HENKA_SUCCESS) r=play_prepare_triggers(p);
     if (r==HENKA_SUCCESS) r=play_graph_load(p,root);
+    if (r==HENKA_SUCCESS) r=play_prepare_emitter_bindings(p);
     if (r!=HENKA_SUCCESS) {henka_play2d_destroy(p);return r;}
     *out=p;return HENKA_SUCCESS;
 }
@@ -283,8 +351,9 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     size_t overlaps,events;
     r=play_trigger_candidate(p,planar.position,&overlaps,&events);
     if (r!=HENKA_SUCCESS) return r;
-    size_t particles;
-    r=document2d_preflight_particles(p->projection,next.tick+1U,&particles);
+    bool active[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
+    uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
+    r=play_particle_candidate(p,next.tick+1U,events,&next.animation_step,active,epochs);
     if (r!=HENKA_SUCCESS) return r;
     r=henka_scene_apply_player2d_frame(scene,p->entity,&transform,&sprite,follow);
     if (r!=HENKA_SUCCESS) return r;
@@ -293,6 +362,10 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     henka_play2d_trigger_event* old_events=p->events;
     p->events=p->next_events;p->next_events=old_events;p->event_count=events;
     ++next.tick;
+    for (size_t i=0;i<p->projection->emitter_count;++i)
+    {
+        p->projection->emitters[i].active=active[i];p->projection->emitters[i].epoch=epochs[i];
+    }
     p->projection->particle_tick=next.tick;
     p->continuous_camera=continuous;
     p->status=next;

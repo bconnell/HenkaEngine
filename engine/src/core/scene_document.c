@@ -2995,7 +2995,7 @@ static bool henka_scene_document_decode_particle2d(henka_scene_document_reader* 
     p.additive=blend!=0U;
     size_t maximum;
     if (henka_particle2d_validate(&p,&maximum)!=HENKA_SUCCESS) return false;
-    out->particle2d=p;out->particle2d_activation=(enum henka_particle2d_activation)activation;
+    out->particle2d=p;out->particle2d_activation=(henka_particle2d_activation)activation;
     out->particle2d_event_id=event_id;return true;
 }
 
