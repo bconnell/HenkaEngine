@@ -3,6 +3,7 @@
 
 #include <henka/scene_document.h>
 #include <henka/sprite2d_renderer.h>
+#include <henka/physics2d.h>
 
 typedef struct henka_scene_document2d henka_scene_document2d;
 #define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS 32U
@@ -26,7 +27,10 @@ henka_result henka_scene_document2d_create(const henka_scene_document* document,
  * project root matching the asset manager's root. Each layer is axis-aligned,
  * capped at 256 chunks; up to 32 layers / 16,384 total occupied cells.
  * Missing/mismatched assets reject the whole projection. Tile items are
- * immutable presentation snapshots, not runtime physics entities. */
+ * immutable presentation snapshots, not runtime physics entities.
+ * An optional H2TS reference resolves authored terrain rules and static
+ * collision boxes. Total collision count is limited by the existing physics
+ * obstacle limit. A missing/mismatched tileset rejects the candidate. */
 henka_result henka_scene_document2d_create_with_root(const henka_scene_document* document,
     henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
     henka_scene_document2d** out);
@@ -45,6 +49,12 @@ const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* projection,
     henka_sprite2d_item* items,size_t capacity,size_t* required_count);
 size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projection);
+/* Borrow the canonical static tile collision snapshot for explicit controller
+ * or overlap calls. Cell IDs match the composed sprite snapshot. Hiding a
+ * visual layer does not disable collision. Pointer valid until destruction.
+ * This does not install the boxes in a physics world or schedule gameplay. */
+const henka_physics2d_box* henka_scene_document2d_tile_collision(
+    const henka_scene_document2d* projection,size_t* count);
 /* Resolve an actual projected tile cell key to its owning persistent object
  * and coordinates. Cell presentation IDs are local to this projection. */
 henka_result henka_scene_document2d_tile_cell(const henka_scene_document2d* projection,

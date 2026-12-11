@@ -36,6 +36,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED UINT32_C(1024)
 #define HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D UINT32_C(2048)
 #define HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D UINT32_C(4096)
+#define HENKA_SCENE_DOCUMENT_FLAG_TILESET2D UINT32_C(8192)
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_VALUE_COUNT 6U
 #define HENKA_SCENE_DOCUMENT_SPRITE2D_VALUE_COUNT 23U
 #define HENKA_SCENE_DOCUMENT_CAMERA_VALUE_COUNT 14U
@@ -62,7 +63,8 @@
     HENKA_SCENE_DOCUMENT_FLAG_AUDIO_STREAMING | \
     HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED | \
     HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D | \
-    HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D)
+    HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D | \
+    HENKA_SCENE_DOCUMENT_FLAG_TILESET2D)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -554,6 +556,8 @@ static henka_result henka_scene_document_validate_tilemap2d(const henka_scene_do
         henka_scene_document_validate_path(t->layer_path,false)!=HENKA_SUCCESS ||
         !henka_scene_document_string_has_suffix(t->layer_path,".h2tm") ||
         henka_scene_document_validate_path(t->atlas_path,false)!=HENKA_SUCCESS ||
+        henka_scene_document_validate_path(t->tileset_path,true)!=HENKA_SUCCESS ||
+        (t->tileset_path[0] && !henka_scene_document_string_has_suffix(t->tileset_path,".h2ts")) ||
         !t->tile_width || !t->tile_height || !t->texture_width || !t->texture_height ||
         t->texture_width%t->tile_width || t->texture_height%t->tile_height)
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2118,6 +2122,8 @@ static bool henka_scene_document_payload_size(
             if (layer_length>UINT16_MAX || atlas_length>UINT16_MAX ||
                 !henka_scene_document_size_add(&size,4U+layer_length+atlas_length+
                     HENKA_SCENE_DOCUMENT_TILEMAP2D_VALUE_COUNT*sizeof(uint32_t))) return false;
+            if (object->tilemap2d.tileset_path[0] && !henka_scene_document_size_add(&size,
+                2U+strlen(object->tilemap2d.tileset_path))) return false;
         }
         for (size_t behavior_index = 0U;
              behavior_index < object->behavior_count;
@@ -2245,7 +2251,11 @@ static void henka_scene_document_encode_object(
     if (object->character_controller.enabled)
         flags |= HENKA_SCENE_DOCUMENT_FLAG_CHARACTER_CONTROLLER_ENABLED;
     if (object->sprite2d.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_SPRITE2D;
-    if (object->tilemap2d.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D;
+    if (object->tilemap2d.enabled)
+    {
+        flags |= HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D;
+        if (object->tilemap2d.tileset_path[0]) flags |= HENKA_SCENE_DOCUMENT_FLAG_TILESET2D;
+    }
 
     henka_scene_document_writer_u64(writer, object->id);
     henka_scene_document_writer_u64(writer, object->parent_id);
@@ -2434,6 +2444,8 @@ static void henka_scene_document_encode_object(
     henka_scene_document_writer_u32(writer, object->character_controller.mask);
     if (object->sprite2d.enabled) henka_scene_document_encode_sprite2d(writer, &object->sprite2d);
     if (object->tilemap2d.enabled) henka_scene_document_encode_tilemap2d(writer,&object->tilemap2d);
+    if ((flags & HENKA_SCENE_DOCUMENT_FLAG_TILESET2D)!=0U)
+        henka_scene_document_writer_string(writer,object->tilemap2d.tileset_path);
 }
 
 static void henka_scene_document_encode_environment(
@@ -2931,6 +2943,9 @@ static bool henka_scene_document_decode_object(
             !henka_scene_document_reader_u64(reader, &object->parent_id)) ||
         !henka_scene_document_reader_u32(reader, &flags) ||
         (flags & ~HENKA_SCENE_DOCUMENT_KNOWN_FLAGS) != 0U ||
+        ((flags & HENKA_SCENE_DOCUMENT_FLAG_TILESET2D)!=0U &&
+            (format_version<HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION ||
+                (flags & HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D)==0U)) ||
         (format_version < HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION &&
             (flags & HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D) != 0U) ||
         (format_version < HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION &&
@@ -3239,6 +3254,13 @@ static bool henka_scene_document_decode_object(
         !henka_scene_document_decode_sprite2d(reader, &object->sprite2d)) return false;
     if ((flags & HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D) != 0U &&
         !henka_scene_document_decode_tilemap2d(reader,&object->tilemap2d)) return false;
+    if ((flags & HENKA_SCENE_DOCUMENT_FLAG_TILESET2D)!=0U)
+    {
+        const size_t start=reader->position;
+        if (!henka_scene_document_reader_string(reader,object->tilemap2d.tileset_path,sizeof(object->tilemap2d.tileset_path)) ||
+            !object->tilemap2d.tileset_path[0] || strlen(object->tilemap2d.tileset_path)!=reader->position-start-2U)
+            return false;
+    }
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;
 }
 
@@ -3585,6 +3607,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
             format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 &&
             format_version != HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)

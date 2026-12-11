@@ -2,6 +2,7 @@
 #include <henka/engine.h>
 #include <henka/memory.h>
 #include <henka/tilemap2d_atlas.h>
+#include <henka/tileset2d_asset.h>
 #include <string.h>
 
 typedef struct document2d_entry
@@ -27,6 +28,8 @@ struct henka_scene_document2d
     document2d_layer* layers;
     henka_sprite2d_item* tile_items;
     size_t layer_count,tile_count;
+    henka_physics2d_box* tile_boxes;
+    size_t tile_box_count;
 };
 
 #include "scene_document2d_tile_layers.inc"
@@ -42,6 +45,7 @@ void henka_scene_document2d_destroy(henka_scene_document2d* p)
 {
     if (p == NULL) return;
     henka_scene_destroy(p->scene);
+    henka_free(p->tile_boxes);
     henka_free(p->tile_items);
     henka_free(p->layers);
     henka_free(p->textures);
@@ -222,6 +226,13 @@ size_t henka_scene_document2d_tile_count(const henka_scene_document2d* p)
     return p?p->tile_count:0U;
 }
 
+const henka_physics2d_box* henka_scene_document2d_tile_collision(const henka_scene_document2d* p,size_t* count)
+{
+    if (!count) return NULL;
+    *count=p?p->tile_box_count:0U;
+    return p?p->tile_boxes:NULL;
+}
+
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* p,
     henka_sprite2d_item* items,size_t capacity,size_t* required_count)
 {
@@ -289,19 +300,6 @@ henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_sce
 {
     if (engine == NULL || p == NULL || henka_engine_get_asset_manager(engine) != p->assets)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!p->tile_count)
-        return henka_engine_submit_scene_sprites2d(engine,p->scene,items,draws,batches,
-            capacity,p->textures,p->texture_count,required);
-    if (!required || (capacity && (!items || !draws || !batches))) return HENKA_ERROR_INVALID_ARGUMENT;
-    size_t count;
-    henka_result r=henka_scene_document2d_collect(p,NULL,0U,&count);
-    if (r!=HENKA_SUCCESS) return r;
-    *required=count;
-    if (capacity<count) return HENKA_ERROR_LIMIT;
-    r=henka_scene_document2d_collect(p,items,capacity,&count);
-    henka_camera camera;
-    if (r==HENKA_SUCCESS) r=henka_scene_get_camera(p->scene,&camera);
-    if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,items,count,
-        draws,batches,capacity,p->textures,p->texture_count);
-    return r;
+    return henka_engine_submit_scene_and_items2d(engine,p->scene,p->tile_items,p->tile_count,
+        items,draws,batches,capacity,p->textures,p->texture_count,required);
 }

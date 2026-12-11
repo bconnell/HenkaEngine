@@ -229,7 +229,7 @@ non-overridden manager-owned material-asset state into existing mapped
 instances. Current local scene edits are adopted before refresh: the root
 remains instance placement and changed non-root transforms remain instance
 overrides. Scene Document save/reload preserves supported instance state, and
-HSCN v21 retains explicit local-transform override metadata for non-root
+HSCN v22 retains explicit local-transform override metadata for non-root
 prefab members. Per-instance state belongs to the Scene Document, not the
 reusable `.hprefab` source asset; that asset format does not store per-instance
 material override payloads.
@@ -417,7 +417,7 @@ Henka develops first-class 2D and 2.5D workflows on the same canonical engine ar
 
 ### First-class 2D development
 
-The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v21 sprite and tile-layer reference persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. Native integration acceptance is pending. Production sprite/tilemap editor authoring, persisted tileset collision metadata, animation/physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open. See [2D foundations](2d-foundation.md) for exact contracts.
+The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v22 sprite, tile-layer and tileset reference persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. Native integration acceptance is pending. Production sprite/tilemap editor authoring, live collision scheduling, animation/physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open. See [2D foundations](2d-foundation.md) for exact contracts.
 
 ### Current 2.5D camera foundation
 
@@ -610,7 +610,7 @@ First-class 2D is in active integration; 2.5D remains a later composition goal. 
 
 Settings and save slots use confined paths, bounded identifiers, validated records, same-directory temporary files, flush/close-before-replace behavior, and failure retention of prior in-memory state.
 
-Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v21 `.hscene` Scene Document path, material history, and workspace layout history are also available.
+Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v22 `.hscene` Scene Document path, material history, and workspace layout history are also available.
 
 ### Current Development
 
@@ -618,7 +618,7 @@ The next persistence work extends these bounded foundations into broader scene/p
 
 ### Future Work
 
-A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v21 `.hscene` foundations.
+A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v22 `.hscene` foundations.
 
 ## Scripting and behavior authoring
 

@@ -9,6 +9,7 @@
 #include <henka/sprite2d_renderer.h>
 #include <henka/scene_document2d.h>
 #include <henka/tilemap2d_atlas.h>
+#include <henka/tileset2d_asset.h>
 #include <henka/physics2d_tools.h>
 #include "../engine/src/henka_internal.h"
 
@@ -118,6 +119,7 @@ cleanup:
 static bool check_document2d_layers(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
 {
     const char* layer_path="tile-document-projection.regression.h2tm";
+    const char* metadata_path="tile-document-projection.regression.h2ts";
     const char* scene_path="tile-document-projection.regression.hscene";
     const char* atlas_path="assets/textures/cube_albedo.png";
     henka_scene_document* document=NULL;
@@ -139,7 +141,7 @@ static bool check_document2d_layers(henka_engine* engine,const henka_camera* cam
     henka_sprite2d_batch batches[5];
     size_t count=0U;
     int32_t x,y;
-    bool owns_layer=false,owns_scene=false,ok=false,equal=false;
+    bool owns_layer=false,owns_scene=false,owns_metadata=false,ok=false,equal=false;
     FILE* reserved=NULL;
     const henka_camera2d_viewport size={viewport.width,viewport.height};
     if (!assets || henka_tilemap2d_init(&map,chunks,1U)!=HENKA_SUCCESS ||
@@ -156,11 +158,18 @@ static bool check_document2d_layers(henka_engine* engine,const henka_camera* cam
         henka_scene_document_set_camera(document,camera)!=HENKA_SUCCESS ||
         henka_assets_load_texture_with_descriptor(assets,atlas_path,&descriptor,&atlas)!=HENKA_SUCCESS ||
         henka_texture_get_info(atlas,&info)!=HENKA_SUCCESS || !info.backend_ready ||
-        info.fallback_alias || info.width<=0 || info.height<=0) goto cleanup;
+        info.fallback_alias || info.width<2 || info.height<=0) goto cleanup;
+    const henka_tileset2d_collision collision={1,1,false,false};
+    const henka_tilemap2d_rule rule={1,2,0,0,1,1};
+    const henka_tileset2d_asset tileset={{(uint32_t)info.width,(uint32_t)info.height,1U,(uint32_t)info.height,42,1,1},&collision,&rule};
+    uint8_t metadata[76];
+    if (henka_tileset2d_asset_create_file(&tileset,".",metadata_path,metadata,sizeof(metadata))!=HENKA_SUCCESS) goto cleanup;
+    owns_metadata=true;
     o.tilemap2d.enabled=true;
     (void)snprintf(o.tilemap2d.layer_path,sizeof(o.tilemap2d.layer_path),"%s",layer_path);
     (void)snprintf(o.tilemap2d.atlas_path,sizeof(o.tilemap2d.atlas_path),"%s",atlas_path);
-    o.tilemap2d.tile_width=o.tilemap2d.texture_width=(uint32_t)info.width;
+    (void)snprintf(o.tilemap2d.tileset_path,sizeof(o.tilemap2d.tileset_path),"%s",metadata_path);
+    o.tilemap2d.texture_width=(uint32_t)info.width;o.tilemap2d.tile_width=1U;
     o.tilemap2d.tile_height=o.tilemap2d.texture_height=(uint32_t)info.height;
     o.transform.position.x=-1.0f;o.transform.position.y=-0.5f;
     if (henka_scene_document_add_object(document,&o,&first)!=HENKA_SUCCESS) goto cleanup;
@@ -190,20 +199,38 @@ static bool check_document2d_layers(henka_engine* engine,const henka_camera* cam
         goto cleanup;
     for (size_t i=1U;i<5U;++i)
     {
-        if (items[i].texture_key!=items[0].texture_key ||
+        if (items[i].texture_key!=items[0].texture_key || items[i].region.x!=1U ||
             items[i].visible!=(i<3U) ||
             henka_scene_document2d_tile_cell(projection,items[i].entity_id,&owner,&x,&y)!=HENKA_SUCCESS ||
             owner!=(i<3U?first:second) || x!=(int32_t)((i-1U)%2U) || y!=0)
             goto cleanup;
         for (size_t j=0U;j<i;++j) if (items[i].entity_id==items[j].entity_id) goto cleanup;
     }
+    const henka_physics2d_box* boxes=henka_scene_document2d_tile_collision(projection,&count);
+    if (!boxes || count!=4U) goto cleanup;
+    for (size_t i=0U;i<count;++i)
+        if (boxes[i].id!=items[i+1U].entity_id || boxes[i].layer!=1U || boxes[i].trigger ||
+            boxes[i].center.x!=items[i+1U].world.position.x) goto cleanup;
+    henka_physics2d_motion motion;
+    if (henka_physics2d_move_box(boxes,count,(henka_vec2){-1.5f,0},(henka_vec2){0.2f,0.2f},
+        (henka_vec2){2,0},1U,false,&motion)!=HENKA_SUCCESS || !motion.blocked_x || motion.position.x>=-1.0f)
+        goto cleanup;
     if (henka_scene_document2d_submit(engine,projection,items,draws,batches,4U,&count)!=HENKA_ERROR_LIMIT ||
         count!=5U || engine->sprite2d_pending ||
         henka_scene_document2d_submit(engine,projection,items,draws,batches,5U,&count)!=HENKA_SUCCESS ||
-        count!=5U || engine->sprite2d_submission.draw_count!=3U ||
-        henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS)
+        count!=5U || engine->sprite2d_submission.draw_count!=3U)
         goto cleanup;
+    henka_sprite2d_item untouched[5]={0};untouched[0].entity_id=123U;
+    count=99U;
+    if (henka_scene_document2d_submit(engine,projection,untouched,draws,batches,5U,&count)!=HENKA_ERROR_INVALID_STATE ||
+        count!=99U || untouched[0].entity_id!=123U ||
+        henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
     if (henka_scene_document_get_object(loaded,first,&o)!=HENKA_SUCCESS) goto cleanup;
+    (void)snprintf(o.tilemap2d.tileset_path,sizeof(o.tilemap2d.tileset_path),"%s","assets/__missing_tileset__.h2ts");
+    if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create_with_root(loaded,assets,".",size,&rejected)==HENKA_SUCCESS || rejected ||
+        henka_scene_document2d_tile_count(projection)!=4U) goto cleanup;
+    (void)snprintf(o.tilemap2d.tileset_path,sizeof(o.tilemap2d.tileset_path),"%s",metadata_path);
     (void)snprintf(o.tilemap2d.layer_path,sizeof(o.tilemap2d.layer_path),"%s","assets/__missing_layer__.h2tm");
     if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
         henka_scene_document2d_create_with_root(loaded,assets,".",size,&rejected)==HENKA_SUCCESS || rejected ||
@@ -218,6 +245,7 @@ cleanup:
     if (reserved) (void)fclose(reserved);
     if (owns_scene && remove(scene_path)!=0) ok=false;
     if (owns_layer && remove(layer_path)!=0) ok=false;
+    if (owns_metadata && remove(metadata_path)!=0) ok=false;
     return ok;
 }
 

@@ -3,6 +3,7 @@
 #include <henka/memory.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/tilemap2d_atlas.h>
+#include <henka/tileset2d_asset.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +23,9 @@ typedef struct tile_tool {
     const char* root;
     const char* path;
     const char* atlas;
+    const char* tileset_path;
+    henka_tileset2d_loaded* tileset;
+    bool collision_overlay;
     uint32_t tile_width,tile_height,frames,submitted;
     bool new_file;
     henka_result failure;
@@ -75,6 +79,13 @@ static void status(const tile_tool* s)
     printf("Tile %llu/%zu | brush %ux%u | %s%s\n",(unsigned long long)s->selected,
         s->definition_count,(unsigned)s->brush,(unsigned)s->brush,
         tile_history_dirty(s->history)?"unsaved changes":"clean",s->new_file?" (new layer)":"");
+    if (s->tileset)
+    {
+        const henka_tilemap2d_definition* def=&s->definitions[(size_t)s->selected-1U];
+        printf("Tileset: collision mask 0x%08lx (%s); overlay %s.\n",
+            (unsigned long)def->collision_layer,def->trigger?"trigger":def->one_way?"one-way":
+                def->collision_layer?"solid":"passable",s->collision_overlay?"on":"off");
+    }
     if (s->rectangle_pending)
         printf("Rectangle %s anchored at (%d,%d); Shift + same button commits, Backspace cancels.\n",
             s->rectangle_tile?"fill":"erase",(int)s->anchor_x,(int)s->anchor_y);
@@ -87,7 +98,8 @@ static void status(const tile_tool* s)
         if (s->navigation_result!=HENKA_SUCCESS)
             printf("Route unavailable: %s.\n",henka_result_to_string(s->navigation_result));
         else if (!s->navigation_count) puts("No route in the bounded search area.");
-        else printf("Route: %zu steps (occupied tiles block in this inspection mode).\n",s->navigation_count-1U);
+        else printf("Route: %zu steps (%s).\n",s->navigation_count-1U,
+            s->tileset?"authored collision, all layers":"occupied tiles block");
     }
     fflush(stdout);
 }
@@ -109,7 +121,9 @@ static void refresh_navigation(tile_tool* s)
     }
     /* Grid-generated atlas definitions have no authored collision metadata.
      * This explicit occupancy-only diagnostic is not a physics/nav asset. */
-    const henka_tilemap2d_navigation_policy policy={0,true,false};
+    const henka_tilemap2d_navigation_policy policy=s->tileset?
+        (henka_tilemap2d_navigation_policy){UINT32_MAX,false,false}:
+        (henka_tilemap2d_navigation_policy){0,true,false};
     s->navigation_result=henka_tilemap2d_find_path(&s->live,bounds,s->definitions,
         s->definition_count,policy,s->navigation_start,s->navigation_goal,
         s->navigation_work,TILE_NAV_PREVIEW_MAX_CELLS,s->navigation_path,
@@ -227,11 +241,19 @@ static henka_result setup(henka_engine* engine,void* data)
     const henka_tilemap2d_atlas_grid grid={(uint32_t)info.width,(uint32_t)info.height,0,0,
         s->tile_width,s->tile_height,(uint32_t)info.width/s->tile_width,(uint32_t)info.height/s->tile_height,
         0,0,16.0f,descriptor.vertical_flip};
-    r=henka_tilemap2d_grid_definitions(&grid,1,NULL,0,&s->definition_count);
+    if (s->tileset_path)
+    {
+        r=henka_tileset2d_open(s->root,s->tileset_path,&s->tileset);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    const henka_tileset2d_asset* tileset=henka_tileset2d_view(s->tileset);
+    r=tileset?henka_tileset2d_asset_definitions(tileset,&grid,1,NULL,0,&s->definition_count):
+        henka_tilemap2d_grid_definitions(&grid,1,NULL,0,&s->definition_count);
     if (r!=HENKA_SUCCESS) return r;
     s->definitions=henka_calloc(s->definition_count,sizeof(*s->definitions));
     if (!s->definitions) return HENKA_ERROR_OUT_OF_MEMORY;
-    r=henka_tilemap2d_grid_definitions(&grid,1,s->definitions,s->definition_count,&s->definition_count);
+    r=tileset?henka_tileset2d_asset_definitions(tileset,&grid,1,s->definitions,s->definition_count,&s->definition_count):
+        henka_tilemap2d_grid_definitions(&grid,1,s->definitions,s->definition_count,&s->definition_count);
     if (r==HENKA_SUCCESS) r=henka_assets_resolve_sprite2d_atlas(assets,s->atlas,&descriptor,
         &s->definitions[0].region,1,&s->textures[0]);
     const unsigned char white[4]={255,255,255,255};
@@ -317,6 +339,8 @@ static void controls(henka_engine* engine,tile_tool* s)
     const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
     if (henka_input_was_key_pressed(engine,HENKA_KEY_BACKSPACE) && s->rectangle_pending)
         s->rectangle_pending=false;
+    else if (henka_input_was_key_pressed(engine,HENKA_KEY_F1) && s->tileset)
+        s->collision_overlay=!s->collision_overlay;
     else if (henka_input_was_key_pressed(engine,HENKA_KEY_F2)) r=save(s);
     else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_F3)) r=reload(s);
     else if (henka_input_was_key_pressed(engine,HENKA_KEY_F5))
@@ -408,8 +432,11 @@ static henka_result render(henka_engine* engine,tile_tool* s)
     if (x1<x0 || y1<y0) return HENKA_ERROR_INVALID_STATE;
     const henka_tilemap2d_rect rect={x0,y0,(uint32_t)(x1-x0+1),(uint32_t)(y1-y0+1)};
     size_t count;
-    henka_result r=henka_tilemap2d_build_sprites(&s->live,rect,s->definitions,s->definition_count,
-        layout,0,0,0,s->items,TILE_TOOL_DRAWS,&count);
+    const henka_tileset2d_asset* tileset=henka_tileset2d_view(s->tileset);
+    henka_result r=tileset?henka_tilemap2d_build_terrain_sprites(&s->live,rect,s->definitions,s->definition_count,
+        tileset->rules,tileset->header.rule_count,tileset->header.seed,layout,0,0,0,s->items,TILE_TOOL_DRAWS,&count):
+        henka_tilemap2d_build_sprites(&s->live,rect,s->definitions,s->definition_count,
+            layout,0,0,0,s->items,TILE_TOOL_DRAWS,&count);
     if (r!=HENKA_SUCCESS) return r;
     /* Show the complete brush footprint using the same validated rectangle
      * as the edit command. Transient ghosts never enter map persistence. */
@@ -433,6 +460,28 @@ static henka_result render(henka_engine* engine,tile_tool* s)
                 r=henka_scene2d_transform_encode(&tr,&ghost.world);
                 if (r!=HENKA_SUCCESS) return r;
                 s->items[count++]=ghost;
+            }
+    }
+    if (s->collision_overlay)
+    {
+        /* Show the original terrain's collision attributes, not the
+         * chosen artwork variant. This is a metadata overlay, not physics. */
+        for (int32_t y=y0;y<=y1;++y)
+            for (int32_t x=x0;x<=x1;++x)
+            {
+                henka_tile2d_id tile;
+                r=henka_tilemap2d_get(&s->live,x,y,&tile);
+                if (r!=HENKA_SUCCESS) return r;
+                if (!tile) continue;
+                if (tile>s->definition_count) return HENKA_ERROR_ASSET_SOURCE;
+                const henka_tilemap2d_definition* def=&s->definitions[(size_t)tile-1U];
+                if (!def->collision_layer) continue;
+                const henka_vec4 tint=def->trigger?(henka_vec4){1,0.8f,0.1f,0.35f}:
+                    def->one_way?(henka_vec4){0.2f,0.6f,1,0.35f}:(henka_vec4){1,0.2f,0.2f,0.35f};
+                const uint64_t id=UINT64_MAX-8192U-(uint64_t)(y-y0)*rect.width-(uint64_t)(x-x0);
+                r=route_marker(s,rect,(henka_tilemap2d_point){x,y},tint,0.9f,id,&count);
+                if (r!=HENKA_SUCCESS) return r;
+                s->items[count-1U].order=0;
             }
     }
     if (!s->frames)
@@ -498,21 +547,31 @@ int main(int argc,char** argv)
     tile_tool s={0};
     henka_engine* engine=NULL;
     henka_engine_config config={0};
-    if ((argc!=6 && argc!=7 && argc!=8) || !argv[1][0] || !argv[2][0] || !argv[3][0] ||
-        !parse_dimension(argv[4],&s.tile_width) || !parse_dimension(argv[5],&s.tile_height) ||
-        (argc==7 && strcmp(argv[6],"--new")!=0) ||
-        (argc==8 && (strcmp(argv[6],"--frames")!=0 || !preview_parse_frame_limit(argv[7],&s.frames))))
+    bool valid=argc>=6 && argc<=10 && argv[1][0] && argv[2][0] && argv[3][0] &&
+        parse_dimension(argv[4],&s.tile_width) && parse_dimension(argv[5],&s.tile_height);
+    for (int i=6;valid && i<argc;++i)
     {
-        fputs("Usage: henka_tilemap_workbench <root> <layer.h2tm> <atlas> <tile-width> <tile-height> [--new | --frames N]\n",stderr);
+        if (strcmp(argv[i],"--new")==0 && !s.new_file && !s.frames) s.new_file=true;
+        else if (strcmp(argv[i],"--frames")==0 && !s.frames && !s.new_file && i+1<argc)
+            valid=preview_parse_frame_limit(argv[++i],&s.frames);
+        else if (strcmp(argv[i],"--tileset")==0 && !s.tileset_path && i+1<argc && argv[i+1][0])
+            s.tileset_path=argv[++i];
+        else valid=false;
+    }
+    if (!valid)
+    {
+        fputs("Usage: henka_tilemap_workbench <root> <layer.h2tm> <atlas> <tile-width> <tile-height> [--new | --frames N] [--tileset <metadata.h2ts>]\n",stderr);
         return 2;
     }
-    s.root=argv[1];s.path=argv[2];s.atlas=argv[3];s.new_file=argc==7;
+    s.root=argv[1];s.path=argv[2];s.atlas=argv[3];
     config.application_name="Henka Tilemap Workbench";
     config.window_width=960;config.window_height=720;config.enable_vsync=true;config.asset_base_path=s.root;
     config.on_initialize=setup;config.on_update=update;config.on_close_requested=close_requested;config.user_data=&s;
     puts("Arrows pan, wheel zooms, Q/E select tile, R cycles brush, left paints, right erases, middle samples, Ctrl+Z/Y undo/redo, F2 save, F5 reload, Ctrl+F3 discard.");
     puts("Shift+left or Shift+right twice fills or erases an inclusive rectangle (256 cells max); Backspace cancels.");
-    puts("H marks route start at the pointer, F marks goal, G clears. Occupied tiles block; route refreshes after edits.");
+    puts("H marks route start, F marks goal, G clears. Route refreshes after edits.");
+    if (s.tileset_path) puts("Authored tileset navigation uses collision metadata. F1 toggles collision overlay (red solid, yellow trigger, blue one-way). Restart to reload metadata.");
+    else puts("Without tileset metadata, occupied tiles block routes.");
     henka_result r=henka_engine_create(&config,&engine);
     if (r==HENKA_SUCCESS) r=henka_engine_run(engine);
     if (r==HENKA_SUCCESS && s.failure!=HENKA_SUCCESS) r=s.failure;
@@ -526,6 +585,7 @@ int main(int argc,char** argv)
     henka_texture_destroy(s.textures[1].texture);
     henka_free(s.navigation_path);henka_free(s.navigation_work);
     henka_free(s.history);henka_free(s.batches);henka_free(s.draws);henka_free(s.items);
+    henka_tileset2d_close(s.tileset);
     henka_free(s.definitions);henka_free(s.saved);henka_free(s.scratch);
     henka_free(s.candidate_storage);henka_free(s.storage);
     if (engine) henka_engine_destroy(engine);
