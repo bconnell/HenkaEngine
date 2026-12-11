@@ -47,4 +47,16 @@ henka_result henka_tileset2d_asset_definitions(const henka_tileset2d_asset* asse
     const henka_tilemap2d_atlas_grid* grid,uint64_t texture_key,
     henka_tilemap2d_definition* definitions,size_t capacity,size_t* required);
 
+/* Bounded reads under a trusted project root. Scratch may change on failure;
+ * out_size and out_header publish only after complete wire validation.
+ * Save/create use exclusive sibling temporaries and existing atomic file
+ * publication primitives; create never replaces an existing destination.
+ * No symlink sandbox or power-loss durability guarantee. */
+henka_result henka_tileset2d_asset_read_file(const char* root,const char* relative,
+    void* bytes,size_t capacity,size_t* out_size,henka_tileset2d_header* out_header);
+henka_result henka_tileset2d_asset_save_file(const henka_tileset2d_asset* asset,
+    const char* root,const char* relative,void* bytes,size_t capacity);
+henka_result henka_tileset2d_asset_create_file(const henka_tileset2d_asset* asset,
+    const char* root,const char* relative,void* bytes,size_t capacity);
+
 #endif
