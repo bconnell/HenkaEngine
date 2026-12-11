@@ -121,3 +121,39 @@ The current skybox development applies untrusted-input boundaries, failure conta
 IBL cube allocation rejects unsupported device dimensions and impossible mip counts before issuing storage requests. Cube and BRDF storage isolate pixel-unpack buffer bindings, the full bake checks BRDF allocation errors immediately, and color writes are explicitly enabled and restored on both paths. The two-float BRDF readback now isolates the pixel-pack buffer, alignment, row length, skips and byte swapping before writing to CPU memory, then restores caller state. A failed readback or allocation cannot publish a new derived IBL. Existing live/analytical fallback remains authoritative. This does not measure dedicated VRAM or implement a new residency allocator; resource sizing and diagnostics remain within the existing renderer.
 
 Executed focused checks on exact helpers in this session: span helper 377 bytes, FNV-1a 1357075427, SHA-256 08c9f1bdb13e497fd488664d23fdd84b2993301103ede203f5d03177ebfa93af passed 4,601,025 valid-buffer range comparisons using strict GCC C11 and UBSan. Readback helper 1,110 bytes, FNV-1a 1198842567, SHA-256 5ea76c506ceb39ef5f3da4d3735ea6b2f6ecd3ce9900e098cf257275f2567b3b passed 432 actual GL readbacks on Mesa 25.0.7-2 llvmpipe OpenGL 4.5, crossing pack alignment, row length, skipped rows and pixels, byte swapping and bound/unbound pack buffers; sentinel values and restored state were checked. The harness uses actual OpenGL calls with a minimal renderer interface double. The earlier isolated lunar phase script was also rerun: 126 renders, 2,064,384 pixels, 1,866,060 exact mask comparisons, maximum sampled deviation 0.00434. Native HWTK and renderer regressions are added but unrun; full engine build, Windows native integration, allocation failure injection, physical GPU timing and VRAM budget policy remain open. No hosted CI requested.
+
+## J2000 catalog orientation
+
+Henka can transform fixed-epoch J2000 star directions into its mean-of-date world frame using the bounded IAU 1976 precession model. Precession uses an explicit Terrestrial Time (TT) Julian date; the existing local sidereal frame uses an independently supplied Universal Time (UT1) Julian date. The model omits frame bias, proper motion, nutation, aberration and refraction, so it is a basic orientation model rather than modern precision astrometry.
+
+## Catalog projection
+
+The catalog projection validates sorted, unique entries before publishing results, computes one astronomical frame for the catalog, and filters by geometric elevation and apparent magnitude. It can project up to 65,536 entries into normalized world directions and relative flux. Caller-owned output supports sizing queries and rejects overlapping input/output storage; insufficient capacity leaves the output unpublished. No star dataset is bundled.
+
+## Persistent astronomical catalog assets
+
+HSTR v1 stores J2000 entries in a bounded little-endian format with a versioned header, 28-byte records and a trailing CRC32. The maximum encoded size is 1,835,024 bytes. Loading checks the complete structure, checksum, numeric ranges and identifier ordering before publishing decoded entries. File operations use confined project paths, caller-owned scratch storage and temporary-file replacement. The checksum detects accidental corruption; it is not authentication, and the project root must be trusted.
+
+Create-only publication refuses an existing destination and requires same-filesystem hard-link support. Explicit replacement is a separate operation. The caller owns and removes the prepared temporary name after publication.
+
+## CSV catalog importer
+
+The optional headless importer accepts the exact header `id,ra_degrees,dec_degrees,magnitude`. Source coordinates must already use the J2000 mean equator/equinox and apparent magnitude; the importer does not convert arbitrary epochs or ICRS coordinates. It accepts an optional UTF-8 BOM, LF or CRLF line endings, decimal/exponent values, and an unterminated final record. It rejects quoting, embedded NUL, malformed or non-finite values, duplicate or invalid identifiers, out-of-range coordinates, and lines longer than 256 bytes. Input is limited to 65,536 records and sorted by unique identifier.
+
+Input and output paths are confined to the supplied trusted project root. By default the importer creates a new HSTR file and refuses to overwrite an existing destination. The `--replace` option explicitly requests atomic replacement. No external catalog is bundled; users remain responsible for source provenance and data-use rights.
+
+## HDR catalog raster
+
+Catalog entries can be rasterized into a linear, 2:1 RGBA32F equirectangular image compatible with Henka's existing HDRI path. The caller supplies the pixel buffer; supported dimensions are bounded at 2048 × 1024. Longitude wraps at the seam, latitude clamps at the poles, and values saturate at the finite binary16 range used by the preview texture path. Flux is an artistic control, not solid-angle-calibrated radiometry.
+
+## Fixed-epoch graphical preview
+
+The optional preview loads an HSTR catalog, projects entries above the horizon at an explicit TT/UT1 date and location, rasterizes a 1024 × 512 HDR image, and displays it through the existing HDRI environment. It is a fixed-epoch preview, not a continuously evaluated sky or a production astronomical renderer. The preview does not compose the catalog with procedural atmosphere, clouds or lunar lighting.
+
+Arrow keys look around. Q/E step both supplied time values by one hour (Shift: one day); X/Y change the magnitude limit; G/M change flux; R toggles the artistic twilight multiplier; Home restores the starting observation; F5 explicitly reloads the catalog. Frame-driven captures use fixed input and do not imply a framebuffer or visual-quality acceptance result.
+
+## Atmospheric visibility and snapshot behavior
+
+An optional raster path applies bounded artistic optical-depth attenuation, a smooth horizon fade and an explicit visibility multiplier. Optional twilight uses the existing solar-position result to fade star visibility from the geometric horizon to the configured value at −18 degrees solar elevation. These controls do not model calibrated atmospheric scattering, daytime sky radiance or refraction.
+
+The preview caches a validated catalog snapshot and only reloads it on explicit F5. An observation change builds a candidate texture and publishes it through the scene environment before releasing the previous texture. A failed observation or reload retains the last valid presentation. The binary format, importer, raster and preview are separate foundations; native Windows filesystem behavior, actual graphical interaction, packaged rendering and visual quality require their own integration acceptance.

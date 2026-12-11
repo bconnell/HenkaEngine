@@ -9,12 +9,17 @@ add_library(henka_runtime STATIC
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
+    src/core/file_publish_new.c
     src/core/weather_track.c
     src/core/solar_position.c
     src/core/lunar_position.c
     src/core/celestial_clock.c
     src/core/celestial_asset.c
     src/core/celestial_geometry.c
+    src/core/star_precession.c
+    src/core/star_catalog.c
+    src/core/star_catalog_asset.c
+    src/core/star_catalog_raster.c
     src/core/physics.c
     src/core/physics2d.c
     src/core/physics2d_world.c
