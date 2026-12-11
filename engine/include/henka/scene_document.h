@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(25)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(26)
+#define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
 #define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
@@ -317,6 +318,12 @@ typedef struct henka_scene_document_object
      * A zero binding matches any tile layer or entered graph state. */
     henka_particle2d_activation particle2d_activation;
     uint64_t particle2d_event_id;
+    /* Independent passive animation of a non-player sprite. HAG2 states
+     * and atlas-cell numbering are identical to the player binding. */
+    bool animation2d_enabled;
+    char animation2d_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint64_t animation2d_initial_state;
+    uint32_t animation2d_flags;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);
