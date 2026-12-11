@@ -665,11 +665,10 @@ henka_result henka_play2d_bind_world(henka_play2d* p,const henka_world2d* initia
     {
         const henka_physics2d_box* box=&p->projection->tile_boxes[i];
         if (!(box->layer&masks)) continue;
-        if (box->one_way) {r=HENKA_ERROR_INVALID_STATE;goto fail;}
         if (w->committed.body_count>=HENKA_WORLD2D_MAX_BODIES) {r=HENKA_ERROR_LIMIT;goto fail;}
         henka_world2d_body body={0};
         body.id=box->id;body.position=box->center;body.layer=box->layer;
-        body.mask=UINT32_MAX;body.trigger=box->trigger;body.friction=0.5f;
+        body.mask=UINT32_MAX;body.trigger=box->trigger;body.one_way=box->one_way;body.friction=0.5f;
         r=henka_world2d_box(box->half,&body.shape);
         if (r!=HENKA_SUCCESS) goto fail;
         w->committed.bodies[w->committed.body_count++]=body;

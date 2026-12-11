@@ -150,9 +150,19 @@ static double w2_inner_radius(const henka_world2d_shape* s)
     }
     return result;
 }
+static bool w2_oneway_valid(const henka_world2d_body* b)
+{
+    if (!b->one_way) return true;
+    if (b->trigger || b->kinematic || b->inverse_mass!=0.0f || b->angle!=0.0f ||
+        b->shape.kind!=HENKA_WORLD2D_POLYGON || b->shape.vertex_count!=4U) return false;
+    const henka_vec2* v=b->shape.vertices;
+    return v[0].x<v[1].x && v[0].y<v[3].y &&
+        v[0].y==v[1].y && v[1].x==v[2].x &&
+        v[2].y==v[3].y && v[3].x==v[0].x;
+}
 static bool w2_body_valid(const henka_world2d_body* b)
 {
-    return b->id && b->layer && w2_shape_valid(&b->shape) &&
+    return b->id && b->layer && w2_shape_valid(&b->shape) && w2_oneway_valid(b) &&
         w2_valid_vec(w2_v(b->position)) && w2_valid_vec(w2_v(b->velocity)) &&
         isfinite(b->angle) && fabs((double)b->angle)<=W2_PI+1e-6 &&
         w2_number(b->angular_velocity) && w2_valid_vec(w2_v(b->force)) && w2_number(b->torque) &&
@@ -191,8 +201,13 @@ static bool w2_kinematic_moving(const henka_world2d_body* b)
 {
     return b->kinematic && (b->velocity.x!=0.0f || b->velocity.y!=0.0f || b->angular_velocity!=0.0f);
 }
+static bool w2_oneway_pair(const henka_world2d_body* a,const henka_world2d_body* b)
+{
+    return (a->one_way || b->one_way) && !a->trigger && !b->trigger;
+}
 static bool w2_selected(const henka_world2d_body* a,const henka_world2d_body* b)
 {
+    if (w2_oneway_pair(a,b) && a->inverse_mass+b->inverse_mass==0.0f) return false;
     return (a->inverse_mass>0.0f || b->inverse_mass>0.0f || a->kinematic || b->kinematic || a->trigger || b->trigger) &&
         (a->layer&b->mask)!=0U && (b->layer&a->mask)!=0U;
 }
@@ -373,6 +388,59 @@ static void w2_support(const w2_shape* s,w2_vec n,w2_vec tangent,double* edge,do
     for (size_t i=0U;i<s->count;++i)
         if (*edge-w2_dot(s->vertices[i],n)<=1e-6)
         { double t=w2_dot(s->vertices[i],tangent); *lo=fmin(*lo,t); *hi=fmax(*hi,t); }
+}
+/* A one-way surface is an explicit finite top face, not a solid SAT
+ * rectangle with a velocity heuristic. Bottom support features determine
+ * its manifold, including two-point contact for a flat polygon edge. */
+static bool w2_oneway_measure(const henka_world2d_body* a,const henka_world2d_body* b,
+    double t,w2_contact* out)
+{
+    const henka_world2d_body* platform=a->one_way?a:b;
+    const henka_world2d_body* mover=a->one_way?b:a;
+    const w2_shape shape=w2_at(mover,t);
+    const double top=(double)platform->position.y+platform->shape.vertices[2].y;
+    const double left=(double)platform->position.x+platform->shape.vertices[0].x;
+    const double right=(double)platform->position.x+platform->shape.vertices[1].x;
+    double bottom,lo,hi;
+    w2_support(&shape,(w2_vec){0,-1},(w2_vec){1,0},&bottom,&lo,&hi);
+    const double l=fmax(lo,left),r=fmin(hi,right);
+    w2_contact hit={0};
+    hit.normal=(w2_vec){0,a->one_way?1.0:-1.0};
+    hit.gap=-bottom-top;
+    hit.point=(w2_vec){(l+r)*0.5,top+hit.gap*0.5};
+    if (r-l>1e-6)
+    {
+        hit.point.x=l;hit.second=(w2_vec){r,hit.point.y};hit.two=true;
+    }
+    *out=hit;
+    return l<=r;
+}
+
+/* Find the first downward support-plane crossing, conservatively bounding
+ * angular support speed. A crossing outside the finite face is reported
+ * separately so it cannot turn into a side collision later in this tick. */
+static henka_result w2_oneway_cast(const henka_world2d_body* a,const henka_world2d_body* b,
+    double duration,bool* crossed,bool* hit,double* time)
+{
+    const henka_world2d_body* mover=a->one_way?b:a;
+    const double rate=fmax(0.0,-(double)mover->velocity.y)+
+        fabs(mover->angular_velocity)*w2_radius(&mover->shape);
+    double t=0.0;
+    *crossed=false;*hit=false;
+    for (uint32_t i=0U;i<W2_CAST_ITERATIONS;++i)
+    {
+        w2_contact contact;
+        const bool inside=w2_oneway_measure(a,b,t,&contact);
+        if (contact.gap<=W2_SKIN)
+        {
+            *crossed=true;*hit=inside;*time=t;return HENKA_SUCCESS;
+        }
+        if (rate<=1e-12 || contact.gap-W2_SKIN>rate*(duration-t)) return HENKA_SUCCESS;
+        const double advance=(contact.gap-W2_SKIN*0.5)/rate;
+        if (advance<=1e-12 || t+advance<=t) return HENKA_ERROR_LIMIT;
+        t=fmin(duration,t+advance);
+    }
+    return HENKA_ERROR_LIMIT;
 }
 typedef struct w2_edge {
     w2_vec start,end,normal;
@@ -959,6 +1027,7 @@ static bool w2_warm_geometry(const henka_world2d_body* a,const henka_world2d_bod
 {
     henka_world2d_warm_contact r={0};
     if (a->trigger || b->trigger || a->asleep || b->asleep || a->kinematic || b->kinematic ||
+        a->one_way || b->one_way ||
         a->restitution!=0.0f || b->restitution!=0.0f ||
         a->inverse_mass+b->inverse_mass<=0.0f) return false;
     r.first_id=a->id; r.second_id=b->id; r.normal=w2_float(hit.normal);
@@ -1175,7 +1244,7 @@ static void w2_warm_finalize(henka_world2d* w,const w2_warm_workspace* ws,uint32
 }
 
 static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_seen seen,
-    w2_warm_workspace* ws)
+    w2_seen allowed,w2_warm_workspace* ws)
 {
     for (uint32_t pass=0U;pass<c->iterations;++pass)
     {
@@ -1190,7 +1259,16 @@ static bool w2_constraints(henka_world2d* w,const henka_world2d_config* c,w2_see
                 henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[k];
                 w2_contact contact;
                 if (!w2_pair_present(&pairs,i,k) || !w2_candidate(a,b,0)) continue;
-                contact=w2_measure(a,b,0);
+                if (w2_oneway_pair(a,b))
+                {
+                    if (!allowed[i][k]) continue;
+                    if (!w2_oneway_measure(a,b,0,&contact))
+                    {
+                        if (contact.gap < -W2_SKIN) allowed[i][k]=false;
+                        continue;
+                    }
+                }
+                else contact=w2_measure(a,b,0);
                 if (contact.gap>W2_SKIN) continue;
                 seen[i][k]=true;
                 if (!w2_solve_cached_contact(w,i,k,contact,c,ws,pass)) return false;
@@ -1217,7 +1295,7 @@ static bool w2_move(henka_world2d* w,double t)
     return true;
 }
 static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,double dt,w2_seen seen,
-    w2_warm_workspace* ws)
+    w2_seen allowed,w2_warm_workspace* ws)
 {
     double remaining=dt;
     /* Motor torque budget is spent once per substep, never per solver
@@ -1236,7 +1314,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         if (!w2_valid_vec(v) || !w2_number(omega)) return HENKA_ERROR_NUMERIC_RANGE;
         b->velocity=w2_float(v); b->angular_velocity=(float)omega;
     }
-    if (!w2_constraints(w,c,seen,ws)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (!w2_constraints(w,c,seen,allowed,ws)) return HENKA_ERROR_NUMERIC_RANGE;
     for (uint32_t iteration=0U;remaining>1e-10;++iteration)
     {
         double travel=remaining;
@@ -1261,8 +1339,12 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
                 if (!w2_pair_present(&pairs,i,j) || a->trigger || b->trigger ||
                     a->inverse_mass+b->inverse_mass==0.0f || !w2_candidate(a,b,travel)) continue;
                 {
-                    w2_contact initial=w2_measure(a,b,0);
-                    if (initial.gap<=W2_SKIN)
+                    w2_contact initial;
+                    const bool one_way=w2_oneway_pair(a,b);
+                    if (one_way && !allowed[i][j]) continue;
+                    const bool inside=one_way?w2_oneway_measure(a,b,0,&initial):true;
+                    if (!one_way) initial=w2_measure(a,b,0);
+                    if (initial.gap<=W2_SKIN && inside)
                     {
                         /* Existing contacts are iteratively constrained.
                          * Bound inward/rotational support travel by a
@@ -1277,7 +1359,12 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
                         continue;
                     }
                 }
-                r=w2_cast(a,b,travel,&hit,&t);
+                if (w2_oneway_pair(a,b))
+                {
+                    bool crossed;
+                    r=w2_oneway_cast(a,b,travel,&crossed,&hit,&t);
+                }
+                else r=w2_cast(a,b,travel,&hit,&t);
                 if (r!=HENKA_SUCCESS) return r;
                 if (hit && t<=travel) { travel=t; impact=true; }
             }
@@ -1293,9 +1380,21 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
                 if (hit) seen[i][j]=true;
             }
         if (travel<=1e-12 && impact) return HENKA_ERROR_LIMIT;
+        /* Commit pass-through decisions only for the actual CCD segment,
+         * after all other pairs have had a chance to shorten it. */
+        for (size_t i=0U;i<w->body_count;++i)
+            for (size_t j=i+1U;j<w->body_count;++j)
+            {
+                const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
+                if (!allowed[i][j] || !w2_oneway_pair(a,b)) continue;
+                bool crossed,hit;double time=0.0;
+                henka_result r=w2_oneway_cast(a,b,travel,&crossed,&hit,&time);
+                if (r!=HENKA_SUCCESS) return r;
+                if (crossed && !hit) allowed[i][j]=false;
+            }
         if (!w2_move(w,travel)) return HENKA_ERROR_NUMERIC_RANGE;
         remaining-=travel;
-        if (!w2_constraints(w,c,seen,NULL)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (!w2_constraints(w,c,seen,allowed,NULL)) return HENKA_ERROR_NUMERIC_RANGE;
         if (!impact) break;
     }
     /* The solver never publishes a badly unconverged state. */
@@ -1304,8 +1403,16 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         {
             const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
             if (w2_selected(a,b) && !a->trigger && !b->trigger &&
-                a->inverse_mass+b->inverse_mass>0.0f && w2_candidate(a,b,0) && w2_measure(a,b,0).gap < -W2_PENETRATION)
-                return HENKA_ERROR_LIMIT;
+                a->inverse_mass+b->inverse_mass>0.0f && w2_candidate(a,b,0))
+            {
+                w2_contact hit;
+                if (w2_oneway_pair(a,b))
+                {
+                    if (!allowed[i][j] || !w2_oneway_measure(a,b,0,&hit)) continue;
+                }
+                else hit=w2_measure(a,b,0);
+                if (hit.gap < -W2_PENETRATION) return HENKA_ERROR_LIMIT;
+            }
         }
     for (size_t i=0U;i<w->joint_count;++i)
         if (!w2_joint_converged(w,&w->joints[i])) return HENKA_ERROR_LIMIT;
@@ -1340,7 +1447,11 @@ static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* 
             const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
             w2_contact hit;
             if (a->trigger || b->trigger || !w2_pair_present(&pairs,i,j) || !w2_candidate(a,b,0)) continue;
-            hit=w2_measure(a,b,0);
+            if (w2_oneway_pair(a,b))
+            {
+                if (!w2_oneway_measure(a,b,0,&hit) || hit.gap < -W2_PENETRATION) continue;
+            }
+            else hit=w2_measure(a,b,0);
             if (hit.gap>W2_SKIN*2.0) continue;
             if (a->inverse_mass>0.0f && w2_kinematic_moving(b)) driven[i]=true;
             if (b->inverse_mass>0.0f && w2_kinematic_moving(a)) driven[j]=true;
@@ -1479,7 +1590,7 @@ static void w2_events(henka_world2d* next,const henka_world2d* previous,w2_seen 
 }
 static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previous,const henka_world2d_config* c,bool reuse_warm)
 {
-    w2_seen seen={{false}};
+    w2_seen seen={{false}},allowed={{false}};
     w2_warm_workspace workspace={0};
     if (!w2_valid(next,c)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (next->tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
@@ -1488,13 +1599,24 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
         henka_world2d_body* b=&next->bodies[i];
         if (b->force.x!=0.0f || b->force.y!=0.0f || b->torque!=0.0f) w2_awaken(b);
     }
+    /* Eligibility is captured once from the committed tick-start pose.
+     * A body rising through a platform cannot be captured halfway up. */
+    for (size_t i=0U;i<next->body_count;++i)
+        for (size_t j=i+1U;j<next->body_count;++j)
+        {
+            const henka_world2d_body* a=&next->bodies[i],*b=&next->bodies[j];
+            if (!w2_selected(a,b) || !w2_oneway_pair(a,b)) continue;
+            w2_contact hit;
+            (void)w2_oneway_measure(a,b,0,&hit);
+            allowed[i][j]=hit.gap>=-W2_PENETRATION;
+        }
     w2_wake_islands(next,c);
     workspace.previous=reuse_warm ? previous : NULL;
     next->warm_count=0U;
     next->warm_dt=next->warm_enabled ? (float)((double)c->dt/c->substeps) : 0.0f;
     for (uint32_t sub=0U;sub<c->substeps;++sub)
     {
-        henka_result r=w2_substep(next,c,(double)c->dt/c->substeps,seen,
+        henka_result r=w2_substep(next,c,(double)c->dt/c->substeps,seen,allowed,
             next->warm_enabled && sub==0U ? &workspace : NULL);
         if (r!=HENKA_SUCCESS) return r;
     }

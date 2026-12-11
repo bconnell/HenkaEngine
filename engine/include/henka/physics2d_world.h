@@ -40,6 +40,12 @@ typedef struct henka_world2d_body {
      * sweep those trajectories.
      * Gravity, external loads and sleep never drive kinematic bodies. */
     bool kinematic;
+    /* Static, axis-aligned rectangular platform with a +Y contact face.
+     * Dynamic bodies approaching from above collide only with that face;
+     * the sides and underside are passable. Kinematic controller paths
+     * retain their separate swept one-way policy. Geometry queries remain
+     * geometric, including all faces of this rectangle. */
+    bool one_way;
 } henka_world2d_body;
 typedef enum henka_world2d_joint_kind {
     HENKA_WORLD2D_DISTANCE=0, HENKA_WORLD2D_REVOLUTE,
@@ -223,14 +229,14 @@ henka_result henka_world2d_scene_link_restore(henka_world2d_scene_link* link,
  * from the currently edited body set. */
 henka_result henka_world2d_validate(const henka_world2d* world,const henka_world2d_config* config);
 
-/* H2PW v3 (reads v1/v2; kinematic flag defaults false): bounded little-endian IEEE binary32 checkpoint with CRC32.
+/* H2PW v4 (reads v1-v3; missing kinematic/one-way flags default false): bounded little-endian IEEE binary32 checkpoint with CRC32.
  * Serializes active records and canonical zeroes for unused shape/joint
  * fields; no ABI padding, scene pointers or native entity handles.
  * CRC32 detects accidental corruption, not authenticity. All objects and
  * byte buffers must be nonoverlapping. NULL/0 measures exact capacity.
  * Encode leaves bytes unchanged on failure; decode leaves world/config
  * unchanged on failure (scratch may change). Caller rebinds scene IDs. */
-#define HENKA_WORLD2D_CHECKPOINT_VERSION 3U
+#define HENKA_WORLD2D_CHECKPOINT_VERSION 4U
 #define HENKA_WORLD2D_CHECKPOINT_MAX_BYTES (84U+156U*HENKA_WORLD2D_MAX_BODIES+84U*HENKA_WORLD2D_MAX_JOINTS+20U*HENKA_WORLD2D_MAX_CONTACTS+24U*HENKA_WORLD2D_MAX_EVENTS+100U*HENKA_WORLD2D_MAX_WARM_CONTACTS)
 henka_result henka_world2d_checkpoint_encode(const henka_world2d* world,
     const henka_world2d_config* config,void* bytes,size_t capacity,size_t* required);

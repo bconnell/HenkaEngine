@@ -93,7 +93,7 @@ static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b,uint32
     {
         kind=(uint32_t)b->shape.kind;
         count=b->shape.vertex_count;
-        flags=(b->trigger ? 1U : 0U)|(b->asleep ? 2U : 0U)|(b->kinematic ? 4U : 0U);
+        flags=(b->trigger ? 1U : 0U)|(b->asleep ? 2U : 0U)|(b->kinematic ? 4U : 0U)|(b->one_way ? 8U : 0U);
     }
     if (!transfer_u64(stream,&b->id) || !transfer_vec(stream,&b->position,true) ||
         !transfer_vec(stream,&b->velocity,true) || !transfer_f32(stream,&b->angle,true) ||
@@ -109,9 +109,9 @@ static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b,uint32
         !transfer_f32(stream,&b->restitution,true) || !transfer_f32(stream,&b->friction,true) ||
         !transfer_f32(stream,&b->gravity_scale,true) || !transfer_u32(stream,&b->layer) ||
         !transfer_u32(stream,&b->mask) || !transfer_u32(stream,&b->quiet_ticks) ||
-        !transfer_u32(stream,&flags) || flags>(version>=3U?7U:3U) ||
+        !transfer_u32(stream,&flags) || flags>(version>=4U?15U:version>=3U?7U:3U) ||
         !transfer_vec(stream,&b->force,true) || !transfer_f32(stream,&b->torque,true)) return false;
-    if (stream->input) { b->trigger=(flags&1U)!=0U; b->asleep=(flags&2U)!=0U; b->kinematic=(flags&4U)!=0U; }
+    if (stream->input) { b->trigger=(flags&1U)!=0U; b->asleep=(flags&2U)!=0U; b->kinematic=(flags&4U)!=0U; b->one_way=(flags&8U)!=0U; }
     return true;
 }
 static bool transfer_joint(checkpoint_stream* stream,henka_world2d_joint* j)
