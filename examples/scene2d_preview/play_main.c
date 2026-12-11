@@ -39,7 +39,7 @@ static henka_result restart(henka_engine* engine,play_app* app)
     if (r==HENKA_SUCCESS) r=henka_scene_document_load_file(doc,app->root,app->path);
     if (r==HENKA_SUCCESS) r=henka_play2d_create(doc,henka_engine_get_asset_manager(engine),app->root,app->viewport,&next.session);
     henka_scene_document_destroy(doc);
-    if (r==HENKA_SUCCESS) r=henka_scene_document2d_collect(henka_play2d_projection(next.session),NULL,0U,&next.capacity);
+    if (r==HENKA_SUCCESS) r=henka_scene_document2d_max_items(henka_play2d_projection(next.session),&next.capacity);
     if (r==HENKA_SUCCESS && next.capacity)
     {
         next.items=henka_calloc(next.capacity,sizeof(*next.items));

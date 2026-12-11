@@ -10,11 +10,13 @@
 #include <henka/camera.h>
 #include <henka/physics.h>
 #include <henka/physics2d.h>
+#include <henka/scene2d_runtime.h>
 #include <henka/result.h>
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(23)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(24)
+#define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
 #define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
@@ -255,7 +257,25 @@ typedef struct henka_scene_document_player2d
     bool follow_camera;
     char animation_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     uint64_t initial_state;
+    bool camera_profile_enabled;
+    henka_camera2d_profile camera_profile;
 } henka_scene_document_player2d;
+
+/* Explicit static 2D lighting object. Ambient defines the receiver layer
+ * range; point and blocker positions come from the root object transform.
+ * Blocker half extents are world units. No 3D light conversion is implied. */
+typedef enum henka_scene_document_light2d_kind {
+    HENKA_DOCUMENT_LIGHT2D_NONE=0,HENKA_DOCUMENT_LIGHT2D_AMBIENT,
+    HENKA_DOCUMENT_LIGHT2D_POINT,HENKA_DOCUMENT_LIGHT2D_OCCLUDER
+} henka_scene_document_light2d_kind;
+typedef struct henka_scene_document_light2d {
+    henka_scene_document_light2d_kind kind;
+    henka_vec3 color;
+    float radius,intensity;
+    int32_t minimum_layer,maximum_layer;
+    uint32_t mask;
+    henka_vec2 half;
+} henka_scene_document_light2d;
 
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
@@ -277,6 +297,13 @@ typedef struct henka_scene_document_object
     henka_scene_document_sprite2d sprite2d;
     henka_scene_document_tilemap2d tilemap2d;
     henka_scene_document_player2d player2d;
+    /* Render-only parallax on an authored root sprite. A factor of one
+     * preserves world motion; zero anchors that axis to the camera origin.
+     * Never changes canonical pose, collision or authoring history. */
+    bool parallax2d_enabled;
+    henka_vec2 parallax2d_factor;
+    bool parallax2d_repeat_x, parallax2d_repeat_y;
+    henka_scene_document_light2d light2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

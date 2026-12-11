@@ -50,6 +50,17 @@ const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* projection,
     henka_sprite2d_item* items,size_t capacity,size_t* required_count);
 size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projection);
+/* Parallax offsets in collected snapshots use the current view relative to
+ * the authored camera. They never mutate canonical scene transforms. */
+bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
+/* Borrow the immutable authored lighting snapshot; NULL is unlit. Requires
+ * one ambient object when lighting objects exist. Hidden ambient disables
+ * the effect; hidden point lights and blockers are omitted. */
+const henka_light2d_frame* henka_scene_document2d_lighting(const henka_scene_document2d* projection);
+/* Upper bound for stable caller scratch across camera changes. Actual
+ * collect/submit counts can vary with repeating backgrounds. */
+#define HENKA_SCENE_DOCUMENT2D_MAX_REPEAT_SPRITES 16U
+henka_result henka_scene_document2d_max_items(const henka_scene_document2d* projection,size_t* count);
 /* Borrow the canonical static tile collision snapshot for explicit controller
  * or overlap calls. Cell IDs match the composed sprite snapshot. Hiding a
  * visual layer does not disable collision. Pointer valid until destruction.

@@ -170,6 +170,83 @@ henka_result henka_camera2d_follow_target(henka_camera* c, henka_camera2d_viewpo
     *c = next;
     return HENKA_SUCCESS;
 }
+henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* p)
+{
+    if (!p || !point_valid(p->follow.dead_zone) || p->follow.dead_zone.x<0 || p->follow.dead_zone.y<0 ||
+        !isfinite(p->follow.look_ahead_seconds) || p->follow.look_ahead_seconds<0 || p->follow.look_ahead_seconds>10 ||
+        !isfinite(p->follow.responsiveness) || p->follow.responsiveness<0 || p->follow.responsiveness>1000)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->bounded && (!point_valid(p->bounds.minimum) || !point_valid(p->bounds.maximum) ||
+        p->bounds.minimum.x>p->bounds.maximum.x || p->bounds.minimum.y>p->bounds.maximum.y))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->pixel_aligned && (!isfinite(p->pixels_per_unit) || p->pixels_per_unit<0.0625f ||
+        p->pixels_per_unit>4096 || !p->integer_zoom || p->integer_zoom>64))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return HENKA_SUCCESS;
+}
+
+static bool profile_snap_axis(double center,double scale,double pixels,double lo,double hi,double half,double* out)
+{
+    /* For a viewport larger than the authored interval, its midpoint is
+     * the sole legal center (same policy as camera2d_clamp). */
+    double low=lo+half,high=hi-half;
+    if (low>high) low=high=(lo+hi)*0.5;
+    const double phase=pixels*0.5;
+    const double first=ceil(low*scale-phase),last=floor(high*scale-phase);
+    if (first>last) return false;
+    const double index=clamp_value(round(center*scale-phase),first,last);
+    const double value=(index+phase)/scale;
+    const float rounded=(float)value;
+    if (!bounded(value) || fabs((double)rounded*scale-(index+phase))>0.01 ||
+        (double)rounded<low-0.000001 || (double)rounded>high+0.000001) return false;
+    *out=rounded;
+    return true;
+}
+
+henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* p,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
+    henka_camera* continuous,henka_camera* presentation)
+{
+    if (!previous || !continuous || !presentation || continuous==presentation ||
+        !isfinite(dt) || dt<0 || dt>60 ||
+        henka_camera2d_validate_profile(p)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera next=*previous;
+    henka_result r=henka_camera2d_resize(&next,viewport);
+    if (r!=HENKA_SUCCESS) return r;
+    if (p->pixel_aligned)
+    {
+        const double height=viewport.height/((double)p->pixels_per_unit*p->integer_zoom);
+        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
+        next.orthographic_height=(float)height;
+    }
+    if (follow)
+    {
+        r=henka_camera2d_follow_target(&next,viewport,target,velocity,p->follow,dt,NULL);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    if (p->bounded)
+    {
+        r=henka_camera2d_clamp(&next,viewport,p->bounds);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    henka_camera view=next;
+    if (p->pixel_aligned)
+    {
+        if (!p->bounded) r=henka_camera2d_pixel_align(&view,viewport,p->pixels_per_unit,p->integer_zoom);
+        else
+        {
+            const double scale=scale_of(&view,viewport);
+            double x,y;
+            if (!profile_snap_axis(next.position.x,scale,viewport.width,p->bounds.minimum.x,p->bounds.maximum.x,
+                    viewport.width/(2.0*scale),&x) ||
+                !profile_snap_axis(next.position.y,scale,viewport.height,p->bounds.minimum.y,p->bounds.maximum.y,
+                    viewport.height/(2.0*scale),&y) || !set_center(&view,x,y))
+                return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    *continuous=next;*presentation=view;return HENKA_SUCCESS;
+}
 henka_result henka_camera2d_parallax(henka_vec2 delta, henka_vec2 factor, henka_vec2* out)
 {
     double x, y;
@@ -458,6 +535,82 @@ henka_result henka_scene_apply_sprite2d_sample(henka_scene* scene, henka_entity 
     return henka_scene_set_entity_sprite2d(scene,entity,&sprite);
 }
 
+static bool light_color_valid(henka_vec3 color)
+{
+    return color.x>=0 && color.x<=1 && color.y>=0 && color.y<=1 && color.z>=0 && color.z<=1;
+}
+
+henka_result henka_light2d_validate(const henka_light2d_frame* f)
+{
+    if (!f || !light_color_valid(f->ambient) || f->minimum_layer>f->maximum_layer ||
+        f->point_count>HENKA_LIGHT2D_MAX_POINTS || f->occluder_count>HENKA_LIGHT2D_MAX_OCCLUDERS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<f->point_count;++i)
+    {
+        const henka_light2d_point* p=&f->points[i];
+        if (!point_valid(p->position) || !isfinite(p->radius) || p->radius<0.001f || p->radius>HENKA_2D_LIMIT ||
+            !isfinite(p->intensity) || p->intensity<0 || p->intensity>8 ||
+            !light_color_valid(p->color) || p->minimum_layer>p->maximum_layer)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i=0;i<f->occluder_count;++i)
+    {
+        const henka_light2d_occluder* o=&f->occluders[i];
+        if (!point_valid(o->minimum) || !point_valid(o->maximum) ||
+            o->minimum.x>=o->maximum.x || o->minimum.y>=o->maximum.y || !o->mask)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return HENKA_SUCCESS;
+}
+
+static bool light_slab(double origin,double direction,double low,double high,double* first,double* last)
+{
+    if (fabs(direction)<1e-7) return origin>=low && origin<=high;
+    const double a=(low-origin)/direction,b=(high-origin)/direction;
+    *first=fmax(*first,fmin(a,b));*last=fmin(*last,fmax(a,b));
+    return *first<=*last;
+}
+
+static bool light_blocked(henka_vec2 origin,henka_vec2 point,const henka_light2d_occluder* o)
+{
+    double first=0,last=1;
+    if (!light_slab(origin.x,(double)point.x-origin.x,o->minimum.x,o->maximum.x,&first,&last) ||
+        !light_slab(origin.y,(double)point.y-origin.y,o->minimum.y,o->maximum.y,&first,&last)) return false;
+    /* The closed rectangle blocks intersections in the open segment,
+     * including a light starting inside it, but not endpoint-only hits. */
+    return first<1.0 && last>0.0;
+}
+
+henka_result henka_light2d_evaluate(const henka_light2d_frame* f,henka_vec2 point,
+    int32_t layer,henka_vec3* multiplier)
+{
+    if (!multiplier || !point_valid(point) || henka_light2d_validate(f)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_vec3 sum={1,1,1};
+    if (layer>=f->minimum_layer && layer<=f->maximum_layer)
+    {
+        sum=f->ambient;
+        for (size_t i=0;i<f->point_count;++i)
+        {
+            const henka_light2d_point* p=&f->points[i];
+            if (layer<p->minimum_layer || layer>p->maximum_layer || p->intensity==0) continue;
+            const double distance=hypot((double)point.x-p->position.x,(double)point.y-p->position.y);
+            if (distance>=p->radius) continue;
+            bool blocked=false;
+            for (size_t j=0;j<f->occluder_count;++j)
+            {
+                const henka_light2d_occluder* o=&f->occluders[j];
+                if ((p->shadow_mask&o->mask) && light_blocked(p->position,point,o)) {blocked=true;break;}
+            }
+            if (blocked) continue;
+            const double f0=1.0-distance/p->radius;
+            const float strength=(float)(p->intensity*f0*f0);
+            sum.x+=p->color.x*strength;sum.y+=p->color.y*strength;sum.z+=p->color.z*strength;
+        }
+    }
+    *multiplier=sum;return HENKA_SUCCESS;
+}
+
 static bool tint_valid(henka_vec4 t)
 {
     return t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f &&
@@ -489,6 +642,86 @@ henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item)
     henka_sprite2d_draw candidate;
     return item != NULL && make_draw(item,0U,&candidate) ?
         HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+typedef struct repeat_range { int64_t first,last; } repeat_range;
+
+static bool repeat_axis(double lo,double hi,double view_lo,double view_hi,bool repeat,repeat_range* out)
+{
+    if (!(hi>lo)) return false;
+    if (!repeat)
+    {
+        *out=(repeat_range){0,(hi<view_lo || lo>view_hi)?-1:0};
+        return true;
+    }
+    const double period=hi-lo;
+    const double first=ceil((view_lo-hi)/period),last=floor((view_hi-lo)/period);
+    /* Keep index arithmetic exact in binary64. */
+    if (!isfinite(first) || !isfinite(last) || fabs(first)>4503599627370495.0 ||
+        fabs(last)>4503599627370495.0) return false;
+    *out=(repeat_range){(int64_t)first,(int64_t)last};
+    return true;
+}
+
+static bool repeat_candidate(const henka_sprite2d_item* source,double width,double height,
+    int64_t x,int64_t y,henka_sprite2d_item* out)
+{
+    henka_sprite2d_item item=*source;
+    const double px=source->world.position.x+(double)x*width;
+    const double py=source->world.position.y+(double)y*height;
+    if (!bounded(px) || !bounded(py)) return false;
+    item.world.position.x=(float)px;item.world.position.y=(float)py;
+    /* Reject positions whose float representation would break the lattice. */
+    if (fabs(item.world.position.x-px)>width*0.001 || fabs(item.world.position.y-py)>height*0.001 ||
+        henka_sprite2d_validate_item(&item)!=HENKA_SUCCESS) return false;
+    *out=item;return true;
+}
+
+henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
+    bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required)
+{
+    if (!pose_valid(camera) || !source || !required || (!copies && capacity) ||
+        (!repeat_x && !repeat_y) || capacity>HENKA_SPRITE2D_MAX_REPEAT_COPIES ||
+        henka_sprite2d_validate_item(source)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene2d_transform planar;
+    henka_sprite2d_quad quad;
+    if (henka_scene2d_transform_decode(&source->world,&planar)!=HENKA_SUCCESS ||
+        planar.rotation_radians!=0 || henka_sprite2d_build_quad(&source->region,&quad)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const double depth=camera->position.z-(double)planar.depth;
+    if (!source->visible || source->tint.w==0 || depth<camera->near_plane || depth>camera->far_plane)
+    { *required=0;return HENKA_SUCCESS; }
+    const double left=planar.position.x+(double)quad.position[0].x*planar.scale.x;
+    const double right=planar.position.x+(double)quad.position[1].x*planar.scale.x;
+    const double bottom=planar.position.y+(double)quad.position[0].y*planar.scale.y;
+    const double top=planar.position.y+(double)quad.position[2].y*planar.scale.y;
+    const double half_y=camera->orthographic_height*0.5,half_x=half_y*camera->aspect_ratio;
+    repeat_range x,y;
+    if (!repeat_axis(left,right,camera->position.x-half_x,camera->position.x+half_x,repeat_x,&x) ||
+        !repeat_axis(bottom,top,camera->position.y-half_y,camera->position.y+half_y,repeat_y,&y))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (x.first>x.last || y.first>y.last) { *required=0;return HENKA_SUCCESS; }
+    const uint64_t nx=(uint64_t)(x.last-x.first)+1U,ny=(uint64_t)(y.last-y.first)+1U;
+    const bool contains_original=x.first<=0 && x.last>=0 && y.first<=0 && y.last>=0;
+    if (nx>SIZE_MAX/ny) return HENKA_ERROR_LIMIT;
+    const size_t needed=(size_t)(nx*ny)-(contains_original?1U:0U);
+    if (needed>HENKA_SPRITE2D_MAX_REPEAT_COPIES || (copies && capacity<needed))
+    { *required=needed;return HENKA_ERROR_LIMIT; }
+    for (unsigned pass=0;pass<(copies?2U:1U);++pass)
+    {
+        size_t at=0;
+        for (int64_t j=y.first;j<=y.last;++j)
+            for (int64_t i=x.first;i<=x.last;++i)
+            {
+                if (!i && !j) continue;
+                henka_sprite2d_item next;
+                if (!repeat_candidate(source,right-left,top-bottom,i,j,&next))
+                    return HENKA_ERROR_NUMERIC_RANGE;
+                if (pass) copies[at]=next;
+                ++at;
+            }
+    }
+    *required=needed;return HENKA_SUCCESS;
 }
 
 static int compare_draw(const void* a, const void* b)

@@ -33,6 +33,24 @@ henka_result henka_camera2d_clamp(henka_camera* camera, henka_camera2d_viewport 
 henka_result henka_camera2d_follow_target(henka_camera* camera, henka_camera2d_viewport viewport,
     henka_vec2 target, henka_vec2 velocity, henka_camera2d_follow follow, float delta_seconds,
     const henka_camera2d_bounds* bounds);
+/* Optional authored follow and presentation policy. Disabled fields are
+ * ignored. Pixel alignment affects only the presentation camera, not the
+ * continuous follow accumulator. When bounds and alignment are both used,
+ * reject a viewport if no legal snapped center exists. */
+typedef struct henka_camera2d_profile {
+    henka_camera2d_follow follow;
+    bool bounded, pixel_aligned;
+    henka_camera2d_bounds bounds;
+    float pixels_per_unit;
+    uint32_t integer_zoom;
+} henka_camera2d_profile;
+henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* profile);
+/* The continuous input is a candidate value; outputs must be distinct.
+ * Resize, optionally follow, clamp and derive a pixel-aligned presentation.
+ * On failure neither output changes. A fixed camera does not use target. */
+henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
+    henka_camera* continuous,henka_camera* presentation);
 henka_result henka_camera2d_parallax(henka_vec2 camera_delta, henka_vec2 factor, henka_vec2* out_offset);
 
 /* Caller owns immutable frame table; ticks are caller-selected units. Ping
@@ -180,6 +198,47 @@ typedef struct henka_sprite2d_item {
 henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);
 henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
+/* Visible viewport-intersecting copies of an axis-aligned sprite on its
+ * original world-size lattice. The original (0,0) is never duplicated;
+ * all copies retain the source entity/texture identity and atlas region.
+ * No allocation. NULL/0 measures; LIMIT returns required count when known
+ * without modifying output. Source and output storage must be disjoint.
+ * At most 256 additional copies; invisible sources need no copies. */
+#define HENKA_SPRITE2D_MAX_REPEAT_COPIES 256U
+henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
+    bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required);
+
+/* Bounded linear-light XY illumination. Layer ranges select receivers;
+ * shadow masks select opaque world-space rectangle blockers independently
+ * of render order. NULL lighting is the existing unlit presentation.
+ * No normal maps, translucent occlusion or HDR postprocessing implied. */
+#define HENKA_LIGHT2D_MAX_POINTS 8U
+#define HENKA_LIGHT2D_MAX_OCCLUDERS 16U
+typedef struct henka_light2d_point {
+    henka_vec2 position;
+    float radius,intensity;
+    henka_vec3 color;
+    int32_t minimum_layer,maximum_layer;
+    uint32_t shadow_mask;
+} henka_light2d_point;
+typedef struct henka_light2d_occluder {
+    henka_vec2 minimum,maximum;
+    uint32_t mask;
+} henka_light2d_occluder;
+typedef struct henka_light2d_frame {
+    henka_vec3 ambient;
+    int32_t minimum_layer,maximum_layer;
+    size_t point_count,occluder_count;
+    henka_light2d_point points[HENKA_LIGHT2D_MAX_POINTS];
+    henka_light2d_occluder occluders[HENKA_LIGHT2D_MAX_OCCLUDERS];
+} henka_light2d_frame;
+henka_result henka_light2d_validate(const henka_light2d_frame* frame);
+/* CPU reference for the fragment lighting contract: quadratic radial
+ * falloff, additive linear RGB multiplier and hard segment/AABB shadows.
+ * A point outside the ambient receiver range is unlit (multiplier one).
+ * Output is unchanged on invalid inputs. */
+henka_result henka_light2d_evaluate(const henka_light2d_frame* frame,henka_vec2 point,
+    int32_t layer,henka_vec3* multiplier);
 
 typedef struct henka_sprite2d_vertex { henka_vec3 position; henka_vec2 uv; henka_vec4 tint; } henka_sprite2d_vertex;
 typedef struct henka_sprite2d_draw {

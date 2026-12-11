@@ -3,16 +3,33 @@
 #define HENKA_SPRITE2D_STREAM_QUADS 1024U
 #define HENKA_SPRITE2D_STREAM_BYTES (HENKA_SPRITE2D_STREAM_QUADS * 6U * sizeof(henka_sprite2d_vertex))
 
+_Static_assert(HENKA_LIGHT2D_MAX_POINTS==8U && HENKA_LIGHT2D_MAX_OCCLUDERS==16U,
+    "Sprite shader lighting array sizes must match the runtime contract");
+
 static const char* sprite2d_vertex_source =
     "#version 330 core\n"
     "layout(location=0) in vec3 position; layout(location=1) in vec2 uv; layout(location=2) in vec4 tint;\n"
-    "uniform vec2 center; uniform vec2 halfExtent; out vec2 spriteUv; out vec4 spriteTint;\n"
-    "void main(){ gl_Position=vec4((position.xy-center)/halfExtent,0.0,1.0); spriteUv=uv; spriteTint=tint; }\n";
+    "uniform vec2 center; uniform vec2 halfExtent; out vec2 spriteUv; out vec4 spriteTint; out vec2 worldXY;\n"
+    "void main(){ gl_Position=vec4((position.xy-center)/halfExtent,0.0,1.0); spriteUv=uv; spriteTint=tint; worldXY=position.xy; }\n";
 static const char* sprite2d_fragment_source =
     "#version 330 core\n"
-    "in vec2 spriteUv; in vec4 spriteTint; uniform sampler2D atlas; uniform bool encodeDisplay; out vec4 outColor;\n"
+    "in vec2 spriteUv; in vec4 spriteTint; in vec2 worldXY; uniform sampler2D atlas; uniform bool encodeDisplay; out vec4 outColor;\n"
+    "uniform bool lightingEnabled; uniform vec3 ambient; uniform int litMin,litMax,spriteLayer,pointCount,blockerCount;\n"
+    "uniform vec4 pointPose[8],pointColor[8],blockRect[16]; uniform int pointMin[8],pointMax[8],pointMask[8],blockMask[16];\n"
     "vec3 encodeSrgb(vec3 v){ v=clamp(v,0.0,1.0); return mix(12.92*v,1.055*pow(v,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),v)); }\n"
-    "void main(){ vec4 c=texture(atlas,spriteUv)*spriteTint; outColor=vec4(encodeDisplay?encodeSrgb(c.rgb):c.rgb,c.a); }\n";
+    "bool slab(float o,float d,float lo,float hi,inout float a,inout float b){ if(abs(d)<1e-7) return o>=lo&&o<=hi;"
+    "float t0=(lo-o)/d,t1=(hi-o)/d; a=max(a,min(t0,t1)); b=min(b,max(t0,t1)); return a<=b; }\n"
+    "bool blocked(vec2 origin,vec2 point,vec4 rect){ vec2 d=point-origin; float a=0.0,b=1.0;"
+    "if(!slab(origin.x,d.x,rect.x,rect.z,a,b)||!slab(origin.y,d.y,rect.y,rect.w,a,b)) return false;"
+    "return a<1.0&&b>0.0; }\n"
+    "vec3 illumination(){ if(!lightingEnabled||spriteLayer<litMin||spriteLayer>litMax) return vec3(1.0);"
+    "vec3 sum=ambient; for(int i=0;i<pointCount;++i){ if(spriteLayer<pointMin[i]||spriteLayer>pointMax[i]) continue;"
+    "vec4 p=pointPose[i]; float d=length(worldXY-p.xy); if(d>=p.z||p.w==0.0) continue;"
+    "bool shadow=false; for(int j=0;j<blockerCount;++j){ if((uint(pointMask[i])&uint(blockMask[j]))!=0u"
+    "&&blocked(p.xy,worldXY,blockRect[j])){shadow=true;break;} }"
+    "if(!shadow){float f=1.0-d/p.z;sum+=pointColor[i].rgb*(p.w*f*f);} }return sum;}\n"
+    "void main(){ vec4 c=texture(atlas,spriteUv)*spriteTint; c.rgb=clamp(c.rgb*illumination(),0.0,1.0);"
+    "outColor=vec4(encodeDisplay?encodeSrgb(c.rgb):c.rgb,c.a); }\n";
 
 static const henka_texture* henka_sprite2d_find_texture(const henka_sprite2d_submission* frame, uint64_t key)
 {
@@ -45,6 +62,7 @@ static bool henka_sprite2d_submission_valid(
         frame->texture_count>HENKA_SPRITE2D_MAX_DRAWS ||
         (frame->draw_count && (!frame->draws || !frame->batches)) ||
         (frame->texture_count && !frame->textures) ||
+        (frame->lighting && henka_light2d_validate(frame->lighting)!=HENKA_SUCCESS) ||
         viewport.x<0 || viewport.y<0 || viewport.width<=0 || viewport.height<=0 ||
         viewport.x>renderer->framebuffer_width || viewport.y>renderer->framebuffer_height ||
         viewport.width>renderer->framebuffer_width-viewport.x ||
@@ -108,6 +126,54 @@ fail:
     return HENKA_ERROR_RENDERER;
 }
 
+static GLint sprite2d_mask_uniform(uint32_t mask)
+{
+    return (GLint)(mask<=INT32_MAX?(int64_t)mask:(int64_t)mask-INT64_C(4294967296));
+}
+
+static void sprite2d_upload_lighting(GLuint program,const henka_light2d_frame* f)
+{
+    g_gl.Uniform1i(g_gl.GetUniformLocation(program,"lightingEnabled"),f!=NULL);
+    if (!f) return;
+    g_gl.Uniform3f(g_gl.GetUniformLocation(program,"ambient"),f->ambient.x,f->ambient.y,f->ambient.z);
+    g_gl.Uniform1i(g_gl.GetUniformLocation(program,"litMin"),(GLint)f->minimum_layer);
+    g_gl.Uniform1i(g_gl.GetUniformLocation(program,"litMax"),(GLint)f->maximum_layer);
+    g_gl.Uniform1i(g_gl.GetUniformLocation(program,"pointCount"),(GLint)f->point_count);
+    g_gl.Uniform1i(g_gl.GetUniformLocation(program,"blockerCount"),(GLint)f->occluder_count);
+    GLfloat poses[HENKA_LIGHT2D_MAX_POINTS][4],colors[HENKA_LIGHT2D_MAX_POINTS][4];
+    GLint mins[HENKA_LIGHT2D_MAX_POINTS],maxs[HENKA_LIGHT2D_MAX_POINTS],masks[HENKA_LIGHT2D_MAX_POINTS];
+    GLfloat rects[HENKA_LIGHT2D_MAX_OCCLUDERS][4];
+    GLint block_masks[HENKA_LIGHT2D_MAX_OCCLUDERS];
+    for (size_t i=0;i<f->point_count;++i)
+    {
+        const henka_light2d_point* p=&f->points[i];
+        poses[i][0]=p->position.x;poses[i][1]=p->position.y;poses[i][2]=p->radius;poses[i][3]=p->intensity;
+        colors[i][0]=p->color.x;colors[i][1]=p->color.y;colors[i][2]=p->color.z;colors[i][3]=0;
+        mins[i]=(GLint)p->minimum_layer;maxs[i]=(GLint)p->maximum_layer;masks[i]=sprite2d_mask_uniform(p->shadow_mask);
+    }
+    for (size_t i=0;i<f->occluder_count;++i)
+    {
+        const henka_light2d_occluder* o=&f->occluders[i];
+        rects[i][0]=o->minimum.x;rects[i][1]=o->minimum.y;rects[i][2]=o->maximum.x;rects[i][3]=o->maximum.y;
+        block_masks[i]=sprite2d_mask_uniform(o->mask);
+    }
+    if (f->point_count)
+    {
+        const GLsizei n=(GLsizei)f->point_count;
+        g_gl.Uniform4fv(g_gl.GetUniformLocation(program,"pointPose[0]"),n,&poses[0][0]);
+        g_gl.Uniform4fv(g_gl.GetUniformLocation(program,"pointColor[0]"),n,&colors[0][0]);
+        g_gl.Uniform1iv(g_gl.GetUniformLocation(program,"pointMin[0]"),n,mins);
+        g_gl.Uniform1iv(g_gl.GetUniformLocation(program,"pointMax[0]"),n,maxs);
+        g_gl.Uniform1iv(g_gl.GetUniformLocation(program,"pointMask[0]"),n,masks);
+    }
+    if (f->occluder_count)
+    {
+        const GLsizei n=(GLsizei)f->occluder_count;
+        g_gl.Uniform4fv(g_gl.GetUniformLocation(program,"blockRect[0]"),n,&rects[0][0]);
+        g_gl.Uniform1iv(g_gl.GetUniformLocation(program,"blockMask[0]"),n,block_masks);
+    }
+}
+
 henka_result henka_opengl_renderer_draw_sprites2d(henka_renderer* renderer, const henka_sprite2d_submission* frame)
 {
     static const unsigned int indices[6]={0,1,2,0,2,3};
@@ -154,6 +220,8 @@ henka_result henka_opengl_renderer_draw_sprites2d(henka_renderer* renderer, cons
         frame->camera.orthographic_height*0.5f*frame->camera.aspect_ratio,frame->camera.orthographic_height*0.5f);
     g_gl.Uniform1i(g_gl.GetUniformLocation(state->sprite2d_program,"atlas"),0);
     g_gl.Uniform1i(g_gl.GetUniformLocation(state->sprite2d_program,"encodeDisplay"),encoding!=GL_SRGB);
+    sprite2d_upload_lighting(state->sprite2d_program,frame->lighting);
+    const GLint layer_location=frame->lighting?g_gl.GetUniformLocation(state->sprite2d_program,"spriteLayer"):-1;
     g_gl.ActiveTexture(GL_TEXTURE0); g_gl.BindVertexArray(state->sprite2d_vao);
     g_gl.BindBuffer(GL_ARRAY_BUFFER,state->sprite2d_buffer);
     for (size_t b=0U;b<frame->batch_count;++b)
@@ -166,6 +234,14 @@ henka_result henka_opengl_renderer_draw_sprites2d(henka_renderer* renderer, cons
         {
             size_t count=batch->count-start;
             if (count>HENKA_SPRITE2D_STREAM_QUADS) count=HENKA_SPRITE2D_STREAM_QUADS;
+            if (frame->lighting)
+            {
+                const int32_t layer=frame->draws[batch->first+start].layer;
+                size_t run=1U;
+                while (run<count && frame->draws[batch->first+start+run].layer==layer) ++run;
+                count=run;
+                g_gl.Uniform1i(layer_location,(GLint)layer);
+            }
             for (size_t i=0U;i<count;++i)
                 for (size_t j=0U;j<6U;++j)
                     state->sprite2d_vertices[i*6U+j]=frame->draws[batch->first+start+i].vertices[indices[j]];
