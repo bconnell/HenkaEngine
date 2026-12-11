@@ -70,6 +70,136 @@ static henka_result physics_global_prepare(henka_physics_world* world,
     return HENKA_SUCCESS;
 }
 
+#if PHYSICS_WARM_MAX_POINTS != PHYSICS_PATCH_MAX_POINTS
+#error "Contact cache and patch capacities must match"
+#endif
+
+/* Match only adjacent committed ticks and actual body-local anchors.
+ * A feature crossing, shape replacement, teleport or changed normal
+ * must not transfer an impulse to an unrelated contact point. */
+#define PHYSICS_WARM_ANCHOR_TOLERANCE 0.01
+#define PHYSICS_WARM_SPEED_LIMIT 1.0
+#define PHYSICS_WARM_BOUNCE_LIMIT 0.05
+#define PHYSICS_WARM_SCALE 0.85
+
+static bool physics_warm_anchors(const physics_global_contact* pair,const physics_patch_point* row,
+    henka_vec3* a,henka_vec3* b)
+{
+    const henka_vec3 ra=henka_vec3_subtract(row->point,pair->start_a);
+    const henka_vec3 rb=henka_vec3_subtract(row->point,pair->start_b);
+    *a=henka_quat_rotate_vec3(physics_joint_conjugate(pair->first->state.transform.rotation),ra);
+    *b=henka_quat_rotate_vec3(physics_joint_conjugate(pair->second->state.transform.rotation),rb);
+    return henka_physics_is_finite_vec3(*a) && henka_physics_is_finite_vec3(*b);
+}
+
+static double physics_warm_distance_squared(henka_vec3 a,henka_vec3 b)
+{
+    const double x=(double)a.x-b.x,y=(double)a.y-b.y,z=(double)a.z-b.z;
+    return x*x+y*y+z*z;
+}
+
+static const physics_warm_pair* physics_warm_find(const henka_physics_world* world,
+    const physics_global_contact* pair)
+{
+    for (size_t i=0;i<world->warm_source_count;++i)
+    {
+        const physics_warm_pair* previous=&world->warm_source[i];
+        if (previous->a==pair->first->state.id && previous->b==pair->second->state.id &&
+            physics_contact_dot(previous->normal,pair->axes[0])>0.999)
+            return previous;
+    }
+    return NULL;
+}
+
+static bool physics_warm_start(henka_physics_world* world,physics_global_contact* pairs,size_t count)
+{
+    /* The final-pose cache excludes CCD because impulses applied earlier
+     * in its time-resolved impact loop are not represented by these rows. */
+    if (world->continuous_collision) return true;
+    for (size_t i=0;i<count;++i)
+    {
+        physics_global_contact* pair=&pairs[i];
+        const physics_warm_pair* previous=physics_warm_find(world,pair);
+        if (!previous) continue;
+        henka_physics_body_state* a=&pair->first->state;
+        henka_physics_body_state* b=&pair->second->state;
+        bool used[PHYSICS_WARM_MAX_POINTS]={0};
+        for (size_t j=0;j<pair->count;++j)
+        {
+            physics_patch_point* row=&pair->rows[j];
+            const double speed=physics_contact_dot(physics_patch_relative(a,b,row),pair->axes[0]);
+            if (!isfinite(speed)) return false;
+            if (speed>0.05 || speed< -PHYSICS_WARM_SPEED_LIMIT ||
+                row->bounce>PHYSICS_WARM_BOUNCE_LIMIT) continue;
+            henka_vec3 local_a,local_b;
+            if (!physics_warm_anchors(pair,row,&local_a,&local_b)) continue;
+            size_t match=SIZE_MAX;
+            double best=DBL_MAX;
+            const double tolerance=PHYSICS_WARM_ANCHOR_TOLERANCE*PHYSICS_WARM_ANCHOR_TOLERANCE;
+            for (size_t k=0;k<previous->count;++k)
+            {
+                if (used[k]) continue;
+                const double da=physics_warm_distance_squared(local_a,previous->points[k].anchor_a);
+                const double db=physics_warm_distance_squared(local_b,previous->points[k].anchor_b);
+                if (da<=tolerance && db<=tolerance && da+db<best)
+                {match=k;best=da+db;}
+            }
+            if (match==SIZE_MAX) continue;
+            used[match]=true;
+            const henka_vec3 impulse=previous->points[match].impulse;
+            const double n=fmax(0,physics_contact_dot(impulse,pair->axes[0])*PHYSICS_WARM_SCALE);
+            double u=physics_contact_dot(impulse,pair->axes[1])*PHYSICS_WARM_SCALE;
+            double v=physics_contact_dot(impulse,pair->axes[2])*PHYSICS_WARM_SCALE;
+            const double demand=hypot(u,v),limit=pair->mu_static*n;
+            if (!isfinite(n) || !isfinite(demand) || !isfinite(limit)) return false;
+            if (demand>limit && demand>0) {u*=limit/demand;v*=limit/demand;}
+            if (n==0) continue;
+            if (!physics_patch_apply(a,b,row,pair->axes,0,n) ||
+                !physics_patch_apply(a,b,row,pair->axes,1,u) ||
+                !physics_patch_apply(a,b,row,pair->axes,2,v)) return false;
+            row->lambda[0]=n;row->lambda[1]=u;row->lambda[2]=v;
+            ++world->solver_stats.warm_started_rows;
+        }
+    }
+    return true;
+}
+
+static henka_result physics_warm_store(henka_physics_world* world,
+    const physics_global_contact* pairs,size_t count)
+{
+    if (world->continuous_collision || !count) return HENKA_SUCCESS;
+    physics_warm_pair* next=henka_calloc(count,sizeof(*next));
+    if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+    size_t used=0;
+    for (size_t i=0;i<count;++i)
+    {
+        const physics_global_contact* pair=&pairs[i];
+        physics_warm_pair* saved=&next[used];
+        *saved=(physics_warm_pair){0};
+        saved->a=pair->first->state.id;saved->b=pair->second->state.id;
+        saved->normal=pair->axes[0];
+        for (size_t j=0;j<pair->count;++j)
+        {
+            const physics_patch_point* row=&pair->rows[j];
+            const double speed=physics_contact_dot(physics_patch_relative(
+                &pair->first->state,&pair->second->state,row),pair->axes[0]);
+            if (!isfinite(speed) || fabs(speed)>0.05 ||
+                row->bounce>PHYSICS_WARM_BOUNCE_LIMIT || row->lambda[0]<=1e-8) continue;
+            physics_warm_point point;
+            if (!physics_warm_anchors(pair,row,&point.anchor_a,&point.anchor_b)) continue;
+            const henka_vec3 n=pair->axes[0],u=pair->axes[1],v=pair->axes[2];
+            if (!henka_physics_try_vec3(n.x*row->lambda[0]+u.x*row->lambda[1]+v.x*row->lambda[2],
+                n.y*row->lambda[0]+u.y*row->lambda[1]+v.y*row->lambda[2],
+                n.z*row->lambda[0]+u.z*row->lambda[1]+v.z*row->lambda[2],&point.impulse)) continue;
+            saved->points[saved->count++]=point;
+        }
+        if (saved->count) ++used;
+    }
+    if (!used) {henka_free(next);return HENKA_SUCCESS;}
+    world->warm_cache=next;world->warm_count=used;
+    return HENKA_SUCCESS;
+}
+
 static henka_result physics_global_iterate(henka_physics_world* world,double dt,
     physics_global_contact* pairs,size_t count)
 {
@@ -147,7 +277,15 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         if (henka_physics_inverse_mass(&a->state)+henka_physics_inverse_mass(&b->state)<=0) continue;
         result=physics_global_prepare(world,c,budget,&pairs[used++]);
     }
+    if (result==HENKA_SUCCESS)
+    {
+        world->solver_stats.solid_pairs=used;
+        world->solver_stats.iterations=HENKA_PHYSICS_JOINT_ITERATIONS;
+        for (size_t i=0;i<used;++i) world->solver_stats.contact_rows+=pairs[i].count;
+        if (!physics_warm_start(world,pairs,used)) result=HENKA_ERROR_NUMERIC_RANGE;
+    }
     if (result==HENKA_SUCCESS) result=physics_global_iterate(world,dt,pairs,used);
+    if (result==HENKA_SUCCESS) result=physics_warm_store(world,pairs,used);
     henka_free(pairs);
     return result;
 }
