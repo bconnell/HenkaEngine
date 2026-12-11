@@ -90,7 +90,7 @@ static bool physics_patch_clip(double polygon[PHYSICS_PATCH_MAX_POINTS][3],size_
         const double* b=polygon[i];
         const double da=sign*a[axis]-limit,db=sign*b[axis]-limit;
         if (!isfinite(da) || !isfinite(db)) return false;
-        if ((da>0)!=(db>0))
+        if ((da>0 && db<0) || (da<0 && db>0))
         {
             if (n>=PHYSICS_PATCH_MAX_POINTS) return false;
             const double t=da/(da-db);
