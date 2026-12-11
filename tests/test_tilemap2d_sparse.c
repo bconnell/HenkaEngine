@@ -29,6 +29,32 @@ int main(void)
     CHECK(henka_tilemap2d_build_all_sprites(&loaded,defs,1,layout,0,0,0,items,3,&count)==HENKA_ERROR_ASSET_SOURCE && count==99 && memcmp(prior,items,sizeof(items))==0);
     CHECK(henka_tilemap2d_set(&loaded,1000000,1000000,1)==HENKA_SUCCESS);
     CHECK(henka_tilemap2d_build_all_sprites(&loaded,defs,2,layout,0,0,0,items,3,&count)==HENKA_ERROR_NUMERIC_RANGE && count==99 && memcmp(prior,items,sizeof(items))==0);
+    /* Distant occupied chunks must not require a dense bounding rectangle. */
+    CHECK(henka_tilemap2d_init(&loaded,loaded_storage,4)==HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_set(&loaded,-90000,-90000,1)==HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_set(&loaded,90000,90000,1)==HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_set(&loaded,0,0,2)==HENKA_SUCCESS);
+    henka_tilemap2d_definition collision_defs[2]={defs[0],defs[1]};
+    collision_defs[0].collision_layer=1;
+    collision_defs[1].collision_layer=2;
+    collision_defs[1].trigger=true;
+    const henka_tilemap2d_rule rule={1,2,0,0,1,1};
+    CHECK(henka_tilemap2d_build_all_terrain_sprites(&loaded,collision_defs,2,&rule,1,42,layout,0,0,0,items,3,&count)==HENKA_SUCCESS && count==3);
+    CHECK(items[0].region.x==1 && items[2].region.x==1);
+    henka_physics2d_box boxes[3]={0},before[3];
+    memcpy(before,boxes,sizeof(boxes));
+    CHECK(henka_tilemap2d_build_all_collision(&loaded,collision_defs,2,layout,NULL,0,&count)==HENKA_SUCCESS && count==3);
+    CHECK(henka_tilemap2d_build_all_collision(&loaded,collision_defs,2,layout,boxes,2,&count)==HENKA_ERROR_LIMIT && count==3 && memcmp(boxes,before,sizeof(boxes))==0);
+    CHECK(henka_tilemap2d_build_all_collision(&loaded,collision_defs,2,layout,boxes,3,&count)==HENKA_SUCCESS && count==3);
+    CHECK(boxes[0].layer==1 && !boxes[0].trigger && boxes[1].layer==2 && boxes[1].trigger && boxes[2].layer==1);
+    for (size_t i=0;i<3;++i)
+        CHECK(boxes[i].id==items[i].entity_id && boxes[i].center.x==items[i].world.position.x && boxes[i].center.y==items[i].world.position.y);
+    memcpy(prior,items,sizeof(items));count=99;
+    const henka_tilemap2d_rule unknown={1,99,255,0,1,1};
+    CHECK(henka_tilemap2d_build_all_terrain_sprites(&loaded,collision_defs,2,&unknown,1,0,layout,0,0,0,items,3,&count)==HENKA_ERROR_ASSET_SOURCE && count==99 && memcmp(prior,items,sizeof(items))==0);
+    memcpy(before,boxes,sizeof(boxes));
+    CHECK(henka_tilemap2d_set(&loaded,1000000,1000000,1)==HENKA_SUCCESS);
+    CHECK(henka_tilemap2d_build_all_collision(&loaded,collision_defs,2,layout,boxes,3,&count)==HENKA_ERROR_NUMERIC_RANGE && count==99 && memcmp(before,boxes,sizeof(boxes))==0);
     puts("Sparse whole-layer projection: wide coordinates, H2TM round trip, count, IDs and transactional rejection passed");
     return 0;
 }

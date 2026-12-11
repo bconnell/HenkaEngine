@@ -117,6 +117,15 @@ henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_t
     henka_tilemap2d_layout layout, henka_physics2d_box* boxes, size_t capacity, size_t* out_count);
 
 
+/* Whole-layer collision projection visits occupied chunks only. Uses the
+ * original terrain ID even when a different visual variant is selected.
+ * Canonical chunk/slot order; same identity and geometry as region projection.
+ * NULL/0 measures, LIMIT reports required count, other errors preserve outputs.
+ * Caller storage must be disjoint and stable. */
+henka_result henka_tilemap2d_build_all_collision(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count,
+    henka_tilemap2d_layout layout,henka_physics2d_box* boxes,size_t capacity,size_t* out_count);
+
 /* Reversible compare-and-swap brush command. Entries must be unique and
  * sorted by chunk Y, chunk X, local slot. before/after may be zero but must
  * differ. All expected values and final capacity are checked before edits.
@@ -151,5 +160,15 @@ henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, h
     const henka_tilemap2d_rule* rules, size_t rule_count, uint64_t seed,
     henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+
+/* Sparse whole-layer terrain projection. All rule identities and occupied
+ * canonical terrain IDs must resolve, including rules not currently matched.
+ * Visual variants affect artwork only, never collision or cell identity.
+ * Same bounds, ordering and output contract as build_all_sprites. */
+henka_result henka_tilemap2d_build_all_terrain_sprites(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count,
+    const henka_tilemap2d_rule* rules,size_t rule_count,uint64_t seed,
+    henka_tilemap2d_layout layout,float depth,int32_t layer,int32_t order,
+    henka_sprite2d_item* items,size_t capacity,size_t* out_count);
 
 #endif
