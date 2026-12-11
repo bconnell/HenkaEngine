@@ -256,14 +256,18 @@ static henka_result physics_traversal_end(henka_physics_world* w,size_t* budget,
                 }
             }
         }
-        if (b->traversal.snap_distance<=0) continue;
+        if (b->traversal.snap_distance<=0 ||
+            (physics_traversal_allowed(w,i,false) && b->state.linear_velocity.y>0.0001f)) continue;
         const henka_vec3 down={0,-b->traversal.snap_distance,0};
         physics_traversal_hit hit;
         henka_result r=physics_traversal_sweep(w,i,&b->state,down,budget,&hit);
         if (r!=HENKA_SUCCESS) return r;
         if (!physics_traversal_walkable(&hit,b->traversal.slope_cosine) || hit.fraction==0) continue;
         const float support_y=physics_traversal_support_y(w,hit.obstacle);
-        if ((double)b->state.linear_velocity.y-support_y>0.0001) continue;
+        /* The request already excludes a queued jump. A descending
+         * support can separate from a stationary grounded character;
+         * that is exactly the gap snap is intended to close. */
+        if ((double)b->state.linear_velocity.y>fmax(0,support_y)+0.0001) continue;
         henka_physics_body_state pose=b->state;
         if (!physics_traversal_advance(&pose,down,hit.fraction)) return HENKA_ERROR_NUMERIC_RANGE;
         r=physics_traversal_observe_path(w,i,b->state,&pose.transform.position,1,budget);
