@@ -3173,6 +3173,8 @@ static henka_result physics_ccd_mesh(const henka_physics_body_state* body,
     return HENKA_SUCCESS;
 }
 
+#include "physics_heightfield_ccd.inc"
+
 static henka_result physics_ccd_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
     double duration,physics_ccd_mesh_policy policy,size_t* triangle_budget,
     bool* supported,bool* hit,double* fraction,henka_physics_contact* contact)
@@ -3203,6 +3205,21 @@ static henka_result physics_ccd_cast(const henka_physics_body_state* a,const hen
     {
         *supported=true;
         const henka_result r=physics_ccd_mesh(b,a,&y,duration,policy,triangle_budget,hit,fraction,contact);
+        if (r==HENKA_SUCCESS && *hit)
+        {
+            contact->body_a=a->id;contact->body_b=b->id;
+            contact->normal=henka_vec3_scale(contact->normal,-1);
+        }
+        return r;
+    }
+    if (px && b->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD)
+    {
+        *supported=true;return physics_ccd_heightfield(a,b,&x,duration,policy,triangle_budget,hit,fraction,contact);
+    }
+    if (py && a->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD)
+    {
+        *supported=true;
+        const henka_result r=physics_ccd_heightfield(b,a,&y,duration,policy,triangle_budget,hit,fraction,contact);
         if (r==HENKA_SUCCESS && *hit)
         {
             contact->body_a=a->id;contact->body_b=b->id;
@@ -3815,7 +3832,14 @@ static henka_result henka_physics_simulate_candidate(
             {
                 continue;
             }
-            contact_status = henka_physics_detect_contact(
+            /* In continuous mode the heightfield cast is also the final
+             * support authority, so CCD and resting contacts agree at
+             * bilinear cell boundaries and on individual box probes. */
+            if (world->continuous_collision &&
+                (a->state.collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD ||
+                 b->state.collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD))
+                contact_status=HENKA_PHYSICS_CONTACT_NONE;
+            else contact_status = henka_physics_detect_contact(
                 &a->state,
                 &b->state,
                 &contact);

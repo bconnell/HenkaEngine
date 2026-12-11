@@ -2762,8 +2762,9 @@ static void henka_test_physics_continuous_query_boundaries(void)
     HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&terrain)==HENKA_SUCCESS);
     henka_physics_sweep_hit hit={0};hit.body=99;hit.fraction=0.75;
     const henka_physics_sweep_hit saved=hit;
-    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){NAN,0,0},false,&hit)==HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(hit.body==saved.body && hit.fraction==saved.fraction && !hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
     HENKA_TEST_ASSERT(henka_physics_body_destroy(w,terrain)==HENKA_SUCCESS);
     desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
         henka_physics_collider_box((henka_vec3){0.5f,0.5f,0.5f}),(henka_vec3){0,2.9f,0.9f});
@@ -2894,8 +2895,60 @@ static void henka_test_physics_owned_geometry_failure(void)
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
 }
 
+static void henka_test_physics_continuous_heightfield(void)
+{
+    int32_t heights[]={0,0,0,0,0,0,0,0,0};
+    const henka_physics_collider_desc shapes[]={
+        henka_physics_collider_sphere(0.25f),henka_physics_collider_capsule(0.25f,0.5f),
+        henka_physics_collider_box((henka_vec3){0.25f,0.5f,0.25f})};
+    const float supports[]={0.25f,0.75f,0.5f};
+    for (size_t i=0;i<3U;++i)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id terrain,body;
+        henka_physics_body_state state;
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+        henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_heightfield(3,3,1,heights,(henka_vec3){-1,0,-1}),(henka_vec3){0,0,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&terrain)==HENKA_SUCCESS);
+        desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,shapes[i],(henka_vec3){0,10,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};desc.linear_velocity.y=-200;
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+        henka_physics_sweep_hit hit;
+        HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,terrain,(henka_vec3){0,-20,0},false,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && fabs(hit.fraction-(10-supports[i])/20)<1e-6 && hit.normal.y>0.99f);
+        for (size_t tick=0;tick<20U;++tick)
+        {
+            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.y,supports[i],0.00002f);
+            HENKA_TEST_ASSERT(state.grounded && fabsf(state.linear_velocity.y)<0.00001f);
+        }
+        henka_physics_world_destroy(w);
+    }
+    /* The bilinear saddle has a high interior along the diagonal even
+     * when both endpoint samples are low. An endpoint test misses it. */
+    henka_physics_world* w=NULL;
+    henka_physics_body_id terrain,body;
+    int32_t saddle[]={0,4000,4000,0};
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_heightfield(2,2,1,saddle,(henka_vec3){0,0,0}),(henka_vec3){0,0,0});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&terrain)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,henka_physics_collider_sphere(0.25f),(henka_vec3){0,1.25f,0});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    henka_physics_sweep_hit hit;
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){1,0,1},false,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit && fabs(hit.fraction-(1-sqrt(0.5))/2)<1e-6 && hit.normal.y>0);
+    henka_physics_world_destroy(w);
+}
+
 void henka_test_physics(void)
 {
+    henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_joint_capacity();
     henka_test_physics_owned_geometry_failure();
