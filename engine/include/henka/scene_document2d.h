@@ -53,6 +53,10 @@ size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projectio
 /* Parallax offsets in collected snapshots use the current view relative to
  * the authored camera. They never mutate canonical scene transforms. */
 bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
+/* Upper bound for stable caller scratch across camera changes. Actual
+ * collect/submit counts can vary with repeating backgrounds. */
+#define HENKA_SCENE_DOCUMENT2D_MAX_REPEAT_SPRITES 16U
+henka_result henka_scene_document2d_max_items(const henka_scene_document2d* projection,size_t* count);
 /* Borrow the canonical static tile collision snapshot for explicit controller
  * or overlap calls. Cell IDs match the composed sprite snapshot. Hiding a
  * visual layer does not disable collision. Pointer valid until destruction.

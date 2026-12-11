@@ -2092,12 +2092,14 @@ static bool test_scene_document_player2d(void)
         actual.player2d.enabled || actual.player2d.animation_path[0] || actual.player2d.initial_state)
         goto cleanup;
     actual.parallax2d_enabled=true;actual.parallax2d_factor=(henka_vec2){0,2};
+    actual.parallax2d_repeat_x=true;actual.parallax2d_repeat_y=true;
     if (henka_scene_document_set_object(d,&actual)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
         henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
         henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS ||
         !actual.parallax2d_enabled || actual.parallax2d_factor.y!=2 ||
+        !actual.parallax2d_repeat_x || !actual.parallax2d_repeat_y ||
         !test_scene_document_write_v16_or_v17_fixture(path,legacy,23U) ||
         henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS) goto cleanup;
     actual.parallax2d_factor.x=-1;

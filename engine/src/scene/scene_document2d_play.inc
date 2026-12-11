@@ -272,6 +272,12 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
         r=henka_camera2d_apply_profile(&p->continuous_camera,p->viewport,&profile,p->authored.follow_camera,
             planar.position,next.controller.velocity,dt,&continuous,&camera);
         if (r!=HENKA_SUCCESS) return r;
+        if (p->projection->has_parallax)
+        {
+            size_t extra;
+            r=document2d_preflight_presentation(p->projection,&camera,&extra);
+            if (r!=HENKA_SUCCESS) return r;
+        }
         follow=&camera;
     }
     size_t overlaps,events;

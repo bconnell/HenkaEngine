@@ -286,6 +286,7 @@ typedef struct henka_scene_document_object
      * Never changes canonical pose, collision or authoring history. */
     bool parallax2d_enabled;
     henka_vec2 parallax2d_factor;
+    bool parallax2d_repeat_x, parallax2d_repeat_y;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

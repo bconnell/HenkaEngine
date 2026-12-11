@@ -15,6 +15,7 @@ typedef struct document2d_entry
     henka_entity entity;
     bool parallax;
     henka_vec2 factor;
+    bool repeat_x,repeat_y;
 } document2d_entry;
 
 typedef struct document2d_layer
@@ -30,6 +31,7 @@ struct henka_scene_document2d
     henka_asset_manager* assets;
     size_t count, texture_count;
     bool has_parallax;
+    size_t repeat_count;
     henka_vec2 authored_camera_center;
     document2d_entry* entries;
     henka_sprite2d_texture_binding* textures;
@@ -132,8 +134,14 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
         const henka_entity entity = henka_scene_create_entity_named(p->scene, o.name);
         if (entity == HENKA_INVALID_ENTITY) { result = HENKA_ERROR_OUT_OF_MEMORY; goto fail; }
         if ((uint64_t)entity>=DOCUMENT2D_TILE_BASE) {result=HENKA_ERROR_INVALID_STATE;goto fail;}
-        p->entries[i] = (document2d_entry){o.id,o.parent_id,entity,o.parallax2d_enabled,o.parallax2d_factor};
+        p->entries[i] = (document2d_entry){o.id,o.parent_id,entity,o.parallax2d_enabled,o.parallax2d_factor,
+            o.parallax2d_repeat_x,o.parallax2d_repeat_y};
         if (o.parallax2d_enabled) p->has_parallax=true;
+        if (o.parallax2d_enabled && (o.parallax2d_repeat_x || o.parallax2d_repeat_y))
+        {
+            if (++p->repeat_count>HENKA_SCENE_DOCUMENT2D_MAX_REPEAT_SPRITES)
+            { result=HENKA_ERROR_LIMIT;goto fail; }
+        }
         result = henka_scene_set_entity_transform(p->scene, entity, o.transform);
         if (result == HENKA_SUCCESS) result = henka_scene_set_entity_visible(p->scene, entity, o.visible);
         if (result == HENKA_SUCCESS) result = henka_scene_set_entity_renderer_enabled(p->scene, entity, o.renderer.enabled);
@@ -184,6 +192,8 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
     result = henka_scene_collect_sprite2d(p->scene, NULL, 0U, &actual_count);
     if (result != HENKA_SUCCESS) goto fail;
     if (actual_count != sprite_count) { result = HENKA_ERROR_INVALID_STATE; goto fail; }
+    result=henka_scene_document2d_collect(p,NULL,0U,&actual_count);
+    if (result!=HENKA_SUCCESS) goto fail;
     *out = p;
     return HENKA_SUCCESS;
 fail:
@@ -248,27 +258,67 @@ bool henka_scene_document2d_has_parallax(const henka_scene_document2d* p)
     return p && p->has_parallax;
 }
 
-static henka_result document2d_apply_parallax(const henka_scene_document2d* p,henka_sprite2d_item* items,size_t count)
+static henka_result document2d_offset(const henka_scene_document2d* p,const document2d_entry* entry,
+    const henka_camera* camera,henka_sprite2d_item* item)
 {
-    if (!p->has_parallax) return HENKA_SUCCESS;
-    henka_camera camera;
-    henka_result r=henka_scene_get_camera(p->scene,&camera);
+    const henka_vec2 delta={camera->position.x-p->authored_camera_center.x,camera->position.y-p->authored_camera_center.y};
+    henka_vec2 offset;
+    henka_result r=henka_camera2d_parallax(delta,entry->factor,&offset);
     if (r!=HENKA_SUCCESS) return r;
-    const henka_vec2 delta={camera.position.x-p->authored_camera_center.x,camera.position.y-p->authored_camera_center.y};
-    for (size_t i=0U;i<count;++i)
-        for (size_t j=0U;j<p->count;++j)
+    item->world.position.x+=offset.x;item->world.position.y+=offset.y;
+    return henka_sprite2d_validate_item(item);
+}
+
+static henka_result document2d_source_item(const henka_scene_document2d* p,const document2d_entry* entry,
+    henka_sprite2d_item* out)
+{
+    henka_scene_sprite2d sprite;
+    henka_sprite2d_item item={0};
+    henka_result r=henka_scene_get_entity_sprite2d(p->scene,entry->entity,&sprite);
+    if (r==HENKA_SUCCESS) r=henka_scene_get_entity_transform(p->scene,entry->entity,&item.world);
+    if (r!=HENKA_SUCCESS) return r;
+    item.region=sprite.region;item.tint=sprite.tint;item.entity_id=entry->entity;
+    item.texture_key=sprite.texture_key;item.material_key=sprite.material_key;
+    item.layer=sprite.layer;item.order=sprite.order;
+    item.visible=henka_scene_is_entity_visible(p->scene,entry->entity) &&
+        henka_scene_is_entity_renderer_enabled(p->scene,entry->entity);
+    *out=item;return HENKA_SUCCESS;
+}
+
+/* Camera changes preflight all presentation-only offsets and repetitions
+ * before changing the live camera, including the fixed-tick Play commit. */
+static henka_result document2d_preflight_presentation(const henka_scene_document2d* p,
+    const henka_camera* camera,size_t* extra)
+{
+    size_t count=0U;
+    for (size_t j=0U;j<p->count;++j)
+    {
+        const document2d_entry* entry=&p->entries[j];
+        if (!entry->parallax) continue;
+        henka_sprite2d_item item;
+        henka_result r=document2d_source_item(p,entry,&item);
+        if (r==HENKA_SUCCESS) r=document2d_offset(p,entry,camera,&item);
+        if (r!=HENKA_SUCCESS) return r;
+        if (entry->repeat_x || entry->repeat_y)
         {
-            const document2d_entry* entry=&p->entries[j];
-            if (!entry->parallax || (uint64_t)entry->entity!=items[i].entity_id) continue;
-            henka_vec2 offset;
-            r=henka_camera2d_parallax(delta,entry->factor,&offset);
+            size_t n=0U;
+            r=henka_sprite2d_repeat(camera,&item,entry->repeat_x,entry->repeat_y,NULL,0U,&n);
             if (r!=HENKA_SUCCESS) return r;
-            items[i].world.position.x+=offset.x;items[i].world.position.y+=offset.y;
-            r=henka_sprite2d_validate_item(&items[i]);
-            if (r!=HENKA_SUCCESS) return r;
-            break;
+            count+=n;
         }
-    return HENKA_SUCCESS;
+    }
+    *extra=count;return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document2d_max_items(const henka_scene_document2d* p,size_t* count)
+{
+    if (!p || !count) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t sprites=0U;
+    henka_result r=henka_scene_collect_sprite2d(p->scene,NULL,0U,&sprites);
+    if (r!=HENKA_SUCCESS) return r;
+    const size_t total=sprites+p->tile_count+p->repeat_count*HENKA_SPRITE2D_MAX_REPEAT_COPIES;
+    if (total>HENKA_SPRITE2D_MAX_DRAWS) return HENKA_ERROR_LIMIT;
+    *count=total;return HENKA_SUCCESS;
 }
 
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* p,
@@ -276,19 +326,44 @@ henka_result henka_scene_document2d_collect(const henka_scene_document2d* p,
 {
     if (!p || !required_count || (!items && capacity) || capacity>HENKA_SPRITE2D_MAX_DRAWS)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    size_t sprites=0U;
+    size_t sprites=0U,extra=0U;
+    henka_camera camera;
     henka_result r=henka_scene_collect_sprite2d(p->scene,NULL,0U,&sprites);
     if (r!=HENKA_SUCCESS) return r;
-    const size_t total=sprites+p->tile_count;
+    if (p->has_parallax)
+    {
+        r=henka_scene_get_camera(p->scene,&camera);
+        if (r==HENKA_SUCCESS) r=document2d_preflight_presentation(p,&camera,&extra);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    const size_t total=sprites+extra+p->tile_count;
     if (total>HENKA_SPRITE2D_MAX_DRAWS || (items && capacity<total))
     { *required_count=total;return HENKA_ERROR_LIMIT; }
     if (items)
     {
         r=henka_scene_collect_sprite2d(p->scene,items,sprites,&sprites);
         if (r!=HENKA_SUCCESS) return r;
-        r=document2d_apply_parallax(p,items,sprites);
-        if (r!=HENKA_SUCCESS) return r;
-        if (p->tile_count) memcpy(items+sprites,p->tile_items,p->tile_count*sizeof(*items));
+        size_t at=sprites;
+        if (p->has_parallax)
+            for (size_t i=0U;i<sprites;++i)
+                for (size_t j=0U;j<p->count;++j)
+                {
+                    const document2d_entry* entry=&p->entries[j];
+                    if (!entry->parallax || (uint64_t)entry->entity!=items[i].entity_id) continue;
+                    r=document2d_offset(p,entry,&camera,&items[i]);
+                    if (r!=HENKA_SUCCESS) return r;
+                    if (entry->repeat_x || entry->repeat_y)
+                    {
+                        size_t n=0U,room=sprites+extra-at;
+                        if (room>HENKA_SPRITE2D_MAX_REPEAT_COPIES) room=HENKA_SPRITE2D_MAX_REPEAT_COPIES;
+                        r=henka_sprite2d_repeat(&camera,&items[i],entry->repeat_x,entry->repeat_y,items+at,room,&n);
+                        if (r!=HENKA_SUCCESS) return r;
+                        at+=n;
+                    }
+                    break;
+                }
+        if (at!=sprites+extra) return HENKA_ERROR_INVALID_STATE;
+        if (p->tile_count) memcpy(items+at,p->tile_items,p->tile_count*sizeof(*items));
     }
     *required_count=total;return HENKA_SUCCESS;
 }
@@ -321,6 +396,11 @@ henka_result henka_scene_document2d_set_view_camera(henka_scene_document2d* p,
     if (p == NULL || camera == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_camera next = *camera;
     henka_result result = henka_camera2d_resize(&next, viewport);
+    if (result==HENKA_SUCCESS && p->has_parallax)
+    {
+        size_t extra;
+        result=document2d_preflight_presentation(p,&next,&extra);
+    }
     if (result == HENKA_SUCCESS) result = henka_scene_set_camera(p->scene, &next);
     return result;
 }

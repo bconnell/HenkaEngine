@@ -40,6 +40,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D UINT32_C(16384)
 #define HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D UINT32_C(32768)
 #define HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D UINT32_C(65536)
+#define HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D UINT32_C(131072)
 #define HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES 44U
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FIXED_BYTES 56U
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_VALUE_COUNT 6U
@@ -71,7 +72,7 @@
     HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D | \
     HENKA_SCENE_DOCUMENT_FLAG_TILESET2D | \
     HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D | \
-    HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D | HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D)
+    HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D | HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D | HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -889,6 +890,12 @@ static henka_result henka_scene_document_validate_object(
             !(object->parallax2d_factor.x>=0 && object->parallax2d_factor.x<=4 &&
               object->parallax2d_factor.y>=0 && object->parallax2d_factor.y<=4))))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->parallax2d_enabled && (object->parallax2d_repeat_x || object->parallax2d_repeat_y))
+    {
+        henka_scene2d_transform planar;
+        if (henka_scene2d_transform_decode(&object->transform,&planar)!=HENKA_SUCCESS ||
+            planar.rotation_radians!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
     if (object->behavior_count > HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT)
     {
         return HENKA_ERROR_LIMIT;
@@ -1519,7 +1526,11 @@ henka_result henka_scene_document_add_object(
             candidate.player2d.camera_profile.integer_zoom=0;
         }
     }
-    if (!candidate.parallax2d_enabled) candidate.parallax2d_factor=(henka_vec2){0};
+    if (!candidate.parallax2d_enabled)
+    {
+        candidate.parallax2d_factor=(henka_vec2){0};
+        candidate.parallax2d_repeat_x=false;candidate.parallax2d_repeat_y=false;
+    }
     document->storage->objects[document->storage->object_count++] = candidate;
     document->storage->next_id = next_id;
     *out_id = candidate.id;
@@ -1630,7 +1641,11 @@ henka_result henka_scene_document_set_object(
             candidate.player2d.camera_profile.integer_zoom=0;
         }
     }
-    if (!candidate.parallax2d_enabled) candidate.parallax2d_factor=(henka_vec2){0};
+    if (!candidate.parallax2d_enabled)
+    {
+        candidate.parallax2d_factor=(henka_vec2){0};
+        candidate.parallax2d_repeat_x=false;candidate.parallax2d_repeat_y=false;
+    }
     document->storage->objects[index] = candidate;
     return HENKA_SUCCESS;
 }
@@ -2192,7 +2207,8 @@ static bool henka_scene_document_payload_size(
             HENKA_SCENE_DOCUMENT_PLAYER2D_FIXED_BYTES+2U+strlen(object->player2d.animation_path))) return false;
         if (object->player2d.enabled && object->player2d.camera_profile_enabled &&
             !henka_scene_document_size_add(&size,HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES)) return false;
-        if (object->parallax2d_enabled && !henka_scene_document_size_add(&size,8U)) return false;
+        if (object->parallax2d_enabled && !henka_scene_document_size_add(&size,
+            (object->parallax2d_repeat_x || object->parallax2d_repeat_y)?12U:8U)) return false;
         for (size_t behavior_index = 0U;
              behavior_index < object->behavior_count;
              ++behavior_index)
@@ -2359,7 +2375,11 @@ static void henka_scene_document_encode_object(
         flags |= HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D;
         if (object->player2d.camera_profile_enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D;
     }
-    if (object->parallax2d_enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D;
+    if (object->parallax2d_enabled)
+    {
+        flags |= HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D;
+        if (object->parallax2d_repeat_x || object->parallax2d_repeat_y) flags |= HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D;
+    }
     if (object->tilemap2d.enabled)
     {
         flags |= HENKA_SCENE_DOCUMENT_FLAG_TILEMAP2D;
@@ -2562,6 +2582,8 @@ static void henka_scene_document_encode_object(
     {
         henka_scene_document_writer_float(writer,object->parallax2d_factor.x);
         henka_scene_document_writer_float(writer,object->parallax2d_factor.y);
+        if ((flags & HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D)!=0U)
+            henka_scene_document_writer_u32(writer,(object->parallax2d_repeat_x?1U:0U)|(object->parallax2d_repeat_y?2U:0U));
     }
 }
 
@@ -3110,7 +3132,8 @@ static bool henka_scene_document_decode_object(
         !henka_scene_document_reader_u32(reader, &flags) ||
         (flags & ~HENKA_SCENE_DOCUMENT_KNOWN_FLAGS) != 0U ||
         (format_version<HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION &&
-            (flags & (HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D|HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D))!=0U) ||
+            (flags & (HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D|HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D|HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D))!=0U) ||
+        ((flags & HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D)!=0U && (flags & HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D)==0U) ||
         ((flags & HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D)!=0U &&
             (flags & HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D)==0U) ||
         (format_version<HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION &&
@@ -3445,6 +3468,13 @@ static bool henka_scene_document_decode_object(
         if (!henka_scene_document_reader_float(reader,&object->parallax2d_factor.x) ||
             !henka_scene_document_reader_float(reader,&object->parallax2d_factor.y)) return false;
         object->parallax2d_enabled=true;
+        if ((flags & HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D)!=0U)
+        {
+            uint32_t axes;
+            if (!henka_scene_document_reader_u32(reader,&axes) || !axes || axes>3U) return false;
+            object->parallax2d_repeat_x=(axes&1U)!=0U;
+            object->parallax2d_repeat_y=(axes&2U)!=0U;
+        }
     }
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;
 }
