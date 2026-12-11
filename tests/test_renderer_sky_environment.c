@@ -11,6 +11,7 @@
 #include <henka/engine.h>
 #include <henka/scene.h>
 #include <henka/weather_track.h>
+#include <henka/star_catalog_raster.h>
 
 #include "../engine/src/henka_internal.h"
 
@@ -141,6 +142,7 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
 {
     sky_test_context* context = user_data;
     henka_scene* scene = NULL;
+    henka_texture* catalog_texture=NULL;
     henka_scene_environment_desc environment = henka_scene_environment_default();
     henka_camera camera = henka_camera_create_perspective(
         60.0f * HENKA_DEG_TO_RAD, 1.0f, 0.1f, 100.0f);
@@ -638,6 +640,33 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &ready, &after);
         if (!ready || after != updates + 2U) goto cleanup;
     }
+    failure="HDR catalog raster through native sky environment";
+    {
+        const henka_star_catalog_sample star={1U,{1,0,0},16.0f};
+        float pixels[64U*32U*4U];
+        unsigned char bright[4]={0},dark[4]={0};
+        henka_texture_descriptor descriptor=henka_texture_descriptor_default_data();
+        descriptor.wrap_u=HENKA_TEXTURE_WRAP_REPEAT;
+        if (henka_star_catalog_rasterize(&star,1U,64U,32U,0.0f,64.0f,pixels,
+                sizeof(pixels)/sizeof(*pixels))!=HENKA_SUCCESS ||
+            henka_texture_create_from_rgba32f_with_descriptor(engine,64,32,pixels,&descriptor,&catalog_texture)!=HENKA_SUCCESS)
+            goto cleanup;
+        environment=henka_scene_environment_default();
+        environment.mode=HENKA_SCENE_ENVIRONMENT_HDRI;
+        environment.hdr_texture=catalog_texture;
+        environment.hdr_rotation=0;environment.intensity=1;
+        environment.sun.enabled=false;environment.moon.enabled=false;environment.stars.enabled=false;
+        environment.clouds.enabled=false;environment.time_of_day_enabled=false;
+        camera.position=(henka_vec3){0,0,0};camera.pitch_radians=0;camera.yaw_radians=0;
+        if (henka_scene_set_environment(scene,environment)!=HENKA_SUCCESS ||
+            henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer,scene,bright,&ibl_ready)) goto cleanup;
+        camera.yaw_radians=180.0f*HENKA_DEG_TO_RAD;
+        if (henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer,scene,dark,&ibl_ready) ||
+            bright[0]<=dark[0]+40U || bright[1]<=dark[1]+40U || bright[2]<=dark[2]+40U)
+            goto cleanup;
+    }
     context->passed = 1;
 
 cleanup:
@@ -646,6 +675,7 @@ cleanup:
         fprintf(stderr, "Sky environment regression failed: %s\n", failure);
     }
     henka_scene_destroy(scene);
+    henka_texture_destroy(catalog_texture);
     if (engine != NULL)
     {
         henka_engine_request_exit(engine);
