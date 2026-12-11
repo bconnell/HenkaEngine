@@ -89,11 +89,12 @@ henka_result henka_character_controller_set_air_control(
 henka_result henka_character_controller_set_slope_limit(
     henka_character_controller* controller,
     float slope_limit_degrees);
-/* Optional static-surface step offsets, downward ground snap, and
- * constant-speed tangent movement on walkable slopes. Requires world CCD
- * when enabled. Distances may not exceed the scaled capsule height.
- * Step/snap paths are candidate-only; moving matching bodies or incident
- * joints retain ordinary rigid-body movement. Defaults are disabled. */
+/* Optional static and translating-kinematic surface step offsets,
+ * downward ground snap, and constant-speed tangent slope movement.
+ * Requires world CCD. Distances may not exceed scaled capsule height.
+ * Moving-surface correction follows ordinary CCD at the final poses.
+ * Dynamic or rotating matching bodies and incident joints retain
+ * ordinary rigid-body movement. Defaults are disabled. */
 henka_result henka_character_controller_set_traversal(
     henka_character_controller* controller,float step_height,float ground_snap,bool tangent_slopes);
 /* Repositions the owned body through the physics transform contract. A failed
