@@ -89,7 +89,7 @@ int main(void)
     OK(henka_world2d_checkpoint_encode(&world,&c,NULL,0,&n));
     CHECK(n==84U);
     OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
-    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==2U);
+    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==3U);
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
     CHECK(decoded.tick==0U && decoded.body_count==0U && restored.dt==c.dt);
     /* Version 1 empty snapshot, constructed independently from the v2
@@ -98,6 +98,22 @@ int main(void)
     repair_crc(again,72U);
     OK(henka_world2d_checkpoint_decode(again,72U,&decoded,&scratch,&restored));
     CHECK(!decoded.warm_enabled && decoded.warm_count==0U);
+    memcpy(again,bytes,n);again[4]=2U;repair_crc(again,n);
+    OK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored));
+    /* v3 kinematic state round trip, and v2 must reject the new flag. */
+    world.body_count=1;world.bodies[0]=circle(1,2);
+    world.bodies[0].inverse_mass=world.bodies[0].inverse_inertia=0;
+    world.bodies[0].kinematic=true;world.bodies[0].velocity.x=3;
+    world.bodies[0].angular_velocity=1;
+    OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
+    OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
+    CHECK(decoded.bodies[0].kinematic && decoded.bodies[0].velocity.x==3 &&
+        decoded.bodies[0].angular_velocity==1);
+    memcpy(again,bytes,n);again[4]=2U;repair_crc(again,n);
+    saved=decoded;
+    CHECK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(memcmp(&saved,&decoded,sizeof(saved))==0);
+    memset(&world,0,sizeof(world));
     world.body_count=3; world.joint_count=1;
     world.bodies[0]=circle(1,0); world.bodies[0].trigger=true;
     world.bodies[1]=circle(2,0.6f); world.bodies[2]=circle(3,3);

@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(26)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(27)
+#define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
 #define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
 #define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
@@ -261,7 +262,20 @@ typedef struct henka_scene_document_player2d
     uint64_t initial_state;
     bool camera_profile_enabled;
     henka_camera2d_profile camera_profile;
+    /* Initial H2PW asset: body/joint IDs refer to document objects. Scene
+     * transforms override asset poses. Nonzero layer opts into coupling. */
+    char physics_world_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint32_t collision_layer;
+    float collision_friction;
 } henka_scene_document_player2d;
+
+typedef struct henka_scene_document_controller2d
+{
+    bool enabled;
+    henka_controller2d_config config;
+    uint32_t collision_layer;
+    float collision_friction;
+} henka_scene_document_controller2d;
 
 /* Explicit static 2D lighting object. Ambient defines the receiver layer
  * range; point and blocker positions come from the root object transform.
@@ -324,6 +338,7 @@ typedef struct henka_scene_document_object
     char animation2d_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     uint64_t animation2d_initial_state;
     uint32_t animation2d_flags;
+    henka_scene_document_controller2d controller2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

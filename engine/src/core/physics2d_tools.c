@@ -123,6 +123,7 @@ static henka_vec4 overlay_color(henka_world2d_debug_kind kind)
         case HENKA_WORLD2D_DEBUG_JOINT: return (henka_vec4){0.85f,0.3f,1,0.9f};
         case HENKA_WORLD2D_DEBUG_VELOCITY: return (henka_vec4){0.1f,1,1,0.9f};
         case HENKA_WORLD2D_DEBUG_CONTACT: return (henka_vec4){1,0.2f,0.2f,0.95f};
+        case HENKA_WORLD2D_DEBUG_KINEMATIC: return (henka_vec4){0.2f,0.9f,1,0.9f};
         default: return (henka_vec4){0,0,0,0};
     }
 }
@@ -167,7 +168,7 @@ henka_result henka_world2d_debug_sprites(const henka_world2d_debug_line* lines,s
             double length;
             size_t parts;
             if (!line->first_id || !overlay_point(line->first) || !overlay_point(line->second) ||
-                line->kind<HENKA_WORLD2D_DEBUG_STATIC || line->kind>HENKA_WORLD2D_DEBUG_CONTACT)
+                line->kind<HENKA_WORLD2D_DEBUG_STATIC || line->kind>HENKA_WORLD2D_DEBUG_KINEMATIC)
                 return HENKA_ERROR_INVALID_ARGUMENT;
             length=hypot((double)line->second.x-line->first.x,(double)line->second.y-line->first.y);
             if (length<=1e-7) continue;

@@ -59,6 +59,43 @@ static int test_ccd_and_events(void)
     CHECK(fabsf(world.bodies[0].velocity.x+world.bodies[1].velocity.x)<0.001f);
     return 0;
 }
+static int test_kinematic_motion(void)
+{
+    henka_world2d_config c=config();
+    memset(&world,0,sizeof(world));world.body_count=3;
+    world.bodies[0]=body(1,-2,0,0);world.bodies[0].kinematic=true;
+    world.bodies[1]=body(2,0,0,1);
+    world.bodies[2]=body(3,-1,0,0);world.bodies[2].trigger=true;
+    c.gravity.y=-10;c.sleep_ticks=10;
+    world.bodies[1].gravity_scale=0;
+    world.bodies[1].asleep=true;world.bodies[1].quiet_ticks=10;
+    OK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){20,0},0));
+    CHECK(henka_world2d_add_force(&world,1,(henka_vec2){1,0},(henka_vec2){0,0})!=HENKA_SUCCESS);
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].position.x)<0.001f && world.bodies[0].position.y==0 &&
+        world.bodies[0].velocity.x==20 && world.bodies[1].position.x>=0.99f &&
+        world.bodies[1].velocity.x>19.9f && !world.bodies[1].asleep);
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_BEGIN) && has_event(1,3,true,HENKA_WORLD2D_BEGIN));
+    saved=world;
+    CHECK(henka_world2d_set_kinematic_velocity(&world,2,(henka_vec2){1,0},0)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){NAN,0},0)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    OK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){0,0},2));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].angle-0.2f)<0.001f && fabsf(world.bodies[0].position.x)<0.001f);
+    /* Static/kinematic contact is observable, not a fictitious impulse
+     * between two infinite masses. Explicit trajectory owners sweep it. */
+    memset(&world,0,sizeof(world));world.body_count=2;
+    world.bodies[0]=body(1,-2,0,0);world.bodies[0].kinematic=true;
+    world.bodies[1]=body(2,0,0,0);
+    OK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){40,0},0));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].position.x-2.0f)<0.001f &&
+        has_event(1,2,false,HENKA_WORLD2D_BEGIN));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_END));
+    return 0;
+}
 static int test_shapes_and_angular(void)
 {
     henka_world2d_config c=config();
@@ -654,7 +691,7 @@ cleanup:
 }
 int main(void)
 {
-    if (test_ccd_and_events() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts() || test_scene_checkpoint_restore()) return 1;
+    if (test_ccd_and_events() || test_kinematic_motion() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts() || test_scene_checkpoint_restore()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

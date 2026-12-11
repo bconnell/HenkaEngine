@@ -27,6 +27,28 @@ typedef struct henka_physics2d_motion {
 henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes, size_t count,
     henka_vec2 position, henka_vec2 half, henka_vec2 displacement, uint32_t mask,
     bool drop_through, henka_physics2d_motion* out);
+/* Same sweep/ground contract, stopping at the first hit instead of
+ * sliding along a piecewise path. Useful when a convex kinematic proxy
+ * must follow one straight segment for an entire fixed tick. */
+henka_result henka_physics2d_move_box_linear(const henka_physics2d_box* boxes,size_t count,
+    henka_vec2 position,henka_vec2 half,henka_vec2 displacement,uint32_t mask,
+    bool drop_through,henka_physics2d_motion* out);
+
+/* Resolve simultaneous straight-line controller motions with reciprocal
+ * layer masks. Only intersecting paths are shortened; input order does not
+ * affect the result (stable ID order). Initial penetration or bounded
+ * convergence failure rejects the whole batch. Contacts at endpoints and
+ * movement away from touching faces are allowed. Targets and flags are
+ * published together only on success. */
+#define HENKA_PHYSICS2D_MAX_LINEAR_MOTIONS 32U
+typedef struct henka_physics2d_linear_motion {
+    uint64_t id;
+    uint32_t layer,mask;
+    henka_vec2 start,half,target;
+    bool blocked_x,blocked_y;
+} henka_physics2d_linear_motion;
+henka_result henka_physics2d_resolve_linear_motions(henka_physics2d_linear_motion* motions,size_t count);
+
 /* Inclusive box/circle overlap against solid and trigger boxes. Results
  * are stable input order; NULL/0 counts only. No partial writes on limit. */
 henka_result henka_physics2d_overlap_circle(const henka_physics2d_box* boxes, size_t count,
@@ -56,6 +78,12 @@ typedef struct henka_controller2d_input { henka_vec2 direction; bool jump_presse
 henka_result henka_controller2d_step(const henka_controller2d_config* config,
     const henka_physics2d_box* boxes, size_t count, henka_controller2d_input input,
     float dt, henka_vec2* position, henka_controller2d_state* state, henka_physics2d_motion* out_motion);
+/* Same input/state rules. The slid endpoint is certified with a straight
+ * sweep; if its chord hits a blocker it stops at the first hit. This
+ * preserves tangent movement on initial support contacts. */
+henka_result henka_controller2d_step_linear(const henka_controller2d_config* config,
+    const henka_physics2d_box* boxes,size_t count,henka_controller2d_input input,
+    float dt,henka_vec2* position,henka_controller2d_state* state,henka_physics2d_motion* out_motion);
 
 
 /* Translational axis-aligned rigid bodies. Sorted unique nonzero IDs give

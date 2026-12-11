@@ -33,6 +33,13 @@ typedef struct henka_world2d_body {
     /* Accumulated world-space force and torque for the next successful tick. */
     henka_vec2 force;
     float torque;
+    /* A zero-inverse-mass body may be explicitly driven by prescribed
+     * linear/angular velocity. It exchanges contact impulses with dynamic
+     * bodies without being displaced by them. Static/kinematic solid pairs
+     * are observational contacts, not constraints; the motion owner must
+     * sweep those trajectories.
+     * Gravity, external loads and sleep never drive kinematic bodies. */
+    bool kinematic;
 } henka_world2d_body;
 typedef enum henka_world2d_joint_kind {
     HENKA_WORLD2D_DISTANCE=0, HENKA_WORLD2D_REVOLUTE,
@@ -130,6 +137,11 @@ henka_result henka_world2d_shape_mass(const henka_world2d_shape* shape,double de
 henka_result henka_world2d_broadphase(const henka_world2d* world,float seconds,
     henka_physics2d_pair* pairs,size_t capacity,size_t* required_count);
 henka_result henka_world2d_wake(henka_world2d* world,uint64_t id);
+/* Change only the prescribed velocities of a valid kinematic body.
+ * On failure all world state is preserved. The next successful tick
+ * integrates the velocity; no teleport or implicit target is performed. */
+henka_result henka_world2d_set_kinematic_velocity(henka_world2d* world,uint64_t id,
+    henka_vec2 velocity,float angular_velocity);
 /* The world pose is the latest committed snapshot. Offset is a world-space
  * vector relative to the center of mass, not an absolute point.
  * Accumulated loads survive failed ticks and clear only after success.
@@ -211,14 +223,14 @@ henka_result henka_world2d_scene_link_restore(henka_world2d_scene_link* link,
  * from the currently edited body set. */
 henka_result henka_world2d_validate(const henka_world2d* world,const henka_world2d_config* config);
 
-/* H2PW v2 (reads v1): bounded little-endian IEEE binary32 checkpoint with CRC32.
+/* H2PW v3 (reads v1/v2; kinematic flag defaults false): bounded little-endian IEEE binary32 checkpoint with CRC32.
  * Serializes active records and canonical zeroes for unused shape/joint
  * fields; no ABI padding, scene pointers or native entity handles.
  * CRC32 detects accidental corruption, not authenticity. All objects and
  * byte buffers must be nonoverlapping. NULL/0 measures exact capacity.
  * Encode leaves bytes unchanged on failure; decode leaves world/config
  * unchanged on failure (scratch may change). Caller rebinds scene IDs. */
-#define HENKA_WORLD2D_CHECKPOINT_VERSION 2U
+#define HENKA_WORLD2D_CHECKPOINT_VERSION 3U
 #define HENKA_WORLD2D_CHECKPOINT_MAX_BYTES (84U+156U*HENKA_WORLD2D_MAX_BODIES+84U*HENKA_WORLD2D_MAX_JOINTS+20U*HENKA_WORLD2D_MAX_CONTACTS+24U*HENKA_WORLD2D_MAX_EVENTS+100U*HENKA_WORLD2D_MAX_WARM_CONTACTS)
 henka_result henka_world2d_checkpoint_encode(const henka_world2d* world,
     const henka_world2d_config* config,void* bytes,size_t capacity,size_t* required);
