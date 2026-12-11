@@ -867,6 +867,12 @@ henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
 
+add_executable(henka_authoring_output_tests test_authoring_output.c)
+target_include_directories(henka_authoring_output_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/src/mesh)
+henka_enable_project_warnings(henka_authoring_output_tests)
+add_test(NAME henka_authoring_output_tests COMMAND henka_authoring_output_tests)
+
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
 )
