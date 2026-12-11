@@ -85,7 +85,7 @@ static bool transfer_config(checkpoint_stream* stream,henka_world2d_config* c)
         transfer_u32(stream,&c->substeps) && transfer_u32(stream,&c->iterations) &&
         transfer_u32(stream,&c->sleep_ticks);
 }
-static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b)
+static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b,uint32_t version)
 {
     uint32_t kind=0U,count=0U,flags=0U;
     bool polygon;
@@ -93,7 +93,7 @@ static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b)
     {
         kind=(uint32_t)b->shape.kind;
         count=b->shape.vertex_count;
-        flags=(b->trigger ? 1U : 0U)|(b->asleep ? 2U : 0U);
+        flags=(b->trigger ? 1U : 0U)|(b->asleep ? 2U : 0U)|(b->kinematic ? 4U : 0U);
     }
     if (!transfer_u64(stream,&b->id) || !transfer_vec(stream,&b->position,true) ||
         !transfer_vec(stream,&b->velocity,true) || !transfer_f32(stream,&b->angle,true) ||
@@ -109,9 +109,9 @@ static bool transfer_body(checkpoint_stream* stream,henka_world2d_body* b)
         !transfer_f32(stream,&b->restitution,true) || !transfer_f32(stream,&b->friction,true) ||
         !transfer_f32(stream,&b->gravity_scale,true) || !transfer_u32(stream,&b->layer) ||
         !transfer_u32(stream,&b->mask) || !transfer_u32(stream,&b->quiet_ticks) ||
-        !transfer_u32(stream,&flags) || flags>3U ||
+        !transfer_u32(stream,&flags) || flags>(version>=3U?7U:3U) ||
         !transfer_vec(stream,&b->force,true) || !transfer_f32(stream,&b->torque,true)) return false;
-    if (stream->input) { b->trigger=(flags&1U)!=0U; b->asleep=(flags&2U)!=0U; }
+    if (stream->input) { b->trigger=(flags&1U)!=0U; b->asleep=(flags&2U)!=0U; b->kinematic=(flags&4U)!=0U; }
     return true;
 }
 static bool transfer_joint(checkpoint_stream* stream,henka_world2d_joint* j)
@@ -180,7 +180,7 @@ static bool transfer_header(checkpoint_stream* stream,uint32_t* version,uint32_t
 {
     uint32_t magic=H2PW_MAGIC;
     if (!transfer_u32(stream,&magic) || !transfer_u32(stream,version) ||
-        magic!=H2PW_MAGIC || (*version!=1U && *version!=HENKA_WORLD2D_CHECKPOINT_VERSION)) return false;
+        magic!=H2PW_MAGIC || (*version<1U || *version>HENKA_WORLD2D_CHECKPOINT_VERSION)) return false;
     for (size_t i=0U;i<4U;++i)
         if (!transfer_u32(stream,&counts[i])) return false;
     return transfer_u64(stream,tick) && transfer_config(stream,config) &&
@@ -210,7 +210,7 @@ static bool encode_records(checkpoint_stream* stream,const henka_world2d* w,cons
         !transfer_bool(stream,&enabled,true) || !transfer_u32(stream,&warm) ||
         !transfer_f32(stream,&warm_dt,true)) return false;
     for (size_t i=0U;i<w->body_count;++i)
-    { henka_world2d_body body=w->bodies[i]; if (!transfer_body(stream,&body)) return false; }
+    { henka_world2d_body body=w->bodies[i]; if (!transfer_body(stream,&body,version)) return false; }
     for (size_t i=0U;i<w->joint_count;++i)
     { henka_world2d_joint joint=w->joints[i]; if (!transfer_joint(stream,&joint)) return false; }
     for (size_t i=0U;i<w->contact_count;++i)
@@ -275,7 +275,7 @@ henka_result henka_world2d_checkpoint_decode(const void* bytes,size_t size,
     scratch->contact_count=counts[2]; scratch->event_count=counts[3]; scratch->tick=tick;
     scratch->warm_enabled=enabled; scratch->warm_count=warm; scratch->warm_dt=warm_dt;
     for (size_t i=0U;i<scratch->body_count;++i)
-        if (!transfer_body(&stream,&scratch->bodies[i])) return HENKA_ERROR_ASSET_SOURCE;
+        if (!transfer_body(&stream,&scratch->bodies[i],version)) return HENKA_ERROR_ASSET_SOURCE;
     for (size_t i=0U;i<scratch->joint_count;++i)
         if (!transfer_joint(&stream,&scratch->joints[i])) return HENKA_ERROR_ASSET_SOURCE;
     for (size_t i=0U;i<scratch->contact_count;++i)

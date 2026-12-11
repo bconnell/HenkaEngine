@@ -164,8 +164,9 @@ static bool w2_body_valid(const henka_world2d_body* b)
         (b->inverse_mass==0.0f ? b->inverse_inertia==0.0f && !b->asleep &&
             b->force.x==0.0f && b->force.y==0.0f && b->torque==0.0f :
             b->inverse_mass>=0.0001f) &&
-        (b->inverse_inertia!=0.0f || b->angular_velocity==0.0f) &&
-        ((b->inverse_mass!=0.0f && !b->asleep) ||
+        (!b->kinematic || (b->inverse_mass==0.0f && b->inverse_inertia==0.0f && !b->quiet_ticks)) &&
+        (b->kinematic || b->inverse_inertia!=0.0f || b->angular_velocity==0.0f) &&
+        (b->kinematic || (b->inverse_mass!=0.0f && !b->asleep) ||
             (b->velocity.x==0.0f && b->velocity.y==0.0f && b->angular_velocity==0.0f));
 }
 static size_t w2_find(const henka_world2d* w,uint64_t id)
@@ -173,6 +174,22 @@ static size_t w2_find(const henka_world2d* w,uint64_t id)
     size_t lo=0U,hi=w->body_count;
     while (lo<hi) { size_t m=lo+(hi-lo)/2U; if (w->bodies[m].id<id) lo=m+1U; else hi=m; }
     return lo<w->body_count && w->bodies[lo].id==id ? lo : SIZE_MAX;
+}
+henka_result henka_world2d_set_kinematic_velocity(henka_world2d* w,uint64_t id,
+    henka_vec2 velocity,float angular_velocity)
+{
+    if (!w || w->body_count>HENKA_WORLD2D_MAX_BODIES || !id ||
+        !w2_valid_vec(w2_v(velocity)) || !w2_number(angular_velocity))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t i=w2_find(w,id);
+    if (i==SIZE_MAX || !w->bodies[i].kinematic || !w2_body_valid(&w->bodies[i]))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    w->bodies[i].velocity=velocity;w->bodies[i].angular_velocity=angular_velocity;
+    return HENKA_SUCCESS;
+}
+static bool w2_kinematic_moving(const henka_world2d_body* b)
+{
+    return b->kinematic && (b->velocity.x!=0.0f || b->velocity.y!=0.0f || b->angular_velocity!=0.0f);
 }
 static bool w2_selected(const henka_world2d_body* a,const henka_world2d_body* b)
 {
@@ -941,7 +958,7 @@ static bool w2_warm_geometry(const henka_world2d_body* a,const henka_world2d_bod
     w2_contact hit,henka_world2d_warm_contact* record)
 {
     henka_world2d_warm_contact r={0};
-    if (a->trigger || b->trigger || a->asleep || b->asleep ||
+    if (a->trigger || b->trigger || a->asleep || b->asleep || a->kinematic || b->kinematic ||
         a->restitution!=0.0f || b->restitution!=0.0f ||
         a->inverse_mass+b->inverse_mass<=0.0f) return false;
     r.first_id=a->id; r.second_id=b->id; r.normal=w2_float(hit.normal);
@@ -1186,6 +1203,14 @@ static bool w2_move(henka_world2d* w,double t)
     for (size_t i=0U;i<w->body_count;++i)
     {
         henka_world2d_body* b=&w->bodies[i];
+        if (b->kinematic)
+        {
+            const w2_vec position=w2_add(w2_v(b->position),w2_mul(w2_v(b->velocity),t));
+            const double rotation=b->angular_velocity*t;
+            if (!w2_valid_vec(position) || !w2_number(rotation)) return false;
+            b->position=w2_float(position);b->angle=w2_angle(b->angle+rotation);
+            continue;
+        }
         if (b->inverse_mass==0.0f || b->asleep) continue;
         if (!w2_shift(b,w2_mul(w2_v(b->velocity),t),b->angular_velocity*t)) return false;
     }
@@ -1302,7 +1327,7 @@ static void w2_union(w2_islands* set,size_t a,size_t b)
 }
 static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* c,w2_islands* set)
 {
-    bool anchor[HENKA_WORLD2D_MAX_BODIES]={false};
+    bool anchor[HENKA_WORLD2D_MAX_BODIES]={false},driven[HENKA_WORLD2D_MAX_BODIES]={false};
     w2_pair_set pairs;
     w2_build_pairs(w,0,&pairs);
     *set=(w2_islands){0};
@@ -1315,6 +1340,8 @@ static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* 
             if (a->trigger || b->trigger || !w2_pair_present(&pairs,i,j) || !w2_candidate(a,b,0)) continue;
             hit=w2_measure(a,b,0);
             if (hit.gap>W2_SKIN*2.0) continue;
+            if (a->inverse_mass>0.0f && w2_kinematic_moving(b)) driven[i]=true;
+            if (b->inverse_mass>0.0f && w2_kinematic_moving(a)) driven[j]=true;
             if (a->inverse_mass>0.0f && b->inverse_mass>0.0f) w2_union(set,i,j);
             else if (a->inverse_mass>0.0f && w2_dot(hit.normal,w2_v(c->gravity))>1e-8) anchor[i]=true;
             else if (b->inverse_mass>0.0f && w2_dot(hit.normal,w2_v(c->gravity))<-1e-8) anchor[j]=true;
@@ -1324,6 +1351,8 @@ static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* 
         const henka_world2d_joint* joint=&w->joints[j];
         size_t a=w2_find(w,joint->first_id),b=w2_find(w,joint->second_id);
         const henka_world2d_body* x=&w->bodies[a],*y=&w->bodies[b];
+        if (x->inverse_mass>0.0f && w2_kinematic_moving(y)) driven[a]=true;
+        if (y->inverse_mass>0.0f && w2_kinematic_moving(x)) driven[b]=true;
         if (x->inverse_mass>0.0f && y->inverse_mass>0.0f) w2_union(set,a,b);
         else
         {
@@ -1359,7 +1388,8 @@ static void w2_build_islands(const henka_world2d* w,const henka_world2d_config* 
         if (!b->inverse_mass) continue;
         root=w2_root(set,i);
         if (anchor[i]) set->supported[root]=true;
-        if (!b->asleep) set->awake[root]=true;
+        if (!b->asleep || driven[i]) set->awake[root]=true;
+        if (driven[i]) set->quiet[root]=false;
         if (w2_length(w2_v(b->velocity))>c->sleep_linear ||
             fabs(b->angular_velocity)>c->sleep_angular) set->quiet[root]=false;
     }
@@ -1535,7 +1565,7 @@ static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,con
     if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<count;++i)
     {
-        if (scratch->bodies[i].inverse_mass==0.0f) continue;
+        if (scratch->bodies[i].inverse_mass==0.0f && !scratch->bodies[i].kinematic) continue;
         poses[i].position=scratch->bodies[i].position;
         poses[i].rotation_radians=scratch->bodies[i].angle;
         r=henka_scene2d_transform_encode(&poses[i],&updates[i].transform);
@@ -1814,6 +1844,7 @@ static size_t w2_debug_pass(const henka_world2d* w,const henka_world2d_debug_con
         {
             w2_shape s=w2_at(b,0);
             henka_world2d_debug_kind kind=b->trigger ? HENKA_WORLD2D_DEBUG_TRIGGER :
+                b->kinematic ? HENKA_WORLD2D_DEBUG_KINEMATIC :
                 b->inverse_mass==0.0f ? HENKA_WORLD2D_DEBUG_STATIC :
                 b->asleep ? HENKA_WORLD2D_DEBUG_SLEEPING : HENKA_WORLD2D_DEBUG_DYNAMIC;
             if (s.count)
