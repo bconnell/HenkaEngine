@@ -1985,6 +1985,11 @@ static bool test_scene_document_sprite2d(void)
         henka_scene_document_sprite2d_component(&actual, 17U, &sprite) != HENKA_SUCCESS ||
         sprite.texture_key != 17U || sprite.layer != INT32_MIN || sprite.order != INT32_MAX)
         goto cleanup;
+    /* A sprite-bearing v20 payload is still valid in v21. */
+    if (!test_scene_document_write_v16_or_v17_fixture(path, legacy, 20U) ||
+        henka_scene_document_load_file(loaded, ".", legacy) != HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d, loaded, &equal) != HENKA_SUCCESS || !equal)
+        goto cleanup;
     if (!test_scene_document_write_v16_or_v17_fixture(path, legacy, 19U) ||
         henka_scene_document_load_file(loaded, ".", legacy) == HENKA_SUCCESS ||
         henka_scene_document_content_equal(d, loaded, &equal) != HENKA_SUCCESS || !equal)
