@@ -66,6 +66,8 @@ struct henka_play2d
     document2d_play_controller* controllers;
     size_t controller_count;
     henka_script_behavior_runtime* behaviors;
+    henka_scene_behavior_runtime* owned_behaviors;
+    bool owned_behavior_attempted,owned_behavior_started;
     henka_audio_system* audio;
     document2d_play_audio_cue* cues;
     size_t cue_count;
@@ -85,6 +87,20 @@ static void play_controller_triggers_release(document2d_controller_triggers* t)
 void henka_play2d_destroy(henka_play2d* p)
 {
     if (!p || p->dispatching) return;
+    if (p->owned_behaviors)
+    {
+        p->dispatching=true;
+        if (p->owned_behavior_attempted)
+        {
+            henka_script_behavior_batch_report batch={0};
+            (void)henka_scene_behavior_runtime_dispatch(p->owned_behaviors,
+                HENKA_SCRIPT_LIFECYCLE_DESTROY,0.0f,p->status.tick,&batch);
+            (void)henka_scene_behavior_runtime_dispatch(p->owned_behaviors,
+                HENKA_SCRIPT_LIFECYCLE_STOP,0.0f,p->status.tick,&batch);
+        }
+        henka_scene_behavior_runtime_destroy(p->owned_behaviors);
+        p->owned_behaviors=NULL;p->dispatching=false;
+    }
     for (size_t i=0;i<p->cue_count;++i)
         if (henka_audio_voice_is_valid(p->audio,p->cues[i].voice))
             (void)henka_audio_voice_stop(p->audio,p->cues[i].voice);
@@ -364,8 +380,9 @@ static henka_result play_particle_candidate(const henka_play2d* p,uint64_t tick,
     return HENKA_SUCCESS;
 }
 
-henka_result henka_play2d_create(const henka_scene_document* document,
-    henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,henka_play2d** out)
+static henka_result play2d_create_internal(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,
+    henka_script_host* host,uint32_t instruction_budget,henka_play2d** out)
 {
     if (!document || !assets || !root || !*root || !out || *out) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r=henka_scene_document_validate(document);
@@ -392,7 +409,7 @@ henka_result henka_play2d_create(const henka_scene_document* document,
     henka_play2d* p=henka_calloc(1U,sizeof(*p));
     if (!p) return HENKA_ERROR_OUT_OF_MEMORY;
     p->authored=player.player2d;p->viewport=viewport;p->status.player=player.id;
-    r=henka_scene_document2d_create_with_root(document,assets,root,viewport,&p->projection);
+    r=document2d_create_internal(document,assets,root,viewport,host!=NULL,&p->projection);
     if (r==HENKA_SUCCESS) r=henka_scene_document2d_entity(p->projection,player.id,&p->entity);
     if (r==HENKA_SUCCESS) r=henka_scene_get_entity_sprite2d(p->projection->scene,p->entity,&p->original_sprite);
     if (r==HENKA_SUCCESS)
@@ -409,10 +426,26 @@ henka_result henka_play2d_create(const henka_scene_document* document,
     if (r==HENKA_SUCCESS) r=play_prepare_triggers(p);
     if (r==HENKA_SUCCESS) r=play_graph_load(p,root);
     if (r==HENKA_SUCCESS) r=play_prepare_emitter_bindings(p);
+    if (r==HENKA_SUCCESS && host)
+        r=henka_scene_behavior_runtime_create_with_host(document,root,instruction_budget,host,&p->owned_behaviors);
     if (r!=HENKA_SUCCESS) {henka_play2d_destroy(p);return r;}
     *out=p;return HENKA_SUCCESS;
 }
 
+
+henka_result henka_play2d_create(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,henka_play2d** out)
+{
+    return play2d_create_internal(document,assets,root,viewport,NULL,0U,out);
+}
+
+henka_result henka_play2d_create_with_behaviors(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,
+    henka_script_host* dedicated_host,uint32_t instruction_budget,henka_play2d** out)
+{
+    if (!dedicated_host) return HENKA_ERROR_INVALID_ARGUMENT;
+    return play2d_create_internal(document,assets,root,viewport,dedicated_host,instruction_budget,out);
+}
 
 static int play_compare_bodies(const void* a,const void* b)
 {
@@ -994,7 +1027,7 @@ static henka_result play_prepare_actor_appearances(const henka_play2d* p,
 henka_result henka_play2d_bind_behaviors(henka_play2d* p,henka_script_behavior_runtime* runtime)
 {
     if (!p || !runtime) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (p->status.tick || p->behaviors || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    if (p->status.tick || p->behaviors || p->owned_behaviors || p->dispatching) return HENKA_ERROR_INVALID_STATE;
     p->behaviors=runtime;
     return HENKA_SUCCESS;
 }
@@ -1162,9 +1195,44 @@ static void play_behavior_report(henka_play2d_gameplay_report* report,henka_resu
     play_gameplay_error(report,r!=HENKA_SUCCESS?r:batch->first_error);
 }
 
+henka_result henka_play2d_start_behaviors(henka_play2d* p)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!p->owned_behaviors || p->owned_behavior_attempted || p->status.tick || p->dispatching)
+        return HENKA_ERROR_INVALID_STATE;
+    p->owned_behavior_attempted=true;p->dispatching=true;
+    henka_play2d_gameplay_report report={0};
+    henka_script_behavior_batch_report batch={0};
+    henka_result r=henka_scene_behavior_runtime_dispatch(p->owned_behaviors,
+        HENKA_SCRIPT_LIFECYCLE_CREATE,0.0f,0U,&batch);
+    play_behavior_report(&report,r,&batch);
+    if (report.first_error==HENKA_SUCCESS)
+    {
+        batch=(henka_script_behavior_batch_report){0};
+        r=henka_scene_behavior_runtime_dispatch(p->owned_behaviors,
+            HENKA_SCRIPT_LIFECYCLE_START,0.0f,0U,&batch);
+        play_behavior_report(&report,r,&batch);
+    }
+    p->owned_behavior_started=report.first_error==HENKA_SUCCESS && !report.behavior_failed;
+    p->gameplay=report;p->dispatching=false;
+    return p->owned_behavior_started?HENKA_SUCCESS:
+        (report.first_error!=HENKA_SUCCESS?report.first_error:HENKA_ERROR_INVALID_STATE);
+}
+
+static henka_result play_behavior_dispatch_signal(henka_play2d* p,uint64_t entity,
+    henka_script_lifecycle_event event,float dt,uint64_t tick,uint32_t event_id,
+    uint64_t source,uint64_t other,uint32_t type,henka_script_behavior_batch_report* batch)
+{
+    if (p->owned_behaviors)
+        return henka_scene_behavior_runtime_dispatch_signal_for_entity(p->owned_behaviors,
+            entity,event,dt,tick,event_id,source,other,type,batch);
+    return henka_script_behavior_runtime_dispatch_signal_for_entity(p->behaviors,
+        entity,event,dt,tick,event_id,source,other,type,batch);
+}
+
 static henka_result play_behavior_signal_budget(const henka_play2d* p,size_t player_events)
 {
-    if (!p->behaviors) return HENKA_SUCCESS;
+    if (!p->behaviors && !p->owned_behaviors) return HENKA_SUCCESS;
     size_t count=player_events;
     for (size_t i=0;i<p->controller_count;++i) count+=p->controllers[i].triggers.next_event_count;
     if (p->world)
@@ -1190,7 +1258,7 @@ static void play_dispatch_tile_signals(henka_play2d* p,henka_scene_document_id s
             HENKA_SCRIPT_LIFECYCLE_TRIGGER_ENTER:events[i].kind==HENKA_PLAY2D_TRIGGER_STAY?
             HENKA_SCRIPT_LIFECYCLE_TRIGGER_STAY:HENKA_SCRIPT_LIFECYCLE_TRIGGER_EXIT;
         henka_script_behavior_batch_report batch={0};
-        r=henka_script_behavior_runtime_dispatch_signal_for_entity(p->behaviors,source,event,
+        r=play_behavior_dispatch_signal(p,source,event,
             dt,report->tick,0,source,layer,0,&batch);
         play_behavior_report(report,r,&batch);
     }
@@ -1209,7 +1277,7 @@ static void play_dispatch_body_signal(henka_play2d* p,const henka_world2d_event*
         (e->kind==HENKA_WORLD2D_BEGIN?HENKA_SCRIPT_LIFECYCLE_COLLISION_ENTER:
          e->kind==HENKA_WORLD2D_STAY?HENKA_SCRIPT_LIFECYCLE_COLLISION_STAY:HENKA_SCRIPT_LIFECYCLE_COLLISION_EXIT);
     henka_script_behavior_batch_report batch={0};
-    r=henka_script_behavior_runtime_dispatch_signal_for_entity(p->behaviors,source,event,
+    r=play_behavior_dispatch_signal(p,source,event,
         1.0f/(float)HENKA_PLAY2D_HZ,report->tick,0,source,object,(uint32_t)e->kind,&batch);
     play_behavior_report(report,r,&batch);
 }
@@ -1218,12 +1286,15 @@ static void play_dispatch_gameplay(henka_play2d* p,const bool* fire)
 {
     henka_play2d_gameplay_report report={0};report.tick=p->status.tick;
     p->dispatching=true;
-    if (p->behaviors)
+    if (p->behaviors || p->owned_behaviors)
     {
         henka_script_behavior_batch_report batch={0};
         const float dt=1.0f/(float)HENKA_PLAY2D_HZ;
-        henka_result r=henka_script_behavior_runtime_dispatch_all(p->behaviors,
-            HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE,dt,report.tick,&batch);
+        henka_result r=p->owned_behaviors?
+            henka_scene_behavior_runtime_dispatch(p->owned_behaviors,
+                HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE,dt,report.tick,&batch):
+            henka_script_behavior_runtime_dispatch_all(p->behaviors,
+                HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE,dt,report.tick,&batch);
         play_behavior_report(&report,r,&batch);
         play_dispatch_tile_signals(p,p->status.player,p->events,p->event_count,&report);
         for (size_t i=0;i<p->controller_count;++i)
@@ -1238,6 +1309,12 @@ static void play_dispatch_gameplay(henka_play2d* p,const bool* fire)
                 play_dispatch_body_signal(p,e,e->contact.first_id,e->contact.second_id,&report);
                 play_dispatch_body_signal(p,e,e->contact.second_id,e->contact.first_id,&report);
             }
+        if (p->owned_behaviors)
+        {
+            batch=(henka_script_behavior_batch_report){0};
+            r=henka_scene_behavior_runtime_dispatch_events(p->owned_behaviors,&batch);
+            play_behavior_report(&report,r,&batch);
+        }
     }
     for (size_t i=0;i<p->cue_count;++i)
     {
@@ -1258,7 +1335,7 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     const henka_play2d_animation_input* animation_inputs,size_t animation_count)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    if (p->dispatching || (p->owned_behaviors && !p->owned_behavior_started)) return HENKA_ERROR_INVALID_STATE;
     if (p->status.tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
     henka_scene* scene=p->projection->scene;
     henka_play2d_status next=p->status;

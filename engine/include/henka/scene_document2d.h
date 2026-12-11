@@ -155,6 +155,17 @@ typedef struct henka_play2d_status {
 henka_result henka_play2d_create(const henka_scene_document* document,
     henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
     henka_play2d** out);
+/* Explicit authored-script opt-in. Compiles confined persisted attachments on
+ * supported non-player objects without invoking lifecycle handlers. The
+ * dedicated host is borrowed and must outlive play; do not share its event
+ * queue with another runtime. Configure gameplay bindings, then call start
+ * exactly once. A failed startup cannot roll back external host effects.
+ * Standard projection/Play creation remains strict and rejects attachments.
+ */
+henka_result henka_play2d_create_with_behaviors(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
+    henka_script_host* dedicated_host,uint32_t instruction_budget,henka_play2d** out);
+henka_result henka_play2d_start_behaviors(henka_play2d* play);
 void henka_play2d_destroy(henka_play2d* play);
 const henka_scene_document2d* henka_play2d_projection(const henka_play2d* play);
 henka_result henka_play2d_get_status(const henka_play2d* play,henka_play2d_status* out);
