@@ -67,6 +67,12 @@ struct henka_scene
     henka_scene_fog_desc fog;
 };
 
+/* Commit one exclusively owned root sprite's prepared gameplay frame.
+ * All validation and revision checks precede mutation. The optional camera
+ * is committed in the same frame, never as an independent transform writer. */
+henka_result henka_scene_apply_player2d_frame(henka_scene* scene,henka_entity entity,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera);
+
 /* A borrowed cross-scene transform update used by runtime transactions. The
  * scene module validates every update and every per-scene revision budget
  * before committing any update. Duplicate scene/entity pairs are rejected so
