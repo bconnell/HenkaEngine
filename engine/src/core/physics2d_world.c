@@ -1971,7 +1971,9 @@ static size_t w2_debug_pass(const henka_world2d* w,const henka_world2d_debug_con
                 b->kinematic ? HENKA_WORLD2D_DEBUG_KINEMATIC :
                 b->inverse_mass==0.0f ? HENKA_WORLD2D_DEBUG_STATIC :
                 b->asleep ? HENKA_WORLD2D_DEBUG_SLEEPING : HENKA_WORLD2D_DEBUG_DYNAMIC;
-            if (s.count)
+            if (b->one_way)
+                w2_debug_emit(lines,&count,s.vertices[2],s.vertices[3],b->id,0,HENKA_WORLD2D_DEBUG_ONE_WAY);
+            else if (s.count)
                 for (size_t k=0U;k<s.count;++k)
                     w2_debug_emit(lines,&count,s.vertices[k],s.vertices[(k+1U)%s.count],b->id,0,kind);
             else
@@ -2008,7 +2010,11 @@ static size_t w2_debug_pass(const henka_world2d* w,const henka_world2d_debug_con
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 w2_contact hit;
                 if (!w2_pair_present(&pairs,i,j)) continue;
-                hit=w2_measure(a,b,0);
+                if (w2_oneway_pair(a,b))
+                {
+                    if (!w2_oneway_measure(a,b,0,&hit) || hit.gap < -W2_PENETRATION) continue;
+                }
+                else hit=w2_measure(a,b,0);
                 if (hit.gap>W2_SKIN) continue;
                 w2_debug_emit(lines,&count,hit.point,w2_add(hit.point,w2_mul(hit.normal,d->normal_length)),
                     a->id,b->id,HENKA_WORLD2D_DEBUG_CONTACT);

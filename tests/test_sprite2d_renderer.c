@@ -1166,6 +1166,75 @@ static bool check_coupled_physics(henka_engine* engine,const henka_camera* camer
         fabsf(status.motion.position.x+0.25f)>0.002f || fabsf(other.motion.position.x-0.25f)>0.002f)
         goto cleanup;
     henka_play2d_destroy(play);play=NULL;
+    /* Ride a translating support, then jump from its actual current pose. */
+    const henka_controller2d_config platformer={HENKA_CONTROLLER2D_PLATFORMER,{0.25f,0.25f},
+        6,360,18,5,20,1,4,4};
+    const henka_play2d_collision_binding solo={player,1,0.5f};
+    if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.player2d.controller=platformer;o.transform.position=(henka_vec3){0,0.5f,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,body,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.transform.position=(henka_vec3){0,0,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS) goto cleanup;
+    memset(initial,0,sizeof(*initial));initial->body_count=1;
+    initial->bodies[0]=(henka_world2d_body){.id=body,.kinematic=true,.layer=1,.mask=1,.velocity={1.2f,0.6f}};
+    if (henka_world2d_box((henka_vec2){2,0.25f},&initial->bodies[0].shape)!=HENKA_SUCCESS ||
+        henka_play2d_create(d,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_play2d_bind_world(play,initial,&world_config)!=HENKA_SUCCESS ||
+        henka_play2d_enable_coupled_physics(play,&solo,1)!=HENKA_SUCCESS) goto cleanup;
+    const henka_controller2d_input neutral={{0,0},false,false},jump={{0,0},true,false},drop={{0,0},false,true};
+    for (size_t i=0;i<20;++i)
+    {
+        if (henka_play2d_step(play,neutral)!=HENKA_SUCCESS ||
+            henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || !status.controller.grounded ||
+            status.motion.ground_id!=body || fabsf(status.controller.velocity.x)>0.0001f) goto cleanup;
+        const henka_world2d_body* platform=coupled_test_body(play,body);
+        if (!platform || fabsf(status.motion.position.x-platform->position.x)>0.002f ||
+            fabsf(status.motion.position.y-platform->position.y-0.5f)>0.002f) goto cleanup;
+    }
+    if (fabsf(status.motion.position.x-0.4f)>0.002f || fabsf(status.motion.position.y-0.7f)>0.002f ||
+        henka_play2d_step(play,jump)!=HENKA_SUCCESS ||
+        henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.controller.grounded ||
+        status.controller.velocity.y<4 || status.motion.position.y<0.77f) goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    /* A static authored one-way face supports the controller until an
+     * explicit drop. Neither the proxy postcheck nor CCD blocks passage. */
+    initial->bodies[0].kinematic=false;initial->bodies[0].one_way=true;
+    initial->bodies[0].velocity=(henka_vec2){0,0};
+    if (henka_play2d_create(d,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_play2d_bind_world(play,initial,&world_config)!=HENKA_SUCCESS ||
+        henka_play2d_enable_coupled_physics(play,&solo,1)!=HENKA_SUCCESS ||
+        henka_play2d_step(play,neutral)!=HENKA_SUCCESS ||
+        henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || !status.controller.grounded)
+        goto cleanup;
+    for (size_t i=0;i<30;++i)
+        if (henka_play2d_step(play,drop)!=HENKA_SUCCESS) goto cleanup;
+    if (henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.controller.grounded ||
+        status.motion.position.y>=-0.5f) goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    /* Incompatible prescribed lift/ceiling trajectories refuse a tick
+     * without publishing a player or platform pose. */
+    initial->bodies[0].one_way=false;initial->bodies[0].kinematic=true;
+    initial->bodies[0].velocity=(henka_vec2){0,6};
+    initial->body_count=2;
+    initial->bodies[1]=(henka_world2d_body){.id=wall,.layer=1,.mask=1};
+    if (henka_world2d_box((henka_vec2){2,0.25f},&initial->bodies[1].shape)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,wall,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.transform.position=(henka_vec3){0,1,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_play2d_create(d,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_play2d_bind_world(play,initial,&world_config)!=HENKA_SUCCESS ||
+        henka_play2d_enable_coupled_physics(play,&solo,1)!=HENKA_SUCCESS ||
+        henka_play2d_step(play,neutral)==HENKA_SUCCESS ||
+        henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick!=0 ||
+        status.motion.position.y!=0.5f || henka_play2d_world(play)->tick!=0 ||
+        coupled_test_body(play,body)->position.y!=0) goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    memset(initial,0,sizeof(*initial));
+    /* Restore the top-down authored persistence fixture. */
+    if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.player2d.controller=config;o.transform.position=(henka_vec3){-1,0,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS) goto cleanup;
     /* Persist controller settings and a fresh initial world. Deliberately
      * different asset poses prove that the document remains authoritative. */
     if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
