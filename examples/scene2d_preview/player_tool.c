@@ -52,7 +52,8 @@ static void usage(void)
         "    <vx-min> <vy-min> <vx-max> <vy-max> <ax> <ay> <scale-start> <scale-end> <alpha-end> <spin-min> <spin-max>\n"
         "  particles-off <object-id>\n"
         "  particle-blend <object-id> <alpha|additive>\n"
-        "  particle-event <object-id> <auto|tile|graph> [<layer-or-state-id>]\n",stderr);
+        "  particle-event <object-id> <auto|tile|graph> [<layer-or-state-id>]\n"
+        "  animate <object-id> <graph.hag2> <initial-state> <flags> | animation-off <object-id>\n",stderr);
 }
 
 static void inspect(const henka_scene_document* doc)
@@ -105,6 +106,9 @@ static void inspect(const henka_scene_document* doc)
                 o.particle2d_activation==HENKA_PARTICLE2D_GRAPH_ENTRY?"graph":"auto",
                 (unsigned long long)o.particle2d_event_id);
         }
+        if (o.animation2d_enabled)
+            printf("  animation graph %s initial %llu flags %lu\n",o.animation2d_path,
+                (unsigned long long)o.animation2d_initial_state,(unsigned long)o.animation2d_flags);
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
         const henka_controller2d_config* c=&p->controller;
@@ -263,7 +267,7 @@ static bool parse_particle_event(int argc,char** argv,henka_scene_document_objec
 
 static henka_result validate_presentation_set(const henka_scene_document* doc)
 {
-    size_t ambient=0,points=0,blockers=0,emitters=0;
+    size_t ambient=0,points=0,blockers=0,emitters=0,actors=0;
     for (size_t i=0;i<henka_scene_document_get_object_count(doc);++i)
     {
         henka_scene_document_object o;
@@ -273,6 +277,7 @@ static henka_result validate_presentation_set(const henka_scene_document* doc)
         points+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_POINT?1U:0U;
         blockers+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER?1U:0U;
         emitters+=o.particle2d_enabled?1U:0U;
+        actors+=o.animation2d_enabled?1U:0U;
         if (o.particle2d_enabled && o.particle2d_activation==HENKA_PARTICLE2D_TRIGGER_BEGIN && o.particle2d_event_id)
         {
             henka_scene_document_object layer;
@@ -282,7 +287,8 @@ static henka_result validate_presentation_set(const henka_scene_document* doc)
     }
     if (ambient>1U || ((points || blockers) && !ambient)) return HENKA_ERROR_INVALID_STATE;
     if (points>HENKA_LIGHT2D_MAX_POINTS || blockers>HENKA_LIGHT2D_MAX_OCCLUDERS ||
-        emitters>HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS) return HENKA_ERROR_LIMIT;
+        emitters>HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS ||
+        actors>HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES) return HENKA_ERROR_LIMIT;
     return HENKA_SUCCESS;
 }
 
@@ -352,6 +358,18 @@ int main(int argc,char** argv)
     {
         object.parallax2d_enabled=false;object.parallax2d_factor=(henka_vec2){0};
     }
+    else if (strcmp(argv[3],"animate")==0 && argc==8)
+    {
+        uint64_t flags;
+        const size_t length=strlen(argv[5]);
+        if (!length || length>=sizeof(object.animation2d_path) ||
+            !parse_uint(argv[6],UINT64_MAX,&object.animation2d_initial_state) || !object.animation2d_initial_state ||
+            !parse_uint(argv[7],UINT32_MAX,&flags)) {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
+        memcpy(object.animation2d_path,argv[5],length+1U);
+        object.animation2d_flags=(uint32_t)flags;object.animation2d_enabled=true;
+    }
+    else if (strcmp(argv[3],"animation-off")==0 && argc==5 && object.animation2d_enabled)
+        object.animation2d_enabled=false;
     else if (strcmp(argv[3],"particles")==0 && parse_particles(argc,argv,&object.particle2d))
         object.particle2d_enabled=true;
     else if (strcmp(argv[3],"particle-event")==0 && parse_particle_event(argc,argv,&object)) {}

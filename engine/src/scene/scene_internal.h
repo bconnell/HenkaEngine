@@ -67,6 +67,19 @@ struct henka_scene
     henka_scene_fog_desc fog;
 };
 
+/* One atomic scene frame with optional player pose/sprite, optional camera
+ * and independently animated existing sprites. No duplicate entity IDs.
+ * The player must be an exclusively owned root leaf; other sprite updates
+ * change appearance only. All candidates and revision capacity preflight. */
+#define HENKA_SCENE_FRAME2D_MAX_SPRITES 32U
+typedef struct henka_scene_frame2d_sprite_update {
+    henka_entity entity;
+    henka_scene_sprite2d sprite;
+} henka_scene_frame2d_sprite_update;
+henka_result henka_scene_apply_2d_frame(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count);
+
 /* Commit one exclusively owned root sprite's prepared gameplay frame.
  * All validation and revision checks precede mutation. The optional camera
  * is committed in the same frame, never as an independent transform writer. */

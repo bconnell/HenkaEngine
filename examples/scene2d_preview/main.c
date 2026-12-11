@@ -199,8 +199,7 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
     henka_camera inspection;
     if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection), &inspection);
     if (r == HENKA_SUCCESS) r = henka_scene_document2d_set_view_camera(next.projection, &inspection, next.viewport);
-    if (r == HENKA_SUCCESS) r=henka_scene_document2d_set_particle_tick(next.projection,
-        henka_scene_document2d_particle_tick(s->view.projection));
+    if (r == HENKA_SUCCESS) r=henka_scene_document2d_restore_preview(next.projection,s->view.projection);
     next.particle_clock=s->view.particle_clock;
     next.particles_paused=s->view.particles_paused;
     if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(c->engine, NULL);
@@ -498,22 +497,23 @@ static void navigate_view(henka_engine* engine, preview_view* view)
 static henka_result preview_particles(henka_engine* engine,preview_state* s,double elapsed)
 {
     preview_view* v=&s->view;
-    if (!henka_scene_document2d_has_particles(v->projection)) return HENKA_SUCCESS;
+    if (!henka_scene_document2d_has_particles(v->projection) && !henka_scene_document2d_animation_count(v->projection))
+        return HENKA_SUCCESS;
     uint64_t tick=henka_scene_document2d_particle_tick(v->projection);
     if (s->frame_limit)
-        return tick==UINT64_MAX?HENKA_ERROR_LIMIT:henka_scene_document2d_set_particle_tick(v->projection,tick+1U);
+        return henka_scene_document2d_step_preview(v->projection);
     /* F1/F4 are dedicated effect preview controls. Check existing editor
      * controls first; the presentation clock is not authored history. */
     if (henka_input_was_key_pressed(engine,HENKA_KEY_F1))
     {
         v->particles_paused=!v->particles_paused;
         v->particle_clock=(play2d_clock){0};
-        printf("Particle preview %s at tick %llu\n",v->particles_paused?"paused":"running",(unsigned long long)tick);
+        printf("Animation/VFX preview %s at tick %llu\n",v->particles_paused?"paused":"running",(unsigned long long)tick);
         return HENKA_SUCCESS;
     }
     if (henka_input_was_key_pressed(engine,HENKA_KEY_F4))
     {
-        const henka_result r=henka_scene_document2d_set_particle_tick(v->projection,0U);
+        const henka_result r=henka_scene_document2d_reset_preview(v->projection);
         if (r==HENKA_SUCCESS) v->particle_clock=(play2d_clock){0};
         return r;
     }
@@ -524,12 +524,12 @@ static henka_result preview_particles(henka_engine* engine,preview_state* s,doub
     if (dropped>0) fprintf(stderr,"Particle preview discarded %.3f seconds of backlog\n",dropped);
     for (unsigned i=0;i<PLAY2D_MAX_CATCHUP && play2d_clock_ready(&candidate);++i)
     {
-        if (tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
-        ++tick;play2d_clock_commit(&candidate);
+        const henka_result r=henka_scene_document2d_step_preview(v->projection);
+        if (r!=HENKA_SUCCESS) {v->particle_clock=candidate;return r;}
+        play2d_clock_commit(&candidate);
     }
-    const henka_result r=henka_scene_document2d_set_particle_tick(v->projection,tick);
-    if (r==HENKA_SUCCESS) v->particle_clock=candidate;
-    return r;
+    v->particle_clock=candidate;
+    return HENKA_SUCCESS;
 }
 
 static void update(henka_engine* engine, double elapsed, void* user_data)

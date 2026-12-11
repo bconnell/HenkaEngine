@@ -196,7 +196,7 @@ static bool test_scene_document_write_v16_or_v17_fixture(
     bool result = false;
 
     if (current_path == NULL || legacy_path == NULL ||
-        (version != 16U && version != 17U && version != 18U && version != 19U && version != 20U && version != 21U && version != 22U && version != 23U && version != 24U))
+        (version != 16U && version != 17U && version != 18U && version != 19U && version != 20U && version != 21U && version != 22U && version != 23U && version != 24U && version != 25U))
     {
         return false;
     }
@@ -310,7 +310,7 @@ static bool test_scene_document_name_api(void)
         strcmp(name, "Highlands Workshop 03") != 0 ||
         henka_scene_document_format_inspection(
             copied, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=25 name=Highlands Workshop 03") == NULL ||
+        strstr(inspection, "HSCN version=26 name=Highlands Workshop 03") == NULL ||
         henka_scene_document_clear(document) != HENKA_SUCCESS ||
         henka_scene_document_get_name(document, name, sizeof(name)) != HENKA_SUCCESS ||
         strcmp(name, HENKA_SCENE_DOCUMENT_DEFAULT_NAME) != 0)
@@ -780,6 +780,7 @@ static bool test_scene_document_read_name_extension_size(
         return true;
     }
     if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+         format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION &&
@@ -2023,6 +2024,53 @@ cleanup:
     return ok;
 }
 
+static bool test_scene_document_passive_animation2d(void)
+{
+    const char* path="build/test_tmp/passive2d_v26.hscene";
+    const char* legacy="build/test_tmp/passive2d_v25.hscene";
+    henka_scene_document *d=NULL,*loaded=NULL;
+    henka_scene_document_id id;
+    henka_scene_document_object o=henka_scene_document_object_default(),actual;
+    bool equal=false,ok=false;
+    o.sprite2d.enabled=true;o.sprite2d.descriptor=henka_texture_descriptor_default_color();
+    o.sprite2d.region=(henka_sprite2d_region){32,16,0,0,16,16,16,{0.5f,0.5f},false,false,o.sprite2d.descriptor.vertical_flip};
+    o.sprite2d.tint=(henka_vec4){1,1,1,1};
+    (void)snprintf(o.sprite2d.atlas_path,sizeof(o.sprite2d.atlas_path),"%s","assets/actor.png");
+    if (henka_scene_document_create(&d)!=HENKA_SUCCESS || henka_scene_document_create(&loaded)!=HENKA_SUCCESS ||
+        henka_scene_document_add_object(d,&o,&id)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,id,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
+        !test_scene_document_write_v16_or_v17_fixture(path,legacy,25U) ||
+        henka_scene_document_load_file(loaded,".",legacy)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    o.animation2d_enabled=true;o.animation2d_initial_state=UINT64_MAX;o.animation2d_flags=UINT32_MAX;
+    (void)snprintf(o.animation2d_path,sizeof(o.animation2d_path),"%s","assets/actor.hag2");
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS ||
+        !actual.animation2d_enabled || actual.animation2d_initial_state!=UINT64_MAX ||
+        actual.animation2d_flags!=UINT32_MAX ||
+        strcmp(actual.animation2d_path,o.animation2d_path)!=0 ||
+        !test_scene_document_write_v16_or_v17_fixture(path,legacy,25U) ||
+        henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    actual=o;actual.animation2d_initial_state=0;
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
+    actual=o;actual.sprite2d.region.width=15U;
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
+    actual=o;actual.animation2d_enabled=false;
+    if (henka_scene_document_set_object(d,&actual)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,id,&actual)!=HENKA_SUCCESS ||
+        actual.animation2d_enabled || actual.animation2d_path[0] || actual.animation2d_initial_state || actual.animation2d_flags)
+        goto cleanup;
+    ok=true;
+cleanup:
+    henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
+    return ok;
+}
+
 static bool test_scene_document_particle2d(void)
 {
     const char* path="build/test_tmp/particle2d_v25.hscene";
@@ -2422,6 +2470,11 @@ int main(void)
         fprintf(stderr, "sprite2d document regression failed\n");
         goto cleanup;
     }
+    if (!test_scene_document_passive_animation2d())
+    {
+        fprintf(stderr,"passive animation2d document regression failed\n");
+        goto cleanup;
+    }
     if (!test_scene_document_particle2d())
     {
         fprintf(stderr,"particle2d document regression failed\n");
@@ -2712,7 +2765,7 @@ int main(void)
     if (henka_scene_document_format_inspection(
             document, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
         inspection_size == 0U ||
-        strstr(inspection, "HSCN version=25 name=Untitled Scene objects=257") == NULL)
+        strstr(inspection, "HSCN version=26 name=Untitled Scene objects=257") == NULL)
     {
         fprintf(stderr, "scene document test failed inspecting saved document metadata\n");
         goto cleanup;
@@ -3164,7 +3217,7 @@ int main(void)
         !loaded_object.audio.streaming ||
         henka_scene_document_format_inspection(
             loaded, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=25 name=Untitled Scene") == NULL)
+        strstr(inspection, "HSCN version=26 name=Untitled Scene") == NULL)
     {
         fprintf(stderr, "scene document test failed during streamed audio v7 round-trip\n");
         goto cleanup;

@@ -9,7 +9,6 @@ struct henka_play2d
     henka_camera2d_viewport viewport;
     henka_camera continuous_camera;
     henka_animation2d_graph graph;
-    henka_animation2d_asset_storage graph_storage;
     henka_play2d_status status;
     henka_physics2d_box* triggers;
     size_t trigger_count,overlap_count,event_count;
@@ -23,9 +22,6 @@ void henka_play2d_destroy(henka_play2d* p)
     henka_scene_document2d_destroy(p->projection);
     henka_free(p->next_events);henka_free(p->events);
     henka_free(p->next_overlaps);henka_free(p->overlaps);henka_free(p->triggers);
-    henka_free(p->graph_storage.transitions);
-    henka_free(p->graph_storage.frames);
-    henka_free(p->graph_storage.states);
     henka_free(p);
 }
 
@@ -116,16 +112,7 @@ static henka_result play_trigger_candidate(henka_play2d* p,henka_vec2 position,s
 
 static henka_result play_region(const henka_play2d* p,uint64_t region,henka_scene_sprite2d* sprite)
 {
-    const henka_sprite2d_region* original=&p->original_sprite.region;
-    const uint32_t columns=original->texture_width/original->width;
-    const uint32_t rows=original->texture_height/original->height;
-    if (!columns || !rows || !region || region>(uint64_t)columns*rows)
-        return HENKA_ERROR_ASSET_SOURCE;
-    const uint64_t index=region-1U;
-    sprite->region=*original;
-    sprite->region.x=(uint32_t)(index%columns)*original->width;
-    sprite->region.y=(uint32_t)(index/columns)*original->height;
-    return HENKA_SUCCESS;
+    return document2d_graph_region(&p->original_sprite,region,sprite);
 }
 
 static uint32_t play_flags(const henka_controller2d_state* state,const henka_physics2d_motion* motion,
@@ -149,39 +136,13 @@ static uint32_t play_flags(const henka_controller2d_state* state,const henka_phy
 static henka_result play_graph_load(henka_play2d* p,const char* root)
 {
     if (!p->authored.animation_path[0]) return HENKA_SUCCESS;
-    unsigned char* bytes=henka_malloc(HENKA_ANIMATION2D_ASSET_MAX_BYTES);
-    if (!bytes) return HENKA_ERROR_OUT_OF_MEMORY;
-    size_t size;
-    henka_animation2d_asset_counts counts;
-    henka_result r=henka_animation2d_asset_read_file(root,p->authored.animation_path,
-        bytes,HENKA_ANIMATION2D_ASSET_MAX_BYTES,&size,&counts);
-    if (r==HENKA_SUCCESS)
-    {
-        p->graph_storage.capacity=counts;
-        p->graph_storage.states=henka_calloc(counts.states,sizeof(*p->graph_storage.states));
-        p->graph_storage.frames=henka_calloc(counts.frames,sizeof(*p->graph_storage.frames));
-        if (counts.transitions) p->graph_storage.transitions=henka_calloc(counts.transitions,sizeof(*p->graph_storage.transitions));
-        if (!p->graph_storage.states || !p->graph_storage.frames ||
-            (counts.transitions && !p->graph_storage.transitions)) r=HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    if (r==HENKA_SUCCESS) r=henka_animation2d_asset_decode(bytes,size,&p->graph_storage,&p->graph);
-    henka_free(bytes);
-    if (r!=HENKA_SUCCESS) return r;
-    for (size_t i=0U;i<counts.frames;++i)
-    {
-        henka_scene_sprite2d sprite=p->original_sprite;
-        r=play_region(p,p->graph_storage.frames[i].region_id,&sprite);
-        if (r!=HENKA_SUCCESS) return r;
-    }
-    henka_sprite2d_sample sample;
-    r=henka_animation2d_start(&p->graph,p->authored.initial_state,&p->status.animation,&sample);
-    if (r!=HENKA_SUCCESS) return r;
-    p->status.animation_step=(henka_animation2d_step_result){
-        p->status.animation.state_id,p->status.animation.state_id,false,sample,sample};
-    henka_scene_sprite2d sprite=p->original_sprite;
-    r=play_region(p,sample.region_id,&sprite);
-    if (r==HENKA_SUCCESS)
-        r=henka_scene_set_entity_sprite2d(p->projection->scene,p->entity,&sprite);
+    const document2d_graph_asset* asset=NULL;
+    henka_result r=document2d_graph_resolve(p->projection,root,p->authored.animation_path,&asset);
+    henka_scene_sprite2d sprite;
+    if (r==HENKA_SUCCESS) r=document2d_graph_start(asset,&p->original_sprite,p->authored.initial_state,
+        &p->status.animation,&p->status.animation_step,&sprite);
+    if (r==HENKA_SUCCESS) r=henka_scene_set_entity_sprite2d(p->projection->scene,p->entity,&sprite);
+    if (r==HENKA_SUCCESS) p->graph=asset->graph;
     return r;
 }
 
@@ -301,7 +262,8 @@ henka_result henka_play2d_create(const henka_scene_document* document,
     *out=p;return HENKA_SUCCESS;
 }
 
-henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
+henka_result henka_play2d_step_with_animation_inputs(henka_play2d* p,henka_controller2d_input input,
+    const henka_play2d_animation_input* animation_inputs,size_t animation_count)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
     if (p->status.tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
@@ -355,13 +317,18 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
     r=play_particle_candidate(p,next.tick+1U,events,&next.animation_step,active,epochs);
     if (r!=HENKA_SUCCESS) return r;
-    r=henka_scene_apply_player2d_frame(scene,p->entity,&transform,&sprite,follow);
+    henka_document2d_animation_status actor_statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    henka_scene_frame2d_sprite_update actor_updates[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    r=document2d_prepare_actors(p->projection,false,animation_inputs,animation_count,actor_statuses,actor_updates);
+    if (r!=HENKA_SUCCESS) return r;
+    r=henka_scene_apply_2d_frame(scene,p->entity,&transform,&sprite,follow,actor_updates,p->projection->actor_count);
     if (r!=HENKA_SUCCESS) return r;
     uint64_t* old_overlaps=p->overlaps;
     p->overlaps=p->next_overlaps;p->next_overlaps=old_overlaps;p->overlap_count=overlaps;
     henka_play2d_trigger_event* old_events=p->events;
     p->events=p->next_events;p->next_events=old_events;p->event_count=events;
     ++next.tick;
+    document2d_publish_actors(p->projection,actor_statuses);
     for (size_t i=0;i<p->projection->emitter_count;++i)
     {
         p->projection->emitters[i].active=active[i];p->projection->emitters[i].epoch=epochs[i];
@@ -370,4 +337,9 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     p->continuous_camera=continuous;
     p->status=next;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
+{
+    return henka_play2d_step_with_animation_inputs(p,input,NULL,0U);
 }
