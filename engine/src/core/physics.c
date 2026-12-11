@@ -5724,7 +5724,18 @@ henka_result henka_physics_world_raycast(const henka_physics_world* world, henka
 
 size_t henka_physics_world_get_debug_shape_count(const henka_physics_world* world)
 {
-    return henka_physics_world_get_body_count(world);
+    if (!world) return 0U;
+    size_t count=0U;
+    for (size_t i=0U;i<world->body_capacity;++i)
+    {
+        const henka_physics_body_record* b=&world->bodies[i];
+        if (!b->active) continue;
+        const size_t parts=b->state.collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?
+            b->state.collider.data.compound.count:1U;
+        if (count>SIZE_MAX-parts) return 0U;
+        count+=parts;
+    }
+    return count;
 }
 
 henka_result henka_physics_world_get_debug_shape(const henka_physics_world* world, size_t index, henka_physics_debug_shape* out_shape)
@@ -5747,16 +5758,19 @@ henka_result henka_physics_world_get_debug_shape(const henka_physics_world* worl
     {
         if (world->bodies[body_index].active)
         {
-            if (current == index)
+            const henka_physics_body_state* body=&world->bodies[body_index].state;
+            const size_t parts=body->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?
+                body->collider.data.compound.count:1U;
+            if (index>=current && index-current<parts)
             {
-                out_shape->body = world->bodies[body_index].state.id;
-                out_shape->transform = world->bodies[body_index].state.transform;
-                out_shape->collider = world->bodies[body_index].state.collider;
-                out_shape->colliding = world->bodies[body_index].state.colliding;
-                out_shape->grounded = world->bodies[body_index].state.grounded;
+                henka_physics_body_state child;
+                if (!physics_compound_child(body,index-current,&child)) return HENKA_ERROR_NUMERIC_RANGE;
+                out_shape->body=body->id;out_shape->transform=child.transform;
+                out_shape->collider=child.collider;out_shape->colliding=body->colliding;
+                out_shape->grounded=body->grounded;
                 return HENKA_SUCCESS;
             }
-            ++current;
+            current+=parts;
         }
     }
     return HENKA_ERROR_INVALID_ARGUMENT;

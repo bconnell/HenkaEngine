@@ -61,7 +61,6 @@ typedef struct henka_physics_material
 } henka_physics_material;
 
 #define HENKA_PHYSICS_MAX_COMPOUND_PARTS 8U
-#define HENKA_PHYSICS_CCD_MAX_PART_VISITS 262144U
 /* A compound is a union of spheres and oriented boxes. Child positions
  * and rotations are local to the parent; the parent must have positive
  * uniform scale. Child dimensions are unscaled local dimensions.
@@ -359,6 +358,8 @@ henka_result henka_physics_world_reset(henka_physics_world* world);
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);
 henka_result henka_physics_world_raycast(const henka_physics_world* world, henka_ray ray, float max_distance, uint32_t layer_mask, henka_physics_raycast_hit* out_hit);
+/* Debug geometry enumerates actual child shapes for compounds, repeating
+ * the owning body ID. Other colliders still contribute one shape. */
 size_t henka_physics_world_get_debug_shape_count(const henka_physics_world* world);
 henka_result henka_physics_world_get_debug_shape(const henka_physics_world* world, size_t index, henka_physics_debug_shape* out_shape);
 
