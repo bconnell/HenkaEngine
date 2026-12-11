@@ -449,3 +449,8 @@ Play can bind an existing caller-owned behavior runtime with caller-started life
 ### Runtime camera impulses (staging)
 
 The deterministic fixed-tick camera effect sampler supplies independent framebuffer-pixel shake amplitudes, seed/period, squared decay and a smooth temporary zoom pulse. Effects are derived from the continuous camera, never accumulated into follow state. Bounds and integer-pixel alignment are reapplied; continuous zoom pulses are explicitly rejected for pixel-aligned profiles. Play queues replacement/cancellation at the next successful tick and restores the base camera at expiry. Tests cover deterministic sampling, expiry at UINT64_MAX, zoom, pixel alignment, invalid combinations and a real Play effect. Native execution remains pending.
+
+
+### Actor-attached presentation (staging)
+
+Runtime-only attachments resolve stable object IDs to canonical scene handles before tick one. A particle emitter, visible point light or visible rectangular shadow blocker can follow a root sprite with a world-space XY offset. Candidate poses are derived from the same pending player/controller/convex movement, then particle geometry and the lighting frame are preflighted before the atomic scene commit. Light position and shadow bounds feed the existing actual fragment lighting path. Attached particles use translation with the current emitter, not world-space birth history; no rotation inheritance, soft shadows or normal maps are claimed. Authored source remains unchanged; queued render submissions must complete before another tick because lighting is borrowed. The existing Play fixture adds emitter attachment and duplicate-binding checks. Native execution pending.

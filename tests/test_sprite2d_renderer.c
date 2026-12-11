@@ -586,6 +586,9 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
         henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
         probe.fixed || henka_audio_system_get_active_voice_count(audio)) goto cleanup;
+    if (henka_play2d_attach_presentation(restart,graph_emitter,agent,(henka_vec2){0,0.25f})!=HENKA_SUCCESS ||
+        henka_play2d_attach_presentation(restart,graph_emitter,agent,(henka_vec2){0,0})!=HENKA_ERROR_INVALID_STATE)
+        goto cleanup;
     const henka_camera2d_effect camera_effect={123U,8U,4U,{8,6},0.25f};
     if (henka_play2d_camera_effect(restart,&camera_effect)!=HENKA_SUCCESS) goto cleanup;
     bool detoured=false;
@@ -604,8 +607,12 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     float pcm[8]={0};
     if (audio_events!=1U || henka_audio_system_get_active_voice_count(audio)!=1U ||
         henka_audio_system_mix(audio,pcm,4U)!=HENKA_SUCCESS || fabsf(pcm[0])<0.01f) goto cleanup;
-    henka_entity agent_entity;
-    henka_transform agent_transform;
+    henka_entity agent_entity,attached_entity;
+    henka_transform agent_transform,attached_transform;
+    if (henka_scene_document2d_entity(henka_play2d_projection(restart),graph_emitter,&attached_entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            attached_entity,&attached_transform)!=HENKA_SUCCESS ||
+        fabsf(attached_transform.position.x-4.5f)>0.001f || fabsf(attached_transform.position.y-0.75f)>0.001f) goto cleanup;
     if (!detoured || agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED ||
         fabsf(agent_status.motion.position.x-4.5f)>0.001f ||
         fabsf(agent_status.motion.position.y-0.5f)>0.001f ||

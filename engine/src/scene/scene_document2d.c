@@ -61,6 +61,8 @@ struct henka_scene_document2d
     size_t count, texture_count;
     bool has_parallax,lighting_enabled;
     henka_light2d_frame* lighting;
+    henka_scene_document_id point_ids[HENKA_LIGHT2D_MAX_POINTS];
+    henka_scene_document_id occluder_ids[HENKA_LIGHT2D_MAX_OCCLUDERS];
     size_t repeat_count;
     document2d_emitter* emitters;
     size_t emitter_count,particle_maximum;
@@ -205,11 +207,17 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
                 p->lighting_enabled=o.visible;
             }
             else if (o.visible && l->kind==HENKA_DOCUMENT_LIGHT2D_POINT)
+            {
+                p->point_ids[p->lighting->point_count]=o.id;
                 p->lighting->points[p->lighting->point_count++]=(henka_light2d_point){
                     position,l->radius,l->intensity,l->color,l->minimum_layer,l->maximum_layer,l->mask};
+            }
             else if (o.visible && l->kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER)
+            {
+                p->occluder_ids[p->lighting->occluder_count]=o.id;
                 p->lighting->occluders[p->lighting->occluder_count++]=(henka_light2d_occluder){
                     {position.x-l->half.x,position.y-l->half.y},{position.x+l->half.x,position.y+l->half.y},l->mask};
+            }
         }
         const henka_entity entity = henka_scene_create_entity_named(p->scene, o.name);
         if (entity == HENKA_INVALID_ENTITY) { result = HENKA_ERROR_OUT_OF_MEMORY; goto fail; }
