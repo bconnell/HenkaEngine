@@ -366,13 +366,16 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     bool own_map=false,own_tileset=false,own_graph=false,own_scene=false,ok=false,equal=false;
     bool began=false,stayed=false,ended=false,blocked=false,walking=false;
     FILE* reserved=NULL;
-    henka_scene_document_id layer,player,owner;
+    henka_scene_document_id layer,player,owner,tile_emitter,graph_emitter;
+    henka_entity tile_effect,graph_effect;
+    uint64_t last_tile_tick=0,last_graph_tick=0;
+    bool saw_tile_effect=false,saw_graph_effect=false;
     henka_scene_document_object o=henka_scene_document_object_default();
     henka_play2d_status status,prior;
     henka_camera2d_viewport size={viewport.width,viewport.height};
-    henka_sprite2d_item items[3];
-    henka_sprite2d_draw draws[3];
-    henka_sprite2d_batch batches[3];
+    henka_sprite2d_item items[8];
+    henka_sprite2d_draw draws[8];
+    henka_sprite2d_batch batches[8];
     size_t count=0U;
     int32_t x,y;
     if (!assets || henka_assets_load_texture_with_descriptor(assets,atlas_path,&descriptor,&atlas)!=HENKA_SUCCESS ||
@@ -420,12 +423,30 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     o.player2d.controller=(henka_controller2d_config){HENKA_CONTROLLER2D_TOP_DOWN,{0.2f,0.2f},6,60,0,0,10,1,0,0};
     o.player2d.initial_state=1;
     (void)snprintf(o.player2d.animation_path,sizeof(o.player2d.animation_path),"%s",graph_path);
-    if (henka_scene_document_add_object(d,&o,&player)!=HENKA_SUCCESS ||
+    if (henka_scene_document_add_object(d,&o,&player)!=HENKA_SUCCESS) goto cleanup;
+    o.player2d=(henka_scene_document_player2d){0};
+    o.particle2d_enabled=true;
+    o.particle2d=(henka_particle2d_config){.seed=77,.interval_ticks=1,.burst_count=2,
+        .lifetime_ticks=8,.duration_ticks=1,.velocity_min={-1,1},.velocity_max={1,3},
+        .start_scale=0.25f,.end_scale=0.5f,.end_alpha=0,.additive=true};
+    o.particle2d_activation=HENKA_PARTICLE2D_TRIGGER_BEGIN;o.particle2d_event_id=layer;
+    o.transform.position=(henka_vec3){1.5f,0.5f,0};o.sprite2d.layer=2;
+    if (henka_scene_document_add_object(d,&o,&tile_emitter)!=HENKA_SUCCESS) goto cleanup;
+    o.particle2d.burst_count=1;o.particle2d.additive=false;
+    o.particle2d_activation=HENKA_PARTICLE2D_GRAPH_ENTRY;o.particle2d_event_id=2U;
+    o.transform.position.x=-0.5f;
+    if (henka_scene_document_add_object(d,&o,&graph_emitter)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",scene_path)!=HENKA_SUCCESS ||
         henka_scene_document_load_file(loaded,".",scene_path)!=HENKA_SUCCESS ||
         henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
         henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick || status.player!=player ||
-        status.animation.state_id!=1U || status.motion.position.x!=-0.5f) goto cleanup;
+        status.animation.state_id!=1U || status.motion.position.x!=-0.5f ||
+        henka_scene_document2d_particle_tick(henka_play2d_projection(play))!=0 ||
+        henka_scene_document2d_max_items(henka_play2d_projection(play),&count)!=HENKA_SUCCESS || count!=8 ||
+        henka_scene_document2d_entity(henka_play2d_projection(play),tile_emitter,&tile_effect)!=HENKA_SUCCESS ||
+        henka_scene_document2d_entity(henka_play2d_projection(play),graph_emitter,&graph_effect)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(henka_play2d_projection(play),items,8,&count)!=HENKA_SUCCESS ||
+        count!=5 || items[1].visible || items[2].visible) goto cleanup;
     for (unsigned i=0U;i<120U;++i)
     {
         if (henka_play2d_step(play,(henka_controller2d_input){{1,0},false,false})!=HENKA_SUCCESS ||
@@ -433,36 +454,67 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         if (status.animation_event_count!=1U || status.animation_event.region_id!=status.animation_step.sample.region_id)
             goto cleanup;
         if (status.animation.state_id==2U) walking=true;
+        if (status.animation_step.transitioned && status.animation_step.current_id==2U) last_graph_tick=status.tick;
         if (status.motion.blocked_x) blocked=true;
         const henka_play2d_trigger_event* events=henka_play2d_trigger_events(play,&count);
         for (size_t j=0U;j<count;++j)
         {
             if (henka_scene_document2d_tile_cell(henka_play2d_projection(play),events[j].cell_id,&owner,&x,&y)!=HENKA_SUCCESS ||
                 owner!=layer || x!=1 || y!=0) goto cleanup;
-            if (events[j].kind==HENKA_PLAY2D_TRIGGER_BEGIN) began=true;
+            if (events[j].kind==HENKA_PLAY2D_TRIGGER_BEGIN) {began=true;last_tile_tick=status.tick;}
             if (events[j].kind==HENKA_PLAY2D_TRIGGER_STAY) stayed=true;
             if (events[j].kind==HENKA_PLAY2D_TRIGGER_END) ended=true;
         }
+        const size_t expected_tile=last_tile_tick && status.tick-last_tile_tick<8U?2U:0U;
+        const size_t expected_graph=last_graph_tick && status.tick-last_graph_tick<8U?1U:0U;
+        if (henka_scene_document2d_particle_tick(henka_play2d_projection(play))!=status.tick ||
+            henka_scene_document2d_collect(henka_play2d_projection(play),items,8,&count)!=HENKA_SUCCESS ||
+            count!=5U+expected_tile+expected_graph || items[1].visible || items[2].visible) goto cleanup;
+        size_t actual_tile=0,actual_graph=0;
+        for (size_t k=3;k<count-2U;++k)
+        {
+            if (items[k].entity_id==tile_effect && items[k].material_key==HENKA_SPRITE2D_MATERIAL_ADDITIVE) ++actual_tile;
+            else if (items[k].entity_id==graph_effect && items[k].material_key==HENKA_SPRITE2D_MATERIAL_ALPHA) ++actual_graph;
+            else goto cleanup;
+        }
+        if (actual_tile!=expected_tile || actual_graph!=expected_graph) goto cleanup;
+        if ((actual_tile && !saw_tile_effect) || (actual_graph && !saw_graph_effect))
+        {
+            if (henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,8,&count)!=HENKA_SUCCESS ||
+                !henka_engine_sprites2d_pending(engine) || henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS)
+                goto cleanup;
+        }
+        saw_tile_effect=saw_tile_effect || actual_tile!=0U;
+        saw_graph_effect=saw_graph_effect || actual_graph!=0U;
     }
-    if (!began || !stayed || !ended || !blocked || !walking ||
+    if (!began || !stayed || !ended || !blocked || !walking || !saw_tile_effect || !saw_graph_effect ||
         fabsf(status.motion.position.x-2.8f)>0.001f || status.animation.state_id!=1U)
         goto cleanup;
     henka_camera following;
     if (henka_scene_get_camera(henka_scene_document2d_scene(henka_play2d_projection(play)),&following)!=HENKA_SUCCESS ||
         following.position.x<=camera->position.x ||
-        henka_scene_document2d_collect(henka_play2d_projection(play),items,3,&count)!=HENKA_SUCCESS || count!=3U ||
+        henka_scene_document2d_collect(henka_play2d_projection(play),items,8,&count)!=HENKA_SUCCESS || count!=5U ||
         fabsf(items[0].world.position.x-status.motion.position.x)>0.001f ||
-        henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,3,&count)!=HENKA_SUCCESS ||
+        henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,8,&count)!=HENKA_SUCCESS ||
         henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
     prior=status;
     if (henka_play2d_step(play,(henka_controller2d_input){{2,0},false,false})==HENKA_SUCCESS ||
         henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick!=prior.tick ||
         status.motion.position.x!=prior.motion.position.x || status.animation.elapsed_ticks!=prior.animation.elapsed_ticks ||
+        henka_scene_document2d_particle_tick(henka_play2d_projection(play))!=prior.tick ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
         henka_play2d_create(loaded,assets,".",size,&restart)!=HENKA_SUCCESS ||
-        henka_play2d_get_status(restart,&status)!=HENKA_SUCCESS || status.tick || status.motion.position.x!=-0.5f)
+        henka_play2d_get_status(restart,&status)!=HENKA_SUCCESS || status.tick || status.motion.position.x!=-0.5f ||
+        henka_scene_document2d_particle_tick(henka_play2d_projection(restart))!=0 ||
+        henka_scene_document2d_collect(henka_play2d_projection(restart),items,8,&count)!=HENKA_SUCCESS || count!=5)
         goto cleanup;
-    if (henka_scene_document_get_object(loaded,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    if (henka_scene_document_get_object(loaded,graph_emitter,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.particle2d_event_id=UINT64_MAX;
+    if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
+        henka_play2d_create(loaded,assets,".",size,&rejected)==HENKA_SUCCESS || rejected) goto cleanup;
+    o.particle2d_event_id=2U;
+    if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(loaded,player,&o)!=HENKA_SUCCESS) goto cleanup;
     (void)snprintf(o.player2d.animation_path,sizeof(o.player2d.animation_path),"%s","assets/__missing_player__.hag2");
     if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
         henka_play2d_create(loaded,assets,".",size,&rejected)==HENKA_SUCCESS || rejected) goto cleanup;
@@ -699,6 +751,25 @@ int main(void)
             outside[0]!=outside_before[0] || outside[1]!=outside_before[1] || outside[2]!=outside_before[2])
             goto cleanup;
     }
+    failure="additive blend readback and alpha restoration";
+    /* The upper green sprite overlaps a fully opaque red sprite. Additive
+     * preserves red while contributing green, unlike normal alpha. */
+    items[2].material_key=HENKA_SPRITE2D_MATERIAL_ADDITIVE;
+    if (henka_sprite2d_prepare(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},
+        items,3,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
+        frame.draw_count!=3 || frame.batch_count!=2) goto cleanup;
+    henka_renderer_clear_frame(engine->renderer);
+    if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS ||
+        !read_rgb(viewport.x+viewport.width/4,height/2,mixed) ||
+        mixed[0]<245 || mixed[1]<115 || mixed[1]>200) goto cleanup;
+    items[2].material_key=HENKA_SPRITE2D_MATERIAL_ALPHA;
+    if (henka_sprite2d_prepare(&camera,(henka_camera2d_viewport){viewport.width,viewport.height},
+        items,3,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
+        frame.batch_count!=1) goto cleanup;
+    henka_renderer_clear_frame(engine->renderer);
+    if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&frame)!=HENKA_SUCCESS ||
+        !read_rgb(viewport.x+viewport.width/4,height/2,mixed) ||
+        mixed[0]<115 || mixed[0]>200 || mixed[1]<115 || mixed[1]>200) goto cleanup;
     failure="end frame";
     if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
     frame_active=false;
