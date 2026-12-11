@@ -620,7 +620,7 @@ henka_result henka_character_controller_prepare_step(
             {
                 const henka_vec3 up=henka_quat_rotate_vec3(support_state.transform.rotation,
                     (henka_vec3){0,1,0});
-                if (up.x==0 && up.z==0 && fabsf(up.y)==1)
+                if (up.x==0 && up.z==0 && fabsf(up.y)>0.99999f)
                 {
                     const double x=(double)body_state.transform.position.x+body_state.collider.offset.x-
                         support_state.transform.position.x-support_state.collider.offset.x;
