@@ -10,12 +10,18 @@ struct henka_play2d
     henka_animation2d_graph graph;
     henka_animation2d_asset_storage graph_storage;
     henka_play2d_status status;
+    henka_physics2d_box* triggers;
+    size_t trigger_count,overlap_count,event_count;
+    uint64_t *overlaps,*next_overlaps;
+    henka_play2d_trigger_event *events,*next_events;
 };
 
 void henka_play2d_destroy(henka_play2d* p)
 {
     if (!p) return;
     henka_scene_document2d_destroy(p->projection);
+    henka_free(p->next_events);henka_free(p->events);
+    henka_free(p->next_overlaps);henka_free(p->overlaps);henka_free(p->triggers);
     henka_free(p->graph_storage.transitions);
     henka_free(p->graph_storage.frames);
     henka_free(p->graph_storage.states);
@@ -40,6 +46,66 @@ henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewpor
     const henka_result r=henka_scene_document2d_resize(p->projection,viewport);
     if (r==HENKA_SUCCESS) p->viewport=viewport;
     return r;
+}
+
+const henka_play2d_trigger_event* henka_play2d_trigger_events(const henka_play2d* p,size_t* count)
+{
+    if (!count) return NULL;
+    *count=p?p->event_count:0U;
+    return p?p->events:NULL;
+}
+
+static int compare_trigger(const void* a,const void* b)
+{
+    const uint64_t x=((const henka_physics2d_box*)a)->id,y=((const henka_physics2d_box*)b)->id;
+    return x<y?-1:x>y?1:0;
+}
+
+static henka_result play_prepare_triggers(henka_play2d* p)
+{
+    const henka_scene_document2d* scene=p->projection;
+    for (size_t i=0U;i<scene->tile_box_count;++i)
+        if (scene->tile_boxes[i].trigger) ++p->trigger_count;
+    const size_t n=p->trigger_count;
+    if (!n) return HENKA_SUCCESS;
+    p->triggers=henka_calloc(n,sizeof(*p->triggers));
+    p->overlaps=henka_calloc(n,sizeof(*p->overlaps));
+    p->next_overlaps=henka_calloc(n,sizeof(*p->next_overlaps));
+    p->events=henka_calloc(n,sizeof(*p->events));
+    p->next_events=henka_calloc(n,sizeof(*p->next_events));
+    if (!p->triggers || !p->overlaps || !p->next_overlaps || !p->events || !p->next_events)
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    size_t at=0U;
+    for (size_t i=0U;i<scene->tile_box_count;++i)
+        if (scene->tile_boxes[i].trigger) p->triggers[at++]=scene->tile_boxes[i];
+    qsort(p->triggers,n,sizeof(*p->triggers),compare_trigger);
+    return HENKA_SUCCESS;
+}
+
+static henka_result play_trigger_candidate(henka_play2d* p,henka_vec2 position,size_t* overlap_count,size_t* event_count)
+{
+    *overlap_count=0U;*event_count=0U;
+    if (!p->trigger_count) return HENKA_SUCCESS;
+    henka_result r=henka_physics2d_overlap_box(p->triggers,p->trigger_count,position,
+        p->authored.controller.half,p->authored.controller.mask,p->next_overlaps,p->trigger_count,overlap_count);
+    if (r!=HENKA_SUCCESS) return r;
+    size_t i=0U,j=0U;
+    while (i<p->overlap_count || j<*overlap_count)
+    {
+        henka_play2d_trigger_event event;
+        if (j==*overlap_count || (i<p->overlap_count && p->overlaps[i]<p->next_overlaps[j]))
+            event=(henka_play2d_trigger_event){p->overlaps[i++],HENKA_PLAY2D_TRIGGER_END};
+        else if (i==p->overlap_count || p->next_overlaps[j]<p->overlaps[i])
+            event=(henka_play2d_trigger_event){p->next_overlaps[j++],HENKA_PLAY2D_TRIGGER_BEGIN};
+        else
+        {
+            event=(henka_play2d_trigger_event){p->overlaps[i++],HENKA_PLAY2D_TRIGGER_STAY};
+            ++j;
+        }
+        if (*event_count>=p->trigger_count) return HENKA_ERROR_INVALID_STATE;
+        p->next_events[(*event_count)++]=event;
+    }
+    return HENKA_SUCCESS;
 }
 
 static henka_result play_region(const henka_play2d* p,uint64_t region,henka_scene_sprite2d* sprite)
@@ -153,6 +219,7 @@ henka_result henka_play2d_create(const henka_scene_document* document,
         p->status.controller.grounded=c->mode==HENKA_CONTROLLER2D_PLATFORMER && p->status.motion.grounded;
         p->status.animation_flags=play_flags(&p->status.controller,&p->status.motion,c->mode);
     }
+    if (r==HENKA_SUCCESS) r=play_prepare_triggers(p);
     if (r==HENKA_SUCCESS) r=play_graph_load(p,root);
     if (r!=HENKA_SUCCESS) {henka_play2d_destroy(p);return r;}
     *out=p;return HENKA_SUCCESS;
@@ -197,8 +264,15 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
         if (r!=HENKA_SUCCESS) return r;
         follow=&camera;
     }
+    size_t overlaps,events;
+    r=play_trigger_candidate(p,planar.position,&overlaps,&events);
+    if (r!=HENKA_SUCCESS) return r;
     r=henka_scene_apply_player2d_frame(scene,p->entity,&transform,&sprite,follow);
     if (r!=HENKA_SUCCESS) return r;
+    uint64_t* old_overlaps=p->overlaps;
+    p->overlaps=p->next_overlaps;p->next_overlaps=old_overlaps;p->overlap_count=overlaps;
+    henka_play2d_trigger_event* old_events=p->events;
+    p->events=p->next_events;p->next_events=old_events;p->event_count=events;
     ++next.tick;
     p->status=next;
     return HENKA_SUCCESS;

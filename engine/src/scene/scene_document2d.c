@@ -6,6 +6,7 @@
 #include <henka/animation2d_asset.h>
 #include "scene_internal.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct document2d_entry

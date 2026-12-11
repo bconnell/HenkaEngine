@@ -84,6 +84,17 @@ henka_result henka_scene_document2d_submit(henka_engine* engine,
 #define HENKA_PLAY2D_FALLING UINT32_C(16)
 #define HENKA_PLAY2D_BLOCKED UINT32_C(32)
 typedef struct henka_play2d henka_play2d;
+typedef enum henka_play2d_trigger_kind {
+    HENKA_PLAY2D_TRIGGER_BEGIN=0,HENKA_PLAY2D_TRIGGER_STAY,HENKA_PLAY2D_TRIGGER_END
+} henka_play2d_trigger_kind;
+typedef struct henka_play2d_trigger_event {
+    uint64_t cell_id;
+    henka_play2d_trigger_kind kind;
+} henka_play2d_trigger_event;
+/* Last successful tick's final-pose trigger overlaps, in stable cell-ID order.
+ * Starts with no events at tick zero; no swept trigger crossings are claimed.
+ * Borrowed until the next successful tick or destruction. */
+const henka_play2d_trigger_event* henka_play2d_trigger_events(const henka_play2d* play,size_t* count);
 typedef struct henka_play2d_status {
     uint64_t tick;
     henka_scene_document_id player;
