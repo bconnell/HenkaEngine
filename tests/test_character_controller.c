@@ -494,6 +494,48 @@ static void henka_test_character_controller_follows_kinematic_platform(void)
     henka_physics_world_destroy(world);
 }
 
+static void henka_test_character_controller_rotating_flat_platform(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id platform;
+    henka_character_controller* controller=NULL;
+    henka_character_controller_state state;
+    henka_physics_body_desc body={0};
+    body.type=HENKA_PHYSICS_BODY_KINEMATIC;
+    body.transform=henka_transform_identity();
+    body.collider=henka_physics_collider_oriented_box((henka_vec3){4,0.5f,4});
+    body.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_angular_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.025f)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&body,&platform)==HENKA_SUCCESS);
+    henka_character_controller_desc desc=henka_test_character_controller_desc();
+    desc.transform.position=(henka_vec3){2,1.75f,0};
+    HENKA_TEST_ASSERT(henka_character_controller_create(w,&desc,&controller)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_get_state(controller,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_material(w,state.body,(henka_physics_material){0,0,0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_prepare_step(controller)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(controller)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_get_state(controller,&state)==HENKA_SUCCESS && state.grounded);
+    HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(w,platform,(henka_vec3){0.5f,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_angular_velocity(w,platform,(henka_vec3){0,1.57079632679f,0})==HENKA_SUCCESS);
+    for (size_t i=0;i<40;++i)
+    {
+        HENKA_TEST_ASSERT(henka_character_controller_prepare_step(controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_get_state(controller,&state)==HENKA_SUCCESS && state.grounded);
+    }
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,0.5f,0.002f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.z,-2,0.002f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.y,1.75f,0.001f);
+    HENKA_TEST_ASSERT(henka_character_controller_destroy(controller)==HENKA_SUCCESS);
+    henka_physics_world_destroy(w);
+}
+
 #define HENKA_TEST_ASSERT_GOTO_CLEANUP(condition) \
     do \
     { \
@@ -1346,6 +1388,7 @@ void henka_test_character_controller(void)
     henka_test_character_controller_slides_along_wall();
     henka_test_character_controller_traverses_walkable_slope();
     henka_test_character_controller_follows_kinematic_platform();
+    henka_test_character_controller_rotating_flat_platform();
     henka_test_character_controller_vertical_platform_velocity();
     henka_test_character_controller_preserves_kinematic_slope_climb();
     henka_test_character_controller_follows_vertical_kinematic_platform();
