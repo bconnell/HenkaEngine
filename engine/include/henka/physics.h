@@ -244,14 +244,15 @@ henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka
 henka_result henka_physics_world_step(henka_physics_world* world, float delta_seconds);
 henka_result henka_physics_world_step_fixed(henka_physics_world* world);
 /* Optional translational continuous collision detection for existing
- * sphere, upright capsule, AABB and plane shapes. Default false.
- * Heightfield/triangle mesh pairs retain their legacy discrete response;
+ * sphere, upright capsule, AABB, static plane and static triangle mesh
+ * pairs. Default false. Heightfields retain legacy discrete response;
  * rotating geometry is not swept. A bounded impact budget rejects an
  * unconverged fixed step without publishing any candidate state.
  * Swept contacts are observed by the existing event history; the contact
  * array describes the final pose, including touching primitive pairs. */
 #define HENKA_PHYSICS_CCD_MAX_BODY_SLOTS 256U
 #define HENKA_PHYSICS_CCD_MAX_IMPACTS 32U
+#define HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS 262144U
 henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled);
 bool henka_physics_world_get_continuous_collision(const henka_physics_world* world);
 typedef struct henka_physics_sweep_hit
