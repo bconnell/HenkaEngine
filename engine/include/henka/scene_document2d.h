@@ -261,22 +261,29 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d
 
 /* The dedicated runtime and its already-bound script backends are caller-owned.
  * Attach before the first tick; the caller starts/stops lifecycle instances
- * and supplies host dispatch. Play dispatches fixed update, then player
- * tile trigger signals. Signals identify the persistent tile-layer object.
+ * and supplies host dispatch. Play dispatches fixed update, player and
+ * independent controller tile triggers, then convex collision/trigger
+ * signals in solver order. Tile contacts identify persistent layer objects.
+ * The entire tick is refused before commit when the signal budget would
+ * be exceeded; events are never silently discarded.
  * Callbacks may not reenter, mutate or destroy the Play session. Dispatch
  * errors are reported separately; a committed physics tick is never retried. */
+#define HENKA_PLAY2D_MAX_BEHAVIOR_SIGNALS 4096U
 henka_result henka_play2d_bind_behaviors(henka_play2d* play,henka_script_behavior_runtime* runtime);
 
 #define HENKA_PLAY2D_MAX_AUDIO_CUES 16U
 typedef enum henka_play2d_audio_event {
     HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER=0,HENKA_PLAY2D_AUDIO_GRAPH_ENTRY,
-    HENKA_PLAY2D_AUDIO_NAV_ARRIVAL
+    HENKA_PLAY2D_AUDIO_NAV_ARRIVAL,HENKA_PLAY2D_AUDIO_CONTROLLER_TRIGGER,
+    HENKA_PLAY2D_AUDIO_BODY_CONTACT,HENKA_PLAY2D_AUDIO_BODY_TRIGGER
 } henka_play2d_audio_event;
 typedef struct henka_play2d_audio_cue {
     henka_scene_document_id source;
     henka_scene_document_id emitter;
     henka_play2d_audio_event event;
-    uint64_t event_id; /* 0 matches any cell/state; arrival requires 0. */
+    /* 0 matches any. Tile cues match cell ID, graph cues state ID,
+     * body cues the other persistent object/layer ID; arrival requires 0. */
+    uint64_t event_id;
     const henka_audio_clip* clip;
     henka_audio_voice_desc voice; /* Non-looping only. */
 } henka_play2d_audio_cue;
