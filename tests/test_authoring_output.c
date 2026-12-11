@@ -4,18 +4,18 @@
 static unsigned flush_calls, close_calls;
 static int flush_result, close_result;
 static FILE* expected;
-static bool stream_match;
+static bool stream_match, real_io;
 static int test_flush(FILE* file)
 {
     ++flush_calls;
     stream_match = stream_match && file == expected;
-    return flush_result;
+    return real_io ? fflush(file) : flush_result;
 }
 static int test_close(FILE* file)
 {
     ++close_calls;
     stream_match = stream_match && file == expected;
-    return close_result;
+    return real_io ? fclose(file) : close_result;
 }
 
 #define fflush test_flush
@@ -29,7 +29,12 @@ static int test_close(FILE* file)
 int main(void)
 {
     /* Use an actual stream identity. The service doubles never consume it. */
-    FILE* file = tmpfile();
+    FILE* file = NULL;
+#ifdef _WIN32
+    CHECK(tmpfile_s(&file) == 0);
+#else
+    file = tmpfile();
+#endif
     CHECK(file != NULL);
     expected = file;
     stream_match = true;
@@ -48,7 +53,10 @@ int main(void)
     }
     flush_calls = close_calls = 0U;
     CHECK(!authoring_output_finish(NULL, true) && !flush_calls && !close_calls);
-    CHECK(fclose(file) == 0);
-    puts("Authoring output: 80000 write/flush/close outcomes and null stream passed");
+    real_io = true;
+    CHECK(fputs("owned temporary stream", file) >= 0);
+    CHECK(authoring_output_finish(file, true));
+    CHECK(flush_calls == 1U && close_calls == 1U && stream_match);
+    puts("Authoring output: 80000 write/flush/close outcomes, null stream and real stdio passed");
     return 0;
 }
