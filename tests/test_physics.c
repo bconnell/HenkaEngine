@@ -3122,6 +3122,51 @@ static void henka_test_physics_contact_patch(void)
         }
 }
 
+/* Separated feet share the parent's inertia. Supporting either one
+ * alone creates a spurious torque on a symmetric vertical impact. */
+static void henka_test_physics_compound_support_patch(void)
+{
+    for (unsigned shape=0;shape<2;++shape)
+        for (unsigned surface=0;surface<2;++surface)
+        {
+            henka_physics_world* w=NULL;
+            henka_physics_body_id ground,body;
+            henka_physics_body_state state;
+            HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.05f)==HENKA_SUCCESS);
+            henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                surface?henka_physics_collider_oriented_box((henka_vec3){4,0.5f,4}):
+                    henka_physics_collider_plane((henka_vec3){0,1,0},0),
+                (henka_vec3){0,surface?-0.5f:0,0});
+            desc.material=(henka_physics_material){0,0,0,0,0};
+            HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&ground)==HENKA_SUCCESS);
+            henka_physics_compound_part parts[2]={0};
+            for (size_t i=0;i<2;++i)
+            {
+                parts[i].shape=shape?HENKA_PHYSICS_SHAPE_ORIENTED_BOX:HENKA_PHYSICS_SHAPE_SPHERE;
+                parts[i].position.x=i?1.5f:-1.5f;
+                parts[i].rotation=henka_quat_identity();
+                parts[i].radius=0.5f;
+                parts[i].half_extents=(henka_vec3){0.5f,0.5f,0.5f};
+            }
+            henka_physics_collider_desc collider;
+            HENKA_TEST_ASSERT(henka_physics_collider_compound(parts,2,&collider)==HENKA_SUCCESS);
+            desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,collider,(henka_vec3){0,0.65f,0});
+            desc.linear_velocity.y=-4;
+            desc.material=(henka_physics_material){0,0,0,0,0};
+            HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(state.grounded && fabsf(state.linear_velocity.y)<0.04f);
+            HENKA_TEST_ASSERT(fabsf(state.angular_velocity.x)<0.04f && fabsf(state.angular_velocity.z)<0.04f);
+            HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,ground,body)==1U);
+            size_t count=0;
+            HENKA_TEST_ASSERT(henka_physics_world_get_contacts(w,&count)!=NULL && count==1U);
+            henka_physics_world_destroy(w);
+        }
+}
+
 static void henka_test_physics_compound(void)
 {
     henka_physics_compound_part parts[2]={0};
@@ -3391,6 +3436,7 @@ void henka_test_physics(void)
     henka_test_physics_compound_mixed();
     henka_test_physics_oriented_box();
     henka_test_physics_contact_patch();
+    henka_test_physics_compound_support_patch();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_coupled_ground_joint();
