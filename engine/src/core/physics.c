@@ -3397,6 +3397,8 @@ henka_result henka_physics_world_sweep_body(const henka_physics_world* w,
 static bool physics_ccd_resolve(henka_physics_body_record* a,henka_physics_body_record* b,
     const henka_physics_contact* contact)
 {
+    if (a->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX || b->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        return physics_obb_resolve(a,b,contact);
     const henka_vec3 va=a->state.linear_velocity,vb=b->state.linear_velocity;
     if (a->state.type==HENKA_PHYSICS_BODY_STATIC) a->state.linear_velocity=(henka_vec3){0,0,0};
     if (b->state.type==HENKA_PHYSICS_BODY_STATIC) b->state.linear_velocity=(henka_vec3){0,0,0};
@@ -3715,6 +3717,7 @@ static henka_result henka_physics_simulate_candidate(
         if (body->state.type == HENKA_PHYSICS_BODY_DYNAMIC)
         {
             henka_vec3 acceleration;
+            henka_vec3 angular_acceleration;
             henka_vec3 velocity;
             double linear_factor = 1.0 -
                 (double)body->state.material.linear_damping *
@@ -3724,6 +3727,10 @@ static henka_result henka_physics_simulate_candidate(
                     (double)delta_seconds;
             linear_factor = fmax(0.0, fmin(1.0, linear_factor));
             angular_factor = fmax(0.0, fmin(1.0, angular_factor));
+            if (!(body->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
+                    physics_obb_inverse_inertia(&body->state,body->torque,&angular_acceleration):
+                    henka_physics_try_scale_vec3(body->torque,inverse_mass,&angular_acceleration)))
+                return HENKA_ERROR_NUMERIC_RANGE;
             if (!henka_physics_try_vec3(
                     (double)world->gravity.x + (double)body->force.x * inverse_mass,
                     (double)world->gravity.y + (double)body->force.y * inverse_mass,
@@ -3740,8 +3747,8 @@ static henka_result henka_physics_simulate_candidate(
                     &body->state.linear_velocity) ||
                 !henka_physics_try_add_scaled_vec3(
                     body->state.angular_velocity,
-                    body->torque,
-                    inverse_mass * (double)delta_seconds,
+                    angular_acceleration,
+                    (double)delta_seconds,
                     &velocity) ||
                 !henka_physics_try_scale_vec3(
                     velocity,
@@ -3889,7 +3896,7 @@ static henka_result henka_physics_simulate_candidate(
                     {
                         b->state.grounded = true;
                     }
-                    if (!(world->continuous_collision?physics_ccd_resolve(a,b,&contact):henka_physics_resolve_contact(a, b, &contact)) ||
+                    if (!((oriented || world->continuous_collision)?physics_ccd_resolve(a,b,&contact):henka_physics_resolve_contact(a, b, &contact)) ||
                         !henka_physics_body_candidate_valid(a) ||
                         !henka_physics_body_candidate_valid(b))
                     {
@@ -4824,8 +4831,9 @@ henka_result henka_physics_body_apply_torque(
     }
 
     inverse_mass = henka_physics_inverse_mass(&record->state);
-    angular_acceleration = henka_vec3_scale(accumulated_torque, inverse_mass);
-    if (!henka_physics_is_finite_vec3(angular_acceleration))
+    if (!(record->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
+            physics_obb_inverse_inertia(&record->state,accumulated_torque,&angular_acceleration):
+            henka_physics_try_scale_vec3(accumulated_torque,inverse_mass,&angular_acceleration)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }

@@ -2946,8 +2946,51 @@ static void henka_test_physics_continuous_heightfield(void)
     henka_physics_world_destroy(w);
 }
 
+static void henka_test_physics_oriented_box(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id box,body;
+    henka_physics_body_state state;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_oriented_box((henka_vec3){2,1,0.25f}),(henka_vec3){0,0,0});
+    desc.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},1.57079632679f);
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&box)==HENKA_SUCCESS);
+    henka_physics_raycast_hit ray;
+    HENKA_TEST_ASSERT(henka_physics_world_raycast(w,(henka_ray){{-5,0,0},{1,0,0}},10,1,&ray)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(ray.hit && ray.body==box && fabsf(ray.distance-4.75f)<0.0001f && ray.normal.x<-0.99f);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_capsule(0.25f,0.5f),(henka_vec3){-5,0,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};desc.linear_velocity.x=100;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    henka_physics_sweep_hit hit;
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit && fabs(hit.fraction-0.45)<1e-6 && hit.normal.x<-0.99f);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,-0.5f,0.0002f);
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(w,body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(w,box)==HENKA_SUCCESS);
+    /* A torque on a 2 x 4 x 6 box of mass one about Z has I=5/3. */
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_oriented_box((henka_vec3){1,2,3}),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&box)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_apply_torque(w,box,(henka_vec3){0,0,10})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,box,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.angular_velocity.z,0.6f,0.00001f);
+    HENKA_TEST_ASSERT(fabsf(state.transform.rotation.z)>0.02f);
+    henka_physics_world_destroy(w);
+}
+
 void henka_test_physics(void)
 {
+    henka_test_physics_oriented_box();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_joint_capacity();

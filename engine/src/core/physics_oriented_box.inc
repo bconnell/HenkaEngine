@@ -418,3 +418,94 @@ static bool physics_obb_raycast(const physics_obb* box,henka_ray ray,float max_d
     double n[3];physics_obb_world(box,inside?far_n:near_n,n);
     return henka_physics_try_float(time,distance) && henka_physics_try_vec3(n[0],n[1],n[2],normal);
 }
+
+/* The shape inertia is defined about the collider center; the legacy
+ * world-space offset is retained. Apply the diagonal local tensor in
+ * world coordinates. */
+static bool physics_obb_inverse_inertia(const henka_physics_body_state* body,henka_vec3 torque,henka_vec3* out)
+{
+    physics_obb box;
+    if (!physics_obb_build(body,&box)) return false;
+    const double inverse=henka_physics_inverse_mass(body);
+    const double world[3]={torque.x,torque.y,torque.z};
+    double local[3],result[3];physics_obb_local(&box,world,local);
+    for (size_t i=0;i<3U;++i)
+    {
+        const double a=box.half[(i+1U)%3U],b=box.half[(i+2U)%3U];
+        local[i]*=3*inverse/(a*a+b*b);
+    }
+    physics_obb_world(&box,local,result);
+    return henka_physics_try_vec3(result[0],result[1],result[2],out);
+}
+
+static bool physics_joint_inverse_inertia(const henka_physics_body_state* b,henka_vec3 axis,henka_vec3* out);
+
+static double physics_contact_dot(henka_vec3 a,henka_vec3 b)
+{
+    return (double)a.x*b.x+(double)a.y*b.y+(double)a.z*b.z;
+}
+
+static henka_vec3 physics_contact_velocity(const henka_physics_body_state* body,henka_vec3 arm)
+{
+    if (body->type==HENKA_PHYSICS_BODY_STATIC) return (henka_vec3){0,0,0};
+    return henka_vec3_add(body->linear_velocity,henka_vec3_cross(body->angular_velocity,arm));
+}
+
+static bool physics_obb_impulse(henka_physics_body_state* a,henka_physics_body_state* b,
+    henka_vec3 ra,henka_vec3 rb,henka_vec3 direction,double desired,double cap,double* applied)
+{
+    const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
+    const henka_vec3 ja=henka_vec3_cross(ra,direction),jb=henka_vec3_cross(rb,direction);
+    henka_vec3 ia,ib,va,vb,wa,wb;
+    if (!physics_joint_inverse_inertia(a,ja,&ia) || !physics_joint_inverse_inertia(b,jb,&ib)) return false;
+    const double k=ma+mb+physics_contact_dot(ja,ia)+physics_contact_dot(jb,ib);
+    if (!isfinite(k) || k<=0 || !isfinite(desired)) return false;
+    const double impulse=fmax(-cap,fmin(cap,desired/k));
+    if (!henka_physics_try_add_scaled_vec3(a->linear_velocity,direction,-impulse*ma,&va) ||
+        !henka_physics_try_add_scaled_vec3(b->linear_velocity,direction,impulse*mb,&vb) ||
+        !henka_physics_try_add_scaled_vec3(a->angular_velocity,ia,-impulse,&wa) ||
+        !henka_physics_try_add_scaled_vec3(b->angular_velocity,ib,impulse,&wb)) return false;
+    a->linear_velocity=va;b->linear_velocity=vb;a->angular_velocity=wa;b->angular_velocity=wb;
+    *applied=impulse;return true;
+}
+
+static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_body_record* second,
+    const henka_physics_contact* contact)
+{
+    henka_physics_body_state* a=&first->state,*b=&second->state;
+    const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
+    if (contact->is_trigger || ma+mb<=0) return true;
+    const henka_vec3 n=contact->normal;
+    const henka_vec3 ra=henka_vec3_subtract(contact->point,henka_physics_collider_center(a));
+    const henka_vec3 rb=henka_vec3_subtract(contact->point,henka_physics_collider_center(b));
+    henka_vec3 relative=henka_vec3_subtract(physics_contact_velocity(b,rb),physics_contact_velocity(a,ra));
+    const double speed=physics_contact_dot(relative,n);
+    if (!isfinite(speed)) return false;
+    const double correction=fmax(0,(double)contact->penetration-0.001)*0.75/(ma+mb);
+    henka_vec3 pa,pb;
+    if (!henka_physics_try_add_scaled_vec3(a->transform.position,n,-correction*ma,&pa) ||
+        !henka_physics_try_add_scaled_vec3(b->transform.position,n,correction*mb,&pb)) return false;
+    a->transform.position=pa;b->transform.position=pb;
+    if (speed>=0) return true;
+    const double restitution=fmax(a->material.restitution,b->material.restitution);
+    double impulse;
+    if (!physics_obb_impulse(a,b,ra,rb,n,-(1+restitution)*speed,DBL_MAX,&impulse)) return false;
+    relative=henka_vec3_subtract(physics_contact_velocity(b,rb),physics_contact_velocity(a,ra));
+    const double normal_speed=physics_contact_dot(relative,n);
+    henka_vec3 tangent;
+    if (!henka_physics_try_add_scaled_vec3(relative,n,-normal_speed,&tangent)) return false;
+    const double length=hypot(hypot(tangent.x,tangent.y),tangent.z);
+    if (length<=1e-6) return true;
+    if (!henka_physics_try_scale_vec3(tangent,1/length,&tangent)) return false;
+    /* Compute static-friction demand before choosing the Coulomb bound. */
+    const henka_vec3 ja=henka_vec3_cross(ra,tangent),jb=henka_vec3_cross(rb,tangent);
+    henka_vec3 ia,ib;
+    if (!physics_joint_inverse_inertia(a,ja,&ia) || !physics_joint_inverse_inertia(b,jb,&ib)) return false;
+    const double k=ma+mb+physics_contact_dot(ja,ia)+physics_contact_dot(jb,ib);
+    if (!isfinite(k) || k<=0) return false;
+    const double limit_static=sqrt((double)a->material.static_friction*b->material.static_friction)*impulse;
+    const double limit_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction)*impulse;
+    double friction;
+    return physics_obb_impulse(a,b,ra,rb,tangent,-length,
+        length/k<=limit_static?limit_static:limit_dynamic,&friction);
+}
