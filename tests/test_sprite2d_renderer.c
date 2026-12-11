@@ -114,6 +114,113 @@ cleanup:
     return ok;
 }
 
+/* Persisted composition must use real H2TM bytes and the existing atlas cache. */
+static bool check_document2d_layers(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
+{
+    const char* layer_path="tile-document-projection.regression.h2tm";
+    const char* scene_path="tile-document-projection.regression.hscene";
+    const char* atlas_path="assets/textures/cube_albedo.png";
+    henka_scene_document* document=NULL;
+    henka_scene_document* loaded=NULL;
+    henka_scene_document2d* projection=NULL;
+    henka_scene_document2d* rejected=NULL;
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_texture* atlas=NULL;
+    henka_texture_info info;
+    henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
+    descriptor.min_filter=descriptor.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
+    henka_tilemap2d map;
+    henka_tilemap2d_chunk chunks[1];
+    uint8_t wire[64];
+    henka_scene_document_object o=henka_scene_document_object_default();
+    henka_scene_document_id first,second,sprite,owner;
+    henka_sprite2d_item items[5];
+    henka_sprite2d_draw draws[5];
+    henka_sprite2d_batch batches[5];
+    size_t count=0U;
+    int32_t x,y;
+    bool owns_layer=false,owns_scene=false,ok=false,equal=false;
+    FILE* reserved=NULL;
+    const henka_camera2d_viewport size={viewport.width,viewport.height};
+    if (!assets || henka_tilemap2d_init(&map,chunks,1U)!=HENKA_SUCCESS ||
+        henka_tilemap2d_set(&map,0,0,1U)!=HENKA_SUCCESS ||
+        henka_tilemap2d_set(&map,1,0,1U)!=HENKA_SUCCESS ||
+        henka_tilemap2d_create_file(&map,".",layer_path,wire,sizeof(wire))!=HENKA_SUCCESS)
+        goto cleanup;
+    owns_layer=true;
+    if (fopen_s(&reserved,scene_path,"wbx")!=0 || !reserved) goto cleanup;
+    owns_scene=true;
+    {const int status=fclose(reserved);reserved=NULL;if (status!=0) goto cleanup;}
+    if (henka_scene_document_create(&document)!=HENKA_SUCCESS ||
+        henka_scene_document_create(&loaded)!=HENKA_SUCCESS ||
+        henka_scene_document_set_camera(document,camera)!=HENKA_SUCCESS ||
+        henka_assets_load_texture_with_descriptor(assets,atlas_path,&descriptor,&atlas)!=HENKA_SUCCESS ||
+        henka_texture_get_info(atlas,&info)!=HENKA_SUCCESS || !info.backend_ready ||
+        info.fallback_alias || info.width<=0 || info.height<=0) goto cleanup;
+    o.tilemap2d.enabled=true;
+    (void)snprintf(o.tilemap2d.layer_path,sizeof(o.tilemap2d.layer_path),"%s",layer_path);
+    (void)snprintf(o.tilemap2d.atlas_path,sizeof(o.tilemap2d.atlas_path),"%s",atlas_path);
+    o.tilemap2d.tile_width=o.tilemap2d.texture_width=(uint32_t)info.width;
+    o.tilemap2d.tile_height=o.tilemap2d.texture_height=(uint32_t)info.height;
+    o.transform.position.x=-1.0f;o.transform.position.y=-0.5f;
+    if (henka_scene_document_add_object(document,&o,&first)!=HENKA_SUCCESS) goto cleanup;
+    o.visible=false;o.tilemap2d.layer=1;
+    if (henka_scene_document_add_object(document,&o,&second)!=HENKA_SUCCESS) goto cleanup;
+    o=henka_scene_document_object_default();
+    o.sprite2d.enabled=true;o.sprite2d.descriptor=descriptor;
+    (void)snprintf(o.sprite2d.atlas_path,sizeof(o.sprite2d.atlas_path),"%s",atlas_path);
+    o.sprite2d.region=(henka_sprite2d_region){(uint32_t)info.width,(uint32_t)info.height,0U,0U,
+        (uint32_t)info.width,(uint32_t)info.height,(float)info.width,
+        {0.5f,0.5f},false,false,descriptor.vertical_flip};
+    o.sprite2d.tint=(henka_vec4){1,1,1,1};o.sprite2d.layer=2;
+    if (henka_scene_document_add_object(document,&o,&sprite)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(document,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(document,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document2d_create(loaded,assets,size,&rejected)==HENKA_SUCCESS || rejected ||
+        henka_scene_document2d_create_with_root(loaded,assets,".",size,&projection)!=HENKA_SUCCESS ||
+        henka_scene_document2d_tile_count(projection)!=4U ||
+        henka_scene_document2d_textures(projection,&count)==NULL || count!=1U ||
+        henka_scene_document2d_collect(projection,NULL,0U,&count)!=HENKA_SUCCESS || count!=5U)
+        goto cleanup;
+    items[0].entity_id=UINT64_MAX;
+    if (henka_scene_document2d_collect(projection,items,4U,&count)!=HENKA_ERROR_LIMIT ||
+        count!=5U || items[0].entity_id!=UINT64_MAX ||
+        henka_scene_document2d_collect(projection,items,5U,&count)!=HENKA_SUCCESS || count!=5U)
+        goto cleanup;
+    for (size_t i=1U;i<5U;++i)
+    {
+        if (items[i].texture_key!=items[0].texture_key ||
+            items[i].visible!=(i<3U) ||
+            henka_scene_document2d_tile_cell(projection,items[i].entity_id,&owner,&x,&y)!=HENKA_SUCCESS ||
+            owner!=(i<3U?first:second) || x!=(int32_t)((i-1U)%2U) || y!=0)
+            goto cleanup;
+        for (size_t j=0U;j<i;++j) if (items[i].entity_id==items[j].entity_id) goto cleanup;
+    }
+    if (henka_scene_document2d_submit(engine,projection,items,draws,batches,4U,&count)!=HENKA_ERROR_LIMIT ||
+        count!=5U || engine->sprite2d_pending ||
+        henka_scene_document2d_submit(engine,projection,items,draws,batches,5U,&count)!=HENKA_SUCCESS ||
+        count!=5U || engine->sprite2d_submission.draw_count!=3U ||
+        henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS)
+        goto cleanup;
+    if (henka_scene_document_get_object(loaded,first,&o)!=HENKA_SUCCESS) goto cleanup;
+    (void)snprintf(o.tilemap2d.layer_path,sizeof(o.tilemap2d.layer_path),"%s","assets/__missing_layer__.h2tm");
+    if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create_with_root(loaded,assets,".",size,&rejected)==HENKA_SUCCESS || rejected ||
+        henka_scene_document2d_tile_count(projection)!=4U) goto cleanup;
+    ok=true;
+cleanup:
+    (void)henka_engine_submit_sprites2d(engine,NULL);
+    henka_scene_document2d_destroy(rejected);
+    henka_scene_document2d_destroy(projection);
+    henka_scene_document_destroy(loaded);
+    henka_scene_document_destroy(document);
+    if (reserved) (void)fclose(reserved);
+    if (owns_scene && remove(scene_path)!=0) ok=false;
+    if (owns_layer && remove(layer_path)!=0) ok=false;
+    return ok;
+}
+
 int main(void)
 {
     henka_engine_config config={0};
@@ -321,6 +428,7 @@ int main(void)
     }
     failure="document2d projection and submission";
     if (!check_document2d(engine, &camera, viewport)) goto cleanup;
+    if (!check_document2d_layers(engine, &camera, viewport)) goto cleanup;
     failure="persisted tile grid to sprite batches, collision and framebuffer";
     {
         henka_tilemap2d_chunk source_storage[1], loaded_storage[1];
