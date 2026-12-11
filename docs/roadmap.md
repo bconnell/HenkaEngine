@@ -417,7 +417,7 @@ Henka develops first-class 2D and 2.5D workflows on the same canonical engine ar
 
 ### First-class 2D development
 
-The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v20 sprite persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. Native integration acceptance is pending. Production sprite/tilemap editor authoring, tile-layer document bindings, animation/physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open. See [2D foundations](2d-foundation.md) for exact contracts.
+See [Current Capabilities](current-capabilities.md#2d) and [2D Runtime Foundations](2d-foundation.md) for the implemented scope and remaining integration work.
 
 ### Current 2.5D camera foundation
 

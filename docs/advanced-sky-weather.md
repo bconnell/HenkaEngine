@@ -1,14 +1,5 @@
 # Advanced sky and weather
 
-The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v20 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
-
-The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
-
-The following chronological staging record preserves the original evidence and limitations; later sections supersede earlier feature gaps. Pending native/hosted statements refer to the individual historical staging candidates, not the consolidated PR gate. Physical GPU measurements, optional workbench acceptance and production integration remain separate.
-
-Historical base: integrated sky stack repair, PR #102, commit `5ea9da8dc7b6f5ebc19d9f8134701381e5e0b977`.
-Existing hosted run 47925591862 passed all three gates. Run 47925579328 passed Release and sanitizer but failed packaged product-startup Add Cube/Game Authoring. Do not treat the second run as fully accepted. No new hosted workflows requested.
-
 ## Unified deterministic weather tracks
 
 The scene now exposes a caller-owned 256-key weather track with integer ticks, hold/linear/smooth interpolation, clamped or cyclic evaluation and deterministic random access. Cloud blending shares the prior validated cloud interpolation, including unauthored disabled endpoint handling. Aerial extinction, rain, snow, precipitation wind, periodic offsets and storm strength/phase participate in one sample. Looping tracks interpolate the last key to the first over an explicit seam; exact keys preserve authored values. All keys are validated before sampling, including future keys. The atomic scene apply updates only weather fields, preserves solar time, direct light state and texture ownership, and consumes a single content/render revision or none on equality. Both revision watermarks are preflighted; no partial weather publication.

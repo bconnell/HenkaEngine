@@ -1045,9 +1045,8 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 > **Status:** Foundation
 
-The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v20 sprite persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. Native integration acceptance is pending. Production sprite/tilemap editor authoring, tile-layer document bindings, animation/physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open.
+Henka 2D remains at Foundation maturity. Its bounded runtime includes XY transforms and orthographic camera helpers, scene-owned sprites and explicit ordered rendering, sparse tile layers and file persistence, fixed-tick animation graphs, swept planar controllers, and a separate convex rigid-body world with joints and checkpoints. The saved-scene preview and standalone animation/physics workbenches are experimental authoring tools. Production sprite/tile-layer authoring in the standard editor, tile-layer scene-document binding, full Game Authoring Play orchestration, general 2D/3D composition, and complete external-project/package acceptance for 2D remain open.
 
-The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
 
 See [2D foundations](2d-foundation.md) and [animation assets](animation2d-asset.md).
 
@@ -1223,4 +1222,4 @@ Major open areas include:
 
 The Giraffe and Rocket are deterministic imported/generated reference assets maintained by the repository. They exercise current import, material, editing, persistence, packaging, and rendering workflows when explicitly loaded by showcase or regression paths. They are not ordinary startup content and do not establish complete arbitrary production-asset authoring coverage. See [showcase-assets.md](showcase-assets.md).
 
-The staged 2D document presentation API projects file-backed HSCN v20 sprite/group objects into a new canonical scene with shared managed atlases and stable document/entity lookup. It explicitly refuses unsupported gameplay components. Native integration and production editor/Play acceptance remain pending.
+The 2D scene-document API projects supported file-backed sprite and group records into the canonical scene and resolves managed atlas identities. Unsupported gameplay components are rejected. This projection is not a complete 2D editor or Game Authoring Play workflow.

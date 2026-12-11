@@ -68,6 +68,16 @@ try {
         throw "Documentation truth baseline unexpectedly failed."
     }
 
+    $matrixLineEndingPath = Join-Path $probeRoot "docs\engine-completion-matrix.md"
+    $matrixLineEndingSource = [System.IO.File]::ReadAllText($matrixLineEndingPath)
+    $matrixCrlfSource = [regex]::Replace($matrixLineEndingSource, "`r?`n", "`r`n")
+    [System.IO.File]::WriteAllText($matrixLineEndingPath, $matrixCrlfSource)
+    if ((Invoke-TruthCheck) -ne 0) {
+        throw "Documentation truth rejected equivalent CRLF matrix content."
+    }
+    Write-Host "[pass] Documentation truth accepts matrix rows with CRLF line endings."
+    [System.IO.File]::WriteAllText($matrixLineEndingPath, $matrixLineEndingSource)
+
     [System.IO.File]::AppendAllText(
         $readmePath,
         [Environment]::NewLine + "The current roadmap is 3D-first. Renderer completion leads the active sequence." + [Environment]::NewLine)
@@ -212,12 +222,13 @@ try {
 
     $roadmapPath = Join-Path $probeRoot "docs\roadmap.md"
     $roadmapSource = [System.IO.File]::ReadAllText($roadmapPath)
+    $roadmapSourceForProbe = $roadmapSource.Replace("`r`n", "`n").Replace("`r", "`n")
     $stalePrefabStatus = [regex]::Replace(
-        $roadmapSource,
-        '(?m)^>\s*\*\*Status:\*\*\s*Available[^\r\n]*$',
+        $roadmapSourceForProbe,
+        '(?m)^>\s*\*\*Status:\*\*\s*Available[^\n]*$',
         '> **Status:** Foundation; the authored Prefab workflow remains incomplete.',
         1)
-    if ($stalePrefabStatus -eq $roadmapSource) {
+    if ($stalePrefabStatus -eq $roadmapSourceForProbe) {
         throw "Documentation truth regression could not locate the bounded Prefab status."
     }
     [System.IO.File]::WriteAllText($roadmapPath, $stalePrefabStatus)

@@ -45,10 +45,6 @@ These are material open items that prevent full product completion:
   project/external-project workflows, and complete runtime/package coverage
   remain foundations rather than closed product workflows.
 
-## Consolidated validation evidence
-
-The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
-
 ## Current matrix
 
 | Capability | Supported scope | Production authority and evidence | Persistence / runtime / package boundary | Status | Current gap or next boundary |
