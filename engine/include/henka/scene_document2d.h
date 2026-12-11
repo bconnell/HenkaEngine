@@ -192,7 +192,7 @@ henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_co
  * IDs identify persistent root-leaf document objects; canonical scene poses
  * replace supplied initial XY/rotation. Unit scale is required. Existing
  * static tile boxes are added as immovable convex bodies when masks match;
- * matching one-way boxes are refused rather than silently misrepresented.
+ * matching one-way boxes are imported as directional static surfaces.
  * Tile triggers participate in world contacts. The world capacity includes
  * these tile bodies. Empty initial worlds are valid. Controllers remain
  * separate unless coupled physics is explicitly enabled before tick one.
@@ -221,6 +221,8 @@ henka_result henka_play2d_world_set_kinematic_velocity(henka_play2d* play,uint64
  * Proxies are prescribed kinematics, not a second transform writer.
  * Controller paths are constrained against static convex bodies and other
  * controllers; dynamic bodies receive actual CCD impulses from proxies.
+ * Platformer controllers inherit translation from a selected nonrotating
+ * kinematic support; conflicting trajectories fail atomically.
  * If a push cannot converge, one conservative retry treats dynamics as
  * blockers. An unresolved tick fails atomically. Coupling is runtime-only;
  * additional controllers cannot be bound after successful enablement. */
