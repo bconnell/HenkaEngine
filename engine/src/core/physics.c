@@ -3657,6 +3657,10 @@ static henka_result physics_ccd_resolve(henka_physics_body_record* a,henka_physi
 static henka_result physics_coupled_impact_solve(henka_physics_world* world,double dt,
     const henka_physics_contact* impact);
 
+#define PHYSICS_CCD_MAX_SIMULTANEOUS_PAIRS 256U
+static henka_result physics_solve_impact_batch(henka_physics_world* world,double dt,
+    const henka_physics_contact* contacts,size_t count,size_t* budget);
+
 static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
 {
     const double dt=remaining;
@@ -3666,8 +3670,9 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
     {
         if (impact>=HENKA_PHYSICS_CCD_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
         double travel=remaining;
-        size_t first=SIZE_MAX,second=SIZE_MAX;
-        henka_physics_contact earliest={0};
+        henka_physics_contact earliest[PHYSICS_CCD_MAX_SIMULTANEOUS_PAIRS];
+        size_t count=0;
+        bool overflow=false;
         for (size_t i=0;i<w->body_capacity;++i)
             for (size_t j=i+1;j<w->body_capacity;++j)
             {
@@ -3694,11 +3699,20 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                 }
                 else if (physics_ccd_inward(&a->state,&b->state,contact.normal)<=1e-6) continue;
                 const double time=f*remaining;
-                if (first==SIZE_MAX || time<travel)
+                if (!isfinite(time) || time<0 || time>remaining) return HENKA_ERROR_NUMERIC_RANGE;
+                if (!count || time<travel)
                 {
-                    first=i;second=j;travel=time;earliest=contact;
+                    travel=time;count=0;overflow=false;
+                }
+                /* Exact time ties only. Later contacts are never solved
+                 * early merely because their times are numerically close. */
+                if (time==travel)
+                {
+                    if (count>=PHYSICS_CCD_MAX_SIMULTANEOUS_PAIRS) overflow=true;
+                    else earliest[count++]=contact;
                 }
             }
+        if (overflow) return HENKA_ERROR_LIMIT;
         /* Observe nonblocking swept contacts only along the segment that
          * will actually be traversed, not through the eventual blocker. */
         for (size_t i=0;i<w->body_capacity;++i)
@@ -3732,16 +3746,11 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                     travel,&body->state.transform.position)) return HENKA_ERROR_NUMERIC_RANGE;
             if (!henka_physics_body_candidate_valid(body)) return HENKA_ERROR_NUMERIC_RANGE;
         }
-        if (first==SIZE_MAX) return HENKA_SUCCESS;
-        if (!physics_ccd_observe(w,earliest)) return HENKA_ERROR_OUT_OF_MEMORY;
-        const henka_result resolved=physics_ccd_resolve(&w->bodies[first],&w->bodies[second],
-            &earliest,triangle_budget);
-        if (resolved!=HENKA_SUCCESS) return resolved;
-        if (!henka_physics_body_candidate_valid(&w->bodies[first]) ||
-            !henka_physics_body_candidate_valid(&w->bodies[second]))
-            return HENKA_ERROR_NUMERIC_RANGE;
-        const henka_result coupled=physics_coupled_impact_solve(w,dt,&earliest);
-        if (coupled!=HENKA_SUCCESS) return coupled;
+        if (!count) return HENKA_SUCCESS;
+        for (size_t i=0;i<count;++i)
+            if (!physics_ccd_observe(w,earliest[i])) return HENKA_ERROR_OUT_OF_MEMORY;
+        const henka_result solved=physics_solve_impact_batch(w,dt,earliest,count,triangle_budget);
+        if (solved!=HENKA_SUCCESS) return solved;
         remaining-=travel;
     }
     return HENKA_SUCCESS;
