@@ -518,6 +518,50 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_scene_document2d_particle_tick(henka_play2d_projection(restart))!=0 ||
         henka_scene_document2d_collect(henka_play2d_projection(restart),items,8,&count)!=HENKA_SUCCESS || count!=5)
         goto cleanup;
+    henka_play2d_destroy(restart);restart=NULL;
+    henka_scene_document_id agent;
+    if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    o.player2d=(henka_scene_document_player2d){0};
+    o.transform.position=(henka_vec3){2.5f,0.5f,0};
+    if (henka_scene_document_add_object(d,&o,&agent)!=HENKA_SUCCESS ||
+        henka_play2d_create(d,assets,".",size,&restart)!=HENKA_SUCCESS) goto cleanup;
+    const henka_controller2d_config nav_config={HENKA_CONTROLLER2D_TOP_DOWN,{0.2f,0.2f},
+        6.0f,60.0f,0,0,20.0f,1U,0,0};
+    henka_play2d_nav_grid nav_grid={{2.5f,0.5f},1.0f,3U,1U};
+    henka_play2d_controller_status agent_status;
+    if (henka_play2d_bind_controller(restart,agent,&nav_config)!=HENKA_SUCCESS ||
+        henka_play2d_navigate(restart,agent,&nav_grid,2U,0U)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_UNREACHABLE) goto cleanup;
+    nav_grid.height=2U;
+    const henka_play2d_controller_input manual={agent,{{0,1},false,false}};
+    if (henka_play2d_navigate(restart,agent,&nav_grid,2U,0U)!=HENKA_SUCCESS ||
+        henka_play2d_navigate(restart,agent,&nav_grid,3U,0U)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_FOLLOWING || agent_status.navigation.count!=5U ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_get_status(restart,&status)!=HENKA_SUCCESS || status.tick) goto cleanup;
+    bool detoured=false;
+    for (size_t i=0;i<60U;++i)
+    {
+        if (henka_play2d_step(restart,(henka_controller2d_input){0})!=HENKA_SUCCESS ||
+            henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS) goto cleanup;
+        detoured=detoured || agent_status.motion.position.y>1.4f;
+    }
+    henka_entity agent_entity;
+    henka_transform agent_transform;
+    if (!detoured || agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED ||
+        fabsf(agent_status.motion.position.x-4.5f)>0.001f ||
+        fabsf(agent_status.motion.position.y-0.5f)>0.001f ||
+        henka_scene_document2d_entity(henka_play2d_projection(restart),agent,&agent_entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            agent_entity,&agent_transform)!=HENKA_SUCCESS ||
+        fabsf(agent_transform.position.x-4.5f)>0.001f ||
+        henka_play2d_cancel_navigation(restart,agent)!=HENKA_SUCCESS ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_IDLE || agent_status.motion.position.y<=0.5f) goto cleanup;
     if (henka_scene_document_get_object(loaded,graph_emitter,&o)!=HENKA_SUCCESS) goto cleanup;
     o.particle2d_event_id=UINT64_MAX;
     if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||

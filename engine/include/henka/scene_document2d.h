@@ -200,11 +200,27 @@ henka_result henka_play2d_world_impulse(henka_play2d* play,uint64_t id,henka_vec
  * snapshot and Play tick. A root-leaf sprite may have either a controller
  * or a convex body, never both. These bindings are runtime-only. */
 #define HENKA_PLAY2D_MAX_CONTROLLERS 16U
+#define HENKA_PLAY2D_NAV_MAX_CELLS 1024U
+typedef enum henka_play2d_nav_state {
+    HENKA_PLAY2D_NAV_IDLE=0,HENKA_PLAY2D_NAV_FOLLOWING,HENKA_PLAY2D_NAV_ARRIVED,
+    HENKA_PLAY2D_NAV_BLOCKED,HENKA_PLAY2D_NAV_UNREACHABLE
+} henka_play2d_nav_state;
+typedef struct henka_play2d_nav_grid {
+    henka_vec2 origin; /* World center of cell (0,0). */
+    float cell_size;
+    uint32_t width,height;
+} henka_play2d_nav_grid;
+typedef struct henka_play2d_nav_status {
+    henka_play2d_nav_state state;
+    size_t waypoint,count;
+    henka_vec2 goal;
+} henka_play2d_nav_status;
 typedef struct henka_play2d_controller_status {
     henka_scene_document_id object;
     henka_controller2d_state controller;
     henka_physics2d_motion motion;
     uint32_t animation_flags;
+    henka_play2d_nav_status navigation;
 } henka_play2d_controller_status;
 typedef struct henka_play2d_controller_input {
     henka_scene_document_id object;
@@ -214,6 +230,18 @@ henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_documen
     const henka_controller2d_config* config);
 henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
     henka_play2d_controller_status* out);
+/* Plan a deterministic four-neighbor route using the actor's full swept
+ * box against canonical static tile geometry. One-way tiles are treated
+ * conservatively as solid when planning. Only top-down controllers with
+ * positive speed are supported. Origin is a cell center, and the nearest
+ * cell to the actor must be reachable. No path is a successful UNREACHABLE
+ * status; invalid requests preserve the prior route. Routes are runtime
+ * only. While a route owns motion (including terminal states), explicit
+ * manual inputs are rejected until cancellation. Replanning is explicit.
+ * The follower moves at configured speed, stopping at every waypoint. */
+henka_result henka_play2d_navigate(henka_play2d* play,henka_scene_document_id object,
+    const henka_play2d_nav_grid* grid,uint32_t goal_x,uint32_t goal_y);
+henka_result henka_play2d_cancel_navigation(henka_play2d* play,henka_scene_document_id object);
 /* Sparse controller inputs: omitted controllers receive neutral input.
  * Duplicates/unknown IDs reject the entire tick. Movement owns the six
  * HENKA_PLAY2D_* graph flag bits for bound animated sprites; other bits

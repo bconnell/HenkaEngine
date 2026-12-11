@@ -14,6 +14,8 @@ typedef struct document2d_play_controller
     henka_controller2d_config config;
     henka_play2d_controller_status status;
     bool original_flip;
+    henka_play2d_nav_grid nav_grid;
+    uint16_t nav_path[HENKA_PLAY2D_NAV_MAX_CELLS];
 } document2d_play_controller;
 
 struct henka_play2d
@@ -481,6 +483,164 @@ henka_result henka_play2d_get_controller(const henka_play2d* p,henka_scene_docum
     return HENKA_SUCCESS;
 }
 
+static henka_vec2 play_nav_point(const henka_play2d_nav_grid* grid,uint32_t cell)
+{
+    return (henka_vec2){
+        (float)((double)grid->origin.x+(double)(cell%grid->width)*grid->cell_size),
+        (float)((double)grid->origin.y+(double)(cell/grid->width)*grid->cell_size)};
+}
+
+static henka_result play_nav_clear(const document2d_play_controller* actor,
+    const henka_physics2d_box* boxes,size_t count,henka_vec2 from,henka_vec2 to,bool* clear)
+{
+    henka_physics2d_motion motion;
+    henka_result r=henka_physics2d_move_box(boxes,count,from,actor->config.half,
+        (henka_vec2){to.x-from.x,to.y-from.y},actor->config.mask,false,&motion);
+    if (r==HENKA_ERROR_INVALID_STATE) {*clear=false;return HENKA_SUCCESS;}
+    if (r!=HENKA_SUCCESS) return r;
+    *clear=!motion.blocked_x && !motion.blocked_y;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_navigate(henka_play2d* p,henka_scene_document_id object,
+    const henka_play2d_nav_grid* grid,uint32_t goal_x,uint32_t goal_y)
+{
+    if (!p || !grid || !grid->width || !grid->height ||
+        grid->width>HENKA_PLAY2D_NAV_MAX_CELLS/grid->height ||
+        goal_x>=grid->width || goal_y>=grid->height ||
+        !isfinite(grid->origin.x) || !isfinite(grid->origin.y) ||
+        !isfinite(grid->cell_size) || grid->cell_size<0.001f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t cells=grid->width*grid->height;
+    const henka_vec2 end=play_nav_point(grid,cells-1U);
+    if (!isfinite(end.x) || !isfinite(end.y) || fabsf(grid->origin.x)>100000.0f ||
+        fabsf(grid->origin.y)>100000.0f || fabsf(end.x)>100000.0f || fabsf(end.y)>100000.0f ||
+        (grid->width>1U && (play_nav_point(grid,1U).x==grid->origin.x ||
+            play_nav_point(grid,cells-2U).x==end.x)) ||
+        (grid->height>1U && (play_nav_point(grid,grid->width).y==grid->origin.y ||
+            play_nav_point(grid,cells-1U-grid->width).y==end.y)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t at=play_find_controller(p,object);
+    if (at==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    document2d_play_controller* actor=&p->controllers[at];
+    if (actor->config.mode!=HENKA_CONTROLLER2D_TOP_DOWN || actor->config.speed<=0.0f)
+        return HENKA_ERROR_INVALID_STATE;
+    henka_transform transform;
+    henka_scene2d_transform pose;
+    henka_result r=henka_scene_get_entity_local_transform(p->projection->scene,actor->entity,&transform);
+    if (r==HENKA_SUCCESS) r=henka_scene2d_transform_decode(&transform,&pose);
+    if (r!=HENKA_SUCCESS) return r;
+    const double sx=floor(((double)pose.position.x-grid->origin.x)/grid->cell_size+0.5);
+    const double sy=floor(((double)pose.position.y-grid->origin.y)/grid->cell_size+0.5);
+    if (sx<0 || sy<0 || sx>=grid->width || sy>=grid->height)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t start=(uint32_t)sy*grid->width+(uint32_t)sx;
+    const uint32_t goal=goal_y*grid->width+goal_x;
+    henka_play2d_nav_status next={HENKA_PLAY2D_NAV_UNREACHABLE,0,0,play_nav_point(grid,goal)};
+    uint16_t predecessor[HENKA_PLAY2D_NAV_MAX_CELLS],queue[HENKA_PLAY2D_NAV_MAX_CELLS];
+    for (uint32_t i=0;i<cells;++i) predecessor[i]=UINT16_MAX;
+    size_t box_count=0;
+    henka_physics2d_box* boxes=NULL;
+    if (p->projection->tile_box_count)
+    {
+        boxes=henka_alloc(p->projection->tile_box_count*sizeof(*boxes));
+        if (!boxes) return HENKA_ERROR_OUT_OF_MEMORY;
+        for (size_t i=0;i<p->projection->tile_box_count;++i)
+        {
+            henka_physics2d_box box=p->projection->tile_boxes[i];
+            if (box.trigger || !(box.layer&actor->config.mask)) continue;
+            box.one_way=false;boxes[box_count++]=box;
+        }
+    }
+    bool clear=false;
+    r=play_nav_clear(actor,boxes,box_count,pose.position,play_nav_point(grid,start),&clear);
+    if (r==HENKA_SUCCESS && clear)
+    {
+        size_t head=0,tail=1;
+        queue[0]=(uint16_t)start;predecessor[start]=(uint16_t)start;
+        while (head<tail && predecessor[goal]==UINT16_MAX)
+        {
+            const uint32_t current=queue[head++];
+            const uint32_t x=current%grid->width,y=current/grid->width;
+            const uint32_t neighbors[4]={
+                y+1U<grid->height?current+grid->width:UINT32_MAX,
+                x+1U<grid->width?current+1U:UINT32_MAX,
+                y?current-grid->width:UINT32_MAX,x?current-1U:UINT32_MAX};
+            for (size_t k=0;k<4U;++k)
+            {
+                const uint32_t n=neighbors[k];
+                if (n==UINT32_MAX || predecessor[n]!=UINT16_MAX) continue;
+                r=play_nav_clear(actor,boxes,box_count,play_nav_point(grid,current),
+                    play_nav_point(grid,n),&clear);
+                if (r!=HENKA_SUCCESS) break;
+                if (clear) {predecessor[n]=(uint16_t)current;queue[tail++]=(uint16_t)n;}
+            }
+            if (r!=HENKA_SUCCESS) break;
+        }
+        if (r==HENKA_SUCCESS && predecessor[goal]!=UINT16_MAX)
+        {
+            size_t n=0;
+            for (uint32_t cell=goal;;cell=predecessor[cell])
+            {
+                queue[n++]=(uint16_t)cell;
+                if (cell==start) break;
+            }
+            next.count=n;next.state=HENKA_PLAY2D_NAV_FOLLOWING;
+            const henka_vec2 first=play_nav_point(grid,start);
+            if (pose.position.x==first.x && pose.position.y==first.y) next.waypoint=1U;
+            if (next.waypoint==n) next.state=HENKA_PLAY2D_NAV_ARRIVED;
+        }
+    }
+    henka_free(boxes);
+    if (r!=HENKA_SUCCESS) return r;
+    for (size_t i=0;i<next.count;++i) actor->nav_path[i]=queue[next.count-1U-i];
+    actor->nav_grid=*grid;actor->status.navigation=next;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_cancel_navigation(henka_play2d* p,henka_scene_document_id object)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t at=play_find_controller(p,object);
+    if (at==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    p->controllers[at].status.navigation=(henka_play2d_nav_status){0};
+    return HENKA_SUCCESS;
+}
+
+static henka_result play_nav_step(const henka_play2d* p,const document2d_play_controller* actor,
+    henka_vec2* position,henka_play2d_controller_status* next)
+{
+    const float dt=1.0f/(float)HENKA_PLAY2D_HZ;
+    henka_play2d_nav_status* nav=&next->navigation;
+    henka_vec2 displacement={0,0};
+    bool reaches=false;
+    if (nav->state==HENKA_PLAY2D_NAV_FOLLOWING)
+    {
+        const henka_vec2 target=play_nav_point(&actor->nav_grid,actor->nav_path[nav->waypoint]);
+        const double dx=(double)target.x-position->x,dy=(double)target.y-position->y;
+        const double distance=hypot(dx,dy),budget=(double)actor->config.speed*dt;
+        reaches=distance<=budget;
+        const double ratio=reaches?1.0:budget/distance;
+        displacement=(henka_vec2){(float)(dx*ratio),(float)(dy*ratio)};
+    }
+    henka_result r=henka_physics2d_move_box(p->projection->tile_boxes,p->projection->tile_box_count,
+        *position,actor->config.half,displacement,actor->config.mask,false,&next->motion);
+    if (r!=HENKA_SUCCESS) return r;
+    next->controller.velocity=(henka_vec2){(next->motion.position.x-position->x)/dt,
+        (next->motion.position.y-position->y)/dt};
+    if (next->controller.velocity.x!=0) next->controller.facing_left=next->controller.velocity.x<0;
+    next->controller.grounded=false;next->controller.coyote_left=0;next->controller.buffer_left=0;
+    *position=next->motion.position;
+    if (nav->state==HENKA_PLAY2D_NAV_FOLLOWING)
+    {
+        if (next->motion.blocked_x || next->motion.blocked_y ||
+            (!reaches && next->controller.velocity.x==0 && next->controller.velocity.y==0))
+            nav->state=HENKA_PLAY2D_NAV_BLOCKED;
+        else if (reaches && ++nav->waypoint==nav->count) nav->state=HENKA_PLAY2D_NAV_ARRIVED;
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result play_controller_candidates(const henka_play2d* p,
     const henka_play2d_controller_input* inputs,size_t count,
     henka_play2d_controller_status* statuses,henka_scene_frame2d_pose_update* poses)
@@ -492,6 +652,7 @@ static henka_result play_controller_candidates(const henka_play2d* p,
     {
         const size_t at=play_find_controller(p,inputs[i].object);
         if (at==SIZE_MAX || seen[at]) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (p->controllers[at].status.navigation.state!=HENKA_PLAY2D_NAV_IDLE) return HENKA_ERROR_INVALID_STATE;
         seen[at]=true;selected[at]=inputs[i].input;
     }
     for (size_t i=0;i<p->controller_count;++i)
@@ -503,8 +664,10 @@ static henka_result play_controller_candidates(const henka_play2d* p,
         henka_result r=henka_scene_get_entity_local_transform(p->projection->scene,actor->entity,&transform);
         if (r==HENKA_SUCCESS) r=henka_scene2d_transform_decode(&transform,&pose);
         if (r!=HENKA_SUCCESS) return r;
-        r=henka_controller2d_step(&actor->config,p->projection->tile_boxes,p->projection->tile_box_count,
-            selected[i],1.0f/(float)HENKA_PLAY2D_HZ,&pose.position,&next.controller,&next.motion);
+        if (next.navigation.state==HENKA_PLAY2D_NAV_IDLE)
+            r=henka_controller2d_step(&actor->config,p->projection->tile_boxes,p->projection->tile_box_count,
+                selected[i],1.0f/(float)HENKA_PLAY2D_HZ,&pose.position,&next.controller,&next.motion);
+        else r=play_nav_step(p,actor,&pose.position,&next);
         if (r!=HENKA_SUCCESS) return r;
         next.animation_flags=play_flags(&next.controller,&next.motion,actor->config.mode);
         transform.position.x=pose.position.x;transform.position.y=pose.position.y;
