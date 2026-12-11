@@ -469,12 +469,17 @@ static bool physics_obb_impulse(henka_physics_body_state* a,henka_physics_body_s
     *applied=impulse;return true;
 }
 
+#include "physics_contact_patch.inc"
+
 static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_body_record* second,
     const henka_physics_contact* contact)
 {
     henka_physics_body_state* a=&first->state,*b=&second->state;
     const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
     if (contact->is_trigger || ma+mb<=0) return true;
+    physics_contact_patch patch;
+    if (!physics_patch_build(a,b,contact,&patch)) return false;
+    if (patch.count>=2U) return physics_patch_solve(a,b,&patch,contact);
     const henka_vec3 n=contact->normal;
     const henka_vec3 ra=henka_vec3_subtract(contact->point,henka_physics_collider_center(a));
     const henka_vec3 rb=henka_vec3_subtract(contact->point,henka_physics_collider_center(b));
