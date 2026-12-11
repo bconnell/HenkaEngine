@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(24)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(25)
+#define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
 #define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
 #define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
@@ -304,6 +305,10 @@ typedef struct henka_scene_document_object
     henka_vec2 parallax2d_factor;
     bool parallax2d_repeat_x, parallax2d_repeat_y;
     henka_scene_document_light2d light2d;
+    /* A stationary root sprite becomes the particle appearance template;
+     * the original is not drawn during particle presentation. */
+    bool particle2d_enabled;
+    henka_particle2d_config particle2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);
