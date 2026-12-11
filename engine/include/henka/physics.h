@@ -333,6 +333,16 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world);
 #define HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS
 henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled);
 bool henka_physics_world_get_continuous_collision(const henka_physics_world* world);
+/* Angular mode requires continuous collision. It advances actual poses
+ * during CCD segments and uses conservative interval enclosures for
+ * rotating OBBs/compounds. Near-contact uncertainty is bounded by the
+ * spatial tolerance. Unresolved grazing/initial contacts and unsupported
+ * rotating terrain contacts fail closed. Disabling CCD disables angular mode. */
+#define HENKA_PHYSICS_ANGULAR_MAX_INTERVALS 4096U
+#define HENKA_PHYSICS_ANGULAR_MAX_DEPTH 24U
+#define HENKA_PHYSICS_ANGULAR_SKIN 0.0001
+henka_result henka_physics_world_set_angular_collision(henka_physics_world* world,bool enabled);
+bool henka_physics_world_get_angular_collision(const henka_physics_world* world);
 typedef struct henka_physics_sweep_hit
 {
     bool hit;
@@ -354,6 +364,13 @@ henka_result henka_physics_body_sweep_against(const henka_physics_world* world,
 henka_result henka_physics_world_sweep_body(const henka_physics_world* world,
     henka_physics_body_id body,henka_vec3 displacement,bool include_triggers,
     henka_physics_sweep_hit* out_hit);
+/* Read-only simultaneous translation and axis-angle rotation vector
+ * (radians, world axes) against a frozen obstacle. Angular casts report
+ * inclusive initial contacts and conservative near-contact witnesses,
+ * not an exact algebraic time of impact. No output changes on failure. */
+henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* world,
+    henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
+    henka_vec3 angular_displacement,bool include_triggers,henka_physics_sweep_hit* out_hit);
 henka_result henka_physics_world_reset(henka_physics_world* world);
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);

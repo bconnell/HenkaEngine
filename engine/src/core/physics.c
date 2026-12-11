@@ -41,6 +41,7 @@ struct henka_physics_world
     float fixed_timestep;
     float accumulator;
     bool continuous_collision;
+    bool angular_collision;
     henka_physics_joint_id next_joint_id;
     size_t joint_count;
     henka_physics_joint_state joints[HENKA_PHYSICS_MAX_JOINTS];
@@ -3401,6 +3402,8 @@ static henka_result physics_ccd_cast(const henka_physics_body_state* a,const hen
     return HENKA_SUCCESS;
 }
 
+#include "physics_angular_ccd.inc"
+
 static bool physics_ccd_pair(const henka_physics_body_record* a,const henka_physics_body_record* b)
 {
     return a->active && b->active &&
@@ -3509,6 +3512,7 @@ static bool physics_ccd_resolve(henka_physics_body_record* a,henka_physics_body_
 static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
 {
     if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    size_t angular_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
     for (unsigned impact=0;remaining>0;++impact)
     {
         if (impact>=HENKA_PHYSICS_CCD_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
@@ -3522,9 +3526,24 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                 if (!physics_ccd_pair(a,b) || a->state.collider.is_trigger || b->state.collider.is_trigger ||
                     (a->state.type!=HENKA_PHYSICS_BODY_DYNAMIC && b->state.type!=HENKA_PHYSICS_BODY_DYNAMIC)) continue;
                 bool supported,hit;double f;henka_physics_contact contact;
-                const henka_result r=physics_ccd_cast(&a->state,&b->state,remaining,PHYSICS_CCD_MESH_BLOCK,triangle_budget,&supported,&hit,&f,&contact);
+                const bool angular=w->angular_collision &&
+                    (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
+                const henka_result r=angular?
+                    physics_angular_cast(&a->state,&b->state,remaining,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
+                    physics_ccd_cast(&a->state,&b->state,remaining,PHYSICS_CCD_MESH_BLOCK,triangle_budget,&supported,&hit,&f,&contact);
                 if (r!=HENKA_SUCCESS) return r;
-                if (!supported || !hit || physics_ccd_inward(&a->state,&b->state,contact.normal)<=1e-6) continue;
+                if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
+                if (!supported || !hit) continue;
+                if (angular)
+                {
+                    double inward;
+                    if (!physics_angular_inward(&a->state,&b->state,remaining*f,&contact,&inward))
+                        return HENKA_ERROR_NUMERIC_RANGE;
+                    /* An unresolved initial/grazing contact cannot be
+                     * skipped as a translational separating pair. */
+                    if (inward<=1e-6) return HENKA_ERROR_LIMIT;
+                }
+                else if (physics_ccd_inward(&a->state,&b->state,contact.normal)<=1e-6) continue;
                 const double time=f*remaining;
                 if (first==SIZE_MAX || time<travel)
                 {
@@ -3541,17 +3560,28 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                     (!a->state.collider.is_trigger && !b->state.collider.is_trigger &&
                      (a->state.type==HENKA_PHYSICS_BODY_DYNAMIC || b->state.type==HENKA_PHYSICS_BODY_DYNAMIC))) continue;
                 bool supported,hit;double f;henka_physics_contact contact;
-                const henka_result r=physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
+                const bool angular=w->angular_collision &&
+                    (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
+                const henka_result r=angular?
+                    physics_angular_cast(&a->state,&b->state,travel,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
+                    physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
                 if (r!=HENKA_SUCCESS) return r;
+                if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
                 if (supported && hit && !physics_ccd_observe(w,contact)) return HENKA_ERROR_OUT_OF_MEMORY;
             }
         for (size_t i=0;i<w->body_capacity;++i)
         {
             henka_physics_body_record* body=&w->bodies[i];
             if (!body->active || body->state.type==HENKA_PHYSICS_BODY_STATIC) continue;
-            if (!henka_physics_try_add_scaled_vec3(body->state.transform.position,body->state.linear_velocity,
-                    travel,&body->state.transform.position) || !henka_physics_body_candidate_valid(body))
-                return HENKA_ERROR_NUMERIC_RANGE;
+            if (w->angular_collision)
+            {
+                henka_physics_body_state pose;
+                if (!physics_angular_pose(&body->state,travel,&pose)) return HENKA_ERROR_NUMERIC_RANGE;
+                body->state.transform=pose.transform;
+            }
+            else if (!henka_physics_try_add_scaled_vec3(body->state.transform.position,body->state.linear_velocity,
+                    travel,&body->state.transform.position)) return HENKA_ERROR_NUMERIC_RANGE;
+            if (!henka_physics_body_candidate_valid(body)) return HENKA_ERROR_NUMERIC_RANGE;
         }
         if (first==SIZE_MAX) return HENKA_SUCCESS;
         if (!physics_ccd_observe(w,earliest)) return HENKA_ERROR_OUT_OF_MEMORY;
@@ -3891,7 +3921,7 @@ static henka_result henka_physics_simulate_candidate(
             {
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
-            if (angular_speed > 0.0001)
+            if (!world->angular_collision && angular_speed > 0.0001)
             {
                 henka_vec3 axis;
                 henka_quat delta_rotation;
@@ -5033,12 +5063,26 @@ henka_result henka_physics_world_set_continuous_collision(henka_physics_world* w
     if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
     if (enabled && world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     world->continuous_collision=enabled;
+    if (!enabled) world->angular_collision=false;
     return HENKA_SUCCESS;
 }
 
 bool henka_physics_world_get_continuous_collision(const henka_physics_world* world)
 {
     return world && world->continuous_collision;
+}
+
+henka_result henka_physics_world_set_angular_collision(henka_physics_world* world,bool enabled)
+{
+    if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (enabled && !world->continuous_collision) return HENKA_ERROR_INVALID_STATE;
+    world->angular_collision=enabled;
+    return HENKA_SUCCESS;
+}
+
+bool henka_physics_world_get_angular_collision(const henka_physics_world* world)
+{
+    return world && world->angular_collision;
 }
 
 henka_result henka_physics_world_reset(henka_physics_world* world)
