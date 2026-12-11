@@ -501,7 +501,7 @@ henka_result henka_scene_set_entity_selection_owner(
 /* Value-owned sprite presentation on a generation-checked scene entity.
  * The ordinary scene world transform remains the sole spatial authority.
  * Resource keys are caller-resolved identities, not owned GPU handles.
- * This runtime component is not yet part of the authored Scene Document. */
+ * Authored sprite values persist separately; runtime resource keys are not serialized. */
 typedef struct henka_scene_sprite2d
 {
     henka_sprite2d_region region;

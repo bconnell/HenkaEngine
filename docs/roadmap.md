@@ -1,6 +1,6 @@
 # Roadmap
 
-Henka Engine is an early-stage open source C17 game engine and integrated development workspace. The current roadmap completes the general 3D engine and integrated authoring/product path first, then builds first-class 2D, then first-class 2.5D on the same shared architecture.
+Henka Engine is an early-stage open source C17 game engine and integrated development workspace. The current roadmap completes the integrated 2D and remaining 3D product workflows on one shared architecture, followed by first-class 2.5D composition.
 
 > **Roadmap status:** This page describes direction and priority. It does not define a release schedule. Capability claims remain governed by the current implementation and the repository's capability documentation.
 
@@ -30,18 +30,20 @@ Henka Engine is an early-stage open source C17 game engine and integrated develo
 
 Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, Move Scene with manifest rollback, duplication, confirmed deletion of inactive non-startup scenes, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
 
+Current completion campaigns, in priority order, are 2D production integration, advanced sky and weather, native modeling/content authoring, and remaining game-authoring dependencies. Shared fixes may be completed earlier when required by an active capability. A campaign closes only when its supported authoring, persistence, runtime, package and validation paths agree.
+
 The remaining 3D roadmap covers:
 
 - Asset and material workflows, physics, scene authoring, reusable objects, cameras, terrain, and lighting.
 - Scripting, character movement, audio, networking, and dedicated-server integration.
 - Editor usability, packaging, external projects, and animation.
-- Integrated validation of the complete 3D workflow before first-class 2D development.
+- Integrated validation of the complete 3D workflow alongside the active 2D completion campaign.
 
-See [Current Capabilities](current-capabilities.md) and the [3D Engine Completion Matrix](engine-completion-matrix.md) for implemented features and known limitations.
+See [Current Capabilities](current-capabilities.md) and the [Engine Completion Matrix](engine-completion-matrix.md) for implemented features and known limitations.
 
 ## Planned capability progression
 
-The planned progression of major engine capabilities is:
+The major engine capability inventory is listed below. The numbering identifies areas, not a mandatory serial implementation order; current campaign priority is defined above.
 
 1. **Rendering quality and reliability**.
 2. **Native 3D modeling and content authoring**.
@@ -64,22 +66,27 @@ The planned progression of major engine capabilities is:
 19. **First-class 2.5D engine support**.
 20. **Integrated 3D, 2D, and 2.5D workflows**.
 
-First-class 2D is planned after general 3D completion. First-class 2.5D follows both. Existing 2.5D camera presets remain available within the 3D editor; they are not full 2.5D support.
+First-class 2D is already under active development. First-class 2.5D integrates the mature 2D and 3D foundations after their relevant product boundaries close. Existing 2.5D camera presets are not full 2.5D support.
 
 ```mermaid
 flowchart LR
-    Renderer[Renderer completion]
-    ThreeD[Remaining 3D capabilities]
-    Final3D[Integrated 3D workflow]
-    TwoD[First-class 2D]
-    TwoFiveD[First-class 2.5D]
-    FinalAll[Integrated whole-engine workflows]
-
-    Renderer --> ThreeD --> Final3D --> TwoD --> TwoFiveD --> FinalAll
+    Shared[Shared runtime and authoring]
+    TwoD[2D product completion]
+    Sky[Advanced sky and weather]
+    Modeling[Native modeling and content]
+    ThreeD[Remaining 3D and gameplay]
+    Hybrid[Integrated 2.5D]
+    All[Whole-engine acceptance]
+    Shared --> TwoD --> Sky --> Modeling --> ThreeD
+    TwoD --> Hybrid
+    ThreeD --> Hybrid --> All
 ```
 
 ## Near-term priorities
 
+- Complete the 2D asset and scene-authoring path, editor mode, Play orchestration, package and external-project acceptance; preserve one transform and physics writer per entity.
+- Complete advanced sky and weather through authored clock/track bindings, production controls, deterministic playback, rendered consistency, resource budgets and representative device acceptance.
+- Close native content-production gaps in modeling, material/texture authoring and character animation with actual project save/reopen and runtime evidence.
 - Extend multi-scene project workflows and broaden unsaved-change tracking beyond the currently protected Scene Document and Terrain transitions.
 - Complete hierarchy and object-organization behavior across editing, history, persistence, runtime, and packaged workflows.
 - Finish remaining component-authoring workflows and improve asset/material authoring, camera navigation, and editor control usability.
@@ -222,7 +229,7 @@ non-overridden manager-owned material-asset state into existing mapped
 instances. Current local scene edits are adopted before refresh: the root
 remains instance placement and changed non-root transforms remain instance
 overrides. Scene Document save/reload preserves supported instance state, and
-HSCN v17 records explicit local-transform override metadata for non-root
+HSCN v20 retains explicit local-transform override metadata for non-root
 prefab members. Per-instance state belongs to the Scene Document, not the
 reusable `.hprefab` source asset; that asset format does not store per-instance
 material override payloads.
@@ -406,11 +413,11 @@ Procedural shader work should follow sufficient material-system maturity.
 
 ## 2D and 2.5D direction
 
-Henka plans first-class 2D and 2.5D workflows on the same canonical engine architecture. The dimensional order is fixed for the current roadmap: finish the general 3D boundary first, then complete first-class 2D, then complete first-class 2.5D as deliberate integration of the mature 2D and 3D systems.
+Henka develops first-class 2D and 2.5D workflows on the same canonical engine architecture. Dedicated 2D runtime systems are implemented and 2D product integration is a current priority. Full 2.5D deliberately composes the mature shared systems.
 
 ### First-class 2D development
 
-First-class 2D product integration follows the final overall 3D completion audit. Reusable 2D foundations may exist beforehand; they do not represent a complete workflow. Planned support includes the renderer, sprites/texture regions, layers, camera, TileSet/TileMap workflows, physics, controllers, input, animation, scripting, Audio, persistence, Play, packaging, external projects, and product-native acceptance evidence required for a real 2D engine path.
+See [Current Capabilities](current-capabilities.md#2d) and [2D Runtime Foundations](2d-foundation.md) for the implemented scope and remaining integration work.
 
 ### Current 2.5D camera foundation
 
@@ -440,7 +447,7 @@ Expected work includes:
 
 ## Integrated modeling and content authoring
 
-Integrated authoring is already underway as part of the current 3D completion path, including modeling and content authoring. Later first-class 2D and 2.5D work should reuse the stable renderer, asset, persistence, history, scene, and workspace boundaries established here instead of running as parallel authoring tracks.
+Integrated authoring is already underway as part of the current 3D completion path, including modeling and content authoring. Current 2D and future 2.5D work should reuse the stable renderer, asset, persistence, history, scene, and workspace boundaries established here instead of running as parallel authoring tracks.
 
 ### Implemented Foundation
 
@@ -595,9 +602,7 @@ Integrated authoring is already underway as part of the current 3D completion pa
 4. Complete scene/project serialization and wider adapter-based interchange
    beyond the current bounded paths.
 
-First-class 2D and 2.5D remain later roadmap work. Their sprite, layer, parallax,
-animation, and movement-constraint systems should reuse the canonical
-foundations completed by the 3D authoring campaigns.
+First-class 2D is in active integration; 2.5D remains a later composition goal. Both reuse the canonical scene, asset, history and persistence foundations.
 
 ## Persistence and undo/redo
 
@@ -605,7 +610,7 @@ foundations completed by the 3D authoring campaigns.
 
 Settings and save slots use confined paths, bounded identifiers, validated records, same-directory temporary files, flush/close-before-replace behavior, and failure retention of prior in-memory state.
 
-Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed V1 `.hscene` Scene Document path, material history, and workspace layout history are also available.
+Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v20 `.hscene` Scene Document path, material history, and workspace layout history are also available.
 
 ### Current Development
 
@@ -613,7 +618,7 @@ The next persistence work extends these bounded foundations into broader scene/p
 
 ### Future Work
 
-A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and V1 `.hscene` foundations.
+A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v20 `.hscene` foundations.
 
 ## Scripting and behavior authoring
 

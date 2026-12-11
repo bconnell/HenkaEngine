@@ -19,7 +19,8 @@ function Get-RepositoryText {
         Add-Finding "${RelativePath}: file is missing"
         return ""
     }
-    return [System.IO.File]::ReadAllText($path)
+    $text = [System.IO.File]::ReadAllText($path)
+    return $text.Replace("`r`n", "`n").Replace("`r", "`n")
 }
 
 $readme = Get-RepositoryText "README.md"

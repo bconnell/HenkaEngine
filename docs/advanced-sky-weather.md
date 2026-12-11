@@ -1,7 +1,4 @@
-# Advanced sky and weather staging
-
-Base: integrated sky stack repair, PR #102, commit `5ea9da8dc7b6f5ebc19d9f8134701381e5e0b977`.
-Existing hosted run 47925591862 passed all three gates. Run 47925579328 passed Release and sanitizer but failed packaged product-startup Add Cube/Game Authoring. Do not treat the second run as fully accepted. No new hosted workflows requested.
+# Advanced sky and weather
 
 ## Unified deterministic weather tracks
 

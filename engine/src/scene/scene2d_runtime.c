@@ -540,3 +540,72 @@ henka_result henka_sprite2d_prepare(const henka_camera* c, henka_camera2d_viewpo
     *out_draw_count = used; *out_batch_count = batch_count;
     return HENKA_SUCCESS;
 }
+
+/* Match the two triangles emitted by the sprite renderer. Double precision
+ * avoids float overflow/cancellation in the edge tests. Degenerate triangles
+ * have no geometric area and cannot be selected. */
+static double pick_edge(henka_vec3 a,henka_vec3 b,double x,double y)
+{
+    return ((double)b.x-a.x)*(y-a.y)-((double)b.y-a.y)*(x-a.x);
+}
+static bool pick_triangle(henka_vec3 a,henka_vec3 b,henka_vec3 c,double x,double y)
+{
+    const double area=pick_edge(a,b,c.x,c.y);
+    const double ab=pick_edge(a,b,x,y),bc=pick_edge(b,c,x,y),ca=pick_edge(c,a,x,y);
+    return (area>0.0 && ab>=0.0 && bc>=0.0 && ca>=0.0) ||
+        (area<0.0 && ab<=0.0 && bc<=0.0 && ca<=0.0);
+}
+henka_result henka_sprite2d_pick(const henka_camera* c,henka_camera2d_viewport v,
+    henka_vec2 screen,const henka_sprite2d_draw* draws,size_t count,size_t* out_draw_index)
+{
+    size_t hit=SIZE_MAX;
+    if (!view_valid(c,v) || !isfinite(screen.x) || !isfinite(screen.y) || !out_draw_index ||
+        count>HENKA_SPRITE2D_MAX_DRAWS || (count && !draws)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const bool inside=screen.x>=0.0f && screen.y>=0.0f &&
+        screen.x<(float)v.width && screen.y<(float)v.height;
+    const double scale=scale_of(c,v);
+    const double x=c->position.x+((double)screen.x-v.width*0.5)/scale;
+    const double y=c->position.y-((double)screen.y-v.height*0.5)/scale;
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_sprite2d_draw* d=&draws[i];
+        if (!d->entity_id) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0U;j<4U;++j)
+            if (!bounded(d->vertices[j].position.x) || !bounded(d->vertices[j].position.y))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        if (inside && (pick_triangle(d->vertices[0].position,d->vertices[1].position,d->vertices[2].position,x,y) ||
+            pick_triangle(d->vertices[0].position,d->vertices[2].position,d->vertices[3].position,x,y))) hit=i;
+    }
+    *out_draw_index=hit;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_pick_sprite2d(const henka_scene* scene,henka_camera2d_viewport v,
+    henka_vec2 screen,henka_sprite2d_item* items,henka_sprite2d_draw* draws,
+    henka_sprite2d_batch* batches,size_t capacity,size_t* required_count,henka_entity* out_entity)
+{
+    henka_camera camera;
+    size_t count=SIZE_MAX,draw_count,batch_count,hit;
+    if (!scene || !required_count || !out_entity || (const void*)required_count==(const void*)out_entity ||
+        capacity>HENKA_SPRITE2D_MAX_DRAWS || (capacity && (!items || !draws || !batches)) ||
+        !isfinite(screen.x) || !isfinite(screen.y)) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_scene_get_camera(scene,&camera);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!view_valid(&camera,v)) return HENKA_ERROR_INVALID_ARGUMENT;
+    r=henka_scene_collect_sprite2d(scene,capacity?items:NULL,capacity,&count);
+    if (r!=HENKA_SUCCESS && r!=HENKA_ERROR_LIMIT) return r;
+    if (r==HENKA_ERROR_LIMIT || count>capacity)
+    {
+        /* Collect may return LIMIT before measuring a scene over its absolute
+         * sprite limit. Do not read count unless it was initialized. */
+        if (count<=HENKA_SPRITE2D_MAX_DRAWS) *required_count=count;
+        return HENKA_ERROR_LIMIT;
+    }
+    r=henka_sprite2d_prepare(&camera,v,items,count,draws,batches,capacity,&draw_count,&batch_count);
+    if (r!=HENKA_SUCCESS) return r;
+    r=henka_sprite2d_pick(&camera,v,screen,draws,draw_count,&hit);
+    if (r!=HENKA_SUCCESS) return r;
+    *required_count=count;
+    *out_entity=hit==SIZE_MAX?HENKA_INVALID_ENTITY:draws[hit].entity_id;
+    return HENKA_SUCCESS;
+}
