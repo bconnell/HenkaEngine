@@ -197,6 +197,8 @@ typedef struct henka_physics_joint_state
  * Destroying either endpoint removes incident joints. Reset retains the
  * authored runtime configuration. At least one endpoint must be dynamic.
  * Joints do not change collision filters. */
+/* Pure parameter validation; endpoint lifetime/type checks occur at creation. */
+henka_result henka_physics_joint_validate_desc(const henka_physics_joint_desc* desc);
 henka_result henka_physics_joint_create(henka_physics_world* world,
     const henka_physics_joint_desc* desc,henka_physics_joint_id* out_joint);
 henka_result henka_physics_joint_destroy(henka_physics_world* world,henka_physics_joint_id joint);
@@ -252,6 +254,9 @@ henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_
 /* Copies all parts into the descriptor. On failure, out is unchanged. */
 henka_result henka_physics_collider_compound(const henka_physics_compound_part* parts,size_t count,
     henka_physics_collider_desc* out);
+/* Pure geometry preflight, using the same normalized transform and collider
+ * validity checks as body creation. Does not copy or retain any asset. */
+henka_result henka_physics_collider_validate(henka_physics_collider_desc collider,henka_transform transform);
 henka_physics_collider_desc henka_physics_collider_plane(henka_vec3 normal, float offset);
 /*
  * The input height array is borrowed for this call only. A body created or
