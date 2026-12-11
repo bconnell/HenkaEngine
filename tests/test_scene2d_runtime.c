@@ -16,6 +16,30 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_camera_profile(void)
+{
+    henka_camera original=camera(),continuous,view,prior;
+    const henka_camera2d_viewport viewport={800,600};
+    OK(henka_camera2d_configure(&original,viewport,(henka_vec2){0,0},12));
+    const henka_camera2d_profile p={{{0,0},0,4},true,true,{{-20,-20},{20,20}},32,2};
+    OK(henka_camera2d_apply_profile(&original,viewport,&p,true,(henka_vec2){0.01f,0},(henka_vec2){0,0},0.016f,&continuous,&view));
+    CHECK(continuous.position.x>0 && view.position.x==0);
+    for (unsigned i=0;i<120;++i)
+        OK(henka_camera2d_apply_profile(&continuous,viewport,&p,true,(henka_vec2){0.1f,0},(henka_vec2){0,0},0.016f,&continuous,&view));
+    CHECK(continuous.position.x>0.09f && view.position.x>0.08f);
+    OK(henka_camera2d_apply_profile(&continuous,viewport,&p,true,(henka_vec2){1000,1000},(henka_vec2){0,0},1,&continuous,&view));
+    CHECK(view.position.x<=13.751f && view.position.y<=15.313f);
+    henka_vec2 screen;
+    OK(henka_camera2d_world_to_screen(&view,viewport,(henka_vec2){0,0},&screen));
+    CHECK(close_to(screen.x,roundf(screen.x)) && close_to(screen.y,roundf(screen.y)));
+    prior=view;
+    henka_camera2d_profile impossible=p;
+    impossible.bounds=(henka_camera2d_bounds){{0.001f,0.001f},{0.001f,0.001f}};
+    CHECK(henka_camera2d_apply_profile(&continuous,viewport,&impossible,false,(henka_vec2){0,0},(henka_vec2){0,0},0,&original,&view)==HENKA_ERROR_NUMERIC_RANGE);
+    CHECK(view.position.x==prior.position.x && original.position.x==0);
+    return 0;
+}
+
 static int test_camera(void)
 {
     henka_camera c = camera(), saved, split;
@@ -332,6 +356,7 @@ static int test_picking(void)
 }
 int main(void)
 {
+    if (test_camera_profile()!=0) return 1;
     if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
     puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;

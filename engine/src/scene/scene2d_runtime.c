@@ -170,6 +170,83 @@ henka_result henka_camera2d_follow_target(henka_camera* c, henka_camera2d_viewpo
     *c = next;
     return HENKA_SUCCESS;
 }
+henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* p)
+{
+    if (!p || !point_valid(p->follow.dead_zone) || p->follow.dead_zone.x<0 || p->follow.dead_zone.y<0 ||
+        !isfinite(p->follow.look_ahead_seconds) || p->follow.look_ahead_seconds<0 || p->follow.look_ahead_seconds>10 ||
+        !isfinite(p->follow.responsiveness) || p->follow.responsiveness<0 || p->follow.responsiveness>1000)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->bounded && (!point_valid(p->bounds.minimum) || !point_valid(p->bounds.maximum) ||
+        p->bounds.minimum.x>p->bounds.maximum.x || p->bounds.minimum.y>p->bounds.maximum.y))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->pixel_aligned && (!isfinite(p->pixels_per_unit) || p->pixels_per_unit<0.0625f ||
+        p->pixels_per_unit>4096 || !p->integer_zoom || p->integer_zoom>64))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return HENKA_SUCCESS;
+}
+
+static bool profile_snap_axis(double center,double scale,double pixels,double lo,double hi,double half,double* out)
+{
+    /* For a viewport larger than the authored interval, its midpoint is
+     * the sole legal center (same policy as camera2d_clamp). */
+    double low=lo+half,high=hi-half;
+    if (low>high) low=high=(lo+hi)*0.5;
+    const double phase=pixels*0.5;
+    const double first=ceil(low*scale-phase),last=floor(high*scale-phase);
+    if (first>last) return false;
+    const double index=clamp_value(round(center*scale-phase),first,last);
+    const double value=(index+phase)/scale;
+    const float rounded=(float)value;
+    if (!bounded(value) || fabs((double)rounded*scale-(index+phase))>0.01 ||
+        (double)rounded<low-0.000001 || (double)rounded>high+0.000001) return false;
+    *out=rounded;
+    return true;
+}
+
+henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* p,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
+    henka_camera* continuous,henka_camera* presentation)
+{
+    if (!previous || !continuous || !presentation || continuous==presentation ||
+        !isfinite(dt) || dt<0 || dt>60 ||
+        henka_camera2d_validate_profile(p)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera next=*previous;
+    henka_result r=henka_camera2d_resize(&next,viewport);
+    if (r!=HENKA_SUCCESS) return r;
+    if (p->pixel_aligned)
+    {
+        const double height=viewport.height/((double)p->pixels_per_unit*p->integer_zoom);
+        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
+        next.orthographic_height=(float)height;
+    }
+    if (follow)
+    {
+        r=henka_camera2d_follow_target(&next,viewport,target,velocity,p->follow,dt,NULL);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    if (p->bounded)
+    {
+        r=henka_camera2d_clamp(&next,viewport,p->bounds);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    henka_camera view=next;
+    if (p->pixel_aligned)
+    {
+        if (!p->bounded) r=henka_camera2d_pixel_align(&view,viewport,p->pixels_per_unit,p->integer_zoom);
+        else
+        {
+            const double scale=scale_of(&view,viewport);
+            double x,y;
+            if (!profile_snap_axis(next.position.x,scale,viewport.width,p->bounds.minimum.x,p->bounds.maximum.x,
+                    viewport.width/(2.0*scale),&x) ||
+                !profile_snap_axis(next.position.y,scale,viewport.height,p->bounds.minimum.y,p->bounds.maximum.y,
+                    viewport.height/(2.0*scale),&y) || !set_center(&view,x,y))
+                return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    *continuous=next;*presentation=view;return HENKA_SUCCESS;
+}
 henka_result henka_camera2d_parallax(henka_vec2 delta, henka_vec2 factor, henka_vec2* out)
 {
     double x, y;

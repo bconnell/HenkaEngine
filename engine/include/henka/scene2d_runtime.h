@@ -33,6 +33,24 @@ henka_result henka_camera2d_clamp(henka_camera* camera, henka_camera2d_viewport 
 henka_result henka_camera2d_follow_target(henka_camera* camera, henka_camera2d_viewport viewport,
     henka_vec2 target, henka_vec2 velocity, henka_camera2d_follow follow, float delta_seconds,
     const henka_camera2d_bounds* bounds);
+/* Optional authored follow and presentation policy. Disabled fields are
+ * ignored. Pixel alignment affects only the presentation camera, not the
+ * continuous follow accumulator. When bounds and alignment are both used,
+ * reject a viewport if no legal snapped center exists. */
+typedef struct henka_camera2d_profile {
+    henka_camera2d_follow follow;
+    bool bounded, pixel_aligned;
+    henka_camera2d_bounds bounds;
+    float pixels_per_unit;
+    uint32_t integer_zoom;
+} henka_camera2d_profile;
+henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* profile);
+/* The continuous input is a candidate value; outputs must be distinct.
+ * Resize, optionally follow, clamp and derive a pixel-aligned presentation.
+ * On failure neither output changes. A fixed camera does not use target. */
+henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
+    henka_camera* continuous,henka_camera* presentation);
 henka_result henka_camera2d_parallax(henka_vec2 camera_delta, henka_vec2 factor, henka_vec2* out_offset);
 
 /* Caller owns immutable frame table; ticks are caller-selected units. Ping
