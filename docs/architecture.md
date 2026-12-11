@@ -312,7 +312,7 @@ The supported scope and remaining product gaps are summarized in
 
 ## Near-term direction
 
-Architecture work follows the current 3D completion sequence: renderer hardening, integrated modeling/content authoring, assets/materials, physics, continued maturity of the bounded Game Authoring and Scene Document workflows, prefabs, camera/viewport maturity, terrain/world, lighting/environment, scripting, Character Controller, Audio, networking/server behavior, editor workspace, packaging/external projects, animation/character production, and the final integrated 3D audit.
+Architecture work spans the current 2D, sky/weather, modeling and remaining 3D completion campaigns: renderer hardening, integrated modeling/content authoring, assets/materials, physics, continued maturity of the bounded Game Authoring and Scene Document workflows, prefabs, camera/viewport maturity, terrain/world, lighting/environment, scripting, Character Controller, Audio, networking/server behavior, editor workspace, packaging/external projects, animation/character production, and the final integrated 3D audit.
 
 Supporting architecture work includes:
 
@@ -326,7 +326,7 @@ Supporting architecture work includes:
 - saved workspace placement, full detached controls, bounded title-bar drag-back recognition, and detachable Scene View;
 - continued editable-authoring data and runtime-asset integration for broader modeling, UV, rigging, and animation workflows.
 
-First-class 2D begins only after the current general 3D completion boundary closes. First-class 2.5D follows the completed 2D boundary and must compose the same canonical scene, identity, asset, renderer, persistence, physics, scripting, Audio, packaging, and editor authorities rather than introducing parallel engine truths. Existing 2.5D camera presets remain valid foundations, not the current lead architecture track.
+Dedicated 2D runtime development is already integrated. Canonical scene sprites use the existing transform and identity authority, explicit sprite submission uses the existing renderer, and an exclusive linked 2D physics world prevents competing transform writers. The production editor, persisted scene component bindings and automatic Play orchestration remain open. First-class 2.5D must compose the same canonical scene, identity, asset, renderer, persistence, physics, scripting, Audio, packaging and editor authorities rather than introducing parallel engine truths. Existing 2.5D camera presets remain foundations. See [2D foundations](2d-foundation.md).
 
 ## Viewport shading
 

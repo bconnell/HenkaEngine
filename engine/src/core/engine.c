@@ -1,4 +1,5 @@
 #include "henka_internal.h"
+#include "../sprite2d_texture_contract.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -682,6 +683,38 @@ static void henka_engine_queue_visible_texture_residency(
     }
 }
 
+static henka_result henka_engine_validate_sprite2d_textures(henka_engine* engine,
+    const henka_sprite2d_texture_binding* textures,size_t count,bool pin)
+{
+    if (!engine || !engine->renderer || count>HENKA_SPRITE2D_MAX_DRAWS || (count && !textures))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count;++i)
+    {
+        henka_texture* texture=textures[i].texture;
+        if (!textures[i].key || (i && textures[i-1U].key>=textures[i].key) ||
+            !henka_sprite2d_texture_ready(engine->renderer,texture)) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (texture->asset_manager_owned)
+        {
+            henka_asset_metadata metadata;
+            if (!engine->asset_manager || henka_assets_get_texture_metadata(engine->asset_manager,texture,&metadata)!=HENKA_SUCCESS ||
+                !metadata.loaded || metadata.fallback) return HENKA_ERROR_ASSET_SOURCE;
+        }
+    }
+    if (pin)
+    {
+        for (size_t i=0U;i<count;++i)
+        {
+            henka_texture* texture=textures[i].texture;
+            if (texture->asset_manager_owned)
+            {
+                const henka_result result=henka_assets_pin_texture_for_residency_frame(engine->asset_manager,texture);
+                if (result!=HENKA_SUCCESS) return result;
+            }
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result henka_engine_render_frame(henka_engine* engine)
 {
     henka_result result;
@@ -724,6 +757,20 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
     }
 
     henka_renderer_clear_frame(engine->renderer);
+
+    /* Consume the borrowed atlas payload before queued residency work can
+     * replace it. Pin managed atlases for the remainder of this frame.
+     * Ordinary 3D submission still follows the existing residency service. */
+    if (sprite_pending)
+    {
+        result = henka_engine_validate_sprite2d_textures(engine, sprite_frame.textures,
+            sprite_frame.texture_count, true);
+        if (result != HENKA_SUCCESS)
+            return henka_engine_abort_render_frame(engine, result, "2D sprite texture validation");
+        result = henka_opengl_renderer_draw_sprites2d(engine->renderer, &sprite_frame);
+        if (result != HENKA_SUCCESS)
+            return henka_engine_abort_render_frame(engine, result, "2D sprite drawing");
+    }
 
     /*
      * Service residency work only while the renderer owns the active frame
@@ -773,13 +820,7 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
         }
     }
 
-    if (sprite_pending)
-    {
-        result = henka_opengl_renderer_draw_sprites2d(engine->renderer, &sprite_frame);
-        if (result != HENKA_SUCCESS)
-            return henka_engine_abort_render_frame(engine, result, "2D sprite drawing");
-    }
-    else if (engine->active_scene != NULL)
+    if (!sprite_pending && engine->active_scene != NULL)
     {
         result = henka_renderer_draw_scene(
             engine->renderer,
@@ -1341,6 +1382,8 @@ henka_result henka_engine_submit_sprites2d(henka_engine* engine, const henka_spr
         (frame->draw_count && (!frame->draws || !frame->batches)) ||
         (frame->texture_count && !frame->textures))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_engine_validate_sprite2d_textures(engine,frame->textures,frame->texture_count,false);
+    if (result!=HENKA_SUCCESS) return result;
     engine->sprite2d_submission = *frame;
     engine->sprite2d_pending = true;
     return HENKA_SUCCESS;
@@ -1358,6 +1401,57 @@ static const henka_texture* henka_engine_find_sprite_texture(
         else hi=mid;
     }
     return lo<count && bindings[lo].key==key ? bindings[lo].texture : NULL;
+}
+
+static henka_result henka_engine_submit_sprite_items_checked(henka_engine* engine,
+    const henka_camera* camera,henka_camera2d_viewport viewport,
+    const henka_sprite2d_item* items,size_t count,henka_sprite2d_draw* draws,
+    henka_sprite2d_batch* batches,size_t capacity,const henka_sprite2d_texture_binding* textures,
+    size_t texture_count)
+{
+    henka_sprite2d_submission frame={0};
+    frame.camera=*camera;
+    henka_result result;
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_sprite2d_item* item=&items[i];
+        const henka_texture* texture=henka_engine_find_sprite_texture(textures,texture_count,item->texture_key);
+        henka_texture_info info;
+        if (item->material_key!=0U || texture==NULL) return HENKA_ERROR_ASSET_SOURCE;
+        result=henka_texture_get_info(texture,&info);
+        if (result!=HENKA_SUCCESS) return result;
+        if (info.width<=0 || info.height<=0 || !info.backend_ready ||
+            (uint32_t)info.width!=item->region.texture_width ||
+            (uint32_t)info.height!=item->region.texture_height ||
+            info.descriptor.vertical_flip!=item->region.texture_vertically_flipped)
+            return HENKA_ERROR_ASSET_SOURCE;
+    }
+    result=henka_sprite2d_prepare(&frame.camera,viewport,items,count,draws,batches,capacity,
+        &frame.draw_count,&frame.batch_count);
+    if (result!=HENKA_SUCCESS) return result;
+    frame.draws=draws; frame.batches=batches; frame.textures=textures; frame.texture_count=texture_count;
+    return henka_engine_submit_sprites2d(engine,&frame);
+}
+
+henka_result henka_engine_submit_sprite_items2d(henka_engine* engine,
+    const henka_camera* camera,const henka_sprite2d_item* items,size_t count,
+    henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
+    const henka_sprite2d_texture_binding* textures,size_t texture_count)
+{
+    if (!engine || engine->destroying || !engine->renderer || !camera ||
+        capacity>HENKA_SPRITE2D_MAX_DRAWS || count>HENKA_SPRITE2D_MAX_DRAWS ||
+        texture_count>HENKA_SPRITE2D_MAX_DRAWS || (texture_count && !textures) ||
+        (count && !items) || (capacity && (!draws || !batches))) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (engine->sprite2d_pending) return HENKA_ERROR_INVALID_STATE;
+    if (count>capacity) return HENKA_ERROR_LIMIT;
+    henka_viewport target;
+    henka_result result=henka_engine_get_scene_viewport(engine,&target);
+    if (result!=HENKA_SUCCESS) return result;
+    result=henka_engine_validate_sprite2d_textures(engine,textures,texture_count,false);
+    if (result!=HENKA_SUCCESS) return result;
+    return henka_engine_submit_sprite_items_checked(engine,camera,
+        (henka_camera2d_viewport){target.width,target.height},items,count,draws,batches,
+        capacity,textures,texture_count);
 }
 
 henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
@@ -1387,36 +1481,12 @@ henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
     *required_count=count;
     if (count>capacity) return HENKA_ERROR_LIMIT;
 
-    for (size_t i=0U;i<texture_count;++i)
-    {
-        const henka_texture* texture=textures[i].texture;
-        if (!textures[i].key || (i && textures[i-1U].key>=textures[i].key) ||
-            texture==NULL || texture->renderer!=engine->renderer ||
-            texture->asset_manager_owned || texture->fallback_alias || !texture->owns_backend ||
-            !texture->backend_data || texture->gpu_format!=HENKA_TEXTURE_GPU_FORMAT_RGBA8)
-            return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    result=henka_engine_validate_sprite2d_textures(engine,textures,texture_count,false);
+    if (result!=HENKA_SUCCESS) return result;
     result=henka_scene_collect_sprite2d(scene,items,capacity,&count);
     if (result!=HENKA_SUCCESS) return result;
-    for (size_t i=0U;i<count;++i)
-    {
-        const henka_sprite2d_item* item=&items[i];
-        const henka_texture* texture=henka_engine_find_sprite_texture(textures,texture_count,item->texture_key);
-        henka_texture_info info;
-        if (item->material_key!=0U || texture==NULL) return HENKA_ERROR_ASSET_SOURCE;
-        result=henka_texture_get_info(texture,&info);
-        if (result!=HENKA_SUCCESS) return result;
-        if (info.width<=0 || info.height<=0 || !info.backend_ready ||
-            (uint32_t)info.width!=item->region.texture_width ||
-            (uint32_t)info.height!=item->region.texture_height ||
-            info.descriptor.vertical_flip!=item->region.texture_vertically_flipped)
-            return HENKA_ERROR_ASSET_SOURCE;
-    }
-    result=henka_sprite2d_prepare(&frame.camera,viewport,items,count,draws,batches,capacity,
-        &frame.draw_count,&frame.batch_count);
-    if (result!=HENKA_SUCCESS) return result;
-    frame.draws=draws; frame.batches=batches; frame.textures=textures; frame.texture_count=texture_count;
-    return henka_engine_submit_sprites2d(engine,&frame);
+    return henka_engine_submit_sprite_items_checked(engine,&frame.camera,viewport,items,count,
+        draws,batches,capacity,textures,texture_count);
 }
 
 henka_result henka_engine_set_scene(henka_engine* engine, henka_scene* scene)

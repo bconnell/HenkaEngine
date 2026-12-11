@@ -198,4 +198,28 @@ henka_result henka_sprite2d_prepare(const henka_camera* camera, henka_camera2d_v
     const henka_sprite2d_item* items, size_t count, henka_sprite2d_draw* draws,
     henka_sprite2d_batch* batches, size_t capacity, size_t* out_draw_count, size_t* out_batch_count);
 
+/* Geometric picking against the ordered output of sprite2d_prepare, using
+ * the same camera and viewport. Screen coordinates are viewport-local
+ * framebuffer pixels from the top left. Returns the last covering draw
+ * index (painter order), or SIZE_MAX on a miss, including outside the
+ * half-open viewport. Quad edges are inclusive; degenerate triangles
+ * have no area. This does not sample texture alpha or resolve an entity
+ * handle. Caller retains stable, disjoint input/output storage. On invalid
+ * input, the output remains unchanged. No allocations or sorting. */
+henka_result henka_sprite2d_pick(const henka_camera* camera,henka_camera2d_viewport viewport,
+    henka_vec2 screen,const henka_sprite2d_draw* draws,size_t count,size_t* out_draw_index);
+
+/* Resolve geometric selection directly against the scene's current canonical
+ * sprite snapshot and camera. Scratch arrays must have capacity for every
+ * scene sprite, including invisible ones; NULL arrays are allowed at zero
+ * capacity. On success returns the generation-checked entity or
+ * HENKA_INVALID_ENTITY, plus the total sprite count. On capacity LIMIT only
+ * required_count changes when known; over the absolute scene limit it is
+ * unchanged. Other errors preserve both outputs. Scratch may change on a
+ * later error. Caller must keep storage disjoint and the scene stable during
+ * the synchronous operation. No GPU texture/alpha validation or mutation. */
+henka_result henka_scene_pick_sprite2d(const henka_scene* scene,henka_camera2d_viewport viewport,
+    henka_vec2 screen,henka_sprite2d_item* items,henka_sprite2d_draw* draws,
+    henka_sprite2d_batch* batches,size_t capacity,size_t* required_count,henka_entity* out_entity);
+
 #endif

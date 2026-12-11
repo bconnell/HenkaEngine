@@ -68,8 +68,26 @@ int main(void)
         camera.movement_speed=5; camera.fast_movement_multiplier=2;
         CHECK(henka_camera2d_configure(&camera,viewport,(henka_vec2){0,0},6)==HENKA_SUCCESS);
         CHECK(henka_sprite2d_prepare(&camera,viewport,items,n,draws,batches,2,&d,&b)==HENKA_SUCCESS && d==1 && b==1);
+        CHECK(henka_scene_set_camera(scene,&camera)==HENKA_SUCCESS);
+        henka_entity picked=HENKA_INVALID_ENTITY;
+        revision=henka_scene_get_render_revision(scene);
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){320,200},items,draws,batches,2,&n,&picked)==HENKA_SUCCESS);
+        CHECK(n==1U && picked==entity && henka_scene_get_render_revision(scene)==revision);
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){320,200},NULL,NULL,NULL,0,&n,&picked)==HENKA_ERROR_LIMIT);
+        CHECK(n==1U && picked==entity);
+        n=77U;
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){NAN,200},items,draws,batches,2,&n,&picked)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(n==77U && picked==entity);
+        henka_scene_sprite2d upper=sprite;
+        upper.layer=3;
+        CHECK(henka_scene_set_entity_sprite2d(scene,parent,&upper)==HENKA_SUCCESS);
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){320,220},items,draws,batches,2,&n,&picked)==HENKA_SUCCESS);
+        CHECK(n==2U && picked==parent);
+        CHECK(henka_scene_set_entity_sprite2d(scene,parent,NULL)==HENKA_SUCCESS);
         CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,false)==HENKA_SUCCESS);
         CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && !items[0].visible);
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){320,200},items,draws,batches,2,&n,&picked)==HENKA_SUCCESS);
+        CHECK(n==1U && picked==HENKA_INVALID_ENTITY);
         CHECK(henka_scene_set_entity_renderer_enabled(scene,entity,true)==HENKA_SUCCESS);
         CHECK(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
         CHECK(henka_scene_get_entity_sprite2d(clone,entity,&read)==HENKA_SUCCESS && read.texture_key==42);
@@ -93,6 +111,8 @@ int main(void)
         entity=henka_scene_create_entity(scene);
         CHECK(entity!=HENKA_INVALID_ENTITY && !henka_scene_has_entity_sprite2d(scene,entity));
         CHECK(henka_scene_collect_sprite2d(scene,NULL,0,&n)==HENKA_SUCCESS && n==0);
+        CHECK(henka_scene_pick_sprite2d(scene,viewport,(henka_vec2){320,200},NULL,NULL,NULL,0,&n,&picked)==HENKA_SUCCESS);
+        CHECK(n==0U && picked==HENKA_INVALID_ENTITY);
     }
     {
         /* Exercise allocation growth, unused slots, and a reused slot.

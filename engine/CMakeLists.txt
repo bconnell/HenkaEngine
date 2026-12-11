@@ -1,14 +1,18 @@
 add_library(henka_runtime STATIC
     src/core/math.c
+    src/core/texture_descriptor.c
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
     src/scene/scene_animation2d.c
     src/scene/animation2d_asset.c
     src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
+    src/scene/tilemap2d_file.c
+    src/scene/tilemap2d_atlas.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
+    src/core/file_publish_new.c
     src/core/weather_track.c
     src/core/solar_position.c
     src/core/lunar_position.c
@@ -92,6 +96,7 @@ henka_enable_project_warnings(henka_runtime)
 if(HENKA_BUILD_CLIENT)
     add_library(henka STATIC
         src/assets/assets.c
+        src/scene/scene_document2d.c
         src/assets/material_asset_file.c
         src/core/action.c
         src/assets/model_obj.c

@@ -19,4 +19,16 @@ static inline bool clip_parse_uint(const char* text,size_t capacity,uint64_t max
     }
     return false;
 }
+/* Decimal signed priority, including INT32_MIN, with output preservation. */
+static inline bool clip_parse_int32(const char* text,size_t capacity,int32_t* out)
+{
+    if (!text || !capacity || !out) return false;
+    const bool negative=text[0]=='-';
+    const size_t offset=negative ? 1U : 0U;
+    const uint64_t limit=(uint64_t)INT32_MAX+offset;
+    uint64_t magnitude;
+    if (capacity<=offset || !clip_parse_uint(text+offset,capacity-offset,limit,&magnitude)) return false;
+    *out=negative && magnitude==limit ? INT32_MIN : negative ? -(int32_t)magnitude : (int32_t)magnitude;
+    return true;
+}
 #endif

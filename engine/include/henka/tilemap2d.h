@@ -61,6 +61,21 @@ henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
 henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
 
 
+/* Confined H2TM file operations use the existing layer codec. Scratch must
+ * be disjoint from the map and its complete chunk allocation. Loading is
+ * transactional and reads at most the destination's maximum encoded size
+ * or supplied byte capacity, whichever is smaller. Save uses an exclusive
+ * sibling temporary file; an existing temporary is never removed or opened
+ * for writing. The caller retains map storage and scratch ownership. */
+henka_result henka_tilemap2d_save_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+/* Create-only variant: publish complete encoded bytes without replacing
+ * an existing destination. Fails closed on unsupported filesystems. */
+henka_result henka_tilemap2d_create_file(const henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,
+    const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+
 /* Resolved tile definitions are immutable and sorted by unique tile ID.
  * Collision layer zero means noncolliding; trigger and one-way are mutually
  * exclusive. A centered atlas pivot is required for cell-filling sprites. */
@@ -71,6 +86,11 @@ typedef struct henka_tilemap2d_definition {
     uint32_t collision_layer;
     bool trigger, one_way;
 } henka_tilemap2d_definition;
+/* Validate all occupied tile identities against sorted definitions, not just
+ * a visible rectangle. No rendering, allocation or map mutation. Unknown
+ * tile IDs are asset-source errors. */
+henka_result henka_tilemap2d_validate_definitions(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count);
 typedef struct henka_tilemap2d_layout {
     henka_vec2 origin, cell_size;
     uint64_t id_base;
@@ -80,6 +100,15 @@ typedef struct henka_tilemap2d_layout {
  * Arrays and count must not alias map or definitions. NULL/0 counts only;
  * invalid input or insufficient capacity never writes partial arrays. */
 henka_result henka_tilemap2d_build_sprites(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
+    const henka_tilemap2d_definition* definitions, size_t definition_count,
+    henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
+    henka_sprite2d_item* items, size_t capacity, size_t* out_count);
+/* Project all occupied cells in canonical chunk/slot order, without scanning
+ * empty space between chunks. Uses the same cell identity and sprite geometry
+ * as region projection. NULL/0 counts; absolute draw-limit and insufficient
+ * capacity report the required count without writing items. On other errors
+ * outputs are unchanged. All caller storage must be disjoint and stable. */
+henka_result henka_tilemap2d_build_all_sprites(const henka_tilemap2d* map,
     const henka_tilemap2d_definition* definitions, size_t definition_count,
     henka_tilemap2d_layout layout, float depth, int32_t layer, int32_t order,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);

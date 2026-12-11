@@ -13,7 +13,9 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(19)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(20)
+#define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 UINT32_C(19)
+#define HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION UINT32_C(20)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 UINT32_C(18)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 UINT32_C(17)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V16 UINT32_C(16)
@@ -212,6 +214,16 @@ typedef struct henka_scene_document_behavior
     char asset_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
 } henka_scene_document_behavior;
 
+typedef struct henka_scene_document_sprite2d
+{
+    bool enabled;
+    char atlas_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    henka_texture_descriptor descriptor;
+    henka_sprite2d_region region;
+    henka_vec4 tint;
+    int32_t layer, order;
+} henka_scene_document_sprite2d;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -229,9 +241,13 @@ typedef struct henka_scene_document_object
     size_t behavior_count;
     henka_scene_document_behavior behaviors[HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT];
     henka_scene_document_id parent_id;
+    henka_scene_document_sprite2d sprite2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);
+/* Project authored sprite values to a caller-resolved atlas identity. */
+henka_result henka_scene_document_sprite2d_component(const henka_scene_document_object* object,
+    uint64_t texture_key, henka_scene_sprite2d* out_sprite);
 henka_scene_document_behavior henka_scene_document_behavior_default(void);
 henka_scene_document_character_controller
 henka_scene_document_character_controller_default(void);
@@ -372,8 +388,9 @@ henka_result henka_scene_document_remove_behavior(
 henka_result henka_scene_document_validate(const henka_scene_document* document);
 
 /* project_root is trusted by the caller; relative_path is always confined
- * beneath it. Saves are atomic and loads replace the document only after a
- * complete candidate has passed validation. */
+ * beneath it. Saves use exclusive sibling temporary creation and atomic
+ * replacement; existing temporary files are not modified or removed. Loads
+ * replace the document only after a complete candidate has passed validation. */
 henka_result henka_scene_document_save_file(
     const henka_scene_document* document,
     const char* project_root,

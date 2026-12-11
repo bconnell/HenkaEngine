@@ -16,14 +16,16 @@ Henka Engine is in an early foundation phase. Contributions should favor clarity
 ## Suggested workflow
 
 1. Create a branch for the change.
-2. Build the project.
-3. Run the tests.
+2. Identify the impacted implementation, documentation and dependent contracts. Build affected targets when source changes require it.
+3. Run focused local regressions for the changed boundary. Reuse existing evidence only where relevant source, configuration, dependencies, environment and acceptance contract are unchanged. Broaden validation for shared architecture and cumulative integration/release. Do not skip required gates or repeat successful unrelated jobs merely to diagnose a failure.
 4. Run the sandbox if the change affects startup, platform, input, or rendering.
 5. Keep commits descriptive and scoped to the change.
 
 ## Before opening a pull request
 
 - Confirm generated files and local build output are not staged.
+- For documentation-only changes, run documentation truth, public hygiene and repository integrity checks. For code changes, run applicable product tests; full required PR checks remain mandatory.
+- Ordinary work-branch pushes do not trigger duplicate Windows CI; pull requests, main pushes and explicit dispatch do. See [building and validation](docs/building.md#tests).
 - Make sure README and docs still describe the current state accurately.
 - Call out known limitations clearly. Do not gloss over them.
 - Check runtime help and visible error messages for clarity and tone.

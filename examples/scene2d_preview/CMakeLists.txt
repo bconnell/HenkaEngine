@@ -1,0 +1,6 @@
+add_executable(henka_scene2d_preview main.c)
+target_link_libraries(henka_scene2d_preview PRIVATE henka)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview)

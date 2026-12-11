@@ -30,6 +30,7 @@ This page covers normal development builds, tests, packaging, visual evidence, e
 - [Renderer-free runtime build](#renderer-free-runtime-build)
 - [Dedicated server build and package](#dedicated-server-build-and-package)
 - [Tests](#tests)
+- [Optional native workbenches](#optional-native-workbenches)
 - [Run the Sandbox](#run-the-sandbox)
 - [Package the Sandbox](#package-the-sandbox)
 - [Visual evidence](#visual-evidence)
@@ -254,9 +255,9 @@ system remains responsible for detecting source changes during the build.
 Exact-candidate validation continues to use its own isolated build tree and
 provenance.
 
-The GitHub Windows workflow covers the packaged Debug contract and bounded soak, then runs the Release build-and-test path before the external-game template validation. Each packaged-soak iteration has a finite process timeout and terminates the full child process tree on timeout; the CI soak step also has its own outer timeout so a hung graphical process cannot consume the entire job budget.
+The GitHub Windows workflow runs independent Debug/package, Release and sanitizer jobs. Debug/package includes the clean product-startup gate, visible native modeling, progress-watchdog regression, ten packaged soak iterations, and external templates. Hosted llvmpipe soak uses a 90-second no-progress watchdog, 120-second per-iteration hard limit and 25-minute step limit. Local defaults remain 30 and 120 seconds. Failures terminate the captured process tree; progress and clean shutdown are required. These bounds are acceptance infrastructure, not a hardware performance target.
 
-Full Windows CI runs on `work/**` pushes, pull requests, and again after the merged result reaches `main`. Pull-request coverage is retained for external contributors and validates the GitHub PR integration boundary. Required checks must pass for the exact pull-request head before integration; the subsequent `main` run validates the merged result.
+Full Windows CI runs on pull requests, pushes to `main`, and explicit dispatch. Ordinary work-branch pushes do not independently trigger a second run. Required checks must pass for the exact pull-request head before integration; the subsequent `main` run validates the merged result. Use focused local validation for narrowly scoped changes, preserve applicable exact-source evidence, and run the complete required integration/release gates before promotion. Do not treat a passed earlier candidate or an unexecuted test as a new acceptance result.
 
 ### Sanitized runtime gate
 
@@ -274,6 +275,10 @@ The renderer-independent runtime and supported tests are built with `HENKA_ENABL
 | Clang/GCC | AddressSanitizer + UndefinedBehaviorSanitizer |
 
 Bundled third-party sources are not instrumented by this gate. Graphical, packaging, and external-project validation remain separate required checks.
+
+## Optional native workbenches
+
+The graphical build exposes experimental `henka_weather_workbench` and `henka_physics2d_workbench` targets excluded from the default build. Build either explicitly with `cmake --build <configured-build-directory> --target henka_weather_workbench --config Debug` (substitute the physics target as needed). The `henka_animation_workbench` target requires configuring with `-DHENKA_BUILD_ANIMATION_WORKBENCH=ON`. The read-only `henka_scene2d_preview` target similarly requires `-DHENKA_BUILD_SCENE2D_PREVIEW=ON`; invoke it with a trusted project root and a confined relative `.hscene` path. See [2D foundations](2d-foundation.md) for controls and acceptance boundaries. These examples are not included in the normal package. Their registered helper tests do not establish interactive workbench acceptance.
 
 ## Run the Sandbox
 
@@ -500,3 +505,9 @@ confirmation; the script does not discover active processes itself.
 The command removes the exact generated build root selected for the current checkout. It
 preserves package output and package-local Sandbox settings; use the package
 lifecycle controls only when package retention requirements permit cleanup.
+
+The optional scene preview supports explicit `--edit` for experimental single-object edits, bounded undo/redo and save/reload. It remains read-only without that flag. See 2D foundations for controls, single-writer limits and pending native acceptance.
+
+To build the experimental single-layer tilemap workbench, configure with `-DHENKA_BUILD_TILEMAP_WORKBENCH=ON` (client and examples enabled), then build target `henka_tilemap_workbench`. Invocation: `henka_tilemap_workbench <project-root> <layer.h2tm> <atlas> <tile-width> <tile-height> [--new | --frames N]`. The atlas must divide evenly into the tile dimensions. Arrows pan; wheel zooms; Q/E choose tile ID; R cycles square brush; left click paints; right click erases; middle click samples a tile; Ctrl+Z/Y undo/redo; F2 saves; F5 reloads when clean; Ctrl+F3 discards. New mode uses atomic create-only publication on a hard-link-capable filesystem; frame mode is read-only and bounded. It is opt-in, not default packaging or a production scene editor. See 2D foundations for limitations and acceptance gates.
+
+The saved scene preview can also include one read-only H2TM layer: `henka_scene2d_preview <root> <scene.hscene> --tiles <layer.h2tm> <atlas> <tile-width> <tile-height>`. Combine with `--edit` to edit sprites only, or `--frames N` for bounded read-only execution. The layer uses unit cells and the supplied evenly divisible atlas; F5 reloads both assets only when clean. Tile content remains authored in the separate tile workbench. Native graphical acceptance is pending.

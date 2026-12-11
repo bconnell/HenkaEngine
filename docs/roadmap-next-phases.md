@@ -1,14 +1,14 @@
-# Henka Engine Dimensional Expansion and Post-3D Roadmap
+# Henka Engine Dimensional Expansion Roadmap
 
-This roadmap describes planned improvements to Henka's editor, distribution, dimensional support, and longer-range engine capabilities. Henka is a general-purpose MIT-licensed game engine. The current priority is a complete 3D game-development workflow.
+This roadmap describes planned improvements to Henka's editor, distribution, dimensional support, and longer-range engine capabilities. Henka is a general-purpose MIT-licensed game engine. Current priorities are completing 2D product integration, advanced sky and weather, native modeling and the remaining general game-development workflow.
 
 For the current development direction, see [Roadmap](roadmap.md). For implemented capabilities and limitations, see [Current Capabilities](current-capabilities.md). This document describes plans, not a release schedule or claims of current support.
 
 ## Planned sequence
 
-1. Complete the general 3D engine, including the integrated editor, packaging, external-project workflows, animation, and whole-system validation.
-2. Introduce first-class 2D support on the shared engine foundations.
-3. Introduce first-class 2.5D support by combining the mature 2D and 3D systems.
+1. Complete the active 2D product workflow on the shared engine foundations.
+2. Complete advanced sky/weather and native modeling, then remaining general 3D and gameplay dependencies.
+3. Complete first-class 2.5D by combining mature 2D and 3D systems.
 4. Validate integrated 3D, 2D, and 2.5D workflows.
 
 Advanced renderer features, XR, additional devices, and further platform expansion are longer-term possibilities. No dates or release commitments are announced here.
@@ -116,7 +116,7 @@ As the editor and binary distribution mature, user documentation will cover obta
 
 2D is a first-class dimensional mode over Henka's existing canonical foundations, sharing the same scene graph and engine architecture while receiving dedicated 2D runtime, editor, asset, physics, rendering, validation, and release support.
 
-It begins only after the current general 3D completion boundary closes.
+See [Current Capabilities](current-capabilities.md#2d) and [2D Runtime Foundations](2d-foundation.md) for the implemented scope and remaining integration work.
 
 ### Dimensional authority
 

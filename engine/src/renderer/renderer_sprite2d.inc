@@ -1,4 +1,5 @@
 /* Included by renderer_opengl.c: shares its GL authority and resources. */
+#include "../sprite2d_texture_contract.h"
 #define HENKA_SPRITE2D_STREAM_QUADS 1024U
 #define HENKA_SPRITE2D_STREAM_BYTES (HENKA_SPRITE2D_STREAM_QUADS * 6U * sizeof(henka_sprite2d_vertex))
 
@@ -55,8 +56,7 @@ static bool henka_sprite2d_submission_valid(
     {
         const henka_texture* t=frame->textures[i].texture;
         if (!frame->textures[i].key || (i && frame->textures[i-1U].key>=frame->textures[i].key) ||
-            t==NULL || t->renderer!=renderer || t->asset_manager_owned || t->fallback_alias ||
-            !t->owns_backend || !t->backend_data || t->gpu_format!=HENKA_TEXTURE_GPU_FORMAT_RGBA8 ||
+            !henka_sprite2d_texture_ready(renderer,t) ||
             ((const henka_opengl_texture_data*)t->backend_data)->texture_id==0U)
             return false;
     }

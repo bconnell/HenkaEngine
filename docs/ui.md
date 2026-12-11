@@ -55,7 +55,7 @@ It currently uses:
 
 Applications use public Henka UI headers. SDL stays inside the platform layer. OpenGL stays inside renderer implementation files.
 
-The UI overlay is rendered after the 3D scene through Henka's existing renderer path.
+The UI overlay is rendered after the 3D scene or the explicit one-shot 2D sprite submission through Henka's existing renderer path. The optional 2D animation, 2D physics and weather workbenches use this shared UI; they are not normal production editor modes. See [build instructions](building.md#optional-native-workbenches).
 
 The editor has a bundled typography foundation; this does not claim a complete runtime game-UI framework, full asset browser, complete hierarchy editor, or complete property inspector.
 

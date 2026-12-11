@@ -1446,6 +1446,14 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_control_freshness_windows.ps1)
 endif()
 
+add_executable(henka_texture_descriptor_tests test_texture_descriptor.c)
+target_link_libraries(henka_texture_descriptor_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_texture_descriptor_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_texture_descriptor_tests)
+add_test(NAME henka_texture_descriptor_tests COMMAND henka_texture_descriptor_tests)
+
 add_executable(henka_scene2d_tests test_scene2d.c)
 target_link_libraries(henka_scene2d_tests PRIVATE henka_runtime)
 if(NOT MSVC)
@@ -1510,6 +1518,30 @@ target_include_directories(henka_animation_graph_draft_tests PRIVATE ${PROJECT_S
 target_link_libraries(henka_animation_graph_draft_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_animation_graph_draft_tests)
 add_test(NAME henka_animation_graph_draft_tests COMMAND henka_animation_graph_draft_tests)
+
+add_executable(henka_tilemap2d_sparse_tests test_tilemap2d_sparse.c)
+target_link_libraries(henka_tilemap2d_sparse_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_sparse_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_sparse_tests)
+add_test(NAME henka_tilemap2d_sparse_tests COMMAND henka_tilemap2d_sparse_tests)
+
+add_executable(henka_tilemap2d_atlas_tests test_tilemap2d_atlas.c)
+target_link_libraries(henka_tilemap2d_atlas_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_atlas_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_atlas_tests)
+add_test(NAME henka_tilemap2d_atlas_tests COMMAND henka_tilemap2d_atlas_tests)
+
+add_executable(henka_tilemap2d_file_tests test_tilemap2d_file.c)
+target_link_libraries(henka_tilemap2d_file_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_file_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_file_tests)
+add_test(NAME henka_tilemap2d_file_tests COMMAND henka_tilemap2d_file_tests)
 
 add_executable(henka_tilemap2d_tests test_tilemap2d.c)
 target_link_libraries(henka_tilemap2d_tests PRIVATE henka_runtime)
@@ -1599,6 +1631,46 @@ file(COPY "${PROJECT_SOURCE_DIR}/tests/fixtures" DESTINATION "${CMAKE_BINARY_DIR
 # directory. Keep that data beneath the canonical-local build root and ensure
 # its parent exists before the first test starts (including sanitizer runs).
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/build/test_tmp")
+
+add_executable(henka_scene2d_preview_frame_limit_tests ../examples/scene2d_preview/test_limit.c)
+henka_enable_project_warnings(henka_scene2d_preview_frame_limit_tests)
+add_test(NAME henka_scene2d_preview_frame_limit_tests COMMAND henka_scene2d_preview_frame_limit_tests)
+
+add_executable(henka_scene2d_preview_history_tests ../examples/scene2d_preview/test_history.c)
+target_link_libraries(henka_scene2d_preview_history_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview_history_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview_history_tests)
+add_test(NAME henka_scene2d_preview_history_tests COMMAND henka_scene2d_preview_history_tests)
+
+add_executable(henka_tilemap_history_tests ../examples/tilemap_workbench/test_tile_history.c)
+target_link_libraries(henka_tilemap_history_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap_history_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap_history_tests)
+add_test(NAME henka_tilemap_history_tests COMMAND henka_tilemap_history_tests)
+
+add_executable(henka_file_publish_new_tests test_file_publish_new.c)
+target_link_libraries(henka_file_publish_new_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_file_publish_new_tests)
+add_test(NAME henka_file_publish_new_tests COMMAND henka_file_publish_new_tests)
+
+add_executable(henka_scene2d_preview_options_tests ../examples/scene2d_preview/test_preview_options.c)
+henka_enable_project_warnings(henka_scene2d_preview_options_tests)
+add_test(NAME henka_scene2d_preview_options_tests COMMAND henka_scene2d_preview_options_tests)
+
+add_executable(henka_scene2d_preview_navigation_tests ../examples/scene2d_preview/test_navigation.c)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview_navigation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview_navigation_tests)
+add_test(NAME henka_scene2d_preview_navigation_tests COMMAND henka_scene2d_preview_navigation_tests)
+
+add_executable(henka_tile_rectangle_selection_tests ../examples/tilemap_workbench/test_rectangle_selection.c)
+henka_enable_project_warnings(henka_tile_rectangle_selection_tests)
+add_test(NAME henka_tile_rectangle_selection_tests COMMAND henka_tile_rectangle_selection_tests)
 
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.

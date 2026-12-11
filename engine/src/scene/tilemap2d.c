@@ -398,6 +398,21 @@ static const henka_tilemap2d_definition* find_definition(
     return lo < count && defs[lo].tile == tile ? &defs[lo] : NULL;
 }
 
+henka_result henka_tilemap2d_validate_definitions(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count)
+{
+    if (!valid_map(map) || !definitions_valid(definitions,definition_count))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<map->count;++i)
+        for (size_t slot=0U;slot<HENKA_TILEMAP2D_CHUNK_CELLS;++slot)
+        {
+            const henka_tile2d_id tile=map->chunks[i].tiles[slot];
+            if (tile && !find_definition(definitions,definition_count,tile))
+                return HENKA_ERROR_ASSET_SOURCE;
+        }
+    return HENKA_SUCCESS;
+}
+
 static bool cell_center(henka_tilemap2d_layout layout, int32_t x, int32_t y,
     double limit, henka_vec2* out)
 {
@@ -530,6 +545,8 @@ henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, h
 {
     return build_sprites(map,rect,defs,definition_count,rules,rule_count,seed,layout,depth,layer,order,items,capacity,out_count);
 }
+
+#include "tilemap2d_sparse.inc"
 
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
     const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,

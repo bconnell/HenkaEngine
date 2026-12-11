@@ -1134,7 +1134,8 @@ progress.
 - The current UI is a bounded Sandbox/editor control layer.
 - Complete runtime Game UI remains future work.
 - 2.5D currently provides camera foundations.
-- Sprites, texture regions, layers, parallax, animation, and movement-plane constraints remain future work.
+- Dedicated 2D sprite, texture-region, animation, tile-layer and planar-physics runtime APIs are available, with optional experimental workbenches. They are not yet integrated as a normal Sandbox 2D editor mode. Hybrid layers, parallax and movement-plane constraints remain future integration work. See [2D foundations](../2d-foundation.md).
+- Advanced procedural sky, weather tracks and astronomical clocks have runtime foundations and an optional experimental workbench. The normal Sandbox does not yet expose their complete production authoring and playback workflow. See [advanced sky and weather](../advanced-sky-weather.md).
 
 ### Workspace and transform limits
 
@@ -1146,7 +1147,7 @@ progress.
 
 ### Physics limits
 
-- Physics V1 uses sphere, axis-aligned box, and plane colliders.
+- The bounded 3D Physics V1 runtime supports sphere, upright capsule, axis-aligned box, plane, static heightfield and static triangle-mesh colliders. The normal authored Scene Document covers the supported sphere/box/capsule subset. See [3D Physics](../physics.md) for shape-pair restrictions.
 - Advanced collider/solver features remain future work.
 - Manual desktop QA remains required for collision feel and debug-overlay readability.
 

@@ -287,15 +287,52 @@ static int test_batches(void)
             for (size_t i = 0; i < count; ++i) many[i] = item(count-i,1,0,0,0,0);
             passed = henka_sprite2d_prepare(&c,v,many,count,output,groups,count,&n,&b) == HENKA_SUCCESS && n == count && b == 1;
             for (size_t i = 0; passed && i < count; ++i) passed = output[i].entity_id == i+1;
+            size_t hit=SIZE_MAX;
+            if (passed) passed=henka_sprite2d_pick(&c,v,(henka_vec2){400,300},output,n,&hit)==HENKA_SUCCESS && hit==n-1U;
         }
         free(groups); free(output); free(many);
         CHECK(passed);
     }
     return 0;
 }
+static int test_picking(void)
+{
+    henka_camera c=camera();
+    const henka_camera2d_viewport v={800,600};
+    henka_sprite2d_item items[3]={item(9,1,1,0,0,0),item(2,1,0,0,0,0),item(10,1,2,0,0,0)};
+    henka_sprite2d_draw draws[3];
+    henka_sprite2d_batch batches[3];
+    size_t n=0U,b=0U,hit=77U;
+    const henka_scene2d_transform rotated={{0,0},0.785398163f,{1,1},0};
+    OK(henka_camera2d_configure(&c,v,(henka_vec2){0,0},6));
+    OK(henka_scene2d_transform_encode(&rotated,&items[0].world));
+    items[2].visible=false;
+    OK(henka_sprite2d_prepare(&c,v,items,3,draws,batches,3,&n,&b));
+    CHECK(n==2U && draws[0].entity_id==2U && draws[1].entity_id==9U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit));
+    CHECK(hit==1U && draws[hit].source_index==0U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){448,252},draws,n,&hit));
+    CHECK(hit==0U && draws[hit].source_index==1U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){600,300},draws,n,&hit));
+    CHECK(hit==SIZE_MAX);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){800,300},draws,n,&hit));
+    CHECK(hit==SIZE_MAX);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},NULL,0,&hit));
+    CHECK(hit==SIZE_MAX);
+    for (size_t i=0U;i<4U;++i) draws[1].vertices[i].position=(henka_vec3){0,0,0};
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit));
+    CHECK(hit==0U);
+    draws[1].vertices[3].position.x=NAN;
+    hit=77U;
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){NAN,300},draws,1,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,HENKA_SPRITE2D_MAX_DRAWS+1U,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,(henka_camera2d_viewport){0,600},(henka_vec2){400,300},draws,1,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    return 0;
+}
 int main(void)
 {
-    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches()) return 1;
-    puts("2D camera, animation and 65536-item render preparation passed");
+    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
+    puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;
 }
