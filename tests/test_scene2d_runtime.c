@@ -16,6 +16,42 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_repeat(void)
+{
+    henka_camera view=camera();
+    const henka_camera2d_viewport viewport={800,600};
+    OK(henka_camera2d_configure(&view,viewport,(henka_vec2){0,0},3));
+    henka_sprite2d_item source={0},copies[32],prior;
+    source.world=henka_transform_identity();
+    source.region=(henka_sprite2d_region){16,16,0,0,16,16,16,{0.5f,0.5f},false,false,false};
+    source.tint=(henka_vec4){1,1,1,1};source.entity_id=3;source.texture_key=1;source.visible=true;
+    size_t n=0;
+    OK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n));
+    CHECK(n==24U);
+    copies[0]=source;prior=copies[0];
+    CHECK(henka_sprite2d_repeat(&view,&source,true,true,copies,23,&n)==HENKA_ERROR_LIMIT &&
+        n==24U && copies[0].entity_id==prior.entity_id && copies[0].world.position.x==0);
+    OK(henka_sprite2d_repeat(&view,&source,true,true,copies,32,&n));
+    CHECK(n==24U && copies[0].world.position.x==-2 && copies[0].world.position.y==-2 &&
+        copies[n-1].world.position.x==2 && copies[n-1].world.position.y==2);
+    for (size_t i=0;i<n;++i)
+    {
+        CHECK(copies[i].entity_id==source.entity_id && copies[i].texture_key==source.texture_key);
+        CHECK(copies[i].world.position.x!=0 || copies[i].world.position.y!=0);
+    }
+    view.position.x=100.25f;view.position.y=0;
+    OK(henka_sprite2d_repeat(&view,&source,true,false,copies,32,&n));
+    CHECK(n==5U && copies[0].world.position.x==98 && copies[n-1].world.position.x==102);
+    view.position.y=20;
+    OK(henka_sprite2d_repeat(&view,&source,true,false,copies,32,&n));CHECK(!n);
+    view.position.y=0;view.orthographic_height=100;
+    CHECK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n)==HENKA_ERROR_LIMIT &&
+        n>HENKA_SPRITE2D_MAX_REPEAT_COPIES);
+    source.visible=false;
+    OK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n));CHECK(!n);
+    return 0;
+}
+
 static int test_camera_profile(void)
 {
     henka_camera original=camera(),continuous,view,prior;
@@ -356,7 +392,7 @@ static int test_picking(void)
 }
 int main(void)
 {
-    if (test_camera_profile()!=0) return 1;
+    if (test_camera_profile()!=0 || test_repeat()!=0) return 1;
     if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
     puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;

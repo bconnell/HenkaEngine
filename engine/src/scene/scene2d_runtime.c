@@ -568,6 +568,86 @@ henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item)
         HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
 }
 
+typedef struct repeat_range { int64_t first,last; } repeat_range;
+
+static bool repeat_axis(double lo,double hi,double view_lo,double view_hi,bool repeat,repeat_range* out)
+{
+    if (!(hi>lo)) return false;
+    if (!repeat)
+    {
+        *out=(repeat_range){0,(hi<view_lo || lo>view_hi)?-1:0};
+        return true;
+    }
+    const double period=hi-lo;
+    const double first=ceil((view_lo-hi)/period),last=floor((view_hi-lo)/period);
+    /* Keep index arithmetic exact in binary64. */
+    if (!isfinite(first) || !isfinite(last) || fabs(first)>4503599627370495.0 ||
+        fabs(last)>4503599627370495.0) return false;
+    *out=(repeat_range){(int64_t)first,(int64_t)last};
+    return true;
+}
+
+static bool repeat_candidate(const henka_sprite2d_item* source,double width,double height,
+    int64_t x,int64_t y,henka_sprite2d_item* out)
+{
+    henka_sprite2d_item item=*source;
+    const double px=source->world.position.x+(double)x*width;
+    const double py=source->world.position.y+(double)y*height;
+    if (!bounded(px) || !bounded(py)) return false;
+    item.world.position.x=(float)px;item.world.position.y=(float)py;
+    /* Reject positions whose float representation would break the lattice. */
+    if (fabs(item.world.position.x-px)>width*0.001 || fabs(item.world.position.y-py)>height*0.001 ||
+        henka_sprite2d_validate_item(&item)!=HENKA_SUCCESS) return false;
+    *out=item;return true;
+}
+
+henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
+    bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required)
+{
+    if (!pose_valid(camera) || !source || !required || (!copies && capacity) ||
+        (!repeat_x && !repeat_y) || capacity>HENKA_SPRITE2D_MAX_REPEAT_COPIES ||
+        henka_sprite2d_validate_item(source)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene2d_transform planar;
+    henka_sprite2d_quad quad;
+    if (henka_scene2d_transform_decode(&source->world,&planar)!=HENKA_SUCCESS ||
+        planar.rotation_radians!=0 || henka_sprite2d_build_quad(&source->region,&quad)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const double depth=camera->position.z-(double)planar.depth;
+    if (!source->visible || source->tint.w==0 || depth<camera->near_plane || depth>camera->far_plane)
+    { *required=0;return HENKA_SUCCESS; }
+    const double left=planar.position.x+(double)quad.position[0].x*planar.scale.x;
+    const double right=planar.position.x+(double)quad.position[1].x*planar.scale.x;
+    const double bottom=planar.position.y+(double)quad.position[0].y*planar.scale.y;
+    const double top=planar.position.y+(double)quad.position[2].y*planar.scale.y;
+    const double half_y=camera->orthographic_height*0.5,half_x=half_y*camera->aspect_ratio;
+    repeat_range x,y;
+    if (!repeat_axis(left,right,camera->position.x-half_x,camera->position.x+half_x,repeat_x,&x) ||
+        !repeat_axis(bottom,top,camera->position.y-half_y,camera->position.y+half_y,repeat_y,&y))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (x.first>x.last || y.first>y.last) { *required=0;return HENKA_SUCCESS; }
+    const uint64_t nx=(uint64_t)(x.last-x.first)+1U,ny=(uint64_t)(y.last-y.first)+1U;
+    const bool contains_original=x.first<=0 && x.last>=0 && y.first<=0 && y.last>=0;
+    if (nx>SIZE_MAX/ny) return HENKA_ERROR_LIMIT;
+    const size_t needed=(size_t)(nx*ny)-(contains_original?1U:0U);
+    if (needed>HENKA_SPRITE2D_MAX_REPEAT_COPIES || (copies && capacity<needed))
+    { *required=needed;return HENKA_ERROR_LIMIT; }
+    for (unsigned pass=0;pass<(copies?2U:1U);++pass)
+    {
+        size_t at=0;
+        for (int64_t j=y.first;j<=y.last;++j)
+            for (int64_t i=x.first;i<=x.last;++i)
+            {
+                if (!i && !j) continue;
+                henka_sprite2d_item next;
+                if (!repeat_candidate(source,right-left,top-bottom,i,j,&next))
+                    return HENKA_ERROR_NUMERIC_RANGE;
+                if (pass) copies[at]=next;
+                ++at;
+            }
+    }
+    *required=needed;return HENKA_SUCCESS;
+}
+
 static int compare_draw(const void* a, const void* b)
 {
     const henka_sprite2d_draw* l = a; const henka_sprite2d_draw* r = b;

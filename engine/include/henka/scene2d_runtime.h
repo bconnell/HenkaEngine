@@ -198,6 +198,15 @@ typedef struct henka_sprite2d_item {
 henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);
 henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
+/* Visible viewport-intersecting copies of an axis-aligned sprite on its
+ * original world-size lattice. The original (0,0) is never duplicated;
+ * all copies retain the source entity/texture identity and atlas region.
+ * No allocation. NULL/0 measures; LIMIT returns required count when known
+ * without modifying output. Source and output storage must be disjoint.
+ * At most 256 additional copies; invisible sources need no copies. */
+#define HENKA_SPRITE2D_MAX_REPEAT_COPIES 256U
+henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
+    bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required);
 
 typedef struct henka_sprite2d_vertex { henka_vec3 position; henka_vec2 uv; henka_vec4 tint; } henka_sprite2d_vertex;
 typedef struct henka_sprite2d_draw {
