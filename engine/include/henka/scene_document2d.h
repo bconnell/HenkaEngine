@@ -254,7 +254,7 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d
     const henka_play2d_controller_input* controllers,size_t controller_count,
     const henka_play2d_animation_input* animations,size_t animation_count);
 
-/* The runtime and its already-bound script backends are caller-owned.
+/* The dedicated runtime and its already-bound script backends are caller-owned.
  * Attach before the first tick; the caller starts/stops lifecycle instances
  * and supplies host dispatch. Play dispatches fixed update, then player
  * tile trigger signals. Signals identify the persistent tile-layer object.

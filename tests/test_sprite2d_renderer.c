@@ -581,7 +581,9 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     henka_play2d_audio_cue cue={.source=agent,.emitter=agent,.event=HENKA_PLAY2D_AUDIO_NAV_ARRIVAL,
         .clip=clip,.voice=henka_audio_voice_desc_default()};
     cue.voice.looping=false;cue.voice.spatial=false;
-    if (henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
+    henka_play2d_audio_cue invalid_cue=cue;invalid_cue.voice.pitch=0.01f;
+    if (henka_play2d_bind_audio_cues(restart,audio,&invalid_cue,1)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
         henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
         probe.fixed || henka_audio_system_get_active_voice_count(audio)) goto cleanup;
     bool detoured=false;

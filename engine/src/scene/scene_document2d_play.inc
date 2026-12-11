@@ -80,6 +80,7 @@ henka_result henka_play2d_get_status(const henka_play2d* p,henka_play2d_status* 
 henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewport)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
     henka_camera continuous,view;
     const henka_camera2d_profile profile=p->authored.camera_profile_enabled?p->authored.camera_profile:
         (henka_camera2d_profile){.follow={{1,1},0.1f,8}};
@@ -537,6 +538,7 @@ henka_result henka_play2d_navigate(henka_play2d* p,henka_scene_document_id objec
         (grid->height>1U && (play_nav_point(grid,grid->width).y==grid->origin.y ||
             play_nav_point(grid,cells-1U-grid->width).y==end.y)))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
     const size_t at=play_find_controller(p,object);
     if (at==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
     document2d_play_controller* actor=&p->controllers[at];
@@ -620,6 +622,7 @@ henka_result henka_play2d_cancel_navigation(henka_play2d* p,henka_scene_document
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
     const size_t at=play_find_controller(p,object);
     if (at==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
     p->controllers[at].status.navigation=(henka_play2d_nav_status){0};
     return HENKA_SUCCESS;
 }
@@ -761,11 +764,13 @@ henka_result henka_play2d_bind_audio_cues(henka_play2d* p,henka_audio_system* au
         const henka_play2d_audio_cue* cue=&cues[i];
         const henka_audio_voice_desc* v=&cue->voice;
         henka_audio_clip_info info;
-        if (!cue->clip || v->looping || v->bus>=HENKA_AUDIO_BUS_COUNT ||
-            !isfinite(v->gain) || v->gain<0 || !isfinite(v->pitch) || v->pitch<=0 ||
-            !isfinite(v->min_distance) || !isfinite(v->max_distance) ||
-            v->min_distance<0 || v->max_distance<v->min_distance ||
-            henka_audio_clip_get_info(cue->clip,&info)!=HENKA_SUCCESS || !info.resident)
+        henka_audio_emitter_config validated=henka_audio_emitter_config_default();
+        validated.bus=v->bus;validated.gain=v->gain;validated.pitch=v->pitch;
+        validated.min_distance=v->min_distance;validated.max_distance=v->max_distance;
+        validated.spatial=v->spatial;validated.looping=v->looping;
+        if (!cue->clip || v->looping ||
+            henka_audio_emitter_config_validate(&validated)!=HENKA_SUCCESS ||
+            henka_audio_clip_get_info(cue->clip,&info)!=HENKA_SUCCESS || !info.resident || !info.frame_count)
         {r=HENKA_ERROR_INVALID_ARGUMENT;break;}
         bool valid=false;
         if (cue->event==HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER)
