@@ -2022,6 +2022,46 @@ cleanup:
     return ok;
 }
 
+static bool test_scene_document_light2d(void)
+{
+    const char* path="build/test_tmp/light2d_v24.hscene";
+    const char* legacy="build/test_tmp/light2d_v23.hscene";
+    henka_scene_document *d=NULL,*loaded=NULL;
+    henka_scene_document_id ambient,point,blocker;
+    henka_scene_document_object o=henka_scene_document_object_default(),actual;
+    bool equal=false,ok=false;
+    if (henka_scene_document_create(&d)!=HENKA_SUCCESS || henka_scene_document_create(&loaded)!=HENKA_SUCCESS)
+        goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_AMBIENT,
+        .color={0.25f,0.5f,0.75f},.minimum_layer=INT32_MIN,.maximum_layer=INT32_MAX};
+    if (henka_scene_document_add_object(d,&o,&ambient)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_POINT,
+        .color={1,0.5f,0},.radius=7,.intensity=2,.minimum_layer=-2,.maximum_layer=5,.mask=UINT32_MAX};
+    if (henka_scene_document_add_object(d,&o,&point)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_OCCLUDER,.mask=UINT32_MAX,.half={0.25f,0.5f}};
+    if (henka_scene_document_add_object(d,&o,&blocker)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document_get_object(loaded,ambient,&actual)!=HENKA_SUCCESS ||
+        actual.light2d.minimum_layer!=INT32_MIN || actual.light2d.maximum_layer!=INT32_MAX ||
+        henka_scene_document_get_object(loaded,point,&actual)!=HENKA_SUCCESS ||
+        actual.light2d.mask!=UINT32_MAX || actual.light2d.radius!=7 ||
+        henka_scene_document_get_object(loaded,blocker,&actual)!=HENKA_SUCCESS ||
+        actual.light2d.half.y!=0.5f || actual.light2d.mask!=UINT32_MAX ||
+        !test_scene_document_write_v16_or_v17_fixture(path,legacy,23U) ||
+        henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    actual.light2d.mask=0;
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
+    actual.light2d.mask=1;actual.light2d.half.x=-1;
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
+    ok=true;
+cleanup:
+    henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
+    return ok;
+}
+
 static bool test_scene_document_player2d(void)
 {
     const char* path="build/test_tmp/player2d_v23.hscene";
@@ -2327,6 +2367,11 @@ int main(void)
     if (!test_scene_document_sprite2d())
     {
         fprintf(stderr, "sprite2d document regression failed\n");
+        goto cleanup;
+    }
+    if (!test_scene_document_light2d())
+    {
+        fprintf(stderr,"light2d document regression failed\n");
         goto cleanup;
     }
     if (!test_scene_document_player2d())
