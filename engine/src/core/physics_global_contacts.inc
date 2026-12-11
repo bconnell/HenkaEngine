@@ -3,6 +3,8 @@
  * is allocated only for actual solid pairs and released on every path.
  * Fixed ceilings bound memory and work before any velocity publication. */
 #define PHYSICS_GLOBAL_MAX_PAIRS 256U
+#define PHYSICS_GLOBAL_MAX_GROUPS 512U
+#include "physics_contact_groups.inc"
 
 typedef struct physics_global_contact
 {
@@ -30,32 +32,17 @@ static bool physics_global_contacts_enabled(const henka_physics_world* world)
 }
 
 static henka_result physics_global_prepare(henka_physics_world* world,
-    const henka_physics_contact* contact,size_t* budget,physics_global_contact* out)
+    const henka_physics_contact* contact,const physics_contact_patch* patch,physics_global_contact* out)
 {
     henka_physics_body_record* first=henka_physics_find_body(world,contact->body_a);
     henka_physics_body_record* second=henka_physics_find_body(world,contact->body_b);
-    if (!first || !second || !henka_physics_contact_valid(contact))
+    if (!first || !second || !henka_physics_contact_valid(contact) || !patch->count ||
+        patch->count>PHYSICS_PATCH_MAX_POINTS)
         return HENKA_ERROR_INVALID_STATE;
     henka_physics_body_state* a=&first->state;
     henka_physics_body_state* b=&second->state;
-    if (henka_physics_inverse_mass(a)+henka_physics_inverse_mass(b)<=0)
-        return HENKA_SUCCESS;
     const bool angular=physics_global_angular(a) || physics_global_angular(b);
-    physics_contact_patch patch={0};
-    if (a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
-        b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND)
-    {
-        const henka_result r=physics_compound_contact_patch(a,b,contact,budget,&patch);
-        if (r!=HENKA_SUCCESS) return r;
-    }
-    else if (angular && !physics_patch_build(a,b,contact,&patch))
-        return HENKA_ERROR_NUMERIC_RANGE;
-    /* Retain the exact existing witness for isolated and legacy
-     * primitive contacts. Angular inertia stays shape-policy compatible. */
-    if (patch.count<2U)
-    {
-        patch.count=1U;patch.points[0]=contact->point;
-    }
+    *out=(physics_global_contact){0};
     out->first=first;out->second=second;
     out->start_a=a->transform.position;out->start_b=b->transform.position;
     out->penetration=contact->penetration;
@@ -63,11 +50,57 @@ static henka_result physics_global_prepare(henka_physics_world* world,
     out->mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
     if (!physics_patch_basis(contact->normal,out->axes)) return HENKA_ERROR_NUMERIC_RANGE;
     const double restitution=fmax(a->material.restitution,b->material.restitution);
-    for (size_t i=0;i<patch.count;++i)
-        if (!physics_patch_prepare(a,b,patch.points[i],out->axes,restitution,angular,&out->rows[i]))
+    for (size_t i=0;i<patch->count;++i)
+        if (!physics_patch_prepare(a,b,patch->points[i],out->axes,restitution,angular,&out->rows[i]))
             return HENKA_ERROR_NUMERIC_RANGE;
-    out->count=patch.count;
+    out->count=patch->count;
+    /* Grounding must also consider a walkable child normal when the
+     * representative pair witness happens to be a side contact. */
+    if (contact->normal.y< -0.5f && a->type==HENKA_PHYSICS_BODY_DYNAMIC) a->grounded=true;
+    if (contact->normal.y>0.5f && b->type==HENKA_PHYSICS_BODY_DYNAMIC) b->grounded=true;
     return HENKA_SUCCESS;
+}
+
+static henka_result physics_global_append(henka_physics_world* world,
+    const henka_physics_contact* contact,const physics_contact_patch* patch,
+    physics_global_contact** rows,size_t* capacity,size_t* used)
+{
+    if (*used>=PHYSICS_GLOBAL_MAX_GROUPS) return HENKA_ERROR_LIMIT;
+    if (!henka_physics_reserve((void**)rows,sizeof(**rows),capacity,*used+1U))
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    const henka_result r=physics_global_prepare(world,contact,patch,&(*rows)[*used]);
+    if (r==HENKA_SUCCESS) ++*used;
+    return r;
+}
+
+static henka_result physics_global_collect_pair(henka_physics_world* world,
+    const henka_physics_body_state* a,const henka_physics_body_state* b,
+    const henka_physics_contact* contact,size_t* budget,
+    physics_global_contact** rows,size_t* capacity,size_t* used)
+{
+    if (a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
+        b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND)
+    {
+        physics_contact_groups groups;
+        const henka_result r=physics_compound_contact_groups(a,b,budget,&groups);
+        if (r!=HENKA_SUCCESS) return r;
+        if (groups.count)
+        {
+            for (size_t i=0;i<groups.count;++i)
+            {
+                const physics_contact_group* g=&groups.groups[i];
+                const henka_result appended=physics_global_append(world,&g->witness,&g->patch,
+                    rows,capacity,used);
+                if (appended!=HENKA_SUCCESS) return appended;
+            }
+            return HENKA_SUCCESS;
+        }
+    }
+    physics_contact_patch patch={0};
+    if ((physics_global_angular(a) || physics_global_angular(b)) &&
+        !physics_patch_build(a,b,contact,&patch)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (!patch.count) {patch.count=1;patch.points[0]=contact->point;}
+    return physics_global_append(world,contact,&patch,rows,capacity,used);
 }
 
 #if PHYSICS_WARM_MAX_POINTS != PHYSICS_PATCH_MAX_POINTS
@@ -98,17 +131,20 @@ static double physics_warm_distance_squared(henka_vec3 a,henka_vec3 b)
     return x*x+y*y+z*z;
 }
 
-static const physics_warm_pair* physics_warm_find(const henka_physics_world* world,
-    const physics_global_contact* pair)
+static size_t physics_warm_find(const henka_physics_world* world,
+    const physics_global_contact* pair,const bool used[PHYSICS_GLOBAL_MAX_GROUPS])
 {
+    size_t match=SIZE_MAX;
+    double best=0.999;
     for (size_t i=0;i<world->warm_source_count;++i)
     {
         const physics_warm_pair* previous=&world->warm_source[i];
-        if (previous->a==pair->first->state.id && previous->b==pair->second->state.id &&
-            physics_contact_dot(previous->normal,pair->axes[0])>0.999)
-            return previous;
+        if (used[i] || previous->a!=pair->first->state.id || previous->b!=pair->second->state.id)
+            continue;
+        const double alignment=physics_contact_dot(previous->normal,pair->axes[0]);
+        if (alignment>best) {match=i;best=alignment;}
     }
-    return NULL;
+    return match;
 }
 
 static bool physics_warm_start(henka_physics_world* world,physics_global_contact* pairs,size_t count)
@@ -116,11 +152,15 @@ static bool physics_warm_start(henka_physics_world* world,physics_global_contact
     /* The final-pose cache excludes CCD because impulses applied earlier
      * in its time-resolved impact loop are not represented by these rows. */
     if (world->continuous_collision) return true;
+    if (world->warm_source_count>PHYSICS_GLOBAL_MAX_GROUPS) return false;
+    bool used_groups[PHYSICS_GLOBAL_MAX_GROUPS]={0};
     for (size_t i=0;i<count;++i)
     {
         physics_global_contact* pair=&pairs[i];
-        const physics_warm_pair* previous=physics_warm_find(world,pair);
-        if (!previous) continue;
+        const size_t match_group=physics_warm_find(world,pair,used_groups);
+        if (match_group==SIZE_MAX) continue;
+        used_groups[match_group]=true;
+        const physics_warm_pair* previous=&world->warm_source[match_group];
         henka_physics_body_state* a=&pair->first->state;
         henka_physics_body_state* b=&pair->second->state;
         bool used[PHYSICS_WARM_MAX_POINTS]={0};
@@ -264,9 +304,8 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         if (++count>PHYSICS_GLOBAL_MAX_PAIRS) return HENKA_ERROR_LIMIT;
     }
     if (!count) return HENKA_SUCCESS;
-    physics_global_contact* pairs=henka_calloc(count,sizeof(*pairs));
-    if (!pairs) return HENKA_ERROR_OUT_OF_MEMORY;
-    size_t used=0;
+    physics_global_contact* pairs=NULL;
+    size_t capacity=0,used=0;
     henka_result result=HENKA_SUCCESS;
     for (size_t i=0;i<world->contact_count && result==HENKA_SUCCESS;++i)
     {
@@ -275,11 +314,12 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         const henka_physics_body_record* a=henka_physics_find_body_const(world,c->body_a);
         const henka_physics_body_record* b=henka_physics_find_body_const(world,c->body_b);
         if (henka_physics_inverse_mass(&a->state)+henka_physics_inverse_mass(&b->state)<=0) continue;
-        result=physics_global_prepare(world,c,budget,&pairs[used++]);
+        result=physics_global_collect_pair(world,&a->state,&b->state,c,budget,&pairs,&capacity,&used);
     }
     if (result==HENKA_SUCCESS)
     {
-        world->solver_stats.solid_pairs=used;
+        world->solver_stats.solid_pairs=count;
+        world->solver_stats.manifold_groups=used;
         world->solver_stats.iterations=HENKA_PHYSICS_JOINT_ITERATIONS;
         for (size_t i=0;i<used;++i) world->solver_stats.contact_rows+=pairs[i].count;
         if (!physics_warm_start(world,pairs,used)) result=HENKA_ERROR_NUMERIC_RANGE;
