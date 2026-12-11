@@ -16,7 +16,7 @@ typedef struct preview_view
     henka_sprite2d_item* items;
     henka_sprite2d_draw* draws;
     henka_sprite2d_batch* batches;
-    size_t capacity,scene_count,texture_count;
+    size_t capacity,scene_count,document_count,texture_count;
     henka_sprite2d_texture_binding* textures;
     henka_camera2d_viewport viewport;
     henka_camera authored_camera;
@@ -49,17 +49,18 @@ static void view_destroy(preview_view* v)
 }
 
 static henka_result build_view(henka_engine* engine, const henka_scene_document* document,
-    henka_camera2d_viewport viewport, const preview_tile_layer* tiles, preview_view* out)
+    const char* root,henka_camera2d_viewport viewport, const preview_tile_layer* tiles, preview_view* out)
 {
     preview_view next = {0};
-    henka_result r = henka_scene_document2d_create(document,
-        henka_engine_get_asset_manager(engine), viewport, &next.projection);
+    henka_result r = henka_scene_document2d_create_with_root(document,
+        henka_engine_get_asset_manager(engine),root,viewport,&next.projection);
     if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(next.projection), &next.authored_camera);
     if (r == HENKA_SUCCESS) r = henka_scene_collect_sprite2d(henka_scene_document2d_scene(next.projection),
         NULL, 0U, &next.scene_count);
     if (r == HENKA_SUCCESS && next.scene_count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS) r = HENKA_ERROR_LIMIT;
-    if (r==HENKA_SUCCESS && tiles->count>HENKA_SPRITE2D_MAX_DRAWS-next.scene_count) r=HENKA_ERROR_LIMIT;
-    if (r==HENKA_SUCCESS) next.capacity=next.scene_count+tiles->count;
+    if (r==HENKA_SUCCESS) r=henka_scene_document2d_collect(next.projection,NULL,0U,&next.document_count);
+    if (r==HENKA_SUCCESS && tiles->count>HENKA_SPRITE2D_MAX_DRAWS-next.document_count) r=HENKA_ERROR_LIMIT;
+    if (r==HENKA_SUCCESS) next.capacity=next.document_count+tiles->count;
     if (r == HENKA_SUCCESS && next.capacity != 0U)
     {
         next.items = henka_calloc(next.capacity, sizeof(*next.items));
@@ -67,13 +68,17 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
         next.batches = henka_calloc(next.capacity, sizeof(*next.batches));
         if (!next.items || !next.draws || !next.batches) r = HENKA_ERROR_OUT_OF_MEMORY;
     }
+    if (r==HENKA_SUCCESS)
+    {
+        size_t count=0U;
+        r=henka_scene_document2d_collect(next.projection,next.items,next.document_count,&count);
+        if (r==HENKA_SUCCESS && count!=next.document_count) r=HENKA_ERROR_INVALID_STATE;
+    }
     if (r==HENKA_SUCCESS && tiles->texture.texture)
     {
         const henka_scene* scene=henka_scene_document2d_scene(next.projection);
-        size_t count=0U,scene_textures=0U;
-        r=henka_scene_collect_sprite2d(scene,next.items,next.scene_count,&count);
-        if (r==HENKA_SUCCESS && count!=next.scene_count) r=HENKA_ERROR_INVALID_STATE;
-        for (size_t i=0U;r==HENKA_SUCCESS && i<count;++i)
+        size_t scene_textures=0U;
+        for (size_t i=0U;r==HENKA_SUCCESS && i<next.document_count;++i)
             if (next.items[i].entity_id>=PREVIEW_TILE_ID_BASE) r=HENKA_ERROR_INVALID_STATE;
         const henka_sprite2d_texture_binding* bindings=henka_scene_document2d_textures(next.projection,&scene_textures);
         if (r==HENKA_SUCCESS)
@@ -91,8 +96,8 @@ static henka_result build_view(henka_engine* engine, const henka_scene_document*
             if (tile_key==tiles->texture.key) next.textures[next.texture_count++]=tiles->texture;
             for (size_t i=0U;i<tiles->count;++i)
             {
-                next.items[next.scene_count+i]=tiles->items[i];
-                next.items[next.scene_count+i].texture_key=tile_key;
+                next.items[next.document_count+i]=tiles->items[i];
+                next.items[next.document_count+i].texture_key=tile_key;
             }
             henka_camera camera;
             size_t draws,batches;
@@ -121,7 +126,7 @@ static henka_result reload_view(henka_engine* engine, preview_state* s, henka_ca
     if (r == HENKA_SUCCESS && s->editing) r = henka_scene_document_create(&saved);
     if (r == HENKA_SUCCESS && s->editing) r = henka_scene_document_copy(saved, document);
     if (r==HENKA_SUCCESS) r=preview_tile_layer_load(henka_engine_get_asset_manager(engine),s->root,&s->options,&tiles);
-    if (r == HENKA_SUCCESS) r = build_view(engine, document, viewport, &tiles, &next);
+    if (r == HENKA_SUCCESS) r = build_view(engine,document,s->root,viewport,&tiles,&next);
     if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(engine, NULL);
     if (r == HENKA_SUCCESS)
     {
@@ -136,7 +141,8 @@ static henka_result reload_view(henka_engine* engine, preview_state* s, henka_ca
         if (!s->editing) henka_scene_document_destroy(document);
         s->selected = HENKA_INVALID_SCENE_DOCUMENT_ID;
         s->history = (preview_edit_history){0};
-        printf("Loaded %zu sprite objects and %zu tiles from saved assets (%s)\n", s->view.scene_count,s->tiles.count,s->relative_path);
+        printf("Loaded %zu sprite objects, %zu document tiles and %zu preview-only tiles (%s)\n",
+            s->view.scene_count,henka_scene_document2d_tile_count(s->view.projection),s->tiles.count,s->relative_path);
         fflush(stdout);
     }
     else
@@ -161,20 +167,28 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
     henka_result r = henka_scene_document_create(&candidate);
     if (r == HENKA_SUCCESS) r = henka_scene_document_copy(candidate, s->document);
     if (r == HENKA_SUCCESS) r = henka_scene_document_get_object(candidate, value->id, &object);
-    if (r == HENKA_SUCCESS && !object.sprite2d.enabled) r = HENKA_ERROR_INVALID_STATE;
+    if (r == HENKA_SUCCESS && !object.sprite2d.enabled && !object.tilemap2d.enabled) r = HENKA_ERROR_INVALID_STATE;
     if (r == HENKA_SUCCESS)
     {
         object.transform = value->transform;
-        object.sprite2d.region.pivot = value->pivot;
-        object.sprite2d.region.flip_x = value->flip_x;
-        object.sprite2d.region.flip_y = value->flip_y;
-        object.sprite2d.tint.w = value->opacity;
-        object.sprite2d.layer = value->layer;
-        object.sprite2d.order = value->order;
+        if (object.tilemap2d.enabled)
+        {
+            object.tilemap2d.layer=value->layer;
+            object.tilemap2d.order=value->order;
+        }
+        else
+        {
+            object.sprite2d.region.pivot = value->pivot;
+            object.sprite2d.region.flip_x = value->flip_x;
+            object.sprite2d.region.flip_y = value->flip_y;
+            object.sprite2d.tint.w = value->opacity;
+            object.sprite2d.layer = value->layer;
+            object.sprite2d.order = value->order;
+        }
         object.visible = value->visible;
         r = henka_scene_document_set_object(candidate, &object);
     }
-    if (r == HENKA_SUCCESS) r = build_view(c->engine, candidate, s->view.viewport, &s->tiles, &next);
+    if (r == HENKA_SUCCESS) r = build_view(c->engine,candidate,s->root,s->view.viewport,&s->tiles,&next);
     /* Editing must not jump the inspection camera back to its authored pose. */
     henka_camera inspection;
     if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection), &inspection);
@@ -243,7 +257,7 @@ static henka_result select_next(preview_state* s)
         henka_scene_document_object o;
         const henka_result r=henka_scene_document_get_object_at(s->document,i,&o);
         if (r!=HENKA_SUCCESS) return r;
-        if (!o.sprite2d.enabled) continue;
+        if (!o.sprite2d.enabled && !o.tilemap2d.enabled) continue;
         if (first==HENKA_INVALID_SCENE_DOCUMENT_ID) first=o.id;
         if (after)
         {
@@ -278,10 +292,13 @@ static void edit_controls(henka_engine* engine, preview_state* s)
     {
         henka_scene_document_object o;
         r = henka_scene_document_get_object(s->document, s->selected, &o);
-        if (r == HENKA_SUCCESS && o.sprite2d.enabled)
+        if (r == HENKA_SUCCESS && (o.sprite2d.enabled || o.tilemap2d.enabled))
         {
-            const preview_edit_value before = {o.id,o.transform,o.sprite2d.region.pivot,o.sprite2d.tint.w,
-                o.sprite2d.layer,o.sprite2d.order,o.visible,o.sprite2d.region.flip_x,o.sprite2d.region.flip_y};
+            const bool tile=o.tilemap2d.enabled;
+            const preview_edit_value before = tile ?
+                (preview_edit_value){o.id,o.transform,{0.5f,0.5f},1.0f,o.tilemap2d.layer,o.tilemap2d.order,o.visible,false,false} :
+                (preview_edit_value){o.id,o.transform,o.sprite2d.region.pivot,o.sprite2d.tint.w,
+                    o.sprite2d.layer,o.sprite2d.order,o.visible,o.sprite2d.region.flip_x,o.sprite2d.region.flip_y};
             preview_edit_value after = before;
             const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
             const bool alt=henka_input_is_key_down(engine,HENKA_KEY_LEFT_ALT);
@@ -290,7 +307,7 @@ static void edit_controls(henka_engine* engine, preview_state* s)
                 (henka_input_was_key_pressed(engine,HENKA_KEY_LEFT)?1.0f:0.0f);
             const float dy=(henka_input_was_key_pressed(engine,HENKA_KEY_UP)?1.0f:0.0f)-
                 (henka_input_was_key_pressed(engine,HENKA_KEY_DOWN)?1.0f:0.0f);
-            if (alt)
+            if (alt && !tile)
             {
                 const float pivot_step=shift?0.25f:0.05f;
                 after.pivot.x=fmaxf(0.0f,fminf(1.0f,after.pivot.x+dx*pivot_step));
@@ -308,12 +325,12 @@ static void edit_controls(henka_engine* engine, preview_state* s)
             const bool shrink=henka_input_was_key_pressed(engine,HENKA_KEY_F);
             const float factor=grow==shrink?1.0f:grow?1.25f:0.8f;
             const float sx=shift&&!alt?1.0f:factor,sy=alt&&!shift?1.0f:factor;
-            r=preview_edit_adjust_pose(&after,rotation,sx,sy);
-            if (henka_input_was_key_pressed(engine,HENKA_KEY_X)) after.flip_x=!after.flip_x;
-            if (henka_input_was_key_pressed(engine,HENKA_KEY_Y)) after.flip_y=!after.flip_y;
+            r=preview_edit_adjust_pose(&after,tile?0.0f:rotation,sx,sy);
+            if (!tile && henka_input_was_key_pressed(engine,HENKA_KEY_X)) after.flip_x=!after.flip_x;
+            if (!tile && henka_input_was_key_pressed(engine,HENKA_KEY_Y)) after.flip_y=!after.flip_y;
             const float opacity_step=(henka_input_was_key_pressed(engine,HENKA_KEY_M)?0.1f:0.0f)-
                 (henka_input_was_key_pressed(engine,HENKA_KEY_G)?0.1f:0.0f);
-            after.opacity=fmaxf(0.0f,fminf(1.0f,after.opacity+opacity_step));
+            if (!tile) after.opacity=fmaxf(0.0f,fminf(1.0f,after.opacity+opacity_step));
             if (henka_input_was_key_pressed(engine, HENKA_KEY_Q) && after.layer > INT32_MIN) --after.layer;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_E) && after.layer < INT32_MAX) ++after.layer;
             if (henka_input_was_key_pressed(engine, HENKA_KEY_S) && after.order > INT32_MIN) --after.order;
@@ -349,7 +366,7 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     henka_entity entity=HENKA_INVALID_ENTITY;
     size_t required;
     henka_result r;
-    if (s->view.textures)
+    if (s->view.textures || henka_scene_document2d_tile_count(s->view.projection))
     {
         henka_camera camera;
         size_t draws,batches,hit=SIZE_MAX;
@@ -360,7 +377,7 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
         if (r==HENKA_SUCCESS && hit!=SIZE_MAX)
         {
             const henka_sprite2d_draw* draw=&s->view.draws[hit];
-            if (draw->source_index>=s->view.scene_count)
+            if (draw->source_index>=s->view.document_count)
             {
                 const uint64_t cell=draw->entity_id-PREVIEW_TILE_ID_BASE;
                 const int32_t x=(int32_t)(cell%PREVIEW_TILE_ID_SIDE)-HENKA_TILEMAP2D_COORD_LIMIT;
@@ -369,7 +386,19 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
                 printf("Tile (%d,%d), read-only in scene preview\n",(int)x,(int)y);
                 fflush(stdout);return;
             }
-            entity=(henka_entity)draw->entity_id;
+            if (draw->source_index>=s->view.scene_count)
+            {
+                henka_scene_document_id layer;
+                int32_t x,y;
+                r=henka_scene_document2d_tile_cell(s->view.projection,draw->entity_id,&layer,&x,&y);
+                if (r==HENKA_SUCCESS)
+                {
+                    s->selected=layer;
+                    printf("Tile (%d,%d) in layer object %llu\n",(int)x,(int)y,(unsigned long long)layer);
+                    fflush(stdout);return;
+                }
+            }
+            else entity=(henka_entity)draw->entity_id;
         }
     }
     else r=henka_scene_pick_sprite2d(scene,s->view.viewport,screen,
@@ -518,7 +547,7 @@ int main(int argc, char** argv)
     config.user_data = &state;
     puts(state.editing ? "Edit mode: click/Tab select, arrows move (Shift: 1 unit), Q/E layer, S/W order, H visibility, Ctrl+Z/Y undo/redo, F2 save, Ctrl+F3 discard/reload." :
         "Read-only scene preview. Click a sprite to inspect its object ID in this console; F5 reloads; Escape closes.");
-    if (state.editing) puts("A/D rotate (Shift: 45 degrees), R/F scale (Alt: X only, Shift: Y only), Alt+arrows pivot, X/Y flip, G/M opacity.");
+    if (state.editing) puts("A/D rotate sprites (Shift: 45 degrees), R/F scale (Alt: X only, Shift: Y only), Alt+arrows sprite pivot, X/Y sprite flip, G/M sprite opacity. Saved tile layers support movement, cell scale, ordering and visibility.");
     puts("Middle drag pans; wheel zooms at cursor; Home restores the authored camera. Navigation is not saved.");
     henka_result r = henka_engine_create(&config, &engine);
     if (r == HENKA_SUCCESS) r = henka_engine_run(engine);

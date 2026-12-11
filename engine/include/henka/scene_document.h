@@ -13,7 +13,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(20)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(21)
+#define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 UINT32_C(19)
 #define HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION UINT32_C(20)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 UINT32_C(18)
@@ -224,6 +225,20 @@ typedef struct henka_scene_document_sprite2d
     int32_t layer, order;
 } henka_scene_document_sprite2d;
 
+/* An H2TM layer remains an independent tile-cell asset. The Scene Document
+ * owns its placement, visibility, atlas identity and ordering. Root-only
+ * axis-aligned planar transforms: XY position is grid origin, positive XY
+ * scale is cell size, Z is depth. Exact authored atlas dimensions prevent
+ * silent tile-ID remapping on an incompatible atlas replacement. */
+typedef struct henka_scene_document_tilemap2d
+{
+    bool enabled;
+    char layer_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char atlas_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint32_t texture_width, texture_height, tile_width, tile_height;
+    int32_t layer, order;
+} henka_scene_document_tilemap2d;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -242,6 +257,7 @@ typedef struct henka_scene_document_object
     henka_scene_document_behavior behaviors[HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT];
     henka_scene_document_id parent_id;
     henka_scene_document_sprite2d sprite2d;
+    henka_scene_document_tilemap2d tilemap2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

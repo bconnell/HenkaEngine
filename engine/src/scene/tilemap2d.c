@@ -1,4 +1,4 @@
-#include <henka/tilemap2d.h>
+#include <henka/tilemap2d_navigation.h>
 
 #include <math.h>
 #include <string.h>
@@ -547,6 +547,7 @@ henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, h
 }
 
 #include "tilemap2d_sparse.inc"
+#include "tilemap2d_navigation.inc"
 
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
     const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,

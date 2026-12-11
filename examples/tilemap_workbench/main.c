@@ -8,6 +8,7 @@
 #include <string.h>
 #include "tile_history.h"
 #include "rectangle_selection.h"
+#include "navigation_preview.h"
 #include "../scene2d_preview/frame_limit.h"
 #include "../scene2d_preview/preview_navigation.h"
 
@@ -29,7 +30,14 @@ typedef struct tile_tool {
     uint8_t *scratch,*saved;
     size_t saved_size,definition_count;
     henka_tilemap2d_definition* definitions;
-    henka_sprite2d_texture_binding texture;
+    henka_sprite2d_texture_binding textures[2];
+    henka_sprite2d_region navigation_region;
+    henka_tilemap2d_navigation_node* navigation_work;
+    henka_tilemap2d_point* navigation_path;
+    henka_tilemap2d_point navigation_start,navigation_goal;
+    size_t navigation_count;
+    bool navigation_has_start,navigation_has_goal;
+    henka_result navigation_result;
     henka_sprite2d_item* items;
     henka_sprite2d_draw* draws;
     henka_sprite2d_batch* batches;
@@ -70,13 +78,50 @@ static void status(const tile_tool* s)
     if (s->rectangle_pending)
         printf("Rectangle %s anchored at (%d,%d); Shift + same button commits, Backspace cancels.\n",
             s->rectangle_tile?"fill":"erase",(int)s->anchor_x,(int)s->anchor_y);
+    if (s->navigation_has_start)
+        printf("Route start (%d,%d).\n",(int)s->navigation_start.x,(int)s->navigation_start.y);
+    if (s->navigation_has_goal)
+        printf("Route goal (%d,%d).\n",(int)s->navigation_goal.x,(int)s->navigation_goal.y);
+    if (s->navigation_has_start && s->navigation_has_goal)
+    {
+        if (s->navigation_result!=HENKA_SUCCESS)
+            printf("Route unavailable: %s.\n",henka_result_to_string(s->navigation_result));
+        else if (!s->navigation_count) puts("No route in the bounded search area.");
+        else printf("Route: %zu steps (occupied tiles block in this inspection mode).\n",s->navigation_count-1U);
+    }
     fflush(stdout);
+}
+
+static void clear_navigation(tile_tool* s)
+{
+    s->navigation_has_start=false;s->navigation_has_goal=false;
+    s->navigation_count=0U;s->navigation_result=HENKA_SUCCESS;
+}
+
+static void refresh_navigation(tile_tool* s)
+{
+    s->navigation_count=0U;s->navigation_result=HENKA_SUCCESS;
+    if (!s->navigation_has_start || !s->navigation_has_goal) return;
+    henka_tilemap2d_rect bounds;
+    if (!tile_nav_preview_bounds(s->navigation_start,s->navigation_goal,&bounds))
+    {
+        s->navigation_result=HENKA_ERROR_LIMIT;return;
+    }
+    /* Grid-generated atlas definitions have no authored collision metadata.
+     * This explicit occupancy-only diagnostic is not a physics/nav asset. */
+    const henka_tilemap2d_navigation_policy policy={0,true,false};
+    s->navigation_result=henka_tilemap2d_find_path(&s->live,bounds,s->definitions,
+        s->definition_count,policy,s->navigation_start,s->navigation_goal,
+        s->navigation_work,TILE_NAV_PREVIEW_MAX_CELLS,s->navigation_path,
+        TILE_NAV_PREVIEW_MAX_CELLS,&s->navigation_count);
+    if (s->navigation_result!=HENKA_SUCCESS) s->navigation_count=0U;
 }
 
 static void reset_history(tile_tool* s)
 {
     memset(s->history,0,sizeof(*s->history));
     s->rectangle_pending=false;
+    clear_navigation(s);
 }
 
 static henka_result reload(tile_tool* s)
@@ -160,8 +205,11 @@ static henka_result setup(henka_engine* engine,void* data)
     s->draws=henka_calloc(TILE_TOOL_DRAWS,sizeof(*s->draws));
     s->batches=henka_calloc(TILE_TOOL_DRAWS,sizeof(*s->batches));
     s->history=henka_calloc(1U,sizeof(*s->history));
+    s->navigation_work=henka_calloc(TILE_NAV_PREVIEW_MAX_CELLS,sizeof(*s->navigation_work));
+    s->navigation_path=henka_calloc(TILE_NAV_PREVIEW_MAX_CELLS,sizeof(*s->navigation_path));
     if (!s->storage || !s->candidate_storage || !s->scratch || !s->saved ||
-        !s->items || !s->draws || !s->batches || !s->history) return HENKA_ERROR_OUT_OF_MEMORY;
+        !s->items || !s->draws || !s->batches || !s->history ||
+        !s->navigation_work || !s->navigation_path) return HENKA_ERROR_OUT_OF_MEMORY;
     henka_result r=henka_tilemap2d_init(&s->live,s->storage,TILE_TOOL_CHUNKS);
     if (r==HENKA_SUCCESS) r=henka_tilemap2d_init(&s->candidate,s->candidate_storage,TILE_TOOL_CHUNKS);
     if (r!=HENKA_SUCCESS) return r;
@@ -185,7 +233,14 @@ static henka_result setup(henka_engine* engine,void* data)
     if (!s->definitions) return HENKA_ERROR_OUT_OF_MEMORY;
     r=henka_tilemap2d_grid_definitions(&grid,1,s->definitions,s->definition_count,&s->definition_count);
     if (r==HENKA_SUCCESS) r=henka_assets_resolve_sprite2d_atlas(assets,s->atlas,&descriptor,
-        &s->definitions[0].region,1,&s->texture);
+        &s->definitions[0].region,1,&s->textures[0]);
+    const unsigned char white[4]={255,255,255,255};
+    henka_texture_descriptor marker=henka_texture_descriptor_default_data();
+    marker.min_filter=marker.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
+    if (r==HENKA_SUCCESS)
+        r=henka_texture_create_from_rgba8_with_descriptor(engine,1,1,white,&marker,&s->textures[1].texture);
+    s->textures[1].key=2U;
+    s->navigation_region=(henka_sprite2d_region){1,1,0,0,1,1,1,{0.5f,0.5f},false,false,marker.vertical_flip};
     if (r==HENKA_SUCCESS) r=reload(s);
     if (r!=HENKA_SUCCESS) return r;
     s->camera=henka_camera_create_orthographic(16,1,0.1f,100);
@@ -257,6 +312,7 @@ static henka_result rectangle_click(henka_engine* engine,tile_tool* s,bool erase
 static void controls(henka_engine* engine,tile_tool* s)
 {
     henka_result r=HENKA_SUCCESS;
+    bool navigation_changed=false;
     const bool ctrl=henka_input_is_key_down(engine,HENKA_KEY_LEFT_CTRL);
     const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
     if (henka_input_was_key_pressed(engine,HENKA_KEY_BACKSPACE) && s->rectangle_pending)
@@ -268,12 +324,29 @@ static void controls(henka_engine* engine,tile_tool* s)
     else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Z))
     {
         r=tile_history_step(s->history,&s->live,false);
-        if (r==HENKA_SUCCESS) s->rectangle_pending=false;
+        if (r==HENKA_SUCCESS) {s->rectangle_pending=false;navigation_changed=true;}
     }
     else if (ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Y))
     {
         r=tile_history_step(s->history,&s->live,true);
-        if (r==HENKA_SUCCESS) s->rectangle_pending=false;
+        if (r==HENKA_SUCCESS) {s->rectangle_pending=false;navigation_changed=true;}
+    }
+    else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_G))
+        clear_navigation(s);
+    else if (!ctrl && (henka_input_was_key_pressed(engine,HENKA_KEY_H) ||
+        henka_input_was_key_pressed(engine,HENKA_KEY_F)))
+    {
+        int32_t x,y;
+        if (!cursor_cell(engine,s,&x,&y)) return;
+        if (henka_input_was_key_pressed(engine,HENKA_KEY_H))
+        {
+            s->navigation_start=(henka_tilemap2d_point){x,y};s->navigation_has_start=true;
+        }
+        else
+        {
+            s->navigation_goal=(henka_tilemap2d_point){x,y};s->navigation_has_goal=true;
+        }
+        navigation_changed=true;
     }
     else if (!ctrl && henka_input_was_key_pressed(engine,HENKA_KEY_Q))
         s->selected=s->selected==1?(uint64_t)s->definition_count:s->selected-1U;
@@ -297,10 +370,31 @@ static void controls(henka_engine* engine,tile_tool* s)
         else if (s->rectangle_pending) r=HENKA_ERROR_INVALID_STATE;
         else if (!cursor_brush(engine,s,&rect)) r=HENKA_ERROR_NUMERIC_RANGE;
         else r=tile_history_paint(s->history,&s->live,rect,erase?0U:s->selected);
+        if (r==HENKA_SUCCESS) navigation_changed=true;
     }
     else return;
     if (r!=HENKA_SUCCESS) fprintf(stderr,"Tile operation rejected: %s\n",henka_result_to_string(r));
-    else status(s);
+    else
+    {
+        if (navigation_changed) refresh_navigation(s);
+        status(s);
+    }
+}
+
+static henka_result route_marker(tile_tool* s,henka_tilemap2d_rect visible,
+    henka_tilemap2d_point p,henka_vec4 tint,float scale,uint64_t id,size_t* count)
+{
+    if (p.x<visible.x || p.y<visible.y || (int64_t)p.x-visible.x>=visible.width ||
+        (int64_t)p.y-visible.y>=visible.height) return HENKA_SUCCESS;
+    if (*count>=TILE_TOOL_DRAWS) return HENKA_ERROR_LIMIT;
+    henka_sprite2d_item item={0};
+    item.region=s->navigation_region;item.tint=tint;item.entity_id=id;
+    item.texture_key=2U;item.visible=true;item.layer=INT32_MAX;item.order=1;
+    const henka_scene2d_transform tr={{(float)((double)p.x+0.5),(float)((double)p.y+0.5)},
+        0,{scale,scale},0};
+    const henka_result r=henka_scene2d_transform_encode(&tr,&item.world);
+    if (r==HENKA_SUCCESS) s->items[(*count)++]=item;
+    return r;
 }
 
 static henka_result render(henka_engine* engine,tile_tool* s)
@@ -341,8 +435,26 @@ static henka_result render(henka_engine* engine,tile_tool* s)
                 s->items[count++]=ghost;
             }
     }
+    if (!s->frames)
+    {
+        /* Distinct marker IDs and a 1x1 white RGBA8 texture keep the path
+         * legible regardless of the selected atlas artwork. */
+        for (size_t i=1U;i+1U<s->navigation_count;++i)
+        {
+            r=route_marker(s,rect,s->navigation_path[i],(henka_vec4){0.2f,0.85f,1,0.9f},
+                0.30f,UINT64_MAX-1024U-i,&count);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        if (s->navigation_has_start)
+            r=route_marker(s,rect,s->navigation_start,(henka_vec4){0.2f,1,0.3f,1},
+                0.65f,UINT64_MAX-512U,&count);
+        if (r==HENKA_SUCCESS && s->navigation_has_goal)
+            r=route_marker(s,rect,s->navigation_goal,(henka_vec4){1,0.55f,0.1f,1},
+                0.45f,UINT64_MAX-513U,&count);
+        if (r!=HENKA_SUCCESS) return r;
+    }
     return henka_engine_submit_sprite_items2d(engine,&s->camera,s->items,count,
-        s->draws,s->batches,TILE_TOOL_DRAWS,&s->texture,1U);
+        s->draws,s->batches,TILE_TOOL_DRAWS,s->textures,2U);
 }
 
 static void update(henka_engine* engine,double elapsed,void* data)
@@ -400,6 +512,7 @@ int main(int argc,char** argv)
     config.on_initialize=setup;config.on_update=update;config.on_close_requested=close_requested;config.user_data=&s;
     puts("Arrows pan, wheel zooms, Q/E select tile, R cycles brush, left paints, right erases, middle samples, Ctrl+Z/Y undo/redo, F2 save, F5 reload, Ctrl+F3 discard.");
     puts("Shift+left or Shift+right twice fills or erases an inclusive rectangle (256 cells max); Backspace cancels.");
+    puts("H marks route start at the pointer, F marks goal, G clears. Occupied tiles block; route refreshes after edits.");
     henka_result r=henka_engine_create(&config,&engine);
     if (r==HENKA_SUCCESS) r=henka_engine_run(engine);
     if (r==HENKA_SUCCESS && s.failure!=HENKA_SUCCESS) r=s.failure;
@@ -410,6 +523,8 @@ int main(int argc,char** argv)
         if (r==HENKA_SUCCESS) r=HENKA_ERROR_INVALID_STATE;
     }
     if (engine) (void)henka_engine_submit_sprites2d(engine,NULL);
+    henka_texture_destroy(s.textures[1].texture);
+    henka_free(s.navigation_path);henka_free(s.navigation_work);
     henka_free(s.history);henka_free(s.batches);henka_free(s.draws);henka_free(s.items);
     henka_free(s.definitions);henka_free(s.saved);henka_free(s.scratch);
     henka_free(s.candidate_storage);henka_free(s.storage);
