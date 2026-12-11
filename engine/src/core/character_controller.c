@@ -3,6 +3,7 @@
 
 #include <henka/character_controller.h>
 #include <henka/memory.h>
+#include "physics_internal.h"
 
 struct henka_character_controller
 {
@@ -14,6 +15,8 @@ struct henka_character_controller
     float deceleration;
     float air_control;
     float slope_limit_cosine;
+    float step_height,ground_snap;
+    bool tangent_slopes;
     henka_vec3 desired_velocity;
     bool jump_queued;
     bool grounded;
@@ -328,6 +331,8 @@ henka_result henka_character_controller_create(
     controller->air_control = 1.0f;
     controller->slope_limit_cosine = cosf(
         45.0f * 3.14159265358979323846f / 180.0f);
+    controller->step_height=controller->ground_snap=0;
+    controller->tangent_slopes=false;
     controller->desired_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
     controller->jump_queued = false;
     controller->grounded = false;
@@ -410,6 +415,28 @@ henka_result henka_character_controller_set_slope_limit(
     controller->grounded = grounded;
     controller->ground_normal = ground_normal;
     controller->ground_body = ground_body;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_character_controller_set_traversal(
+    henka_character_controller* controller,float step_height,float ground_snap,bool tangent_slopes)
+{
+    henka_physics_body_state b;
+    if (!controller || !controller->world || !isfinite(step_height) || !isfinite(ground_snap) ||
+        step_height<0 || ground_snap<0 ||
+        henka_physics_body_get_state(controller->world,controller->body,&b)!=HENKA_SUCCESS ||
+        b.collider.shape!=HENKA_PHYSICS_SHAPE_CAPSULE || b.type!=HENKA_PHYSICS_BODY_DYNAMIC)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const double radius=(double)b.collider.data.capsule.radius*
+        fmax(fabs(b.transform.scale.x),fabs(b.transform.scale.z));
+    const double half=(double)b.collider.data.capsule.half_height*fabs(b.transform.scale.y);
+    if (step_height>2*(radius+half) || ground_snap>2*(radius+half))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if ((step_height>0 || ground_snap>0 || tangent_slopes) &&
+        !henka_physics_world_get_continuous_collision(controller->world))
+        return HENKA_ERROR_INVALID_STATE;
+    controller->step_height=step_height;controller->ground_snap=ground_snap;
+    controller->tangent_slopes=tangent_slopes;
     return HENKA_SUCCESS;
 }
 
@@ -518,6 +545,7 @@ henka_result henka_character_controller_prepare_step(
     float fixed_timestep;
     henka_vec3 target_planar_velocity;
     henka_vec3 planar_velocity;
+    henka_vec3 traversal_drive;
     henka_vec3 support_velocity = {0.0f, 0.0f, 0.0f};
     bool apply_jump;
     bool inherit_support_motion = false;
@@ -659,6 +687,16 @@ henka_result henka_character_controller_prepare_step(
         target_planar_velocity.x = (float)next_x;
         target_planar_velocity.z = (float)next_z;
     }
+    traversal_drive=target_planar_velocity;
+    if (controller->step_height>0 && (controller->acceleration>0 || controller->deceleration>0))
+    {
+        result=henka_character_controller_approach_planar_velocity(
+            (henka_vec3){body_state.linear_velocity.x,0,body_state.linear_velocity.z},
+            target_planar_velocity,
+            target_planar_velocity.x!=0 || target_planar_velocity.z!=0?controller->acceleration:controller->deceleration,
+            henka_physics_world_get_fixed_timestep(controller->world),&traversal_drive);
+        if (result!=HENKA_SUCCESS) return result;
+    }
     result = henka_character_controller_project_planar_velocity(
         controller,
         target_planar_velocity,
@@ -690,10 +728,26 @@ henka_result henka_character_controller_prepare_step(
         velocity.z = planar_velocity.z;
     }
     velocity.y = (float)vertical_velocity;
-    result = henka_physics_body_set_linear_velocity(
-            controller->world,
-            controller->body,
-            velocity);
+    const bool traversal=controller->step_height>0 || controller->ground_snap>0 || controller->tangent_slopes;
+    if (traversal && !henka_physics_world_get_continuous_collision(controller->world))
+        return HENKA_ERROR_INVALID_STATE;
+    if (controller->tangent_slopes && controller->grounded && !apply_jump && controller->ground_normal.y>0.0001f)
+    {
+        const henka_vec3 n=controller->ground_normal;
+        const double x=(double)velocity.x-support_velocity.x,z=(double)velocity.z-support_velocity.z;
+        const double y=-(x*n.x+z*n.z)/n.y;
+        const double planar=hypot(x,z),length=hypot(planar,y);
+        const double factor=length>0?planar/length:0;
+        const double vx=x*factor+support_velocity.x,vy=y*factor+support_velocity.y,vz=z*factor+support_velocity.z;
+        if (!henka_character_controller_double_fits_float(vx) ||
+            !henka_character_controller_double_fits_float(vy) ||
+            !henka_character_controller_double_fits_float(vz)) return HENKA_ERROR_NUMERIC_RANGE;
+        velocity=(henka_vec3){(float)vx,(float)vy,(float)vz};
+    }
+    const henka_physics_traversal_request request={
+        traversal && controller->grounded && !apply_jump && (controller->step_height>0 || controller->ground_snap>0),
+        controller->step_height,controller->ground_snap,controller->slope_limit_cosine,traversal_drive};
+    result=henka_physics_prepare_character_motion(controller->world,controller->body,velocity,request);
     if (result != HENKA_SUCCESS)
     {
         return result;
