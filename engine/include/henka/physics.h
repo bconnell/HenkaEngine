@@ -37,7 +37,8 @@ typedef enum henka_physics_shape_type
     HENKA_PHYSICS_SHAPE_HEIGHTFIELD,
     HENKA_PHYSICS_SHAPE_CAPSULE,
     HENKA_PHYSICS_SHAPE_TRIANGLE_MESH,
-    HENKA_PHYSICS_SHAPE_ORIENTED_BOX
+    HENKA_PHYSICS_SHAPE_ORIENTED_BOX,
+    HENKA_PHYSICS_SHAPE_COMPOUND
 } henka_physics_shape_type;
 
 typedef enum henka_physics_event_type
@@ -58,6 +59,23 @@ typedef struct henka_physics_material
     float linear_damping;
     float angular_damping;
 } henka_physics_material;
+
+#define HENKA_PHYSICS_MAX_COMPOUND_PARTS 8U
+#define HENKA_PHYSICS_CCD_MAX_PART_VISITS 262144U
+/* A compound is a union of spheres and oriented boxes. Child positions
+ * and rotations are local to the parent; the parent must have positive
+ * uniform scale. Child dimensions are unscaled local dimensions.
+ * All parts share the body's filters, trigger policy and material.
+ * The volume-weighted center must be the parent origin. Overlap is
+ * permitted geometrically; mass is distributed by additive part volume. */
+typedef struct henka_physics_compound_part
+{
+    henka_physics_shape_type shape;
+    henka_vec3 position;
+    henka_quat rotation;
+    henka_vec3 half_extents;
+    float radius;
+} henka_physics_compound_part;
 
 typedef struct henka_physics_collider_desc
 {
@@ -98,6 +116,11 @@ typedef struct henka_physics_collider_desc
             const uint32_t* indices;
             uint32_t index_count;
         } triangle_mesh;
+        struct
+        {
+            uint32_t count;
+            henka_physics_compound_part parts[HENKA_PHYSICS_MAX_COMPOUND_PARTS];
+        } compound;
     } data;
     bool is_trigger;
     uint32_t layer;
@@ -227,6 +250,9 @@ henka_physics_collider_desc henka_physics_collider_box(henka_vec3 half_extents);
 /* Explicit rotated box. Dimensions are local half extents, scaled by the
  * transform and rotated about the collider center. Existing BOX remains AABB. */
 henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_extents);
+/* Copies all parts into the descriptor. On failure, out is unchanged. */
+henka_result henka_physics_collider_compound(const henka_physics_compound_part* parts,size_t count,
+    henka_physics_collider_desc* out);
 henka_physics_collider_desc henka_physics_collider_plane(henka_vec3 normal, float offset);
 /*
  * The input height array is borrowed for this call only. A body created or
