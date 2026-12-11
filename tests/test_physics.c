@@ -3074,6 +3074,54 @@ static void henka_test_physics_oriented_box(void)
     henka_physics_world_destroy(w);
 }
 
+/* Wide-face contact uses actual clipped vertices, not arbitrary
+ * corner torque. Friction is bounded by accumulated normal impulse
+ * in two tangent dimensions and pair events remain singular. */
+static void henka_test_physics_contact_patch(void)
+{
+    for (unsigned surface=0;surface<2U;++surface)
+        for (unsigned friction=0;friction<2U;++friction)
+        {
+            henka_physics_world* w=NULL;
+            henka_physics_body_id ground,body;
+            henka_physics_body_state state;
+            HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.05f)==HENKA_SUCCESS);
+            henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                surface?henka_physics_collider_oriented_box((henka_vec3){1.5f,0.5f,1.5f}):
+                    henka_physics_collider_plane((henka_vec3){0,1,0},0),
+                (henka_vec3){0,surface?-0.5f:0,0});
+            desc.material=(henka_physics_material){0,friction?0.8f:0,friction?0.6f:0,0,0};
+            HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&ground)==HENKA_SUCCESS);
+            desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+                henka_physics_collider_oriented_box((henka_vec3){1.5f,0.5f,1.5f}),
+                (henka_vec3){0,0.65f,0});
+            desc.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},0.4f);
+            desc.material=(henka_physics_material){0,friction?0.8f:0,friction?0.6f:0,0,0};
+            desc.linear_velocity=(henka_vec3){friction?2:0,-4,friction?1:0};
+            HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(state.grounded && fabsf(state.linear_velocity.y)<0.04f);
+            if (!friction)
+            {
+                HENKA_TEST_ASSERT(fabsf(state.angular_velocity.x)<0.04f);
+                HENKA_TEST_ASSERT(fabsf(state.angular_velocity.z)<0.04f);
+                HENKA_TEST_ASSERT(fabsf(state.linear_velocity.x)<0.001f);
+            }
+            else
+            {
+                HENKA_TEST_ASSERT(hypot(state.linear_velocity.x,state.linear_velocity.z)<1.5);
+                HENKA_TEST_ASSERT(isfinite(state.angular_velocity.x) && isfinite(state.angular_velocity.z));
+            }
+            size_t count=0;
+            HENKA_TEST_ASSERT(henka_physics_world_get_contacts(w,&count)!=NULL && count==1U);
+            HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,ground,body)==1U);
+            henka_physics_world_destroy(w);
+        }
+}
+
 static void henka_test_physics_compound(void)
 {
     henka_physics_compound_part parts[2]={0};
@@ -3342,6 +3390,7 @@ void henka_test_physics(void)
     henka_test_physics_compound();
     henka_test_physics_compound_mixed();
     henka_test_physics_oriented_box();
+    henka_test_physics_contact_patch();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_coupled_ground_joint();
