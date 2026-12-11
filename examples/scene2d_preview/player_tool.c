@@ -1,4 +1,4 @@
-#include <henka/scene_document.h>
+#include <henka/scene_document2d.h>
 #include <errno.h>
 #include <locale.h>
 #include <math.h>
@@ -47,7 +47,10 @@ static void usage(void)
         "  group-add <name> <x> <y>\n"
         "  ambient <object-id> <r> <g> <b> <min-layer> <max-layer>\n"
         "  point <object-id> <r> <g> <b> <min-layer> <max-layer> <radius> <intensity> <shadow-mask>\n"
-        "  blocker <object-id> <half-x> <half-y> <mask> | light-off <object-id>\n",stderr);
+        "  blocker <object-id> <half-x> <half-y> <mask> | light-off <object-id>\n"
+        "  particles <object-id> <seed> <delay> <interval> <burst> <lifetime> <duration>\n"
+        "    <vx-min> <vy-min> <vx-max> <vy-max> <ax> <ay> <scale-start> <scale-end> <alpha-end> <spin-min> <spin-max>\n"
+        "  particles-off <object-id>\n",stderr);
 }
 
 static void inspect(const henka_scene_document* doc)
@@ -83,6 +86,18 @@ static void inspect(const henka_scene_document* doc)
             printf("  parallax %.9g %.9g\n",(double)o.parallax2d_factor.x,(double)o.parallax2d_factor.y);
             printf("  repeat %s\n",o.parallax2d_repeat_x?(o.parallax2d_repeat_y?"both":"x"):
                 o.parallax2d_repeat_y?"y":"none");
+        }
+        if (o.particle2d_enabled)
+        {
+            const henka_particle2d_config* p=&o.particle2d;
+            printf("  particles seed %llu delay %u interval %u burst %u lifetime %u duration %u\n",
+                (unsigned long long)p->seed,(unsigned)p->delay_ticks,(unsigned)p->interval_ticks,
+                (unsigned)p->burst_count,(unsigned)p->lifetime_ticks,(unsigned)p->duration_ticks);
+            printf("  velocity %.9g %.9g to %.9g %.9g acceleration %.9g %.9g\n",
+                (double)p->velocity_min.x,(double)p->velocity_min.y,(double)p->velocity_max.x,
+                (double)p->velocity_max.y,(double)p->acceleration.x,(double)p->acceleration.y);
+            printf("  scale %.9g %.9g end-alpha %.9g spin %.9g %.9g\n",(double)p->start_scale,
+                (double)p->end_scale,(double)p->end_alpha,(double)p->spin_min,(double)p->spin_max);
         }
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
@@ -204,9 +219,30 @@ static bool parse_light(int argc,char** argv,henka_scene_document_light2d* out)
     *out=l;return true;
 }
 
+static bool parse_particles(int argc,char** argv,henka_particle2d_config* out)
+{
+    if (argc!=22) return false;
+    henka_particle2d_config p={0};
+    uint64_t delay,interval,burst,lifetime,duration;
+    if (!parse_uint(argv[5],UINT64_MAX,&p.seed) || !parse_uint(argv[6],36000U,&delay) ||
+        !parse_uint(argv[7],36000U,&interval) || !parse_uint(argv[8],HENKA_PARTICLE2D_MAX_LIVE,&burst) ||
+        !parse_uint(argv[9],3600U,&lifetime) || !parse_uint(argv[10],36000U,&duration) ||
+        !parse_real(argv[11],&p.velocity_min.x) || !parse_real(argv[12],&p.velocity_min.y) ||
+        !parse_real(argv[13],&p.velocity_max.x) || !parse_real(argv[14],&p.velocity_max.y) ||
+        !parse_real(argv[15],&p.acceleration.x) || !parse_real(argv[16],&p.acceleration.y) ||
+        !parse_real(argv[17],&p.start_scale) || !parse_real(argv[18],&p.end_scale) ||
+        !parse_real(argv[19],&p.end_alpha) || !parse_real(argv[20],&p.spin_min) ||
+        !parse_real(argv[21],&p.spin_max)) return false;
+    p.delay_ticks=(uint32_t)delay;p.interval_ticks=(uint32_t)interval;p.burst_count=(uint32_t)burst;
+    p.lifetime_ticks=(uint32_t)lifetime;p.duration_ticks=(uint32_t)duration;
+    size_t max;
+    if (henka_particle2d_validate(&p,&max)!=HENKA_SUCCESS) return false;
+    *out=p;return true;
+}
+
 static henka_result validate_light_set(const henka_scene_document* doc)
 {
-    size_t ambient=0,points=0,blockers=0;
+    size_t ambient=0,points=0,blockers=0,emitters=0;
     for (size_t i=0;i<henka_scene_document_get_object_count(doc);++i)
     {
         henka_scene_document_object o;
@@ -215,9 +251,11 @@ static henka_result validate_light_set(const henka_scene_document* doc)
         ambient+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_AMBIENT?1U:0U;
         points+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_POINT?1U:0U;
         blockers+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER?1U:0U;
+        emitters+=o.particle2d_enabled?1U:0U;
     }
     if (ambient>1U || ((points || blockers) && !ambient)) return HENKA_ERROR_INVALID_STATE;
-    if (points>HENKA_LIGHT2D_MAX_POINTS || blockers>HENKA_LIGHT2D_MAX_OCCLUDERS) return HENKA_ERROR_LIMIT;
+    if (points>HENKA_LIGHT2D_MAX_POINTS || blockers>HENKA_LIGHT2D_MAX_OCCLUDERS ||
+        emitters>HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS) return HENKA_ERROR_LIMIT;
     return HENKA_SUCCESS;
 }
 
@@ -286,6 +324,12 @@ int main(int argc,char** argv)
     else if (strcmp(argv[3],"parallax-off")==0 && argc==5 && object.sprite2d.enabled)
     {
         object.parallax2d_enabled=false;object.parallax2d_factor=(henka_vec2){0};
+    }
+    else if (strcmp(argv[3],"particles")==0 && parse_particles(argc,argv,&object.particle2d))
+        object.particle2d_enabled=true;
+    else if (strcmp(argv[3],"particles-off")==0 && argc==5 && object.particle2d_enabled)
+    {
+        object.particle2d_enabled=false;object.particle2d=(henka_particle2d_config){0};
     }
     else if (strcmp(argv[3],"light-off")==0 && argc==5 && object.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE)
         object.light2d=(henka_scene_document_light2d){0};
