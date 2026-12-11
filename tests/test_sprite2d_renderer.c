@@ -678,6 +678,39 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_SUCCESS ||
         henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
         agent_status.navigation.state!=HENKA_PLAY2D_NAV_IDLE || agent_status.motion.position.y<=0.5f) goto cleanup;
+    henka_play2d_nav_grid return_grid={{1.5f,0.5f},1.0f,4U,2U};
+    if (henka_play2d_navigate(restart,agent,&return_grid,0U,0U)!=HENKA_SUCCESS) goto cleanup;
+    bool agent_entered=false,agent_stayed=false;
+    for (size_t j=0;j<80U;++j)
+    {
+        if (henka_play2d_step(restart,(henka_controller2d_input){0})!=HENKA_SUCCESS) goto cleanup;
+        const henka_play2d_trigger_event* actor_events=henka_play2d_controller_trigger_events(restart,agent,&count);
+        for (size_t k=0;k<count;++k)
+        {
+            if (henka_scene_document2d_tile_cell(henka_play2d_projection(restart),actor_events[k].cell_id,
+                &owner,&x,&y)!=HENKA_SUCCESS || owner!=layer || x!=1 || y!=0) goto cleanup;
+            agent_entered=agent_entered || actor_events[k].kind==HENKA_PLAY2D_TRIGGER_BEGIN;
+            agent_stayed=agent_stayed || actor_events[k].kind==HENKA_PLAY2D_TRIGGER_STAY;
+        }
+    }
+    if (!agent_entered || !agent_stayed ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED) goto cleanup;
+    const henka_play2d_trigger_event* actor_events=henka_play2d_controller_trigger_events(restart,agent,&count);
+    if (!actor_events || count!=1U || actor_events[0].kind!=HENKA_PLAY2D_TRIGGER_STAY ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE)
+        goto cleanup;
+    actor_events=henka_play2d_controller_trigger_events(restart,agent,&count);
+    if (!actor_events || count!=1U || actor_events[0].kind!=HENKA_PLAY2D_TRIGGER_STAY ||
+        henka_play2d_cancel_navigation(restart,agent)!=HENKA_SUCCESS) goto cleanup;
+    bool agent_exited=false;
+    for (size_t j=0;j<20U;++j)
+    {
+        if (henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_SUCCESS) goto cleanup;
+        actor_events=henka_play2d_controller_trigger_events(restart,agent,&count);
+        for (size_t k=0;k<count;++k) agent_exited=agent_exited || actor_events[k].kind==HENKA_PLAY2D_TRIGGER_END;
+    }
+    if (!agent_exited) goto cleanup;
     if (henka_scene_document_get_object(loaded,graph_emitter,&o)!=HENKA_SUCCESS) goto cleanup;
     o.particle2d_event_id=UINT64_MAX;
     if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||

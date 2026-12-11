@@ -231,6 +231,11 @@ henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_documen
     const henka_controller2d_config* config);
 henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
     henka_play2d_controller_status* out);
+/* Last successful tick's independent-controller tile overlap transitions.
+ * The lifetime/order/endpoint-only semantics match the player API.
+ * Unknown IDs and empty history yield NULL with count zero. */
+const henka_play2d_trigger_event* henka_play2d_controller_trigger_events(
+    const henka_play2d* play,henka_scene_document_id object,size_t* count);
 /* Plan a deterministic four-neighbor route using the actor's full swept
  * box against canonical static tile geometry. One-way tiles are treated
  * conservatively as solid when planning. Only top-down controllers with

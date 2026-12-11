@@ -8,6 +8,13 @@ typedef struct document2d_play_world
     henka_entity entities[HENKA_WORLD2D_MAX_BODIES];
 } document2d_play_world;
 
+typedef struct document2d_controller_triggers
+{
+    uint64_t *overlaps,*next_overlaps;
+    henka_play2d_trigger_event *events,*next_events;
+    size_t overlap_count,event_count,next_overlap_count,next_event_count;
+} document2d_controller_triggers;
+
 typedef struct document2d_play_controller
 {
     henka_entity entity;
@@ -16,6 +23,7 @@ typedef struct document2d_play_controller
     bool original_flip;
     henka_play2d_nav_grid nav_grid;
     uint16_t nav_path[HENKA_PLAY2D_NAV_MAX_CELLS];
+    document2d_controller_triggers triggers;
 } document2d_play_controller;
 
 typedef struct document2d_play_audio_cue
@@ -67,6 +75,13 @@ struct henka_play2d
     size_t attachment_count;
 };
 
+static void play_controller_triggers_release(document2d_controller_triggers* t)
+{
+    henka_free(t->overlaps);henka_free(t->next_overlaps);
+    henka_free(t->events);henka_free(t->next_events);
+    *t=(document2d_controller_triggers){0};
+}
+
 void henka_play2d_destroy(henka_play2d* p)
 {
     if (!p || p->dispatching) return;
@@ -75,6 +90,8 @@ void henka_play2d_destroy(henka_play2d* p)
             (void)henka_audio_voice_stop(p->audio,p->cues[i].voice);
     henka_free(p->cues);
     henka_scene_document2d_destroy(p->projection);
+    for (size_t i=0;i<p->controller_count;++i)
+        play_controller_triggers_release(&p->controllers[i].triggers);
     henka_free(p->controllers);
     henka_free(p->world);
     henka_free(p->next_events);henka_free(p->events);
@@ -163,30 +180,59 @@ static henka_result play_prepare_triggers(henka_play2d* p)
     return HENKA_SUCCESS;
 }
 
-static henka_result play_trigger_candidate(henka_play2d* p,henka_vec2 position,size_t* overlap_count,size_t* event_count)
+static henka_result play_trigger_diff(const henka_play2d* p,henka_vec2 position,
+    const henka_controller2d_config* config,const uint64_t* prior,size_t prior_count,
+    uint64_t* overlaps,size_t* overlap_count,henka_play2d_trigger_event* events,size_t* event_count)
 {
     *overlap_count=0U;*event_count=0U;
     if (!p->trigger_count) return HENKA_SUCCESS;
     henka_result r=henka_physics2d_overlap_box(p->triggers,p->trigger_count,position,
-        p->authored.controller.half,p->authored.controller.mask,p->next_overlaps,p->trigger_count,overlap_count);
+        config->half,config->mask,overlaps,p->trigger_count,overlap_count);
     if (r!=HENKA_SUCCESS) return r;
     size_t i=0U,j=0U;
-    while (i<p->overlap_count || j<*overlap_count)
+    while (i<prior_count || j<*overlap_count)
     {
         henka_play2d_trigger_event event;
-        if (j==*overlap_count || (i<p->overlap_count && p->overlaps[i]<p->next_overlaps[j]))
-            event=(henka_play2d_trigger_event){p->overlaps[i++],HENKA_PLAY2D_TRIGGER_END};
-        else if (i==p->overlap_count || p->next_overlaps[j]<p->overlaps[i])
-            event=(henka_play2d_trigger_event){p->next_overlaps[j++],HENKA_PLAY2D_TRIGGER_BEGIN};
+        if (j==*overlap_count || (i<prior_count && prior[i]<overlaps[j]))
+            event=(henka_play2d_trigger_event){prior[i++],HENKA_PLAY2D_TRIGGER_END};
+        else if (i==prior_count || overlaps[j]<prior[i])
+            event=(henka_play2d_trigger_event){overlaps[j++],HENKA_PLAY2D_TRIGGER_BEGIN};
         else
         {
-            event=(henka_play2d_trigger_event){p->overlaps[i++],HENKA_PLAY2D_TRIGGER_STAY};
+            event=(henka_play2d_trigger_event){prior[i++],HENKA_PLAY2D_TRIGGER_STAY};
             ++j;
         }
         if (*event_count>=p->trigger_count) return HENKA_ERROR_INVALID_STATE;
-        p->next_events[(*event_count)++]=event;
+        events[(*event_count)++]=event;
     }
     return HENKA_SUCCESS;
+}
+
+static henka_result play_trigger_candidate(henka_play2d* p,henka_vec2 position,size_t* overlap_count,size_t* event_count)
+{
+    return play_trigger_diff(p,position,&p->authored.controller,p->overlaps,p->overlap_count,
+        p->next_overlaps,overlap_count,p->next_events,event_count);
+}
+
+static henka_result play_controller_trigger_candidates(henka_play2d* p,const henka_play2d_controller_status* statuses)
+{
+    for (size_t i=0;i<p->controller_count;++i)
+    {
+        document2d_play_controller* actor=&p->controllers[i];
+        document2d_controller_triggers* t=&actor->triggers;
+        const henka_result r=play_trigger_diff(p,statuses[i].motion.position,&actor->config,
+            t->overlaps,t->overlap_count,t->next_overlaps,&t->next_overlap_count,
+            t->next_events,&t->next_event_count);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    return HENKA_SUCCESS;
+}
+
+static void play_publish_controller_triggers(document2d_controller_triggers* t)
+{
+    uint64_t* old=t->overlaps;t->overlaps=t->next_overlaps;t->next_overlaps=old;
+    henka_play2d_trigger_event* events=t->events;t->events=t->next_events;t->next_events=events;
+    t->overlap_count=t->next_overlap_count;t->event_count=t->next_event_count;
 }
 
 static henka_result play_region(const henka_play2d* p,uint64_t region,henka_scene_sprite2d* sprite)
@@ -664,6 +710,17 @@ henka_result henka_play2d_bind_controller(henka_play2d* p,henka_scene_document_i
         p->controllers=henka_calloc(HENKA_PLAY2D_MAX_CONTROLLERS,sizeof(*p->controllers));
         if (!p->controllers) return HENKA_ERROR_OUT_OF_MEMORY;
     }
+    if (p->trigger_count)
+    {
+        document2d_controller_triggers* t=&next.triggers;
+        const size_t n=p->trigger_count;
+        t->overlaps=henka_calloc(n,sizeof(*t->overlaps));
+        t->next_overlaps=henka_calloc(n,sizeof(*t->next_overlaps));
+        t->events=henka_calloc(n,sizeof(*t->events));
+        t->next_events=henka_calloc(n,sizeof(*t->next_events));
+        if (!t->overlaps || !t->next_overlaps || !t->events || !t->next_events)
+        {play_controller_triggers_release(t);return HENKA_ERROR_OUT_OF_MEMORY;}
+    }
     size_t at=p->controller_count;
     while (at && p->controllers[at-1U].status.object>id)
     {p->controllers[at]=p->controllers[at-1U];--at;}
@@ -679,6 +736,18 @@ henka_result henka_play2d_get_controller(const henka_play2d* p,henka_scene_docum
     if (i==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
     *out=p->controllers[i].status;
     return HENKA_SUCCESS;
+}
+
+const henka_play2d_trigger_event* henka_play2d_controller_trigger_events(
+    const henka_play2d* p,henka_scene_document_id id,size_t* count)
+{
+    if (!count) return NULL;
+    *count=0;
+    if (!p) return NULL;
+    const size_t i=play_find_controller(p,id);
+    if (i==SIZE_MAX || !p->controllers[i].triggers.event_count) return NULL;
+    *count=p->controllers[i].triggers.event_count;
+    return p->controllers[i].triggers.events;
 }
 
 static henka_vec2 play_nav_point(const henka_play2d_nav_grid* grid,uint32_t cell)
@@ -1130,6 +1199,7 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     henka_scene_frame2d_pose_update poses[HENKA_SCENE_FRAME2D_MAX_POSES];
     henka_play2d_controller_status controller_statuses[HENKA_PLAY2D_MAX_CONTROLLERS];
     r=play_controller_candidates(p,controller_inputs,controller_count,controller_statuses,poses);
+    if (r==HENKA_SUCCESS) r=play_controller_trigger_candidates(p,controller_statuses);
     if (r!=HENKA_SUCCESS) return r;
     size_t update_count;
     r=play_prepare_actor_appearances(p,animation_inputs,animation_count,controller_statuses,actor_statuses,
@@ -1153,7 +1223,11 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     if (r!=HENKA_SUCCESS) return r;
     if (p->world) p->world->committed=p->world->candidate;
     if (p->projection->lighting) *p->projection->lighting=lighting;
-    for (size_t i=0;i<p->controller_count;++i) p->controllers[i].status=controller_statuses[i];
+    for (size_t i=0;i<p->controller_count;++i)
+    {
+        p->controllers[i].status=controller_statuses[i];
+        play_publish_controller_triggers(&p->controllers[i].triggers);
+    }
     uint64_t* old_overlaps=p->overlaps;
     p->overlaps=p->next_overlaps;p->next_overlaps=old_overlaps;p->overlap_count=overlaps;
     henka_play2d_trigger_event* old_events=p->events;
