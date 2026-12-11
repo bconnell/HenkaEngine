@@ -3,6 +3,9 @@
 #include <henka/memory.h>
 #include <henka/tilemap2d_atlas.h>
 #include <henka/tileset2d_asset.h>
+#include <henka/animation2d_asset.h>
+#include "scene_internal.h"
+#include <math.h>
 #include <string.h>
 
 typedef struct document2d_entry
@@ -303,3 +306,5 @@ henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_sce
     return henka_engine_submit_scene_and_items2d(engine,p->scene,p->tile_items,p->tile_count,
         items,draws,batches,capacity,p->textures,p->texture_count,required);
 }
+
+#include "scene_document2d_play.inc"

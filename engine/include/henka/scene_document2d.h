@@ -71,4 +71,42 @@ henka_result henka_scene_document2d_submit(henka_engine* engine,
     const henka_scene_document2d* projection, henka_sprite2d_item* items,
     henka_sprite2d_draw* draws, henka_sprite2d_batch* batches, size_t capacity, size_t* required);
 
+/* A bounded Play session using an independent canonical scene projection.
+ * Exactly one authored root-leaf player sprite is required. No mutable
+ * scene is exposed; controller/animation/camera state is owned by the
+ * session. The project root and asset manager follow the projection contract.
+ * Destroy only after queued frame completion/cancellation. */
+#define HENKA_PLAY2D_HZ 60U
+#define HENKA_PLAY2D_MOVING UINT32_C(1)
+#define HENKA_PLAY2D_GROUNDED UINT32_C(2)
+#define HENKA_PLAY2D_FACING_LEFT UINT32_C(4)
+#define HENKA_PLAY2D_RISING UINT32_C(8)
+#define HENKA_PLAY2D_FALLING UINT32_C(16)
+#define HENKA_PLAY2D_BLOCKED UINT32_C(32)
+typedef struct henka_play2d henka_play2d;
+typedef struct henka_play2d_status {
+    uint64_t tick;
+    henka_scene_document_id player;
+    henka_controller2d_state controller;
+    henka_physics2d_motion motion;
+    uint32_t animation_flags;
+    henka_animation2d_state animation;
+    henka_animation2d_step_result animation_step;
+    uint64_t animation_event_count;
+} henka_play2d_status;
+henka_result henka_play2d_create(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
+    henka_play2d** out);
+void henka_play2d_destroy(henka_play2d* play);
+const henka_scene_document2d* henka_play2d_projection(const henka_play2d* play);
+henka_result henka_play2d_get_status(const henka_play2d* play,henka_play2d_status* out);
+henka_result henka_play2d_resize(henka_play2d* play,henka_camera2d_viewport viewport);
+/* Advance exactly one 1/60-second tick. Controller collision, graph
+ * transition and optional follow camera preflight before one scene commit.
+ * The controller flags are derived from the candidate movement; authored
+ * graph regions use the source sprite's uniform grid. Runtime status and
+ * scene remain unchanged on failure. Animation events are reported as a
+ * count and transition/sample snapshot (no script dispatch yet). */
+henka_result henka_play2d_step(henka_play2d* play,henka_controller2d_input input);
+
 #endif
