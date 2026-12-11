@@ -60,7 +60,7 @@ See [architecture.md](architecture.md) and [runtime-foundations.md](runtime-foun
 
 ### Advanced sky and weather
 
-The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v22 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
+The procedural environment includes solar and lunar direction, clouds and aerial extinction, transient rain/snow/storm presentation, live IBL, celestial shadow selection, shared star radiance, rendered lunar phase, deterministic HWTK weather tracks and HCLK astronomical clock assets. HSCN v23 persists clouds, extinction and lunar phase, not the weather timeline or clock asset binding. The optional weather workbench is experimental. Astronomical starfield integration, calibrated scattering, precipitation accumulation, production editor controls, integrated authoring/playback, and representative physical-GPU performance/visual acceptance remain open.
 
 See [advanced sky and weather](advanced-sky-weather.md).
 
@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. HSCN v1-v20 files default to no authored tile layer; v1-v21 files default to no tileset reference. Saves use v22 format.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. HSCN v1-v20 files default to no authored tile layer; v1-v21 files default to no tileset reference; v1-v22 files default to no player binding. Saves use v23 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v22 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v23 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -420,7 +420,7 @@ remain open.
   payloads. Non-overridden borrowed material assets refresh through their
   owning asset authority; persisted asset-backed overrides fail closed rather
   than being flattened into inline material state.
-- HSCN v22 retains prefab-instance provenance and explicit non-root local
+- HSCN v23 retains prefab-instance provenance and explicit non-root local
   transform override metadata for a prefab-backed object group:
   the project-relative prefab path, instance-root ID, durable source ID, and
   source revision. The document validator rejects missing or mismatched
@@ -1045,7 +1045,7 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 > **Status:** Foundation
 
-The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v22 sprite, tile-layer and tileset reference persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. Native integration acceptance is pending. Production sprite/tilemap editor authoring, live collision scheduling, animation/physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open.
+The current bounded runtime includes canonical XY transforms and camera math, scene-owned sprites and explicit ordered GPU submission, sparse tile layers with H2TM persistence and render/collision adapters, fixed-tick clip events and state graphs with HAG2 asset persistence, swept box controllers, and a separate convex rigid-body world with joints, exclusive scene linkage and H2PW checkpoints. The experimental animation and physics workbenches and saved-scene preview are not production editor modes. This staging candidate adds managed RGBA8 atlas bindings, HSCN v23 sprite, tile-layer, tileset reference and authored player persistence, transition editing and bounded graph history, geometric picking, and a dedicated document presentation projection. The follow-on candidate integrates single-player fixed-tick static collision, optional graph animation and camera following with trigger events. Native integration acceptance is pending. Production sprite/tilemap editor authoring, generalized physics/behavior Play orchestration, mixed-dimensional composition, and packaged/external 2D acceptance remain open.
 
 The consolidated source entered `main` through [PR #78](https://github.com/bconnell/HenkaEngine/pull/78). Its exact head `7911edd2c704dd4a2e5aa184ae7fc98f418e0fd1` passed [Windows CI](https://github.com/bconnell/HenkaEngine/actions/runs/48453432880), including Debug/package, Release and sanitizer jobs. This establishes the registered test and package boundaries, not interactive acceptance of the optional workbenches or a complete game workflow.
 
@@ -1084,7 +1084,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v22 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance and bounded Lua/HenkaScript behavior attachments. Readers accept v1-v22 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2TS, H2PW, HWTK and HCLK remain independent bounded assets or snapshots; HSCN v22 optionally references H2TM and H2TS for presentation and explicit static collision queries, not automatic Play. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v23 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance and bounded Lua/HenkaScript behavior attachments. Readers accept v1-v23 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2TS, H2PW, HWTK and HCLK remain independent bounded assets or snapshots; HSCN v23 optionally references H2TM and H2TS for presentation and explicit static collision queries, not automatic Play. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 
@@ -1223,4 +1223,4 @@ Major open areas include:
 
 The Giraffe and Rocket are deterministic imported/generated reference assets maintained by the repository. They exercise current import, material, editing, persistence, packaging, and rendering workflows when explicitly loaded by showcase or regression paths. They are not ordinary startup content and do not establish complete arbitrary production-asset authoring coverage. See [showcase-assets.md](showcase-assets.md).
 
-The staged 2D document presentation API projects file-backed HSCN v22 sprite/group and tile-layer objects into a new canonical scene with shared managed atlases and stable document/entity lookup. It explicitly refuses unsupported gameplay components. Native integration and production editor/Play acceptance remain pending.
+The staged 2D document presentation API projects file-backed HSCN v23 sprite/group and tile-layer objects into a new canonical scene with shared managed atlases and stable document/entity lookup. It explicitly refuses unsupported gameplay components. Native integration and production editor/Play acceptance remain pending.

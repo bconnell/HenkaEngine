@@ -149,7 +149,7 @@ See [docs/authoring-mesh.md](docs/authoring-mesh.md) and
 
 ## 2D runtime and experimental workbenches
 
-Henka provides bounded native XY camera and sprite rendering APIs, fixed-tick animation, tile-layer operations and planar collision/rigid-body simulation. Sprite components share canonical scene transforms and identities. H2TM tile layers, HAG2 animation graphs and H2PW world checkpoints are explicit data formats. The staged v22 Scene Document adds H2TM and H2TS references for presentation and explicit static collision queries; complete editor and Play binding remains open. Optional animation and physics workbenches support focused authoring experiments; the normal Sandbox is not yet a complete 2D editor. See [2D foundations](docs/2d-foundation.md) and [build instructions](docs/building.md#optional-native-workbenches).
+Henka provides bounded native XY camera and sprite rendering APIs, fixed-tick animation, tile-layer operations and planar collision/rigid-body simulation. Sprite components share canonical scene transforms and identities. H2TM tile layers, HAG2 animation graphs and H2PW world checkpoints are explicit data formats. The staged v23 Scene Document adds H2TM/H2TS references and an optional player component. An opt-in 60 Hz Play session integrates static collision, an optional HAG2 graph, triggers and camera following; complete production editor and generalized Play remain open. Optional animation and physics workbenches support focused authoring experiments; the normal Sandbox is not yet a complete 2D editor. See [2D foundations](docs/2d-foundation.md) and [build instructions](docs/building.md#optional-native-workbenches).
 
 ## Terrain, world, and 2.5D
 
