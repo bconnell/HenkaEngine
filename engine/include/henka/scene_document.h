@@ -10,11 +10,13 @@
 #include <henka/camera.h>
 #include <henka/physics.h>
 #include <henka/physics2d.h>
+#include <henka/scene2d_runtime.h>
 #include <henka/result.h>
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(23)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(24)
+#define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
 #define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
@@ -255,6 +257,8 @@ typedef struct henka_scene_document_player2d
     bool follow_camera;
     char animation_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     uint64_t initial_state;
+    bool camera_profile_enabled;
+    henka_camera2d_profile camera_profile;
 } henka_scene_document_player2d;
 
 /* Pure authoring data. It contains no renderer pointers, asset-manager
@@ -277,6 +281,11 @@ typedef struct henka_scene_document_object
     henka_scene_document_sprite2d sprite2d;
     henka_scene_document_tilemap2d tilemap2d;
     henka_scene_document_player2d player2d;
+    /* Render-only parallax on an authored root sprite. A factor of one
+     * preserves world motion; zero anchors that axis to the camera origin.
+     * Never changes canonical pose, collision or authoring history. */
+    bool parallax2d_enabled;
+    henka_vec2 parallax2d_factor;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);
