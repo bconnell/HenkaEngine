@@ -1701,6 +1701,14 @@ add_executable(henka_tile_rectangle_selection_tests ../examples/tilemap_workbenc
 henka_enable_project_warnings(henka_tile_rectangle_selection_tests)
 add_test(NAME henka_tile_rectangle_selection_tests COMMAND henka_tile_rectangle_selection_tests)
 
+if(TARGET henka_tileset2d_tool)
+    add_test(NAME henka_tileset2d_tool_tests
+        COMMAND "${CMAKE_COMMAND}"
+            "-DTOOL=$<TARGET_FILE:henka_tileset2d_tool>"
+            "-DROOT=${CMAKE_BINARY_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tileset2d_tool.cmake")
+endif()
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
