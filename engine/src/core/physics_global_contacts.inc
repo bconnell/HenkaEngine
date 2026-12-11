@@ -5,6 +5,7 @@
 #define PHYSICS_GLOBAL_MAX_PAIRS 256U
 #define PHYSICS_GLOBAL_MAX_GROUPS 512U
 #include "physics_contact_groups.inc"
+#include "physics_mesh_manifolds.inc"
 
 typedef struct physics_global_contact
 {
@@ -78,11 +79,17 @@ static henka_result physics_global_collect_pair(henka_physics_world* world,
     const henka_physics_contact* contact,size_t* budget,
     physics_global_contact** rows,size_t* capacity,size_t* used)
 {
-    if (a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
-        b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND)
+    const bool advanced=physics_global_angular(a) || physics_global_angular(b);
+    const bool mesh=a->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH ||
+        b->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+    const bool compound=a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
+        b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND;
+    if ((advanced && mesh) || compound)
     {
         physics_contact_groups groups;
-        const henka_result r=physics_compound_contact_groups(a,b,budget,&groups);
+        const henka_result r=mesh?
+            physics_mesh_contact_groups(a,b,budget,&groups):
+            physics_compound_contact_groups(a,b,budget,&groups);
         if (r!=HENKA_SUCCESS) return r;
         if (groups.count)
         {
