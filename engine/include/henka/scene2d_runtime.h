@@ -223,6 +223,11 @@ typedef struct henka_particle2d_config {
     float start_scale,end_scale,end_alpha,spin_min,spin_max;
 } henka_particle2d_config;
 henka_result henka_particle2d_validate(const henka_particle2d_config* config,size_t* max_live);
+/* Conservative full-lifetime geometry preflight for a stationary source.
+ * Rejects effects that can exceed canonical transform/vertex bounds even
+ * when their first frame would fit. No output mutation on failure. */
+henka_result henka_particle2d_validate_source(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,size_t* max_live);
 /* NULL/0 measures exact count, also validates geometry. LIMIT reports
  * required count only. Source and output arrays must be disjoint.
  * Oldest birth first, then burst index; all retain source identity. */

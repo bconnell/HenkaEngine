@@ -53,6 +53,13 @@ size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projectio
 /* Parallax offsets in collected snapshots use the current view relative to
  * the authored camera. They never mutate canonical scene transforms. */
 bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
+#define HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS 16U
+/* The presentation tick is explicit; tick zero is the authored reset.
+ * No authoring mutations, and no per-tick allocations. The candidate
+ * effect geometry is checked before publishing a new tick. */
+bool henka_scene_document2d_has_particles(const henka_scene_document2d* projection);
+uint64_t henka_scene_document2d_particle_tick(const henka_scene_document2d* projection);
+henka_result henka_scene_document2d_set_particle_tick(henka_scene_document2d* projection,uint64_t tick);
 /* Borrow the immutable authored lighting snapshot; NULL is unlit. Requires
  * one ambient object when lighting objects exist. Hidden ambient disables
  * the effect; hidden point lights and blockers are omitted. */

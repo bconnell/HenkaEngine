@@ -656,7 +656,10 @@ static henka_result henka_scene_document_validate_particle2d(const henka_scene_d
         o->physics.enabled || o->character_controller.enabled || o->audio.enabled ||
         o->interaction.enabled || o->behavior_count) return HENKA_ERROR_INVALID_ARGUMENT;
     size_t maximum;
-    return henka_particle2d_validate(&o->particle2d,&maximum);
+    const henka_scene_document_sprite2d* s=&o->sprite2d;
+    const henka_sprite2d_item source={o->transform,s->region,s->tint,o->id,1U,0U,s->layer,s->order,
+        o->visible && o->renderer.enabled};
+    return henka_particle2d_validate_source(&o->particle2d,&source,&maximum);
 }
 
 static henka_result henka_scene_document_validate_object(

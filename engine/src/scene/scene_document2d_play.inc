@@ -283,6 +283,9 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     size_t overlaps,events;
     r=play_trigger_candidate(p,planar.position,&overlaps,&events);
     if (r!=HENKA_SUCCESS) return r;
+    size_t particles;
+    r=document2d_preflight_particles(p->projection,next.tick+1U,&particles);
+    if (r!=HENKA_SUCCESS) return r;
     r=henka_scene_apply_player2d_frame(scene,p->entity,&transform,&sprite,follow);
     if (r!=HENKA_SUCCESS) return r;
     uint64_t* old_overlaps=p->overlaps;
@@ -290,6 +293,7 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     henka_play2d_trigger_event* old_events=p->events;
     p->events=p->next_events;p->next_events=old_events;p->event_count=events;
     ++next.tick;
+    p->projection->particle_tick=next.tick;
     p->continuous_camera=continuous;
     p->status=next;
     return HENKA_SUCCESS;

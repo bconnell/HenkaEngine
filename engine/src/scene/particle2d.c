@@ -27,6 +27,32 @@ henka_result henka_particle2d_validate(const henka_particle2d_config* c,size_t* 
     return HENKA_SUCCESS;
 }
 
+henka_result henka_particle2d_validate_source(const henka_particle2d_config* c,const henka_sprite2d_item* source,size_t* maximum)
+{
+    if (!maximum || henka_sprite2d_validate_item(source)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t n;
+    henka_result r=henka_particle2d_validate(c,&n);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_scene2d_transform origin;
+    henka_sprite2d_quad quad;
+    if (henka_scene2d_transform_decode(&source->world,&origin)!=HENKA_SUCCESS ||
+        henka_sprite2d_build_quad(&source->region,&quad)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    const double low=fmin(c->start_scale,c->end_scale),high=fmax(c->start_scale,c->end_scale);
+    if (origin.scale.x*low<0.0001 || origin.scale.y*low<0.0001 ||
+        origin.scale.x*high>10000 || origin.scale.y*high>10000) return HENKA_ERROR_NUMERIC_RANGE;
+    double radius=0;
+    for (size_t i=0;i<4;++i)
+        radius=fmax(radius,hypot((double)quad.position[i].x*origin.scale.x,(double)quad.position[i].y*origin.scale.y)*high);
+    const double t=(double)(c->lifetime_ticks-1U)/HENKA_PARTICLE2D_HZ;
+    const double x=fabs(origin.position.x)+fmax(fabs(c->velocity_min.x),fabs(c->velocity_max.x))*t+
+        0.5*fabs(c->acceleration.x)*t*t+radius;
+    const double y=fabs(origin.position.y)+fmax(fabs(c->velocity_min.y),fabs(c->velocity_max.y))*t+
+        0.5*fabs(c->acceleration.y)*t*t+radius;
+    /* Leave a small float rounding margin at the canonical vertex limit. */
+    if (x>999999.5 || y>999999.5) return HENKA_ERROR_NUMERIC_RANGE;
+    *maximum=n;return HENKA_SUCCESS;
+}
+
 static uint64_t mix(uint64_t x)
 {
     x^=x>>30;x*=UINT64_C(0xbf58476d1ce4e5b9);
@@ -67,7 +93,7 @@ henka_result henka_particle2d_sample(const henka_particle2d_config* c,const henk
     size_t maximum;
     if (!required || (!items && capacity) || capacity>HENKA_PARTICLE2D_MAX_LIVE ||
         henka_sprite2d_validate_item(source)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_result r=henka_particle2d_validate(c,&maximum);
+    henka_result r=henka_particle2d_validate_source(c,source,&maximum);
     if (r!=HENKA_SUCCESS) return r;
     if (!source->visible || source->tint.w==0 || tick<=c->delay_ticks)
     {*required=0;return HENKA_SUCCESS;}
