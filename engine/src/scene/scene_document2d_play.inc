@@ -199,13 +199,13 @@ static henka_result play_prepare_triggers(henka_play2d* p)
     return HENKA_SUCCESS;
 }
 
-static henka_result play_trigger_diff(const henka_play2d* p,henka_vec2 position,
+static henka_result play_trigger_diff(const henka_play2d* p,const henka_physics2d_motion* motion,
     const henka_controller2d_config* config,const uint64_t* prior,size_t prior_count,
     uint64_t* overlaps,size_t* overlap_count,henka_play2d_trigger_event* events,size_t* event_count)
 {
     *overlap_count=0U;*event_count=0U;
     if (!p->trigger_count) return HENKA_SUCCESS;
-    henka_result r=henka_physics2d_overlap_box(p->triggers,p->trigger_count,position,
+    henka_result r=henka_physics2d_sweep_triggers(p->triggers,p->trigger_count,motion,
         config->half,config->mask,overlaps,p->trigger_count,overlap_count);
     if (r!=HENKA_SUCCESS) return r;
     size_t i=0U,j=0U;
@@ -227,9 +227,9 @@ static henka_result play_trigger_diff(const henka_play2d* p,henka_vec2 position,
     return HENKA_SUCCESS;
 }
 
-static henka_result play_trigger_candidate(henka_play2d* p,henka_vec2 position,size_t* overlap_count,size_t* event_count)
+static henka_result play_trigger_candidate(henka_play2d* p,const henka_physics2d_motion* motion,size_t* overlap_count,size_t* event_count)
 {
-    return play_trigger_diff(p,position,&p->authored.controller,p->overlaps,p->overlap_count,
+    return play_trigger_diff(p,motion,&p->authored.controller,p->overlaps,p->overlap_count,
         p->next_overlaps,overlap_count,p->next_events,event_count);
 }
 
@@ -239,7 +239,7 @@ static henka_result play_controller_trigger_candidates(henka_play2d* p,const hen
     {
         document2d_play_controller* actor=&p->controllers[i];
         document2d_controller_triggers* t=&actor->triggers;
-        const henka_result r=play_trigger_diff(p,statuses[i].motion.position,&actor->config,
+        const henka_result r=play_trigger_diff(p,&statuses[i].motion,&actor->config,
             t->overlaps,t->overlap_count,t->next_overlaps,&t->next_overlap_count,
             t->next_events,&t->next_event_count);
         if (r!=HENKA_SUCCESS) return r;
@@ -1371,6 +1371,9 @@ static henka_result play_finalize_coupled_motion(const henka_play2d* p,size_t at
     motion->remaining=(henka_vec2){motion->remaining.x+motion->position.x-path->target.x,
         motion->remaining.y+motion->position.y-path->target.y};
     motion->position=path->target;motion->grounded=ground.grounded;motion->ground_id=ground.ground_id;
+    memset(motion->path,0,sizeof(motion->path));
+    motion->path[0]=path->start;motion->path[1]=path->target;
+    motion->path_count=(path->start.x==path->target.x && path->start.y==path->target.y)?1U:2U;
     motion->blocked_x=motion->blocked_x || path->blocked_x;
     motion->blocked_y=motion->blocked_y || path->blocked_y;
     if (path->blocked_y && state->velocity.y>0) motion->ceiling=true;
@@ -1913,7 +1916,7 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
         follow=&camera;
     }
     size_t overlaps,events;
-    r=play_trigger_candidate(p,planar.position,&overlaps,&events);
+    r=play_trigger_candidate(p,&next.motion,&overlaps,&events);
     if (r!=HENKA_SUCCESS) return r;
     bool active[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
     uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];

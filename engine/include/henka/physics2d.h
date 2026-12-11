@@ -16,10 +16,15 @@ typedef struct henka_physics2d_box {
     uint32_t layer;
     bool trigger, one_way;
 } henka_physics2d_box;
+#define HENKA_PHYSICS2D_MAX_PATH_POINTS 4U
 typedef struct henka_physics2d_motion {
     henka_vec2 position, remaining;
     bool blocked_x, blocked_y, grounded, ceiling;
     uint64_t ground_id;
+    /* Actual traversed center polyline, start included. A stationary
+     * move has one point. Unused points are zero on successful sweeps. */
+    size_t path_count;
+    henka_vec2 path[HENKA_PHYSICS2D_MAX_PATH_POINTS];
 } henka_physics2d_motion;
 /* Initial solid penetration is rejected. Touching is allowed. Swept box
  * motion slides against static geometry, with at most two axis stops.
@@ -48,6 +53,14 @@ typedef struct henka_physics2d_linear_motion {
     bool blocked_x,blocked_y;
 } henka_physics2d_linear_motion;
 henka_result henka_physics2d_resolve_linear_motions(henka_physics2d_linear_motion* motions,size_t count);
+
+/* Inclusive trigger crossings along a certified motion polyline. Each
+ * selected trigger is returned once, in input order, even across multiple
+ * segments. NULL/0 measures capacity; insufficient space writes no IDs.
+ * The supplied path must contain 1-4 valid points and end at position. */
+henka_result henka_physics2d_sweep_triggers(const henka_physics2d_box* boxes,size_t count,
+    const henka_physics2d_motion* motion,henka_vec2 half,uint32_t mask,
+    uint64_t* ids,size_t capacity,size_t* out_count);
 
 /* Inclusive box/circle overlap against solid and trigger boxes. Results
  * are stable input order; NULL/0 counts only. No partial writes on limit. */

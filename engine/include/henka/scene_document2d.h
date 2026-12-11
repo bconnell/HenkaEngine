@@ -137,8 +137,9 @@ typedef struct henka_play2d_trigger_event {
     uint64_t cell_id;
     henka_play2d_trigger_kind kind;
 } henka_play2d_trigger_event;
-/* Last successful tick's final-pose trigger overlaps, in stable cell-ID order.
- * Starts with no events at tick zero; no swept trigger crossings are claimed.
+/* Last successful tick's traversed-path trigger observations, in stable
+ * cell-ID order. A crossing is BEGIN then END on the first subsequent tick
+ * without observation; a persistent observation is STAY. Tick zero is empty.
  * Borrowed until the next successful tick or destruction. */
 const henka_play2d_trigger_event* henka_play2d_trigger_events(const henka_play2d* play,size_t* count);
 typedef struct henka_play2d_status {
@@ -273,7 +274,7 @@ henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_documen
 henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
     henka_play2d_controller_status* out);
 /* Last successful tick's independent-controller tile overlap transitions.
- * The lifetime/order/endpoint-only semantics match the player API.
+ * The lifetime/order/swept-observation semantics match the player API.
  * Unknown IDs and empty history yield NULL with count zero. */
 const henka_play2d_trigger_event* henka_play2d_controller_trigger_events(
     const henka_play2d* play,henka_scene_document_id object,size_t* count);

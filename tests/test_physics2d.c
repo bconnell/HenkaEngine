@@ -170,8 +170,43 @@ static int test_broadphase(void)
     return 0;
 }
 
+static int test_swept_triggers(void)
+{
+    /* Diagonal movement hits the wall, then slides upward. A trigger
+     * behind the wall is not reached. The actual bend, rather than its
+     * straight chord, crosses the narrow first trigger. */
+    const henka_physics2d_box boxes[]={
+        {{0,0},{0.1f,10},1,1,false,false},
+        {{-0.35f,0.5f},{0.01f,0.01f},2,1,true,false},
+        {{1,1},{0.2f,0.2f},3,1,true,false},
+        {{-0.35f,1.2f},{0.02f,0.02f},4,2,true,false},
+        {{-0.35f,2.0f},{0.02f,0.02f},5,1,true,false}};
+    henka_physics2d_motion motion;
+    CHECK(henka_physics2d_move_box(boxes,5,(henka_vec2){-2,-1},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,4},1,false,&motion)==HENKA_SUCCESS);
+    CHECK(motion.path_count==3U && motion.blocked_x && motion.position.y>2.99f);
+    uint64_t ids[5]={0};size_t count=0;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        NULL,0,&count)==HENKA_SUCCESS && count==2U);
+    ids[0]=99;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        ids,1,&count)==HENKA_ERROR_LIMIT && ids[0]==99 && count==2U);
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_SUCCESS && count==2U && ids[0]==2 && ids[1]==5);
+    /* Repeated segment visits remain a single observation. */
+    henka_physics2d_motion back={0};
+    back.path_count=3;back.path[0]=(henka_vec2){-2,2};
+    back.path[1]=(henka_vec2){-0.35f,2};back.path[2]=back.path[0];back.position=back.path[2];
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&back,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_SUCCESS && count==1U && ids[0]==5);
+    back.path_count=5;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&back,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_ERROR_INVALID_ARGUMENT && ids[0]==5);
+    return 0;
+}
 int main(void)
 {
+    if (test_swept_triggers()!=0) return 1;
     henka_physics2d_box b[]={{{0,-1},{10,1},1,1,false,false},{{3,3},{0.5f,5},2,1,false,false},{{0,3},{2,0.2f},3,1,false,true},{{0,0.5f},{1,1},4,2,true,false}};
     henka_physics2d_motion m={0},saved;
     henka_vec2 h={0.5f,0.5f},p={0,2}; size_t n; uint64_t ids[4]={0};
