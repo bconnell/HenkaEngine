@@ -2,6 +2,7 @@
 #include <henka/engine.h>
 #include <henka/memory.h>
 #include <henka/tilemap2d_atlas.h>
+#include <henka/tileset2d_asset.h>
 #include <string.h>
 
 typedef struct document2d_entry
@@ -27,6 +28,8 @@ struct henka_scene_document2d
     document2d_layer* layers;
     henka_sprite2d_item* tile_items;
     size_t layer_count,tile_count;
+    henka_physics2d_box* tile_boxes;
+    size_t tile_box_count;
 };
 
 #include "scene_document2d_tile_layers.inc"
@@ -42,6 +45,7 @@ void henka_scene_document2d_destroy(henka_scene_document2d* p)
 {
     if (p == NULL) return;
     henka_scene_destroy(p->scene);
+    henka_free(p->tile_boxes);
     henka_free(p->tile_items);
     henka_free(p->layers);
     henka_free(p->textures);
@@ -220,6 +224,13 @@ const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
 size_t henka_scene_document2d_tile_count(const henka_scene_document2d* p)
 {
     return p?p->tile_count:0U;
+}
+
+const henka_physics2d_box* henka_scene_document2d_tile_collision(const henka_scene_document2d* p,size_t* count)
+{
+    if (!count) return NULL;
+    *count=p?p->tile_box_count:0U;
+    return p?p->tile_boxes:NULL;
 }
 
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* p,
