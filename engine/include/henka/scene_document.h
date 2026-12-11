@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(24)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(25)
+#define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
 #define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
 #define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
@@ -277,6 +278,10 @@ typedef struct henka_scene_document_light2d {
     henka_vec2 half;
 } henka_scene_document_light2d;
 
+typedef enum henka_particle2d_activation {
+    HENKA_PARTICLE2D_AUTOSTART=0,HENKA_PARTICLE2D_TRIGGER_BEGIN,HENKA_PARTICLE2D_GRAPH_ENTRY
+} henka_particle2d_activation;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -304,6 +309,14 @@ typedef struct henka_scene_document_object
     henka_vec2 parallax2d_factor;
     bool parallax2d_repeat_x, parallax2d_repeat_y;
     henka_scene_document_light2d light2d;
+    /* A stationary root sprite becomes the particle appearance template;
+     * the original is not drawn during particle presentation. */
+    bool particle2d_enabled;
+    henka_particle2d_config particle2d;
+    /* Event-driven finite emitters restart on a matching committed event.
+     * A zero binding matches any tile layer or entered graph state. */
+    henka_particle2d_activation particle2d_activation;
+    uint64_t particle2d_event_id;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

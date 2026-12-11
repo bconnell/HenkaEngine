@@ -183,6 +183,9 @@ henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
+/* Built-in sprite blend materials; custom shaders are not implied. */
+#define HENKA_SPRITE2D_MATERIAL_ALPHA UINT64_C(0)
+#define HENKA_SPRITE2D_MATERIAL_ADDITIVE UINT64_C(1)
 typedef struct henka_sprite2d_item {
     henka_transform world;
     henka_sprite2d_region region;
@@ -207,6 +210,33 @@ henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
 #define HENKA_SPRITE2D_MAX_REPEAT_COPIES 256U
 henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
     bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required);
+
+/* Deterministic fixed-tick sprite particles, independent of wall-clock time.
+ * Births occur at delay+1, then every interval ticks. duration=0 loops;
+ * otherwise only births within that many ticks are allowed. Lifetime is
+ * exclusive at the death tick. Each burst has burst_count independent
+ * samples. Velocity is in world units/sec, acceleration in units/sec^2.
+ * Stationary source only; no collision, mutable RNG, or new entity IDs. */
+#define HENKA_PARTICLE2D_HZ 60U
+#define HENKA_PARTICLE2D_MAX_LIVE 128U
+typedef struct henka_particle2d_config {
+    uint64_t seed;
+    uint32_t delay_ticks,interval_ticks,burst_count,lifetime_ticks,duration_ticks;
+    henka_vec2 velocity_min,velocity_max,acceleration;
+    float start_scale,end_scale,end_alpha,spin_min,spin_max;
+    bool additive;
+} henka_particle2d_config;
+henka_result henka_particle2d_validate(const henka_particle2d_config* config,size_t* max_live);
+/* Conservative full-lifetime geometry preflight for a stationary source.
+ * Rejects effects that can exceed canonical transform/vertex bounds even
+ * when their first frame would fit. No output mutation on failure. */
+henka_result henka_particle2d_validate_source(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,size_t* max_live);
+/* NULL/0 measures exact count, also validates geometry. LIMIT reports
+ * required count only. Source and output arrays must be disjoint.
+ * Oldest birth first, then burst index; all retain source identity. */
+henka_result henka_particle2d_sample(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required);
 
 /* Bounded linear-light XY illumination. Layer ranges select receivers;
  * shadow masks select opaque world-space rectangle blockers independently

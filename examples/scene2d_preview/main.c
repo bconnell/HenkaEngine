@@ -9,6 +9,7 @@
 #include "preview_tile_layer.h"
 #include "edit_history.h"
 #include "preview_navigation.h"
+#include "play_clock.h"
 
 typedef struct preview_view
 {
@@ -21,6 +22,8 @@ typedef struct preview_view
     henka_sprite2d_texture_binding* textures;
     henka_camera2d_viewport viewport;
     henka_camera authored_camera;
+    play2d_clock particle_clock;
+    bool particles_paused;
 } preview_view;
 
 typedef struct preview_state
@@ -196,6 +199,10 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
     henka_camera inspection;
     if (r == HENKA_SUCCESS) r = henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection), &inspection);
     if (r == HENKA_SUCCESS) r = henka_scene_document2d_set_view_camera(next.projection, &inspection, next.viewport);
+    if (r == HENKA_SUCCESS) r=henka_scene_document2d_set_particle_tick(next.projection,
+        henka_scene_document2d_particle_tick(s->view.projection));
+    next.particle_clock=s->view.particle_clock;
+    next.particles_paused=s->view.particles_paused;
     if (r == HENKA_SUCCESS) r = henka_engine_submit_sprites2d(c->engine, NULL);
     if (r == HENKA_SUCCESS)
     {
@@ -387,7 +394,7 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     size_t required;
     henka_result r;
     if (s->view.textures || henka_scene_document2d_tile_count(s->view.projection) ||
-        henka_scene_document2d_has_parallax(s->view.projection))
+        henka_scene_document2d_has_parallax(s->view.projection) || henka_scene_document2d_has_particles(s->view.projection))
     {
         henka_camera camera;
         size_t draws,batches,hit=SIZE_MAX;
@@ -488,12 +495,48 @@ static void navigate_view(henka_engine* engine, preview_view* view)
     if (r!=HENKA_SUCCESS) fprintf(stderr,"Camera navigation rejected: %s\n",henka_result_to_string(r));
 }
 
+static henka_result preview_particles(henka_engine* engine,preview_state* s,double elapsed)
+{
+    preview_view* v=&s->view;
+    if (!henka_scene_document2d_has_particles(v->projection)) return HENKA_SUCCESS;
+    uint64_t tick=henka_scene_document2d_particle_tick(v->projection);
+    if (s->frame_limit)
+        return tick==UINT64_MAX?HENKA_ERROR_LIMIT:henka_scene_document2d_set_particle_tick(v->projection,tick+1U);
+    /* F1/F4 are dedicated effect preview controls. Check existing editor
+     * controls first; the presentation clock is not authored history. */
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_F1))
+    {
+        v->particles_paused=!v->particles_paused;
+        v->particle_clock=(play2d_clock){0};
+        printf("Particle preview %s at tick %llu\n",v->particles_paused?"paused":"running",(unsigned long long)tick);
+        return HENKA_SUCCESS;
+    }
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_F4))
+    {
+        const henka_result r=henka_scene_document2d_set_particle_tick(v->projection,0U);
+        if (r==HENKA_SUCCESS) v->particle_clock=(play2d_clock){0};
+        return r;
+    }
+    if (v->particles_paused) return HENKA_SUCCESS;
+    double dropped;
+    play2d_clock candidate=v->particle_clock;
+    if (!play2d_clock_offer(&candidate,elapsed,false,&dropped)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (dropped>0) fprintf(stderr,"Particle preview discarded %.3f seconds of backlog\n",dropped);
+    for (unsigned i=0;i<PLAY2D_MAX_CATCHUP && play2d_clock_ready(&candidate);++i)
+    {
+        if (tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
+        ++tick;play2d_clock_commit(&candidate);
+    }
+    const henka_result r=henka_scene_document2d_set_particle_tick(v->projection,tick);
+    if (r==HENKA_SUCCESS) v->particle_clock=candidate;
+    return r;
+}
+
 static void update(henka_engine* engine, double elapsed, void* user_data)
 {
     preview_state* s = user_data;
     int width, height;
     size_t required;
-    (void)elapsed;
     /* The prior queued frame has completed before the next update. */
     if (s->frame_limit != 0U && s->submitted == s->frame_limit)
     {
@@ -528,6 +571,7 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
             select_at_cursor(engine, s);
         if (s->editing) edit_controls(engine, s);
     }
+    if (r==HENKA_SUCCESS) r=preview_particles(engine,s,elapsed);
     if (r==HENKA_SUCCESS && s->view.textures)
     {
         henka_camera camera;
