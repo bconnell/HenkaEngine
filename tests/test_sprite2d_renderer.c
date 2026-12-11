@@ -1053,7 +1053,12 @@ static bool check_coupled_physics(henka_engine* engine,const henka_camera* camer
     const henka_world2d_config world_config={{0,0},1.0f/(float)HENKA_PLAY2D_HZ,0.1f,0.01f,0.01f,1,24,0};
     henka_scene_document_id player,agent,body,wall;
     henka_scene_document_object o=henka_scene_document_object_default();
-    bool ok=false;
+    henka_scene_document* loaded=NULL;
+    const char* world_path="henka_coupled_physics_regression.h2pw";
+    const char* scene_path="henka_coupled_physics_regression.hscene";
+    void* bytes=NULL;
+    FILE* reserved=NULL;
+    bool owns_world=false,owns_scene=false,equal=false,ok=false;
     if (!initial || !assets || henka_assets_load_texture_with_descriptor(assets,atlas_path,&descriptor,&atlas)!=HENKA_SUCCESS ||
         henka_texture_get_info(atlas,&info)!=HENKA_SUCCESS || info.width<1 || info.height<1 ||
         info.fallback_alias || !info.backend_ready ||
@@ -1160,9 +1165,54 @@ static bool check_coupled_physics(henka_engine* engine,const henka_camera* camer
     if (!contact || !status.motion.blocked_x || !other.motion.blocked_x ||
         fabsf(status.motion.position.x+0.25f)>0.002f || fabsf(other.motion.position.x-0.25f)>0.002f)
         goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    /* Persist controller settings and a fresh initial world. Deliberately
+     * different asset poses prove that the document remains authoritative. */
+    if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.player2d.collision_layer=1;o.player2d.collision_friction=0.5f;
+    (void)snprintf(o.player2d.physics_world_path,sizeof(o.player2d.physics_world_path),"%s",world_path);
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,agent,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.controller2d=(henka_scene_document_controller2d){true,config,1,0.5f};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,body,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.transform.position=(henka_vec3){0,3,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS) goto cleanup;
+    initial->body_count=1;
+    initial->bodies[0]=(henka_world2d_body){.id=body,.shape={.kind=HENKA_WORLD2D_CIRCLE,.radius=0.25f},
+        .inverse_mass=1,.inverse_inertia=1,.layer=1,.mask=1};
+    bytes=malloc(HENKA_WORLD2D_CHECKPOINT_MAX_BYTES);
+    if (!bytes || fopen_s(&reserved,world_path,"wbx")!=0 || !reserved) goto cleanup;
+    owns_world=true;fclose(reserved);reserved=NULL;
+    if (fopen_s(&reserved,scene_path,"wbx")!=0 || !reserved) goto cleanup;
+    owns_scene=true;fclose(reserved);reserved=NULL;
+    if (henka_world2d_checkpoint_save_file(initial,&world_config,".",world_path,bytes,HENKA_WORLD2D_CHECKPOINT_MAX_BYTES)!=HENKA_SUCCESS ||
+        henka_scene_document_create(&loaded)!=HENKA_SUCCESS || henka_scene_document_save_file(d,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_play2d_world(play)->body_count!=3U || !coupled_test_body(play,body) ||
+        coupled_test_body(play,body)->position.y!=3 ||
+        henka_play2d_get_controller(play,agent,&other)!=HENKA_SUCCESS ||
+        henka_play2d_step_with_inputs(play,right,&left,1,NULL,0)!=HENKA_SUCCESS ||
+        henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick!=1) goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    if (henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick!=0 || status.motion.position.x!=-1) goto cleanup;
+    henka_play2d_destroy(play);play=NULL;
+    /* An invalid initial snapshot must never publish a Play session. */
+    initial->tick=1;
+    if (henka_world2d_checkpoint_save_file(initial,&world_config,".",world_path,bytes,HENKA_WORLD2D_CHECKPOINT_MAX_BYTES)!=HENKA_SUCCESS ||
+        henka_play2d_create(loaded,assets,".",size,&play)==HENKA_SUCCESS || play) goto cleanup;
+    if (remove(world_path)!=0) goto cleanup;
+    owns_world=false;
+    if (henka_play2d_create(loaded,assets,".",size,&play)==HENKA_SUCCESS || play) goto cleanup;
     ok=true;
 cleanup:
-    henka_play2d_destroy(play);henka_scene_document_destroy(d);free(initial);
+    if (reserved) fclose(reserved);
+    henka_play2d_destroy(play);henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);free(initial);free(bytes);
+    if (owns_world) (void)remove(world_path);
+    if (owns_scene) (void)remove(scene_path);
     if (!ok) fputs("Coupled 2D physics Play regression failed\n",stderr);
     return ok;
 }
