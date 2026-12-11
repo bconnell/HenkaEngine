@@ -252,8 +252,22 @@ static henka_result controller_step(const henka_controller2d_config* c,const hen
         }
         next.velocity.y=(float)fmax(-c->terminal_speed,(double)next.velocity.y-c->gravity*dt);
     }
-    result=move_box(boxes,count,*p,c->half,(henka_vec2){next.velocity.x*dt,next.velocity.y*dt},c->mask,input.drop_through,slide,&m);
+    result=move_box(boxes,count,*p,c->half,(henka_vec2){next.velocity.x*dt,next.velocity.y*dt},c->mask,input.drop_through,true,&m);
     if (result!=HENKA_SUCCESS) return result;
+    if (!slide)
+    {
+        /* A support contact at t=0 must not consume the whole horizontal
+         * step. First find the ordinary slid endpoint; certify that its
+         * straight chord is clear, or stop the chord at its first hit. */
+        const henka_vec2 displacement={m.position.x-p->x,m.position.y-p->y};
+        henka_physics2d_motion linear;
+        result=move_box(boxes,count,*p,c->half,displacement,c->mask,input.drop_through,false,&linear);
+        if (result!=HENKA_SUCCESS) return result;
+        linear.blocked_x=linear.blocked_x || m.blocked_x;
+        linear.blocked_y=linear.blocked_y || m.blocked_y;
+        linear.ceiling=linear.ceiling || m.ceiling;
+        m=linear;
+    }
     if (m.blocked_x) next.velocity.x=0;
     if (m.blocked_y) next.velocity.y=0;
     next.grounded=c->mode==HENKA_CONTROLLER2D_PLATFORMER && m.grounded;

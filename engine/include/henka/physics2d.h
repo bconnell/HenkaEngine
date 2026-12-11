@@ -78,7 +78,9 @@ typedef struct henka_controller2d_input { henka_vec2 direction; bool jump_presse
 henka_result henka_controller2d_step(const henka_controller2d_config* config,
     const henka_physics2d_box* boxes, size_t count, henka_controller2d_input input,
     float dt, henka_vec2* position, henka_controller2d_state* state, henka_physics2d_motion* out_motion);
-/* Same input/state rules, using the first-hit straight sweep. */
+/* Same input/state rules. The slid endpoint is certified with a straight
+ * sweep; if its chord hits a blocker it stops at the first hit. This
+ * preserves tangent movement on initial support contacts. */
 henka_result henka_controller2d_step_linear(const henka_controller2d_config* config,
     const henka_physics2d_box* boxes,size_t count,henka_controller2d_input input,
     float dt,henka_vec2* position,henka_controller2d_state* state,henka_physics2d_motion* out_motion);

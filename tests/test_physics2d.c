@@ -16,6 +16,14 @@ static int test_linear_controller_paths(void)
     OK(henka_physics2d_move_box(&wall,1,(henka_vec2){0,0},(henka_vec2){0.25f,0.25f},
         (henka_vec2){4,2},1,false,&motion));
     CHECK(near(motion.position.y,2));
+    const henka_physics2d_box floor={{0,-1},{5,1},2,1,false,false};
+    const henka_controller2d_config platform={HENKA_CONTROLLER2D_PLATFORMER,{0.25f,0.25f},4,100,20,5,20,1,2,2};
+    henka_controller2d_state state={0};state.grounded=true;
+    henka_vec2 position={0,0.25f};
+    for (size_t i=0;i<10;++i)
+        OK(henka_controller2d_step_linear(&platform,&floor,1,(henka_controller2d_input){{1,0},false,false},
+            1.0f/60.0f,&position,&state,&motion));
+    CHECK(position.x>0.4f && near(position.y,0.25f) && state.grounded);
     henka_physics2d_linear_motion m[3]={
         {20,1,1,{-2,0},{0.5f,0.5f},{2,0},false,false},
         {10,1,1,{2,0},{0.5f,0.5f},{-2,0},false,false},
