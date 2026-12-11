@@ -1559,6 +1559,11 @@ endif()
 henka_enable_project_warnings(henka_tilemap2d_navigation_tests)
 add_test(NAME henka_tilemap2d_navigation_tests COMMAND henka_tilemap2d_navigation_tests)
 
+add_executable(henka_tile_navigation_preview_tests ../examples/tilemap_workbench/test_navigation_preview.c)
+target_link_libraries(henka_tile_navigation_preview_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_tile_navigation_preview_tests)
+add_test(NAME henka_tile_navigation_preview_tests COMMAND henka_tile_navigation_preview_tests)
+
 add_executable(henka_physics2d_tests test_physics2d.c)
 target_link_libraries(henka_physics2d_tests PRIVATE henka_runtime)
 if(NOT MSVC)
