@@ -1709,6 +1709,14 @@ if(TARGET henka_tileset2d_tool)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tileset2d_tool.cmake")
 endif()
 
+add_executable(henka_play2d_clock_tests ../examples/scene2d_preview/test_play_clock.c)
+target_link_libraries(henka_play2d_clock_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_play2d_clock_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_play2d_clock_tests)
+add_test(NAME henka_play2d_clock_tests COMMAND henka_play2d_clock_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
