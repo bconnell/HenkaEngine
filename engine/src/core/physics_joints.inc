@@ -61,6 +61,7 @@ henka_result henka_physics_joint_create(henka_physics_world* w,
     j.relative_rotation=henka_quat_normalize(henka_quat_multiply(qa,b->state.transform.rotation));
     if (!henka_physics_is_finite_vec3(j.axis_a) || !henka_physics_is_finite_vec3(j.axis_b) ||
         !henka_physics_quaternion_normalized(j.relative_rotation)) return HENKA_ERROR_NUMERIC_RANGE;
+    physics_warm_clear(w);
     w->joints[w->joint_count++]=j;
     ++w->next_joint_id;
     *out=j.id;return HENKA_SUCCESS;
@@ -68,6 +69,7 @@ henka_result henka_physics_joint_create(henka_physics_world* w,
 
 static void physics_joint_remove_at(henka_physics_world* w,size_t index)
 {
+    physics_warm_clear(w);
     memmove(&w->joints[index],&w->joints[index+1U],
         (w->joint_count-index-1U)*sizeof(w->joints[0]));
     --w->joint_count;

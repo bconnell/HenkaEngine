@@ -3164,6 +3164,57 @@ static void henka_test_physics_global_contact_convergence(void)
     }
 }
 
+static void henka_test_physics_contact_warm_start(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id floor,box;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,-10,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.01f)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_plane((henka_vec3){0,1,0},0),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){0,0.8f,0.6f,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&floor)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_oriented_box((henka_vec3){0.5f,0.5f,0.5f}),(henka_vec3){0,0.5f,0});
+    desc.material=(henka_physics_material){0,0.8f,0.6f,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&box)==HENKA_SUCCESS);
+    henka_physics_contact_solver_stats stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.contact_rows==0U && stats.iterations==0U);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.solid_pairs==1U && stats.contact_rows==4U &&
+        stats.warm_started_rows==0U && stats.iterations==16U);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.warm_started_rows>0U && stats.warm_started_rows<=stats.contact_rows);
+    HENKA_TEST_ASSERT(henka_physics_body_set_material(w,box,desc.material)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.warm_started_rows==0U);
+    HENKA_TEST_ASSERT(henka_physics_world_reset(w)==HENKA_SUCCESS);
+    stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.contact_rows==0U && stats.warm_started_rows==0U);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_get_contact_solver_stats(w).warm_started_rows==0U);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    stats=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(stats.warm_started_rows>0U);
+    /* Force a candidate limit after a successful cached tick. */
+    desc.transform.position=(henka_vec3){10,10,10};
+    for (size_t i=0;i<24U;++i)
+    {
+        henka_physics_body_id extra;
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&extra)==HENKA_SUCCESS);
+    }
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_ERROR_LIMIT);
+    const henka_physics_contact_solver_stats after=henka_physics_world_get_contact_solver_stats(w);
+    HENKA_TEST_ASSERT(after.solid_pairs==stats.solid_pairs &&
+        after.contact_rows==stats.contact_rows && after.warm_started_rows==stats.warm_started_rows &&
+        after.iterations==stats.iterations);
+    henka_physics_world_destroy(w);
+}
+
 /* More than 256 solid pairs must reject the entire candidate rather
  * than silently drop constraints or publish a partially solved world. */
 static void henka_test_physics_global_contact_limit(void)
@@ -3536,6 +3587,7 @@ void henka_test_physics(void)
     henka_test_physics_oriented_box();
     henka_test_physics_contact_patch();
     henka_test_physics_global_contact_convergence();
+    henka_test_physics_contact_warm_start();
     henka_test_physics_global_contact_limit();
     henka_test_physics_compound_support_patch();
     henka_test_physics_continuous_heightfield();

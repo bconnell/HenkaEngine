@@ -377,6 +377,19 @@ henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* 
     henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
     henka_vec3 angular_displacement,bool include_triggers,henka_physics_sweep_hit* out_hit);
 henka_result henka_physics_world_reset(henka_physics_world* world);
+/* Diagnostics describe the last committed fixed tick, not a failed
+ * candidate. The advanced final solver uses bounded local rows. */
+typedef struct henka_physics_contact_solver_stats
+{
+    size_t solid_pairs;
+    size_t contact_rows;
+    size_t warm_started_rows;
+    unsigned iterations;
+} henka_physics_contact_solver_stats;
+
+henka_physics_contact_solver_stats henka_physics_world_get_contact_solver_stats(
+    const henka_physics_world* world);
+
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);
 henka_result henka_physics_world_raycast(const henka_physics_world* world, henka_ray ray, float max_distance, uint32_t layer_mask, henka_physics_raycast_hit* out_hit);
