@@ -50,7 +50,9 @@ static void usage(void)
         "  blocker <object-id> <half-x> <half-y> <mask> | light-off <object-id>\n"
         "  particles <object-id> <seed> <delay> <interval> <burst> <lifetime> <duration>\n"
         "    <vx-min> <vy-min> <vx-max> <vy-max> <ax> <ay> <scale-start> <scale-end> <alpha-end> <spin-min> <spin-max>\n"
-        "  particles-off <object-id>\n",stderr);
+        "  particles-off <object-id>\n"
+        "  particle-blend <object-id> <alpha|additive>\n"
+        "  particle-event <object-id> <auto|tile|graph> [<layer-or-state-id>]\n",stderr);
 }
 
 static void inspect(const henka_scene_document* doc)
@@ -98,6 +100,10 @@ static void inspect(const henka_scene_document* doc)
                 (double)p->velocity_max.y,(double)p->acceleration.x,(double)p->acceleration.y);
             printf("  scale %.9g %.9g end-alpha %.9g spin %.9g %.9g\n",(double)p->start_scale,
                 (double)p->end_scale,(double)p->end_alpha,(double)p->spin_min,(double)p->spin_max);
+            printf("  particle blend %s event %s %llu\n",p->additive?"additive":"alpha",
+                o.particle2d_activation==HENKA_PARTICLE2D_TRIGGER_BEGIN?"tile":
+                o.particle2d_activation==HENKA_PARTICLE2D_GRAPH_ENTRY?"graph":"auto",
+                (unsigned long long)o.particle2d_event_id);
         }
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
@@ -237,10 +243,25 @@ static bool parse_particles(int argc,char** argv,henka_particle2d_config* out)
     p.lifetime_ticks=(uint32_t)lifetime;p.duration_ticks=(uint32_t)duration;
     size_t max;
     if (henka_particle2d_validate(&p,&max)!=HENKA_SUCCESS) return false;
+    p.additive=out->additive;
     *out=p;return true;
 }
 
-static henka_result validate_light_set(const henka_scene_document* doc)
+static bool parse_particle_event(int argc,char** argv,henka_scene_document_object* o)
+{
+    if (!o->particle2d_enabled || (argc!=6 && argc!=7)) return false;
+    henka_particle2d_activation activation;
+    uint64_t id=0;
+    if (strcmp(argv[5],"auto")==0 && argc==6) activation=HENKA_PARTICLE2D_AUTOSTART;
+    else if (strcmp(argv[5],"tile")==0) activation=HENKA_PARTICLE2D_TRIGGER_BEGIN;
+    else if (strcmp(argv[5],"graph")==0) activation=HENKA_PARTICLE2D_GRAPH_ENTRY;
+    else return false;
+    if (argc==7 && !parse_uint(argv[6],UINT64_MAX,&id)) return false;
+    o->particle2d_activation=activation;o->particle2d_event_id=id;
+    return true;
+}
+
+static henka_result validate_presentation_set(const henka_scene_document* doc)
 {
     size_t ambient=0,points=0,blockers=0,emitters=0;
     for (size_t i=0;i<henka_scene_document_get_object_count(doc);++i)
@@ -252,6 +273,12 @@ static henka_result validate_light_set(const henka_scene_document* doc)
         points+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_POINT?1U:0U;
         blockers+=o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER?1U:0U;
         emitters+=o.particle2d_enabled?1U:0U;
+        if (o.particle2d_enabled && o.particle2d_activation==HENKA_PARTICLE2D_TRIGGER_BEGIN && o.particle2d_event_id)
+        {
+            henka_scene_document_object layer;
+            if (henka_scene_document_get_object(doc,o.particle2d_event_id,&layer)!=HENKA_SUCCESS || !layer.tilemap2d.enabled)
+                return HENKA_ERROR_INVALID_STATE;
+        }
     }
     if (ambient>1U || ((points || blockers) && !ambient)) return HENKA_ERROR_INVALID_STATE;
     if (points>HENKA_LIGHT2D_MAX_POINTS || blockers>HENKA_LIGHT2D_MAX_OCCLUDERS ||
@@ -327,6 +354,10 @@ int main(int argc,char** argv)
     }
     else if (strcmp(argv[3],"particles")==0 && parse_particles(argc,argv,&object.particle2d))
         object.particle2d_enabled=true;
+    else if (strcmp(argv[3],"particle-event")==0 && parse_particle_event(argc,argv,&object)) {}
+    else if (strcmp(argv[3],"particle-blend")==0 && argc==6 && object.particle2d_enabled &&
+        (strcmp(argv[5],"alpha")==0 || strcmp(argv[5],"additive")==0))
+        object.particle2d.additive=strcmp(argv[5],"additive")==0;
     else if (strcmp(argv[3],"particles-off")==0 && argc==5 && object.particle2d_enabled)
     {
         object.particle2d_enabled=false;object.particle2d=(henka_particle2d_config){0};
@@ -339,7 +370,7 @@ int main(int argc,char** argv)
     if (r==HENKA_SUCCESS) r=henka_scene_document_copy(candidate,original);
     if (r==HENKA_SUCCESS) r=add_group?henka_scene_document_add_object(candidate,&object,&id):
         henka_scene_document_set_object(candidate,&object);
-    if (r==HENKA_SUCCESS) r=validate_light_set(candidate);
+    if (r==HENKA_SUCCESS) r=validate_presentation_set(candidate);
     bool equal=false;
     if (r==HENKA_SUCCESS) r=henka_scene_document_content_equal(original,candidate,&equal);
     if (r==HENKA_SUCCESS && !equal)

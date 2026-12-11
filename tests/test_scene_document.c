@@ -2045,17 +2045,21 @@ static bool test_scene_document_particle2d(void)
     o.particle2d_enabled=true;
     o.particle2d=(henka_particle2d_config){.seed=UINT64_MAX,.delay_ticks=3,.interval_ticks=4,.burst_count=2,
         .lifetime_ticks=12,.duration_ticks=9,.velocity_min={-1,2},.velocity_max={1,4},
-        .acceleration={0,-10},.start_scale=0.5f,.end_scale=2,.end_alpha=0,.spin_min=-1,.spin_max=1};
+        .acceleration={0,-10},.start_scale=0.5f,.end_scale=2,.end_alpha=0,.spin_min=-1,.spin_max=1,.additive=true};
+    o.particle2d_activation=HENKA_PARTICLE2D_GRAPH_ENTRY;o.particle2d_event_id=UINT64_MAX;
     if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
         henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
         henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS ||
         !actual.particle2d_enabled || actual.particle2d.seed!=UINT64_MAX ||
-        actual.particle2d.acceleration.y!=-10 || actual.particle2d.end_scale!=2 ||
+        actual.particle2d.acceleration.y!=-10 || actual.particle2d.end_scale!=2 || !actual.particle2d.additive ||
+        actual.particle2d_activation!=HENKA_PARTICLE2D_GRAPH_ENTRY || actual.particle2d_event_id!=UINT64_MAX ||
         !test_scene_document_write_v16_or_v17_fixture(path,legacy,24U) ||
         henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    actual=o;actual.particle2d.duration_ticks=0;
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     actual=o;actual.particle2d.interval_ticks=0;
     if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     actual=o;actual.parallax2d_enabled=true;
@@ -2063,7 +2067,8 @@ static bool test_scene_document_particle2d(void)
     actual=o;actual.particle2d_enabled=false;
     if (henka_scene_document_set_object(d,&actual)!=HENKA_SUCCESS ||
         henka_scene_document_get_object(d,id,&actual)!=HENKA_SUCCESS ||
-        actual.particle2d_enabled || actual.particle2d.seed || actual.particle2d.interval_ticks) goto cleanup;
+        actual.particle2d_enabled || actual.particle2d.seed || actual.particle2d.interval_ticks ||
+        actual.particle2d_activation!=HENKA_PARTICLE2D_AUTOSTART || actual.particle2d_event_id) goto cleanup;
     ok=true;
 cleanup:
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);

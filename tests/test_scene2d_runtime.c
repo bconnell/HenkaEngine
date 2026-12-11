@@ -35,11 +35,14 @@ static int test_particles(void)
     CHECK(items[4].world.position.x==0 && items[4].entity_id==1);
     OK(henka_particle2d_sample(&c,&source,15,items,128,&n));CHECK(n==4);
     OK(henka_particle2d_sample(&c,&source,23,items,128,&n));CHECK(n==0);
-    c.duration_ticks=0;c.velocity_max.x=9;c.spin_max=2;
+    c.duration_ticks=0;c.velocity_max.x=9;c.spin_max=2;c.additive=true;
     OK(henka_particle2d_sample(&c,&source,UINT64_MAX,items,128,&n));
     OK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,128,&m));
     CHECK(n==6 && m==n && items[0].world.position.x==again[0].world.position.x);
-    CHECK(items[0].world.position.x!=items[1].world.position.x);
+    CHECK(items[0].world.position.x!=items[1].world.position.x && items[0].material_key==HENKA_SPRITE2D_MATERIAL_ADDITIVE);
+    source.world.position.x=999999;
+    CHECK(henka_particle2d_validate_source(&c,&source,&m)==HENKA_ERROR_NUMERIC_RANGE);
+    source.world.position.x=0;
     again[0].entity_id=99;
     CHECK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,1,&m)==HENKA_ERROR_LIMIT && m==6 && again[0].entity_id==99);
     c.burst_count=128;
