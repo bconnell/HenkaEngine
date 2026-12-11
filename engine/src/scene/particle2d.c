@@ -80,6 +80,7 @@ static henka_result particle(const henka_particle2d_config* c,const henka_sprite
     pose.scale.x=(float)(origin->scale.x*scale);pose.scale.y=(float)(origin->scale.y*scale);
     pose.rotation_radians=(float)remainder(origin->rotation_radians+spin*t,2.0*PARTICLE_PI);
     henka_sprite2d_item next=*source;
+    if (c->additive) next.material_key=HENKA_SPRITE2D_MATERIAL_ADDITIVE;
     next.tint.w=(float)(source->tint.w*lerp(1,c->end_alpha,progress));
     henka_result r=henka_scene2d_transform_encode(&pose,&next.world);
     if (r==HENKA_SUCCESS) r=henka_sprite2d_validate_item(&next);

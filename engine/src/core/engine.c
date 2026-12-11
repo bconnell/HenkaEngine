@@ -1418,7 +1418,7 @@ static henka_result henka_engine_submit_sprite_items_checked(henka_engine* engin
         const henka_sprite2d_item* item=&items[i];
         const henka_texture* texture=henka_engine_find_sprite_texture(textures,texture_count,item->texture_key);
         henka_texture_info info;
-        if (item->material_key!=0U || texture==NULL) return HENKA_ERROR_ASSET_SOURCE;
+        if (item->material_key>HENKA_SPRITE2D_MATERIAL_ADDITIVE || texture==NULL) return HENKA_ERROR_ASSET_SOURCE;
         result=henka_texture_get_info(texture,&info);
         if (result!=HENKA_SUCCESS) return result;
         if (info.width<=0 || info.height<=0 || !info.backend_ready ||

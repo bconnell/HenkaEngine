@@ -309,6 +309,13 @@ typedef struct henka_scene_document_object
      * the original is not drawn during particle presentation. */
     bool particle2d_enabled;
     henka_particle2d_config particle2d;
+    /* Event-driven finite emitters restart on a matching committed event.
+     * A zero binding matches any tile layer or entered graph state. */
+    enum henka_particle2d_activation {
+        HENKA_PARTICLE2D_AUTOSTART=0,HENKA_PARTICLE2D_TRIGGER_BEGIN,
+        HENKA_PARTICLE2D_GRAPH_ENTRY
+    } particle2d_activation;
+    uint64_t particle2d_event_id;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

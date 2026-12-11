@@ -183,6 +183,9 @@ henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
+/* Built-in sprite blend materials; custom shaders are not implied. */
+#define HENKA_SPRITE2D_MATERIAL_ALPHA UINT64_C(0)
+#define HENKA_SPRITE2D_MATERIAL_ADDITIVE UINT64_C(1)
 typedef struct henka_sprite2d_item {
     henka_transform world;
     henka_sprite2d_region region;
@@ -221,6 +224,7 @@ typedef struct henka_particle2d_config {
     uint32_t delay_ticks,interval_ticks,burst_count,lifetime_ticks,duration_ticks;
     henka_vec2 velocity_min,velocity_max,acceleration;
     float start_scale,end_scale,end_alpha,spin_min,spin_max;
+    bool additive;
 } henka_particle2d_config;
 henka_result henka_particle2d_validate(const henka_particle2d_config* config,size_t* max_live);
 /* Conservative full-lifetime geometry preflight for a stationary source.

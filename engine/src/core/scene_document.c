@@ -43,7 +43,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D UINT32_C(131072)
 #define HENKA_SCENE_DOCUMENT_FLAG_LIGHT2D UINT32_C(262144)
 #define HENKA_SCENE_DOCUMENT_FLAG_PARTICLE2D UINT32_C(524288)
-#define HENKA_SCENE_DOCUMENT_PARTICLE2D_BYTES 72U
+#define HENKA_SCENE_DOCUMENT_PARTICLE2D_BYTES 88U
 #define HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES 44U
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FIXED_BYTES 56U
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_VALUE_COUNT 6U
@@ -655,6 +655,13 @@ static henka_result henka_scene_document_validate_particle2d(const henka_scene_d
         o->tilemap2d.enabled || o->parallax2d_enabled || o->light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE ||
         o->physics.enabled || o->character_controller.enabled || o->audio.enabled ||
         o->interaction.enabled || o->behavior_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (o->particle2d_activation==HENKA_PARTICLE2D_AUTOSTART)
+    {
+        if (o->particle2d_event_id) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    else if ((o->particle2d_activation!=HENKA_PARTICLE2D_TRIGGER_BEGIN &&
+        o->particle2d_activation!=HENKA_PARTICLE2D_GRAPH_ENTRY) || !o->particle2d.duration_ticks)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     size_t maximum;
     const henka_scene_document_sprite2d* s=&o->sprite2d;
     const henka_sprite2d_item source={o->transform,s->region,s->tint,o->id,1U,0U,s->layer,s->order,
@@ -1595,7 +1602,11 @@ henka_result henka_scene_document_add_object(
         candidate.parallax2d_repeat_x=false;candidate.parallax2d_repeat_y=false;
     }
     henka_scene_document_normalize_light2d(&candidate.light2d);
-    if (!candidate.particle2d_enabled) candidate.particle2d=(henka_particle2d_config){0};
+    if (!candidate.particle2d_enabled)
+    {
+        candidate.particle2d=(henka_particle2d_config){0};
+        candidate.particle2d_activation=HENKA_PARTICLE2D_AUTOSTART;candidate.particle2d_event_id=0U;
+    }
     document->storage->objects[document->storage->object_count++] = candidate;
     document->storage->next_id = next_id;
     *out_id = candidate.id;
@@ -1712,7 +1723,11 @@ henka_result henka_scene_document_set_object(
         candidate.parallax2d_repeat_x=false;candidate.parallax2d_repeat_y=false;
     }
     henka_scene_document_normalize_light2d(&candidate.light2d);
-    if (!candidate.particle2d_enabled) candidate.particle2d=(henka_particle2d_config){0};
+    if (!candidate.particle2d_enabled)
+    {
+        candidate.particle2d=(henka_particle2d_config){0};
+        candidate.particle2d_activation=HENKA_PARTICLE2D_AUTOSTART;candidate.particle2d_event_id=0U;
+    }
     document->storage->objects[index] = candidate;
     return HENKA_SUCCESS;
 }
@@ -2385,8 +2400,9 @@ static void henka_scene_document_writer_string(
     henka_scene_document_writer_bytes(writer, value, length);
 }
 
-static void henka_scene_document_encode_particle2d(henka_scene_document_writer* w,const henka_particle2d_config* p)
+static void henka_scene_document_encode_particle2d(henka_scene_document_writer* w,const henka_scene_document_object* o)
 {
+    const henka_particle2d_config* p=&o->particle2d;
     henka_scene_document_writer_u64(w,p->seed);
     henka_scene_document_writer_u32(w,p->delay_ticks);
     henka_scene_document_writer_u32(w,p->interval_ticks);
@@ -2404,6 +2420,9 @@ static void henka_scene_document_encode_particle2d(henka_scene_document_writer* 
     henka_scene_document_writer_float(w,p->end_alpha);
     henka_scene_document_writer_float(w,p->spin_min);
     henka_scene_document_writer_float(w,p->spin_max);
+    henka_scene_document_writer_u32(w,p->additive?1U:0U);
+    henka_scene_document_writer_u32(w,(uint32_t)o->particle2d_activation);
+    henka_scene_document_writer_u64(w,o->particle2d_event_id);
 }
 
 static void henka_scene_document_encode_light2d(henka_scene_document_writer* w,const henka_scene_document_light2d* l)
@@ -2706,7 +2725,7 @@ static void henka_scene_document_encode_object(
             henka_scene_document_writer_u32(writer,(object->parallax2d_repeat_x?1U:0U)|(object->parallax2d_repeat_y?2U:0U));
     }
     if (object->light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE) henka_scene_document_encode_light2d(writer,&object->light2d);
-    if (object->particle2d_enabled) henka_scene_document_encode_particle2d(writer,&object->particle2d);
+    if (object->particle2d_enabled) henka_scene_document_encode_particle2d(writer,object);
 }
 
 static void henka_scene_document_encode_environment(
@@ -2948,9 +2967,11 @@ static bool henka_scene_document_reader_string(
 #include "scene_document_sprite2d_codec.inc"
 #include "scene_document_tilemap2d_codec.inc"
 
-static bool henka_scene_document_decode_particle2d(henka_scene_document_reader* r,henka_particle2d_config* out)
+static bool henka_scene_document_decode_particle2d(henka_scene_document_reader* r,henka_scene_document_object* out)
 {
     henka_particle2d_config p={0};
+    uint32_t blend,activation;
+    uint64_t event_id;
     if (!henka_scene_document_reader_u64(r,&p.seed) ||
         !henka_scene_document_reader_u32(r,&p.delay_ticks) ||
         !henka_scene_document_reader_u32(r,&p.interval_ticks) ||
@@ -2967,10 +2988,15 @@ static bool henka_scene_document_decode_particle2d(henka_scene_document_reader* 
         !henka_scene_document_reader_float(r,&p.end_scale) ||
         !henka_scene_document_reader_float(r,&p.end_alpha) ||
         !henka_scene_document_reader_float(r,&p.spin_min) ||
-        !henka_scene_document_reader_float(r,&p.spin_max)) return false;
+        !henka_scene_document_reader_float(r,&p.spin_max) ||
+        !henka_scene_document_reader_u32(r,&blend) || blend>1U ||
+        !henka_scene_document_reader_u32(r,&activation) || activation>HENKA_PARTICLE2D_GRAPH_ENTRY ||
+        !henka_scene_document_reader_u64(r,&event_id)) return false;
+    p.additive=blend!=0U;
     size_t maximum;
     if (henka_particle2d_validate(&p,&maximum)!=HENKA_SUCCESS) return false;
-    *out=p;return true;
+    out->particle2d=p;out->particle2d_activation=(enum henka_particle2d_activation)activation;
+    out->particle2d_event_id=event_id;return true;
 }
 
 static bool henka_scene_document_decode_light2d(henka_scene_document_reader* r,henka_scene_document_light2d* out)
@@ -3656,7 +3682,7 @@ static bool henka_scene_document_decode_object(
         !henka_scene_document_decode_light2d(reader,&object->light2d)) return false;
     if ((flags & HENKA_SCENE_DOCUMENT_FLAG_PARTICLE2D)!=0U)
     {
-        if (!henka_scene_document_decode_particle2d(reader,&object->particle2d)) return false;
+        if (!henka_scene_document_decode_particle2d(reader,object)) return false;
         object->particle2d_enabled=true;
     }
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;

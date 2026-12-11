@@ -82,11 +82,11 @@ static bool henka_sprite2d_submission_valid(
     {
         const henka_sprite2d_batch* b=&frame->batches[i];
         if (b->first!=cursor || !b->count || b->count>frame->draw_count-cursor ||
-            b->material_key!=0U || !henka_sprite2d_find_texture(frame,b->texture_key)) return false;
+            b->material_key>HENKA_SPRITE2D_MATERIAL_ADDITIVE || !henka_sprite2d_find_texture(frame,b->texture_key)) return false;
         for (size_t j=0U;j<b->count;++j)
         {
             const henka_sprite2d_draw* d=&frame->draws[cursor+j];
-            if (d->texture_key!=b->texture_key || d->material_key!=0U) return false;
+            if (d->texture_key!=b->texture_key || d->material_key!=b->material_key) return false;
             for (size_t k=0U;k<4U;++k) if (!henka_sprite2d_vertex_valid(&d->vertices[k])) return false;
         }
         cursor+=b->count;
@@ -227,6 +227,8 @@ henka_result henka_opengl_renderer_draw_sprites2d(henka_renderer* renderer, cons
     for (size_t b=0U;b<frame->batch_count;++b)
     {
         const henka_sprite2d_batch* batch=&frame->batches[b];
+        g_gl.BlendFuncSeparate(GL_SRC_ALPHA,batch->material_key==HENKA_SPRITE2D_MATERIAL_ADDITIVE?GL_ONE:GL_ONE_MINUS_SRC_ALPHA,
+            GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
         const henka_texture* texture=henka_sprite2d_find_texture(frame,batch->texture_key);
         const henka_opengl_texture_data* data=texture->backend_data;
         glBindTexture(GL_TEXTURE_2D,data->texture_id);

@@ -29,7 +29,7 @@ typedef struct henka_sprite2d_submission {
  * or cancel with NULL. The optional lighting frame has the same lifetime.
  * Managed atlases are pinned in the frame residency scope
  * and drawn before residency requests may replace their payload. Only
- * material_key=0 and the current RGBA8 backend are supported; optional
+ * built-in alpha/additive blend materials and the current RGBA8 backend are supported; optional
  * frame lighting is evaluated in linear RGB per fragment. Pending
  * submissions cannot be overwritten. */
 henka_result henka_engine_submit_sprites2d(
@@ -64,7 +64,7 @@ henka_result henka_engine_submit_sprite_items2d_lit(henka_engine* engine,
  * Scratch arrays may change on other failures; the engine queue does not.
  * Draws, batches and texture bindings are borrowed through frame end or
  * cancellation. An already pending frame is rejected before scratch writes.
- * Only the current unlit RGBA8 texture path is supported; both caller-owned
+ * The current RGBA8 texture path supports built-in alpha/additive blending; both caller-owned
  * and registered managed texture identities are accepted. */
 henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
     const henka_scene* scene, henka_sprite2d_item* items,

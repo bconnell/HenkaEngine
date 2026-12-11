@@ -502,16 +502,16 @@ static henka_result preview_particles(henka_engine* engine,preview_state* s,doub
     uint64_t tick=henka_scene_document2d_particle_tick(v->projection);
     if (s->frame_limit)
         return tick==UINT64_MAX?HENKA_ERROR_LIMIT:henka_scene_document2d_set_particle_tick(v->projection,tick+1U);
-    /* F6/F7 are dedicated effect preview controls. Check existing editor
+    /* F1/F4 are dedicated effect preview controls. Check existing editor
      * controls first; the presentation clock is not authored history. */
-    if (henka_input_was_key_pressed(engine,HENKA_KEY_F6))
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_F1))
     {
         v->particles_paused=!v->particles_paused;
         v->particle_clock=(play2d_clock){0};
         printf("Particle preview %s at tick %llu\n",v->particles_paused?"paused":"running",(unsigned long long)tick);
         return HENKA_SUCCESS;
     }
-    if (henka_input_was_key_pressed(engine,HENKA_KEY_F7))
+    if (henka_input_was_key_pressed(engine,HENKA_KEY_F4))
     {
         const henka_result r=henka_scene_document2d_set_particle_tick(v->projection,0U);
         if (r==HENKA_SUCCESS) v->particle_clock=(play2d_clock){0};
