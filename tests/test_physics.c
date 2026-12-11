@@ -3245,6 +3245,82 @@ static void henka_test_physics_global_contact_limit(void)
     henka_physics_world_destroy(w);
 }
 
+/* A triangulated floor and optional perpendicular wall belong to one
+ * static mesh. Clip each actual triangle and solve all witnessed normals. */
+static void henka_test_physics_mesh_face_groups(void)
+{
+    const henka_vec3 vertices[]={{-3,0,-3},{3,0,-3},{3,0,3},{-3,0,3},
+        {0,-3,-3},{0,3,-3},{0,3,3},{0,-3,3}};
+    const uint32_t indices[]={0,1,2,0,2,3,4,5,6,4,6,7};
+    for (unsigned corner=0;corner<2U;++corner)
+        for (unsigned order=0;order<2U;++order)
+        {
+            henka_physics_world* w=NULL;
+            henka_physics_body_id mesh,box;
+            henka_physics_body_state state;
+            HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.05f)==HENKA_SUCCESS);
+            henka_physics_body_desc fixed=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                henka_physics_collider_triangle_mesh(vertices,corner?8U:4U,indices,corner?12U:6U),
+                (henka_vec3){0,0,0});
+            fixed.material=(henka_physics_material){0,0,0,0,0};
+            henka_physics_body_desc moving=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+                henka_physics_collider_oriented_box((henka_vec3){0.5f,0.5f,0.5f}),
+                (henka_vec3){corner?0.6f:0,0.6f,0});
+            if (!corner) moving.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},0.3f);
+            moving.material=(henka_physics_material){0,0,0,0,0};
+            moving.linear_velocity=(henka_vec3){corner?-4:0,-4,0};
+            if (order)
+            {
+                HENKA_TEST_ASSERT(henka_physics_body_create(w,&moving,&box)==HENKA_SUCCESS);
+                HENKA_TEST_ASSERT(henka_physics_body_create(w,&fixed,&mesh)==HENKA_SUCCESS);
+            }
+            else
+            {
+                HENKA_TEST_ASSERT(henka_physics_body_create(w,&fixed,&mesh)==HENKA_SUCCESS);
+                HENKA_TEST_ASSERT(henka_physics_body_create(w,&moving,&box)==HENKA_SUCCESS);
+            }
+            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,box,&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(state.grounded && fabsf(state.linear_velocity.y)<0.15f);
+            HENKA_TEST_ASSERT(fabsf(state.linear_velocity.x)<0.15f);
+            HENKA_TEST_ASSERT(henka_vec3_length(state.angular_velocity)<0.3f);
+            const henka_physics_contact_solver_stats stats=henka_physics_world_get_contact_solver_stats(w);
+            HENKA_TEST_ASSERT(stats.solid_pairs==1U && stats.manifold_groups==(corner?2U:1U));
+            HENKA_TEST_ASSERT(stats.contact_rows>=(corner?8U:4U));
+            HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,mesh,box)==1U);
+            henka_physics_world_destroy(w);
+        }
+}
+
+static void henka_test_physics_mesh_manifold_gap(void)
+{
+    /* The two strips leave an actual two-unit open gap. */
+    const henka_vec3 vertices[]={{-3,0,-2},{-1,0,-2},{-1,0,2},{-3,0,2},
+        {1,0,-2},{3,0,-2},{3,0,2},{1,0,2}};
+    const uint32_t indices[]={0,1,2,0,2,3,4,5,6,4,6,7};
+    henka_physics_world* w=NULL;
+    henka_physics_body_id mesh,body;
+    henka_physics_body_state state;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_triangle_mesh(vertices,8,indices,12),(henka_vec3){0,0,0});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&mesh)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_oriented_box((henka_vec3){0.25f,0.25f,0.25f}),(henka_vec3){0,0.2f,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};desc.linear_velocity.y=-4;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.y,-0.2f,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.linear_velocity.y,-4,0.0001f);
+    HENKA_TEST_ASSERT(henka_physics_world_get_contact_solver_stats(w).solid_pairs==0U);
+    henka_physics_world_destroy(w);
+}
+
 /* Two separate sphere children contact perpendicular faces of the
  * same static box. Neither contact may disappear just because the
  * other was selected as the representative pair witness. */
@@ -3646,6 +3722,8 @@ void henka_test_physics(void)
     henka_test_physics_global_contact_limit();
     henka_test_physics_compound_support_patch();
     henka_test_physics_compound_normal_groups();
+    henka_test_physics_mesh_face_groups();
+    henka_test_physics_mesh_manifold_gap();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_coupled_ground_joint();
