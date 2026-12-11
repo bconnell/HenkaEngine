@@ -74,7 +74,7 @@ The key/value settings and save-slot layer is distinct from the versioned binary
 
 | Format | Current writer | Authority and supported boundary |
 | --- | --- | --- |
-| `.hscene` / HSCN | v20 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v20. |
+| `.hscene` / HSCN | v21 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v21. |
 | HAMS | v8 | [Authoring Mesh](authoring-mesh.md); editable mesh topology, UV seams, capacities and material bindings. Reads supported v2-v8. |
 | `.hprefab` | Versioned | [Current Capabilities](current-capabilities.md#prefabs--reusable-scene-objects); reusable source snapshot and provenance. |
 | H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |
