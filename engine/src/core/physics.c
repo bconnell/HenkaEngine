@@ -3824,6 +3824,91 @@ static henka_result henka_physics_prepare_candidate(
 
 #include "physics_joints.inc"
 
+/* Contact and hard-joint velocity projections share the final candidate
+ * poses. Never repeat spring integration, restitution, positional
+ * correction or event publication in these convergence passes. */
+static henka_result physics_project_contact_velocity(henka_physics_world* world,
+    const henka_physics_contact* contact)
+{
+    if (contact->is_trigger) return HENKA_SUCCESS;
+    henka_physics_body_record* first=henka_physics_find_body(world,contact->body_a);
+    henka_physics_body_record* second=henka_physics_find_body(world,contact->body_b);
+    if (!first || !second || !henka_physics_contact_valid(contact))
+        return HENKA_ERROR_INVALID_STATE;
+    henka_physics_body_state* a=&first->state;
+    henka_physics_body_state* b=&second->state;
+    const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
+    if (ma+mb<=0) return HENKA_SUCCESS;
+    const bool angular=a->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        b->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
+        b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND;
+    const henka_vec3 n=contact->normal;
+    if (angular)
+    {
+        const henka_vec3 ra=henka_vec3_subtract(contact->point,henka_physics_collider_center(a));
+        const henka_vec3 rb=henka_vec3_subtract(contact->point,henka_physics_collider_center(b));
+        const double speed=physics_contact_dot(henka_vec3_subtract(
+            physics_contact_velocity(b,rb),physics_contact_velocity(a,ra)),n);
+        if (!isfinite(speed)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (speed< -1e-6)
+        {
+            double impulse;
+            if (!physics_obb_impulse(a,b,ra,rb,n,-speed,DBL_MAX,&impulse))
+                return HENKA_ERROR_NUMERIC_RANGE;
+        }
+    }
+    else
+    {
+        const double inward=physics_ccd_inward(a,b,n);
+        if (!isfinite(inward)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (inward>1e-6)
+        {
+            const double impulse=inward/(ma+mb);
+            henka_vec3 va,vb;
+            if (!henka_physics_try_add_scaled_vec3(a->linear_velocity,n,-impulse*ma,&va) ||
+                !henka_physics_try_add_scaled_vec3(b->linear_velocity,n,impulse*mb,&vb))
+                return HENKA_ERROR_NUMERIC_RANGE;
+            a->linear_velocity=va;
+            b->linear_velocity=vb;
+        }
+    }
+    return henka_physics_body_candidate_valid(first) && henka_physics_body_candidate_valid(second)?
+        HENKA_SUCCESS:HENKA_ERROR_NUMERIC_RANGE;
+}
+
+static henka_result physics_coupled_velocity_solve(henka_physics_world* world,double dt)
+{
+    if (!world->joint_count) return HENKA_SUCCESS;
+    bool solid=false;
+    for (size_t i=0;i<world->contact_count;++i)
+        if (!world->contacts[i].is_trigger) {solid=true;break;}
+    if (!solid) return HENKA_SUCCESS;
+    if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    /* Contacts were collected by the canonical final-pose pass, not
+     * swept pair history. A transient trigger or earlier impact is not
+     * a persistent constraint at the final pose. */
+    for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
+    {
+        for (size_t i=0;i<world->joint_count;++i)
+        {
+            const henka_physics_joint_state* joint=&world->joints[i];
+            if (joint->desc.type==HENKA_PHYSICS_JOINT_SPRING) continue;
+            const henka_result r=physics_joint_rows(world,joint,dt);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        for (size_t i=0;i<world->contact_count;++i)
+        {
+            const henka_result r=physics_project_contact_velocity(world,&world->contacts[i]);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+    }
+    for (size_t i=0;i<world->body_capacity;++i)
+        if (world->bodies[i].active && !henka_physics_body_candidate_valid(&world->bodies[i]))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    return HENKA_SUCCESS;
+}
+
 static henka_result henka_physics_simulate_candidate(
     henka_physics_world* world,
     float delta_seconds)
@@ -4051,6 +4136,10 @@ static henka_result henka_physics_simulate_candidate(
                 }
             }
         }
+    }
+    {
+        const henka_result coupled=physics_coupled_velocity_solve(world,delta_seconds);
+        if (coupled!=HENKA_SUCCESS) return coupled;
     }
     for (index=0;index<world->body_capacity;++index)
         world->bodies[index].traversal=(henka_physics_traversal_request){0};
