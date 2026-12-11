@@ -3636,7 +3636,7 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                 const bool angular=w->angular_collision &&
                     (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
                 const henka_result r=angular?
-                    physics_angular_cast(&a->state,&b->state,remaining,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
+                    physics_angular_cast(&a->state,&b->state,remaining,true,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
                     physics_ccd_cast(&a->state,&b->state,remaining,PHYSICS_CCD_MESH_BLOCK,triangle_budget,&supported,&hit,&f,&contact);
                 if (r!=HENKA_SUCCESS) return r;
                 if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
@@ -3670,7 +3670,7 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
                 const bool angular=w->angular_collision &&
                     (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
                 const henka_result r=angular?
-                    physics_angular_cast(&a->state,&b->state,travel,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
+                    physics_angular_cast(&a->state,&b->state,travel,false,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
                     physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
                 if (r!=HENKA_SUCCESS) return r;
                 if (angular && !supported) return HENKA_ERROR_INVALID_STATE;

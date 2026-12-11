@@ -3302,6 +3302,35 @@ static void henka_test_physics_angular_sweep(void)
     henka_physics_world_destroy(w);
 }
 
+static void henka_test_physics_angular_plane_invariant(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id plane,box;
+    henka_physics_body_state state;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_angular_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.05f)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_plane((henka_vec3){0,1,0},0),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&plane)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_oriented_box((henka_vec3){1,0.5f,2}),(henka_vec3){0,0.5f,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&box)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_angular_velocity(w,box,(henka_vec3){0,1,0})==HENKA_SUCCESS);
+    for (size_t i=0;i<20;++i)
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,box,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.y,0.5f,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.angular_velocity.y,1,0.0001f);
+    HENKA_TEST_ASSERT(state.grounded);
+    HENKA_TEST_ASSERT(fabsf(state.transform.rotation.y)>0.45f);
+    henka_physics_world_destroy(w);
+}
+
 static void henka_test_physics_angular_compound(void)
 {
     henka_physics_world* w=NULL;
@@ -3429,6 +3458,7 @@ static void henka_test_physics_angular_rollback(void)
 void henka_test_physics(void)
 {
     henka_test_physics_angular_sweep();
+    henka_test_physics_angular_plane_invariant();
     henka_test_physics_angular_compound();
     henka_test_physics_angular_heightfield();
     henka_test_physics_angular_rollback();

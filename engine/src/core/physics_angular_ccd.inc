@@ -276,11 +276,99 @@ typedef struct physics_angular_interval
     unsigned depth;
 } physics_angular_interval;
 
+/* Some angular pairs have invariant normal support over their entire
+ * trajectory. Their gap can be solved exactly as a linear interval,
+ * including an initially touching but non-inward blocking pair. */
+static henka_result physics_angular_invariant_cast(const henka_physics_body_state* a,
+    const henka_physics_body_state* b,double duration,bool blocking,size_t* budget,
+    bool* handled,bool* supported,bool* hit,double* fraction,henka_physics_contact* contact)
+{
+    *handled=false;
+    if (a->collider.shape==HENKA_PHYSICS_SHAPE_PLANE || b->collider.shape==HENKA_PHYSICS_SHAPE_PLANE)
+    {
+        const bool reverse=a->collider.shape==HENKA_PHYSICS_SHAPE_PLANE;
+        const henka_physics_body_state* plane=reverse?a:b;
+        const henka_physics_body_state* moving=reverse?b:a;
+        const henka_vec3 n=henka_physics_plane_world_normal(plane),w=moving->angular_velocity;
+        /* Exact parallelism only. A tolerance on the angular axis can
+         * hide a real closing normal displacement on a long box. */
+        if (plane->type!=HENKA_PHYSICS_BODY_STATIC ||
+            (double)n.y*w.z-(double)n.z*w.y!=0 ||
+            (double)n.z*w.x-(double)n.x*w.z!=0 ||
+            (double)n.x*w.y-(double)n.y*w.x!=0) return HENKA_SUCCESS;
+        *handled=true;
+        const double inward=-physics_contact_dot(moving->linear_velocity,n);
+        if (blocking && inward<=1e-6)
+        {*supported=true;*hit=false;return HENKA_SUCCESS;}
+        henka_result r=physics_ccd_cast(a,b,duration,PHYSICS_CCD_MESH_OBSERVE,
+            budget,supported,hit,fraction,contact);
+        if (r!=HENKA_SUCCESS || !*supported || !*hit || *fraction==0) return r;
+        /* Reconstruct the actual rotating support witness at impact.
+         * The translational cast is used only for the invariant gap. */
+        henka_physics_body_state x,y;
+        if (!physics_angular_pose(a,duration*(*fraction),&x) ||
+            !physics_angular_pose(b,duration*(*fraction),&y)) return HENKA_ERROR_NUMERIC_RANGE;
+        double f;
+        r=physics_ccd_cast(&x,&y,0,PHYSICS_CCD_MESH_OBSERVE,budget,supported,hit,&f,contact);
+        if (r==HENKA_SUCCESS && (!*supported || !*hit)) return HENKA_ERROR_LIMIT;
+        return r;
+    }
+    const bool reverse=a->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+    const henka_physics_body_state* box_body=reverse?a:b;
+    const henka_physics_body_state* round=reverse?b:a;
+    if (box_body->collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        box_body->type!=HENKA_PHYSICS_BODY_KINEMATIC ||
+        box_body->angular_velocity.x!=0 || box_body->angular_velocity.z!=0 ||
+        box_body->angular_velocity.y==0 ||
+        (round->collider.shape!=HENKA_PHYSICS_SHAPE_CAPSULE &&
+         round->collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE)) return HENKA_SUCCESS;
+    physics_obb box;
+    physics_ccd_shape shape;
+    if (!physics_obb_build(box_body,&box) || !physics_ccd_primitive(round,&shape))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (box.axes[0][1]!=0 || box.axes[2][1]!=0 || fabs(box.axes[1][1])!=1)
+        return HENKA_SUCCESS;
+    /* The entire round core trajectory must stay inside the box's
+     * rotation-invariant inscribed horizontal disk, including its radius.
+     * The norm of a straight relative path reaches its maximum at an
+     * endpoint. The margin also covers float pose publication error. */
+    const double x=shape.center[0]-box.center[0],z=shape.center[2]-box.center[2];
+    const double dx=(shape.velocity[0]-box.velocity[0])*duration;
+    const double dz=(shape.velocity[2]-box.velocity[2])*duration;
+    const double reach=fmax(hypot(x,z),hypot(x+dx,z+dz))+shape.radius;
+    const double magnitude=fmax(1.0,fmax(physics_angular_length(round->transform.position),
+        physics_angular_length(box_body->transform.position))+reach+hypot(dx,dz));
+    const double margin=PHYSICS_PATCH_SKIN+16*FLT_EPSILON*magnitude;
+    if (!isfinite(reach) || !isfinite(margin)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (reach+margin>=fmin(box.half[0],box.half[2])) return HENKA_SUCCESS;
+    const double top=box.center[1]+box.half[1];
+    const double gap=shape.center[1]-shape.extent[1]-shape.radius-top;
+    const double speed=shape.velocity[1]-box.velocity[1];
+    /* Do not reinterpret an interior or underside pair as top support. */
+    if (gap< -0.001 || !isfinite(gap) || !isfinite(speed)) return HENKA_SUCCESS;
+    *handled=true;*supported=true;*hit=false;
+    if (blocking && speed>=-1e-6) return HENKA_SUCCESS;
+    const double travel=speed*duration;
+    if (gap>1e-5 && (travel>=0 || gap>-travel)) return HENKA_SUCCESS;
+    *fraction=gap>1e-5?gap/-travel:0;
+    const double t=duration*(*fraction);
+    const double n[3]={0,reverse?1:-1,0};
+    const double point[3]={shape.center[0]+shape.velocity[0]*t,
+        top+box.velocity[1]*t,shape.center[2]+shape.velocity[2]*t};
+    const henka_result r=physics_obb_contact(a,b,n,point,fmax(0,-gap),contact);
+    if (r==HENKA_SUCCESS) *hit=true;
+    return r;
+}
+
 static henka_result physics_angular_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
-    double duration,size_t* surface_budget,size_t* interval_budget,bool* supported,bool* hit,
+    double duration,bool blocking,size_t* surface_budget,size_t* interval_budget,bool* supported,bool* hit,
     double* fraction,henka_physics_contact* contact)
 {
     *hit=false;*supported=true;*fraction=0;
+    bool handled;
+    const henka_result invariant=physics_angular_invariant_cast(a,b,duration,blocking,surface_budget,
+        &handled,supported,hit,fraction,contact);
+    if (invariant!=HENKA_SUCCESS || handled) return invariant;
     if (duration==0)
         return physics_ccd_cast(a,b,0,PHYSICS_CCD_MESH_OBSERVE,surface_budget,supported,hit,fraction,contact);
     /* Initial contact is inclusive. Later motion cannot silently erase
@@ -369,7 +457,7 @@ henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* 
     bool supported,hit;double fraction;henka_physics_contact contact;
     size_t surface_budget=HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS,interval_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
     const henka_result r=physics_angular_changes_geometry(&a)?
-        physics_angular_cast(&a,&b,1,&surface_budget,&interval_budget,&supported,&hit,&fraction,&contact):
+        physics_angular_cast(&a,&b,1,false,&surface_budget,&interval_budget,&supported,&hit,&fraction,&contact):
         physics_ccd_cast(&a,&b,1,PHYSICS_CCD_MESH_OBSERVE,&surface_budget,&supported,&hit,&fraction,&contact);
     if (r!=HENKA_SUCCESS) return r;
     if (!supported) return HENKA_ERROR_INVALID_STATE;

@@ -16,6 +16,8 @@ typedef struct henka_character_controller henka_character_controller;
  * world into continuous collision also sweeps this owned upright capsule;
  * the controller does not publish a separate movement transform. A grounded
  * controller inherits linear motion from a live kinematic support body.
+ * Angular CCD additionally stages finite yaw-chord inheritance on a
+ * certified upright oriented kinematic box, with tangential jump departure.
  * Its prepared vertical velocity follows the support once per grounded
  * step; a queued grounded jump adds jump speed relative to that support.
  * Destroyed or stale support identities are ignored until the next sync. When

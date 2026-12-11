@@ -607,6 +607,43 @@ henka_result henka_character_controller_prepare_step(
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
             support_velocity = support_state.linear_velocity;
+            /* Yaw-only upright kinematic platforms have an invariant
+             * vertical contact normal. While grounded, inherit the finite
+             * horizontal chord of the support's rotation, not a tangent
+             * approximation that accumulates radial drift. A jump inherits
+             * instantaneous tangential velocity at departure instead.
+             * The angular CCD solver certifies the flat interior region. */
+            if (henka_physics_world_get_angular_collision(controller->world) &&
+                support_state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
+                support_state.angular_velocity.x==0 && support_state.angular_velocity.z==0 &&
+                support_state.angular_velocity.y!=0 && controller->ground_normal.y>=0.99999f)
+            {
+                const henka_vec3 up=henka_quat_rotate_vec3(support_state.transform.rotation,
+                    (henka_vec3){0,1,0});
+                if (up.x==0 && up.z==0 && fabsf(up.y)>0.99999f)
+                {
+                    const double x=(double)body_state.transform.position.x+body_state.collider.offset.x-
+                        support_state.transform.position.x-support_state.collider.offset.x;
+                    const double z=(double)body_state.transform.position.z+body_state.collider.offset.z-
+                        support_state.transform.position.z-support_state.collider.offset.z;
+                    const double omega=support_state.angular_velocity.y;
+                    const double dt=henka_physics_world_get_fixed_timestep(controller->world);
+                    if (!(dt>0) || !isfinite(dt)) return HENKA_ERROR_NUMERIC_RANGE;
+                    const double angle=omega*dt;
+                    /* Stable evaluation of cos(angle)-1 for small angles. */
+                    const double half_sine=sin(0.5*angle);
+                    const double c_minus_one=-2*half_sine*half_sine, sine=sin(angle);
+                    const double vx=controller->jump_queued?omega*z:
+                        (c_minus_one*x+sine*z)/dt;
+                    const double vz=controller->jump_queued?-omega*x:
+                        (-sine*x+c_minus_one*z)/dt;
+                    const double sx=(double)support_velocity.x+vx,sz=(double)support_velocity.z+vz;
+                    if (!henka_character_controller_double_fits_float(sx) ||
+                        !henka_character_controller_double_fits_float(sz)) return HENKA_ERROR_NUMERIC_RANGE;
+                    support_velocity.x=(float)sx;
+                    support_velocity.z=(float)sz;
+                }
+            }
             inherit_support_motion = true;
         }
     }
