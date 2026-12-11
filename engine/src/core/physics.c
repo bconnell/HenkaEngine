@@ -40,6 +40,7 @@ struct henka_physics_world
     henka_vec3 gravity;
     float fixed_timestep;
     float accumulator;
+    bool continuous_collision;
     henka_physics_contact* contacts;
     size_t contact_count;
     size_t contact_capacity;
@@ -2821,6 +2822,614 @@ static bool henka_physics_resolve_contact(
     return true;
 }
 
+/* Translation-only cast against a rounded box (Minkowski sum of the
+ * existing primitive cores). All calculations are double precision. A
+ * capsule core is a vertical segment; an AABB core is its box. */
+typedef struct physics_ccd_shape
+{
+    double center[3],extent[3],radius,velocity[3];
+} physics_ccd_shape;
+
+static bool physics_ccd_primitive(const henka_physics_body_state* b,physics_ccd_shape* out)
+{
+    const henka_vec3 center=henka_physics_collider_center(b);
+    physics_ccd_shape s={{center.x,center.y,center.z},{0,0,0},0,{0,0,0}};
+    if (b->type!=HENKA_PHYSICS_BODY_STATIC)
+    {
+        s.velocity[0]=b->linear_velocity.x;s.velocity[1]=b->linear_velocity.y;s.velocity[2]=b->linear_velocity.z;
+    }
+    switch (b->collider.shape)
+    {
+        case HENKA_PHYSICS_SHAPE_SPHERE:s.radius=henka_physics_sphere_radius(b);break;
+        case HENKA_PHYSICS_SHAPE_CAPSULE:
+            s.radius=henka_physics_capsule_radius(b);s.extent[1]=henka_physics_capsule_half_height(b);break;
+        case HENKA_PHYSICS_SHAPE_BOX:
+        {
+            const henka_vec3 e=henka_physics_box_extents(b);
+            s.extent[0]=e.x;s.extent[1]=e.y;s.extent[2]=e.z;break;
+        }
+        default:return false;
+    }
+    *out=s;return true;
+}
+
+/* Squared distance to the Minkowski core, with derivative in normalized
+ * segment time. The derivative is monotone, including at slab boundaries. */
+static double physics_ccd_distance(const double p[3],const double v[3],const double e[3],
+    double t,double* derivative)
+{
+    double squared=0,slope=0;
+    for (size_t i=0;i<3U;++i)
+    {
+        const double q=p[i]+v[i]*t;
+        const double outside=q-fmax(-e[i],fmin(e[i],q));
+        squared+=outside*outside;slope+=outside*v[i];
+    }
+    if (derivative) *derivative=slope;
+    return squared;
+}
+
+static bool physics_ccd_slab(const double p[3],const double v[3],const double e[3],
+    double radius,double* enter,double* leave)
+{
+    *enter=0;*leave=1;
+    for (size_t i=0;i<3U;++i)
+    {
+        const double extent=e[i]+radius;
+        if (v[i]==0)
+        {
+            if (fabs(p[i])>extent) return false;
+            continue;
+        }
+        const double a=(-extent-p[i])/v[i],b=(extent-p[i])/v[i];
+        *enter=fmax(*enter,fmin(a,b));*leave=fmin(*leave,fmax(a,b));
+        if (*enter>*leave) return false;
+    }
+    return true;
+}
+
+static bool physics_ccd_rounded_fraction(const double p[3],const double v[3],
+    const double e[3],double radius,double* fraction)
+{
+    double enter,leave;
+    if (!physics_ccd_slab(p,v,e,radius,&enter,&leave)) return false;
+    if (radius==0) {*fraction=enter;return true;}
+    const double r2=radius*radius;
+    double derivative;
+    if (physics_ccd_distance(p,v,e,0,&derivative)<=r2) {*fraction=0;return true;}
+    if (derivative>=0) return false;
+    double low=enter,high=leave;
+    (void)physics_ccd_distance(p,v,e,leave,&derivative);
+    if (derivative>0)
+    {
+        /* Find the closest point by monotone derivative, not time
+         * sampling; a thin crossing cannot lie between samples. */
+        for (unsigned i=0;i<64U;++i)
+        {
+            const double middle=(low+high)*0.5;
+            (void)physics_ccd_distance(p,v,e,middle,&derivative);
+            if (derivative<0) low=middle;else high=middle;
+        }
+        high=(low+high)*0.5;
+    }
+    if (physics_ccd_distance(p,v,e,high,NULL)>r2) return false;
+    low=enter;
+    for (unsigned i=0;i<64U;++i)
+    {
+        const double middle=(low+high)*0.5;
+        if (physics_ccd_distance(p,v,e,middle,NULL)<=r2) high=middle;else low=middle;
+    }
+    *fraction=high;return true;
+}
+
+static double physics_ccd_dot(const double a[3],const double b[3])
+{
+    return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+}
+
+static henka_result physics_ccd_plane(const henka_physics_body_state* shape,
+    const henka_physics_body_state* plane,const physics_ccd_shape* s,double duration,
+    bool* hit,double* fraction,henka_physics_contact* contact)
+{
+    const henka_vec3 n=henka_physics_plane_world_normal(plane);
+    const double normal[3]={n.x,n.y,n.z};
+    const henka_vec3 center=henka_physics_collider_center(plane);
+    const double origin[3]={center.x,center.y,center.z};
+    const double support=s->radius+fabs(normal[0])*s->extent[0]+
+        fabs(normal[1])*s->extent[1]+fabs(normal[2])*s->extent[2];
+    const double distance=physics_ccd_dot(normal,s->center)-physics_ccd_dot(normal,origin)-
+        plane->collider.data.plane.offset;
+    const double speed=physics_ccd_dot(normal,s->velocity)*duration;
+    const double gap=distance-support;
+    const double skin=duration==0?1e-5:0;
+    if (gap>skin && (speed>=0 || gap>-speed)) return HENKA_SUCCESS;
+    *fraction=gap>skin?gap/-speed:0;
+    const double t=*fraction*duration;
+    *contact=(henka_physics_contact){shape->id,plane->id,{-n.x,-n.y,-n.z},{0,0,0},0,
+        shape->collider.is_trigger || plane->collider.is_trigger};
+    const double at=distance+speed*(*fraction);
+    if (!henka_physics_try_vec3(s->center[0]+s->velocity[0]*t-normal[0]*at,
+            s->center[1]+s->velocity[1]*t-normal[1]*at,
+            s->center[2]+s->velocity[2]*t-normal[2]*at,&contact->point))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (gap<0 && !henka_physics_try_float(-gap,&contact->penetration)) return HENKA_ERROR_NUMERIC_RANGE;
+    *hit=true;return HENKA_SUCCESS;
+}
+
+static void physics_ccd_cross(const double a[3],const double b[3],double out[3])
+{
+    out[0]=a[1]*b[2]-a[2]*b[1];
+    out[1]=a[2]*b[0]-a[0]*b[2];
+    out[2]=a[0]*b[1]-a[1]*b[0];
+}
+
+/* Distance from the moving capsule's core segment (a point for spheres)
+ * to a single triangle, using the production closest-feature routine.
+ * Squared distance between convex sets under translation is convex; its
+ * derivative is the separation vector dotted with relative displacement. */
+static bool physics_ccd_triangle_distance(const physics_ccd_shape* shape,
+    const double triangle[3][3],const double delta[3],double f,
+    double* distance,double* derivative,double normal[3],double point[3])
+{
+    double start[3],end[3],closest[3],face[3];
+    for (size_t i=0;i<3U;++i)
+        start[i]=end[i]=shape->center[i]+delta[i]*f;
+    start[1]-=shape->extent[1];end[1]+=shape->extent[1];
+    if (!henka_physics_closest_segment_triangle(start,end,triangle,
+        &closest[0],&closest[1],&closest[2],&point[0],&point[1],&point[2],
+        &face[0],&face[1],&face[2],distance)) return false;
+    for (size_t i=0;i<3U;++i) normal[i]=point[i]-closest[i];
+    *derivative=-physics_ccd_dot(normal,delta);
+    if (*distance>0)
+        for (size_t i=0;i<3U;++i) normal[i]/=*distance;
+    else
+    {
+        const double offset[3]={start[0]-triangle[0][0],
+            (start[1]+end[1])*0.5-triangle[0][1],start[2]-triangle[0][2]};
+        const double side=physics_ccd_dot(face,offset);
+        const double sign=side>0?-1:side<0?1:physics_ccd_dot(face,delta)>0?1:-1;
+        for (size_t i=0;i<3U;++i) normal[i]=face[i]*sign;
+    }
+    return isfinite(*derivative) && isfinite(*distance);
+}
+
+static henka_result physics_ccd_round_triangle(const physics_ccd_shape* shape,
+    const double triangle[3][3],const double delta[3],double skin,
+    bool* hit,double* fraction,double normal[3],double point[3],double* penetration)
+{
+    double distance,derivative;
+    const double radius=shape->radius+skin;
+    *hit=false;*penetration=0;
+    if (!physics_ccd_triangle_distance(shape,triangle,delta,0,&distance,&derivative,normal,point))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (distance<=radius)
+    {
+        *hit=true;*fraction=0;*penetration=fmax(0,shape->radius-distance);return HENKA_SUCCESS;
+    }
+    if (derivative>=0) return HENKA_SUCCESS;
+    double low=0,high=1;
+    if (!physics_ccd_triangle_distance(shape,triangle,delta,1,&distance,&derivative,normal,point))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (derivative>0)
+    {
+        for (unsigned i=0;i<48U;++i)
+        {
+            const double m=(low+high)*0.5;
+            if (!physics_ccd_triangle_distance(shape,triangle,delta,m,&distance,&derivative,normal,point))
+                return HENKA_ERROR_NUMERIC_RANGE;
+            if (derivative<0) low=m;else high=m;
+        }
+        high=(low+high)*0.5;
+        if (!physics_ccd_triangle_distance(shape,triangle,delta,high,&distance,&derivative,normal,point))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    if (distance>radius) return HENKA_SUCCESS;
+    low=0;
+    for (unsigned i=0;i<48U;++i)
+    {
+        const double m=(low+high)*0.5;
+        if (!physics_ccd_triangle_distance(shape,triangle,delta,m,&distance,&derivative,normal,point))
+            return HENKA_ERROR_NUMERIC_RANGE;
+        if (distance<=radius) high=m;else low=m;
+    }
+    if (!physics_ccd_triangle_distance(shape,triangle,delta,high,&distance,&derivative,normal,point))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *hit=true;*fraction=high;return HENKA_SUCCESS;
+}
+
+/* Exact swept SAT for a translating AABB and fixed triangle. The 13
+ * axes are the same geometric families as the discrete narrowphase. */
+static henka_result physics_ccd_box_triangle(const physics_ccd_shape* shape,
+    const double triangle[3][3],const double delta[3],double skin,
+    bool* hit,double* fraction,double normal[3],double point[3],double* penetration)
+{
+    double edges[3][3],axes[13][3]={{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+    for (size_t i=0;i<3U;++i)
+        for (size_t j=0;j<3U;++j) edges[i][j]=triangle[(i+1U)%3U][j]-triangle[i][j];
+    physics_ccd_cross(edges[0],edges[1],axes[0]);
+    for (size_t i=0;i<3U;++i)
+        for (size_t j=0;j<3U;++j) physics_ccd_cross(edges[i],axes[j+1U],axes[4U+3U*i+j]);
+    double enter=0,leave=1,best_depth=DBL_MAX,initial_normal[3]={0,0,0};
+    double entry_normal[3]={0,0,0};
+    *hit=false;
+    for (size_t i=0;i<13U;++i)
+    {
+        const double length=sqrt(physics_ccd_dot(axes[i],axes[i]));
+        if (!isfinite(length)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (length<=1e-10)
+        {
+            if (i==0) return HENKA_ERROR_NUMERIC_RANGE;
+            continue;
+        }
+        for (size_t j=0;j<3U;++j) axes[i][j]/=length;
+        const double* axis=axes[i];
+        double lo=DBL_MAX,hi=-DBL_MAX;
+        for (size_t j=0;j<3U;++j)
+        {
+            const double p[3]={triangle[j][0]-shape->center[0],
+                triangle[j][1]-shape->center[1],triangle[j][2]-shape->center[2]};
+            const double projection=physics_ccd_dot(axis,p);
+            lo=fmin(lo,projection);hi=fmax(hi,projection);
+        }
+        const double extent=fabs(axis[0])*shape->extent[0]+fabs(axis[1])*shape->extent[1]+
+            fabs(axis[2])*shape->extent[2];
+        const double radius=extent+skin;
+        const double speed=physics_ccd_dot(axis,delta);
+        const double left=lo-radius,right=hi+radius;
+        const double depth=fmin(hi+extent,extent-lo);
+        if (depth<best_depth)
+        {
+            best_depth=depth;
+            const double sign=extent-lo<=hi+extent?1:-1;
+            for (size_t j=0;j<3U;++j) initial_normal[j]=axis[j]*sign;
+        }
+        if (speed==0)
+        {
+            if (left>0 || right<0) return HENKA_SUCCESS;
+            continue;
+        }
+        const double a=left/speed,b=right/speed;
+        const double entry=fmin(a,b);
+        if (entry>enter)
+        {
+            enter=entry;
+            for (size_t j=0;j<3U;++j) entry_normal[j]=axis[j]*(speed>0?1:-1);
+        }
+        leave=fmin(leave,fmax(a,b));
+        if (enter>leave) return HENKA_SUCCESS;
+    }
+    *fraction=enter;*penetration=enter==0?fmax(0,best_depth):0;
+    memcpy(normal,enter==0?initial_normal:entry_normal,3U*sizeof(double));
+    const double p[3]={shape->center[0]+delta[0]*enter,
+        shape->center[1]+delta[1]*enter,shape->center[2]+delta[2]*enter};
+    if (!henka_physics_closest_point_triangle(p[0],p[1],p[2],
+        triangle[0][0],triangle[0][1],triangle[0][2],
+        triangle[1][0],triangle[1][1],triangle[1][2],
+        triangle[2][0],triangle[2][1],triangle[2][2],&point[0],&point[1],&point[2]))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *hit=true;return HENKA_SUCCESS;
+}
+
+typedef enum physics_ccd_mesh_policy
+{
+    PHYSICS_CCD_MESH_OBSERVE=0,
+    PHYSICS_CCD_MESH_BLOCK,
+    PHYSICS_CCD_MESH_QUERY
+} physics_ccd_mesh_policy;
+
+static henka_result physics_ccd_mesh(const henka_physics_body_state* body,
+    const henka_physics_body_state* mesh,const physics_ccd_shape* shape,double duration,
+    physics_ccd_mesh_policy policy,size_t* budget,bool* hit,double* fraction,henka_physics_contact* contact)
+{
+    double delta[3];
+    const double skin=duration==0?1e-5:0;
+    for (size_t i=0;i<3U;++i) delta[i]=shape->velocity[i]*duration;
+    *hit=false;*fraction=1;
+    for (uint32_t i=0;i<mesh->collider.data.triangle_mesh.index_count;i+=3U)
+    {
+        if (!*budget) return HENKA_ERROR_LIMIT;
+        --*budget;
+        double triangle[3][3];
+        if (!henka_physics_triangle_mesh_world_triangle(mesh,i,triangle)) return HENKA_ERROR_NUMERIC_RANGE;
+        bool overlap=true;
+        for (size_t j=0;j<3U;++j)
+        {
+            const double low=fmin(triangle[0][j],fmin(triangle[1][j],triangle[2][j]));
+            const double high=fmax(triangle[0][j],fmax(triangle[1][j],triangle[2][j]));
+            const double extent=shape->extent[j]+shape->radius+skin;
+            const double end=shape->center[j]+delta[j]*(*fraction);
+            if (fmin(shape->center[j],end)-extent>high || fmax(shape->center[j],end)+extent<low)
+            {overlap=false;break;}
+        }
+        if (!overlap) continue;
+        const double feature=shape->radius>0?shape->radius:
+            fmin(shape->extent[0],fmin(shape->extent[1],shape->extent[2]));
+        for (size_t j=0;j<3U;++j)
+            if (DBL_EPSILON*fmax(fabs(shape->center[j]),fabs(delta[j]))>feature*0.000001)
+                return HENKA_ERROR_NUMERIC_RANGE;
+        bool found;double f,normal[3],point[3],penetration;
+        const henka_result r=shape->radius>0?
+            physics_ccd_round_triangle(shape,triangle,delta,skin,&found,&f,normal,point,&penetration):
+            physics_ccd_box_triangle(shape,triangle,delta,skin,&found,&f,normal,point,&penetration);
+        if (r!=HENKA_SUCCESS) return r;
+        if (!found) continue;
+        const double inward=physics_ccd_dot(normal,shape->velocity);
+        const bool trigger=body->collider.is_trigger || mesh->collider.is_trigger;
+        if (policy==PHYSICS_CCD_MESH_BLOCK && inward<=1e-6) continue;
+        if (policy==PHYSICS_CCD_MESH_QUERY && !trigger && f==0 && penetration==0 && inward<=0) continue;
+        /* Stable triangle order for equal times, except a more deeply
+         * penetrating initial contact is a better recovery witness. */
+        if (*hit && (f>*fraction || (f==*fraction && penetration<=contact->penetration))) continue;
+        henka_physics_contact next={body->id,mesh->id,{0,0,0},{0,0,0},0,trigger};
+        if (!henka_physics_try_vec3(normal[0],normal[1],normal[2],&next.normal) ||
+            !henka_physics_try_vec3(point[0],point[1],point[2],&next.point) ||
+            !henka_physics_try_float(penetration,&next.penetration) || !henka_physics_contact_valid(&next))
+            return HENKA_ERROR_NUMERIC_RANGE;
+        *hit=true;*fraction=f;*contact=next;
+    }
+    return HENKA_SUCCESS;
+}
+
+static henka_result physics_ccd_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
+    double duration,physics_ccd_mesh_policy policy,size_t* triangle_budget,
+    bool* supported,bool* hit,double* fraction,henka_physics_contact* contact)
+{
+    physics_ccd_shape x,y;
+    const bool px=physics_ccd_primitive(a,&x),py=physics_ccd_primitive(b,&y);
+    *hit=false;*supported=false;*fraction=0;
+    if (px && b->collider.shape==HENKA_PHYSICS_SHAPE_PLANE)
+    {
+        *supported=true;return physics_ccd_plane(a,b,&x,duration,hit,fraction,contact);
+    }
+    if (py && a->collider.shape==HENKA_PHYSICS_SHAPE_PLANE)
+    {
+        *supported=true;
+        henka_result r=physics_ccd_plane(b,a,&y,duration,hit,fraction,contact);
+        if (r==HENKA_SUCCESS && *hit)
+        {
+            contact->body_a=a->id;contact->body_b=b->id;
+            contact->normal=henka_vec3_scale(contact->normal,-1);
+        }
+        return r;
+    }
+    if (px && b->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
+    {
+        *supported=true;return physics_ccd_mesh(a,b,&x,duration,policy,triangle_budget,hit,fraction,contact);
+    }
+    if (py && a->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
+    {
+        *supported=true;
+        const henka_result r=physics_ccd_mesh(b,a,&y,duration,policy,triangle_budget,hit,fraction,contact);
+        if (r==HENKA_SUCCESS && *hit)
+        {
+            contact->body_a=a->id;contact->body_b=b->id;
+            contact->normal=henka_vec3_scale(contact->normal,-1);
+        }
+        return r;
+    }
+    if (!px || !py) return HENKA_SUCCESS;
+    *supported=true;
+    double p[3],v[3],e[3],normal[3]={0,0,0};
+    for (size_t i=0;i<3U;++i)
+    {
+        p[i]=y.center[i]-x.center[i];v[i]=(y.velocity[i]-x.velocity[i])*duration;
+        e[i]=x.extent[i]+y.extent[i];
+    }
+    const double radius=x.radius+y.radius;
+    const double skin=duration==0?1e-5:0;
+    /* Broadphase before the representability check, avoiding work on
+     * disjoint pairs. Extremely thin features at excessive coordinate or
+     * displacement magnitudes cannot certify TOI in double precision. */
+    double enter,leave;
+    if (!physics_ccd_slab(p,v,e,radius+skin,&enter,&leave)) return HENKA_SUCCESS;
+    double feature=radius>0?radius:fmin(e[0],fmin(e[1],e[2]));
+    for (size_t i=0;i<3U;++i)
+        if (DBL_EPSILON*fmax(fabs(p[i]),fabs(v[i]))>feature*0.00001)
+            return HENKA_ERROR_NUMERIC_RANGE;
+    if (!physics_ccd_rounded_fraction(p,v,e,radius+skin,fraction)) return HENKA_SUCCESS;
+    /* Existing overlapping pairs use the existing narrowphase manifold.
+     * At exact touching or TOI construct the actual support normal. */
+    if (*fraction==0)
+    {
+        const henka_physics_contact_status overlap=henka_physics_detect_contact(a,b,contact);
+        if (overlap==HENKA_PHYSICS_CONTACT_NUMERIC_FAILURE) return HENKA_ERROR_NUMERIC_RANGE;
+        if (overlap==HENKA_PHYSICS_CONTACT_FOUND) {*hit=true;return HENKA_SUCCESS;}
+    }
+    double q[3],point[3];
+    for (size_t i=0;i<3U;++i)
+    {
+        q[i]=p[i]+v[i]*(*fraction);
+        normal[i]=q[i]-fmax(-e[i],fmin(e[i],q[i]));
+    }
+    const double length=sqrt(physics_ccd_dot(normal,normal));
+    if (length>0)
+        for (size_t i=0;i<3U;++i) normal[i]/=length;
+    else
+    {
+        size_t axis=0;
+        for (size_t i=1;i<3U;++i)
+            if (e[i]-fabs(q[i])<e[axis]-fabs(q[axis])) axis=i;
+        normal[axis]=q[axis]<0?-1:1;
+    }
+    for (size_t i=0;i<3U;++i)
+    {
+        const double ca=x.center[i]+x.velocity[i]*duration*(*fraction);
+        const double cb=y.center[i]+y.velocity[i]*duration*(*fraction);
+        const double lo=fmax(ca-x.extent[i],cb-y.extent[i]);
+        const double hi=fmin(ca+x.extent[i],cb+y.extent[i]);
+        /* Closest feature on A's core, including a common tangential
+         * coordinate for overlapping core intervals. */
+        point[i]=(lo<=hi?(lo+hi)*0.5:ca+(q[i]<0?-x.extent[i]:x.extent[i]))+
+            normal[i]*x.radius;
+    }
+    *contact=(henka_physics_contact){a->id,b->id,{0,0,0},{0,0,0},0,
+        a->collider.is_trigger || b->collider.is_trigger};
+    if (!henka_physics_try_vec3(normal[0],normal[1],normal[2],&contact->normal) ||
+        !henka_physics_try_vec3(point[0],point[1],point[2],&contact->point))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *hit=true;return HENKA_SUCCESS;
+}
+
+static bool physics_ccd_pair(const henka_physics_body_record* a,const henka_physics_body_record* b)
+{
+    return a->active && b->active &&
+        (a->state.type!=HENKA_PHYSICS_BODY_STATIC || b->state.type!=HENKA_PHYSICS_BODY_STATIC) &&
+        (a->state.collider.mask&b->state.collider.layer)!=0 &&
+        (b->state.collider.mask&a->state.collider.layer)!=0;
+}
+
+static bool physics_ccd_observe(henka_physics_world* w,henka_physics_contact contact)
+{
+    for (size_t i=0;i<w->current_pair_count;++i)
+        if (henka_physics_pair_matches(w->current_pairs[i].contact,contact)) return true;
+    return henka_physics_push_pair(w,contact);
+}
+
+static double physics_ccd_inward(const henka_physics_body_state* a,const henka_physics_body_state* b,
+    henka_vec3 normal)
+{
+    /* Static body velocity can be set through the legacy API. It is
+     * not a prescribed trajectory and must not affect CCD geometry. */
+    const henka_vec3 x=a->type==HENKA_PHYSICS_BODY_STATIC?(henka_vec3){0,0,0}:a->linear_velocity;
+    const henka_vec3 y=b->type==HENKA_PHYSICS_BODY_STATIC?(henka_vec3){0,0,0}:b->linear_velocity;
+    return ((double)x.x-y.x)*normal.x+((double)x.y-y.y)*normal.y+((double)x.z-y.z)*normal.z;
+}
+
+static henka_result physics_sweep_query(const henka_physics_body_record* source,
+    const henka_physics_body_record* obstacle,henka_vec3 displacement,bool include_triggers,
+    size_t* triangle_budget,henka_physics_sweep_hit* out)
+{
+    henka_physics_sweep_hit next={0};
+    if ((source->state.collider.mask&obstacle->state.collider.layer)==0 ||
+        (obstacle->state.collider.mask&source->state.collider.layer)==0 ||
+        (!include_triggers && (source->state.collider.is_trigger || obstacle->state.collider.is_trigger)))
+    {*out=next;return HENKA_SUCCESS;}
+    henka_physics_body_state a=source->state,b=obstacle->state;
+    physics_ccd_shape primitive;
+    if (!physics_ccd_primitive(&a,&primitive)) return HENKA_ERROR_INVALID_STATE;
+    a.type=HENKA_PHYSICS_BODY_KINEMATIC;a.linear_velocity=displacement;
+    b.type=HENKA_PHYSICS_BODY_STATIC;b.linear_velocity=(henka_vec3){0,0,0};
+    bool supported,hit;double fraction;henka_physics_contact contact;
+    henka_result r=physics_ccd_cast(&a,&b,1,PHYSICS_CCD_MESH_QUERY,triangle_budget,&supported,&hit,&fraction,&contact);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!supported) return HENKA_ERROR_INVALID_STATE;
+    if (hit && (contact.is_trigger || fraction>0 || contact.penetration>0 ||
+            physics_ccd_inward(&a,&b,contact.normal)>0))
+    {
+        next.hit=true;next.body=b.id;next.fraction=fraction;
+        next.point=contact.point;next.normal=henka_vec3_scale(contact.normal,-1);
+        next.penetration=contact.penetration;
+    }
+    *out=next;return HENKA_SUCCESS;
+}
+
+henka_result henka_physics_body_sweep_against(const henka_physics_world* w,
+    henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
+    bool include_triggers,henka_physics_sweep_hit* out)
+{
+    if (!w || !out || body==obstacle || !henka_physics_is_finite_vec3(displacement))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_physics_body_record* a=henka_physics_find_body_const(w,body);
+    const henka_physics_body_record* b=henka_physics_find_body_const(w,obstacle);
+    if (!a || !b) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
+    return physics_sweep_query(a,b,displacement,include_triggers,&budget,out);
+}
+
+henka_result henka_physics_world_sweep_body(const henka_physics_world* w,
+    henka_physics_body_id body,henka_vec3 displacement,bool include_triggers,henka_physics_sweep_hit* out)
+{
+    if (!w || !out || !henka_physics_is_finite_vec3(displacement)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_physics_body_record* a=henka_physics_find_body_const(w,body);
+    physics_ccd_shape primitive;
+    if (!a) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!physics_ccd_primitive(&a->state,&primitive)) return HENKA_ERROR_INVALID_STATE;
+    if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    henka_physics_sweep_hit best={0};
+    size_t budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
+    for (size_t i=0;i<w->body_capacity;++i)
+    {
+        const henka_physics_body_record* b=&w->bodies[i];
+        if (!b->active || b==a) continue;
+        henka_physics_sweep_hit next;
+        const henka_result r=physics_sweep_query(a,b,displacement,include_triggers,&budget,&next);
+        if (r!=HENKA_SUCCESS) return r;
+        if (next.hit && (!best.hit || next.fraction<best.fraction ||
+            (next.fraction==best.fraction && next.body<best.body))) best=next;
+    }
+    *out=best;return HENKA_SUCCESS;
+}
+
+static bool physics_ccd_resolve(henka_physics_body_record* a,henka_physics_body_record* b,
+    const henka_physics_contact* contact)
+{
+    const henka_vec3 va=a->state.linear_velocity,vb=b->state.linear_velocity;
+    if (a->state.type==HENKA_PHYSICS_BODY_STATIC) a->state.linear_velocity=(henka_vec3){0,0,0};
+    if (b->state.type==HENKA_PHYSICS_BODY_STATIC) b->state.linear_velocity=(henka_vec3){0,0,0};
+    const bool ok=henka_physics_resolve_contact(a,b,contact);
+    if (a->state.type==HENKA_PHYSICS_BODY_STATIC) a->state.linear_velocity=va;
+    if (b->state.type==HENKA_PHYSICS_BODY_STATIC) b->state.linear_velocity=vb;
+    return ok;
+}
+
+static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
+{
+    if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    for (unsigned impact=0;remaining>0;++impact)
+    {
+        if (impact>=HENKA_PHYSICS_CCD_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
+        double travel=remaining;
+        size_t first=SIZE_MAX,second=SIZE_MAX;
+        henka_physics_contact earliest={0};
+        for (size_t i=0;i<w->body_capacity;++i)
+            for (size_t j=i+1;j<w->body_capacity;++j)
+            {
+                const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
+                if (!physics_ccd_pair(a,b) || a->state.collider.is_trigger || b->state.collider.is_trigger ||
+                    (a->state.type!=HENKA_PHYSICS_BODY_DYNAMIC && b->state.type!=HENKA_PHYSICS_BODY_DYNAMIC)) continue;
+                bool supported,hit;double f;henka_physics_contact contact;
+                const henka_result r=physics_ccd_cast(&a->state,&b->state,remaining,PHYSICS_CCD_MESH_BLOCK,triangle_budget,&supported,&hit,&f,&contact);
+                if (r!=HENKA_SUCCESS) return r;
+                if (!supported || !hit || physics_ccd_inward(&a->state,&b->state,contact.normal)<=1e-6) continue;
+                const double time=f*remaining;
+                if (first==SIZE_MAX || time<travel)
+                {
+                    first=i;second=j;travel=time;earliest=contact;
+                }
+            }
+        /* Observe nonblocking swept contacts only along the segment that
+         * will actually be traversed, not through the eventual blocker. */
+        for (size_t i=0;i<w->body_capacity;++i)
+            for (size_t j=i+1;j<w->body_capacity;++j)
+            {
+                const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
+                if (!physics_ccd_pair(a,b) ||
+                    (!a->state.collider.is_trigger && !b->state.collider.is_trigger &&
+                     (a->state.type==HENKA_PHYSICS_BODY_DYNAMIC || b->state.type==HENKA_PHYSICS_BODY_DYNAMIC))) continue;
+                bool supported,hit;double f;henka_physics_contact contact;
+                const henka_result r=physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
+                if (r!=HENKA_SUCCESS) return r;
+                if (supported && hit && !physics_ccd_observe(w,contact)) return HENKA_ERROR_OUT_OF_MEMORY;
+            }
+        for (size_t i=0;i<w->body_capacity;++i)
+        {
+            henka_physics_body_record* body=&w->bodies[i];
+            if (!body->active || body->state.type==HENKA_PHYSICS_BODY_STATIC) continue;
+            if (!henka_physics_try_add_scaled_vec3(body->state.transform.position,body->state.linear_velocity,
+                    travel,&body->state.transform.position) || !henka_physics_body_candidate_valid(body))
+                return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        if (first==SIZE_MAX) return HENKA_SUCCESS;
+        if (!physics_ccd_observe(w,earliest)) return HENKA_ERROR_OUT_OF_MEMORY;
+        if (!physics_ccd_resolve(&w->bodies[first],&w->bodies[second],&earliest) ||
+            !henka_physics_body_candidate_valid(&w->bodies[first]) ||
+            !henka_physics_body_candidate_valid(&w->bodies[second]))
+            return HENKA_ERROR_NUMERIC_RANGE;
+        remaining-=travel;
+    }
+    return HENKA_SUCCESS;
+}
+
 static bool henka_physics_emit_events(henka_physics_world* world)
 {
     size_t current_index;
@@ -3102,7 +3711,7 @@ static henka_result henka_physics_simulate_candidate(
         {
             double angular_speed;
             double angular_delta;
-            if (!henka_physics_try_add_scaled_vec3(
+            if (!world->continuous_collision && !henka_physics_try_add_scaled_vec3(
                     body->state.transform.position,
                     body->state.linear_velocity,
                     (double)delta_seconds,
@@ -3159,6 +3768,12 @@ static henka_result henka_physics_simulate_candidate(
     }
     world->contact_count = 0U;
     world->current_pair_count = 0U;
+    size_t triangle_budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
+    if (world->continuous_collision)
+    {
+        const henka_result result=physics_ccd_move(world,delta_seconds,&triangle_budget);
+        if (result!=HENKA_SUCCESS) return result;
+    }
     for (index = 0U; index < world->body_capacity; ++index)
     {
         henka_physics_body_record* a = &world->bodies[index];
@@ -3185,9 +3800,17 @@ static henka_result henka_physics_simulate_candidate(
             {
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
+            if (world->continuous_collision && contact_status==HENKA_PHYSICS_CONTACT_NONE)
+            {
+                bool supported,hit;double fraction;
+                const henka_result r=physics_ccd_cast(&a->state,&b->state,0,PHYSICS_CCD_MESH_OBSERVE,&triangle_budget,&supported,&hit,&fraction,&contact);
+                if (r!=HENKA_SUCCESS) return r;
+                if (supported && hit) contact_status=HENKA_PHYSICS_CONTACT_FOUND;
+            }
             if (contact_status == HENKA_PHYSICS_CONTACT_FOUND)
             {
-                if (!henka_physics_push_contact(world, contact) || !henka_physics_push_pair(world, contact))
+                if (!henka_physics_push_contact(world, contact) ||
+                    !(world->continuous_collision?physics_ccd_observe(world,contact):henka_physics_push_pair(world,contact)))
                 {
                     return HENKA_ERROR_OUT_OF_MEMORY;
                 }
@@ -3203,7 +3826,7 @@ static henka_result henka_physics_simulate_candidate(
                     {
                         b->state.grounded = true;
                     }
-                    if (!henka_physics_resolve_contact(a, b, &contact) ||
+                    if (!(world->continuous_collision?physics_ccd_resolve(a,b,&contact):henka_physics_resolve_contact(a, b, &contact)) ||
                         !henka_physics_body_candidate_valid(a) ||
                         !henka_physics_body_candidate_valid(b))
                     {
@@ -4199,6 +4822,19 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world)
         world,
         world->fixed_timestep,
         false);
+}
+
+henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled)
+{
+    if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (enabled && world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    world->continuous_collision=enabled;
+    return HENKA_SUCCESS;
+}
+
+bool henka_physics_world_get_continuous_collision(const henka_physics_world* world)
+{
+    return world && world->continuous_collision;
 }
 
 henka_result henka_physics_world_reset(henka_physics_world* world)

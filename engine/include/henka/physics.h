@@ -243,6 +243,39 @@ henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka
  */
 henka_result henka_physics_world_step(henka_physics_world* world, float delta_seconds);
 henka_result henka_physics_world_step_fixed(henka_physics_world* world);
+/* Optional translational continuous collision detection for existing
+ * sphere, upright capsule, AABB, static plane and static triangle mesh
+ * pairs. Default false. Heightfields retain legacy discrete response;
+ * rotating geometry is not swept. A bounded impact budget rejects an
+ * unconverged fixed step without publishing any candidate state.
+ * Swept contacts are observed by the existing event history; the contact
+ * array describes the final pose, including touching primitive pairs. */
+#define HENKA_PHYSICS_CCD_MAX_BODY_SLOTS 256U
+#define HENKA_PHYSICS_CCD_MAX_IMPACTS 32U
+#define HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS 262144U
+henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled);
+bool henka_physics_world_get_continuous_collision(const henka_physics_world* world);
+typedef struct henka_physics_sweep_hit
+{
+    bool hit;
+    henka_physics_body_id body;
+    double fraction; /* [0,1] of requested displacement */
+    henka_vec3 point,normal; /* contact point; normal points out of obstacle */
+    float penetration; /* positive for initial penetration, zero at TOI */
+} henka_physics_sweep_hit;
+/* Query the existing body's collider at its current pose against one
+ * specified frozen obstacle. Both reciprocal collision filters apply.
+ * Touching solids that are not approached are not blocking; touching
+ * triggers remain inclusive. Unsupported geometry returns INVALID_STATE,
+ * never a fabricated clear result. Outputs remain unchanged on failure. */
+henka_result henka_physics_body_sweep_against(const henka_physics_world* world,
+    henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
+    bool include_triggers,henka_physics_sweep_hit* out_hit);
+/* Nearest supported blocking or trigger hit, with stable body-ID ties.
+ * If any eligible pair is unsupported the query fails closed. */
+henka_result henka_physics_world_sweep_body(const henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 displacement,bool include_triggers,
+    henka_physics_sweep_hit* out_hit);
 henka_result henka_physics_world_reset(henka_physics_world* world);
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);

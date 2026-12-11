@@ -12,7 +12,9 @@ typedef struct henka_character_controller henka_character_controller;
  * body it creates, but not the physics world or linked scene. The body uses
  * an upright capsule collider; a zero half_height is sphere-equivalent.
  * Planar input is applied during prepare_step and the caller advances the
- * shared physics world exactly once before sync_after_step. A grounded
+ * shared physics world exactly once before sync_after_step. Opting that
+ * world into continuous collision also sweeps this owned upright capsule;
+ * the controller does not publish a separate movement transform. A grounded
  * controller inherits linear motion from a live kinematic support body.
  * Its prepared vertical velocity follows the support once per grounded
  * step; a queued grounded jump adds jump speed relative to that support.

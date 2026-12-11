@@ -2567,8 +2567,223 @@ static void henka_test_physics_query_and_accumulator_hardening(void)
     HENKA_TEST_ASSERT(state.linear_velocity.x == FLT_MAX);
     henka_physics_world_destroy(world);
 }
+static void henka_test_physics_continuous_primitives(void)
+{
+    const henka_physics_collider_desc shapes[]={
+        henka_physics_collider_sphere(0.25f),
+        henka_physics_collider_capsule(0.25f,0.5f),
+        henka_physics_collider_box((henka_vec3){0.25f,0.5f,0.25f})};
+    for (size_t shape=0;shape<sizeof(shapes)/sizeof(shapes[0]);++shape)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id body,wall,trigger,hidden;
+        henka_physics_body_state state;
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_physics_world_get_continuous_collision(w));
+        HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+        henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,shapes[shape],(henka_vec3){-5,0,0});
+        desc.linear_velocity=(henka_vec3){100,0,0};
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+        desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_box((henka_vec3){0.01f,3,3}),(henka_vec3){0,0,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&wall)==HENKA_SUCCESS);
+        desc.collider.is_trigger=true;desc.transform.position.x=-2;
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&trigger)==HENKA_SUCCESS);
+        desc.transform.position.x=2;
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&hidden)==HENKA_SUCCESS);
+        henka_physics_sweep_hit hit;
+        HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.body==wall && fabs(hit.fraction-0.474)<1e-6 && hit.normal.x<-0.99f);
+        HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},true,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.body==trigger && fabs(hit.fraction-0.274)<1e-6);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,-0.26f,0.00002f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.linear_velocity.x,0,0.00001f);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,body,wall)==1);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_TRIGGER_ENTER,body,trigger)==1);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_TRIGGER_ENTER,body,hidden)==0);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_TRIGGER_EXIT,body,trigger)==1);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_STAY,body,wall)==1);
+        HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,wall,(henka_vec3){-1,0,0},false,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!hit.hit || (hit.fraction==0 && hit.penetration<0.00002f));
+        henka_physics_world_destroy(w);
+    }
+}
+
+static void henka_test_physics_continuous_relative_motion(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id a,b;
+    henka_physics_body_state sa,sb;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_sphere(0.5f),(henka_vec3){-5,0,0});
+    desc.material=(henka_physics_material){1,0,0,0,0};
+    desc.linear_velocity=(henka_vec3){100,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&a)==HENKA_SUCCESS);
+    desc.transform.position.x=5;desc.linear_velocity.x=-100;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&b)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,a,&sa)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,b,&sb)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(sa.transform.position.x,-6,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(sb.transform.position.x,6,0.0001f);
+    HENKA_TEST_ASSERT(sa.linear_velocity.x==-100 && sb.linear_velocity.x==100);
+    HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,a,b)==1);
+    size_t count;
+    (void)henka_physics_world_get_contacts(w,&count);
+    HENKA_TEST_ASSERT(count==0);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_EXIT,a,b)==1);
+    henka_physics_world_destroy(w);
+}
+
+static void henka_test_physics_continuous_plane(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id body,plane;
+    henka_physics_body_state state;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_plane((henka_vec3){0,1,0},0),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&plane)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_capsule(0.25f,0.5f),(henka_vec3){0,10,0});
+    desc.linear_velocity.y=-200;desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    for (size_t i=0;i<20;++i)
+    {
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.y,0.75f,0.00002f);
+        HENKA_TEST_ASSERT(state.grounded && fabsf(state.linear_velocity.y)<0.00001f);
+    }
+    henka_physics_world_destroy(w);
+}
+
+static void henka_test_physics_continuous_mesh(void)
+{
+    const henka_vec3 vertices[]={{0,-3,-3},{0,3,-3},{0,3,3},{0,-3,3}};
+    const uint32_t indices[]={0,1,2,0,2,3};
+    const henka_physics_collider_desc shapes[]={
+        henka_physics_collider_sphere(0.25f),henka_physics_collider_capsule(0.25f,0.5f),
+        henka_physics_collider_box((henka_vec3){0.25f,0.5f,0.25f})};
+    for (size_t i=0;i<3U;++i)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id mesh,body;
+        henka_physics_body_state state;
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.1f)==HENKA_SUCCESS);
+        henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_triangle_mesh(vertices,4,indices,6),(henka_vec3){0,0,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&mesh)==HENKA_SUCCESS);
+        desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,shapes[i],(henka_vec3){-5,0,0.5f});
+        desc.material=(henka_physics_material){0,0,0,0,0};desc.linear_velocity=(henka_vec3){100,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+        henka_physics_sweep_hit hit;
+        HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,mesh,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && fabs(hit.fraction-0.475)<1e-6 && hit.normal.x<-0.99f);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,-0.25f,0.0001f);
+        HENKA_TEST_ASSERT(fabsf(state.linear_velocity.x)<0.0001f);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,body,mesh)==1);
+        HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,mesh,(henka_vec3){-1,0,0},false,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!hit.hit || hit.penetration<0.0001f);
+        henka_physics_world_destroy(w);
+    }
+}
+
+static void henka_test_physics_continuous_rollback(void)
+{
+    henka_scene* scene=NULL;
+    henka_physics_world* w=NULL;
+    henka_physics_body_id body,left,right;
+    henka_test_physics_snapshot before,after;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"CCD bounded bounce");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,1)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_box((henka_vec3){0.1f,3,3}),(henka_vec3){-1,0,0});
+    desc.material=(henka_physics_material){1,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&left)==HENKA_SUCCESS);
+    desc.transform.position.x=1;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&right)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_sphere(0.2f),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){1,0,0,0,0};
+    desc.linear_velocity.x=1000;desc.linked_scene=scene;desc.linked_entity=entity;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_test_capture_physics_snapshot(w,body,left,scene,entity,&before));
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_ERROR_LIMIT);
+    HENKA_TEST_ASSERT(henka_test_capture_physics_snapshot(w,body,left,scene,entity,&after));
+    HENKA_TEST_ASSERT(henka_test_physics_snapshots_equal(&before,&after));
+    HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(w,body,(henka_vec3){1,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    henka_physics_body_state state;
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,0.4f,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(state.linear_velocity.x,-1,0.0001f);
+    HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,body,right)==1);
+    henka_physics_world_destroy(w);henka_scene_destroy(scene);
+}
+
+static void henka_test_physics_continuous_query_boundaries(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id body,terrain,corner_body,filtered_body;
+    int32_t heights[]={0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_sphere(0.5f),(henka_vec3){-5,2,0});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_heightfield(2,2,1,heights,(henka_vec3){0,0,0}),(henka_vec3){0,0,0});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&terrain)==HENKA_SUCCESS);
+    henka_physics_sweep_hit hit={0};hit.body=99;hit.fraction=0.75;
+    const henka_physics_sweep_hit saved=hit;
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(hit.body==saved.body && hit.fraction==saved.fraction && !hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(w,terrain)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_box((henka_vec3){0.5f,0.5f,0.5f}),(henka_vec3){0,2.9f,0.9f});
+    /* Inflated AABB intersects; the real rounded corner does not. */
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&corner_body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_sweep_against(w,body,corner_body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
+    desc.transform.position=(henka_vec3){3,2,0};desc.collider.layer=2U;desc.collider.mask=2U;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&filtered_body)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_sweep_body(w,body,(henka_vec3){10,0,0},false,&hit)==HENKA_SUCCESS && !hit.hit);
+    henka_physics_world_destroy(w);
+}
+
 void henka_test_physics(void)
 {
+    henka_test_physics_continuous_rollback();
+    henka_test_physics_continuous_query_boundaries();
+    henka_test_physics_continuous_mesh();
+    henka_test_physics_continuous_primitives();
+    henka_test_physics_continuous_relative_motion();
+    henka_test_physics_continuous_plane();
     HENKA_TEST_ASSERT(strcmp(henka_physics_body_type_get_label(HENKA_PHYSICS_BODY_DYNAMIC), "Dynamic") == 0);
     HENKA_TEST_ASSERT(strcmp(henka_physics_body_type_get_label(HENKA_PHYSICS_BODY_STATIC), "Static") == 0);
     HENKA_TEST_ASSERT(strcmp(henka_physics_body_type_get_label(HENKA_PHYSICS_BODY_KINEMATIC), "Kinematic") == 0);

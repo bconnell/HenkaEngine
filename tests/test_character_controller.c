@@ -1088,8 +1088,59 @@ static void henka_test_character_controller_failure_boundaries(void)
     henka_physics_world_destroy(world);
 }
 
+static void henka_test_character_controller_continuous_wall(void)
+{
+    /* Exercise the real owned capsule and linked-scene publication. */
+    for (unsigned mesh=0;mesh<2U;++mesh)
+    {
+        henka_scene* scene=NULL;
+        henka_physics_world* world=NULL;
+        henka_character_controller* controller=NULL;
+        henka_character_controller_desc desc=henka_test_character_controller_desc();
+        henka_character_controller_state state;
+        henka_transform linked;
+        henka_physics_body_id wall;
+        const henka_vec3 vertices[]={{0,-3,-10},{0,3,-10},{0,3,10},{0,-3,10}};
+        const uint32_t indices[]={0,1,2,0,2,3};
+        HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+        const henka_entity entity=henka_scene_create_entity_named(scene,"Swept character");
+        HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+        HENKA_TEST_ASSERT(henka_physics_world_create(&world)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(world,true)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_gravity(world,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(world,0.1f)==HENKA_SUCCESS);
+        henka_physics_body_desc obstacle={0};
+        obstacle.type=HENKA_PHYSICS_BODY_STATIC;
+        obstacle.transform=henka_transform_identity();
+        obstacle.collider=mesh?henka_physics_collider_triangle_mesh(vertices,4,indices,6):
+            henka_physics_collider_box((henka_vec3){0.01f,3,10});
+        HENKA_TEST_ASSERT(henka_physics_body_create(world,&obstacle,&wall)==HENKA_SUCCESS);
+        desc.transform.position=(henka_vec3){-5,0,0};
+        desc.linked_scene=scene;desc.linked_entity=entity;
+        desc.radius=0.25f;desc.half_height=0.5f;desc.max_speed=120;
+        HENKA_TEST_ASSERT(henka_character_controller_create(world,&desc,&controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_get_state(controller,&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_set_material(world,state.body,(henka_physics_material){0,0,0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_set_planar_velocity(controller,(henka_vec3){100,0,20})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_prepare_step(controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_get_state(controller,&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,mesh?-0.25f:-0.26f,0.0002f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.z,2,0.0002f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.velocity.x,0,0.0002f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.velocity.z,20,0.0002f);
+        HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&linked)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(linked.position.x,state.transform.position.x,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(linked.position.z,state.transform.position.z,0.000001f);
+        HENKA_TEST_ASSERT(henka_character_controller_destroy(controller)==HENKA_SUCCESS);
+        henka_physics_world_destroy(world);henka_scene_destroy(scene);
+    }
+}
+
 void henka_test_character_controller(void)
 {
+    henka_test_character_controller_continuous_wall();
     henka_test_character_controller_create_and_validate();
     henka_test_character_controller_moves_and_jumps();
     henka_test_character_controller_movement_tuning();
