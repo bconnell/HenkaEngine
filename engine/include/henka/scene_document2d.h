@@ -310,4 +310,9 @@ henka_result henka_play2d_cancel_camera_effect(henka_play2d* play);
 henka_result henka_play2d_attach_presentation(henka_play2d* play,henka_scene_document_id object,
     henka_scene_document_id target,henka_vec2 offset);
 
+/* Configure a visible authored point's sampled shadow radius before
+ * tick one. Radius zero restores hard shadows. The value must not
+ * exceed the light radius. Runtime-only, no authored scene mutation. */
+henka_result henka_play2d_light_softness(henka_play2d* play,henka_scene_document_id light,float radius);
+
 #endif

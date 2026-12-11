@@ -276,10 +276,13 @@ typedef struct henka_light2d_frame {
     size_t point_count,occluder_count;
     henka_light2d_point points[HENKA_LIGHT2D_MAX_POINTS];
     henka_light2d_occluder occluders[HENKA_LIGHT2D_MAX_OCCLUDERS];
+    /* Zero preserves hard shadows. Positive radii use five equally
+     * weighted source samples on the receiver-perpendicular diameter. */
+    float soft_radius[HENKA_LIGHT2D_MAX_POINTS];
 } henka_light2d_frame;
 henka_result henka_light2d_validate(const henka_light2d_frame* frame);
 /* CPU reference for the fragment lighting contract: quadratic radial
- * falloff, additive linear RGB multiplier and hard segment/AABB shadows.
+ * falloff, additive linear RGB multiplier and sampled segment/AABB shadows.
  * A point outside the ambient receiver range is unlit (multiplier one).
  * Output is unchanged on invalid inputs. */
 henka_result henka_light2d_evaluate(const henka_light2d_frame* frame,henka_vec2 point,

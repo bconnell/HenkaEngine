@@ -92,6 +92,12 @@ static int test_lighting(void)
     OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.6f));
     f.points[0].shadow_mask=UINT32_C(0x80000000);
     OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.1f));
+    f.soft_radius[0]=2.0f;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));
+    CHECK(value.x>0.1f && value.x<0.6f);
+    f.soft_radius[0]=5.0f;
+    CHECK(henka_light2d_validate(&f)==HENKA_ERROR_INVALID_ARGUMENT);
+    f.soft_radius[0]=0;
     OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},3,&value));CHECK(close_to(value.x,0.1f));
     OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},6,&value));CHECK(value.x==1 && value.y==1 && value.z==1);
     f.points[0].radius=0;

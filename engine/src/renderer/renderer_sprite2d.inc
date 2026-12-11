@@ -22,12 +22,17 @@ static const char* sprite2d_fragment_source =
     "bool blocked(vec2 origin,vec2 point,vec4 rect){ vec2 d=point-origin; float a=0.0,b=1.0;"
     "if(!slab(origin.x,d.x,rect.x,rect.z,a,b)||!slab(origin.y,d.y,rect.y,rect.w,a,b)) return false;"
     "return a<1.0&&b>0.0; }\n"
+    "bool visibleSource(int i,vec2 origin){ for(int j=0;j<blockerCount;++j){"
+    "if((uint(pointMask[i])&uint(blockMask[j]))!=0u&&blocked(origin,worldXY,blockRect[j]))return false;}return true;}\n"
+    "float visibility(int i,vec2 origin,float distanceToLight){"
+    "if(pointMask[i]==0||blockerCount==0)return 1.0;float radius=pointColor[i].a;"
+    "if(radius==0.0)return visibleSource(i,origin)?1.0:0.0;"
+    "vec2 delta=worldXY-origin;vec2 axis=distanceToLight>1e-7?vec2(-delta.y,delta.x)/distanceToLight:vec2(0,1);"
+    "float result=0.0;for(int k=-2;k<=2;++k){if(visibleSource(i,origin+axis*(0.5*float(k)*radius)))result+=0.2;}return result;}\n"
     "vec3 illumination(){ if(!lightingEnabled||spriteLayer<litMin||spriteLayer>litMax) return vec3(1.0);"
     "vec3 sum=ambient; for(int i=0;i<pointCount;++i){ if(spriteLayer<pointMin[i]||spriteLayer>pointMax[i]) continue;"
     "vec4 p=pointPose[i]; float d=length(worldXY-p.xy); if(d>=p.z||p.w==0.0) continue;"
-    "bool shadow=false; for(int j=0;j<blockerCount;++j){ if((uint(pointMask[i])&uint(blockMask[j]))!=0u"
-    "&&blocked(p.xy,worldXY,blockRect[j])){shadow=true;break;} }"
-    "if(!shadow){float f=1.0-d/p.z;sum+=pointColor[i].rgb*(p.w*f*f);} }return sum;}\n"
+    "float f=1.0-d/p.z;sum+=pointColor[i].rgb*(p.w*f*f*visibility(i,p.xy,d));}return sum;}\n"
     "void main(){ vec4 c=texture(atlas,spriteUv)*spriteTint; c.rgb=clamp(c.rgb*illumination(),0.0,1.0);"
     "outColor=vec4(encodeDisplay?encodeSrgb(c.rgb):c.rgb,c.a); }\n";
 
@@ -148,7 +153,7 @@ static void sprite2d_upload_lighting(GLuint program,const henka_light2d_frame* f
     {
         const henka_light2d_point* p=&f->points[i];
         poses[i][0]=p->position.x;poses[i][1]=p->position.y;poses[i][2]=p->radius;poses[i][3]=p->intensity;
-        colors[i][0]=p->color.x;colors[i][1]=p->color.y;colors[i][2]=p->color.z;colors[i][3]=0;
+        colors[i][0]=p->color.x;colors[i][1]=p->color.y;colors[i][2]=p->color.z;colors[i][3]=f->soft_radius[i];
         mins[i]=(GLint)p->minimum_layer;maxs[i]=(GLint)p->maximum_layer;masks[i]=sprite2d_mask_uniform(p->shadow_mask);
     }
     for (size_t i=0;i<f->occluder_count;++i)

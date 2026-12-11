@@ -428,6 +428,21 @@ henka_result henka_play2d_attach_presentation(henka_play2d* p,henka_scene_docume
     return HENKA_SUCCESS;
 }
 
+henka_result henka_play2d_light_softness(henka_play2d* p,henka_scene_document_id light,float radius)
+{
+    if (!p || !isfinite(radius) || radius<0) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    henka_scene_document2d* q=p->projection;
+    if (!q->lighting) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<q->lighting->point_count;++i)
+        if (q->point_ids[i]==light)
+        {
+            if (radius>q->lighting->points[i].radius) return HENKA_ERROR_INVALID_ARGUMENT;
+            q->lighting->soft_radius[i]=radius;return HENKA_SUCCESS;
+        }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static henka_result play_attachment_candidates(const henka_play2d* p,const henka_transform* player,
     henka_scene_frame2d_pose_update* poses,size_t* count,henka_light2d_frame* lighting)
 {

@@ -961,13 +961,15 @@ static bool check_light2d(henka_engine* engine,const henka_camera* camera,henka_
     henka_sprite2d_draw draw;
     henka_sprite2d_batch batch;
     henka_sprite2d_texture_binding binding={1,white};
-    unsigned char lit[4],shadow[4],unmasked[4],unlit[4];
+    unsigned char lit[4],shadow[4],unmasked[4],unlit[4],soft[4];
     henka_light2d_frame altered=*lighting;
     altered.occluders[0].mask=1U;
-    for (unsigned pass=0;pass<3U;++pass)
+    henka_light2d_frame softened=*lighting;
+    softened.soft_radius[0]=1.0f;
+    for (unsigned pass=0;pass<4U;++pass)
     {
         item.layer=pass==2U?1:0;
-        const henka_light2d_frame* selected=pass==1U?&altered:lighting;
+        const henka_light2d_frame* selected=pass==3U?&softened:pass==1U?&altered:lighting;
         if (henka_engine_submit_sprite_items2d_lit(engine,camera,&item,1,&draw,&batch,1,&binding,1,selected)!=HENKA_SUCCESS)
             goto cleanup;
         const henka_sprite2d_submission queued=engine->sprite2d_submission;
@@ -986,7 +988,12 @@ static bool check_light2d(henka_engine* engine,const henka_camera* camera,henka_
             if (!read_rgb(cx+viewport.width/4,cy,unmasked) || unmasked[0]<150 ||
                 unmasked[0]<=shadow[0]+70) goto cleanup;
         }
-        else if (!read_rgb(cx+viewport.width/4,cy,unlit) || unlit[0]<245) goto cleanup;
+        else if (pass==2U)
+        {
+            if (!read_rgb(cx+viewport.width/4,cy,unlit) || unlit[0]<245) goto cleanup;
+        }
+        else if (!read_rgb(cx+viewport.width/4,cy,soft) || soft[0]<=shadow[0]+15 ||
+            soft[0]>=unmasked[0]-15) goto cleanup;
         if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
         active=false;
     }
