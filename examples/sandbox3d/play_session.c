@@ -138,7 +138,11 @@ static bool sandbox3d_play_session_character_controller_config_valid(
             session->bridge, config->document_id, &entity) == HENKA_SUCCESS &&
         sandbox3d_scene_document_bridge_get_object(
             session->bridge, config->document_id, &object) == HENKA_SUCCESS &&
-        !object.physics.enabled;
+        !object.physics.enabled &&
+        config->step_height<=2*((double)config->radius*fmax(fabs(object.transform.scale.x),fabs(object.transform.scale.z))+
+            (double)config->half_height*fabs(object.transform.scale.y)) &&
+        config->ground_snap<=2*((double)config->radius*fmax(fabs(object.transform.scale.x),fabs(object.transform.scale.z))+
+            (double)config->half_height*fabs(object.transform.scale.y));
 }
 
 static sandbox3d_play_character_controller_config
