@@ -4,6 +4,8 @@
 #include <henka/scene_document.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/physics2d.h>
+#include <henka/physics2d_world.h>
+#include <henka/script_runtime.h>
 
 typedef struct henka_scene_document2d henka_scene_document2d;
 #define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS 32U
@@ -163,7 +165,7 @@ henka_result henka_play2d_resize(henka_play2d* play,henka_camera2d_viewport view
  * graph regions use the source sprite's uniform grid. Runtime status and
  * scene remain unchanged on failure. A one-tick interval has at most one
  * clip boundary event; transition entry remains in animation_step.
- * No script dispatch yet. */
+ * Optional gameplay dispatch runs only after successful simulation publication. */
 henka_result henka_play2d_step(henka_play2d* play,henka_controller2d_input input);
 /* Optional sparse per-actor condition updates at the same tick boundary.
  * Duplicate/unknown object IDs reject the whole tick. Flags persist in
@@ -174,5 +176,118 @@ typedef struct henka_play2d_animation_input {
 } henka_play2d_animation_input;
 henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_controller2d_input input,
     const henka_play2d_animation_input* animation_inputs,size_t count);
+
+/* Opt-in runtime rigid-body configuration before the first Play tick. Body
+ * IDs identify persistent root-leaf document objects; canonical scene poses
+ * replace supplied initial XY/rotation. Unit scale is required. Existing
+ * static tile boxes are added as immovable convex bodies when masks match;
+ * matching one-way boxes are refused rather than silently misrepresented.
+ * Tile triggers participate in world contacts. The world capacity includes
+ * these tile bodies. The primary swept player controller is not a rigid
+ * body and does not exchange contacts/impulses with the convex world.
+ * No HSCN schema change; caller supplies configuration on each restart.
+ * The session copies the configuration and owns all simulation buffers. */
+henka_result henka_play2d_bind_world(henka_play2d* play,
+    const henka_world2d* initial,const henka_world2d_config* config);
+/* Read-only committed snapshot, valid until the next successful tick or
+ * destruction. NULL means no bound world. Do not retain across a tick. */
+const henka_world2d* henka_play2d_world(const henka_play2d* play);
+/* Explicit load commands target bound bodies; force accumulates until a
+ * successful fixed tick, and impulses modify the committed velocity. */
+henka_result henka_play2d_world_force(henka_play2d* play,uint64_t id,henka_vec2 force,henka_vec2 offset);
+henka_result henka_play2d_world_impulse(henka_play2d* play,uint64_t id,henka_vec2 impulse,henka_vec2 offset);
+
+/* Independent runtime controllers share the existing static tile collision
+ * snapshot and Play tick. A root-leaf sprite may have either a controller
+ * or a convex body, never both. These bindings are runtime-only. */
+#define HENKA_PLAY2D_MAX_CONTROLLERS 16U
+#define HENKA_PLAY2D_NAV_MAX_CELLS 1024U
+typedef enum henka_play2d_nav_state {
+    HENKA_PLAY2D_NAV_IDLE=0,HENKA_PLAY2D_NAV_FOLLOWING,HENKA_PLAY2D_NAV_ARRIVED,
+    HENKA_PLAY2D_NAV_BLOCKED,HENKA_PLAY2D_NAV_UNREACHABLE
+} henka_play2d_nav_state;
+typedef struct henka_play2d_nav_grid {
+    henka_vec2 origin; /* World center of cell (0,0). */
+    float cell_size;
+    uint32_t width,height;
+} henka_play2d_nav_grid;
+typedef struct henka_play2d_nav_status {
+    henka_play2d_nav_state state;
+    size_t waypoint,count;
+    henka_vec2 goal;
+} henka_play2d_nav_status;
+typedef struct henka_play2d_controller_status {
+    henka_scene_document_id object;
+    henka_controller2d_state controller;
+    henka_physics2d_motion motion;
+    uint32_t animation_flags;
+    henka_play2d_nav_status navigation;
+} henka_play2d_controller_status;
+typedef struct henka_play2d_controller_input {
+    henka_scene_document_id object;
+    henka_controller2d_input input;
+} henka_play2d_controller_input;
+henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_document_id object,
+    const henka_controller2d_config* config);
+henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
+    henka_play2d_controller_status* out);
+/* Plan a deterministic four-neighbor route using the actor's full swept
+ * box against canonical static tile geometry. One-way tiles are treated
+ * conservatively as solid when planning. Only top-down controllers with
+ * positive speed are supported. Origin is a cell center, and the nearest
+ * cell to the actor must be reachable. No path is a successful UNREACHABLE
+ * status; invalid requests preserve the prior route. Routes are runtime
+ * only. While a route owns motion (including terminal states), explicit
+ * manual inputs are rejected until cancellation. Replanning is explicit.
+ * The follower moves at configured speed, stopping at every waypoint. */
+henka_result henka_play2d_navigate(henka_play2d* play,henka_scene_document_id object,
+    const henka_play2d_nav_grid* grid,uint32_t goal_x,uint32_t goal_y);
+henka_result henka_play2d_cancel_navigation(henka_play2d* play,henka_scene_document_id object);
+/* Sparse controller inputs: omitted controllers receive neutral input.
+ * Duplicates/unknown IDs reject the entire tick. Movement owns the six
+ * HENKA_PLAY2D_* graph flag bits for bound animated sprites; other bits
+ * remain caller-controlled. The primary player remains a separate input.
+ * All controller, world, animation, particle and camera states commit
+ * together. Controllers collide with authored static tiles, not each other
+ * or the convex world. */
+henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d_input input,
+    const henka_play2d_controller_input* controllers,size_t controller_count,
+    const henka_play2d_animation_input* animations,size_t animation_count);
+
+/* The dedicated runtime and its already-bound script backends are caller-owned.
+ * Attach before the first tick; the caller starts/stops lifecycle instances
+ * and supplies host dispatch. Play dispatches fixed update, then player
+ * tile trigger signals. Signals identify the persistent tile-layer object.
+ * Callbacks may not reenter, mutate or destroy the Play session. Dispatch
+ * errors are reported separately; a committed physics tick is never retried. */
+henka_result henka_play2d_bind_behaviors(henka_play2d* play,henka_script_behavior_runtime* runtime);
+
+#define HENKA_PLAY2D_MAX_AUDIO_CUES 16U
+typedef enum henka_play2d_audio_event {
+    HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER=0,HENKA_PLAY2D_AUDIO_GRAPH_ENTRY,
+    HENKA_PLAY2D_AUDIO_NAV_ARRIVAL
+} henka_play2d_audio_event;
+typedef struct henka_play2d_audio_cue {
+    henka_scene_document_id source;
+    henka_scene_document_id emitter;
+    henka_play2d_audio_event event;
+    uint64_t event_id; /* 0 matches any cell/state; arrival requires 0. */
+    const henka_audio_clip* clip;
+    henka_audio_voice_desc voice; /* Non-looping only. */
+} henka_play2d_audio_cue;
+typedef struct henka_play2d_gameplay_report {
+    uint64_t tick;
+    size_t behavior_attempted,behavior_failed,audio_attempted,audio_failed;
+    henka_result first_error;
+} henka_play2d_gameplay_report;
+/* Cues use the production mixer with a generation-checked scene entity.
+ * The system and resident clips must outlive Play. One voice per cue;
+ * repeated events restart that voice. Bind before tick one. The caller
+ * serializes stepping, callbacks and audio mixing. All events are consumed
+ * once after the simulation commit, even when dispatch reports failure. */
+henka_result henka_play2d_bind_audio_cues(henka_play2d* play,henka_audio_system* audio,
+    const henka_play2d_audio_cue* cues,size_t count);
+henka_result henka_play2d_get_gameplay_report(const henka_play2d* play,
+    henka_play2d_gameplay_report* out);
 
 #endif

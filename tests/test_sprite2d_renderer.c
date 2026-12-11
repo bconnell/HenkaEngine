@@ -347,9 +347,25 @@ cleanup:
 
 /* A real persisted Play fixture: authored map, tileset, graph and player.
  * All temporary files are exclusively acquired and only owned files removed. */
+typedef struct play_behavior_probe {size_t fixed;uint64_t last_tick;} play_behavior_probe;
+static henka_script_behavior_callback_result play_probe_callback(
+    const henka_script_behavior_context* context,void* user,uint32_t* used)
+{
+    play_behavior_probe* probe=user;*used=1;
+    if (context->event==HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE)
+    {++probe->fixed;probe->last_tick=context->frame_index;}
+    return HENKA_SCRIPT_CALLBACK_COMPLETED;
+}
+
 static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
 {
     const char* map_path="play2d-regression.h2tm";
+    const char* wav_path="play2d-regression.wav";
+    henka_audio_system* audio=NULL;
+    henka_audio_clip* clip=NULL;
+    henka_script_behavior_runtime* behaviors=NULL;
+    bool own_wav=false;
+    play_behavior_probe probe={0};
     const char* tileset_path="play2d-regression.h2ts";
     const char* graph_path="play2d-regression.hag2";
     const char* scene_path="play2d-regression.hscene";
@@ -518,6 +534,87 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_scene_document2d_particle_tick(henka_play2d_projection(restart))!=0 ||
         henka_scene_document2d_collect(henka_play2d_projection(restart),items,8,&count)!=HENKA_SUCCESS || count!=5)
         goto cleanup;
+    henka_play2d_destroy(restart);restart=NULL;
+    henka_scene_document_id agent;
+    if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    o.player2d=(henka_scene_document_player2d){0};
+    o.transform.position=(henka_vec3){2.5f,0.5f,0};
+    if (henka_scene_document_add_object(d,&o,&agent)!=HENKA_SUCCESS ||
+        henka_play2d_create(d,assets,".",size,&restart)!=HENKA_SUCCESS) goto cleanup;
+    const henka_controller2d_config nav_config={HENKA_CONTROLLER2D_TOP_DOWN,{0.2f,0.2f},
+        6.0f,60.0f,0,0,20.0f,1U,0,0};
+    henka_play2d_nav_grid nav_grid={{2.5f,0.5f},1.0f,3U,1U};
+    henka_play2d_controller_status agent_status;
+    if (henka_play2d_bind_controller(restart,agent,&nav_config)!=HENKA_SUCCESS ||
+        henka_play2d_navigate(restart,agent,&nav_grid,2U,0U)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_UNREACHABLE) goto cleanup;
+    nav_grid.height=2U;
+    const henka_play2d_controller_input manual={agent,{{0,1},false,false}};
+    if (henka_play2d_navigate(restart,agent,&nav_grid,2U,0U)!=HENKA_SUCCESS ||
+        henka_play2d_navigate(restart,agent,&nav_grid,3U,0U)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_FOLLOWING || agent_status.navigation.count!=5U ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_get_status(restart,&status)!=HENKA_SUCCESS || status.tick) goto cleanup;
+    const unsigned char wav[]={
+        'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
+        1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,
+        0,64,0,64,0,64,0,64};
+    if (fopen_s(&reserved,wav_path,"wbx")!=0 || !reserved) goto cleanup;
+    own_wav=true;
+    if (fwrite(wav,1,sizeof(wav),reserved)!=sizeof(wav)) goto cleanup;
+    {const int closed=fclose(reserved);reserved=NULL;if (closed!=0) goto cleanup;}
+    const henka_audio_system_config audio_config={0};
+    if (henka_audio_system_create(&audio_config,&audio)!=HENKA_SUCCESS ||
+        henka_audio_clip_load_file(".",wav_path,&clip)!=HENKA_SUCCESS ||
+        henka_script_behavior_runtime_create(&behaviors)!=HENKA_SUCCESS) goto cleanup;
+    henka_script_behavior_handle handle;
+    const henka_script_behavior_desc behavior={.entity_id=agent,.language=HENKA_SCRIPT_LANGUAGE_HENKASCRIPT,
+        .enabled=true,.instruction_budget=32,.callback=play_probe_callback,.user_data=&probe,.behavior_id=1};
+    henka_script_behavior_report behavior_report;
+    if (henka_script_behavior_runtime_add(behaviors,&behavior,&handle)!=HENKA_SUCCESS ||
+        henka_script_behavior_runtime_dispatch(behaviors,handle,HENKA_SCRIPT_LIFECYCLE_CREATE,0,0,&behavior_report)!=HENKA_SUCCESS ||
+        henka_script_behavior_runtime_dispatch(behaviors,handle,HENKA_SCRIPT_LIFECYCLE_START,0,0,&behavior_report)!=HENKA_SUCCESS ||
+        henka_play2d_bind_behaviors(restart,behaviors)!=HENKA_SUCCESS) goto cleanup;
+    henka_play2d_audio_cue cue={.source=agent,.emitter=agent,.event=HENKA_PLAY2D_AUDIO_NAV_ARRIVAL,
+        .clip=clip,.voice=henka_audio_voice_desc_default()};
+    cue.voice.looping=false;cue.voice.spatial=false;
+    henka_play2d_audio_cue invalid_cue=cue;invalid_cue.voice.pitch=0.01f;
+    if (henka_play2d_bind_audio_cues(restart,audio,&invalid_cue,1)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
+        probe.fixed || henka_audio_system_get_active_voice_count(audio)) goto cleanup;
+    bool detoured=false;
+    size_t audio_events=0;
+    for (size_t i=0;i<60U;++i)
+    {
+        if (henka_play2d_step(restart,(henka_controller2d_input){0})!=HENKA_SUCCESS ||
+            henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS) goto cleanup;
+        detoured=detoured || agent_status.motion.position.y>1.4f;
+        henka_play2d_gameplay_report gameplay;
+        if (henka_play2d_get_gameplay_report(restart,&gameplay)!=HENKA_SUCCESS ||
+            gameplay.tick!=i+1U || gameplay.behavior_failed || gameplay.audio_failed ||
+            gameplay.first_error!=HENKA_SUCCESS || probe.fixed!=i+1U || probe.last_tick!=i+1U) goto cleanup;
+        audio_events+=gameplay.audio_attempted;
+    }
+    float pcm[8]={0};
+    if (audio_events!=1U || henka_audio_system_get_active_voice_count(audio)!=1U ||
+        henka_audio_system_mix(audio,pcm,4U)!=HENKA_SUCCESS || fabsf(pcm[0])<0.01f) goto cleanup;
+    henka_entity agent_entity;
+    henka_transform agent_transform;
+    if (!detoured || agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED ||
+        fabsf(agent_status.motion.position.x-4.5f)>0.001f ||
+        fabsf(agent_status.motion.position.y-0.5f)>0.001f ||
+        henka_scene_document2d_entity(henka_play2d_projection(restart),agent,&agent_entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            agent_entity,&agent_transform)!=HENKA_SUCCESS ||
+        fabsf(agent_transform.position.x-4.5f)>0.001f ||
+        henka_play2d_cancel_navigation(restart,agent)!=HENKA_SUCCESS ||
+        henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS ||
+        agent_status.navigation.state!=HENKA_PLAY2D_NAV_IDLE || agent_status.motion.position.y<=0.5f) goto cleanup;
     if (henka_scene_document_get_object(loaded,graph_emitter,&o)!=HENKA_SUCCESS) goto cleanup;
     o.particle2d_event_id=UINT64_MAX;
     if (henka_scene_document_set_object(loaded,&o)!=HENKA_SUCCESS ||
@@ -533,6 +630,10 @@ cleanup:
     (void)henka_engine_submit_sprites2d(engine,NULL);
     henka_scene_document2d_destroy(preview);
     henka_play2d_destroy(rejected);henka_play2d_destroy(restart);henka_play2d_destroy(play);
+    henka_script_behavior_runtime_destroy(behaviors);
+    henka_audio_clip_destroy(clip);henka_audio_system_destroy(audio);
+    if (own_wav && reserved) {(void)fclose(reserved);reserved=NULL;}
+    if (own_wav && remove(wav_path)!=0) ok=false;
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
     if (reserved) (void)fclose(reserved);
     if (own_scene && remove(scene_path)!=0) ok=false;
@@ -554,6 +655,7 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
     henka_scene_document *d=NULL,*loaded=NULL,*edited=NULL;
     henka_scene_document2d *preview=NULL,*candidate=NULL,*mismatch=NULL;
     henka_play2d *play=NULL,*restart=NULL;
+    henka_world2d* initial_world=NULL;
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
     henka_texture* atlas=NULL;
     henka_texture_info info;
@@ -643,6 +745,19 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         goto cleanup;
     if (henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
         henka_scene_document2d_graph_count(henka_play2d_projection(play))!=1) goto cleanup;
+    initial_world=calloc(1U,sizeof(*initial_world));
+    if (!initial_world) goto cleanup;
+    const henka_world2d_config world_config={{0,0},1.0f/(float)HENKA_PLAY2D_HZ,0.1f,0.01f,0.01f,1U,8U,0U};
+    initial_world->body_count=1U;
+    initial_world->bodies[0]=(henka_world2d_body){.id=first,.shape={.kind=HENKA_WORLD2D_CIRCLE,.radius=0.1f},
+        .inverse_mass=1,.inverse_inertia=1,.layer=1U,.mask=1U,.velocity={0.6f,0}};
+    if (henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_world(play)) goto cleanup;
+    initial_world->bodies[0].id=second;
+    if (henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_SUCCESS ||
+        !henka_play2d_world(play) || henka_play2d_world(play)->bodies[0].position.x!=0.5f ||
+        henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE)
+        goto cleanup;
     const henka_play2d_animation_input inputs[]={{first,HENKA_PLAY2D_MOVING},{second,0}};
     const henka_controller2d_input move={{1,0},false,false};
     if (henka_play2d_step_with_animation_inputs(play,move,inputs,2)!=HENKA_SUCCESS ||
@@ -651,7 +766,14 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_document2d_animation_status(henka_play2d_projection(play),second,&prior_b)!=HENKA_SUCCESS ||
         prior_a.animation.state_id!=2 || prior_b.animation.state_id!=1 ||
         !prior_a.step.transitioned || !prior_b.step.transitioned ||
-        prior_a.flags!=HENKA_PLAY2D_MOVING || prior_b.flags!=0) goto cleanup;
+        prior_a.flags!=HENKA_PLAY2D_MOVING || prior_b.flags!=0 ||
+        henka_play2d_world(play)->tick!=1U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.51f)>0.0001f ||
+        henka_scene_document2d_entity(henka_play2d_projection(play),second,&entity)!=HENKA_SUCCESS)
+        goto cleanup;
+    henka_transform body_pose;
+    if (henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(play)),
+        entity,&body_pose)!=HENKA_SUCCESS || fabsf(body_pose.position.x-0.51f)>0.0001f) goto cleanup;
     if (henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,3,&draw_count)!=HENKA_SUCCESS ||
         draw_count!=3 || engine->sprite2d_submission.draw_count!=3) goto cleanup;
     const henka_sprite2d_submission queued=engine->sprite2d_submission;
@@ -670,7 +792,9 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_get_render_revision(henka_scene_document2d_scene(henka_play2d_projection(play)))!=revision ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),first,&a)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),second,&b)!=HENKA_SUCCESS ||
-        a.animation.elapsed_ticks!=prior_a.animation.elapsed_ticks || b.animation.elapsed_ticks!=prior_b.animation.elapsed_ticks)
+        a.animation.elapsed_ticks!=prior_a.animation.elapsed_ticks || b.animation.elapsed_ticks!=prior_b.animation.elapsed_ticks ||
+        henka_play2d_world(play)->tick!=1U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.51f)>0.0001f)
         goto cleanup;
     if (henka_play2d_step(play,move)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),first,&a)!=HENKA_SUCCESS ||
@@ -678,9 +802,38 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
         henka_play2d_create(loaded,assets,".",size,&restart)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(restart),first,&a)!=HENKA_SUCCESS ||
-        a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks) goto cleanup;
+        a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks ||
+        henka_play2d_world(restart) || henka_play2d_world(play)->tick!=2U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.52f)>0.0001f) goto cleanup;
+    const henka_controller2d_config other={HENKA_CONTROLLER2D_TOP_DOWN,{0.1f,0.1f},6,360,0,0,10,1,0,0};
+    if (henka_play2d_bind_controller(restart,first,&other)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_bind_controller(restart,second,&other)!=HENKA_SUCCESS ||
+        henka_play2d_bind_controller(restart,second,&other)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_bind_world(restart,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_world(restart)) goto cleanup;
+    const henka_play2d_controller_input other_input={second,{{-1,0},false,false}};
+    const henka_play2d_controller_input duplicates[]={other_input,other_input};
+    const henka_play2d_animation_input custom={second,UINT32_C(256)};
+    henka_play2d_controller_status controller;
+    if (henka_play2d_step_with_inputs(restart,move,&other_input,1U,&custom,1U)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        fabsf(controller.motion.position.x-0.4f)>0.0001f || !controller.controller.facing_left ||
+        henka_scene_document2d_animation_status(henka_play2d_projection(restart),second,&b)!=HENKA_SUCCESS ||
+        b.flags!=(UINT32_C(256)|HENKA_PLAY2D_MOVING|HENKA_PLAY2D_FACING_LEFT) ||
+        henka_scene_document2d_entity(henka_play2d_projection(restart),second,&entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            entity,&body_pose)!=HENKA_SUCCESS || fabsf(body_pose.position.x-0.4f)>0.0001f ||
+        henka_play2d_step_with_inputs(restart,move,duplicates,2U,NULL,0U)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_get_status(restart,&after)!=HENKA_SUCCESS || after.tick!=1U ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        fabsf(controller.motion.position.x-0.4f)>0.0001f ||
+        henka_play2d_step(restart,move)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        controller.controller.velocity.x!=0.0f ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
     ok=true;
 cleanup:
+    free(initial_world);
     (void)henka_engine_submit_sprites2d(engine,NULL);
     if (frame_active) (void)henka_renderer_end_frame(engine->renderer);
     henka_play2d_destroy(restart);henka_play2d_destroy(play);
