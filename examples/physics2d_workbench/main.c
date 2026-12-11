@@ -305,9 +305,12 @@ static void panel(henka_engine* engine,workbench* s,float height)
                 next.one_way=false;next.kinematic=true;
                 update_body(s,next,"Kinematic body");
             }
-            else if ((next.kinematic=false, next.velocity=(henka_vec2){0,0}, next.angular_velocity=0,
-                calculate_mass(&next))) update_body(s,next,"Dynamic body");
-            else report(s,"Mass outside solver range",HENKA_ERROR_LIMIT);
+            else
+            {
+                next.kinematic=false;next.velocity=(henka_vec2){0,0};next.angular_velocity=0;
+                if (calculate_mass(&next)) update_body(s,next,"Dynamic body");
+                else report(s,"Mass outside solver range",HENKA_ERROR_LIMIT);
+            }
         }
     }
     y+=27;

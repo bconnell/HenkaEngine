@@ -42,6 +42,11 @@ static void usage(void)
         "    <collision-mask> <coyote-ticks> <buffer-ticks> <follow|fixed> [<graph.hag2> <initial-state>]\n"
         "  camera <object-id> <dead-x> <dead-y> <lookahead> <response> [bounds <min-x> <min-y> <max-x> <max-y>] [pixel <ppu> <zoom>]\n"
         "  camera-default <object-id>\n"
+        "  physics-check | physics-world <player-id> <initial.h2pw> <layer> <friction>\n"
+        "  physics-off <player-id> (clears all coupling layers, preserves assets)\n"
+        "  controller <object-id> <platformer|topdown> <half-x> <half-y> <speed> <acceleration>\n"
+        "    <gravity> <jump-speed> <terminal-speed> <mask> <coyote> <buffer> <layer> <friction>\n"
+        "  controller-off <object-id>\n"
         "  parallax <object-id> <factor-x> <factor-y> | parallax-off <object-id>\n"
         "  repeat <object-id> <x|y|both|none>\n"
         "  group-add <name> <x> <y>\n"
@@ -109,8 +114,20 @@ static void inspect(const henka_scene_document* doc)
         if (o.animation2d_enabled)
             printf("  animation graph %s initial %llu flags %lu\n",o.animation2d_path,
                 (unsigned long long)o.animation2d_initial_state,(unsigned long)o.animation2d_flags);
+        if (o.controller2d.enabled)
+        {
+            const henka_controller2d_config* c=&o.controller2d.config;
+            printf("  controller %s half %.9g %.9g speed %.9g accel %.9g gravity %.9g jump %.9g terminal %.9g mask %lu coyote %u buffer %u layer %lu friction %.9g\n",
+                c->mode==HENKA_CONTROLLER2D_PLATFORMER?"platformer":"topdown",(double)c->half.x,(double)c->half.y,
+                (double)c->speed,(double)c->acceleration,(double)c->gravity,(double)c->jump_speed,(double)c->terminal_speed,
+                (unsigned long)c->mask,(unsigned)c->coyote_ticks,(unsigned)c->buffer_ticks,
+                (unsigned long)o.controller2d.collision_layer,(double)o.controller2d.collision_friction);
+        }
         if (!o.player2d.enabled) continue;
         const henka_scene_document_player2d* p=&o.player2d;
+        if (p->physics_world_path[0])
+            printf("  initial world %s collision layer %lu friction %.9g\n",p->physics_world_path,
+                (unsigned long)p->collision_layer,(double)p->collision_friction);
         const henka_controller2d_config* c=&p->controller;
         printf("  %s half %.9g %.9g speed %.9g acceleration %.9g gravity %.9g jump %.9g terminal %.9g\n",
             c->mode==HENKA_CONTROLLER2D_PLATFORMER?"platformer":"topdown",(double)c->half.x,(double)c->half.y,
@@ -133,15 +150,11 @@ static void inspect(const henka_scene_document* doc)
     }
 }
 
-static bool parse_player(int argc,char** argv,henka_scene_document_player2d* out)
+static bool parse_controller_config(char** argv,henka_controller2d_config* c)
 {
-    if (argc!=17 && argc!=19) return false;
-    henka_scene_document_player2d p={0};
-    p.enabled=true;
-    if (strcmp(argv[5],"platformer")==0) p.controller.mode=HENKA_CONTROLLER2D_PLATFORMER;
-    else if (strcmp(argv[5],"topdown")==0) p.controller.mode=HENKA_CONTROLLER2D_TOP_DOWN;
+    if (strcmp(argv[5],"platformer")==0) c->mode=HENKA_CONTROLLER2D_PLATFORMER;
+    else if (strcmp(argv[5],"topdown")==0) c->mode=HENKA_CONTROLLER2D_TOP_DOWN;
     else return false;
-    henka_controller2d_config* c=&p.controller;
     uint64_t mask,coyote,buffer;
     if (!parse_real(argv[6],&c->half.x) || !parse_real(argv[7],&c->half.y) ||
         !parse_real(argv[8],&c->speed) || !parse_real(argv[9],&c->acceleration) ||
@@ -149,8 +162,18 @@ static bool parse_player(int argc,char** argv,henka_scene_document_player2d* out
         !parse_real(argv[12],&c->terminal_speed) || !parse_uint(argv[13],UINT32_MAX,&mask) ||
         !parse_uint(argv[14],120U,&coyote) || !parse_uint(argv[15],120U,&buffer)) return false;
     c->mask=(uint32_t)mask;c->coyote_ticks=(uint32_t)coyote;c->buffer_ticks=(uint32_t)buffer;
+    return henka_controller2d_validate_config(c)==HENKA_SUCCESS;
+}
+static bool parse_player(int argc,char** argv,henka_scene_document_player2d* out)
+{
+    if (argc!=17 && argc!=19) return false;
+    henka_scene_document_player2d p=*out;
+    p.enabled=true;
+    if (!parse_controller_config(argv,&p.controller)) return false;
     if (strcmp(argv[16],"follow")==0) p.follow_camera=true;
-    else if (strcmp(argv[16],"fixed")!=0) return false;
+    else if (strcmp(argv[16],"fixed")==0) p.follow_camera=false;
+    else return false;
+    memset(p.animation_path,0,sizeof(p.animation_path));p.initial_state=0;
     if (argc==19)
     {
         const size_t length=strlen(argv[17]);
@@ -158,9 +181,6 @@ static bool parse_player(int argc,char** argv,henka_scene_document_player2d* out
             !p.initial_state) return false;
         memcpy(p.animation_path,argv[17],length+1U);
     }
-    if (henka_controller2d_validate_config(c)!=HENKA_SUCCESS) return false;
-    p.camera_profile_enabled=out->camera_profile_enabled;
-    p.camera_profile=out->camera_profile;
     *out=p;return true;
 }
 
@@ -292,6 +312,20 @@ static henka_result validate_presentation_set(const henka_scene_document* doc)
     return HENKA_SUCCESS;
 }
 
+static henka_result check_physics(const henka_scene_document* document,const char* root,bool print)
+{
+    henka_world2d* world=calloc(1U,sizeof(*world));
+    if (!world) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_world2d_config config;
+    bool has_world=false;
+    henka_result r=henka_scene_document2d_prepare_initial_physics(document,root,world,&config,&has_world);
+    if (r==HENKA_SUCCESS && print)
+        printf("Physics bindings valid: initial world %s; bodies %zu; joints %zu\n",
+            has_world?"present":"absent",world->body_count,world->joint_count);
+    free(world);
+    return r;
+}
+
 int main(int argc,char** argv)
 {
     if (!setlocale(LC_NUMERIC,"C") || argc<4 || !argv[1][0] || !argv[2][0]) {usage();return 2;}
@@ -301,9 +335,11 @@ int main(int argc,char** argv)
     if (r==HENKA_SUCCESS) r=henka_scene_document_load_file(original,root,path);
     if (r!=HENKA_SUCCESS) goto cleanup;
     if (strcmp(argv[3],"inspect")==0 && argc==4) {inspect(original);goto cleanup;}
+    if (strcmp(argv[3],"physics-check")==0 && argc==4) {r=check_physics(original,root,true);goto cleanup;}
     uint64_t id=0;
     henka_scene_document_object object=henka_scene_document_object_default();
     const bool add_group=strcmp(argv[3],"group-add")==0;
+    const bool physics_switch=strcmp(argv[3],"physics-world")==0 || strcmp(argv[3],"physics-off")==0;
     if (add_group)
     {
         if (argc!=7 || !argv[4][0] || strlen(argv[4])>=sizeof(object.name) ||
@@ -337,6 +373,33 @@ int main(int argc,char** argv)
             {r=HENKA_ERROR_INVALID_STATE;goto cleanup;}
         }
     }
+    else if (strcmp(argv[3],"physics-world")==0 && argc==8 && object.player2d.enabled)
+    {
+        uint64_t layer;
+        const size_t length=strlen(argv[5]);
+        if (!length || length>=sizeof(object.player2d.physics_world_path) ||
+            !parse_uint(argv[6],UINT32_MAX,&layer) ||
+            !parse_real(argv[7],&object.player2d.collision_friction))
+        {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
+        memcpy(object.player2d.physics_world_path,argv[5],length+1U);
+        object.player2d.collision_layer=(uint32_t)layer;
+    }
+    else if (strcmp(argv[3],"physics-off")==0 && argc==5 && object.player2d.enabled)
+    {
+        memset(object.player2d.physics_world_path,0,sizeof(object.player2d.physics_world_path));
+        object.player2d.collision_layer=0;object.player2d.collision_friction=0;
+    }
+    else if (strcmp(argv[3],"controller")==0 && argc==18)
+    {
+        uint64_t layer;
+        henka_scene_document_controller2d a={0};a.enabled=true;
+        if (!parse_controller_config(argv,&a.config) || !parse_uint(argv[16],UINT32_MAX,&layer) ||
+            !parse_real(argv[17],&a.collision_friction))
+        {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
+        a.collision_layer=(uint32_t)layer;object.controller2d=a;
+    }
+    else if (strcmp(argv[3],"controller-off")==0 && argc==5 && object.controller2d.enabled)
+        object.controller2d=(henka_scene_document_controller2d){0};
     else if (strcmp(argv[3],"camera")==0 && parse_camera(argc,argv,&object.player2d)) {}
     else if (strcmp(argv[3],"camera-default")==0 && argc==5 && object.player2d.enabled)
     {
@@ -388,7 +451,29 @@ int main(int argc,char** argv)
     if (r==HENKA_SUCCESS) r=henka_scene_document_copy(candidate,original);
     if (r==HENKA_SUCCESS) r=add_group?henka_scene_document_add_object(candidate,&object,&id):
         henka_scene_document_set_object(candidate,&object);
+    /* Coupling is a scene-wide opt-in. A switch is one transaction:
+     * existing nonzero per-controller settings are retained when coupled;
+     * newly coupled controllers inherit the selected default layer/friction.
+     * Switching off clears all coupling settings, not the controller role. */
+    if (r==HENKA_SUCCESS && physics_switch)
+        for (size_t i=0;i<henka_scene_document_get_object_count(candidate);++i)
+        {
+            henka_scene_document_object other;
+            r=henka_scene_document_get_object_at(candidate,i,&other);
+            if (r!=HENKA_SUCCESS) break;
+            if (!other.controller2d.enabled) continue;
+            if (!object.player2d.collision_layer)
+            {other.controller2d.collision_layer=0;other.controller2d.collision_friction=0;}
+            else if (!other.controller2d.collision_layer)
+            {
+                other.controller2d.collision_layer=object.player2d.collision_layer;
+                other.controller2d.collision_friction=object.player2d.collision_friction;
+            }
+            r=henka_scene_document_set_object(candidate,&other);
+            if (r!=HENKA_SUCCESS) break;
+        }
     if (r==HENKA_SUCCESS) r=validate_presentation_set(candidate);
+    if (r==HENKA_SUCCESS) r=check_physics(candidate,root,false);
     bool equal=false;
     if (r==HENKA_SUCCESS) r=henka_scene_document_content_equal(original,candidate,&equal);
     if (r==HENKA_SUCCESS && !equal)

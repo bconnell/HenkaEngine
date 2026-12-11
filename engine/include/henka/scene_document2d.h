@@ -200,6 +200,15 @@ henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_co
  * The session copies the configuration and owns all simulation buffers. */
 henka_result henka_play2d_bind_world(henka_play2d* play,
     const henka_world2d* initial,const henka_world2d_config* config);
+/* Headless authored-physics preflight, shared by Play and authoring tools.
+ * Reads the confined initial H2PW asset, if present; resolves stable body
+ * IDs, substitutes canonical document poses, validates controller roles,
+ * coupling, tick configuration and initial-state invariants. A document
+ * without a physics asset returns has_world=false and empty outputs.
+ * Output values remain unchanged on failure. Tile/atlas availability and
+ * geometry-dependent Play acceptance still require the real projection. */
+henka_result henka_scene_document2d_prepare_initial_physics(const henka_scene_document* document,
+    const char* root,henka_world2d* initial,henka_world2d_config* config,bool* has_world);
 /* Read-only committed snapshot, valid until the next successful tick or
  * destruction. NULL means no bound world. Do not retain across a tick. */
 const henka_world2d* henka_play2d_world(const henka_play2d* play);
