@@ -80,7 +80,7 @@ static henka_result document2d_actor_create(henka_scene_document2d* p,const henk
     if (p->actor_count>=HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES) return HENKA_ERROR_LIMIT;
     document2d_actor a={0};
     a.id=o->id;a.entity=entity;a.initial_state=o->animation2d_initial_state;a.flags=o->animation2d_flags;
-    a.status.object=o->id;
+    a.status.object=o->id;a.status.flags=a.flags;
     henka_result r=henka_scene_get_entity_sprite2d(p->scene,entity,&a.original);
     if (r==HENKA_SUCCESS) r=document2d_graph_resolve(p,root,o->animation2d_path,&a.asset);
     henka_scene_sprite2d sprite;
@@ -107,4 +107,69 @@ henka_result henka_scene_document2d_animation_status(const henka_scene_document2
     for (size_t i=0;i<p->actor_count;++i)
         if (p->actors[i].id==object) {*out=p->actors[i].status;return HENKA_SUCCESS;}
     return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+/* Exact semantic equality, not native-struct padding or path alone. */
+static bool document2d_graph_equal(const document2d_graph_asset* a,const document2d_graph_asset* b)
+{
+    if (strcmp(a->path,b->path)!=0 || a->graph.state_count!=b->graph.state_count ||
+        a->graph.transition_count!=b->graph.transition_count) return false;
+    for (size_t i=0;i<a->graph.state_count;++i)
+    {
+        const henka_animation2d_state_def* x=&a->graph.states[i],*y=&b->graph.states[i];
+        if (x->id!=y->id || x->frame_count!=y->frame_count || x->playback!=y->playback) return false;
+        for (size_t j=0;j<x->frame_count;++j)
+            if (x->frames[j].region_id!=y->frames[j].region_id ||
+                x->frames[j].duration_ticks!=y->frames[j].duration_ticks) return false;
+    }
+    for (size_t i=0;i<a->graph.transition_count;++i)
+    {
+        const henka_animation2d_transition* x=&a->graph.transitions[i],*y=&b->graph.transitions[i];
+        if (x->from_id!=y->from_id || x->to_id!=y->to_id || x->minimum_ticks!=y->minimum_ticks ||
+            x->required_flags!=y->required_flags || x->forbidden_flags!=y->forbidden_flags ||
+            x->priority!=y->priority || x->require_finished!=y->require_finished) return false;
+    }
+    return true;
+}
+
+static henka_result document2d_prepare_actors(const henka_scene_document2d* p,bool reset,
+    const henka_play2d_animation_input* inputs,size_t count,
+    henka_document2d_animation_status* statuses,henka_scene_frame2d_sprite_update* updates)
+{
+    if (count>p->actor_count || (count && !inputs) || (reset && count)) return HENKA_ERROR_INVALID_ARGUMENT;
+    uint32_t flags[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    for (size_t i=0;i<p->actor_count;++i) flags[i]=reset?p->actors[i].flags:p->actors[i].status.flags;
+    for (size_t i=0;i<count;++i)
+    {
+        for (size_t j=0;j<i;++j)
+            if (inputs[i].object==inputs[j].object) return HENKA_ERROR_INVALID_ARGUMENT;
+        size_t j=0;
+        while (j<p->actor_count && p->actors[j].id!=inputs[i].object) ++j;
+        if (j==p->actor_count) return HENKA_ERROR_INVALID_ARGUMENT;
+        flags[j]=inputs[i].flags;
+    }
+    for (size_t i=0;i<p->actor_count;++i)
+    {
+        const document2d_actor* actor=&p->actors[i];
+        henka_document2d_animation_status next=actor->status;
+        next.flags=flags[i];next.event=(henka_sprite2d_event){0};next.event_count=0;
+        henka_scene_sprite2d sprite=actor->original;
+        henka_result r;
+        if (reset)
+            r=document2d_graph_start(actor->asset,&actor->original,actor->initial_state,&next.animation,&next.step,&sprite);
+        else
+        {
+            r=henka_animation2d_step(&actor->asset->graph,&actor->status.animation,next.flags,1U,
+                &next.event,1U,&next.event_count,&next.animation,&next.step);
+            if (r==HENKA_SUCCESS) r=document2d_graph_region(&actor->original,next.step.sample.region_id,&sprite);
+        }
+        if (r!=HENKA_SUCCESS) return r;
+        statuses[i]=next;updates[i]=(henka_scene_frame2d_sprite_update){actor->entity,sprite};
+    }
+    return HENKA_SUCCESS;
+}
+
+static void document2d_publish_actors(henka_scene_document2d* p,const henka_document2d_animation_status* statuses)
+{
+    for (size_t i=0;i<p->actor_count;++i) p->actors[i].status=statuses[i];
 }

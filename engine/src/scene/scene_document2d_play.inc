@@ -262,7 +262,8 @@ henka_result henka_play2d_create(const henka_scene_document* document,
     *out=p;return HENKA_SUCCESS;
 }
 
-henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
+henka_result henka_play2d_step_with_animation_inputs(henka_play2d* p,henka_controller2d_input input,
+    const henka_play2d_animation_input* animation_inputs,size_t animation_count)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
     if (p->status.tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
@@ -316,13 +317,18 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
     r=play_particle_candidate(p,next.tick+1U,events,&next.animation_step,active,epochs);
     if (r!=HENKA_SUCCESS) return r;
-    r=henka_scene_apply_player2d_frame(scene,p->entity,&transform,&sprite,follow);
+    henka_document2d_animation_status actor_statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    henka_scene_frame2d_sprite_update actor_updates[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    r=document2d_prepare_actors(p->projection,false,animation_inputs,animation_count,actor_statuses,actor_updates);
+    if (r!=HENKA_SUCCESS) return r;
+    r=henka_scene_apply_2d_frame(scene,p->entity,&transform,&sprite,follow,actor_updates,p->projection->actor_count);
     if (r!=HENKA_SUCCESS) return r;
     uint64_t* old_overlaps=p->overlaps;
     p->overlaps=p->next_overlaps;p->next_overlaps=old_overlaps;p->overlap_count=overlaps;
     henka_play2d_trigger_event* old_events=p->events;
     p->events=p->next_events;p->next_events=old_events;p->event_count=events;
     ++next.tick;
+    document2d_publish_actors(p->projection,actor_statuses);
     for (size_t i=0;i<p->projection->emitter_count;++i)
     {
         p->projection->emitters[i].active=active[i];p->projection->emitters[i].epoch=epochs[i];
@@ -331,4 +337,9 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     p->continuous_camera=continuous;
     p->status=next;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
+{
+    return henka_play2d_step_with_animation_inputs(p,input,NULL,0U);
 }

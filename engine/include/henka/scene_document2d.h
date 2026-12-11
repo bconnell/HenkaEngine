@@ -59,6 +59,7 @@ bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projectio
 #define HENKA_SCENE_DOCUMENT2D_MAX_GRAPH_TRANSITIONS 16384U
 typedef struct henka_document2d_animation_status {
     henka_scene_document_id object;
+    uint32_t flags;
     henka_animation2d_state animation;
     henka_animation2d_step_result step;
     uint64_t event_count;
@@ -76,6 +77,14 @@ henka_result henka_scene_document2d_animation_status(const henka_scene_document2
 bool henka_scene_document2d_has_particles(const henka_scene_document2d* projection);
 uint64_t henka_scene_document2d_particle_tick(const henka_scene_document2d* projection);
 henka_result henka_scene_document2d_set_particle_tick(henka_scene_document2d* projection,uint64_t tick);
+/* Advance/reset the shared inspection effect and animation clock. Direct
+ * particle seeking cannot change the clock when graph actors are present.
+ * Restore copies an exactly matching prior preview timeline into a freshly
+ * built edit candidate; changed graph content rejects the restore. */
+henka_result henka_scene_document2d_step_preview(henka_scene_document2d* projection);
+henka_result henka_scene_document2d_reset_preview(henka_scene_document2d* projection);
+henka_result henka_scene_document2d_restore_preview(henka_scene_document2d* projection,
+    const henka_scene_document2d* prior);
 /* Borrow the immutable authored lighting snapshot; NULL is unlit. Requires
  * one ambient object when lighting objects exist. Hidden ambient disables
  * the effect; hidden point lights and blockers are omitted. */
@@ -156,5 +165,14 @@ henka_result henka_play2d_resize(henka_play2d* play,henka_camera2d_viewport view
  * clip boundary event; transition entry remains in animation_step.
  * No script dispatch yet. */
 henka_result henka_play2d_step(henka_play2d* play,henka_controller2d_input input);
+/* Optional sparse per-actor condition updates at the same tick boundary.
+ * Duplicate/unknown object IDs reject the whole tick. Flags persist in
+ * runtime until changed and are never saved to the authoring document. */
+typedef struct henka_play2d_animation_input {
+    henka_scene_document_id object;
+    uint32_t flags;
+} henka_play2d_animation_input;
+henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_controller2d_input input,
+    const henka_play2d_animation_input* animation_inputs,size_t count);
 
 #endif

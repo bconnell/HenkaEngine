@@ -428,11 +428,67 @@ static henka_result document2d_preflight_particles(const henka_scene_document2d*
 henka_result henka_scene_document2d_set_particle_tick(henka_scene_document2d* p,uint64_t tick)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (p->particle_play_mode) return HENKA_ERROR_INVALID_STATE;
+    if (p->particle_play_mode || (p->actor_count && tick!=p->particle_tick)) return HENKA_ERROR_INVALID_STATE;
     size_t n;
     const henka_result r=document2d_preflight_particles(p,tick,&n);
     if (r==HENKA_SUCCESS) p->particle_tick=tick;
     return r;
+}
+
+static henka_result document2d_preview_frame(henka_scene_document2d* p,bool reset)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->particle_play_mode) return HENKA_ERROR_INVALID_STATE;
+    if (!reset && p->particle_tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
+    const uint64_t tick=reset?0U:p->particle_tick+1U;
+    size_t count;
+    henka_result r=document2d_preflight_particles(p,tick,&count);
+    henka_document2d_animation_status statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    henka_scene_frame2d_sprite_update updates[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    if (r==HENKA_SUCCESS) r=document2d_prepare_actors(p,reset,NULL,0U,statuses,updates);
+    if (r==HENKA_SUCCESS) r=henka_scene_apply_2d_frame(p->scene,HENKA_INVALID_ENTITY,NULL,NULL,NULL,updates,p->actor_count);
+    if (r!=HENKA_SUCCESS) return r;
+    document2d_publish_actors(p,statuses);p->particle_tick=tick;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document2d_step_preview(henka_scene_document2d* p)
+{
+    return document2d_preview_frame(p,false);
+}
+
+henka_result henka_scene_document2d_reset_preview(henka_scene_document2d* p)
+{
+    return document2d_preview_frame(p,true);
+}
+
+henka_result henka_scene_document2d_restore_preview(henka_scene_document2d* p,const henka_scene_document2d* prior)
+{
+    if (!p || !prior || p==prior) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->particle_play_mode || prior->particle_play_mode || p->actor_count!=prior->actor_count)
+        return HENKA_ERROR_INVALID_STATE;
+    henka_document2d_animation_status statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    henka_scene_frame2d_sprite_update updates[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
+    for (size_t i=0;i<p->actor_count;++i)
+    {
+        const document2d_actor* a=&p->actors[i];
+        size_t j=0;
+        while (j<prior->actor_count && prior->actors[j].id!=a->id) ++j;
+        if (j==prior->actor_count) return HENKA_ERROR_INVALID_STATE;
+        const document2d_actor* old=&prior->actors[j];
+        if (a->initial_state!=old->initial_state || a->flags!=old->flags ||
+            !document2d_graph_equal(a->asset,old->asset)) return HENKA_ERROR_INVALID_STATE;
+        henka_scene_sprite2d sprite=a->original;
+        const henka_result r=document2d_graph_region(&a->original,old->status.step.sample.region_id,&sprite);
+        if (r!=HENKA_SUCCESS) return r;
+        statuses[i]=old->status;updates[i]=(henka_scene_frame2d_sprite_update){a->entity,sprite};
+    }
+    size_t count;
+    henka_result r=document2d_preflight_particles(p,prior->particle_tick,&count);
+    if (r==HENKA_SUCCESS) r=henka_scene_apply_2d_frame(p->scene,HENKA_INVALID_ENTITY,NULL,NULL,NULL,updates,p->actor_count);
+    if (r!=HENKA_SUCCESS) return r;
+    document2d_publish_actors(p,statuses);p->particle_tick=prior->particle_tick;
+    return HENKA_SUCCESS;
 }
 
 /* Camera changes preflight all presentation-only offsets and repetitions
