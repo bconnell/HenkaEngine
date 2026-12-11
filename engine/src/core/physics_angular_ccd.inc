@@ -219,7 +219,7 @@ static henka_result physics_angular_cast(const henka_physics_body_state* a,const
         r=physics_angular_envelope(&x,&y,ax,by,surface_budget,supported,&found,&envelope);
         if (r!=HENKA_SUCCESS || !*supported) return r;
         if (!found) continue;
-        if (ax+by<=HENKA_PHYSICS_ANGULAR_SKIN)
+        if (1.7320508075688773*(ax+by)<=HENKA_PHYSICS_ANGULAR_SKIN)
         {
             /* The unresolved interval encloses at most the declared
              * point displacement. The envelope is a conservative

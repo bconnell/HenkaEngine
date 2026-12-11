@@ -3902,6 +3902,12 @@ static henka_result henka_physics_simulate_candidate(
         {
             double angular_speed;
             double angular_delta;
+            if (world->angular_collision &&
+                ((body->state.collider.shape==HENKA_PHYSICS_SHAPE_BOX &&
+                  physics_angular_length(body->state.angular_velocity)>0) ||
+                 (body->state.collider.shape==HENKA_PHYSICS_SHAPE_CAPSULE &&
+                  (body->state.angular_velocity.x!=0 || body->state.angular_velocity.z!=0))))
+                return HENKA_ERROR_INVALID_STATE;
             if (!world->continuous_collision && !henka_physics_try_add_scaled_vec3(
                     body->state.transform.position,
                     body->state.linear_velocity,
