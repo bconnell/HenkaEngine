@@ -68,6 +68,18 @@ static int test_particles(void)
     source.world.position.x=0;
     again[0].entity_id=99;
     CHECK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,1,&m)==HENKA_ERROR_LIMIT && m==6 && again[0].entity_id==99);
+    henka_particle2d_config trail=c;
+    trail.delay_ticks=0;trail.interval_ticks=1;trail.burst_count=1;trail.lifetime_ticks=3;
+    trail.duration_ticks=0;trail.velocity_min=trail.velocity_max=(henka_vec2){0,0};
+    trail.acceleration=(henka_vec2){0,0};
+    henka_particle2d_birth_origin history[3]={{3,{30,0},true},{1,{10,0},true},{2,{20,0},true}};
+    source.world.position.x=30;
+    OK(henka_particle2d_sample_history(&trail,&source,4,history,3,items,128,&n));
+    CHECK(n==3 && items[0].world.position.x==10 && items[1].world.position.x==20 && items[2].world.position.x==30);
+    history[1].valid=false;again[0].entity_id=99;
+    CHECK(henka_particle2d_sample_history(&trail,&source,4,history,3,again,128,&m)==HENKA_ERROR_INVALID_STATE &&
+        again[0].entity_id==99);
+    source.world.position.x=0;
     c.burst_count=128;
     CHECK(henka_particle2d_validate(&c,&m)==HENKA_ERROR_LIMIT);
     c.burst_count=2;c.start_scale=NAN;

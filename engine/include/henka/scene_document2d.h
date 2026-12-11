@@ -315,4 +315,10 @@ henka_result henka_play2d_attach_presentation(henka_play2d* play,henka_scene_doc
  * exceed the light radius. Runtime-only, no authored scene mutation. */
 henka_result henka_play2d_light_softness(henka_play2d* play,henka_scene_document_id light,float radius);
 
+/* Use world-space birth origins instead of attached-space translation for
+ * a presentation-attached emitter. Opt in before tick one. The session
+ * allocates only its maximum live birth groups; failed ticks never publish
+ * a birth. Restarting a finite effect replaces its previous instances. */
+henka_result henka_play2d_particle_world_space(henka_play2d* play,henka_scene_document_id emitter);
+
 #endif

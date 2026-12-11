@@ -88,14 +88,17 @@ static henka_result particle(const henka_particle2d_config* c,const henka_sprite
     *out=next;return HENKA_SUCCESS;
 }
 
-henka_result henka_particle2d_sample(const henka_particle2d_config* c,const henka_sprite2d_item* source,
-    uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required)
+static henka_result particle_sample(const henka_particle2d_config* c,const henka_sprite2d_item* source,
+    uint64_t tick,const henka_particle2d_birth_origin* history,size_t history_capacity,
+    henka_sprite2d_item* items,size_t capacity,size_t* required)
 {
     size_t maximum;
     if (!required || (!items && capacity) || capacity>HENKA_PARTICLE2D_MAX_LIVE ||
+        (!history && history_capacity) || history_capacity>HENKA_PARTICLE2D_MAX_LIVE ||
         henka_sprite2d_validate_item(source)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r=henka_particle2d_validate_source(c,source,&maximum);
     if (r!=HENKA_SUCCESS) return r;
+    if (history && history_capacity<maximum/c->burst_count) return HENKA_ERROR_LIMIT;
     if (!source->visible || source->tint.w==0 || tick<=c->delay_ticks)
     {*required=0;return HENKA_SUCCESS;}
     const uint64_t elapsed=tick-(uint64_t)c->delay_ticks-1U;
@@ -120,11 +123,18 @@ henka_result henka_particle2d_sample(const henka_particle2d_config* c,const henk
         size_t at=0;
         for (uint64_t k=0;k<groups;++k)
         {
-            const uint64_t birth=(first+k)*c->interval_ticks;
+            const uint64_t group=first+k,birth=group*c->interval_ticks;
+            henka_scene2d_transform birth_pose=origin;
+            if (history)
+            {
+                const henka_particle2d_birth_origin* entry=&history[group%history_capacity];
+                if (!entry->valid || entry->group!=group) return HENKA_ERROR_INVALID_STATE;
+                birth_pose.position=entry->position;
+            }
             for (uint32_t j=0;j<c->burst_count;++j)
             {
                 henka_sprite2d_item next;
-                r=particle(c,source,&origin,birth,j,elapsed-birth,&next);
+                r=particle(c,source,&birth_pose,birth,j,elapsed-birth,&next);
                 if (r!=HENKA_SUCCESS) return r;
                 if (pass) items[at]=next;
                 ++at;
@@ -132,4 +142,19 @@ henka_result henka_particle2d_sample(const henka_particle2d_config* c,const henk
         }
     }
     *required=n;return HENKA_SUCCESS;
+}
+
+
+henka_result henka_particle2d_sample(const henka_particle2d_config* c,const henka_sprite2d_item* source,
+    uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required)
+{
+    return particle_sample(c,source,tick,NULL,0,items,capacity,required);
+}
+
+henka_result henka_particle2d_sample_history(const henka_particle2d_config* c,const henka_sprite2d_item* source,
+    uint64_t tick,const henka_particle2d_birth_origin* history,size_t history_capacity,
+    henka_sprite2d_item* items,size_t capacity,size_t* required)
+{
+    if (!history || !history_capacity) return HENKA_ERROR_INVALID_ARGUMENT;
+    return particle_sample(c,source,tick,history,history_capacity,items,capacity,required);
 }

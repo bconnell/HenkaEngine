@@ -253,6 +253,21 @@ henka_result henka_particle2d_validate_source(const henka_particle2d_config* con
 henka_result henka_particle2d_sample(const henka_particle2d_config* config,
     const henka_sprite2d_item* source,uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required);
 
+/* Optional world-space birth positions. A caller-owned bounded ring
+ * stores one position per live birth group (group = elapsed/interval).
+ * A ring slot is valid only when its group matches exactly. Capacity must
+ * cover the maximum simultaneous groups; arrays are disjoint. Missing
+ * active origins reject sampling without publishing output. */
+typedef struct henka_particle2d_birth_origin {
+    uint64_t group;
+    henka_vec2 position;
+    bool valid;
+} henka_particle2d_birth_origin;
+henka_result henka_particle2d_sample_history(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,uint64_t tick,
+    const henka_particle2d_birth_origin* history,size_t history_capacity,
+    henka_sprite2d_item* items,size_t capacity,size_t* required);
+
 /* Bounded linear-light XY illumination. Layer ranges select receivers;
  * shadow masks select opaque world-space rectangle blockers independently
  * of render order. NULL lighting is the existing unlit presentation.
