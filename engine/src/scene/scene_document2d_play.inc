@@ -1289,7 +1289,7 @@ static henka_result play_clip_convex_path(const henka_play2d* p,size_t at,bool d
             if (initial.separation<=0.0001f)
             {
                 const double inward=(double)delta.x*normal.x+(double)delta.y*normal.y;
-                if (inward<=0.0000001) continue;
+                if (inward<=0.000001) continue;
                 target.x=(float)(motion->start.x+delta.x-inward*normal.x+travel.x);
                 target.y=(float)(motion->start.y+delta.y-inward*normal.y+travel.y);
                 /* Float rounding on an oblique contact can retain a tiny
@@ -1306,7 +1306,11 @@ static henka_result play_clip_convex_path(const henka_play2d* p,size_t at,bool d
                 if (r!=HENKA_SUCCESS) return r;
                 if (!hit.hit) continue;
                 normal=hit.manifold.normal;
-                const double fraction=fmax(0.0,hit.time/w->config.dt-0.000001);
+                /* Back off by a spatial distance rather than only a time
+                   fraction, avoiding repeated casts into the same contact skin. */
+                const double inward=(double)delta.x*normal.x+(double)delta.y*normal.y;
+                const double backoff=inward>1e-12?fmax(0.000001,0.00008/inward):1.0;
+                const double fraction=fmax(0.0,hit.time/w->config.dt-backoff);
                 target=(henka_vec2){(float)(motion->start.x+delta.x*fraction+travel.x),
                     (float)(motion->start.y+delta.y*fraction+travel.y)};
                 if (target.x==motion->target.x && target.y==motion->target.y)
@@ -1346,7 +1350,7 @@ static henka_result play_validate_kinematic_paths(const henka_play2d* p,
             {
                 const double inward=((double)proxy.velocity.x-b->velocity.x)*initial.normal.x+
                     ((double)proxy.velocity.y-b->velocity.y)*initial.normal.y;
-                if (inward<=0.00001) continue;
+                if (inward*w->config.dt<=0.000001) continue;
                 return HENKA_ERROR_LIMIT;
             }
             henka_world2d_cast_result hit;

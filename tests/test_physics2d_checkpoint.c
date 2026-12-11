@@ -109,6 +109,9 @@ int main(void)
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
     CHECK(decoded.bodies[0].kinematic && decoded.bodies[0].velocity.x==3 &&
         decoded.bodies[0].angular_velocity==1);
+    memcpy(again,bytes,n);again[4]=3U;repair_crc(again,n);
+    OK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored));
+    CHECK(decoded.bodies[0].kinematic && !decoded.bodies[0].one_way);
     memcpy(again,bytes,n);again[4]=2U;repair_crc(again,n);
     saved=decoded;
     CHECK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored)==HENKA_ERROR_ASSET_SOURCE);

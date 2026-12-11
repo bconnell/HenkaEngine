@@ -1387,6 +1387,15 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 if (!allowed[i][j] || !w2_oneway_pair(a,b)) continue;
+                if (!w2_candidate(a,b,travel))
+                {
+                    /* A disjoint swept bound cannot contact this face, but a
+                       descent below it must still invalidate later capture. */
+                    w2_contact end;
+                    (void)w2_oneway_measure(a,b,travel,&end);
+                    if (end.gap<-W2_SKIN) allowed[i][j]=false;
+                    continue;
+                }
                 bool crossed,hit;double time=0.0;
                 henka_result r=w2_oneway_cast(a,b,travel,&crossed,&hit,&time);
                 if (r!=HENKA_SUCCESS) return r;
