@@ -20,14 +20,17 @@ typedef struct henka_sprite2d_submission {
     size_t batch_count;
     const henka_sprite2d_texture_binding* textures;
     size_t texture_count;
+    const henka_light2d_frame* lighting; /* Optional immutable borrowed frame. */
 } henka_sprite2d_submission;
 
 /* One-shot main viewport presentation before UI, replacing 3D for that frame.
  * Descriptor copied; arrays and textures borrowed until frame completion.
  * Submit from update, keep data and atlas payloads unchanged until completion,
- * or cancel with NULL. Managed atlases are pinned in the frame residency scope
- * and drawn before residency requests may replace their payload. Only unlit
- * material_key=0 and the current RGBA8 backend are supported. Pending
+ * or cancel with NULL. The optional lighting frame has the same lifetime.
+ * Managed atlases are pinned in the frame residency scope
+ * and drawn before residency requests may replace their payload. Only
+ * material_key=0 and the current RGBA8 backend are supported; optional
+ * frame lighting is evaluated in linear RGB per fragment. Pending
  * submissions cannot be overwritten. */
 henka_result henka_engine_submit_sprites2d(
     henka_engine* engine, const henka_sprite2d_submission* submission);
@@ -46,6 +49,13 @@ henka_result henka_engine_submit_sprite_items2d(henka_engine* engine,
     const henka_camera* camera,const henka_sprite2d_item* items,size_t count,
     henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
     const henka_sprite2d_texture_binding* textures,size_t texture_count);
+
+/* Same checked snapshot submission with optional per-fragment lighting.
+ * Lighting is borrowed through frame end, just like the texture table. */
+henka_result henka_engine_submit_sprite_items2d_lit(henka_engine* engine,
+    const henka_camera* camera,const henka_sprite2d_item* items,size_t count,
+    henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
+    const henka_sprite2d_texture_binding* textures,size_t texture_count,const henka_light2d_frame* lighting);
 
 /* Collect the scene's canonical sprite components using its current camera
  * and engine viewport, prepare sorted draws and queue a one-shot frame.
