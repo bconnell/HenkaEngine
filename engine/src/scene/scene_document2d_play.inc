@@ -6,6 +6,9 @@ typedef struct document2d_play_world
     henka_world2d committed,candidate,scratch;
     size_t authored_count;
     henka_entity entities[HENKA_WORLD2D_MAX_BODIES];
+    bool proxy[HENKA_WORLD2D_MAX_BODIES];
+    size_t proxy_slots[HENKA_PLAY2D_MAX_CONTROLLERS+1U];
+    bool coupled;
 } document2d_play_world;
 
 typedef struct document2d_controller_triggers
@@ -597,7 +600,7 @@ static henka_result play_attachment_candidates(const henka_play2d* p,const henka
 henka_result henka_play2d_bind_world(henka_play2d* p,const henka_world2d* initial,
     const henka_world2d_config* config)
 {
-    if (!p || !initial || !config || !initial->body_count || initial->tick ||
+    if (!p || !initial || !config || initial->tick ||
         initial->contact_count || initial->event_count || initial->warm_count || initial->warm_dt!=0.0f ||
         config->dt!=1.0f/(float)HENKA_PLAY2D_HZ) return HENKA_ERROR_INVALID_ARGUMENT;
     if (p->status.tick || p->world) return HENKA_ERROR_INVALID_STATE;
@@ -670,7 +673,23 @@ henka_result henka_play2d_world_impulse(henka_play2d* p,uint64_t id,henka_vec2 i
     return henka_world2d_add_impulse(&p->world->committed,id,impulse,offset);
 }
 
-static henka_result play_world_candidate(henka_play2d* p,henka_scene_frame2d_pose_update* poses,size_t* count)
+henka_result henka_play2d_world_set_kinematic_velocity(henka_play2d* p,uint64_t id,
+    henka_vec2 velocity,float angular_velocity)
+{
+    if (!p || !p->world || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<p->world->committed.body_count;++i)
+        if (p->world->committed.bodies[i].id==id && p->world->proxy[i])
+            return HENKA_ERROR_INVALID_STATE;
+    return henka_world2d_set_kinematic_velocity(&p->world->committed,id,velocity,angular_velocity);
+}
+
+static bool play_pair_masks(const henka_world2d_body* a,const henka_world2d_body* b)
+{
+    return (a->layer&b->mask)!=0U && (b->layer&a->mask)!=0U;
+}
+
+static henka_result play_world_candidate(henka_play2d* p,const henka_physics2d_linear_motion* motions,
+    henka_scene_frame2d_pose_update* poses,size_t* count)
 {
     *count=0U;
     document2d_play_world* w=p->world;
@@ -680,6 +699,19 @@ static henka_result play_world_candidate(henka_play2d* p,henka_scene_frame2d_pos
     for (size_t i=0;i<w->candidate.body_count;++i)
     {
         if (w->entities[i]==HENKA_INVALID_ENTITY) continue;
+        if (w->proxy[i])
+        {
+            size_t at=0;
+            while (at<=p->controller_count && w->proxy_slots[at]!=i) ++at;
+            if (!motions || at>p->controller_count) return HENKA_ERROR_INVALID_STATE;
+            henka_world2d_body* b=&w->candidate.bodies[i];
+            if (b->position.x!=motions[at].start.x || b->position.y!=motions[at].start.y)
+                return HENKA_ERROR_INVALID_STATE;
+            b->velocity=(henka_vec2){(motions[at].target.x-motions[at].start.x)/w->config.dt,
+                (motions[at].target.y-motions[at].start.y)/w->config.dt};
+            b->angular_velocity=0;
+            continue;
+        }
         henka_transform transform;
         henka_result r=henka_scene_get_entity_local_transform(p->projection->scene,w->entities[i],&transform);
         if (r==HENKA_SUCCESS) r=henka_scene2d_transform_decode(&transform,&planar[i]);
@@ -693,10 +725,39 @@ static henka_result play_world_candidate(henka_play2d* p,henka_scene_frame2d_pos
     }
     henka_result r=henka_world2d_step(&w->candidate,&w->scratch,&w->config);
     if (r!=HENKA_SUCCESS) return r;
+    if (w->coupled)
+    {
+        for (size_t i=0;i<=p->controller_count;++i)
+        {
+            henka_world2d_body* b=&w->candidate.bodies[w->proxy_slots[i]];
+            const henka_vec2 target=motions[i].target;
+            /* A float integration split by CCD can differ by a few ulps.
+             * The swept endpoint is the canonical controller position.
+             * Snap only within a small tolerance, then recheck geometry. */
+            if (fabsf(b->position.x-target.x)>0.0005f || fabsf(b->position.y-target.y)>0.0005f)
+                return HENKA_ERROR_NUMERIC_RANGE;
+            b->position=target;
+        }
+        for (size_t i=0;i<w->candidate.body_count;++i)
+            for (size_t j=i+1;j<w->candidate.body_count;++j)
+            {
+                const henka_world2d_body *a=&w->candidate.bodies[i],*b=&w->candidate.bodies[j];
+                if ((!w->proxy[i] && !w->proxy[j]) || a->trigger || b->trigger ||
+                    !play_pair_masks(a,b)) continue;
+                /* Tile overlap is governed by the controller sweep, not
+                 * the proxy's solid contact constraint. */
+                if (w->entities[i]==HENKA_INVALID_ENTITY || w->entities[j]==HENKA_INVALID_ENTITY) continue;
+                henka_world2d_manifold hit;
+                r=henka_world2d_measure_contact(a,b,&hit);
+                if (r!=HENKA_SUCCESS) return r;
+                if (hit.separation < -0.002f) return HENKA_ERROR_LIMIT;
+            }
+    }
     for (size_t i=0;i<w->candidate.body_count;++i)
     {
         const henka_world2d_body* b=&w->candidate.bodies[i];
-        if (w->entities[i]==HENKA_INVALID_ENTITY || b->inverse_mass==0.0f) continue;
+        if (w->entities[i]==HENKA_INVALID_ENTITY || w->proxy[i] ||
+            (b->inverse_mass==0.0f && !b->kinematic)) continue;
         planar[i].position=b->position;planar[i].rotation_radians=b->angle;
         poses[*count].entity=w->entities[i];
         r=henka_scene2d_transform_encode(&planar[i],&poses[*count].transform);
@@ -718,7 +779,8 @@ henka_result henka_play2d_bind_controller(henka_play2d* p,henka_scene_document_i
     const henka_controller2d_config* config)
 {
     if (!p || !config) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (p->status.tick || play_find_controller(p,id)!=SIZE_MAX) return HENKA_ERROR_INVALID_STATE;
+    if (p->status.tick || p->dispatching || (p->world && p->world->coupled) ||
+        play_find_controller(p,id)!=SIZE_MAX) return HENKA_ERROR_INVALID_STATE;
     if (p->controller_count>=HENKA_PLAY2D_MAX_CONTROLLERS) return HENKA_ERROR_LIMIT;
     henka_result r=henka_controller2d_validate_config(config);
     if (r!=HENKA_SUCCESS) return r;
@@ -758,6 +820,82 @@ henka_result henka_play2d_bind_controller(henka_play2d* p,henka_scene_document_i
     while (at && p->controllers[at-1U].status.object>id)
     {p->controllers[at]=p->controllers[at-1U];--at;}
     p->controllers[at]=next;++p->controller_count;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_enable_coupled_physics(henka_play2d* p,
+    const henka_play2d_collision_binding* bindings,size_t count)
+{
+    if (!p || !bindings || count!=p->controller_count+1U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!p->world || p->world->coupled || p->status.tick || p->dispatching)
+        return HENKA_ERROR_INVALID_STATE;
+    document2d_play_world* w=p->world;
+    if (count>HENKA_WORLD2D_MAX_BODIES-w->committed.body_count) return HENKA_ERROR_LIMIT;
+    w->candidate=w->committed;
+    bool seen[HENKA_PLAY2D_MAX_CONTROLLERS+1U]={false};
+    for (size_t i=0;i<count;++i)
+    {
+        const henka_play2d_collision_binding* binding=&bindings[i];
+        if (!binding->layer || !isfinite(binding->friction) || binding->friction<0 || binding->friction>1)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        size_t at=0;
+        if (binding->object!=p->status.player)
+        {
+            const size_t actor=play_find_controller(p,binding->object);
+            if (actor==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+            at=actor+1U;
+        }
+        if (seen[at]) return HENKA_ERROR_INVALID_ARGUMENT;
+        seen[at]=true;
+        const henka_controller2d_config* config=at?&p->controllers[at-1U].config:&p->authored.controller;
+        const henka_vec2 position=at?p->controllers[at-1U].status.motion.position:p->status.motion.position;
+        henka_world2d_body body={0};
+        body.id=binding->object;body.position=position;body.layer=binding->layer;
+        body.mask=config->mask;body.kinematic=true;body.friction=binding->friction;
+        henka_result r=henka_world2d_box(config->half,&body.shape);
+        if (r!=HENKA_SUCCESS) return r;
+        w->candidate.bodies[w->candidate.body_count++]=body;
+    }
+    qsort(w->candidate.bodies,w->candidate.body_count,sizeof(w->candidate.bodies[0]),play_compare_bodies);
+    henka_result r=henka_world2d_validate(&w->candidate,&w->config);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_entity entities[HENKA_WORLD2D_MAX_BODIES]={0};
+    bool proxies[HENKA_WORLD2D_MAX_BODIES]={false};
+    size_t slots[HENKA_PLAY2D_MAX_CONTROLLERS+1U]={0};
+    for (size_t i=0;i<w->candidate.body_count;++i)
+    {
+        const uint64_t id=w->candidate.bodies[i].id;
+        size_t original=0;
+        while (original<w->committed.body_count && w->committed.bodies[original].id!=id) ++original;
+        if (original<w->committed.body_count) entities[i]=w->entities[original];
+        else
+        {
+            const size_t at=id==p->status.player?0U:play_find_controller(p,id)+1U;
+            if (id!=p->status.player && (at==0U || at>p->controller_count)) return HENKA_ERROR_INVALID_STATE;
+            entities[i]=at?p->controllers[at-1U].entity:p->entity;
+            proxies[i]=true;slots[at]=i;
+        }
+    }
+    /* Refuse an initially penetrating solid actor/body configuration.
+     * Static tiles have already been checked by each controller binding. */
+    for (size_t i=0;i<w->candidate.body_count;++i)
+        for (size_t j=i+1;j<w->candidate.body_count;++j)
+        {
+            const henka_world2d_body *a=&w->candidate.bodies[i],*b=&w->candidate.bodies[j];
+            if ((!proxies[i] && !proxies[j]) || entities[i]==HENKA_INVALID_ENTITY ||
+                entities[j]==HENKA_INVALID_ENTITY || a->trigger || b->trigger || !play_pair_masks(a,b)) continue;
+            henka_world2d_manifold hit;
+            r=henka_world2d_measure_contact(a,b,&hit);
+            if (r!=HENKA_SUCCESS) return r;
+            if (hit.separation < (proxies[i] && proxies[j]?0.0f:-0.0001f))
+                return HENKA_ERROR_INVALID_STATE;
+        }
+    w->committed=w->candidate;
+    memcpy(w->entities,entities,sizeof(entities));
+    memcpy(w->proxy,proxies,sizeof(proxies));
+    memcpy(w->proxy_slots,slots,sizeof(slots));
+    w->coupled=true;
     return HENKA_SUCCESS;
 }
 
@@ -925,8 +1063,11 @@ static henka_result play_nav_step(const henka_play2d* p,const document2d_play_co
         const double ratio=reaches?1.0:budget/distance;
         displacement=(henka_vec2){(float)(dx*ratio),(float)(dy*ratio)};
     }
-    henka_result r=henka_physics2d_move_box(p->projection->tile_boxes,p->projection->tile_box_count,
-        *position,actor->config.half,displacement,actor->config.mask,false,&next->motion);
+    henka_result r=p->world && p->world->coupled?
+        henka_physics2d_move_box_linear(p->projection->tile_boxes,p->projection->tile_box_count,
+            *position,actor->config.half,displacement,actor->config.mask,false,&next->motion):
+        henka_physics2d_move_box(p->projection->tile_boxes,p->projection->tile_box_count,
+            *position,actor->config.half,displacement,actor->config.mask,false,&next->motion);
     if (r!=HENKA_SUCCESS) return r;
     next->controller.velocity=(henka_vec2){(next->motion.position.x-position->x)/dt,
         (next->motion.position.y-position->y)/dt};
@@ -967,14 +1108,228 @@ static henka_result play_controller_candidates(const henka_play2d* p,
         if (r==HENKA_SUCCESS) r=henka_scene2d_transform_decode(&transform,&pose);
         if (r!=HENKA_SUCCESS) return r;
         if (next.navigation.state==HENKA_PLAY2D_NAV_IDLE)
-            r=henka_controller2d_step(&actor->config,p->projection->tile_boxes,p->projection->tile_box_count,
-                selected[i],1.0f/(float)HENKA_PLAY2D_HZ,&pose.position,&next.controller,&next.motion);
+            r=p->world && p->world->coupled?
+                henka_controller2d_step_linear(&actor->config,p->projection->tile_boxes,p->projection->tile_box_count,
+                    selected[i],1.0f/(float)HENKA_PLAY2D_HZ,&pose.position,&next.controller,&next.motion):
+                henka_controller2d_step(&actor->config,p->projection->tile_boxes,p->projection->tile_box_count,
+                    selected[i],1.0f/(float)HENKA_PLAY2D_HZ,&pose.position,&next.controller,&next.motion);
         else r=play_nav_step(p,actor,&pose.position,&next);
         if (r!=HENKA_SUCCESS) return r;
         next.animation_flags=play_flags(&next.controller,&next.motion,actor->config.mode);
         transform.position.x=pose.position.x;transform.position.y=pose.position.y;
         poses[i]=(henka_scene_frame2d_pose_update){actor->entity,transform};
         statuses[i]=next;
+    }
+    return HENKA_SUCCESS;
+}
+
+static const henka_controller2d_config* play_controller_config(const henka_play2d* p,size_t at)
+{
+    return at?&p->controllers[at-1U].config:&p->authored.controller;
+}
+
+static henka_result play_clip_convex_path(const henka_play2d* p,size_t at,bool drop,bool block_dynamic,
+    henka_physics2d_linear_motion* motion)
+{
+    const document2d_play_world* w=p->world;
+    const henka_controller2d_config* config=play_controller_config(p,at);
+    henka_world2d_body proxy=w->committed.bodies[w->proxy_slots[at]];
+    proxy.velocity=(henka_vec2){0,0};
+    for (size_t pass=0;pass<=2U*w->committed.body_count;++pass)
+    {
+        bool changed=false;
+        henka_vec2 delta={motion->target.x-motion->start.x,motion->target.y-motion->start.y};
+        /* Static convex tangent projections may change direction; certify
+         * the new chord against the existing tile sweep before casting. */
+        henka_physics2d_motion tile;
+        henka_result r=henka_physics2d_move_box_linear(p->projection->tile_boxes,p->projection->tile_box_count,
+            motion->start,config->half,delta,config->mask,drop,&tile);
+        if (r!=HENKA_SUCCESS) return r;
+        motion->blocked_x=motion->blocked_x || tile.blocked_x;
+        motion->blocked_y=motion->blocked_y || tile.blocked_y;
+        motion->target=tile.position;
+        for (size_t i=0;i<w->committed.body_count;++i)
+        {
+            henka_world2d_body obstacle=w->committed.bodies[i];
+            if (w->proxy[i] || w->entities[i]==HENKA_INVALID_ENTITY || obstacle.trigger ||
+                (!block_dynamic && obstacle.inverse_mass>0) || !play_pair_masks(&proxy,&obstacle)) continue;
+            /* For the conservative retry the current convex shape is a
+             * blocker. Prescribed moving kinematics are additionally
+             * checked against the actual relative trajectory below. */
+            obstacle.velocity=(henka_vec2){0,0};obstacle.angular_velocity=0;
+            delta=(henka_vec2){motion->target.x-motion->start.x,motion->target.y-motion->start.y};
+            henka_world2d_manifold initial;
+            r=henka_world2d_measure_contact(&proxy,&obstacle,&initial);
+            if (r!=HENKA_SUCCESS) return r;
+            if (initial.separation < -0.002f) return HENKA_ERROR_INVALID_STATE;
+            if (delta.x==0.0f && delta.y==0.0f) continue;
+            henka_vec2 target=motion->target;
+            henka_vec2 normal=initial.normal;
+            if (initial.separation<=0.0001f)
+            {
+                const double inward=(double)delta.x*normal.x+(double)delta.y*normal.y;
+                if (inward<=0.0) continue;
+                target.x=(float)(motion->start.x+delta.x-inward*normal.x);
+                target.y=(float)(motion->start.y+delta.y-inward*normal.y);
+                /* Float rounding on an oblique contact can retain a tiny
+                 * inward component. Stop rather than loop on no progress. */
+                if (target.x==motion->target.x && target.y==motion->target.y)
+                    target=motion->start;
+            }
+            else
+            {
+                henka_world2d_body cast=proxy;
+                cast.velocity=(henka_vec2){delta.x/w->config.dt,delta.y/w->config.dt};
+                henka_world2d_cast_result hit;
+                r=henka_world2d_cast_pair(&cast,&obstacle,w->config.dt,&hit);
+                if (r!=HENKA_SUCCESS) return r;
+                if (!hit.hit) continue;
+                normal=hit.manifold.normal;
+                const double fraction=fmax(0.0,hit.time/w->config.dt-0.000001);
+                target=(henka_vec2){(float)(motion->start.x+delta.x*fraction),
+                    (float)(motion->start.y+delta.y*fraction)};
+                if (target.x==motion->target.x && target.y==motion->target.y) target=motion->start;
+            }
+            motion->target=target;
+            if (fabsf(normal.x)>0.001f) motion->blocked_x=true;
+            if (fabsf(normal.y)>0.001f) motion->blocked_y=true;
+            changed=true;
+        }
+        if (!changed) return HENKA_SUCCESS;
+    }
+    return HENKA_ERROR_LIMIT;
+}
+
+static henka_result play_validate_kinematic_paths(const henka_play2d* p,
+    const henka_physics2d_linear_motion* motions)
+{
+    const document2d_play_world* w=p->world;
+    for (size_t a=0;a<=p->controller_count;++a)
+    {
+        henka_world2d_body proxy=w->committed.bodies[w->proxy_slots[a]];
+        proxy.velocity=(henka_vec2){(motions[a].target.x-motions[a].start.x)/w->config.dt,
+            (motions[a].target.y-motions[a].start.y)/w->config.dt};
+        for (size_t i=0;i<w->committed.body_count;++i)
+        {
+            const henka_world2d_body* b=&w->committed.bodies[i];
+            if (w->proxy[i] || !b->kinematic || b->trigger || !play_pair_masks(&proxy,b) ||
+                (b->velocity.x==0 && b->velocity.y==0 && b->angular_velocity==0)) continue;
+            henka_world2d_manifold initial;
+            henka_result r=henka_world2d_measure_contact(&proxy,b,&initial);
+            if (r!=HENKA_SUCCESS) return r;
+            if (initial.separation<=0.0001f && b->angular_velocity==0)
+            {
+                const double inward=((double)proxy.velocity.x-b->velocity.x)*initial.normal.x+
+                    ((double)proxy.velocity.y-b->velocity.y)*initial.normal.y;
+                if (inward<=0.0) continue;
+                return HENKA_ERROR_LIMIT;
+            }
+            henka_world2d_cast_result hit;
+            r=henka_world2d_cast_pair(&proxy,b,w->config.dt,&hit);
+            if (r!=HENKA_SUCCESS) return r;
+            if (hit.hit && hit.time<w->config.dt) return HENKA_ERROR_LIMIT;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
+static henka_result play_finalize_coupled_motion(const henka_play2d* p,size_t at,bool drop,
+    const henka_physics2d_linear_motion* motions,henka_controller2d_state* state,henka_physics2d_motion* motion)
+{
+    const document2d_play_world* w=p->world;
+    const henka_controller2d_config* config=play_controller_config(p,at);
+    const henka_physics2d_linear_motion* path=&motions[at];
+    henka_physics2d_motion ground;
+    henka_result r=henka_physics2d_move_box(p->projection->tile_boxes,p->projection->tile_box_count,
+        path->target,config->half,(henka_vec2){0,0},config->mask,drop,&ground);
+    if (r!=HENKA_SUCCESS) return r;
+    motion->position=path->target;motion->grounded=ground.grounded;motion->ground_id=ground.ground_id;
+    motion->blocked_x=motion->blocked_x || path->blocked_x;
+    motion->blocked_y=motion->blocked_y || path->blocked_y;
+    if (path->blocked_y && state->velocity.y>0) motion->ceiling=true;
+    if (config->mode==HENKA_CONTROLLER2D_PLATFORMER)
+    {
+        henka_world2d_body proxy=w->committed.bodies[w->proxy_slots[at]];
+        proxy.position=path->target;
+        for (size_t i=0;i<w->committed.body_count;++i)
+        {
+            henka_world2d_body b=w->committed.bodies[i];
+            if (i==w->proxy_slots[at] || w->entities[i]==HENKA_INVALID_ENTITY || b.trigger ||
+                b.inverse_mass>0 || !play_pair_masks(&proxy,&b)) continue;
+            if (w->proxy[i])
+            {
+                size_t j=0;
+                while (j<=p->controller_count && w->proxy_slots[j]!=i) ++j;
+                if (j>p->controller_count) return HENKA_ERROR_INVALID_STATE;
+                b.position=motions[j].target;
+            }
+            else if (b.kinematic && (b.velocity.x!=0 || b.velocity.y!=0 || b.angular_velocity!=0))
+                continue; /* moving support inheritance is a separate policy */
+            henka_world2d_manifold hit;
+            r=henka_world2d_measure_contact(&proxy,&b,&hit);
+            if (r!=HENKA_SUCCESS) return r;
+            if (hit.separation<=0.0002f && hit.separation>=-0.002f && hit.normal.y< -0.5f &&
+                (!motion->grounded || b.id<motion->ground_id))
+            {motion->grounded=true;motion->ground_id=b.id;}
+        }
+    }
+    if (path->blocked_x) state->velocity.x=0;
+    if (path->blocked_y) state->velocity.y=0;
+    state->grounded=config->mode==HENKA_CONTROLLER2D_PLATFORMER && motion->grounded;
+    return HENKA_SUCCESS;
+}
+
+static henka_result play_resolve_coupled(henka_play2d* p,henka_controller2d_input input,
+    const henka_play2d_controller_input* inputs,size_t count,bool block_dynamic,
+    henka_play2d_status* player,henka_play2d_controller_status* actors,
+    henka_transform* transform,henka_scene_frame2d_pose_update* poses,
+    henka_physics2d_linear_motion* motions)
+{
+    document2d_play_world* w=p->world;
+    bool drops[HENKA_PLAY2D_MAX_CONTROLLERS+1U]={false};
+    drops[0]=input.drop_through;
+    for (size_t i=0;i<count;++i)
+    {
+        const size_t at=play_find_controller(p,inputs[i].object);
+        if (at==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+        drops[at+1U]=inputs[i].input.drop_through;
+    }
+    for (size_t i=0;i<=p->controller_count;++i)
+    {
+        const henka_world2d_body* b=&w->committed.bodies[w->proxy_slots[i]];
+        const henka_physics2d_motion* proposed=i?&actors[i-1U].motion:&player->motion;
+        const henka_controller2d_config* config=play_controller_config(p,i);
+        motions[i]=(henka_physics2d_linear_motion){b->id,b->layer,b->mask,b->position,
+            config->half,proposed->position,false,false};
+        henka_result r=play_clip_convex_path(p,i,drops[i],block_dynamic,&motions[i]);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    henka_result r=henka_physics2d_resolve_linear_motions(motions,p->controller_count+1U);
+    if (r==HENKA_SUCCESS) r=play_validate_kinematic_paths(p,motions);
+    if (r!=HENKA_SUCCESS) return r;
+    for (size_t i=0;i<=p->controller_count;++i)
+    {
+        henka_physics2d_motion* motion=i?&actors[i-1U].motion:&player->motion;
+        henka_controller2d_state* state=i?&actors[i-1U].controller:&player->controller;
+        const henka_vec2 proposed=motion->position;
+        r=play_finalize_coupled_motion(p,i,drops[i],motions,state,motion);
+        if (r!=HENKA_SUCCESS) return r;
+        const henka_controller2d_config* config=play_controller_config(p,i);
+        const uint32_t flags=play_flags(state,motion,config->mode);
+        henka_transform* target=i?&poses[i-1U].transform:transform;
+        target->position.x=motion->position.x;target->position.y=motion->position.y;
+        if (i)
+        {
+            henka_play2d_controller_status* actor=&actors[i-1U];
+            actor->animation_flags=flags;
+            if (p->controllers[i-1U].status.navigation.state==HENKA_PLAY2D_NAV_FOLLOWING &&
+                (proposed.x!=motion->position.x || proposed.y!=motion->position.y))
+            {
+                actor->navigation=p->controllers[i-1U].status.navigation;
+                actor->navigation.state=HENKA_PLAY2D_NAV_BLOCKED;
+            }
+        }
+        else player->animation_flags=flags;
     }
     return HENKA_SUCCESS;
 }
@@ -1044,6 +1399,15 @@ static bool play_authored_body(const henka_play2d* p,uint64_t id)
 {
     const size_t i=play_world_body_slot(p->world,id);
     return i!=SIZE_MAX && p->world->entities[i]!=HENKA_INVALID_ENTITY;
+}
+
+static bool play_body_signal_eligible(const henka_play2d* p,uint64_t source,uint64_t other)
+{
+    const size_t a=play_world_body_slot(p->world,source),b=play_world_body_slot(p->world,other);
+    if (a==SIZE_MAX || b==SIZE_MAX || p->world->entities[a]==HENKA_INVALID_ENTITY) return false;
+    /* Controller tile transitions already have their own canonical
+     * final-pose dispatch. Only convex object contacts are additional. */
+    return !(p->world->proxy[a] && p->world->entities[b]==HENKA_INVALID_ENTITY);
 }
 
 static henka_result play_contact_object(const henka_play2d* p,uint64_t id,henka_scene_document_id* out)
@@ -1239,8 +1603,8 @@ static henka_result play_behavior_signal_budget(const henka_play2d* p,size_t pla
         for (size_t i=0;i<p->world->candidate.event_count;++i)
         {
             const henka_world2d_contact* contact=&p->world->candidate.events[i].contact;
-            if (play_authored_body(p,contact->first_id)) ++count;
-            if (play_authored_body(p,contact->second_id)) ++count;
+            if (play_body_signal_eligible(p,contact->first_id,contact->second_id)) ++count;
+            if (play_body_signal_eligible(p,contact->second_id,contact->first_id)) ++count;
         }
     return count<=HENKA_PLAY2D_MAX_BEHAVIOR_SIGNALS?HENKA_SUCCESS:HENKA_ERROR_LIMIT;
 }
@@ -1267,7 +1631,7 @@ static void play_dispatch_tile_signals(henka_play2d* p,henka_scene_document_id s
 static void play_dispatch_body_signal(henka_play2d* p,const henka_world2d_event* e,
     uint64_t source,uint64_t other,henka_play2d_gameplay_report* report)
 {
-    if (!play_authored_body(p,source)) return;
+    if (!play_body_signal_eligible(p,source,other)) return;
     henka_scene_document_id object;
     henka_result r=play_contact_object(p,other,&object);
     if (r!=HENKA_SUCCESS) {++report->behavior_failed;play_gameplay_error(report,r);return;}
@@ -1346,11 +1710,39 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     r=henka_scene2d_transform_decode(&transform,&planar);
     if (r!=HENKA_SUCCESS) return r;
     const float dt=1.0f/(float)HENKA_PLAY2D_HZ;
-    r=henka_controller2d_step(&p->authored.controller,p->projection->tile_boxes,
-        p->projection->tile_box_count,input,dt,&planar.position,&next.controller,&next.motion);
+    const bool coupled=p->world && p->world->coupled;
+    const henka_vec2 start=planar.position;
+    henka_scene_frame2d_pose_update poses[HENKA_SCENE_FRAME2D_MAX_POSES];
+    henka_play2d_controller_status controller_statuses[HENKA_PLAY2D_MAX_CONTROLLERS];
+    henka_physics2d_linear_motion motions[HENKA_PLAY2D_MAX_CONTROLLERS+1U];
+    size_t world_poses=0U;
+    for (unsigned attempt=0;attempt<(coupled?2U:1U);++attempt)
+    {
+        next=p->status;planar.position=start;
+        r=coupled?
+            henka_controller2d_step_linear(&p->authored.controller,p->projection->tile_boxes,
+                p->projection->tile_box_count,input,dt,&planar.position,&next.controller,&next.motion):
+            henka_controller2d_step(&p->authored.controller,p->projection->tile_boxes,
+                p->projection->tile_box_count,input,dt,&planar.position,&next.controller,&next.motion);
+        if (r!=HENKA_SUCCESS) return r;
+        transform.position.x=planar.position.x;transform.position.y=planar.position.y;
+        next.animation_flags=play_flags(&next.controller,&next.motion,p->authored.controller.mode);
+        r=play_controller_candidates(p,controller_inputs,controller_count,controller_statuses,poses);
+        if (r!=HENKA_SUCCESS) return r;
+        if (coupled)
+        {
+            r=play_resolve_coupled(p,input,controller_inputs,controller_count,attempt!=0U,
+                &next,controller_statuses,&transform,poses,motions);
+            if (r!=HENKA_SUCCESS) return r;
+            planar.position=next.motion.position;
+        }
+        r=play_world_candidate(p,coupled?motions:NULL,poses+p->controller_count,&world_poses);
+        if (r==HENKA_SUCCESS) break;
+        if (!coupled || attempt || r!=HENKA_ERROR_LIMIT) return r;
+        /* A jammed push cannot consume forces or publish any actor state.
+         * Retry once from the same committed state with dynamics blocking. */
+    }
     if (r!=HENKA_SUCCESS) return r;
-    transform.position.x=planar.position.x;transform.position.y=planar.position.y;
-    next.animation_flags=play_flags(&next.controller,&next.motion,p->authored.controller.mode);
     henka_scene_sprite2d sprite;
     r=henka_scene_get_entity_sprite2d(scene,p->entity,&sprite);
     if (r!=HENKA_SUCCESS) return r;
@@ -1393,18 +1785,13 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
     henka_document2d_animation_status actor_statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
     henka_scene_frame2d_sprite_update actor_updates[HENKA_SCENE_FRAME2D_MAX_SPRITES];
-    henka_scene_frame2d_pose_update poses[HENKA_SCENE_FRAME2D_MAX_POSES];
-    henka_play2d_controller_status controller_statuses[HENKA_PLAY2D_MAX_CONTROLLERS];
-    r=play_controller_candidates(p,controller_inputs,controller_count,controller_statuses,poses);
-    if (r==HENKA_SUCCESS) r=play_controller_trigger_candidates(p,controller_statuses);
+    r=play_controller_trigger_candidates(p,controller_statuses);
     if (r!=HENKA_SUCCESS) return r;
     size_t update_count;
     r=play_prepare_actor_appearances(p,animation_inputs,animation_count,controller_statuses,actor_statuses,
         actor_updates,&update_count);
     if (r!=HENKA_SUCCESS) return r;
-    size_t world_poses;
-    r=play_world_candidate(p,poses+p->controller_count,&world_poses);
-    if (r==HENKA_SUCCESS) r=play_behavior_signal_budget(p,events);
+    r=play_behavior_signal_budget(p,events);
     if (r!=HENKA_SUCCESS) return r;
     size_t pose_count=p->controller_count+world_poses;
     henka_light2d_frame lighting;

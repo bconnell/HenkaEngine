@@ -194,8 +194,8 @@ henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_co
  * static tile boxes are added as immovable convex bodies when masks match;
  * matching one-way boxes are refused rather than silently misrepresented.
  * Tile triggers participate in world contacts. The world capacity includes
- * these tile bodies. The primary swept player controller is not a rigid
- * body and does not exchange contacts/impulses with the convex world.
+ * these tile bodies. Empty initial worlds are valid. Controllers remain
+ * separate unless coupled physics is explicitly enabled before tick one.
  * No HSCN schema change; caller supplies configuration on each restart.
  * The session copies the configuration and owns all simulation buffers. */
 henka_result henka_play2d_bind_world(henka_play2d* play,
@@ -207,11 +207,30 @@ const henka_world2d* henka_play2d_world(const henka_play2d* play);
  * successful fixed tick, and impulses modify the committed velocity. */
 henka_result henka_play2d_world_force(henka_play2d* play,uint64_t id,henka_vec2 force,henka_vec2 offset);
 henka_result henka_play2d_world_impulse(henka_play2d* play,uint64_t id,henka_vec2 impulse,henka_vec2 offset);
+henka_result henka_play2d_world_set_kinematic_velocity(henka_play2d* play,uint64_t id,
+    henka_vec2 velocity,float angular_velocity);
 
 /* Independent runtime controllers share the existing static tile collision
  * snapshot and Play tick. A root-leaf sprite may have either a controller
  * or a convex body, never both. These bindings are runtime-only. */
 #define HENKA_PLAY2D_MAX_CONTROLLERS 16U
+/* Enable one collision proxy per existing controller (player included)
+ * after binding the world and all controllers, before the first tick.
+ * Each proxy uses the controller's collision half extents/mask and the
+ * supplied reciprocal layer/friction. IDs remain the document object IDs.
+ * Proxies are prescribed kinematics, not a second transform writer.
+ * Controller paths are constrained against static convex bodies and other
+ * controllers; dynamic bodies receive actual CCD impulses from proxies.
+ * If a push cannot converge, one conservative retry treats dynamics as
+ * blockers. An unresolved tick fails atomically. Coupling is runtime-only;
+ * additional controllers cannot be bound after successful enablement. */
+typedef struct henka_play2d_collision_binding {
+    henka_scene_document_id object;
+    uint32_t layer;
+    float friction;
+} henka_play2d_collision_binding;
+henka_result henka_play2d_enable_coupled_physics(henka_play2d* play,
+    const henka_play2d_collision_binding* bindings,size_t count);
 #define HENKA_PLAY2D_NAV_MAX_CELLS 1024U
 typedef enum henka_play2d_nav_state {
     HENKA_PLAY2D_NAV_IDLE=0,HENKA_PLAY2D_NAV_FOLLOWING,HENKA_PLAY2D_NAV_ARRIVED,
@@ -264,8 +283,8 @@ henka_result henka_play2d_cancel_navigation(henka_play2d* play,henka_scene_docum
  * HENKA_PLAY2D_* graph flag bits for bound animated sprites; other bits
  * remain caller-controlled. The primary player remains a separate input.
  * All controller, world, animation, particle and camera states commit
- * together. Controllers collide with authored static tiles, not each other
- * or the convex world. */
+ * together. The opt-in coupled mode also sweeps against static convex
+ * bodies and other controllers and drives dynamic-body contacts. */
 henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d_input input,
     const henka_play2d_controller_input* controllers,size_t controller_count,
     const henka_play2d_animation_input* animations,size_t animation_count);
