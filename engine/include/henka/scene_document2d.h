@@ -196,4 +196,33 @@ const henka_world2d* henka_play2d_world(const henka_play2d* play);
 henka_result henka_play2d_world_force(henka_play2d* play,uint64_t id,henka_vec2 force,henka_vec2 offset);
 henka_result henka_play2d_world_impulse(henka_play2d* play,uint64_t id,henka_vec2 impulse,henka_vec2 offset);
 
+/* Independent runtime controllers share the existing static tile collision
+ * snapshot and Play tick. A root-leaf sprite may have either a controller
+ * or a convex body, never both. These bindings are runtime-only. */
+#define HENKA_PLAY2D_MAX_CONTROLLERS 16U
+typedef struct henka_play2d_controller_status {
+    henka_scene_document_id object;
+    henka_controller2d_state controller;
+    henka_physics2d_motion motion;
+    uint32_t animation_flags;
+} henka_play2d_controller_status;
+typedef struct henka_play2d_controller_input {
+    henka_scene_document_id object;
+    henka_controller2d_input input;
+} henka_play2d_controller_input;
+henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_document_id object,
+    const henka_controller2d_config* config);
+henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
+    henka_play2d_controller_status* out);
+/* Sparse controller inputs: omitted controllers receive neutral input.
+ * Duplicates/unknown IDs reject the entire tick. Movement owns the six
+ * HENKA_PLAY2D_* graph flag bits for bound animated sprites; other bits
+ * remain caller-controlled. The primary player remains a separate input.
+ * All controller, world, animation, particle and camera states commit
+ * together. Controllers collide with authored static tiles, not each other
+ * or the convex world. */
+henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d_input input,
+    const henka_play2d_controller_input* controllers,size_t controller_count,
+    const henka_play2d_animation_input* animations,size_t animation_count);
+
 #endif

@@ -704,6 +704,32 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks ||
         henka_play2d_world(restart) || henka_play2d_world(play)->tick!=2U ||
         fabsf(henka_play2d_world(play)->bodies[0].position.x-0.52f)>0.0001f) goto cleanup;
+    const henka_controller2d_config other={HENKA_CONTROLLER2D_TOP_DOWN,{0.1f,0.1f},6,360,0,0,10,1,0,0};
+    if (henka_play2d_bind_controller(restart,first,&other)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_bind_controller(restart,second,&other)!=HENKA_SUCCESS ||
+        henka_play2d_bind_controller(restart,second,&other)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_bind_world(restart,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_world(restart)) goto cleanup;
+    const henka_play2d_controller_input other_input={second,{{-1,0},false,false}};
+    const henka_play2d_controller_input duplicates[]={other_input,other_input};
+    const henka_play2d_animation_input custom={second,UINT32_C(256)};
+    henka_play2d_controller_status controller;
+    if (henka_play2d_step_with_inputs(restart,move,&other_input,1U,&custom,1U)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        fabsf(controller.motion.position.x-0.4f)>0.0001f || !controller.controller.facing_left ||
+        henka_scene_document2d_animation_status(henka_play2d_projection(restart),second,&b)!=HENKA_SUCCESS ||
+        b.flags!=(UINT32_C(256)|HENKA_PLAY2D_MOVING|HENKA_PLAY2D_FACING_LEFT) ||
+        henka_scene_document2d_entity(henka_play2d_projection(restart),second,&entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            entity,&body_pose)!=HENKA_SUCCESS || fabsf(body_pose.position.x-0.4f)>0.0001f ||
+        henka_play2d_step_with_inputs(restart,move,duplicates,2U,NULL,0U)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_get_status(restart,&after)!=HENKA_SUCCESS || after.tick!=1U ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        fabsf(controller.motion.position.x-0.4f)>0.0001f ||
+        henka_play2d_step(restart,move)!=HENKA_SUCCESS ||
+        henka_play2d_get_controller(restart,second,&controller)!=HENKA_SUCCESS ||
+        controller.controller.velocity.x!=0.0f ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
     ok=true;
 cleanup:
     free(initial_world);
