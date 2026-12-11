@@ -9,6 +9,7 @@ add_library(henka_runtime STATIC
     src/scene/tilemap2d.c
     src/scene/tilemap2d_file.c
     src/scene/tilemap2d_atlas.c
+    src/scene/tileset2d_asset.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
