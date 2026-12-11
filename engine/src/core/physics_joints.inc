@@ -213,21 +213,18 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
     {
         henka_vec3 n;
         const double length=physics_joint_length(separation);
-        if (!physics_joint_unit(separation,&n))
+        if (d->rest_length==0 && d->type==HENKA_PHYSICS_JOINT_DISTANCE)
         {
-            if (d->rest_length==0 && d->type==HENKA_PHYSICS_JOINT_DISTANCE)
+            const henka_vec3 axes[3]={{1,0,0},{0,1,0},{0,0,1}};
+            for (size_t i=0;i<3U;++i)
             {
-                const henka_vec3 axes[3]={{1,0,0},{0,1,0},{0,0,1}};
-                for (size_t i=0;i<3U;++i)
-                {
-                    henka_result r=physics_joint_linear(a,b,ra,rb,axes[i],
-                        physics_joint_dot(separation,axes[i]),dt,false,0,0,0);
-                    if (r!=HENKA_SUCCESS) return r;
-                }
-                return HENKA_SUCCESS;
+                henka_result r=physics_joint_linear(a,b,ra,rb,axes[i],
+                    physics_joint_dot(separation,axes[i]),dt,false,0,0,0);
+                if (r!=HENKA_SUCCESS) return r;
             }
-            n=(henka_vec3){1,0,0};
+            return HENKA_SUCCESS;
         }
+        if (!physics_joint_unit(separation,&n)) n=(henka_vec3){1,0,0};
         return physics_joint_linear(a,b,ra,rb,n,length-d->rest_length,dt,
             d->type==HENKA_PHYSICS_JOINT_SPRING,d->stiffness,d->damping,0);
     }
