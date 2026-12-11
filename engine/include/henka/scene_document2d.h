@@ -11,7 +11,7 @@ typedef struct henka_scene_document2d henka_scene_document2d;
 
 /* Build an independent presentation scene from a validated planar document.
  * Requires an authored canonical 2D camera, confined file-backed atlases and
- * sprite/group objects. Tile-layer documents require create_with_root.
+ * sprite/group objects. Tile-layer and passive-animation documents require create_with_root.
  * Rejects 3D sources/materials, enabled audio,
  * interaction, 3D physics/controllers and behavior attachments rather than
  * silently discarding gameplay. Does not project 3D environment settings.

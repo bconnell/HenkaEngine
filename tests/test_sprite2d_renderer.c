@@ -564,6 +564,11 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
     henka_play2d_status prior,after;
     henka_entity entity;
     henka_scene_sprite2d sprite;
+    henka_sprite2d_item items[3];
+    henka_sprite2d_draw draws[3];
+    henka_sprite2d_batch batches[3];
+    size_t draw_count;
+    bool frame_active=false;
     const henka_camera2d_viewport size={viewport.width,viewport.height};
     uint8_t wire[256];
     FILE* f=NULL;
@@ -647,6 +652,15 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         prior_a.animation.state_id!=2 || prior_b.animation.state_id!=1 ||
         !prior_a.step.transitioned || !prior_b.step.transitioned ||
         prior_a.flags!=HENKA_PLAY2D_MOVING || prior_b.flags!=0) goto cleanup;
+    if (henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,3,&draw_count)!=HENKA_SUCCESS ||
+        draw_count!=3 || engine->sprite2d_submission.draw_count!=3) goto cleanup;
+    const henka_sprite2d_submission queued=engine->sprite2d_submission;
+    if (henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+        henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+    frame_active=true;henka_renderer_clear_frame(engine->renderer);
+    if (henka_opengl_renderer_draw_sprites2d(engine->renderer,&queued)!=HENKA_SUCCESS ||
+        henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+    frame_active=false;
     const uint64_t revision=henka_scene_get_render_revision(henka_scene_document2d_scene(henka_play2d_projection(play)));
     const henka_play2d_animation_input duplicate[]={{first,0},{first,HENKA_PLAY2D_MOVING}},unknown={player,0};
     if (henka_play2d_step_with_animation_inputs(play,move,duplicate,2)!=HENKA_ERROR_INVALID_ARGUMENT ||
@@ -667,6 +681,8 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks) goto cleanup;
     ok=true;
 cleanup:
+    (void)henka_engine_submit_sprites2d(engine,NULL);
+    if (frame_active) (void)henka_renderer_end_frame(engine->renderer);
     henka_play2d_destroy(restart);henka_play2d_destroy(play);
     henka_scene_document2d_destroy(mismatch);henka_scene_document2d_destroy(candidate);henka_scene_document2d_destroy(preview);
     henka_scene_document_destroy(edited);henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
@@ -895,16 +911,36 @@ int main(void)
         items,3,draws,batches,3,&frame.draw_count,&frame.batch_count)!=HENKA_SUCCESS ||
         frame.draw_count!=3 || frame.batch_count!=1) goto cleanup;
     failure="canonical scene submission";
+    henka_entity entities[3];
     if (henka_scene_create(&scene)!=HENKA_SUCCESS ||
         henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS) goto cleanup;
     for (size_t i=0U;i<3U;++i)
     {
         henka_entity entity=henka_scene_create_entity(scene);
+        entities[i]=entity;
         henka_scene_sprite2d sprite={items[i].region,items[i].tint,items[i].texture_key,
             items[i].material_key,items[i].layer,items[i].order};
         if (entity==HENKA_INVALID_ENTITY ||
             henka_scene_set_entity_transform(scene,entity,items[i].world)!=HENKA_SUCCESS ||
             henka_scene_set_entity_sprite2d(scene,entity,&sprite)!=HENKA_SUCCESS) goto cleanup;
+    }
+    {
+        failure="multi-sprite frame validation before mutation";
+        henka_scene_frame2d_sprite_update updates[2];
+        henka_scene_sprite2d before,after;
+        updates[0].entity=entities[0];updates[1].entity=entities[1];
+        if (henka_scene_get_entity_sprite2d(scene,entities[0],&before)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_sprite2d(scene,entities[1],&updates[1].sprite)!=HENKA_SUCCESS) goto cleanup;
+        updates[0].sprite=before;updates[0].sprite.tint.w=0.25f;
+        updates[1].sprite.region.width=0;
+        const uint64_t revision=henka_scene_get_render_revision(scene);
+        if (henka_scene_apply_2d_frame(scene,HENKA_INVALID_ENTITY,NULL,NULL,NULL,updates,2)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_get_render_revision(scene)!=revision ||
+            henka_scene_get_entity_sprite2d(scene,entities[0],&after)!=HENKA_SUCCESS || after.tint.w!=before.tint.w)
+            goto cleanup;
+        updates[1]=updates[0];
+        if (henka_scene_apply_2d_frame(scene,HENKA_INVALID_ENTITY,NULL,NULL,NULL,updates,2)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            henka_scene_get_render_revision(scene)!=revision) goto cleanup;
     }
     {
         size_t required=0U;
