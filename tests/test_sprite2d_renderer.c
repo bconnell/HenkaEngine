@@ -554,6 +554,7 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
     henka_scene_document *d=NULL,*loaded=NULL,*edited=NULL;
     henka_scene_document2d *preview=NULL,*candidate=NULL,*mismatch=NULL;
     henka_play2d *play=NULL,*restart=NULL;
+    henka_world2d* initial_world=NULL;
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
     henka_texture* atlas=NULL;
     henka_texture_info info;
@@ -643,6 +644,19 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         goto cleanup;
     if (henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
         henka_scene_document2d_graph_count(henka_play2d_projection(play))!=1) goto cleanup;
+    initial_world=calloc(1U,sizeof(*initial_world));
+    if (!initial_world) goto cleanup;
+    const henka_world2d_config world_config={{0,0},1.0f/(float)HENKA_PLAY2D_HZ,0.1f,0.01f,0.01f,1U,8U,0U};
+    initial_world->body_count=1U;
+    initial_world->bodies[0]=(henka_world2d_body){.id=first,.shape={.kind=HENKA_WORLD2D_CIRCLE,.radius=0.1f},
+        .inverse_mass=1,.inverse_inertia=1,.layer=1U,.mask=1U,.velocity={0.6f,0}};
+    if (henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_world(play)) goto cleanup;
+    initial_world->bodies[0].id=second;
+    if (henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_SUCCESS ||
+        !henka_play2d_world(play) || henka_play2d_world(play)->bodies[0].position.x!=0.5f ||
+        henka_play2d_bind_world(play,initial_world,&world_config)!=HENKA_ERROR_INVALID_STATE)
+        goto cleanup;
     const henka_play2d_animation_input inputs[]={{first,HENKA_PLAY2D_MOVING},{second,0}};
     const henka_controller2d_input move={{1,0},false,false};
     if (henka_play2d_step_with_animation_inputs(play,move,inputs,2)!=HENKA_SUCCESS ||
@@ -651,7 +665,14 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_document2d_animation_status(henka_play2d_projection(play),second,&prior_b)!=HENKA_SUCCESS ||
         prior_a.animation.state_id!=2 || prior_b.animation.state_id!=1 ||
         !prior_a.step.transitioned || !prior_b.step.transitioned ||
-        prior_a.flags!=HENKA_PLAY2D_MOVING || prior_b.flags!=0) goto cleanup;
+        prior_a.flags!=HENKA_PLAY2D_MOVING || prior_b.flags!=0 ||
+        henka_play2d_world(play)->tick!=1U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.51f)>0.0001f ||
+        henka_scene_document2d_entity(henka_play2d_projection(play),second,&entity)!=HENKA_SUCCESS)
+        goto cleanup;
+    henka_transform body_pose;
+    if (henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(play)),
+        entity,&body_pose)!=HENKA_SUCCESS || fabsf(body_pose.position.x-0.51f)>0.0001f) goto cleanup;
     if (henka_scene_document2d_submit(engine,henka_play2d_projection(play),items,draws,batches,3,&draw_count)!=HENKA_SUCCESS ||
         draw_count!=3 || engine->sprite2d_submission.draw_count!=3) goto cleanup;
     const henka_sprite2d_submission queued=engine->sprite2d_submission;
@@ -670,7 +691,9 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_get_render_revision(henka_scene_document2d_scene(henka_play2d_projection(play)))!=revision ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),first,&a)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),second,&b)!=HENKA_SUCCESS ||
-        a.animation.elapsed_ticks!=prior_a.animation.elapsed_ticks || b.animation.elapsed_ticks!=prior_b.animation.elapsed_ticks)
+        a.animation.elapsed_ticks!=prior_a.animation.elapsed_ticks || b.animation.elapsed_ticks!=prior_b.animation.elapsed_ticks ||
+        henka_play2d_world(play)->tick!=1U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.51f)>0.0001f)
         goto cleanup;
     if (henka_play2d_step(play,move)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(play),first,&a)!=HENKA_SUCCESS ||
@@ -678,9 +701,12 @@ static bool check_passive_animation(henka_engine* engine,const henka_camera* cam
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
         henka_play2d_create(loaded,assets,".",size,&restart)!=HENKA_SUCCESS ||
         henka_scene_document2d_animation_status(henka_play2d_projection(restart),first,&a)!=HENKA_SUCCESS ||
-        a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks) goto cleanup;
+        a.flags || a.animation.state_id!=1 || a.animation.elapsed_ticks ||
+        henka_play2d_world(restart) || henka_play2d_world(play)->tick!=2U ||
+        fabsf(henka_play2d_world(play)->bodies[0].position.x-0.52f)>0.0001f) goto cleanup;
     ok=true;
 cleanup:
+    free(initial_world);
     (void)henka_engine_submit_sprites2d(engine,NULL);
     if (frame_active) (void)henka_renderer_end_frame(engine->renderer);
     henka_play2d_destroy(restart);henka_play2d_destroy(play);

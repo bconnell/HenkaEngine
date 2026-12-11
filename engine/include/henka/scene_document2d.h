@@ -4,6 +4,7 @@
 #include <henka/scene_document.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/physics2d.h>
+#include <henka/physics2d_world.h>
 
 typedef struct henka_scene_document2d henka_scene_document2d;
 #define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS 32U
@@ -174,5 +175,25 @@ typedef struct henka_play2d_animation_input {
 } henka_play2d_animation_input;
 henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_controller2d_input input,
     const henka_play2d_animation_input* animation_inputs,size_t count);
+
+/* Opt-in runtime rigid-body configuration before the first Play tick. Body
+ * IDs identify persistent root-leaf document objects; canonical scene poses
+ * replace supplied initial XY/rotation. Unit scale is required. Existing
+ * static tile boxes are added as immovable convex bodies when masks match;
+ * matching one-way boxes are refused rather than silently misrepresented.
+ * Tile triggers participate in world contacts. The world capacity includes
+ * these tile bodies. The primary swept player controller is not a rigid
+ * body and does not exchange contacts/impulses with the convex world.
+ * No HSCN schema change; caller supplies configuration on each restart.
+ * The session copies the configuration and owns all simulation buffers. */
+henka_result henka_play2d_bind_world(henka_play2d* play,
+    const henka_world2d* initial,const henka_world2d_config* config);
+/* Read-only committed snapshot, valid until the next successful tick or
+ * destruction. NULL means no bound world. Do not retain across a tick. */
+const henka_world2d* henka_play2d_world(const henka_play2d* play);
+/* Explicit load commands target bound bodies; force accumulates until a
+ * successful fixed tick, and impulses modify the committed velocity. */
+henka_result henka_play2d_world_force(henka_play2d* play,uint64_t id,henka_vec2 force,henka_vec2 offset);
+henka_result henka_play2d_world_impulse(henka_play2d* play,uint64_t id,henka_vec2 impulse,henka_vec2 offset);
 
 #endif

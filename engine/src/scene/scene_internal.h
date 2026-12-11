@@ -80,6 +80,19 @@ henka_result henka_scene_apply_2d_frame(henka_scene* scene,henka_entity player,
     const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
     const henka_scene_frame2d_sprite_update* updates,size_t count);
 
+/* Optional root-leaf poses share the exact same publication boundary as
+ * sprite appearance and the camera. A pose may target an independently
+ * animated sprite, but never the player or a duplicate pose. */
+#define HENKA_SCENE_FRAME2D_MAX_POSES 80U
+typedef struct henka_scene_frame2d_pose_update {
+    henka_entity entity;
+    henka_transform transform;
+} henka_scene_frame2d_pose_update;
+henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count,
+    const henka_scene_frame2d_pose_update* poses,size_t pose_count);
+
 /* Commit one exclusively owned root sprite's prepared gameplay frame.
  * All validation and revision checks precede mutation. The optional camera
  * is committed in the same frame, never as an independent transform writer. */
