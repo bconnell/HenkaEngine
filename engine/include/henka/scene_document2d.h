@@ -137,8 +137,9 @@ typedef struct henka_play2d_trigger_event {
     uint64_t cell_id;
     henka_play2d_trigger_kind kind;
 } henka_play2d_trigger_event;
-/* Last successful tick's final-pose trigger overlaps, in stable cell-ID order.
- * Starts with no events at tick zero; no swept trigger crossings are claimed.
+/* Last successful tick's traversed-path trigger observations, in stable
+ * cell-ID order. A crossing is BEGIN then END on the first subsequent tick
+ * without observation; a persistent observation is STAY. Tick zero is empty.
  * Borrowed until the next successful tick or destruction. */
 const henka_play2d_trigger_event* henka_play2d_trigger_events(const henka_play2d* play,size_t* count);
 typedef struct henka_play2d_status {
@@ -192,7 +193,7 @@ henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_co
  * IDs identify persistent root-leaf document objects; canonical scene poses
  * replace supplied initial XY/rotation. Unit scale is required. Existing
  * static tile boxes are added as immovable convex bodies when masks match;
- * matching one-way boxes are refused rather than silently misrepresented.
+ * matching one-way boxes are imported as directional static surfaces.
  * Tile triggers participate in world contacts. The world capacity includes
  * these tile bodies. Empty initial worlds are valid. Controllers remain
  * separate unless coupled physics is explicitly enabled before tick one.
@@ -200,6 +201,15 @@ henka_result henka_play2d_step_with_animation_inputs(henka_play2d* play,henka_co
  * The session copies the configuration and owns all simulation buffers. */
 henka_result henka_play2d_bind_world(henka_play2d* play,
     const henka_world2d* initial,const henka_world2d_config* config);
+/* Headless authored-physics preflight, shared by Play and authoring tools.
+ * Reads the confined initial H2PW asset, if present; resolves stable body
+ * IDs, substitutes canonical document poses, validates controller roles,
+ * coupling, tick configuration and initial-state invariants. A document
+ * without a physics asset returns has_world=false and empty outputs.
+ * Output values remain unchanged on failure. Tile/atlas availability and
+ * geometry-dependent Play acceptance still require the real projection. */
+henka_result henka_scene_document2d_prepare_initial_physics(const henka_scene_document* document,
+    const char* root,henka_world2d* initial,henka_world2d_config* config,bool* has_world);
 /* Read-only committed snapshot, valid until the next successful tick or
  * destruction. NULL means no bound world. Do not retain across a tick. */
 const henka_world2d* henka_play2d_world(const henka_play2d* play);
@@ -221,6 +231,8 @@ henka_result henka_play2d_world_set_kinematic_velocity(henka_play2d* play,uint64
  * Proxies are prescribed kinematics, not a second transform writer.
  * Controller paths are constrained against static convex bodies and other
  * controllers; dynamic bodies receive actual CCD impulses from proxies.
+ * Platformer controllers inherit translation from a selected nonrotating
+ * kinematic support; conflicting trajectories fail atomically.
  * If a push cannot converge, one conservative retry treats dynamics as
  * blockers. An unresolved tick fails atomically. Coupling is runtime-only;
  * additional controllers cannot be bound after successful enablement. */
@@ -262,7 +274,7 @@ henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_documen
 henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
     henka_play2d_controller_status* out);
 /* Last successful tick's independent-controller tile overlap transitions.
- * The lifetime/order/endpoint-only semantics match the player API.
+ * The lifetime/order/swept-observation semantics match the player API.
  * Unknown IDs and empty history yield NULL with count zero. */
 const henka_play2d_trigger_event* henka_play2d_controller_trigger_events(
     const henka_play2d* play,henka_scene_document_id object,size_t* count);

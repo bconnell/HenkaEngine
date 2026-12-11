@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define WORKBENCH_LINES HENKA_WORLD2D_DEBUG_MAX_LINES
-#define WORKBENCH_PANEL_CONTENT_HEIGHT 780.0
+#define WORKBENCH_PANEL_CONTENT_HEIGHT 1060.0
 typedef struct workbench {
     henka_world2d world,scratch;
     henka_world2d_config config;
@@ -247,6 +247,32 @@ static void panel_label(workbench* s,float y,float height,const char* text,henka
     if (top>=40.0f && top+18.0f<=height-28.0f)
         (void)henka_ui_label_colored(s->ui,10,top,1,text,color);
 }
+static void change_kinematic_velocity(workbench* s,float x,float y,float angular,bool stop)
+{
+    henka_world2d_body* body=find_body(s,s->selected);
+    if (!body || !body->kinematic) {report(s,"Select a kinematic body",HENKA_ERROR_INVALID_STATE);return;}
+    henka_world2d_body next=*body;
+    next.velocity=stop?(henka_vec2){0,0}:(henka_vec2){next.velocity.x+x,next.velocity.y+y};
+    next.angular_velocity=stop?0:next.angular_velocity+angular;
+    update_body(s,next,"Prescribed velocity changed");
+}
+
+static void save_initial_world(henka_engine* engine,workbench* s)
+{
+    /* Export an initial configuration, not live checkpoint history. The
+     * existing checkpoint writer is the only file serialization authority. */
+    s->scratch=s->world;
+    s->scratch.tick=0;s->scratch.contact_count=0;s->scratch.event_count=0;
+    s->scratch.warm_count=0;s->scratch.warm_dt=0;
+    for (size_t i=0;i<s->scratch.body_count;++i)
+    {
+        henka_world2d_body* b=&s->scratch.bodies[i];
+        b->asleep=false;b->quiet_ticks=0;b->force=(henka_vec2){0,0};b->torque=0;
+    }
+    report(s,"Export initial world",henka_world2d_checkpoint_save_file(&s->scratch,&s->config,
+        henka_engine_get_user_data_base_path(engine),"physics2d/initial.h2pw",s->file_bytes,sizeof(s->file_bytes)));
+}
+
 static void panel(henka_engine* engine,workbench* s,float height)
 {
     char value[96];
@@ -262,7 +288,7 @@ static void panel(henka_engine* engine,workbench* s,float height)
     y+=27;
     if (button(s,y,height,"remove","Delete body + joints")) remove_selected(s);
     y+=27;
-    if (button(s,y,height,"motion","Toggle static / dynamic"))
+    if (button(s,y,height,"motion","Cycle dynamic / static / kinematic"))
     {
         henka_world2d_body* body=find_body(s,s->selected);
         if (body)
@@ -274,8 +300,17 @@ static void panel(henka_engine* engine,workbench* s,float height)
                 next.angular_velocity=next.torque=0; next.force=(henka_vec2){0,0}; next.asleep=false; next.quiet_ticks=0;
                 update_body(s,next,"Static body");
             }
-            else if (calculate_mass(&next)) update_body(s,next,"Dynamic body");
-            else report(s,"Mass outside solver range",HENKA_ERROR_LIMIT);
+            else if (!next.kinematic)
+            {
+                next.one_way=false;next.kinematic=true;
+                update_body(s,next,"Kinematic body");
+            }
+            else
+            {
+                next.kinematic=false;next.velocity=(henka_vec2){0,0};next.angular_velocity=0;
+                if (calculate_mass(&next)) update_body(s,next,"Dynamic body");
+                else report(s,"Mass outside solver range",HENKA_ERROR_LIMIT);
+            }
         }
     }
     y+=27;
@@ -284,6 +319,30 @@ static void panel(henka_engine* engine,workbench* s,float height)
         henka_world2d_body* body=find_body(s,s->selected);
         if (body) { henka_world2d_body next=*body; next.trigger=!next.trigger; update_body(s,next,"Trigger changed"); }
     }
+    y+=27;
+    if (button(s,y,height,"one_way","Toggle static top-only platform"))
+    {
+        henka_world2d_body* body=find_body(s,s->selected);
+        if (body)
+        {
+            henka_world2d_body next=*body;next.one_way=!next.one_way;
+            update_body(s,next,"One-way surface changed");
+        }
+    }
+    y+=27;
+    if (button(s,y,height,"velocity_x_plus","Kinematic velocity X +2")) change_kinematic_velocity(s,2,0,0,false);
+    y+=27;
+    if (button(s,y,height,"velocity_x_minus","Kinematic velocity X -2")) change_kinematic_velocity(s,-2,0,0,false);
+    y+=27;
+    if (button(s,y,height,"velocity_y_plus","Kinematic velocity Y +2")) change_kinematic_velocity(s,0,2,0,false);
+    y+=27;
+    if (button(s,y,height,"velocity_y_minus","Kinematic velocity Y -2")) change_kinematic_velocity(s,0,-2,0,false);
+    y+=27;
+    if (button(s,y,height,"angular_plus","Kinematic angular rate +0.5")) change_kinematic_velocity(s,0,0,0.5f,false);
+    y+=27;
+    if (button(s,y,height,"angular_minus","Kinematic angular rate -0.5")) change_kinematic_velocity(s,0,0,-0.5f,false);
+    y+=27;
+    if (button(s,y,height,"velocity_stop","Stop kinematic movement")) change_kinematic_velocity(s,0,0,0,true);
     y+=27;
     if (button(s,y,height,"anchor","Mark selected as joint anchor")) s->anchor=s->selected;
     y+=27;
@@ -321,6 +380,8 @@ static void panel(henka_engine* engine,workbench* s,float height)
         { commit_history(s,size); s->running=false; s->accumulator=0; fix_selection(s); }
         report(s,"Load checkpoint",r);
     }
+    y+=27;
+    if (button(s,y,height,"export_initial","Export initial physics world")) save_initial_world(engine,s);
     y+=30;
     (void)snprintf(value,sizeof(value),"Bodies %zu / %u   Joints %zu",s->world.body_count,
         (unsigned int)HENKA_WORLD2D_MAX_BODIES,s->world.joint_count);
@@ -332,6 +393,13 @@ static void panel(henka_engine* engine,workbench* s,float height)
         if (body) (void)snprintf(value,sizeof(value),"Friction %.2f  Bounce %.2f",(double)body->friction,(double)body->restitution);
         else (void)snprintf(value,sizeof(value),"No body selected");
         panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL); y+=19;
+        if (body)
+        {
+            (void)snprintf(value,sizeof(value),"%s%s v %.2f %.2f w %.2f",
+                body->one_way?"One-way":body->kinematic?"Kinematic":body->inverse_mass>0?"Dynamic":"Static",
+                body->trigger?" trigger":"",(double)body->velocity.x,(double)body->velocity.y,(double)body->angular_velocity);
+            panel_label(s,y,height,value,HENKA_UI_COLOR_NORMAL);y+=19;
+        }
     }
     panel_label(s,y,height,"Left: select   Right: move",HENKA_UI_COLOR_NORMAL); y+=19;
     panel_label(s,y,height,"Wheel: zoom   W/A/S/D: pan",HENKA_UI_COLOR_NORMAL); y+=19;

@@ -96,6 +96,41 @@ static int test_kinematic_motion(void)
     CHECK(has_event(1,2,false,HENKA_WORLD2D_END));
     return 0;
 }
+static int test_oneway_platform(void)
+{
+    henka_world2d_config c=config();
+    memset(&world,0,sizeof(world));world.body_count=2;
+    world.bodies[0]=body(1,0,0,0);
+    OK(henka_world2d_box((henka_vec2){2,0.1f},&world.bodies[0].shape));
+    world.bodies[0].one_way=true;
+    world.bodies[1]=body(2,0,-2,1);
+    world.bodies[1].velocity.y=40;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].position.y>1.99f && !world.contact_count);
+    world.bodies[1].velocity.y=-40;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[1].position.y-0.6f)<0.002f &&
+        fabsf(world.bodies[1].velocity.y)<0.001f && has_event(1,2,false,HENKA_WORLD2D_BEGIN));
+    c.gravity.y=-10;c.sleep_ticks=8;c.dt=1.0f/60.0f;c.substeps=2;
+    for (size_t i=0;i<60U;++i) OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[1].position.y-0.6f)<0.002f && world.bodies[1].asleep);
+    /* A body crossing the plane beyond the top face may move under it,
+     * without being snapped back up from the side. */
+    world.bodies[1]=body(2,3,1,1);world.bodies[1].velocity=(henka_vec2){-20,-20};
+    c=config();
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(world.bodies[1].position.y< -0.99f && !world.contact_count);
+    /* Reverse ID order must preserve face direction and contact physics. */
+    henka_world2d_body platform=world.bodies[0];platform.id=2;
+    world.bodies[0]=body(1,0,2,1);world.bodies[0].velocity.y=-40;
+    world.bodies[1]=platform;
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].position.y-0.6f)<0.002f && has_event(1,2,false,HENKA_WORLD2D_BEGIN));
+    world.bodies[1].angle=0.2f;saved=world;
+    CHECK(henka_world2d_step(&world,&scratch,&c)==HENKA_ERROR_INVALID_ARGUMENT &&
+        memcmp(&world,&saved,sizeof(world))==0);
+    return 0;
+}
 static int test_shapes_and_angular(void)
 {
     henka_world2d_config c=config();
@@ -691,7 +726,7 @@ cleanup:
 }
 int main(void)
 {
-    if (test_ccd_and_events() || test_kinematic_motion() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts() || test_scene_checkpoint_restore()) return 1;
+    if (test_ccd_and_events() || test_kinematic_motion() || test_oneway_platform() || test_shapes_and_angular() || test_joint_and_sleep() || test_scene_transaction() || test_face_manifold_and_islands() || test_joint_families() || test_scene_link_lifecycle() || test_clipped_manifold_and_rotation() || test_loads_and_sprite() || test_convex_broadphase() || test_mass_properties_and_cast() || test_event_capacity_and_kind_change() || test_warm_contacts() || test_scene_checkpoint_restore()) return 1;
     puts("Convex rigid bodies, CCD, angular response, distance joints, events, sleep and scene transactions passed");
     return 0;
 }

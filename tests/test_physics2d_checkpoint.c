@@ -89,7 +89,7 @@ int main(void)
     OK(henka_world2d_checkpoint_encode(&world,&c,NULL,0,&n));
     CHECK(n==84U);
     OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
-    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==3U);
+    CHECK(memcmp(bytes,"H2PW",4)==0 && bytes[4]==4U);
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
     CHECK(decoded.tick==0U && decoded.body_count==0U && restored.dt==c.dt);
     /* Version 1 empty snapshot, constructed independently from the v2
@@ -109,8 +109,22 @@ int main(void)
     OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
     CHECK(decoded.bodies[0].kinematic && decoded.bodies[0].velocity.x==3 &&
         decoded.bodies[0].angular_velocity==1);
+    memcpy(again,bytes,n);again[4]=3U;repair_crc(again,n);
+    OK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored));
+    CHECK(decoded.bodies[0].kinematic && !decoded.bodies[0].one_way);
     memcpy(again,bytes,n);again[4]=2U;repair_crc(again,n);
     saved=decoded;
+    CHECK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(memcmp(&saved,&decoded,sizeof(saved))==0);
+    /* v4 stores one-way geometry without changing the record length. */
+    memset(&world,0,sizeof(world));world.body_count=1;
+    world.bodies[0]=circle(1,0);world.bodies[0].inverse_mass=world.bodies[0].inverse_inertia=0;
+    OK(henka_world2d_box((henka_vec2){2,0.1f},&world.bodies[0].shape));
+    world.bodies[0].one_way=true;
+    OK(henka_world2d_checkpoint_encode(&world,&c,bytes,sizeof(bytes),&n));
+    OK(henka_world2d_checkpoint_decode(bytes,n,&decoded,&scratch,&restored));
+    CHECK(decoded.bodies[0].one_way);
+    memcpy(again,bytes,n);again[4]=3U;repair_crc(again,n);saved=decoded;
     CHECK(henka_world2d_checkpoint_decode(again,n,&decoded,&scratch,&restored)==HENKA_ERROR_ASSET_SOURCE);
     CHECK(memcmp(&saved,&decoded,sizeof(saved))==0);
     memset(&world,0,sizeof(world));
