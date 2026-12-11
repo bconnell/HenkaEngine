@@ -264,7 +264,7 @@ henka_result sandbox3d_scene_document_bridge_validate(
                 &object) != HENKA_SUCCESS ||
             sandbox3d_scene_document_bridge_find_document_index(
                 bridge,
-                object.id) == SIZE_MAX || (object.sprite2d.enabled || object.tilemap2d.enabled))
+                object.id) == SIZE_MAX || (object.sprite2d.enabled || object.tilemap2d.enabled || object.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE))
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
@@ -378,7 +378,7 @@ henka_result sandbox3d_scene_document_bridge_bind(
         !henka_scene_is_entity_valid(bridge->scene, entity) ||
         henka_scene_is_entity_helper(bridge->scene, entity) ||
         henka_scene_document_get_object(bridge->document, document_id, &object) != HENKA_SUCCESS ||
-        (object.sprite2d.enabled || object.tilemap2d.enabled))
+        (object.sprite2d.enabled || object.tilemap2d.enabled || object.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -631,7 +631,7 @@ static henka_result sandbox3d_scene_document_bridge_build_object_update(
     {
         *out_update = (henka_scene_entity_presentation_update){0};
     }
-    if (bridge == NULL || object == NULL || (object->sprite2d.enabled || object->tilemap2d.enabled) || out_entity == NULL ||
+    if (bridge == NULL || object == NULL || (object->sprite2d.enabled || object->tilemap2d.enabled || object->light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE) || out_entity == NULL ||
         out_update == NULL || object->id != document_id || bridge->play_locked ||
         sandbox3d_scene_document_bridge_get_entity(
             bridge, document_id, out_entity) != HENKA_SUCCESS)
@@ -1017,7 +1017,7 @@ henka_result sandbox3d_scene_document_bridge_sync_object(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     /* Conventional 3D bridge cannot materialize or synchronize authored sprites. */
-    if ((candidate.sprite2d.enabled || candidate.tilemap2d.enabled) || henka_scene_has_entity_sprite2d(bridge->scene,entity))
+    if ((candidate.sprite2d.enabled || candidate.tilemap2d.enabled || candidate.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE) || henka_scene_has_entity_sprite2d(bridge->scene,entity))
     {
         return HENKA_ERROR_INVALID_STATE;
     }

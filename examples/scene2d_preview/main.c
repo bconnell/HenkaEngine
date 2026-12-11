@@ -533,8 +533,9 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
         henka_camera camera;
         r=refresh_items(&s->view,&s->tiles);
         if (r==HENKA_SUCCESS) r=henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection),&camera);
-        if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,s->view.items,s->view.document_count+s->tiles.count,
-            s->view.draws,s->view.batches,s->view.capacity,s->view.textures,s->view.texture_count);
+        if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d_lit(engine,&camera,s->view.items,s->view.document_count+s->tiles.count,
+            s->view.draws,s->view.batches,s->view.capacity,s->view.textures,s->view.texture_count,
+            henka_scene_document2d_lighting(s->view.projection));
     }
     else if (r == HENKA_SUCCESS) r = henka_scene_document2d_submit(engine, s->view.projection,
         s->view.items, s->view.draws, s->view.batches, s->view.capacity, &required);

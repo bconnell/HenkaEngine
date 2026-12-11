@@ -53,6 +53,10 @@ size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projectio
 /* Parallax offsets in collected snapshots use the current view relative to
  * the authored camera. They never mutate canonical scene transforms. */
 bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
+/* Borrow the immutable authored lighting snapshot; NULL is unlit. Requires
+ * one ambient object when lighting objects exist. Hidden ambient disables
+ * the effect; hidden point lights and blockers are omitted. */
+const henka_light2d_frame* henka_scene_document2d_lighting(const henka_scene_document2d* projection);
 /* Upper bound for stable caller scratch across camera changes. Actual
  * collect/submit counts can vary with repeating backgrounds. */
 #define HENKA_SCENE_DOCUMENT2D_MAX_REPEAT_SPRITES 16U

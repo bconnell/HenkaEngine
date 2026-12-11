@@ -30,7 +30,8 @@ struct henka_scene_document2d
     henka_scene* scene;
     henka_asset_manager* assets;
     size_t count, texture_count;
-    bool has_parallax;
+    bool has_parallax,lighting_enabled;
+    henka_light2d_frame* lighting;
     size_t repeat_count;
     henka_vec2 authored_camera_center;
     document2d_entry* entries;
@@ -55,6 +56,7 @@ void henka_scene_document2d_destroy(henka_scene_document2d* p)
 {
     if (p == NULL) return;
     henka_scene_destroy(p->scene);
+    henka_free(p->lighting);
     henka_free(p->tile_boxes);
     henka_free(p->tile_items);
     henka_free(p->layers);
@@ -82,6 +84,7 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
     henka_scene_document2d* p = NULL;
     henka_result result;
     size_t count, sprite_count = 0U, layer_count = 0U, actual_count;
+    size_t ambient_count=0U,point_count=0U,blocker_count=0U;
     if (document == NULL || assets == NULL || out == NULL || *out != NULL)
         return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_scene_document_validate(document);
@@ -101,14 +104,21 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
         if (!supported(&o)) return HENKA_ERROR_INVALID_STATE;
         if (o.sprite2d.enabled) ++sprite_count;
         if (o.tilemap2d.enabled) ++layer_count;
+        if (o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_AMBIENT) ++ambient_count;
+        if (o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_POINT) ++point_count;
+        if (o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER) ++blocker_count;
     }
-    if (layer_count>HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS) return HENKA_ERROR_LIMIT;
+    if (layer_count>HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS || point_count>HENKA_LIGHT2D_MAX_POINTS ||
+        blocker_count>HENKA_LIGHT2D_MAX_OCCLUDERS) return HENKA_ERROR_LIMIT;
+    if (ambient_count>1U || ((point_count || blocker_count) && !ambient_count)) return HENKA_ERROR_INVALID_STATE;
     if (layer_count && (!project_root || !*project_root)) return HENKA_ERROR_INVALID_ARGUMENT;
     p = henka_calloc(1U, sizeof(*p));
     if (p == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
     p->assets = assets;
     p->authored_camera_center=(henka_vec2){camera.position.x,camera.position.y};
     p->count = count;
+    if (ambient_count) p->lighting=henka_calloc(1U,sizeof(*p->lighting));
+    if (ambient_count && !p->lighting) {result=HENKA_ERROR_OUT_OF_MEMORY;goto fail;}
     if (count != 0U) p->entries = henka_calloc(count, sizeof(*p->entries));
     if (sprite_count+layer_count != 0U) p->textures = henka_calloc(sprite_count+layer_count, sizeof(*p->textures));
     if (layer_count)
@@ -131,6 +141,23 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
         henka_scene_document_object o;
         result = henka_scene_document_get_object_at(document, i, &o);
         if (result != HENKA_SUCCESS) goto fail;
+        if (p->lighting && o.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE)
+        {
+            const henka_scene_document_light2d* l=&o.light2d;
+            const henka_vec2 position={o.transform.position.x,o.transform.position.y};
+            if (l->kind==HENKA_DOCUMENT_LIGHT2D_AMBIENT)
+            {
+                p->lighting->ambient=l->color;
+                p->lighting->minimum_layer=l->minimum_layer;p->lighting->maximum_layer=l->maximum_layer;
+                p->lighting_enabled=o.visible;
+            }
+            else if (o.visible && l->kind==HENKA_DOCUMENT_LIGHT2D_POINT)
+                p->lighting->points[p->lighting->point_count++]=(henka_light2d_point){
+                    position,l->radius,l->intensity,l->color,l->minimum_layer,l->maximum_layer,l->mask};
+            else if (o.visible && l->kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER)
+                p->lighting->occluders[p->lighting->occluder_count++]=(henka_light2d_occluder){
+                    {position.x-l->half.x,position.y-l->half.y},{position.x+l->half.x,position.y+l->half.y},l->mask};
+        }
         const henka_entity entity = henka_scene_create_entity_named(p->scene, o.name);
         if (entity == HENKA_INVALID_ENTITY) { result = HENKA_ERROR_OUT_OF_MEMORY; goto fail; }
         if ((uint64_t)entity>=DOCUMENT2D_TILE_BASE) {result=HENKA_ERROR_INVALID_STATE;goto fail;}
@@ -192,6 +219,11 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
     result = henka_scene_collect_sprite2d(p->scene, NULL, 0U, &actual_count);
     if (result != HENKA_SUCCESS) goto fail;
     if (actual_count != sprite_count) { result = HENKA_ERROR_INVALID_STATE; goto fail; }
+    if (p->lighting)
+    {
+        result=henka_light2d_validate(p->lighting);
+        if (result!=HENKA_SUCCESS) goto fail;
+    }
     result=henka_scene_document2d_collect(p,NULL,0U,&actual_count);
     if (result!=HENKA_SUCCESS) goto fail;
     *out = p;
@@ -251,6 +283,11 @@ const henka_physics2d_box* henka_scene_document2d_tile_collision(const henka_sce
     if (!count) return NULL;
     *count=p?p->tile_box_count:0U;
     return p?p->tile_boxes:NULL;
+}
+
+const henka_light2d_frame* henka_scene_document2d_lighting(const henka_scene_document2d* p)
+{
+    return p && p->lighting_enabled?p->lighting:NULL;
 }
 
 bool henka_scene_document2d_has_parallax(const henka_scene_document2d* p)
@@ -420,7 +457,7 @@ henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_sce
 {
     if (engine == NULL || p == NULL || henka_engine_get_asset_manager(engine) != p->assets)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (p->has_parallax)
+    if (p->has_parallax || p->lighting_enabled)
     {
         if (!required || capacity>HENKA_SPRITE2D_MAX_DRAWS || (capacity && (!items || !draws || !batches)))
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -434,7 +471,8 @@ henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_sce
         henka_camera camera;
         if (r==HENKA_SUCCESS) r=henka_scene_get_camera(p->scene,&camera);
         if (r!=HENKA_SUCCESS) return r;
-        return henka_engine_submit_sprite_items2d(engine,&camera,items,count,draws,batches,capacity,p->textures,p->texture_count);
+        return henka_engine_submit_sprite_items2d_lit(engine,&camera,items,count,draws,batches,capacity,p->textures,p->texture_count,
+            henka_scene_document2d_lighting(p));
     }
     return henka_engine_submit_scene_and_items2d(engine,p->scene,p->tile_items,p->tile_count,
         items,draws,batches,capacity,p->textures,p->texture_count,required);
