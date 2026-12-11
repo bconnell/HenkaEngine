@@ -169,7 +169,7 @@ static henka_result setup(henka_engine* engine,void* data)
     henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
     descriptor.min_filter=descriptor.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
     henka_texture* atlas=NULL;
-    henka_texture_info info;
+    henka_texture_info info={0};
     r=henka_assets_load_texture_with_descriptor(assets,s->atlas,&descriptor,&atlas);
     if (r==HENKA_SUCCESS) r=henka_texture_get_info(atlas,&info);
     if (r!=HENKA_SUCCESS) return r;

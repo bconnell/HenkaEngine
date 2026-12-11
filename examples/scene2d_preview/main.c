@@ -156,7 +156,7 @@ static henka_result apply_edit(void* context, const preview_edit_value* value)
     edit_context* c = context;
     preview_state* s = c->state;
     henka_scene_document* candidate = NULL;
-    henka_scene_document_object object;
+    henka_scene_document_object object={0};
     preview_view next = {0};
     henka_result r = henka_scene_document_create(&candidate);
     if (r == HENKA_SUCCESS) r = henka_scene_document_copy(candidate, s->document);
@@ -352,7 +352,7 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     if (s->view.textures)
     {
         henka_camera camera;
-        size_t draws,batches,hit=SIZE_MAX;
+        size_t draws=0U,batches,hit=SIZE_MAX;
         r=henka_scene_get_camera(scene,&camera);
         if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,s->view.viewport,s->view.items,s->view.capacity,
             s->view.draws,s->view.batches,s->view.capacity,&draws,&batches);
