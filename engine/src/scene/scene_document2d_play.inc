@@ -18,6 +18,13 @@ typedef struct document2d_play_controller
     uint16_t nav_path[HENKA_PLAY2D_NAV_MAX_CELLS];
 } document2d_play_controller;
 
+typedef struct document2d_play_audio_cue
+{
+    henka_play2d_audio_cue cue;
+    henka_entity emitter;
+    henka_audio_voice_id voice;
+} document2d_play_audio_cue;
+
 struct henka_play2d
 {
     henka_scene_document2d* projection;
@@ -35,11 +42,21 @@ struct henka_play2d
     document2d_play_world* world;
     document2d_play_controller* controllers;
     size_t controller_count;
+    henka_script_behavior_runtime* behaviors;
+    henka_audio_system* audio;
+    document2d_play_audio_cue* cues;
+    size_t cue_count;
+    bool dispatching;
+    henka_play2d_gameplay_report gameplay;
 };
 
 void henka_play2d_destroy(henka_play2d* p)
 {
-    if (!p) return;
+    if (!p || p->dispatching) return;
+    for (size_t i=0;i<p->cue_count;++i)
+        if (henka_audio_voice_is_valid(p->audio,p->cues[i].voice))
+            (void)henka_audio_voice_stop(p->audio,p->cues[i].voice);
+    henka_free(p->cues);
     henka_scene_document2d_destroy(p->projection);
     henka_free(p->controllers);
     henka_free(p->world);
@@ -543,7 +560,7 @@ henka_result henka_play2d_navigate(henka_play2d* p,henka_scene_document_id objec
     henka_physics2d_box* boxes=NULL;
     if (p->projection->tile_box_count)
     {
-        boxes=henka_alloc(p->projection->tile_box_count*sizeof(*boxes));
+        boxes=henka_malloc(p->projection->tile_box_count*sizeof(*boxes));
         if (!boxes) return HENKA_ERROR_OUT_OF_MEMORY;
         for (size_t i=0;i<p->projection->tile_box_count;++i)
         {
@@ -722,11 +739,152 @@ static henka_result play_prepare_actor_appearances(const henka_play2d* p,
     return HENKA_SUCCESS;
 }
 
+henka_result henka_play2d_bind_behaviors(henka_play2d* p,henka_script_behavior_runtime* runtime)
+{
+    if (!p || !runtime) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->behaviors || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    p->behaviors=runtime;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_bind_audio_cues(henka_play2d* p,henka_audio_system* audio,
+    const henka_play2d_audio_cue* cues,size_t count)
+{
+    if (!p || !audio || !cues || !count || count>HENKA_PLAY2D_MAX_AUDIO_CUES)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->audio || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    document2d_play_audio_cue* next=henka_calloc(count,sizeof(*next));
+    if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result r=HENKA_SUCCESS;
+    for (size_t i=0;i<count;++i)
+    {
+        const henka_play2d_audio_cue* cue=&cues[i];
+        const henka_audio_voice_desc* v=&cue->voice;
+        henka_audio_clip_info info;
+        if (!cue->clip || v->looping || v->bus>=HENKA_AUDIO_BUS_COUNT ||
+            !isfinite(v->gain) || v->gain<0 || !isfinite(v->pitch) || v->pitch<=0 ||
+            !isfinite(v->min_distance) || !isfinite(v->max_distance) ||
+            v->min_distance<0 || v->max_distance<v->min_distance ||
+            henka_audio_clip_get_info(cue->clip,&info)!=HENKA_SUCCESS || !info.resident)
+        {r=HENKA_ERROR_INVALID_ARGUMENT;break;}
+        bool valid=false;
+        if (cue->event==HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER)
+        {
+            if (cue->source==p->status.player)
+                for (size_t j=0;j<p->trigger_count;++j)
+                    if (!cue->event_id || cue->event_id==p->triggers[j].id) {valid=true;break;}
+        }
+        else if (cue->event==HENKA_PLAY2D_AUDIO_GRAPH_ENTRY)
+        {
+            if (cue->source==p->status.player) valid=p->graph.state_count>0;
+            else for (size_t j=0;j<p->projection->actor_count;++j)
+                if (p->projection->actors[j].id==cue->source) {valid=true;break;}
+        }
+        else if (cue->event==HENKA_PLAY2D_AUDIO_NAV_ARRIVAL)
+            valid=!cue->event_id && play_find_controller(p,cue->source)!=SIZE_MAX;
+        if (!valid) {r=HENKA_ERROR_INVALID_ARGUMENT;break;}
+        r=henka_scene_document2d_entity(p->projection,cue->emitter,&next[i].emitter);
+        if (r!=HENKA_SUCCESS) break;
+        next[i].cue=*cue;
+    }
+    if (r!=HENKA_SUCCESS) {henka_free(next);return r;}
+    p->cues=next;p->cue_count=count;p->audio=audio;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_get_gameplay_report(const henka_play2d* p,henka_play2d_gameplay_report* out)
+{
+    if (!p || !out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=p->gameplay;return HENKA_SUCCESS;
+}
+
+static bool play_audio_matches(const henka_play2d* p,const henka_play2d_audio_cue* cue,
+    const henka_play2d_status* next,size_t events,
+    const henka_document2d_animation_status* actors,const henka_play2d_controller_status* controllers)
+{
+    if (cue->event==HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER)
+    {
+        for (size_t i=0;i<events;++i)
+            if (p->next_events[i].kind==HENKA_PLAY2D_TRIGGER_BEGIN &&
+                (!cue->event_id || p->next_events[i].cell_id==cue->event_id)) return true;
+    }
+    else if (cue->event==HENKA_PLAY2D_AUDIO_GRAPH_ENTRY)
+    {
+        if (cue->source==next->player)
+            return next->animation_step.transitioned &&
+                (!cue->event_id || next->animation.state_id==cue->event_id);
+        for (size_t i=0;i<p->projection->actor_count;++i)
+            if (actors[i].object==cue->source)
+                return actors[i].step.transitioned && (!cue->event_id || actors[i].animation.state_id==cue->event_id);
+    }
+    else if (cue->event==HENKA_PLAY2D_AUDIO_NAV_ARRIVAL)
+    {
+        const size_t i=play_find_controller(p,cue->source);
+        return i!=SIZE_MAX && p->controllers[i].status.navigation.state==HENKA_PLAY2D_NAV_FOLLOWING &&
+            controllers[i].navigation.state==HENKA_PLAY2D_NAV_ARRIVED;
+    }
+    return false;
+}
+
+static void play_gameplay_error(henka_play2d_gameplay_report* report,henka_result r)
+{
+    if (report->first_error==HENKA_SUCCESS && r!=HENKA_SUCCESS) report->first_error=r;
+}
+
+static void play_behavior_report(henka_play2d_gameplay_report* report,henka_result r,
+    const henka_script_behavior_batch_report* batch)
+{
+    report->behavior_attempted+=batch->attempted;
+    report->behavior_failed+=batch->failed;
+    if (r!=HENKA_SUCCESS && !batch->failed) ++report->behavior_failed;
+    play_gameplay_error(report,r!=HENKA_SUCCESS?r:batch->first_error);
+}
+
+static void play_dispatch_gameplay(henka_play2d* p,const bool* fire)
+{
+    henka_play2d_gameplay_report report={0};report.tick=p->status.tick;
+    p->dispatching=true;
+    if (p->behaviors)
+    {
+        henka_script_behavior_batch_report batch={0};
+        const float dt=1.0f/(float)HENKA_PLAY2D_HZ;
+        henka_result r=henka_script_behavior_runtime_dispatch_all(p->behaviors,
+            HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE,dt,report.tick,&batch);
+        play_behavior_report(&report,r,&batch);
+        for (size_t i=0;i<p->event_count;++i)
+        {
+            henka_scene_document_id layer;int32_t x,y;
+            r=henka_scene_document2d_tile_cell(p->projection,p->events[i].cell_id,&layer,&x,&y);
+            if (r!=HENKA_SUCCESS) {++report.behavior_failed;play_gameplay_error(&report,r);continue;}
+            const henka_script_lifecycle_event event=p->events[i].kind==HENKA_PLAY2D_TRIGGER_BEGIN?
+                HENKA_SCRIPT_LIFECYCLE_TRIGGER_ENTER:p->events[i].kind==HENKA_PLAY2D_TRIGGER_STAY?
+                HENKA_SCRIPT_LIFECYCLE_TRIGGER_STAY:HENKA_SCRIPT_LIFECYCLE_TRIGGER_EXIT;
+            batch=(henka_script_behavior_batch_report){0};
+            r=henka_script_behavior_runtime_dispatch_signal_for_entity(p->behaviors,p->status.player,
+                event,dt,report.tick,0,p->status.player,layer,0,&batch);
+            play_behavior_report(&report,r,&batch);
+        }
+    }
+    for (size_t i=0;i<p->cue_count;++i)
+    {
+        if (!fire[i]) continue;
+        document2d_play_audio_cue* cue=&p->cues[i];++report.audio_attempted;
+        henka_result r;
+        if (henka_audio_voice_is_valid(p->audio,cue->voice))
+            r=henka_audio_voice_restart(p->audio,cue->voice);
+        else r=henka_audio_voice_play(p->audio,p->projection->scene,cue->emitter,
+            cue->cue.clip,&cue->cue.voice,&cue->voice);
+        if (r!=HENKA_SUCCESS) {++report.audio_failed;play_gameplay_error(&report,r);}
+    }
+    p->gameplay=report;p->dispatching=false;
+}
+
 henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_input input,
     const henka_play2d_controller_input* controller_inputs,size_t controller_count,
     const henka_play2d_animation_input* animation_inputs,size_t animation_count)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
     if (p->status.tick==UINT64_MAX) return HENKA_ERROR_LIMIT;
     henka_scene* scene=p->projection->scene;
     henka_play2d_status next=p->status;
@@ -791,6 +949,9 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     size_t world_poses;
     r=play_world_candidate(p,poses+p->controller_count,&world_poses);
     if (r!=HENKA_SUCCESS) return r;
+    bool fire[HENKA_PLAY2D_MAX_AUDIO_CUES]={0};
+    for (size_t i=0;i<p->cue_count;++i)
+        fire[i]=play_audio_matches(p,&p->cues[i].cue,&next,events,actor_statuses,controller_statuses);
     r=henka_scene_apply_2d_frame_with_poses(scene,p->entity,&transform,&sprite,follow,actor_updates,
         update_count,poses,p->controller_count+world_poses);
     if (r!=HENKA_SUCCESS) return r;
@@ -809,6 +970,7 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     p->projection->particle_tick=next.tick;
     p->continuous_camera=continuous;
     p->status=next;
+    play_dispatch_gameplay(p,fire);
     return HENKA_SUCCESS;
 }
 
