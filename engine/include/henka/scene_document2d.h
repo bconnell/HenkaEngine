@@ -155,6 +155,17 @@ typedef struct henka_play2d_status {
 henka_result henka_play2d_create(const henka_scene_document* document,
     henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
     henka_play2d** out);
+/* Explicit authored-script opt-in. Compiles confined persisted attachments on
+ * supported non-player objects without invoking lifecycle handlers. The
+ * dedicated host is borrowed and must outlive play; do not share its event
+ * queue with another runtime. Configure gameplay bindings, then call start
+ * exactly once. A failed startup cannot roll back external host effects.
+ * Standard projection/Play creation remains strict and rejects attachments.
+ */
+henka_result henka_play2d_create_with_behaviors(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
+    henka_script_host* dedicated_host,uint32_t instruction_budget,henka_play2d** out);
+henka_result henka_play2d_start_behaviors(henka_play2d* play);
 void henka_play2d_destroy(henka_play2d* play);
 const henka_scene_document2d* henka_play2d_projection(const henka_play2d* play);
 henka_result henka_play2d_get_status(const henka_play2d* play,henka_play2d_status* out);
@@ -231,6 +242,11 @@ henka_result henka_play2d_bind_controller(henka_play2d* play,henka_scene_documen
     const henka_controller2d_config* config);
 henka_result henka_play2d_get_controller(const henka_play2d* play,henka_scene_document_id object,
     henka_play2d_controller_status* out);
+/* Last successful tick's independent-controller tile overlap transitions.
+ * The lifetime/order/endpoint-only semantics match the player API.
+ * Unknown IDs and empty history yield NULL with count zero. */
+const henka_play2d_trigger_event* henka_play2d_controller_trigger_events(
+    const henka_play2d* play,henka_scene_document_id object,size_t* count);
 /* Plan a deterministic four-neighbor route using the actor's full swept
  * box against canonical static tile geometry. One-way tiles are treated
  * conservatively as solid when planning. Only top-down controllers with
@@ -256,22 +272,29 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* play,henka_controller2d
 
 /* The dedicated runtime and its already-bound script backends are caller-owned.
  * Attach before the first tick; the caller starts/stops lifecycle instances
- * and supplies host dispatch. Play dispatches fixed update, then player
- * tile trigger signals. Signals identify the persistent tile-layer object.
+ * and supplies host dispatch. Play dispatches fixed update, player and
+ * independent controller tile triggers, then convex collision/trigger
+ * signals in solver order. Tile contacts identify persistent layer objects.
+ * The entire tick is refused before commit when the signal budget would
+ * be exceeded; events are never silently discarded.
  * Callbacks may not reenter, mutate or destroy the Play session. Dispatch
  * errors are reported separately; a committed physics tick is never retried. */
+#define HENKA_PLAY2D_MAX_BEHAVIOR_SIGNALS 4096U
 henka_result henka_play2d_bind_behaviors(henka_play2d* play,henka_script_behavior_runtime* runtime);
 
 #define HENKA_PLAY2D_MAX_AUDIO_CUES 16U
 typedef enum henka_play2d_audio_event {
     HENKA_PLAY2D_AUDIO_PLAYER_TRIGGER=0,HENKA_PLAY2D_AUDIO_GRAPH_ENTRY,
-    HENKA_PLAY2D_AUDIO_NAV_ARRIVAL
+    HENKA_PLAY2D_AUDIO_NAV_ARRIVAL,HENKA_PLAY2D_AUDIO_CONTROLLER_TRIGGER,
+    HENKA_PLAY2D_AUDIO_BODY_CONTACT,HENKA_PLAY2D_AUDIO_BODY_TRIGGER
 } henka_play2d_audio_event;
 typedef struct henka_play2d_audio_cue {
     henka_scene_document_id source;
     henka_scene_document_id emitter;
     henka_play2d_audio_event event;
-    uint64_t event_id; /* 0 matches any cell/state; arrival requires 0. */
+    /* 0 matches any. Tile cues match cell ID, graph cues state ID,
+     * body cues the other persistent object/layer ID; arrival requires 0. */
+    uint64_t event_id;
     const henka_audio_clip* clip;
     henka_audio_voice_desc voice; /* Non-looping only. */
 } henka_play2d_audio_cue;

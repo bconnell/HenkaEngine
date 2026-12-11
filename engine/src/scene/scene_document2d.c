@@ -1,4 +1,5 @@
 #include <henka/scene_document2d.h>
+#include <henka/scene_behavior_runtime.h>
 #include <henka/engine.h>
 #include <henka/memory.h>
 #include <henka/tilemap2d_atlas.h>
@@ -111,20 +112,20 @@ void henka_scene_document2d_destroy(henka_scene_document2d* p)
     henka_free(p);
 }
 
-static bool supported(const henka_scene_document_object* o)
+static bool supported(const henka_scene_document_object* o,bool allow_behaviors)
 {
     henka_scene2d_transform planar;
     return o->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_NONE &&
         !o->renderer.material_override && o->renderer.material_path[0] == '\0' &&
         o->renderer.texture_override_mask == 0U && !o->physics.enabled &&
         !o->character_controller.enabled && !o->audio.enabled &&
-        !o->interaction.enabled && o->behavior_count == 0U &&
+        !o->interaction.enabled && (allow_behaviors || o->behavior_count == 0U) &&
         henka_scene2d_transform_decode(&o->transform, &planar) == HENKA_SUCCESS;
 }
 
-henka_result henka_scene_document2d_create_with_root(const henka_scene_document* document,
+static henka_result document2d_create_internal(const henka_scene_document* document,
     henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
-    henka_scene_document2d** out)
+    bool allow_behaviors,henka_scene_document2d** out)
 {
     henka_camera camera;
     henka_scene_document2d* p = NULL;
@@ -148,7 +149,7 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
         henka_scene_document_object o;
         result = henka_scene_document_get_object_at(document, i, &o);
         if (result != HENKA_SUCCESS) return result;
-        if (!supported(&o)) return HENKA_ERROR_INVALID_STATE;
+        if (!supported(&o,allow_behaviors)) return HENKA_ERROR_INVALID_STATE;
         if (o.sprite2d.enabled) ++sprite_count;
         if (o.particle2d_enabled) ++emitter_count;
         if (o.animation2d_enabled) ++actor_count;
@@ -311,6 +312,13 @@ henka_result henka_scene_document2d_create_with_root(const henka_scene_document*
 fail:
     henka_scene_document2d_destroy(p);
     return result;
+}
+
+henka_result henka_scene_document2d_create_with_root(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
+    henka_scene_document2d** out)
+{
+    return document2d_create_internal(document,assets,project_root,viewport,false,out);
 }
 
 henka_result henka_scene_document2d_create(const henka_scene_document* document,
