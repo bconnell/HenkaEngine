@@ -3595,6 +3595,8 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
     return HENKA_SUCCESS;
 }
 
+#include "physics_character_traversal.inc"
+
 static bool henka_physics_emit_events(henka_physics_world* world)
 {
     size_t current_index;
@@ -3969,7 +3971,13 @@ static henka_result henka_physics_simulate_candidate(
     size_t triangle_budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
     if (world->continuous_collision)
     {
-        const henka_result result=physics_ccd_move(world,delta_seconds,&triangle_budget);
+        if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+        physics_traversal_tick traversal[HENKA_PHYSICS_CCD_MAX_BODY_SLOTS]={0};
+        henka_result result=physics_traversal_begin(world,delta_seconds,&triangle_budget,traversal);
+        if (result!=HENKA_SUCCESS) return result;
+        result=physics_ccd_move(world,delta_seconds,&triangle_budget);
+        if (result!=HENKA_SUCCESS) return result;
+        result=physics_traversal_end(world,&triangle_budget,traversal);
         if (result!=HENKA_SUCCESS) return result;
     }
     for (index = 0U; index < world->body_capacity; ++index)
