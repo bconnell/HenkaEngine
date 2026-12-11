@@ -58,6 +58,15 @@ henka_result henka_engine_submit_scene_sprites2d(henka_engine* engine,
     const henka_sprite2d_texture_binding* textures, size_t texture_count,
     size_t* required_count);
 
+/* Compose the canonical scene sprite snapshot with immutable extra items
+ * (for example document tile cells). Extra items and all output/scratch
+ * storage must be disjoint. Reject an already pending frame before writing
+ * any scratch or required count, matching canonical scene submission. */
+henka_result henka_engine_submit_scene_and_items2d(henka_engine* engine,
+    const henka_scene* scene,const henka_sprite2d_item* extra_items,size_t extra_count,
+    henka_sprite2d_item* items,henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
+    const henka_sprite2d_texture_binding* textures,size_t texture_count,size_t* required_count);
+
 /* Resolve a confined file-backed RGBA8 atlas for sprites or tile layers,
  * without requiring a scene entity. The existing cache owns the returned
  * texture. Validates actual dimensions/orientation and canonical descriptor;

@@ -300,19 +300,6 @@ henka_result henka_scene_document2d_submit(henka_engine* engine, const henka_sce
 {
     if (engine == NULL || p == NULL || henka_engine_get_asset_manager(engine) != p->assets)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!p->tile_count)
-        return henka_engine_submit_scene_sprites2d(engine,p->scene,items,draws,batches,
-            capacity,p->textures,p->texture_count,required);
-    if (!required || (capacity && (!items || !draws || !batches))) return HENKA_ERROR_INVALID_ARGUMENT;
-    size_t count;
-    henka_result r=henka_scene_document2d_collect(p,NULL,0U,&count);
-    if (r!=HENKA_SUCCESS) return r;
-    *required=count;
-    if (capacity<count) return HENKA_ERROR_LIMIT;
-    r=henka_scene_document2d_collect(p,items,capacity,&count);
-    henka_camera camera;
-    if (r==HENKA_SUCCESS) r=henka_scene_get_camera(p->scene,&camera);
-    if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,items,count,
-        draws,batches,capacity,p->textures,p->texture_count);
-    return r;
+    return henka_engine_submit_scene_and_items2d(engine,p->scene,p->tile_items,p->tile_count,
+        items,draws,batches,capacity,p->textures,p->texture_count,required);
 }
