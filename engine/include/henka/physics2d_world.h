@@ -36,7 +36,8 @@ typedef struct henka_world2d_body {
     /* A zero-inverse-mass body may be explicitly driven by prescribed
      * linear/angular velocity. It exchanges contact impulses with dynamic
      * bodies without being displaced by them. Static/kinematic solid pairs
-     * are not constrained; the motion owner must sweep those trajectories.
+     * are observational contacts, not constraints; the motion owner must
+     * sweep those trajectories.
      * Gravity, external loads and sleep never drive kinematic bodies. */
     bool kinematic;
 } henka_world2d_body;

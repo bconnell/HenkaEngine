@@ -162,7 +162,8 @@ henka_result henka_physics2d_resolve_linear_motions(henka_physics2d_linear_motio
                 /* If rounded endpoints overlap even with no reported slab
                  * crossing, refuse rather than publish ambiguous motion. */
                 if (!hit) return HENKA_ERROR_NUMERIC_RANGE;
-                const double fraction=fmax(0.0,time-0.000001);
+                const double distance=hypot(dx,dy);
+                const double fraction=fmax(0.0,time-fmin(0.000001,0.00001/fmax(distance,0.00001)));
                 const bool moved_a=shorten_motion(a,fraction,axis);
                 const bool moved_b=shorten_motion(b,fraction,axis);
                 if (!moved_a && !moved_b) return HENKA_ERROR_NUMERIC_RANGE;

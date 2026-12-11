@@ -193,7 +193,7 @@ static bool w2_kinematic_moving(const henka_world2d_body* b)
 }
 static bool w2_selected(const henka_world2d_body* a,const henka_world2d_body* b)
 {
-    return (a->inverse_mass>0.0f || b->inverse_mass>0.0f || a->trigger || b->trigger) &&
+    return (a->inverse_mass>0.0f || b->inverse_mass>0.0f || a->kinematic || b->kinematic || a->trigger || b->trigger) &&
         (a->layer&b->mask)!=0U && (b->layer&a->mask)!=0U;
 }
 static int w2_compare(henka_world2d_contact a,henka_world2d_contact b)
@@ -1258,7 +1258,8 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 bool hit; double t=0.0; henka_result r;
-                if (!w2_pair_present(&pairs,i,j) || a->trigger || b->trigger || !w2_candidate(a,b,travel)) continue;
+                if (!w2_pair_present(&pairs,i,j) || a->trigger || b->trigger ||
+                    a->inverse_mass+b->inverse_mass==0.0f || !w2_candidate(a,b,travel)) continue;
                 {
                     w2_contact initial=w2_measure(a,b,0);
                     if (initial.gap<=W2_SKIN)
@@ -1285,7 +1286,8 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
             {
                 const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
                 bool hit; double t=0.0; henka_result r;
-                if (seen[i][j] || !w2_pair_present(&pairs,i,j) || (!a->trigger && !b->trigger)) continue;
+                if (seen[i][j] || !w2_pair_present(&pairs,i,j) ||
+                    (!a->trigger && !b->trigger && a->inverse_mass+b->inverse_mass>0.0f)) continue;
                 r=w2_cast(a,b,travel,&hit,&t);
                 if (r!=HENKA_SUCCESS) return r;
                 if (hit) seen[i][j]=true;
@@ -1302,7 +1304,7 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
         {
             const henka_world2d_body* a=&w->bodies[i],*b=&w->bodies[j];
             if (w2_selected(a,b) && !a->trigger && !b->trigger &&
-                w2_candidate(a,b,0) && w2_measure(a,b,0).gap < -W2_PENETRATION)
+                a->inverse_mass+b->inverse_mass>0.0f && w2_candidate(a,b,0) && w2_measure(a,b,0).gap < -W2_PENETRATION)
                 return HENKA_ERROR_LIMIT;
         }
     for (size_t i=0U;i<w->joint_count;++i)

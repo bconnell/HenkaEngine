@@ -1243,6 +1243,8 @@ static henka_result play_finalize_coupled_motion(const henka_play2d* p,size_t at
     henka_result r=henka_physics2d_move_box(p->projection->tile_boxes,p->projection->tile_box_count,
         path->target,config->half,(henka_vec2){0,0},config->mask,drop,&ground);
     if (r!=HENKA_SUCCESS) return r;
+    motion->remaining=(henka_vec2){motion->remaining.x+motion->position.x-path->target.x,
+        motion->remaining.y+motion->position.y-path->target.y};
     motion->position=path->target;motion->grounded=ground.grounded;motion->ground_id=ground.ground_id;
     motion->blocked_x=motion->blocked_x || path->blocked_x;
     motion->blocked_y=motion->blocked_y || path->blocked_y;

@@ -83,6 +83,17 @@ static int test_kinematic_motion(void)
     OK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){0,0},2));
     OK(henka_world2d_step(&world,&scratch,&c));
     CHECK(fabsf(world.bodies[0].angle-0.2f)<0.001f && fabsf(world.bodies[0].position.x)<0.001f);
+    /* Static/kinematic contact is observable, not a fictitious impulse
+     * between two infinite masses. Explicit trajectory owners sweep it. */
+    memset(&world,0,sizeof(world));world.body_count=2;
+    world.bodies[0]=body(1,-2,0,0);world.bodies[0].kinematic=true;
+    world.bodies[1]=body(2,0,0,0);
+    OK(henka_world2d_set_kinematic_velocity(&world,1,(henka_vec2){40,0},0));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(fabsf(world.bodies[0].position.x-2.0f)<0.001f &&
+        has_event(1,2,false,HENKA_WORLD2D_BEGIN));
+    OK(henka_world2d_step(&world,&scratch,&c));
+    CHECK(has_event(1,2,false,HENKA_WORLD2D_END));
     return 0;
 }
 static int test_shapes_and_angular(void)
