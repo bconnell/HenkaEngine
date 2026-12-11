@@ -13,7 +13,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(21)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(22)
+#define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
 #define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 UINT32_C(19)
 #define HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION UINT32_C(20)
@@ -237,6 +238,8 @@ typedef struct henka_scene_document_tilemap2d
     char atlas_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     uint32_t texture_width, texture_height, tile_width, tile_height;
     int32_t layer, order;
+    /* Optional H2TS collision and terrain metadata, empty for plain atlas. */
+    char tileset_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
 } henka_scene_document_tilemap2d;
 
 /* Pure authoring data. It contains no renderer pointers, asset-manager

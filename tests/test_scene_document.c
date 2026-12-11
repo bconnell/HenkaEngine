@@ -196,7 +196,7 @@ static bool test_scene_document_write_v16_or_v17_fixture(
     bool result = false;
 
     if (current_path == NULL || legacy_path == NULL ||
-        (version != 16U && version != 17U && version != 18U && version != 19U && version != 20U))
+        (version != 16U && version != 17U && version != 18U && version != 19U && version != 20U && version != 21U))
     {
         return false;
     }
@@ -310,7 +310,7 @@ static bool test_scene_document_name_api(void)
         strcmp(name, "Highlands Workshop 03") != 0 ||
         henka_scene_document_format_inspection(
             copied, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=21 name=Highlands Workshop 03") == NULL ||
+        strstr(inspection, "HSCN version=22 name=Highlands Workshop 03") == NULL ||
         henka_scene_document_clear(document) != HENKA_SUCCESS ||
         henka_scene_document_get_name(document, name, sizeof(name)) != HENKA_SUCCESS ||
         strcmp(name, HENKA_SCENE_DOCUMENT_DEFAULT_NAME) != 0)
@@ -780,6 +780,7 @@ static bool test_scene_document_read_name_extension_size(
         return true;
     }
     if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+         format_version != HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 &&
          format_version != HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 &&
@@ -2021,7 +2022,7 @@ cleanup:
 
 static bool test_scene_document_tilemap2d(void)
 {
-    const char* path="build/test_tmp/tilemap2d_v21.hscene";
+    const char* path="build/test_tmp/tilemap2d_v22.hscene";
     const char* legacy="build/test_tmp/tilemap2d_v20.hscene";
     henka_scene_document* d=NULL;
     henka_scene_document* loaded=NULL;
@@ -2068,6 +2069,28 @@ static bool test_scene_document_tilemap2d(void)
         henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal)
         goto cleanup;
+    /* v21 layers without a metadata reference remain readable. */
+    if (!test_scene_document_write_v16_or_v17_fixture(path,legacy,21U) ||
+        henka_scene_document_load_file(loaded,".",legacy)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS ||
+        actual.tilemap2d.tileset_path[0]) goto cleanup;
+    (void)snprintf(o.tilemap2d.tileset_path,sizeof(o.tilemap2d.tileset_path),"%s","assets/tiles/ground.h2ts");
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal ||
+        henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS ||
+        strcmp(actual.tilemap2d.tileset_path,o.tilemap2d.tileset_path)!=0 ||
+        !test_scene_document_write_v16_or_v17_fixture(path,legacy,21U) ||
+        henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    actual=o;
+    (void)snprintf(actual.tilemap2d.tileset_path,sizeof(actual.tilemap2d.tileset_path),"%s","assets/tiles/ground.png");
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
+    actual=o;
+    (void)snprintf(actual.tilemap2d.tileset_path,sizeof(actual.tilemap2d.tileset_path),"%s","../outside.h2ts");
+    if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     actual=o;actual.tilemap2d.tile_width=17U;
     if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     actual=o;actual.transform.rotation.z=1.0f;actual.transform.rotation.w=0.0f;
@@ -2491,7 +2514,7 @@ int main(void)
     if (henka_scene_document_format_inspection(
             document, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
         inspection_size == 0U ||
-        strstr(inspection, "HSCN version=21 name=Untitled Scene objects=257") == NULL)
+        strstr(inspection, "HSCN version=22 name=Untitled Scene objects=257") == NULL)
     {
         fprintf(stderr, "scene document test failed inspecting saved document metadata\n");
         goto cleanup;
@@ -2943,7 +2966,7 @@ int main(void)
         !loaded_object.audio.streaming ||
         henka_scene_document_format_inspection(
             loaded, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=21 name=Untitled Scene") == NULL)
+        strstr(inspection, "HSCN version=22 name=Untitled Scene") == NULL)
     {
         fprintf(stderr, "scene document test failed during streamed audio v7 round-trip\n");
         goto cleanup;
