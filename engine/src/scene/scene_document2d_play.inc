@@ -383,6 +383,44 @@ static henka_result play_particle_candidate(const henka_play2d* p,uint64_t tick,
     return HENKA_SUCCESS;
 }
 
+static henka_result play_bind_authored_physics(henka_play2d* p,const henka_scene_document* document,const char* root)
+{
+    henka_play2d_collision_binding bindings[HENKA_PLAY2D_MAX_CONTROLLERS+1U];
+    size_t count=1U;
+    const bool coupled=p->authored.collision_layer!=0U;
+    bindings[0]=(henka_play2d_collision_binding){p->status.player,p->authored.collision_layer,p->authored.collision_friction};
+    for (size_t i=0;i<henka_scene_document_get_object_count(document);++i)
+    {
+        henka_scene_document_object o;
+        henka_result r=henka_scene_document_get_object_at(document,i,&o);
+        if (r!=HENKA_SUCCESS) return r;
+        if (!o.controller2d.enabled) continue;
+        if ((o.controller2d.collision_layer!=0U)!=coupled) return HENKA_ERROR_INVALID_STATE;
+        if (count>=HENKA_PLAY2D_MAX_CONTROLLERS+1U) return HENKA_ERROR_LIMIT;
+        r=henka_play2d_bind_controller(p,o.id,&o.controller2d.config);
+        if (r!=HENKA_SUCCESS) return r;
+        bindings[count++]=(henka_play2d_collision_binding){o.id,o.controller2d.collision_layer,o.controller2d.collision_friction};
+    }
+    if (!p->authored.physics_world_path[0]) return HENKA_SUCCESS;
+    henka_world2d* initial=henka_calloc(1U,sizeof(*initial));
+    henka_world2d* scratch=henka_calloc(1U,sizeof(*scratch));
+    void* bytes=henka_malloc(HENKA_WORLD2D_CHECKPOINT_MAX_BYTES);
+    henka_world2d_config config={0};
+    henka_result r=HENKA_ERROR_OUT_OF_MEMORY;
+    if (initial && scratch && bytes)
+    {
+        r=henka_world2d_checkpoint_load_file(root,p->authored.physics_world_path,bytes,HENKA_WORLD2D_CHECKPOINT_MAX_BYTES,initial,scratch,&config);
+        if (r==HENKA_SUCCESS)
+            for (size_t i=0;i<initial->body_count;++i)
+                if (initial->bodies[i].force.x!=0 || initial->bodies[i].force.y!=0 || initial->bodies[i].torque!=0)
+                {r=HENKA_ERROR_INVALID_STATE;break;}
+        if (r==HENKA_SUCCESS) r=henka_play2d_bind_world(p,initial,&config);
+        if (r==HENKA_SUCCESS && coupled) r=henka_play2d_enable_coupled_physics(p,bindings,count);
+    }
+    henka_free(bytes);henka_free(scratch);henka_free(initial);
+    return r;
+}
+
 static henka_result play2d_create_internal(const henka_scene_document* document,
     henka_asset_manager* assets,const char* root,henka_camera2d_viewport viewport,
     henka_script_host* host,uint32_t instruction_budget,henka_play2d** out)
@@ -429,6 +467,7 @@ static henka_result play2d_create_internal(const henka_scene_document* document,
     if (r==HENKA_SUCCESS) r=play_prepare_triggers(p);
     if (r==HENKA_SUCCESS) r=play_graph_load(p,root);
     if (r==HENKA_SUCCESS) r=play_prepare_emitter_bindings(p);
+    if (r==HENKA_SUCCESS) r=play_bind_authored_physics(p,document,root);
     if (r==HENKA_SUCCESS && host)
         r=henka_scene_behavior_runtime_create_with_host(document,root,instruction_budget,host,&p->owned_behaviors);
     if (r!=HENKA_SUCCESS) {henka_play2d_destroy(p);return r;}
