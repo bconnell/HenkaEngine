@@ -382,6 +382,7 @@ henka_result henka_physics_world_reset(henka_physics_world* world);
 typedef struct henka_physics_contact_solver_stats
 {
     size_t solid_pairs;
+    size_t manifold_groups;
     size_t contact_rows;
     size_t warm_started_rows;
     unsigned iterations;
