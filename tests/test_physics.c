@@ -3124,6 +3124,75 @@ static void henka_test_physics_contact_patch(void)
 
 /* Separated feet share the parent's inertia. Supporting either one
  * alone creates a spurious torque on a symmetric vertical impact. */
+static void henka_test_physics_global_contact_convergence(void)
+{
+    for (unsigned order=0;order<2U;++order)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id floor,boxes[2];
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.025f)==HENKA_SUCCESS);
+        henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_plane((henka_vec3){0,1,0},0),(henka_vec3){0,0,0});
+        desc.material=(henka_physics_material){0,0.8f,0.6f,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&floor)==HENKA_SUCCESS);
+        for (unsigned i=0;i<2U;++i)
+        {
+            const unsigned index=order?1U-i:i;
+            desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+                henka_physics_collider_oriented_box((henka_vec3){0.5f,0.5f,0.5f}),
+                (henka_vec3){0,0.5f+(float)index,0});
+            desc.material=(henka_physics_material){0,0.8f,0.6f,0,0};
+            if (index) desc.linear_velocity=(henka_vec3){0.2f,-2,0.1f};
+            HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&boxes[index])==HENKA_SUCCESS);
+        }
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        for (unsigned i=0;i<2U;++i)
+        {
+            henka_physics_body_state state;
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,boxes[i],&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(fabsf(state.linear_velocity.y)<0.15f);
+            HENKA_TEST_ASSERT(hypot(state.linear_velocity.x,state.linear_velocity.z)<0.18);
+            HENKA_TEST_ASSERT(henka_vec3_length(state.angular_velocity)<0.25f);
+        }
+        size_t count=0;
+        HENKA_TEST_ASSERT(henka_physics_world_get_contacts(w,&count)!=NULL && count==2U);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,floor,boxes[0])==1U);
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,boxes[0],boxes[1])==1U);
+        henka_physics_world_destroy(w);
+    }
+}
+
+/* More than 256 solid pairs must reject the entire candidate rather
+ * than silently drop constraints or publish a partially solved world. */
+static void henka_test_physics_global_contact_limit(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id ids[24];
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_oriented_box((henka_vec3){0.5f,0.5f,0.5f}),(henka_vec3){0,0,0});
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    desc.linear_velocity.x=1;
+    for (size_t i=0;i<24U;++i)
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&ids[i])==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_ERROR_LIMIT);
+    for (size_t i=0;i<24U;++i)
+    {
+        henka_physics_body_state state;
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[i],&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,0,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.linear_velocity.x,1,0.000001f);
+        HENKA_TEST_ASSERT(!state.colliding);
+    }
+    size_t count=99U;
+    (void)henka_physics_world_get_contacts(w,&count);
+    HENKA_TEST_ASSERT(count==0U);
+    henka_physics_world_destroy(w);
+}
+
 static void henka_test_physics_compound_support_patch(void)
 {
     for (unsigned shape=0;shape<2;++shape)
@@ -3466,6 +3535,8 @@ void henka_test_physics(void)
     henka_test_physics_compound_mixed();
     henka_test_physics_oriented_box();
     henka_test_physics_contact_patch();
+    henka_test_physics_global_contact_convergence();
+    henka_test_physics_global_contact_limit();
     henka_test_physics_compound_support_patch();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
