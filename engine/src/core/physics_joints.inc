@@ -38,6 +38,11 @@ static bool physics_joint_desc_valid(const henka_physics_joint_desc* d)
     return true;
 }
 
+henka_result henka_physics_joint_validate_desc(const henka_physics_joint_desc* d)
+{
+    return physics_joint_desc_valid(d)?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 henka_result henka_physics_joint_create(henka_physics_world* w,
     const henka_physics_joint_desc* desc,henka_physics_joint_id* out)
 {

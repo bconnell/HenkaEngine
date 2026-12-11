@@ -4195,6 +4195,14 @@ henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_
     return collider;
 }
 
+henka_result henka_physics_collider_validate(henka_physics_collider_desc collider,henka_transform transform)
+{
+    if (!henka_physics_transform_valid(transform) || !henka_physics_collider_valid(collider))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    transform.rotation=henka_quat_normalize(transform.rotation);
+    return henka_physics_geometry_valid(transform,collider)?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 henka_result henka_physics_collider_compound(const henka_physics_compound_part* parts,size_t count,
     henka_physics_collider_desc* out)
 {
@@ -4397,6 +4405,8 @@ henka_result henka_physics_body_create(
         }
     }
 
+    if (world->continuous_collision && index>=HENKA_PHYSICS_CCD_MAX_BODY_SLOTS)
+        return HENKA_ERROR_LIMIT;
     old_capacity = world->body_capacity;
     if (index == world->body_capacity)
     {
