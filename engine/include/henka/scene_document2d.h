@@ -50,6 +50,9 @@ const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* projection,
     henka_sprite2d_item* items,size_t capacity,size_t* required_count);
 size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projection);
+/* Parallax offsets in collected snapshots use the current view relative to
+ * the authored camera. They never mutate canonical scene transforms. */
+bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projection);
 /* Borrow the canonical static tile collision snapshot for explicit controller
  * or overlap calls. Cell IDs match the composed sprite snapshot. Hiding a
  * visual layer does not disable collision. Pointer valid until destruction.

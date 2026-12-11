@@ -366,11 +366,14 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
     henka_entity entity=HENKA_INVALID_ENTITY;
     size_t required;
     henka_result r;
-    if (s->view.textures || henka_scene_document2d_tile_count(s->view.projection))
+    if (s->view.textures || henka_scene_document2d_tile_count(s->view.projection) ||
+        henka_scene_document2d_has_parallax(s->view.projection))
     {
         henka_camera camera;
         size_t draws,batches,hit=SIZE_MAX;
-        r=henka_scene_get_camera(scene,&camera);
+        r=henka_scene_document2d_collect(s->view.projection,s->view.items,s->view.document_count,&required);
+        if (r==HENKA_SUCCESS && required!=s->view.document_count) r=HENKA_ERROR_INVALID_STATE;
+        if (r==HENKA_SUCCESS) r=henka_scene_get_camera(scene,&camera);
         if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,s->view.viewport,s->view.items,s->view.capacity,
             s->view.draws,s->view.batches,s->view.capacity,&draws,&batches);
         if (r==HENKA_SUCCESS) r=henka_sprite2d_pick(&camera,s->view.viewport,screen,s->view.draws,draws,&hit);
@@ -507,7 +510,9 @@ static void update(henka_engine* engine, double elapsed, void* user_data)
     if (r==HENKA_SUCCESS && s->view.textures)
     {
         henka_camera camera;
-        r=henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection),&camera);
+        r=henka_scene_document2d_collect(s->view.projection,s->view.items,s->view.document_count,&required);
+        if (r==HENKA_SUCCESS && required!=s->view.document_count) r=HENKA_ERROR_INVALID_STATE;
+        if (r==HENKA_SUCCESS) r=henka_scene_get_camera(henka_scene_document2d_scene(s->view.projection),&camera);
         if (r==HENKA_SUCCESS) r=henka_engine_submit_sprite_items2d(engine,&camera,s->view.items,s->view.capacity,
             s->view.draws,s->view.batches,s->view.capacity,s->view.textures,s->view.texture_count);
     }

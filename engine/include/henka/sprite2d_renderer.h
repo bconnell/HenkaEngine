@@ -33,6 +33,10 @@ henka_result henka_engine_submit_sprites2d(
     henka_engine* engine, const henka_sprite2d_submission* submission);
 
 
+/* Preflight for clients that prepare their own scratch before submission.
+ * Returns false for NULL. The engine remains the sole queue owner. */
+bool henka_engine_sprites2d_pending(const henka_engine* engine);
+
 /* Prepare and submit a caller-composed immutable sprite snapshot using the
  * same checked atlas and viewport path as canonical scene submission. Queue
  * ownership and borrowed scratch/binding lifetime are identical. Count

@@ -1433,6 +1433,10 @@ static henka_result henka_engine_submit_sprite_items_checked(henka_engine* engin
     return henka_engine_submit_sprites2d(engine,&frame);
 }
 
+bool henka_engine_sprites2d_pending(const henka_engine* engine)
+{
+    return engine && engine->sprite2d_pending;
+}
 henka_result henka_engine_submit_sprite_items2d(henka_engine* engine,
     const henka_camera* camera,const henka_sprite2d_item* items,size_t count,
     henka_sprite2d_draw* draws,henka_sprite2d_batch* batches,size_t capacity,
