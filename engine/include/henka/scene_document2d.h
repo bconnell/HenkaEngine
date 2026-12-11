@@ -5,10 +5,13 @@
 #include <henka/sprite2d_renderer.h>
 
 typedef struct henka_scene_document2d henka_scene_document2d;
+#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS 32U
+#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_DRAWS 16384U
 
 /* Build an independent presentation scene from a validated planar document.
  * Requires an authored canonical 2D camera, confined file-backed atlases and
- * sprite/group objects. Rejects 3D sources/materials, enabled audio,
+ * sprite/group objects. Tile-layer documents require create_with_root.
+ * Rejects 3D sources/materials, enabled audio,
  * interaction, physics/controllers and behavior attachments rather than
  * silently discarding gameplay. Does not project 3D environment settings.
  * The document remains authoritative and unmodified; the existing asset
@@ -19,6 +22,14 @@ typedef struct henka_scene_document2d henka_scene_document2d;
 henka_result henka_scene_document2d_create(const henka_scene_document* document,
     henka_asset_manager* assets, henka_camera2d_viewport viewport,
     henka_scene_document2d** out);
+/* As above, with document-owned H2TM references resolved beneath a trusted
+ * project root matching the asset manager's root. Each layer is axis-aligned,
+ * capped at 256 chunks; up to 32 layers / 16,384 total occupied cells.
+ * Missing/mismatched assets reject the whole projection. Tile items are
+ * immutable presentation snapshots, not runtime physics entities. */
+henka_result henka_scene_document2d_create_with_root(const henka_scene_document* document,
+    henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
+    henka_scene_document2d** out);
 /* Release only after any queued sprite frame has completed or been canceled. */
 void henka_scene_document2d_destroy(henka_scene_document2d* projection);
 const henka_scene* henka_scene_document2d_scene(const henka_scene_document2d* projection);
@@ -28,6 +39,16 @@ henka_result henka_scene_document2d_object(const henka_scene_document2d* project
     henka_entity entity, henka_scene_document_id* out);
 const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
     const henka_scene_document2d* projection, size_t* count);
+/* Compose canonical scene sprites first, then document tile cells. NULL/0
+ * measures. On LIMIT only required_count changes; scratch may change on
+ * other failures. Stable non-overlapping caller buffers required. */
+henka_result henka_scene_document2d_collect(const henka_scene_document2d* projection,
+    henka_sprite2d_item* items,size_t capacity,size_t* required_count);
+size_t henka_scene_document2d_tile_count(const henka_scene_document2d* projection);
+/* Resolve an actual projected tile cell key to its owning persistent object
+ * and coordinates. Cell presentation IDs are local to this projection. */
+henka_result henka_scene_document2d_tile_cell(const henka_scene_document2d* projection,
+    uint64_t cell_key,henka_scene_document_id* object,int32_t* x,int32_t* y);
 /* Set only the projection's inspection camera; the authored document is unchanged.
  * The camera must satisfy the planar view contract; aspect is resized to viewport. */
 henka_result henka_scene_document2d_set_view_camera(henka_scene_document2d* projection,
