@@ -26,7 +26,8 @@ int main(void)
     CHECK(!preview_scale_pointer(0.0f,INFINITY,100,100,200,300,false,&p));
     CHECK(!preview_scale_pointer(0.0f,0.0f,0,100,200,300,false,&p));
     CHECK(!preview_scale_pointer(0.0f,0.0f,100,100,16385,300,false,&p));
-    CHECK(!preview_scale_pointer(FLT_MAX,0.0f,1,100,200,300,false,&p));
+    volatile float maximum_float=FLT_MAX;
+    CHECK(!preview_scale_pointer(maximum_float,0.0f,1,100,200,300,false,&p));
     CHECK(p.x==-10.0f && p.y==30.0f);
     CHECK(!preview_scale_pointer(0.0f,0.0f,1,1,1,1,false,NULL));
     uint32_t seed=UINT32_C(192837);
@@ -44,7 +45,10 @@ int main(void)
     float factor=91.0f;
     CHECK(!preview_wheel_factor(NAN,&factor) && factor==91.0f);
     CHECK(!preview_wheel_factor(INFINITY,&factor) && factor==91.0f);
-    CHECK(!preview_wheel_factor(1.0f,NULL));
+    /* Keep the null-output negative case out of MSVC Release constant folding. */
+    bool (*volatile wheel_factor_fn)(float,float*)=preview_wheel_factor;
+    volatile float wheel_without_output=1.0f;
+    CHECK(!wheel_factor_fn(wheel_without_output,NULL));
     CHECK(preview_wheel_factor(0.0f,&factor) && factor==1.0f);
     CHECK(preview_wheel_factor(1.0f,&factor) && factor==1.25f);
     CHECK(preview_wheel_factor(-1.0f,&factor) && fabsf(factor-0.8f)<0.00001f);

@@ -113,7 +113,7 @@ henka_result henka_scene_document2d_create(const henka_scene_document* document,
     {
         henka_scene_document_object o;
         henka_scene_sprite2d sprite;
-        henka_sprite2d_texture_binding binding;
+        henka_sprite2d_texture_binding binding = {0};
         result = henka_scene_document_get_object_at(document, i, &o);
         if (result != HENKA_SUCCESS) goto fail;
         if (!o.sprite2d.enabled) continue;

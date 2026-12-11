@@ -11,6 +11,17 @@
 
 #include "../engine/src/core/memory_internal.h"
 
+static FILE* test_scene_document_open_file(const char* path, const char* mode)
+{
+#if defined(_WIN32)
+    FILE* file = NULL;
+    if (fopen_s(&file, path, mode) != 0) return NULL;
+    return file;
+#else
+    return fopen(path, mode);
+#endif
+}
+
 static bool test_scene_document_files_equal(const char* left_path, const char* right_path)
 {
     FILE* left = fopen(left_path, "rb");
@@ -2024,20 +2035,20 @@ static bool test_scene_document_exclusive_temporary(void)
     char name[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES];
     if (henka_scene_document_create(&document) != HENKA_SUCCESS ||
         henka_scene_document_create(&loaded) != HENKA_SUCCESS) goto cleanup;
-    file = fopen(path, "wbx");
+    file = test_scene_document_open_file(path, "wbx");
     if (file == NULL) goto cleanup;
     owns_path = true;
     { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
     if (henka_scene_document_set_name(document, "Saved baseline") != HENKA_SUCCESS ||
         henka_scene_document_save_file(document, ".", path) != HENKA_SUCCESS) goto cleanup;
-    file = fopen(temporary, "wbx");
+    file = test_scene_document_open_file(temporary, "wbx");
     if (file == NULL) goto cleanup;
     owns_temporary = true;
     if (fputc(73, file) != 73) goto cleanup;
     { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
     if (henka_scene_document_set_name(document, "Pending edit") != HENKA_SUCCESS ||
         henka_scene_document_save_file(document, ".", path) != HENKA_ERROR_PLATFORM) goto cleanup;
-    file = fopen(temporary, "rb");
+    file = test_scene_document_open_file(temporary, "rb");
     if (file == NULL || fgetc(file) != 73 || fgetc(file) != EOF) goto cleanup;
     { const int status = fclose(file); file = NULL; if (status != 0) goto cleanup; }
     if (henka_scene_document_load_file(loaded, ".", path) != HENKA_SUCCESS ||
