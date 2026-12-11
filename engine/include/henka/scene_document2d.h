@@ -290,4 +290,35 @@ henka_result henka_play2d_bind_audio_cues(henka_play2d* play,henka_audio_system*
 henka_result henka_play2d_get_gameplay_report(const henka_play2d* play,
     henka_play2d_gameplay_report* out);
 
+/* Queue a presentation-only shake/zoom effect for the next successful
+ * tick. Replacement/cancellation do not change the current camera until
+ * the next successful tick; resize re-samples the committed effect age.
+ * Pixel-aligned profiles refuse continuous zoom pulses. */
+henka_result henka_play2d_camera_effect(henka_play2d* play,const henka_camera2d_effect* effect);
+henka_result henka_play2d_cancel_camera_effect(henka_play2d* play);
+
+/* Runtime attachment of an authored emitter, visible point light or
+ * visible rectangular shadow blocker to an ordinary root sprite.
+ * Translation only: offset is in world XY, not rotated by the target.
+ * Particle sampling is attached-space translation (existing live particles
+ * travel with the emitter); world-space birth history is not implied.
+ * Bind once per object before tick one. Changes start on the first
+ * successful tick; the authoring document is never modified.
+ * Complete/cancel any queued sprite frame before stepping Play, as lighting
+ * is borrowed by the renderer until completion. */
+#define HENKA_PLAY2D_MAX_ATTACHMENTS (HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS+HENKA_LIGHT2D_MAX_POINTS+HENKA_LIGHT2D_MAX_OCCLUDERS)
+henka_result henka_play2d_attach_presentation(henka_play2d* play,henka_scene_document_id object,
+    henka_scene_document_id target,henka_vec2 offset);
+
+/* Configure a visible authored point's sampled shadow radius before
+ * tick one. Radius zero restores hard shadows. The value must not
+ * exceed the light radius. Runtime-only, no authored scene mutation. */
+henka_result henka_play2d_light_softness(henka_play2d* play,henka_scene_document_id light,float radius);
+
+/* Use world-space birth origins instead of attached-space translation for
+ * a presentation-attached emitter. Opt in before tick one. The session
+ * allocates only its maximum live birth groups; failed ticks never publish
+ * a birth. Restarting a finite effect replaces its previous instances. */
+henka_result henka_play2d_particle_world_space(henka_play2d* play,henka_scene_document_id emitter);
+
 #endif

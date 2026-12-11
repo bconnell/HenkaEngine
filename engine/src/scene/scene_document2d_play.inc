@@ -25,6 +25,18 @@ typedef struct document2d_play_audio_cue
     henka_audio_voice_id voice;
 } document2d_play_audio_cue;
 
+typedef enum document2d_attachment_kind
+{
+    DOCUMENT2D_ATTACH_PARTICLE,DOCUMENT2D_ATTACH_POINT,DOCUMENT2D_ATTACH_OCCLUDER
+} document2d_attachment_kind;
+typedef struct document2d_attachment
+{
+    henka_entity entity,target;
+    henka_vec2 offset,half;
+    document2d_attachment_kind kind;
+    size_t index;
+} document2d_attachment;
+
 struct henka_play2d
 {
     henka_scene_document2d* projection;
@@ -33,6 +45,9 @@ struct henka_play2d
     henka_entity entity;
     henka_camera2d_viewport viewport;
     henka_camera continuous_camera;
+    henka_camera2d_effect camera_effect,committed_camera_effect;
+    uint64_t camera_effect_start,committed_camera_effect_start;
+    bool camera_effect_pending,camera_effect_visible;
     henka_animation2d_graph graph;
     henka_play2d_status status;
     henka_physics2d_box* triggers;
@@ -48,6 +63,8 @@ struct henka_play2d
     size_t cue_count;
     bool dispatching;
     henka_play2d_gameplay_report gameplay;
+    document2d_attachment attachments[HENKA_PLAY2D_MAX_ATTACHMENTS];
+    size_t attachment_count;
 };
 
 void henka_play2d_destroy(henka_play2d* p)
@@ -77,6 +94,24 @@ henka_result henka_play2d_get_status(const henka_play2d* p,henka_play2d_status* 
     return HENKA_SUCCESS;
 }
 
+henka_result henka_play2d_camera_effect(henka_play2d* p,const henka_camera2d_effect* effect)
+{
+    if (!p || henka_camera2d_effect_validate(effect)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching || p->status.tick==UINT64_MAX) return HENKA_ERROR_INVALID_STATE;
+    if (p->authored.camera_profile_enabled && p->authored.camera_profile.pixel_aligned &&
+        effect->zoom_delta!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    p->camera_effect=*effect;p->camera_effect_start=p->status.tick+1U;
+    p->camera_effect_pending=true;return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_cancel_camera_effect(henka_play2d* p)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    p->camera_effect_pending=false;return HENKA_SUCCESS;
+}
+
 henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewport)
 {
     if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -86,6 +121,9 @@ henka_result henka_play2d_resize(henka_play2d* p,henka_camera2d_viewport viewpor
         (henka_camera2d_profile){.follow={{1,1},0.1f,8}};
     henka_result r=henka_camera2d_apply_profile(&p->continuous_camera,viewport,&profile,false,
         (henka_vec2){0,0},(henka_vec2){0,0},0,&continuous,&view);
+    if (r==HENKA_SUCCESS && p->camera_effect_visible)
+        r=henka_camera2d_effect_sample(&continuous,viewport,&profile,&p->committed_camera_effect,
+            p->status.tick-p->committed_camera_effect_start,&view);
     if (r==HENKA_SUCCESS) r=henka_scene_document2d_set_view_camera(p->projection,&view,viewport);
     if (r==HENKA_SUCCESS) {p->viewport=viewport;p->continuous_camera=continuous;}
     return r;
@@ -220,7 +258,9 @@ static henka_result play_prepare_emitter_bindings(henka_play2d* p)
 
 static henka_result play_particle_candidate(const henka_play2d* p,uint64_t tick,size_t event_count,
     const henka_animation2d_step_result* graph,bool active[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS],
-    uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS])
+    uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS],
+    const henka_scene_frame2d_pose_update* poses,size_t pose_count,
+    henka_particle2d_birth_origin* births)
 {
     for (size_t i=0;i<p->projection->emitter_count;++i)
     {
@@ -246,8 +286,32 @@ static henka_result play_particle_candidate(const henka_play2d* p,uint64_t tick,
             active[i]?tick-epochs[i]:0U;
         henka_sprite2d_item source;
         henka_result r=document2d_source_item(p->projection,&p->projection->entries[emitter->entry],&source);
+        if (r==HENKA_SUCCESS)
+            for (size_t j=0;j<pose_count;++j)
+                if (poses[j].entity==p->projection->entries[emitter->entry].entity)
+                {source.world=poses[j].transform;break;}
         size_t n=0;
-        if (r==HENKA_SUCCESS) r=henka_particle2d_sample(&emitter->config,&source,age,NULL,0,&n);
+        births[i]=(henka_particle2d_birth_origin){0};
+        if (r==HENKA_SUCCESS && emitter->history)
+        {
+            const henka_particle2d_config* config=&emitter->config;
+            henka_particle2d_birth_origin candidate[HENKA_PARTICLE2D_MAX_LIVE];
+            memcpy(candidate,emitter->history,emitter->history_capacity*sizeof(*candidate));
+            if (age>config->delay_ticks)
+            {
+                const uint64_t elapsed=age-config->delay_ticks-1U;
+                if (elapsed%config->interval_ticks==0 &&
+                    (!config->duration_ticks || elapsed<config->duration_ticks))
+                {
+                    const uint64_t group=elapsed/config->interval_ticks;
+                    births[i]=(henka_particle2d_birth_origin){group,
+                        {source.world.position.x,source.world.position.y},true};
+                    candidate[group%emitter->history_capacity]=births[i];
+                }
+            }
+            r=henka_particle2d_sample_history(config,&source,age,candidate,emitter->history_capacity,NULL,0,&n);
+        }
+        else if (r==HENKA_SUCCESS) r=henka_particle2d_sample(&emitter->config,&source,age,NULL,0,&n);
         if (r!=HENKA_SUCCESS) return r;
         if (n>emitter->maximum) return HENKA_ERROR_INVALID_STATE;
     }
@@ -335,6 +399,122 @@ static henka_result play_moving_entity(const henka_play2d* p,uint64_t id,
     return HENKA_SUCCESS;
 }
 
+henka_result henka_play2d_attach_presentation(henka_play2d* p,henka_scene_document_id object,
+    henka_scene_document_id target,henka_vec2 offset)
+{
+    if (!p || object==target || !isfinite(offset.x) || !isfinite(offset.y) ||
+        fabsf(offset.x)>100000.0f || fabsf(offset.y)>100000.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    if (p->attachment_count>=HENKA_PLAY2D_MAX_ATTACHMENTS) return HENKA_ERROR_LIMIT;
+    henka_scene_document2d* q=p->projection;
+    document2d_attachment a={0};
+    const size_t entry=find_id(q,object);
+    if (entry==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    a.entity=q->entries[entry].entity;
+    if (q->entries[entry].parent!=HENKA_INVALID_SCENE_DOCUMENT_ID || q->entries[entry].parallax)
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t j=0;j<q->count;++j)
+        if (q->entries[j].parent==object) return HENKA_ERROR_INVALID_STATE;
+    for (size_t j=0;j<p->attachment_count;++j)
+        if (p->attachments[j].entity==a.entity) return HENKA_ERROR_INVALID_STATE;
+    bool found=false;
+    for (size_t j=0;j<q->emitter_count;++j)
+        if (q->emitters[j].entry==entry)
+        {a.kind=DOCUMENT2D_ATTACH_PARTICLE;a.index=j;found=true;break;}
+    if (!found && q->lighting)
+    {
+        for (size_t j=0;j<q->lighting->point_count;++j)
+            if (q->point_ids[j]==object)
+            {a.kind=DOCUMENT2D_ATTACH_POINT;a.index=j;found=true;break;}
+        for (size_t j=0;!found && j<q->lighting->occluder_count;++j)
+            if (q->occluder_ids[j]==object)
+            {
+                const henka_light2d_occluder* o=&q->lighting->occluders[j];
+                a.kind=DOCUMENT2D_ATTACH_OCCLUDER;a.index=j;found=true;
+                a.half=(henka_vec2){(o->maximum.x-o->minimum.x)*0.5f,(o->maximum.y-o->minimum.y)*0.5f};
+            }
+    }
+    if (!found) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene2d_transform pose;
+    henka_result r;
+    if (target==p->status.player) a.target=p->entity;
+    else
+    {
+        r=play_moving_entity(p,target,false,&a.target,&pose);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    a.offset=offset;
+    p->attachments[p->attachment_count++]=a;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_play2d_particle_world_space(henka_play2d* p,henka_scene_document_id id)
+{
+    if (!p) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<p->attachment_count;++i)
+    {
+        const document2d_attachment* a=&p->attachments[i];
+        if (a->kind!=DOCUMENT2D_ATTACH_PARTICLE) continue;
+        document2d_emitter* e=&p->projection->emitters[a->index];
+        if (p->projection->entries[e->entry].id!=id) continue;
+        if (e->history) return HENKA_ERROR_INVALID_STATE;
+        const size_t capacity=e->maximum/e->config.burst_count;
+        henka_particle2d_birth_origin* history=henka_calloc(capacity,sizeof(*history));
+        if (!history) return HENKA_ERROR_OUT_OF_MEMORY;
+        e->history=history;e->history_capacity=capacity;
+        return HENKA_SUCCESS;
+    }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+henka_result henka_play2d_light_softness(henka_play2d* p,henka_scene_document_id light,float radius)
+{
+    if (!p || !isfinite(radius) || radius<0) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p->status.tick || p->dispatching) return HENKA_ERROR_INVALID_STATE;
+    henka_scene_document2d* q=p->projection;
+    if (!q->lighting) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<q->lighting->point_count;++i)
+        if (q->point_ids[i]==light)
+        {
+            if (radius>q->lighting->points[i].radius) return HENKA_ERROR_INVALID_ARGUMENT;
+            q->lighting->soft_radius[i]=radius;return HENKA_SUCCESS;
+        }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+static henka_result play_attachment_candidates(const henka_play2d* p,const henka_transform* player,
+    henka_scene_frame2d_pose_update* poses,size_t* count,henka_light2d_frame* lighting)
+{
+    const henka_scene_document2d* q=p->projection;
+    if (q->lighting) *lighting=*q->lighting;
+    for (size_t i=0;i<p->attachment_count;++i)
+    {
+        const document2d_attachment* a=&p->attachments[i];
+        henka_transform target,own;
+        henka_result r=henka_scene_get_entity_local_transform(q->scene,a->target,&target);
+        if (r!=HENKA_SUCCESS) return r;
+        if (a->target==p->entity) target=*player;
+        else for (size_t j=0;j<*count;++j)
+            if (poses[j].entity==a->target) {target=poses[j].transform;break;}
+        r=henka_scene_get_entity_local_transform(q->scene,a->entity,&own);
+        if (r!=HENKA_SUCCESS) return r;
+        const henka_vec2 position={target.position.x+a->offset.x,target.position.y+a->offset.y};
+        own.position.x=position.x;own.position.y=position.y;
+        if (*count>=HENKA_SCENE_FRAME2D_MAX_POSES) return HENKA_ERROR_LIMIT;
+        poses[(*count)++]=(henka_scene_frame2d_pose_update){a->entity,own};
+        if (a->kind==DOCUMENT2D_ATTACH_POINT) lighting->points[a->index].position=position;
+        else if (a->kind==DOCUMENT2D_ATTACH_OCCLUDER)
+        {
+            henka_light2d_occluder* o=&lighting->occluders[a->index];
+            o->minimum=(henka_vec2){position.x-a->half.x,position.y-a->half.y};
+            o->maximum=(henka_vec2){position.x+a->half.x,position.y+a->half.y};
+        }
+    }
+    return q->lighting?henka_light2d_validate(lighting):HENKA_SUCCESS;
+}
+
 henka_result henka_play2d_bind_world(henka_play2d* p,const henka_world2d* initial,
     const henka_world2d_config* config)
 {
@@ -401,13 +581,13 @@ const henka_world2d* henka_play2d_world(const henka_play2d* p)
 
 henka_result henka_play2d_world_force(henka_play2d* p,uint64_t id,henka_vec2 force,henka_vec2 offset)
 {
-    if (!p || !p->world) return HENKA_ERROR_INVALID_STATE;
+    if (!p || !p->world || p->dispatching) return HENKA_ERROR_INVALID_STATE;
     return henka_world2d_add_force(&p->world->committed,id,force,offset);
 }
 
 henka_result henka_play2d_world_impulse(henka_play2d* p,uint64_t id,henka_vec2 impulse,henka_vec2 offset)
 {
-    if (!p || !p->world) return HENKA_ERROR_INVALID_STATE;
+    if (!p || !p->world || p->dispatching) return HENKA_ERROR_INVALID_STATE;
     return henka_world2d_add_impulse(&p->world->committed,id,impulse,offset);
 }
 
@@ -919,12 +1099,18 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     sprite.region.flip_x=p->original_sprite.region.flip_x!=next.controller.facing_left;
     henka_camera camera,continuous=p->continuous_camera;
     const henka_camera* follow=NULL;
-    if (p->authored.follow_camera || p->authored.camera_profile_enabled)
+    const bool effect_now=p->camera_effect_pending &&
+        next.tick+1U-p->camera_effect_start<p->camera_effect.duration_ticks;
+    if (p->authored.follow_camera || p->authored.camera_profile_enabled ||
+        effect_now || p->camera_effect_visible)
     {
         const henka_camera2d_profile profile=p->authored.camera_profile_enabled?p->authored.camera_profile:
             (henka_camera2d_profile){.follow={{1,1},0.1f,8}};
         r=henka_camera2d_apply_profile(&p->continuous_camera,p->viewport,&profile,p->authored.follow_camera,
             planar.position,next.controller.velocity,dt,&continuous,&camera);
+        if (r==HENKA_SUCCESS && effect_now)
+            r=henka_camera2d_effect_sample(&continuous,p->viewport,&profile,&p->camera_effect,
+                next.tick+1U-p->camera_effect_start,&camera);
         if (r!=HENKA_SUCCESS) return r;
         if (p->projection->has_parallax)
         {
@@ -939,8 +1125,6 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     if (r!=HENKA_SUCCESS) return r;
     bool active[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
     uint64_t epochs[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
-    r=play_particle_candidate(p,next.tick+1U,events,&next.animation_step,active,epochs);
-    if (r!=HENKA_SUCCESS) return r;
     henka_document2d_animation_status actor_statuses[HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES];
     henka_scene_frame2d_sprite_update actor_updates[HENKA_SCENE_FRAME2D_MAX_SPRITES];
     henka_scene_frame2d_pose_update poses[HENKA_SCENE_FRAME2D_MAX_POSES];
@@ -954,13 +1138,21 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     size_t world_poses;
     r=play_world_candidate(p,poses+p->controller_count,&world_poses);
     if (r!=HENKA_SUCCESS) return r;
+    size_t pose_count=p->controller_count+world_poses;
+    henka_light2d_frame lighting;
+    r=play_attachment_candidates(p,&transform,poses,&pose_count,&lighting);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_particle2d_birth_origin births[HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS];
+    r=play_particle_candidate(p,next.tick+1U,events,&next.animation_step,active,epochs,poses,pose_count,births);
+    if (r!=HENKA_SUCCESS) return r;
     bool fire[HENKA_PLAY2D_MAX_AUDIO_CUES]={0};
     for (size_t i=0;i<p->cue_count;++i)
         fire[i]=play_audio_matches(p,&p->cues[i].cue,&next,events,actor_statuses,controller_statuses);
     r=henka_scene_apply_2d_frame_with_poses(scene,p->entity,&transform,&sprite,follow,actor_updates,
-        update_count,poses,p->controller_count+world_poses);
+        update_count,poses,pose_count);
     if (r!=HENKA_SUCCESS) return r;
     if (p->world) p->world->committed=p->world->candidate;
+    if (p->projection->lighting) *p->projection->lighting=lighting;
     for (size_t i=0;i<p->controller_count;++i) p->controllers[i].status=controller_statuses[i];
     uint64_t* old_overlaps=p->overlaps;
     p->overlaps=p->next_overlaps;p->next_overlaps=old_overlaps;p->overlap_count=overlaps;
@@ -970,10 +1162,19 @@ henka_result henka_play2d_step_with_inputs(henka_play2d* p,henka_controller2d_in
     document2d_publish_actors(p->projection,actor_statuses);
     for (size_t i=0;i<p->projection->emitter_count;++i)
     {
-        p->projection->emitters[i].active=active[i];p->projection->emitters[i].epoch=epochs[i];
+        document2d_emitter* e=&p->projection->emitters[i];
+        e->active=active[i];e->epoch=epochs[i];
+        if (births[i].valid) e->history[births[i].group%e->history_capacity]=births[i];
     }
     p->projection->particle_tick=next.tick;
     p->continuous_camera=continuous;
+    p->camera_effect_visible=effect_now;
+    if (effect_now)
+    {
+        p->committed_camera_effect=p->camera_effect;
+        p->committed_camera_effect_start=p->camera_effect_start;
+    }
+    else p->camera_effect_pending=false;
     p->status=next;
     play_dispatch_gameplay(p,fire);
     return HENKA_SUCCESS;

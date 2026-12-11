@@ -16,6 +16,29 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_camera_effect(void)
+{
+    const henka_camera2d_viewport viewport={801,601};
+    henka_camera base=camera(),a,b;
+    OK(henka_camera2d_configure(&base,viewport,(henka_vec2){0,0},6));
+    henka_camera2d_profile profile={0};
+    const henka_camera2d_effect effect={UINT64_C(1234567),20U,7U,{20,10},0.5f};
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a));
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&b));
+    CHECK(a.position.x==b.position.x && a.position.y==b.position.y);
+    CHECK(close_to(a.orthographic_height,9) && base.orthographic_height==6);
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,UINT64_MAX,&a));
+    CHECK(a.position.x==base.position.x && a.position.y==base.position.y && a.orthographic_height==6);
+    profile.pixel_aligned=true;profile.pixels_per_unit=16;profile.integer_zoom=2;
+    CHECK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(a.orthographic_height==6);
+    henka_camera2d_effect shake=effect;shake.zoom_delta=0;
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&shake,3,&a));
+    henka_vec2 pixel;
+    OK(henka_camera2d_world_to_screen(&a,viewport,(henka_vec2){0,0},&pixel));
+    CHECK(close_to(pixel.x,roundf(pixel.x)) && close_to(pixel.y,roundf(pixel.y)));
+    return 0;
+}
 static int test_particles(void)
 {
     henka_sprite2d_item source={0},items[128],again[128];
@@ -45,6 +68,18 @@ static int test_particles(void)
     source.world.position.x=0;
     again[0].entity_id=99;
     CHECK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,1,&m)==HENKA_ERROR_LIMIT && m==6 && again[0].entity_id==99);
+    henka_particle2d_config trail=c;
+    trail.delay_ticks=0;trail.interval_ticks=1;trail.burst_count=1;trail.lifetime_ticks=3;
+    trail.duration_ticks=0;trail.velocity_min=trail.velocity_max=(henka_vec2){0,0};
+    trail.acceleration=(henka_vec2){0,0};
+    henka_particle2d_birth_origin history[3]={{3,{30,0},true},{1,{10,0},true},{2,{20,0},true}};
+    source.world.position.x=30;
+    OK(henka_particle2d_sample_history(&trail,&source,4,history,3,items,128,&n));
+    CHECK(n==3 && items[0].world.position.x==10 && items[1].world.position.x==20 && items[2].world.position.x==30);
+    history[1].valid=false;again[0].entity_id=99;
+    CHECK(henka_particle2d_sample_history(&trail,&source,4,history,3,again,128,&m)==HENKA_ERROR_INVALID_STATE &&
+        again[0].entity_id==99);
+    source.world.position.x=0;
     c.burst_count=128;
     CHECK(henka_particle2d_validate(&c,&m)==HENKA_ERROR_LIMIT);
     c.burst_count=2;c.start_scale=NAN;
@@ -69,6 +104,12 @@ static int test_lighting(void)
     OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.6f));
     f.points[0].shadow_mask=UINT32_C(0x80000000);
     OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.1f));
+    f.soft_radius[0]=2.0f;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));
+    CHECK(value.x>0.1f && value.x<0.6f);
+    f.soft_radius[0]=5.0f;
+    CHECK(henka_light2d_validate(&f)==HENKA_ERROR_INVALID_ARGUMENT);
+    f.soft_radius[0]=0;
     OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},3,&value));CHECK(close_to(value.x,0.1f));
     OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},6,&value));CHECK(value.x==1 && value.y==1 && value.z==1);
     f.points[0].radius=0;
@@ -452,7 +493,7 @@ static int test_picking(void)
 }
 int main(void)
 {
-    if (test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0 || test_particles()!=0) return 1;
+    if (test_camera_effect()!=0 || test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0 || test_particles()!=0) return 1;
     if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
     puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;

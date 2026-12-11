@@ -83,7 +83,7 @@ henka_result henka_scene_apply_2d_frame(henka_scene* scene,henka_entity player,
 /* Optional root-leaf poses share the exact same publication boundary as
  * sprite appearance and the camera. A pose may target an independently
  * animated sprite, but never the player or a duplicate pose. */
-#define HENKA_SCENE_FRAME2D_MAX_POSES 80U
+#define HENKA_SCENE_FRAME2D_MAX_POSES 120U
 typedef struct henka_scene_frame2d_pose_update {
     henka_entity entity;
     henka_transform transform;

@@ -53,6 +53,21 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
     henka_camera* continuous,henka_camera* presentation);
 henka_result henka_camera2d_parallax(henka_vec2 camera_delta, henka_vec2 factor, henka_vec2* out_offset);
 
+/* Presentation-only fixed-tick damped shake and zoom pulse. Amplitudes
+ * are framebuffer pixels. Zoom delta is relative to the base height;
+ * pixel-aligned profiles reject nonzero zoom pulses. No hidden clock,
+ * RNG state, accumulated drift or mutation of the continuous camera. */
+typedef struct henka_camera2d_effect {
+    uint64_t seed;
+    uint32_t duration_ticks,period_ticks;
+    henka_vec2 shake_pixels;
+    float zoom_delta;
+} henka_camera2d_effect;
+henka_result henka_camera2d_effect_validate(const henka_camera2d_effect* effect);
+henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,const henka_camera2d_effect* effect,
+    uint64_t elapsed_ticks,henka_camera* presentation);
+
 /* Caller owns immutable frame table; ticks are caller-selected units. Ping
  * pong traverses endpoints once per period. No allocations or hidden timer. */
 #define HENKA_SPRITE2D_MAX_FRAMES 4096U
@@ -238,6 +253,21 @@ henka_result henka_particle2d_validate_source(const henka_particle2d_config* con
 henka_result henka_particle2d_sample(const henka_particle2d_config* config,
     const henka_sprite2d_item* source,uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required);
 
+/* Optional world-space birth positions. A caller-owned bounded ring
+ * stores one position per live birth group (group = elapsed/interval).
+ * A ring slot is valid only when its group matches exactly. Capacity must
+ * cover the maximum simultaneous groups; arrays are disjoint. Missing
+ * active origins reject sampling without publishing output. */
+typedef struct henka_particle2d_birth_origin {
+    uint64_t group;
+    henka_vec2 position;
+    bool valid;
+} henka_particle2d_birth_origin;
+henka_result henka_particle2d_sample_history(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,uint64_t tick,
+    const henka_particle2d_birth_origin* history,size_t history_capacity,
+    henka_sprite2d_item* items,size_t capacity,size_t* required);
+
 /* Bounded linear-light XY illumination. Layer ranges select receivers;
  * shadow masks select opaque world-space rectangle blockers independently
  * of render order. NULL lighting is the existing unlit presentation.
@@ -261,10 +291,13 @@ typedef struct henka_light2d_frame {
     size_t point_count,occluder_count;
     henka_light2d_point points[HENKA_LIGHT2D_MAX_POINTS];
     henka_light2d_occluder occluders[HENKA_LIGHT2D_MAX_OCCLUDERS];
+    /* Zero preserves hard shadows. Positive radii use five equally
+     * weighted source samples on the receiver-perpendicular diameter. */
+    float soft_radius[HENKA_LIGHT2D_MAX_POINTS];
 } henka_light2d_frame;
 henka_result henka_light2d_validate(const henka_light2d_frame* frame);
 /* CPU reference for the fragment lighting contract: quadratic radial
- * falloff, additive linear RGB multiplier and hard segment/AABB shadows.
+ * falloff, additive linear RGB multiplier and sampled segment/AABB shadows.
  * A point outside the ambient receiver range is unlit (multiplier one).
  * Output is unchanged on invalid inputs. */
 henka_result henka_light2d_evaluate(const henka_light2d_frame* frame,henka_vec2 point,

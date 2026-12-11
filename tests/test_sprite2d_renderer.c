@@ -535,12 +535,26 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_scene_document2d_collect(henka_play2d_projection(restart),items,8,&count)!=HENKA_SUCCESS || count!=5)
         goto cleanup;
     henka_play2d_destroy(restart);restart=NULL;
-    henka_scene_document_id agent;
+    henka_scene_document_id agent,ambient,point,blocker;
     if (henka_scene_document_get_object(d,player,&o)!=HENKA_SUCCESS) goto cleanup;
     o.id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     o.player2d=(henka_scene_document_player2d){0};
     o.transform.position=(henka_vec3){2.5f,0.5f,0};
     if (henka_scene_document_add_object(d,&o,&agent)!=HENKA_SUCCESS ||
+        henka_scene_document_get_object(d,graph_emitter,&o)!=HENKA_SUCCESS) goto cleanup;
+    o.particle2d_activation=HENKA_PARTICLE2D_AUTOSTART;o.particle2d_event_id=0;
+    o.particle2d.duration_ticks=0;o.particle2d.interval_ticks=1;o.particle2d.burst_count=1;
+    o.particle2d.velocity_min=o.particle2d.velocity_max=(henka_vec2){0,0};
+    if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS) goto cleanup;
+    o=henka_scene_document_object_default();
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_AMBIENT,
+        .color={0.1f,0.1f,0.1f},.minimum_layer=0,.maximum_layer=3};
+    if (henka_scene_document_add_object(d,&o,&ambient)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_POINT,
+        .color={1,1,1},.radius=2,.intensity=1,.minimum_layer=0,.maximum_layer=3,.mask=1};
+    if (henka_scene_document_add_object(d,&o,&point)!=HENKA_SUCCESS) goto cleanup;
+    o.light2d=(henka_scene_document_light2d){.kind=HENKA_DOCUMENT_LIGHT2D_OCCLUDER,.mask=1,.half={0.1f,0.2f}};
+    if (henka_scene_document_add_object(d,&o,&blocker)!=HENKA_SUCCESS ||
         henka_play2d_create(d,assets,".",size,&restart)!=HENKA_SUCCESS) goto cleanup;
     const henka_controller2d_config nav_config={HENKA_CONTROLLER2D_TOP_DOWN,{0.2f,0.2f},
         6.0f,60.0f,0,0,20.0f,1U,0,0};
@@ -586,13 +600,58 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
         henka_play2d_bind_audio_cues(restart,audio,&cue,1)!=HENKA_SUCCESS ||
         henka_play2d_step_with_inputs(restart,(henka_controller2d_input){0},&manual,1,NULL,0)!=HENKA_ERROR_INVALID_STATE ||
         probe.fixed || henka_audio_system_get_active_voice_count(audio)) goto cleanup;
-    bool detoured=false;
+    if (henka_play2d_attach_presentation(restart,graph_emitter,agent,(henka_vec2){0,0.25f})!=HENKA_SUCCESS ||
+        henka_play2d_attach_presentation(restart,graph_emitter,agent,(henka_vec2){0,0})!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_particle_world_space(restart,graph_emitter)!=HENKA_SUCCESS ||
+        henka_play2d_particle_world_space(restart,graph_emitter)!=HENKA_ERROR_INVALID_STATE ||
+        henka_play2d_attach_presentation(restart,point,agent,(henka_vec2){0.2f,0})!=HENKA_SUCCESS ||
+        henka_play2d_attach_presentation(restart,blocker,agent,(henka_vec2){0.4f,0})!=HENKA_SUCCESS ||
+        henka_play2d_light_softness(restart,point,3)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        henka_play2d_light_softness(restart,point,0.5f)!=HENKA_SUCCESS)
+        goto cleanup;
+    const henka_camera2d_effect camera_effect={123U,8U,4U,{8,6},0.25f};
+    if (henka_play2d_camera_effect(restart,&camera_effect)!=HENKA_SUCCESS) goto cleanup;
+    bool detoured=false,saw_trail=false,saw_zoom=false;
     size_t audio_events=0;
+    henka_entity trail_entity;
+    if (henka_scene_document2d_entity(henka_play2d_projection(restart),graph_emitter,&trail_entity)!=HENKA_SUCCESS)
+        goto cleanup;
+    henka_sprite2d_item presentation_items[16];
+    henka_sprite2d_draw presentation_draws[16];
+    henka_sprite2d_batch presentation_batches[16];
     for (size_t i=0;i<60U;++i)
     {
         if (henka_play2d_step(restart,(henka_controller2d_input){0})!=HENKA_SUCCESS ||
             henka_play2d_get_controller(restart,agent,&agent_status)!=HENKA_SUCCESS) goto cleanup;
         detoured=detoured || agent_status.motion.position.y>1.4f;
+        const henka_scene_document2d* live=henka_play2d_projection(restart);
+        const henka_light2d_frame* lights=henka_scene_document2d_lighting(live);
+        const henka_vec2 position=agent_status.motion.position;
+        if (!lights || lights->point_count!=1 || lights->occluder_count!=1 ||
+            fabsf(lights->points[0].position.x-position.x-0.2f)>0.001f ||
+            fabsf(lights->points[0].position.y-position.y)>0.001f ||
+            fabsf(lights->occluders[0].minimum.x-position.x-0.3f)>0.001f ||
+            lights->soft_radius[0]!=0.5f) goto cleanup;
+        henka_camera effect_view;
+        if (henka_scene_get_camera(henka_scene_document2d_scene(live),&effect_view)!=HENKA_SUCCESS)
+            goto cleanup;
+        saw_zoom=saw_zoom || effect_view.orthographic_height>camera->orthographic_height+0.01f;
+        if (i==10U && effect_view.orthographic_height!=camera->orthographic_height) goto cleanup;
+        if (henka_scene_document2d_collect(live,presentation_items,16,&count)!=HENKA_SUCCESS) goto cleanup;
+        size_t trail_count=0;
+        for (size_t j=0;j<count;++j)
+            if (presentation_items[j].entity_id==trail_entity && presentation_items[j].visible)
+            {
+                ++trail_count;
+                if (presentation_items[j].world.position.y<position.y+0.25f-0.05f) saw_trail=true;
+            }
+        if (trail_count!=(i<7U?i+1U:8U)) goto cleanup;
+        if (i==7U)
+        {
+            if (henka_scene_document2d_submit(engine,live,presentation_items,presentation_draws,
+                presentation_batches,16,&count)!=HENKA_SUCCESS ||
+                henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS) goto cleanup;
+        }
         henka_play2d_gameplay_report gameplay;
         if (henka_play2d_get_gameplay_report(restart,&gameplay)!=HENKA_SUCCESS ||
             gameplay.tick!=i+1U || gameplay.behavior_failed || gameplay.audio_failed ||
@@ -602,9 +661,13 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     float pcm[8]={0};
     if (audio_events!=1U || henka_audio_system_get_active_voice_count(audio)!=1U ||
         henka_audio_system_mix(audio,pcm,4U)!=HENKA_SUCCESS || fabsf(pcm[0])<0.01f) goto cleanup;
-    henka_entity agent_entity;
-    henka_transform agent_transform;
-    if (!detoured || agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED ||
+    henka_entity agent_entity,attached_entity;
+    henka_transform agent_transform,attached_transform;
+    if (henka_scene_document2d_entity(henka_play2d_projection(restart),graph_emitter,&attached_entity)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(henka_scene_document2d_scene(henka_play2d_projection(restart)),
+            attached_entity,&attached_transform)!=HENKA_SUCCESS ||
+        fabsf(attached_transform.position.x-4.5f)>0.001f || fabsf(attached_transform.position.y-0.75f)>0.001f) goto cleanup;
+    if (!detoured || !saw_trail || !saw_zoom || agent_status.navigation.state!=HENKA_PLAY2D_NAV_ARRIVED ||
         fabsf(agent_status.motion.position.x-4.5f)>0.001f ||
         fabsf(agent_status.motion.position.y-0.5f)>0.001f ||
         henka_scene_document2d_entity(henka_play2d_projection(restart),agent,&agent_entity)!=HENKA_SUCCESS ||
@@ -952,13 +1015,15 @@ static bool check_light2d(henka_engine* engine,const henka_camera* camera,henka_
     henka_sprite2d_draw draw;
     henka_sprite2d_batch batch;
     henka_sprite2d_texture_binding binding={1,white};
-    unsigned char lit[4],shadow[4],unmasked[4],unlit[4];
+    unsigned char lit[4],shadow[4],unmasked[4],unlit[4],soft[4];
     henka_light2d_frame altered=*lighting;
     altered.occluders[0].mask=1U;
-    for (unsigned pass=0;pass<3U;++pass)
+    henka_light2d_frame softened=*lighting;
+    softened.soft_radius[0]=1.0f;
+    for (unsigned pass=0;pass<4U;++pass)
     {
         item.layer=pass==2U?1:0;
-        const henka_light2d_frame* selected=pass==1U?&altered:lighting;
+        const henka_light2d_frame* selected=pass==3U?&softened:pass==1U?&altered:lighting;
         if (henka_engine_submit_sprite_items2d_lit(engine,camera,&item,1,&draw,&batch,1,&binding,1,selected)!=HENKA_SUCCESS)
             goto cleanup;
         const henka_sprite2d_submission queued=engine->sprite2d_submission;
@@ -977,7 +1042,12 @@ static bool check_light2d(henka_engine* engine,const henka_camera* camera,henka_
             if (!read_rgb(cx+viewport.width/4,cy,unmasked) || unmasked[0]<150 ||
                 unmasked[0]<=shadow[0]+70) goto cleanup;
         }
-        else if (!read_rgb(cx+viewport.width/4,cy,unlit) || unlit[0]<245) goto cleanup;
+        else if (pass==2U)
+        {
+            if (!read_rgb(cx+viewport.width/4,cy,unlit) || unlit[0]<245) goto cleanup;
+        }
+        else if (!read_rgb(cx+viewport.width/4,cy,soft) || soft[0]<=shadow[0]+15 ||
+            soft[0]>=unmasked[0]-15) goto cleanup;
         if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
         active=false;
     }

@@ -444,3 +444,25 @@ A bound independent top-down controller can request a bounded four-neighbor worl
 ### Post-commit gameplay and Audio dispatch
 
 Play can bind an existing caller-owned behavior runtime with caller-started lifecycle instances and already-bound backends. Each successful tick dispatches fixed update and player tile-trigger lifecycle signals (persistent tile-layer identity); failed simulation ticks dispatch nothing. The caller owns backend loading, host capabilities and lifecycle creation/teardown. Up to 16 runtime audio cues route committed player trigger, animation entry or navigation arrival events to the production scene-attached resident-clip mixer. Each cue owns one restartable voice; Play stops its voices before teardown. The system and clips remain borrowed. Dispatch errors are separate from simulation status and never cause replay of a committed tick. Native regression adds a bounded behavior callback, real WAV decode, mixed PCM check, navigation-arrival audio and no dispatch on rejected ticks. This is runtime integration, not authored script loading, full lifecycle management, persisted audio cue authoring or device acceptance. Native execution pending.
+
+
+### Runtime camera impulses (staging)
+
+The deterministic fixed-tick camera effect sampler supplies independent framebuffer-pixel shake amplitudes, seed/period, squared decay and a smooth temporary zoom pulse. Effects are derived from the continuous camera, never accumulated into follow state. Bounds and integer-pixel alignment are reapplied; continuous zoom pulses are explicitly rejected for pixel-aligned profiles. Play queues replacement/cancellation at the next successful tick and restores the base camera at expiry. Tests cover deterministic sampling, expiry at UINT64_MAX, zoom, pixel alignment, invalid combinations and a real Play effect. Native execution remains pending.
+
+
+### Actor-attached presentation (staging)
+
+Runtime-only attachments resolve stable object IDs to canonical scene handles before tick one. A particle emitter, visible point light or visible rectangular shadow blocker can follow a root sprite with a world-space XY offset. Candidate poses are derived from the same pending player/controller/convex movement, then particle geometry and the lighting frame are preflighted before the atomic scene commit. Light position and shadow bounds feed the existing actual fragment lighting path. Attached particles use translation with the current emitter, not world-space birth history; no rotation inheritance, soft shadows or normal maps are claimed. Authored source remains unchanged; queued render submissions must complete before another tick because lighting is borrowed. The existing Play fixture adds emitter attachment and duplicate-binding checks. Native execution pending.
+
+
+### Bounded sampled soft shadows (staging)
+
+The existing per-fragment shader and CPU reference share an optional five-source visibility approximation. A positive per-point softness radius samples along the source diameter perpendicular to the receiver direction; zero retains the exact hard-shadow path. The radial attenuation still uses the point center, masks remain 32-bit and unaffected receivers remain unlit. Radius is limited to the light radius. The existing color uniform's unused alpha component carries softness, with no additional texture or uniform array. Runtime Play can set the radius of a visible authored light by stable object ID before tick one. CPU tests exercise partial visibility and invalid radii; native framebuffer assertions compare hard, partially illuminated, unmasked and unlit pixels. No physically exact area-light, authored softness persistence, normal maps or measured GPU performance is claimed. Native execution pending.
+
+
+### World-space moving particle births (staging)
+
+Opt-in world-space sampling retains each active burst's committed birth position in a bounded ring. Capacity is exactly the existing maximum simultaneous birth groups, not total lifetime ticks. Moving attached emitters can leave world-space particles behind while existing attached-space translation remains available. Every birth is prepared in a temporary candidate ring and published only with the successful Play tick; generation matching rejects missing active groups without partial output. Event restarts replace previous instances, and finite emission/expiry reuse the existing age arithmetic. No per-tick heap allocation, new particle entity or second simulation clock. CPU regression verifies wrapped group origins and missing-history rollback; integrated regression exercises attachment and opt-in binding. Native execution pending.
+
+The integrated moving-agent fixture now creates authored ambient/point/blocker objects, follows the agent's committed pose with both point and blocker, checks sampled softness, verifies a continuous particle trail retains older birth positions, submits the combined projection through the real renderer queue, and checks camera zoom and expiry. It also retains the prior invalid navigation tick, behavior, audio and restart assertions. No native test execution is claimed.

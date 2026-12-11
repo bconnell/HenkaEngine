@@ -247,6 +247,52 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
     }
     *continuous=next;*presentation=view;return HENKA_SUCCESS;
 }
+henka_result henka_camera2d_effect_validate(const henka_camera2d_effect* e)
+{
+    if (!e || !e->duration_ticks || e->duration_ticks>3600U ||
+        !e->period_ticks || e->period_ticks>3600U ||
+        !isfinite(e->shake_pixels.x) || !isfinite(e->shake_pixels.y) ||
+        e->shake_pixels.x<0 || e->shake_pixels.y<0 ||
+        e->shake_pixels.x>4096 || e->shake_pixels.y>4096 ||
+        !isfinite(e->zoom_delta) || e->zoom_delta< -0.75f || e->zoom_delta>3.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,const henka_camera2d_effect* effect,
+    uint64_t elapsed,henka_camera* presentation)
+{
+    if (!base || !presentation || henka_camera2d_validate_profile(profile)!=HENKA_SUCCESS ||
+        henka_camera2d_effect_validate(effect)!=HENKA_SUCCESS ||
+        (profile->pixel_aligned && effect->zoom_delta!=0.0f))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera next=*base;
+    henka_result r=henka_camera2d_resize(&next,viewport);
+    if (r!=HENKA_SUCCESS) return r;
+    if (elapsed<effect->duration_ticks)
+    {
+        const double pi=3.14159265358979323846;
+        const double progress=(double)elapsed/effect->duration_ticks;
+        const double envelope=1.0-progress;
+        const double phase=2.0*pi*((double)(elapsed%effect->period_ticks)/effect->period_ticks);
+        const double seed_x=2.0*pi*(double)(effect->seed&UINT64_C(65535))/65536.0;
+        const double seed_y=2.0*pi*(double)((effect->seed>>16)&UINT64_C(65535))/65536.0;
+        const double height=(double)next.orthographic_height*(1.0+effect->zoom_delta*sin(pi*progress));
+        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
+        next.orthographic_height=(float)height;
+        const double scale=scale_of(&next,viewport);
+        if (!set_center(&next,next.position.x+effect->shake_pixels.x*envelope*envelope*sin(phase+seed_x)/scale,
+            next.position.y+effect->shake_pixels.y*envelope*envelope*cos(phase+seed_y)/scale))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    henka_camera ignored,view;
+    r=henka_camera2d_apply_profile(&next,viewport,profile,false,(henka_vec2){0,0},
+        (henka_vec2){0,0},0,&ignored,&view);
+    if (r==HENKA_SUCCESS) *presentation=view;
+    return r;
+}
+
 henka_result henka_camera2d_parallax(henka_vec2 delta, henka_vec2 factor, henka_vec2* out)
 {
     double x, y;
@@ -550,7 +596,8 @@ henka_result henka_light2d_validate(const henka_light2d_frame* f)
         const henka_light2d_point* p=&f->points[i];
         if (!point_valid(p->position) || !isfinite(p->radius) || p->radius<0.001f || p->radius>HENKA_2D_LIMIT ||
             !isfinite(p->intensity) || p->intensity<0 || p->intensity>8 ||
-            !light_color_valid(p->color) || p->minimum_layer>p->maximum_layer)
+            !light_color_valid(p->color) || p->minimum_layer>p->maximum_layer ||
+            !isfinite(f->soft_radius[i]) || f->soft_radius[i]<0 || f->soft_radius[i]>p->radius)
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
     for (size_t i=0;i<f->occluder_count;++i)
@@ -581,6 +628,33 @@ static bool light_blocked(henka_vec2 origin,henka_vec2 point,const henka_light2d
     return first<1.0 && last>0.0;
 }
 
+static bool light_source_visible(const henka_light2d_frame* f,uint32_t mask,
+    henka_vec2 origin,henka_vec2 point)
+{
+    for (size_t j=0;j<f->occluder_count;++j)
+        if ((mask&f->occluders[j].mask) && light_blocked(origin,point,&f->occluders[j]))
+            return false;
+    return true;
+}
+
+static double light_visibility(const henka_light2d_frame* f,size_t i,henka_vec2 point,double distance)
+{
+    const henka_light2d_point* p=&f->points[i];
+    const double radius=f->soft_radius[i];
+    if (!p->shadow_mask || !f->occluder_count) return 1.0;
+    if (radius==0) return light_source_visible(f,p->shadow_mask,p->position,point)?1.0:0.0;
+    const double x=distance>1e-7? -((double)point.y-p->position.y)/distance:0.0;
+    const double y=distance>1e-7? ((double)point.x-p->position.x)/distance:1.0;
+    unsigned visible=0;
+    for (int sample=-2;sample<=2;++sample)
+    {
+        const double offset=0.5*sample*radius;
+        const henka_vec2 origin={(float)(p->position.x+x*offset),(float)(p->position.y+y*offset)};
+        if (light_source_visible(f,p->shadow_mask,origin,point)) ++visible;
+    }
+    return visible/5.0;
+}
+
 henka_result henka_light2d_evaluate(const henka_light2d_frame* f,henka_vec2 point,
     int32_t layer,henka_vec3* multiplier)
 {
@@ -596,15 +670,9 @@ henka_result henka_light2d_evaluate(const henka_light2d_frame* f,henka_vec2 poin
             if (layer<p->minimum_layer || layer>p->maximum_layer || p->intensity==0) continue;
             const double distance=hypot((double)point.x-p->position.x,(double)point.y-p->position.y);
             if (distance>=p->radius) continue;
-            bool blocked=false;
-            for (size_t j=0;j<f->occluder_count;++j)
-            {
-                const henka_light2d_occluder* o=&f->occluders[j];
-                if ((p->shadow_mask&o->mask) && light_blocked(p->position,point,o)) {blocked=true;break;}
-            }
-            if (blocked) continue;
+            const double visibility=light_visibility(f,i,point,distance);
             const double f0=1.0-distance/p->radius;
-            const float strength=(float)(p->intensity*f0*f0);
+            const float strength=(float)(p->intensity*f0*f0*visibility);
             sum.x+=p->color.x*strength;sum.y+=p->color.y*strength;sum.z+=p->color.z*strength;
         }
     }
