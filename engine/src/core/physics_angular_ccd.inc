@@ -113,34 +113,116 @@ static bool physics_angular_inflate(henka_physics_body_state* b,double padding)
     return henka_physics_geometry_valid(b->transform,b->collider);
 }
 
-/* A rotating collider cannot be certified against the sampled terrain
- * probe contract by inflating those probes. Use the terrain's finite
- * bounds for distant misses only; possible contact is explicitly
- * unsupported rather than silently converted into a different surface. */
-static henka_result physics_angular_terrain(const henka_physics_body_state* field,
-    const henka_physics_body_state* other,double padding,size_t* budget,bool* clear)
+/* Certify the sampled terrain contract over the horizontal interval of
+ * one moving probe. A bilinear function has its extrema at the corners
+ * of a clipped rectangle, so this is a bound on all possible probe
+ * positions, not temporal sampling or a replacement triangle mesh. */
+static henka_result physics_angular_terrain_probe(const henka_physics_body_state* field,
+    const henka_physics_body_state* body,const double p[3],double radius,double padding,
+    size_t* budget,bool* hit,henka_physics_contact* contact)
 {
-    *clear=false;
-    double radius;
-    if (!physics_angular_radius(other,&radius)) return HENKA_ERROR_INVALID_STATE;
-    radius+=padding;
-    const henka_vec3 center=henka_physics_collider_center(other);
-    const henka_vec3 origin=henka_vec3_add(henka_physics_collider_center(field),field->collider.data.heightfield.origin);
-    const uint32_t nx=field->collider.data.heightfield.samples_x,nz=field->collider.data.heightfield.samples_z;
+    const uint32_t nx=field->collider.data.heightfield.samples_x;
+    const uint32_t nz=field->collider.data.heightfield.samples_z;
     const double spacing=field->collider.data.heightfield.cell_spacing;
-    if (center.x+radius<origin.x || center.x-radius>origin.x+(nx-1U)*spacing ||
-        center.z+radius<origin.z || center.z-radius>origin.z+(nz-1U)*spacing)
-    {*clear=true;return HENKA_SUCCESS;}
-    /* Every bilinear sample lies below the maximum corner height. */
-    double highest=-DBL_MAX;
+    const henka_vec3 origin=henka_vec3_add(henka_physics_collider_center(field),
+        field->collider.data.heightfield.origin);
     const int32_t* heights=field->collider.data.heightfield.heights_millimeters;
-    for (size_t i=0;i<(size_t)nx*nz;++i)
+    const double px=(p[0]-origin.x)/spacing,pz=(p[2]-origin.z)/spacing;
+    const double pad=padding/spacing;
+    if (!isfinite(px) || !isfinite(pz) || !isfinite(pad) ||
+        DBL_EPSILON*fmax(fmax(fabs(px),fabs(pz)),pad)>1e-7)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    const double xlo=fmax(0,px-pad),xhi=fmin((double)nx-1,px+pad);
+    const double zlo=fmax(0,pz-pad),zhi=fmin((double)nz-1,pz+pad);
+    if (xlo>xhi || zlo>zhi) return HENKA_SUCCESS;
+    const uint32_t x0=physics_height_cell(xlo,0,nx),x1=physics_height_cell(xhi,0,nx);
+    const uint32_t z0=physics_height_cell(zlo,0,nz),z1=physics_height_cell(zhi,0,nz);
+    const double bottom=p[1]-radius-padding;
+    if (!isfinite(bottom)) return HENKA_ERROR_NUMERIC_RANGE;
+    for (uint32_t z=z0;;++z)
     {
-        if (!*budget) return HENKA_ERROR_LIMIT;
-        --*budget;
-        highest=fmax(highest,heights[i]/1000.0+origin.y);
+        for (uint32_t x=x0;;++x)
+        {
+            if (!*budget) return HENKA_ERROR_LIMIT;
+            --*budget;
+            const double h00=heights[(size_t)z*nx+x]/1000.0+origin.y;
+            const double h10=heights[(size_t)z*nx+x+1U]/1000.0+origin.y;
+            const double h01=heights[(size_t)(z+1U)*nx+x]/1000.0+origin.y;
+            const double h11=heights[(size_t)(z+1U)*nx+x+1U]/1000.0+origin.y;
+            const double hx=h10-h00,hz=h01-h00,mixed=h00-h10-h01+h11;
+            const double us[2]={fmax(0,xlo-x),fmin(1,xhi-x)};
+            const double vs[2]={fmax(0,zlo-z),fmin(1,zhi-z)};
+            double high=-DBL_MAX,u=0,v=0;
+            for (size_t i=0;i<2;++i)
+                for (size_t j=0;j<2;++j)
+                {
+                    const double h=h00+hx*us[i]+hz*vs[j]+mixed*us[i]*vs[j];
+                    if (h>high) {high=h;u=us[i];v=vs[j];}
+                }
+            if (bottom<=high+1e-5)
+            {
+                const double normal[3]={(hx+mixed*v)/spacing,-1,(hz+mixed*u)/spacing};
+                const double n=sqrt(physics_ccd_dot(normal,normal));
+                henka_physics_contact next={body->id,field->id,{0,0,0},{0,0,0},0,
+                    body->collider.is_trigger || field->collider.is_trigger};
+                if (!(n>0) || !isfinite(n) ||
+                    !henka_physics_try_vec3(normal[0]/n,normal[1]/n,normal[2]/n,&next.normal) ||
+                    !henka_physics_try_vec3(origin.x+(x+u)*spacing,high,
+                        origin.z+(z+v)*spacing,&next.point) ||
+                    !henka_physics_try_float(fmax(0,high-bottom)/n,&next.penetration) ||
+                    !henka_physics_contact_valid(&next)) return HENKA_ERROR_NUMERIC_RANGE;
+                if (!*hit || next.penetration>contact->penetration)
+                {*hit=true;*contact=next;}
+            }
+            if (x==x1) break;
+        }
+        if (z==z1) break;
     }
-    *clear=center.y-radius>highest+HENKA_PHYSICS_ANGULAR_SKIN;
+    return HENKA_SUCCESS;
+}
+
+static henka_result physics_angular_terrain(const henka_physics_body_state* field,
+    const henka_physics_body_state* other,double padding,size_t* budget,
+    bool* supported,bool* hit,henka_physics_contact* contact)
+{
+    *hit=false;*supported=true;
+    if (padding==0)
+    {
+        double fraction;
+        return physics_ccd_cast(other,field,0,PHYSICS_CCD_MESH_OBSERVE,
+            budget,supported,hit,&fraction,contact);
+    }
+    const size_t count=other->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?
+        other->collider.data.compound.count:1U;
+    for (size_t i=0;i<count;++i)
+    {
+        henka_physics_body_state child;
+        if (!physics_compound_child(other,i,&child)) return HENKA_ERROR_NUMERIC_RANGE;
+        if (child.collider.shape==HENKA_PHYSICS_SHAPE_SPHERE)
+        {
+            const henka_vec3 center=henka_physics_collider_center(&child);
+            const double p[3]={center.x,center.y,center.z};
+            const henka_result r=physics_angular_terrain_probe(field,&child,p,
+                henka_physics_sphere_radius(&child),padding,budget,hit,contact);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        else if (child.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        {
+            physics_obb box;
+            if (!physics_obb_build(&child,&box)) return HENKA_ERROR_NUMERIC_RANGE;
+            for (size_t k=0;k<8U;++k)
+            {
+                const double local[3]={k&1U?box.half[0]:-box.half[0],
+                    k&2U?box.half[1]:-box.half[1],k&4U?box.half[2]:-box.half[2]};
+                double p[3];physics_obb_world(&box,local,p);
+                for (size_t axis=0;axis<3U;++axis) p[axis]+=box.center[axis];
+                const henka_result r=physics_angular_terrain_probe(field,&child,p,0,
+                    padding,budget,hit,contact);
+                if (r!=HENKA_SUCCESS) return r;
+            }
+        }
+        else {*supported=false;*hit=false;return HENKA_SUCCESS;}
+    }
     return HENKA_SUCCESS;
 }
 
@@ -150,10 +232,16 @@ static henka_result physics_angular_envelope(const henka_physics_body_state* a,c
     *supported=true;*hit=false;
     if (a->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD || b->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD)
     {
-        const bool reverse=b->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD;
-        bool clear;
-        const henka_result r=physics_angular_terrain(reverse?b:a,reverse?a:b,reverse?padding_a:padding_b,budget,&clear);
-        if (r==HENKA_SUCCESS && !clear) *supported=false;
+        const bool reverse=a->collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD;
+        if ((reverse?padding_a:padding_b)!=0)
+        {*supported=false;return HENKA_SUCCESS;}
+        const henka_result r=physics_angular_terrain(reverse?a:b,reverse?b:a,
+            reverse?padding_b:padding_a,budget,supported,hit,contact);
+        if (r==HENKA_SUCCESS && *supported && *hit && reverse)
+        {
+            contact->body_a=a->id;contact->body_b=b->id;
+            contact->normal=henka_vec3_scale(contact->normal,-1);
+        }
         return r;
     }
     const size_t na=a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?a->collider.data.compound.count:1U;
