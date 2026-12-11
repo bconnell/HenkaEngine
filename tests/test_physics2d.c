@@ -6,6 +6,38 @@
 #define OK(x) CHECK((x)==HENKA_SUCCESS)
 static bool near(float a,float b) {return fabsf(a-b)<0.001f;}
 
+static int test_linear_controller_paths(void)
+{
+    const henka_physics2d_box wall={{2,0},{0.25f,5},1,1,false,false};
+    henka_physics2d_motion motion;
+    OK(henka_physics2d_move_box_linear(&wall,1,(henka_vec2){0,0},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,2},1,false,&motion));
+    CHECK(motion.blocked_x && near(motion.position.x,1.5f) && near(motion.position.y,0.75f));
+    OK(henka_physics2d_move_box(&wall,1,(henka_vec2){0,0},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,2},1,false,&motion));
+    CHECK(near(motion.position.y,2));
+    henka_physics2d_linear_motion m[3]={
+        {20,1,1,{-2,0},{0.5f,0.5f},{2,0},false,false},
+        {10,1,1,{2,0},{0.5f,0.5f},{-2,0},false,false},
+        {30,1,1,{0,4},{0.5f,0.5f},{3,4},false,false}};
+    henka_physics2d_linear_motion reverse[3]={m[2],m[1],m[0]},saved[3];
+    OK(henka_physics2d_resolve_linear_motions(m,3));
+    OK(henka_physics2d_resolve_linear_motions(reverse,3));
+    CHECK(near(m[0].target.x,-0.5f) && near(m[1].target.x,0.5f) && m[0].blocked_x && m[1].blocked_x);
+    CHECK(m[2].target.x==3 && !m[2].blocked_x && m[0].target.x==reverse[2].target.x &&
+        m[1].target.x==reverse[1].target.x);
+    m[0].start=(henka_vec2){-2,0};m[0].target=(henka_vec2){2,0};
+    m[1].start=(henka_vec2){0,-2};m[1].target=(henka_vec2){0,2};
+    OK(henka_physics2d_resolve_linear_motions(m,2));
+    CHECK(near(m[0].target.x,-1) && near(m[1].target.y,-1));
+    m[0].start=(henka_vec2){0,0};m[1].start=(henka_vec2){0,0};
+    memcpy(saved,m,sizeof(m));
+    CHECK(henka_physics2d_resolve_linear_motions(m,2)==HENKA_ERROR_INVALID_STATE &&
+        memcmp(saved,m,sizeof(m))==0);
+    m[0].mask=0;
+    OK(henka_physics2d_resolve_linear_motions(m,2));
+    return 0;
+}
 static int test_dynamic_bodies(void)
 {
     const henka_physics2d_body floor_body={{0,-1},{20,1},{0,0},1,1,1,0,0,1,0};
@@ -157,6 +189,7 @@ int main(void)
     henka_vec2 old=p; henka_controller2d_state old_s=s;
     CHECK(henka_controller2d_step(&c,NULL,0,(henka_controller2d_input){{1,1},false,false},NAN,&p,&s,&m)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&p,&old,sizeof(p))==0 && memcmp(&s,&old_s,sizeof(s))==0);
+    CHECK(test_linear_controller_paths()==0);
     CHECK(test_dynamic_bodies()==0);
     CHECK(test_broadphase()==0);
     puts("2D continuous collision, overlap queries, controllers and dynamic body fixtures passed"); return 0;
