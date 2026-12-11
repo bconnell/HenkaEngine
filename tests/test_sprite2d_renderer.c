@@ -337,6 +337,8 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     {
         if (henka_play2d_step(play,(henka_controller2d_input){{1,0},false,false})!=HENKA_SUCCESS ||
             henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick!=(uint64_t)i+1U) goto cleanup;
+        if (status.animation_event_count!=1U || status.animation_event.region_id!=status.animation_step.sample.region_id)
+            goto cleanup;
         if (status.animation.state_id==2U) walking=true;
         if (status.motion.blocked_x) blocked=true;
         const henka_play2d_trigger_event* events=henka_play2d_trigger_events(play,&count);

@@ -13,8 +13,9 @@ typedef struct henka_scene_document2d henka_scene_document2d;
  * Requires an authored canonical 2D camera, confined file-backed atlases and
  * sprite/group objects. Tile-layer documents require create_with_root.
  * Rejects 3D sources/materials, enabled audio,
- * interaction, physics/controllers and behavior attachments rather than
+ * interaction, 3D physics/controllers and behavior attachments rather than
  * silently discarding gameplay. Does not project 3D environment settings.
+ * Authored player2d settings remain inert in the presentation-only view.
  * The document remains authoritative and unmodified; the existing asset
  * manager owns textures and may retain normal cache entries on failure.
  * *out must initially be NULL; failures leave it unchanged. The projection
@@ -103,7 +104,8 @@ typedef struct henka_play2d_status {
     uint32_t animation_flags;
     henka_animation2d_state animation;
     henka_animation2d_step_result animation_step;
-    uint64_t animation_event_count;
+    uint64_t animation_event_count; /* 0 or 1 at the fixed single-tick step. */
+    henka_sprite2d_event animation_event;
 } henka_play2d_status;
 henka_result henka_play2d_create(const henka_scene_document* document,
     henka_asset_manager* assets,const char* project_root,henka_camera2d_viewport viewport,
@@ -116,8 +118,9 @@ henka_result henka_play2d_resize(henka_play2d* play,henka_camera2d_viewport view
  * transition and optional follow camera preflight before one scene commit.
  * The controller flags are derived from the candidate movement; authored
  * graph regions use the source sprite's uniform grid. Runtime status and
- * scene remain unchanged on failure. Animation events are reported as a
- * count and transition/sample snapshot (no script dispatch yet). */
+ * scene remain unchanged on failure. A one-tick interval has at most one
+ * clip boundary event; transition entry remains in animation_step.
+ * No script dispatch yet. */
 henka_result henka_play2d_step(henka_play2d* play,henka_controller2d_input input);
 
 #endif

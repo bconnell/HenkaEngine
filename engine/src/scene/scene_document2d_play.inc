@@ -248,7 +248,8 @@ henka_result henka_play2d_step(henka_play2d* p,henka_controller2d_input input)
     if (r!=HENKA_SUCCESS) return r;
     if (p->graph.state_count)
     {
-        r=henka_animation2d_step(&p->graph,&p->status.animation,next.animation_flags,1U,NULL,0U,
+        next.animation_event=(henka_sprite2d_event){0};
+        r=henka_animation2d_step(&p->graph,&p->status.animation,next.animation_flags,1U,&next.animation_event,1U,
             &next.animation_event_count,&next.animation,&next.animation_step);
         if (r==HENKA_SUCCESS) r=play_region(p,next.animation_step.sample.region_id,&sprite);
         if (r!=HENKA_SUCCESS) return r;
