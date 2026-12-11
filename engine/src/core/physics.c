@@ -32,6 +32,22 @@ typedef struct henka_physics_pair
     henka_physics_contact contact;
 } henka_physics_pair;
 
+/* Previous committed final-contact impulses. The candidate borrows the
+ * immutable source for one substep and owns a distinct replacement. */
+#define PHYSICS_WARM_MAX_POINTS 8U
+typedef struct physics_warm_point
+{
+    henka_vec3 anchor_a,anchor_b;
+    henka_vec3 impulse;
+} physics_warm_point;
+typedef struct physics_warm_pair
+{
+    henka_physics_body_id a,b;
+    henka_vec3 normal;
+    size_t count;
+    physics_warm_point points[PHYSICS_WARM_MAX_POINTS];
+} physics_warm_pair;
+
 struct henka_physics_world
 {
     henka_physics_body_record* bodies;
@@ -58,7 +74,33 @@ struct henka_physics_world
     henka_physics_event* events;
     size_t event_count;
     size_t event_capacity;
+    physics_warm_pair* warm_cache;
+    size_t warm_count;
+    const physics_warm_pair* warm_source;
+    size_t warm_source_count;
+    henka_physics_contact_solver_stats solver_stats;
 };
+
+static void physics_warm_clear(henka_physics_world* world)
+{
+    henka_free(world->warm_cache);
+    world->warm_cache=NULL;
+    world->warm_count=0;
+}
+
+static void physics_warm_invalidate_body(henka_physics_world* world,henka_physics_body_id body)
+{
+    size_t write=0;
+    for (size_t i=0;i<world->warm_count;++i)
+    {
+        const physics_warm_pair* pair=&world->warm_cache[i];
+        if (pair->a==body || pair->b==body) continue;
+        if (write!=i) world->warm_cache[write]=*pair;
+        ++write;
+    }
+    world->warm_count=write;
+    if (!write) physics_warm_clear(world);
+}
 
 static void henka_physics_release_body_owned_data(
     henka_physics_body_record* body)
@@ -3781,6 +3823,7 @@ static void henka_physics_release_candidate(henka_physics_world* candidate)
     henka_free(candidate->current_pairs);
     henka_free(candidate->previous_pairs);
     henka_free(candidate->events);
+    physics_warm_clear(candidate);
     candidate->bodies = NULL;
     candidate->contacts = NULL;
     candidate->current_pairs = NULL;
@@ -3801,6 +3844,11 @@ static henka_result henka_physics_prepare_candidate(
     }
 
     *candidate = *world;
+    candidate->warm_source=world->warm_cache;
+    candidate->warm_source_count=world->warm_count;
+    candidate->warm_cache=NULL;
+    candidate->warm_count=0;
+    candidate->solver_stats=(henka_physics_contact_solver_stats){0};
     candidate->bodies = NULL;
     candidate->contacts = NULL;
     candidate->contact_count = 0U;
@@ -4322,6 +4370,14 @@ static void henka_physics_commit_candidate(
     world->events = candidate->events;
     world->event_count = candidate->event_count;
     world->event_capacity = candidate->event_capacity;
+    physics_warm_clear(world);
+    world->warm_cache=candidate->warm_cache;
+    world->warm_count=candidate->warm_count;
+    world->solver_stats=candidate->solver_stats;
+    candidate->warm_cache=NULL;
+    candidate->warm_count=0;
+    candidate->warm_source=NULL;
+    candidate->warm_source_count=0;
 
     candidate->bodies = NULL;
     candidate->contacts = NULL;
@@ -4537,6 +4593,7 @@ void henka_physics_world_destroy(henka_physics_world* world)
     henka_free(world->current_pairs);
     henka_free(world->previous_pairs);
     henka_free(world->events);
+    physics_warm_clear(world);
     henka_free(world);
 }
 
@@ -4546,6 +4603,7 @@ henka_result henka_physics_world_set_gravity(henka_physics_world* world, henka_v
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    physics_warm_clear(world);
     world->gravity = gravity;
     return HENKA_SUCCESS;
 }
@@ -4561,6 +4619,7 @@ henka_result henka_physics_world_set_fixed_timestep(henka_physics_world* world, 
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    physics_warm_clear(world);
     world->fixed_timestep = fixed_timestep;
     world->accumulator = 0.0f;
     return HENKA_SUCCESS;
@@ -4926,6 +4985,7 @@ henka_result henka_physics_body_destroy(henka_physics_world* world, henka_physic
     }
     henka_physics_release_body_owned_data(record);
     physics_joint_remove_incident(world,body);
+    physics_warm_invalidate_body(world,body);
     memset(record, 0, sizeof(*record));
     --world->body_count;
     return HENKA_SUCCESS;
@@ -4988,6 +5048,7 @@ henka_result henka_physics_body_set_transform(henka_physics_world* world, henka_
         record->state.linear_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
         record->state.angular_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
     }
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5021,6 +5082,7 @@ henka_result henka_physics_body_sync_from_scene(
         record->state.linear_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
         record->state.angular_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
     }
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5053,6 +5115,7 @@ henka_result henka_physics_body_set_type(henka_physics_world* world, henka_physi
     {
         record->state.mass = 1.0f;
     }
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5124,6 +5187,7 @@ henka_result henka_physics_body_set_collider(henka_physics_world* world, henka_p
         record->state.collider.data.triangle_mesh.vertices = triangle_mesh_vertices;
         record->state.collider.data.triangle_mesh.indices = triangle_mesh_indices;
     }
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5135,6 +5199,7 @@ henka_result henka_physics_body_set_material(henka_physics_world* world, henka_p
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     record->state.material = material;
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5147,6 +5212,7 @@ henka_result henka_physics_body_set_linear_velocity(henka_physics_world* world, 
     }
     record->state.linear_velocity = velocity;
     record->traversal=(henka_physics_traversal_request){0};
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5170,6 +5236,7 @@ henka_result henka_physics_prepare_character_motion(henka_physics_world* world,
     }
     record->state.linear_velocity=velocity;
     record->traversal=request.active?request:(henka_physics_traversal_request){0};
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5181,6 +5248,7 @@ henka_result henka_physics_body_set_angular_velocity(henka_physics_world* world,
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     record->state.angular_velocity = velocity;
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5237,6 +5305,7 @@ henka_result henka_physics_body_apply_impulse(
     }
 
     record->state.linear_velocity = next_velocity;
+    physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
 
@@ -5345,6 +5414,7 @@ henka_result henka_physics_world_set_continuous_collision(henka_physics_world* w
 {
     if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
     if (enabled && world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
+    if (world->continuous_collision!=enabled) physics_warm_clear(world);
     world->continuous_collision=enabled;
     if (!enabled) world->angular_collision=false;
     return HENKA_SUCCESS;
@@ -5359,6 +5429,7 @@ henka_result henka_physics_world_set_angular_collision(henka_physics_world* worl
 {
     if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
     if (enabled && !world->continuous_collision) return HENKA_ERROR_INVALID_STATE;
+    if (world->angular_collision!=enabled) physics_warm_clear(world);
     world->angular_collision=enabled;
     return HENKA_SUCCESS;
 }
@@ -5414,7 +5485,15 @@ henka_result henka_physics_world_reset(henka_physics_world* world)
     world->event_count = 0U;
     world->current_pair_count = 0U;
     world->previous_pair_count = 0U;
+    physics_warm_clear(world);
+    world->solver_stats=(henka_physics_contact_solver_stats){0};
     return HENKA_SUCCESS;
+}
+
+henka_physics_contact_solver_stats henka_physics_world_get_contact_solver_stats(
+    const henka_physics_world* world)
+{
+    return world?world->solver_stats:(henka_physics_contact_solver_stats){0};
 }
 
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count)
