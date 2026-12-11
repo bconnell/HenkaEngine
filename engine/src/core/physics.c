@@ -482,6 +482,7 @@ static bool henka_physics_collider_valid(henka_physics_collider_desc collider)
                 collider.data.capsule.radius > 0.0f &&
                 isfinite(collider.data.capsule.half_height) &&
                 collider.data.capsule.half_height >= 0.0f;
+        case HENKA_PHYSICS_SHAPE_ORIENTED_BOX:
         case HENKA_PHYSICS_SHAPE_BOX:
             return henka_physics_is_finite_vec3(collider.data.box.half_extents) &&
                 collider.data.box.half_extents.x > 0.0f && collider.data.box.half_extents.y > 0.0f &&
@@ -594,6 +595,16 @@ static bool henka_physics_geometry_valid(
                 fabs((double)transform.scale.z);
             break;
 
+        case HENKA_PHYSICS_SHAPE_ORIENTED_BOX:
+        {
+            const double x=(double)collider.data.box.half_extents.x*fabs(transform.scale.x);
+            const double y=(double)collider.data.box.half_extents.y*fabs(transform.scale.y);
+            const double z=(double)collider.data.box.half_extents.z*fabs(transform.scale.z);
+            const double radius=hypot(hypot(x,y),z);
+            if (x<FLT_MIN || y<FLT_MIN || z<FLT_MIN) return false;
+            extent_x=extent_y=extent_z=radius;
+            break;
+        }
         case HENKA_PHYSICS_SHAPE_PLANE:
         {
             double world_offset;
@@ -3174,6 +3185,7 @@ static henka_result physics_ccd_mesh(const henka_physics_body_state* body,
 }
 
 #include "physics_heightfield_ccd.inc"
+#include "physics_oriented_box.inc"
 
 static henka_result physics_ccd_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
     double duration,physics_ccd_mesh_policy policy,size_t* triangle_budget,
@@ -3182,6 +3194,8 @@ static henka_result physics_ccd_cast(const henka_physics_body_state* a,const hen
     physics_ccd_shape x,y;
     const bool px=physics_ccd_primitive(a,&x),py=physics_ccd_primitive(b,&y);
     *hit=false;*supported=false;*fraction=0;
+    if (a->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX || b->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        return physics_obb_cast(a,b,duration,policy,triangle_budget,supported,hit,fraction,contact);
     if (px && b->collider.shape==HENKA_PHYSICS_SHAPE_PLANE)
     {
         *supported=true;return physics_ccd_plane(a,b,&x,duration,hit,fraction,contact);
@@ -3326,7 +3340,7 @@ static henka_result physics_sweep_query(const henka_physics_body_record* source,
     {*out=next;return HENKA_SUCCESS;}
     henka_physics_body_state a=source->state,b=obstacle->state;
     physics_ccd_shape primitive;
-    if (!physics_ccd_primitive(&a,&primitive)) return HENKA_ERROR_INVALID_STATE;
+    if (a.collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX && !physics_ccd_primitive(&a,&primitive)) return HENKA_ERROR_INVALID_STATE;
     a.type=HENKA_PHYSICS_BODY_KINEMATIC;a.linear_velocity=displacement;
     b.type=HENKA_PHYSICS_BODY_STATIC;b.linear_velocity=(henka_vec3){0,0,0};
     bool supported,hit;double fraction;henka_physics_contact contact;
@@ -3363,7 +3377,7 @@ henka_result henka_physics_world_sweep_body(const henka_physics_world* w,
     const henka_physics_body_record* a=henka_physics_find_body_const(w,body);
     physics_ccd_shape primitive;
     if (!a) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!physics_ccd_primitive(&a->state,&primitive)) return HENKA_ERROR_INVALID_STATE;
+    if (a->state.collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX && !physics_ccd_primitive(&a->state,&primitive)) return HENKA_ERROR_INVALID_STATE;
     if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     henka_physics_sweep_hit best={0};
     size_t budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
@@ -3383,6 +3397,8 @@ henka_result henka_physics_world_sweep_body(const henka_physics_world* w,
 static bool physics_ccd_resolve(henka_physics_body_record* a,henka_physics_body_record* b,
     const henka_physics_contact* contact)
 {
+    if (a->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX || b->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        return physics_obb_resolve(a,b,contact);
     const henka_vec3 va=a->state.linear_velocity,vb=b->state.linear_velocity;
     if (a->state.type==HENKA_PHYSICS_BODY_STATIC) a->state.linear_velocity=(henka_vec3){0,0,0};
     if (b->state.type==HENKA_PHYSICS_BODY_STATIC) b->state.linear_velocity=(henka_vec3){0,0,0};
@@ -3701,6 +3717,7 @@ static henka_result henka_physics_simulate_candidate(
         if (body->state.type == HENKA_PHYSICS_BODY_DYNAMIC)
         {
             henka_vec3 acceleration;
+            henka_vec3 angular_acceleration;
             henka_vec3 velocity;
             double linear_factor = 1.0 -
                 (double)body->state.material.linear_damping *
@@ -3710,6 +3727,10 @@ static henka_result henka_physics_simulate_candidate(
                     (double)delta_seconds;
             linear_factor = fmax(0.0, fmin(1.0, linear_factor));
             angular_factor = fmax(0.0, fmin(1.0, angular_factor));
+            if (!(body->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
+                    physics_obb_inverse_inertia(&body->state,body->torque,&angular_acceleration):
+                    henka_physics_try_scale_vec3(body->torque,inverse_mass,&angular_acceleration)))
+                return HENKA_ERROR_NUMERIC_RANGE;
             if (!henka_physics_try_vec3(
                     (double)world->gravity.x + (double)body->force.x * inverse_mass,
                     (double)world->gravity.y + (double)body->force.y * inverse_mass,
@@ -3726,8 +3747,8 @@ static henka_result henka_physics_simulate_candidate(
                     &body->state.linear_velocity) ||
                 !henka_physics_try_add_scaled_vec3(
                     body->state.angular_velocity,
-                    body->torque,
-                    inverse_mass * (double)delta_seconds,
+                    angular_acceleration,
+                    (double)delta_seconds,
                     &velocity) ||
                 !henka_physics_try_scale_vec3(
                     velocity,
@@ -3835,9 +3856,11 @@ static henka_result henka_physics_simulate_candidate(
             /* In continuous mode the heightfield cast is also the final
              * support authority, so CCD and resting contacts agree at
              * bilinear cell boundaries and on individual box probes. */
-            if (world->continuous_collision &&
+            const bool oriented=a->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+                b->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+            if (oriented || (world->continuous_collision &&
                 (a->state.collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD ||
-                 b->state.collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD))
+                 b->state.collider.shape==HENKA_PHYSICS_SHAPE_HEIGHTFIELD)))
                 contact_status=HENKA_PHYSICS_CONTACT_NONE;
             else contact_status = henka_physics_detect_contact(
                 &a->state,
@@ -3847,7 +3870,7 @@ static henka_result henka_physics_simulate_candidate(
             {
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
-            if (world->continuous_collision && contact_status==HENKA_PHYSICS_CONTACT_NONE)
+            if ((oriented || world->continuous_collision) && contact_status==HENKA_PHYSICS_CONTACT_NONE)
             {
                 bool supported,hit;double fraction;
                 const henka_result r=physics_ccd_cast(&a->state,&b->state,0,PHYSICS_CCD_MESH_OBSERVE,&triangle_budget,&supported,&hit,&fraction,&contact);
@@ -3873,7 +3896,7 @@ static henka_result henka_physics_simulate_candidate(
                     {
                         b->state.grounded = true;
                     }
-                    if (!(world->continuous_collision?physics_ccd_resolve(a,b,&contact):henka_physics_resolve_contact(a, b, &contact)) ||
+                    if (!((oriented || world->continuous_collision)?physics_ccd_resolve(a,b,&contact):henka_physics_resolve_contact(a, b, &contact)) ||
                         !henka_physics_body_candidate_valid(a) ||
                         !henka_physics_body_candidate_valid(b))
                     {
@@ -4014,6 +4037,13 @@ henka_physics_collider_desc henka_physics_collider_box(henka_vec3 half_extents)
     collider.data.box.half_extents = half_extents;
     collider.layer = 1U;
     collider.mask = HENKA_PHYSICS_ALL_LAYERS;
+    return collider;
+}
+
+henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_extents)
+{
+    henka_physics_collider_desc collider=henka_physics_collider_box(half_extents);
+    collider.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
     return collider;
 }
 
@@ -4801,8 +4831,9 @@ henka_result henka_physics_body_apply_torque(
     }
 
     inverse_mass = henka_physics_inverse_mass(&record->state);
-    angular_acceleration = henka_vec3_scale(accumulated_torque, inverse_mass);
-    if (!henka_physics_is_finite_vec3(angular_acceleration))
+    if (!(record->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
+            physics_obb_inverse_inertia(&record->state,accumulated_torque,&angular_acceleration):
+            henka_physics_try_scale_vec3(accumulated_torque,inverse_mass,&angular_acceleration)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -5524,6 +5555,12 @@ henka_result henka_physics_world_raycast(const henka_physics_world* world, henka
         {
             hit = henka_physics_raycast_box(body, ray, max_distance, &distance, &normal);
         }
+        else if (body->collider.shape == HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        {
+            physics_obb box;
+            if (!physics_obb_build(body,&box)) return HENKA_ERROR_NUMERIC_RANGE;
+            hit=physics_obb_raycast(&box,ray,max_distance,&distance,&normal);
+        }
         else if (body->collider.shape == HENKA_PHYSICS_SHAPE_PLANE)
         {
             hit = henka_physics_raycast_plane(body, ray, max_distance, &distance, &normal);
@@ -5607,6 +5644,7 @@ const char* henka_physics_shape_type_get_label(henka_physics_shape_type type)
         case HENKA_PHYSICS_SHAPE_SPHERE: return "Sphere";
         case HENKA_PHYSICS_SHAPE_CAPSULE: return "Capsule";
         case HENKA_PHYSICS_SHAPE_BOX: return "AABB";
+        case HENKA_PHYSICS_SHAPE_ORIENTED_BOX: return "Oriented Box";
         case HENKA_PHYSICS_SHAPE_PLANE: return "Plane";
         case HENKA_PHYSICS_SHAPE_HEIGHTFIELD: return "Heightfield";
         case HENKA_PHYSICS_SHAPE_TRIANGLE_MESH: return "Triangle Mesh";

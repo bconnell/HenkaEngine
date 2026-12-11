@@ -111,6 +111,8 @@ static bool physics_joint_inverse_inertia(const henka_physics_body_state* b,henk
     const double inv=henka_physics_inverse_mass(b);
     *out=(henka_vec3){0,0,0};
     if (inv==0) return true;
+    if (b->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        return physics_obb_inverse_inertia(b,axis,out);
     if (b->collider.shape==HENKA_PHYSICS_SHAPE_SPHERE)
     {
         const double r=henka_physics_sphere_radius(b);
