@@ -12,6 +12,7 @@ typedef struct physics_patch_point
     double effective[3][3];
     double lambda[3];
     double bounce;
+    bool angular;
 } physics_patch_point;
 
 typedef struct physics_contact_patch
@@ -186,11 +187,22 @@ static bool physics_patch_apply(henka_physics_body_state* a,henka_physics_body_s
     return true;
 }
 
+static henka_vec3 physics_patch_relative(const henka_physics_body_state* a,
+    const henka_physics_body_state* b,const physics_patch_point* row)
+{
+    const henka_vec3 zero={0,0,0};
+    const henka_vec3 va=row->angular?physics_contact_velocity(a,row->ra):
+        (a->type==HENKA_PHYSICS_BODY_STATIC?zero:a->linear_velocity);
+    const henka_vec3 vb=row->angular?physics_contact_velocity(b,row->rb):
+        (b->type==HENKA_PHYSICS_BODY_STATIC?zero:b->linear_velocity);
+    return henka_vec3_subtract(vb,va);
+}
+
 static bool physics_patch_prepare(henka_physics_body_state* a,henka_physics_body_state* b,
-    henka_vec3 point,const henka_vec3 axes[3],double restitution,physics_patch_point* row)
+    henka_vec3 point,const henka_vec3 axes[3],double restitution,bool angular,physics_patch_point* row)
 {
     *row=(physics_patch_point){0};
-    row->point=point;
+    row->point=point;row->angular=angular;
     row->ra=henka_vec3_subtract(point,henka_physics_collider_center(a));
     row->rb=henka_vec3_subtract(point,henka_physics_collider_center(b));
     const double mass=henka_physics_inverse_mass(a)+henka_physics_inverse_mass(b);
@@ -198,8 +210,8 @@ static bool physics_patch_prepare(henka_physics_body_state* a,henka_physics_body
     for (size_t i=0;i<3U;++i)
     {
         ja[i]=henka_vec3_cross(row->ra,axes[i]);jb[i]=henka_vec3_cross(row->rb,axes[i]);
-        if (!physics_joint_inverse_inertia(a,ja[i],&row->ia[i]) ||
-            !physics_joint_inverse_inertia(b,jb[i],&row->ib[i])) return false;
+        if (angular && (!physics_joint_inverse_inertia(a,ja[i],&row->ia[i]) ||
+            !physics_joint_inverse_inertia(b,jb[i],&row->ib[i]))) return false;
     }
     for (size_t i=0;i<3U;++i)
         for (size_t j=0;j<3U;++j)
@@ -208,72 +220,85 @@ static bool physics_patch_prepare(henka_physics_body_state* a,henka_physics_body
                 physics_contact_dot(ja[i],row->ia[j])+physics_contact_dot(jb[i],row->ib[j]);
             if (!isfinite(row->effective[i][j])) return false;
         }
-    const henka_vec3 relative=henka_vec3_subtract(physics_contact_velocity(b,row->rb),
-        physics_contact_velocity(a,row->ra));
+    const henka_vec3 relative=physics_patch_relative(a,b,row);
     const double speed=physics_contact_dot(relative,axes[0]);
     if (!isfinite(speed) || row->effective[0][0]<=0) return false;
     row->bounce=fmax(0,-speed*restitution);
     return true;
 }
 
-/* Sequential projected impulses with accumulated unilateral normal and
- * a two-dimensional Coulomb disk. Restitution targets are captured once
- * from pre-response velocities, never recomputed on solver iterations. */
-static bool physics_patch_solve(henka_physics_body_state* a,henka_physics_body_state* b,
-    const physics_contact_patch* patch,const henka_physics_contact* contact)
+/* One accumulated row, reusable by both the impact patch and the global
+ * final-pose solver. Signed increments can release previous impulses. */
+static bool physics_patch_iterate(henka_physics_body_state* a,henka_physics_body_state* b,
+    physics_patch_point* row,const henka_vec3 axes[3],double mu_static,double mu_dynamic)
 {
-    const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
-    if (ma+mb<=0 || contact->is_trigger) return true;
-    const henka_vec3 normal=contact->normal;
+    henka_vec3 relative=physics_patch_relative(a,b,row);
+    const double speed=physics_contact_dot(relative,axes[0]);
+    const double next=fmax(0,row->lambda[0]+(row->bounce-speed)/row->effective[0][0]);
+    if (!isfinite(speed) || !isfinite(next) ||
+        !physics_patch_apply(a,b,row,axes,0,next-row->lambda[0])) return false;
+    row->lambda[0]=next;
+    if (mu_static==0 && mu_dynamic==0) return true;
+    relative=physics_patch_relative(a,b,row);
+    const double u=physics_contact_dot(relative,axes[1]),v=physics_contact_dot(relative,axes[2]);
+    const double k11=row->effective[1][1],k12=row->effective[1][2];
+    const double k21=row->effective[2][1],k22=row->effective[2][2];
+    const double determinant=k11*k22-k12*k21;
+    if (!isfinite(determinant) || determinant<=0 || !isfinite(u) || !isfinite(v)) return false;
+    double fu=row->lambda[1]+(-k22*u+k12*v)/determinant;
+    double fv=row->lambda[2]+(k21*u-k11*v)/determinant;
+    const double demand=hypot(fu,fv),limit=mu_dynamic*next;
+    if (!isfinite(demand) || !isfinite(limit)) return false;
+    if (demand>mu_static*next && demand>0)
+    {
+        const double factor=fmin(1,limit/demand);
+        fu*=factor;fv*=factor;
+    }
+    if (!physics_patch_apply(a,b,row,axes,1,fu-row->lambda[1]) ||
+        !physics_patch_apply(a,b,row,axes,2,fv-row->lambda[2])) return false;
+    row->lambda[1]=fu;row->lambda[2]=fv;
+    return true;
+}
+
+static bool physics_patch_basis(henka_vec3 normal,henka_vec3 axes[3])
+{
     const henka_vec3 seed=fabsf(normal.x)<0.7f?(henka_vec3){1,0,0}:(henka_vec3){0,1,0};
     const henka_vec3 cross=henka_vec3_cross(normal,seed);
     const double length=hypot(hypot((double)cross.x,cross.y),cross.z);
-    henka_vec3 axes[3]={normal,{0,0,0},{0,0,0}};
+    axes[0]=normal;
     if (!(length>0) || !henka_physics_try_scale_vec3(cross,1/length,&axes[1])) return false;
     axes[2]=henka_vec3_cross(normal,axes[1]);
-    physics_patch_point rows[PHYSICS_PATCH_MAX_POINTS];
-    const double restitution=fmax(a->material.restitution,b->material.restitution);
-    const double mu_static=sqrt((double)a->material.static_friction*b->material.static_friction);
-    const double mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
-    for (size_t i=0;i<patch->count;++i)
-        if (!physics_patch_prepare(a,b,patch->points[i],axes,restitution,&rows[i])) return false;
-    for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
-        for (size_t i=0;i<patch->count;++i)
-        {
-            physics_patch_point* row=&rows[i];
-            henka_vec3 relative=henka_vec3_subtract(physics_contact_velocity(b,row->rb),
-                physics_contact_velocity(a,row->ra));
-            const double speed=physics_contact_dot(relative,normal);
-            const double next=fmax(0,row->lambda[0]+(row->bounce-speed)/row->effective[0][0]);
-            if (!isfinite(speed) || !isfinite(next) ||
-                !physics_patch_apply(a,b,row,axes,0,next-row->lambda[0])) return false;
-            row->lambda[0]=next;
-            if (mu_static==0 && mu_dynamic==0) continue;
-            relative=henka_vec3_subtract(physics_contact_velocity(b,row->rb),
-                physics_contact_velocity(a,row->ra));
-            const double u=physics_contact_dot(relative,axes[1]),v=physics_contact_dot(relative,axes[2]);
-            const double k11=row->effective[1][1],k12=row->effective[1][2];
-            const double k21=row->effective[2][1],k22=row->effective[2][2];
-            const double determinant=k11*k22-k12*k21;
-            if (!isfinite(determinant) || determinant<=0 || !isfinite(u) || !isfinite(v)) return false;
-            double fu=row->lambda[1]+(-k22*u+k12*v)/determinant;
-            double fv=row->lambda[2]+(k21*u-k11*v)/determinant;
-            const double demand=hypot(fu,fv),limit=mu_dynamic*next;
-            if (!isfinite(demand) || !isfinite(limit)) return false;
-            if (demand>mu_static*next && demand>0)
-            {
-                const double factor=fmin(1,limit/demand);
-                fu*=factor;fv*=factor;
-            }
-            if (!physics_patch_apply(a,b,row,axes,1,fu-row->lambda[1]) ||
-                !physics_patch_apply(a,b,row,axes,2,fv-row->lambda[2])) return false;
-            row->lambda[1]=fu;row->lambda[2]=fv;
-        }
-    /* A manifold is one pair. Correct penetration once, not per vertex. */
-    const double correction=fmax(0,(double)contact->penetration-0.001)*0.75/(ma+mb);
+    return true;
+}
+
+static bool physics_patch_correct(henka_physics_body_state* a,henka_physics_body_state* b,
+    henka_vec3 normal,double penetration)
+{
+    const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
+    if (ma+mb<=0) return true;
+    const double correction=fmax(0,penetration-0.001)*0.75/(ma+mb);
     henka_vec3 pa,pb;
     if (!henka_physics_try_add_scaled_vec3(a->transform.position,normal,-correction*ma,&pa) ||
         !henka_physics_try_add_scaled_vec3(b->transform.position,normal,correction*mb,&pb)) return false;
     a->transform.position=pa;b->transform.position=pb;
     return true;
+}
+
+/* The impact path uses the same accumulated rows in a single pair. */
+static bool physics_patch_solve(henka_physics_body_state* a,henka_physics_body_state* b,
+    const physics_contact_patch* patch,const henka_physics_contact* contact)
+{
+    if (henka_physics_inverse_mass(a)+henka_physics_inverse_mass(b)<=0 || contact->is_trigger) return true;
+    henka_vec3 axes[3];
+    if (!physics_patch_basis(contact->normal,axes)) return false;
+    physics_patch_point rows[PHYSICS_PATCH_MAX_POINTS];
+    const double restitution=fmax(a->material.restitution,b->material.restitution);
+    const double mu_static=sqrt((double)a->material.static_friction*b->material.static_friction);
+    const double mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
+    for (size_t i=0;i<patch->count;++i)
+        if (!physics_patch_prepare(a,b,patch->points[i],axes,restitution,true,&rows[i])) return false;
+    for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
+        for (size_t i=0;i<patch->count;++i)
+            if (!physics_patch_iterate(a,b,&rows[i],axes,mu_static,mu_dynamic)) return false;
+    return physics_patch_correct(a,b,contact->normal,contact->penetration);
 }
