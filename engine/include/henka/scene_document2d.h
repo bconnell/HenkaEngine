@@ -44,7 +44,7 @@ henka_result henka_scene_document2d_object(const henka_scene_document2d* project
     henka_entity entity, henka_scene_document_id* out);
 const henka_sprite2d_texture_binding* henka_scene_document2d_textures(
     const henka_scene_document2d* projection, size_t* count);
-/* Compose canonical scene sprites first, then document tile cells. NULL/0
+/* Compose canonical sprites, repeat copies, particles, then tile cells. NULL/0
  * measures. On LIMIT only required_count changes; scratch may change on
  * other failures. Stable non-overlapping caller buffers required. */
 henka_result henka_scene_document2d_collect(const henka_scene_document2d* projection,
@@ -56,7 +56,9 @@ bool henka_scene_document2d_has_parallax(const henka_scene_document2d* projectio
 #define HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS 16U
 /* The presentation tick is explicit; tick zero is the authored reset.
  * No authoring mutations, and no per-tick allocations. The candidate
- * effect geometry is checked before publishing a new tick. */
+ * effect geometry is checked before publishing a new tick. Inspection
+ * samples all emitters as if activated at tick one; Play owns its own
+ * event activation and rejects direct preview seeking. */
 bool henka_scene_document2d_has_particles(const henka_scene_document2d* projection);
 uint64_t henka_scene_document2d_particle_tick(const henka_scene_document2d* projection);
 henka_result henka_scene_document2d_set_particle_tick(henka_scene_document2d* projection,uint64_t tick);
@@ -95,7 +97,7 @@ henka_result henka_scene_document2d_submit(henka_engine* engine,
  * scene is exposed; controller/animation/camera state is owned by the
  * session. The project root and asset manager follow the projection contract.
  * Destroy only after queued frame completion/cancellation. */
-#define HENKA_PLAY2D_HZ 60U
+#define HENKA_PLAY2D_HZ HENKA_PARTICLE2D_HZ
 #define HENKA_PLAY2D_MOVING UINT32_C(1)
 #define HENKA_PLAY2D_GROUNDED UINT32_C(2)
 #define HENKA_PLAY2D_FACING_LEFT UINT32_C(4)

@@ -207,8 +207,8 @@ static henka_result play_prepare_emitter_bindings(henka_play2d* p)
         }
         else if (emitter->activation==HENKA_PARTICLE2D_GRAPH_ENTRY)
         {
-            for (size_t j=0;j<p->graph.state_count;++j)
-                if (!emitter->event_id || p->graph.states[j].id==emitter->event_id) {found=true;break;}
+            for (size_t j=0;j<p->graph.transition_count;++j)
+                if (!emitter->event_id || p->graph.transitions[j].to_id==emitter->event_id) {found=true;break;}
         }
         if (!found) return HENKA_ERROR_INVALID_STATE;
     }

@@ -355,6 +355,7 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     const char* atlas_path="assets/textures/cube_albedo.png";
     henka_scene_document *d=NULL,*loaded=NULL;
     henka_play2d *play=NULL,*restart=NULL,*rejected=NULL;
+    henka_scene_document2d* preview=NULL;
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
     henka_texture* atlas=NULL;
     henka_texture_info info;
@@ -438,7 +439,15 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     if (henka_scene_document_add_object(d,&o,&graph_emitter)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",scene_path)!=HENKA_SUCCESS ||
         henka_scene_document_load_file(loaded,".",scene_path)!=HENKA_SUCCESS ||
-        henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
+        henka_scene_document2d_create_with_root(loaded,assets,".",size,&preview)!=HENKA_SUCCESS ||
+        henka_scene_document2d_set_particle_tick(preview,1U)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(preview,items,8,&count)!=HENKA_SUCCESS || count!=8U ||
+        henka_scene_document2d_set_particle_tick(preview,9U)!=HENKA_SUCCESS ||
+        henka_scene_document2d_collect(preview,items,8,&count)!=HENKA_SUCCESS || count!=5U ||
+        henka_scene_document2d_set_particle_tick(preview,0U)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    henka_scene_document2d_destroy(preview);preview=NULL;
+    if (henka_play2d_create(loaded,assets,".",size,&play)!=HENKA_SUCCESS ||
         henka_play2d_get_status(play,&status)!=HENKA_SUCCESS || status.tick || status.player!=player ||
         status.animation.state_id!=1U || status.motion.position.x!=-0.5f ||
         henka_scene_document2d_particle_tick(henka_play2d_projection(play))!=0 ||
@@ -521,6 +530,7 @@ static bool check_play2d(henka_engine* engine,const henka_camera* camera,henka_v
     ok=true;
 cleanup:
     (void)henka_engine_submit_sprites2d(engine,NULL);
+    henka_scene_document2d_destroy(preview);
     henka_play2d_destroy(rejected);henka_play2d_destroy(restart);henka_play2d_destroy(play);
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
     if (reserved) (void)fclose(reserved);
@@ -529,6 +539,60 @@ cleanup:
     if (own_tileset && remove(tileset_path)!=0) ok=false;
     if (own_map && remove(map_path)!=0) ok=false;
     if (!ok) fputs("Persisted 2D Play fixture failed\n",stderr);
+    return ok;
+}
+
+/* Sample real particle geometry and render it on the native sprite path.
+ * A known white atlas and red tint permit position/expiry readback rather
+ * than just counting emitted draws. */
+static bool check_particle_pixels(henka_engine* engine,const henka_camera* camera,henka_viewport viewport,henka_texture* white)
+{
+    henka_sprite2d_item source={0},item;
+    source.world=henka_transform_identity();source.world.position.x=-0.5f;
+    source.region=(henka_sprite2d_region){1,1,0,0,1,1,1,{0.5f,0.5f},false,false,false};
+    source.entity_id=1;source.texture_key=1;source.tint=(henka_vec4){1,0,0,1};source.visible=true;
+    const henka_particle2d_config config={.seed=3,.interval_ticks=1,.burst_count=1,
+        .lifetime_ticks=20,.duration_ticks=1,.velocity_min={6,0},.velocity_max={6,0},
+        .start_scale=0.3f,.end_scale=0.3f,.end_alpha=1};
+    henka_sprite2d_draw draw;
+    henka_sprite2d_batch batch;
+    const henka_sprite2d_texture_binding binding={1,white};
+    size_t count;
+    int width,height;
+    bool active=false,ok=false;
+    if (henka_engine_get_framebuffer_size(engine,&width,&height)!=HENKA_SUCCESS || width<=0 || height<=0) return false;
+    const int y=height-viewport.y-viewport.height/2;
+    const int x[2]={viewport.x+viewport.width/4,viewport.x+3*viewport.width/4};
+    const uint64_t ticks[]={1,11,21};
+    for (unsigned pass=0;pass<3U;++pass)
+    {
+        if (henka_particle2d_sample(&config,&source,ticks[pass],&item,1,&count)!=HENKA_SUCCESS ||
+            count!=(pass==2U?0U:1U) ||
+            henka_engine_submit_sprite_items2d(engine,camera,&item,count,&draw,&batch,1,&binding,1)!=HENKA_SUCCESS)
+            goto cleanup;
+        const henka_sprite2d_submission queued=engine->sprite2d_submission;
+        if (queued.draw_count!=count || henka_engine_submit_sprites2d(engine,NULL)!=HENKA_SUCCESS ||
+            henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        active=true;henka_renderer_clear_frame(engine->renderer);
+        unsigned char before[2][4],after[2][4];
+        if (!read_rgb(x[0],y,before[0]) || !read_rgb(x[1],y,before[1]) ||
+            henka_opengl_renderer_draw_sprites2d(engine->renderer,&queued)!=HENKA_SUCCESS ||
+            !read_rgb(x[0],y,after[0]) || !read_rgb(x[1],y,after[1])) goto cleanup;
+        for (unsigned j=0;j<2U;++j)
+        {
+            if (pass==j)
+            {
+                if (after[j][0]<245 || after[j][1]>5 || after[j][2]>5) goto cleanup;
+            }
+            else if (memcmp(before[j],after[j],3)!=0) goto cleanup;
+        }
+        if (henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS) goto cleanup;
+        active=false;
+    }
+    ok=true;
+cleanup:
+    (void)henka_engine_submit_sprites2d(engine,NULL);
+    if (active) (void)henka_renderer_end_frame(engine->renderer);
     return ok;
 }
 
@@ -866,6 +930,8 @@ int main(void)
     if (!check_parallax2d(engine,&camera,viewport)) goto cleanup;
     failure="persisted 2D per-fragment lighting and shadow readback";
     if (!check_light2d(engine,&camera,viewport,white)) goto cleanup;
+    failure="particle movement and expiry framebuffer readback";
+    if (!check_particle_pixels(engine,&camera,viewport,white)) goto cleanup;
     failure="persisted tile grid to sprite batches, collision and framebuffer";
     {
         henka_tilemap2d_chunk source_storage[1], loaded_storage[1];
