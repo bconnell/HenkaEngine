@@ -535,6 +535,82 @@ henka_result henka_scene_apply_sprite2d_sample(henka_scene* scene, henka_entity 
     return henka_scene_set_entity_sprite2d(scene,entity,&sprite);
 }
 
+static bool light_color_valid(henka_vec3 color)
+{
+    return color.x>=0 && color.x<=1 && color.y>=0 && color.y<=1 && color.z>=0 && color.z<=1;
+}
+
+henka_result henka_light2d_validate(const henka_light2d_frame* f)
+{
+    if (!f || !light_color_valid(f->ambient) || f->minimum_layer>f->maximum_layer ||
+        f->point_count>HENKA_LIGHT2D_MAX_POINTS || f->occluder_count>HENKA_LIGHT2D_MAX_OCCLUDERS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<f->point_count;++i)
+    {
+        const henka_light2d_point* p=&f->points[i];
+        if (!point_valid(p->position) || !isfinite(p->radius) || p->radius<0.001f || p->radius>HENKA_2D_LIMIT ||
+            !isfinite(p->intensity) || p->intensity<0 || p->intensity>8 ||
+            !light_color_valid(p->color) || p->minimum_layer>p->maximum_layer)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i=0;i<f->occluder_count;++i)
+    {
+        const henka_light2d_occluder* o=&f->occluders[i];
+        if (!point_valid(o->minimum) || !point_valid(o->maximum) ||
+            o->minimum.x>=o->maximum.x || o->minimum.y>=o->maximum.y || !o->mask)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return HENKA_SUCCESS;
+}
+
+static bool light_slab(double origin,double direction,double low,double high,double* first,double* last)
+{
+    if (fabs(direction)<1e-7) return origin>=low && origin<=high;
+    const double a=(low-origin)/direction,b=(high-origin)/direction;
+    *first=fmax(*first,fmin(a,b));*last=fmin(*last,fmax(a,b));
+    return *first<=*last;
+}
+
+static bool light_blocked(henka_vec2 origin,henka_vec2 point,const henka_light2d_occluder* o)
+{
+    double first=0,last=1;
+    if (!light_slab(origin.x,(double)point.x-origin.x,o->minimum.x,o->maximum.x,&first,&last) ||
+        !light_slab(origin.y,(double)point.y-origin.y,o->minimum.y,o->maximum.y,&first,&last)) return false;
+    /* The closed rectangle blocks intersections in the open segment,
+     * including a light starting inside it, but not endpoint-only hits. */
+    return first<1.0 && last>0.0;
+}
+
+henka_result henka_light2d_evaluate(const henka_light2d_frame* f,henka_vec2 point,
+    int32_t layer,henka_vec3* multiplier)
+{
+    if (!multiplier || !point_valid(point) || henka_light2d_validate(f)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_vec3 sum={1,1,1};
+    if (layer>=f->minimum_layer && layer<=f->maximum_layer)
+    {
+        sum=f->ambient;
+        for (size_t i=0;i<f->point_count;++i)
+        {
+            const henka_light2d_point* p=&f->points[i];
+            if (layer<p->minimum_layer || layer>p->maximum_layer || p->intensity==0) continue;
+            const double distance=hypot((double)point.x-p->position.x,(double)point.y-p->position.y);
+            if (distance>=p->radius) continue;
+            bool blocked=false;
+            for (size_t j=0;j<f->occluder_count;++j)
+            {
+                const henka_light2d_occluder* o=&f->occluders[j];
+                if ((p->shadow_mask&o->mask) && light_blocked(p->position,point,o)) {blocked=true;break;}
+            }
+            if (blocked) continue;
+            const double f0=1.0-distance/p->radius;
+            const float strength=(float)(p->intensity*f0*f0);
+            sum.x+=p->color.x*strength;sum.y+=p->color.y*strength;sum.z+=p->color.z*strength;
+        }
+    }
+    *multiplier=sum;return HENKA_SUCCESS;
+}
+
 static bool tint_valid(henka_vec4 t)
 {
     return t.x >= 0.0f && t.x <= 1.0f && t.y >= 0.0f && t.y <= 1.0f &&

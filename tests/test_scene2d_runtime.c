@@ -16,6 +16,30 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_lighting(void)
+{
+    henka_light2d_frame f={0};
+    f.ambient=(henka_vec3){0.1f,0.2f,0.3f};f.minimum_layer=0;f.maximum_layer=5;
+    f.point_count=1;f.points[0]=(henka_light2d_point){{0,0},4,2,{1,0.5f,0},0,2,1};
+    f.occluder_count=1;f.occluders[0]=(henka_light2d_occluder){{0.5f,-0.25f},{1,0.25f},1};
+    henka_vec3 value;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},1,&value));
+    CHECK(close_to(value.x,0.6f) && close_to(value.y,0.45f) && close_to(value.z,0.3f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));
+    CHECK(close_to(value.x,0.1f) && close_to(value.y,0.2f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){0.5f,0},1,&value));
+    CHECK(value.x>1.6f); /* Endpoint touch is not an occlusion. */
+    f.occluders[0].mask=UINT32_C(0x80000000);
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.6f));
+    f.points[0].shadow_mask=UINT32_C(0x80000000);
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.1f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},3,&value));CHECK(close_to(value.x,0.1f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},6,&value));CHECK(value.x==1 && value.y==1 && value.z==1);
+    f.points[0].radius=0;
+    CHECK(henka_light2d_evaluate(&f,(henka_vec2){0,0},0,&value)==HENKA_ERROR_INVALID_ARGUMENT && value.x==1);
+    return 0;
+}
+
 static int test_repeat(void)
 {
     henka_camera view=camera();
@@ -392,7 +416,7 @@ static int test_picking(void)
 }
 int main(void)
 {
-    if (test_camera_profile()!=0 || test_repeat()!=0) return 1;
+    if (test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0) return 1;
     if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
     puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;
