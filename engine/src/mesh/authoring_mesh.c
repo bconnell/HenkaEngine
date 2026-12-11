@@ -18,6 +18,7 @@
 
 #include "../core/checked.h"
 #include "authoring_mesh_internal.h"
+#include "authoring_output.h"
 
 #define HENKA_AUTHORING_MESH_FILE_VERSION 8U
 #define HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION 2U
@@ -4532,7 +4533,7 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    file = authoring_open_file(temporary_path, "wb");
+    file = authoring_open_file(temporary_path, "wbx");
     if (file == NULL)
     {
         henka_free(temporary_path);
@@ -4618,7 +4619,7 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
         ok = authoring_write_u32(file, binding->region_id) &&
             authoring_write_u32(file, binding->slot_id);
     }
-    ok = ok && fflush(file) == 0 && fclose(file) == 0;
+    ok = authoring_output_finish(file, ok);
     file = NULL;
     if (ok)
     {
@@ -4630,10 +4631,6 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
     }
     if (!ok)
     {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
         remove(temporary_path);
     }
     henka_free(temporary_path);
@@ -4687,7 +4684,7 @@ henka_result henka_authoring_mesh_save_obj(
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    file = authoring_open_file(temporary_path, "wb");
+    file = authoring_open_file(temporary_path, "wbx");
     if (file == NULL)
     {
         henka_free(temporary_path);
@@ -4771,7 +4768,7 @@ henka_result henka_authoring_mesh_save_obj(
             ok = false;
         }
     }
-    ok = ok && fflush(file) == 0 && fclose(file) == 0;
+    ok = authoring_output_finish(file, ok);
     file = NULL;
     if (ok)
     {
@@ -4786,10 +4783,6 @@ henka_result henka_authoring_mesh_save_obj(
     }
     if (!ok)
     {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
         remove(temporary_path);
     }
     henka_free(temporary_path);
@@ -5143,11 +5136,18 @@ henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const ch
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
     }
+    const int close_result = fclose(file);
+    file = NULL;
+    if (close_result != 0)
+    {
+        result = HENKA_ERROR_ASSET_SOURCE;
+        goto cleanup;
+    }
     authoring_mesh_swap(mesh, candidate);
     result = HENKA_SUCCESS;
 
 cleanup:
-    fclose(file);
+    if (file != NULL) (void)fclose(file);
     henka_authoring_mesh_destroy(candidate);
     return result;
 }
