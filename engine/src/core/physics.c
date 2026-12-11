@@ -3510,8 +3510,12 @@ static bool physics_ccd_resolve(henka_physics_body_record* a,henka_physics_body_
     return ok;
 }
 
+static henka_result physics_coupled_impact_solve(henka_physics_world* world,double dt,
+    const henka_physics_contact* impact);
+
 static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
 {
+    const double dt=remaining;
     if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     size_t angular_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
     for (unsigned impact=0;remaining>0;++impact)
@@ -3590,6 +3594,8 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
             !henka_physics_body_candidate_valid(&w->bodies[first]) ||
             !henka_physics_body_candidate_valid(&w->bodies[second]))
             return HENKA_ERROR_NUMERIC_RANGE;
+        const henka_result coupled=physics_coupled_impact_solve(w,dt,&earliest);
+        if (coupled!=HENKA_SUCCESS) return coupled;
         remaining-=travel;
     }
     return HENKA_SUCCESS;
@@ -3877,17 +3883,17 @@ static henka_result physics_project_contact_velocity(henka_physics_world* world,
         HENKA_SUCCESS:HENKA_ERROR_NUMERIC_RANGE;
 }
 
-static henka_result physics_coupled_velocity_solve(henka_physics_world* world,double dt)
+static henka_result physics_coupled_contact_rows(henka_physics_world* world,double dt,
+    const henka_physics_contact* contacts,size_t count)
 {
     if (!world->joint_count) return HENKA_SUCCESS;
     bool solid=false;
-    for (size_t i=0;i<world->contact_count;++i)
-        if (!world->contacts[i].is_trigger) {solid=true;break;}
+    for (size_t i=0;i<count;++i)
+        if (!contacts[i].is_trigger) {solid=true;break;}
     if (!solid) return HENKA_SUCCESS;
     if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
-    /* Contacts were collected by the canonical final-pose pass, not
-     * swept pair history. A transient trigger or earlier impact is not
-     * a persistent constraint at the final pose. */
+    /* Only constraints witnessed at the current candidate pose participate.
+     * Never replay earlier swept observations as persistent contacts. */
     for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
     {
         for (size_t i=0;i<world->joint_count;++i)
@@ -3897,9 +3903,9 @@ static henka_result physics_coupled_velocity_solve(henka_physics_world* world,do
             const henka_result r=physics_joint_rows(world,joint,dt);
             if (r!=HENKA_SUCCESS) return r;
         }
-        for (size_t i=0;i<world->contact_count;++i)
+        for (size_t i=0;i<count;++i)
         {
-            const henka_result r=physics_project_contact_velocity(world,&world->contacts[i]);
+            const henka_result r=physics_project_contact_velocity(world,&contacts[i]);
             if (r!=HENKA_SUCCESS) return r;
         }
     }
@@ -3907,6 +3913,21 @@ static henka_result physics_coupled_velocity_solve(henka_physics_world* world,do
         if (world->bodies[i].active && !henka_physics_body_candidate_valid(&world->bodies[i]))
             return HENKA_ERROR_NUMERIC_RANGE;
     return HENKA_SUCCESS;
+}
+
+/* Propagate the blocking impulse through hard joints before moving the
+ * remaining portion of the tick. Do not repeat restitution, integrate
+ * springs again, or publish an additional event. Any subsequent blocker
+ * is discovered by the ordinary CCD loop at the updated velocities. */
+static henka_result physics_coupled_impact_solve(henka_physics_world* world,double dt,
+    const henka_physics_contact* impact)
+{
+    return physics_coupled_contact_rows(world,dt,impact,1U);
+}
+
+static henka_result physics_coupled_velocity_solve(henka_physics_world* world,double dt)
+{
+    return physics_coupled_contact_rows(world,dt,world->contacts,world->contact_count);
 }
 
 static henka_result henka_physics_simulate_candidate(

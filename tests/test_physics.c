@@ -2881,6 +2881,45 @@ static void henka_test_physics_coupled_ground_joint(void)
     }
 }
 
+static void henka_test_physics_coupled_mid_tick_impact(void)
+{
+    henka_physics_world* w=NULL;
+    henka_physics_body_id floor,lower,upper;
+    henka_physics_joint_id joint;
+    henka_physics_body_state a,b;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_plane((henka_vec3){0,1,0},0),(henka_vec3){0,0,0});
+    desc.collider.layer=1;desc.collider.mask=2;
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&floor)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_sphere(0.5f),(henka_vec3){0,1,0});
+    desc.collider.layer=2;desc.collider.mask=1;
+    desc.material=(henka_physics_material){0,0,0,0,0};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&lower)==HENKA_SUCCESS);
+    desc.transform.position.y=2;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&upper)==HENKA_SUCCESS);
+    henka_physics_joint_desc j={0};
+    j.type=HENKA_PHYSICS_JOINT_DISTANCE;
+    j.body_a=lower;j.body_b=upper;j.rest_length=1;
+    HENKA_TEST_ASSERT(henka_physics_joint_create(w,&j,&joint)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(w,lower,(henka_vec3){0,-60,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(w,upper,(henka_vec3){0,-60,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,lower,&a)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,upper,&b)==HENKA_SUCCESS);
+    /* The lower body reaches the floor mid-tick. Merely projecting
+     * velocities at the final pose leaves a large joint length error. */
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(a.transform.position.y,0.5f,0.002f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(b.transform.position.y-a.transform.position.y,1,0.002f);
+    HENKA_TEST_ASSERT(fabsf(a.linear_velocity.y)<0.03f && fabsf(b.linear_velocity.y)<0.03f);
+    HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,floor,lower)==1U);
+    henka_physics_world_destroy(w);
+}
+
 static void henka_test_physics_joint_capacity(void)
 {
     henka_physics_world* w=NULL;
@@ -3306,6 +3345,7 @@ void henka_test_physics(void)
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_coupled_ground_joint();
+    henka_test_physics_coupled_mid_tick_impact();
     henka_test_physics_joint_capacity();
     henka_test_physics_owned_geometry_failure();
     henka_test_physics_continuous_rollback();
