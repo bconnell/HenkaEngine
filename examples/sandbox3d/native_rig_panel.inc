@@ -407,9 +407,13 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
             if (sandbox3d_rig_button(state,viewport,"native_rig_bind","Auto Bind Skin"))
             {
                 uint32_t influences=0U;
-                const bool valid=strcmp(state->native_rig_influences,"all")==0?
-                    (influences=(uint32_t)rig->count,true):
-                    sandbox3d_rig_uint(state->native_rig_influences,&influences);
+                bool valid;
+                if (strcmp(state->native_rig_influences,"all")==0)
+                {
+                    influences=(uint32_t)rig->count;
+                    valid=true;
+                }
+                else valid=sandbox3d_rig_uint(state->native_rig_influences,&influences);
                 const henka_result r=valid && influences?
                     sandbox3d_authoring_object_bind_skin(object,influences):HENKA_ERROR_INVALID_ARGUMENT;
                 if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
