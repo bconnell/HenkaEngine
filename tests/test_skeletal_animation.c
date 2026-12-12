@@ -110,21 +110,32 @@ static bool test_capacity(void)
     henka_skeleton rig={0};
     CHECK(make_rig(&rig));
     henka_skeletal_clip* clip=NULL;
-    CHECK(henka_skeletal_clip_create(&rig,HENKA_SKELETAL_CLIP_MAX_KEYS,&clip)==HENKA_SUCCESS);
-    for (uint32_t i=0U;i<HENKA_SKELETAL_CLIP_MAX_KEYS;++i)
+    const uint32_t keys=8193U; /* Regression workload, not a product cap. */
+    CHECK(henka_skeletal_clip_create(&rig,keys+1U,&clip)==HENKA_SUCCESS);
+    for (uint32_t i=0U;i<keys;++i)
     {
         const henka_skeletal_key k=make_key(0U,i,(float)i);
         CHECK(henka_skeletal_clip_set_key(clip,&k)==HENKA_SUCCESS);
     }
     henka_skeletal_key extra=make_key(1U,0U,1.0f);
-    CHECK(henka_skeletal_clip_set_key(clip,&extra)==HENKA_ERROR_LIMIT);
-    CHECK(henka_skeletal_clip_get_key_count(clip)==HENKA_SKELETAL_CLIP_MAX_KEYS);
+    CHECK(henka_skeletal_clip_set_key(clip,&extra)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_get_key_count(clip)==(size_t)keys+1U);
     extra.bone=0U;extra.tick=0U;
     CHECK(henka_skeletal_clip_set_key(clip,&extra)==HENKA_SUCCESS);
-    CHECK(henka_skeletal_clip_move_key(clip,0U,0U,HENKA_SKELETAL_CLIP_MAX_KEYS)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_move_key(clip,0U,0U,keys)==HENKA_SUCCESS);
     henka_skeletal_key last;
-    CHECK(henka_skeletal_clip_get_key(clip,HENKA_SKELETAL_CLIP_MAX_KEYS-1U,&last)==HENKA_SUCCESS);
-    CHECK(last.tick==HENKA_SKELETAL_CLIP_MAX_KEYS && last.local.position.x==1.0f);
+    CHECK(henka_skeletal_clip_get_key(clip,keys-1U,&last)==HENKA_SUCCESS);
+    CHECK(last.tick==keys && last.local.position.x==1.0f);
+    size_t first,end,index;
+    CHECK(henka_skeletal_clip_get_track_range(clip,0U,&first,&end)==HENKA_SUCCESS);
+    CHECK(first==0U && end==keys);
+    CHECK(henka_skeletal_clip_get_track_range(clip,1U,&first,&end)==HENKA_SUCCESS);
+    CHECK(first==keys && end==(size_t)keys+1U);
+    CHECK(henka_skeletal_clip_lower_bound(clip,0U,4097U,&index)==HENKA_SUCCESS);
+    CHECK(index==4096U);
+    henka_skeleton_pose pose;
+    CHECK(henka_skeletal_clip_sample(clip,4097U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(pose.local[0].position.x==4097.0f && pose.local[1].position.x==1.0f);
     henka_skeletal_clip_destroy(clip);
     return true;
 }
@@ -174,9 +185,83 @@ static bool test_asset(void)
     return ok;
 }
 
+static bool test_streamed_asset(void)
+{
+    const char* path="skeletal-clip-large-test.hclip";
+    FILE* file=exclusive_file(path);
+    if (!file) return false;
+    bool ok=fclose(file)==0;
+    henka_skeleton rig={0};
+    henka_skeletal_clip* clip=NULL,*loaded=NULL;
+    const uint32_t count=8193U;
+    if (ok) ok=make_rig(&rig);
+    if (ok) ok=henka_skeletal_clip_create(&rig,count,&clip)==HENKA_SUCCESS;
+    for (uint32_t i=0U;i<count && ok;++i)
+    {
+        const henka_skeletal_key key=make_key(0U,i,(float)i/3.0f);
+        ok=henka_skeletal_clip_set_key(clip,&key)==HENKA_SUCCESS;
+    }
+    if (ok) ok=henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS;
+    if (ok)
+    {
+#ifdef _WIN32
+        if (fopen_s(&file,path,"rb")!=0) file=NULL;
+#else
+        file=fopen(path,"rb");
+#endif
+        if (!file) ok=false;
+        else
+        {
+            char magic[4];
+            ok=fread(magic,1U,sizeof(magic),file)==sizeof(magic) &&
+                memcmp(magic,"HCL2",4U)==0;
+            if (fclose(file)!=0) ok=false;
+        }
+    }
+    if (ok) ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_clip_get_key_count(loaded)==count &&
+        henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(loaded));
+    if (ok)
+    {
+        henka_skeletal_key original,decoded;
+        ok=henka_skeletal_clip_get_key(clip,count-1U,&original)==HENKA_SUCCESS &&
+            henka_skeletal_clip_get_key(loaded,count-1U,&decoded)==HENKA_SUCCESS &&
+            decoded.tick==original.tick && decoded.local.position.x==original.local.position.x;
+    }
+    if (ok)
+    {
+        henka_skeletal_clip* retained=loaded;
+        ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_ERROR_INVALID_ARGUMENT &&
+            loaded==retained;
+    }
+    henka_skeletal_clip_destroy(loaded);loaded=NULL;
+    if (ok)
+    {
+#ifdef _WIN32
+        if (fopen_s(&file,path,"ab")!=0) file=NULL;
+#else
+        file=fopen(path,"ab");
+#endif
+        if (!file) ok=false;
+        else
+        {
+            ok=fputc('X',file)!=EOF;
+            if (fclose(file)!=0) ok=false;
+        }
+    }
+    if (ok) ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_ERROR_ASSET_SOURCE && !loaded;
+    if (ok) ok=henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS &&
+        henka_skeletal_clip_load_file(path,&loaded)==HENKA_SUCCESS;
+    henka_skeletal_clip_destroy(loaded);
+    henka_skeletal_clip_destroy(clip);
+    if (remove(path)!=0) ok=false;
+    CHECK(ok);
+    return true;
+}
+
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
-    return test_sampling_and_edits() && test_blend() && test_capacity() && test_asset() &&
+    return test_sampling_and_edits() && test_blend() && test_capacity() && test_asset() && test_streamed_asset() &&
         henka_memory_get_allocation_count()==before?EXIT_SUCCESS:EXIT_FAILURE;
 }
