@@ -1,4 +1,5 @@
 #include <henka/persistence.h>
+#include "persistence_stream.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -669,6 +670,25 @@ henka_result henka_file_atomic_replace(
 #endif
 
     return HENKA_SUCCESS;
+}
+
+henka_result henka_persistence_write_atomic_stream(const char* path,
+    henka_persistence_stream_writer writer, const void* context)
+{
+    if (!path || !path[0] || !writer) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r = henka_path_ensure_parent_directory(path);
+    if (r != HENKA_SUCCESS) return r;
+    FILE* file = NULL;
+    char* temporary = NULL;
+    r = henka_persistence_open_reserved_temp_file(path, &temporary, &file);
+    if (r != HENKA_SUCCESS) return r;
+    r = writer(file, context);
+    if (r == HENKA_SUCCESS) r = henka_persistence_flush_file(file);
+    if (fclose(file) != 0 && r == HENKA_SUCCESS) r = HENKA_ERROR_ASSET_SOURCE;
+    if (r == HENKA_SUCCESS) r = henka_file_atomic_replace(temporary, path);
+    if (r != HENKA_SUCCESS) (void)remove(temporary);
+    henka_free(temporary);
+    return r;
 }
 
 static char* henka_duplicate_string(const char* value)
