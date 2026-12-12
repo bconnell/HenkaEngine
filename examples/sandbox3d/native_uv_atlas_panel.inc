@@ -106,6 +106,53 @@ static void sandbox3d_draw_native_uv_affine_controls(sandbox3d_state* state, hen
     }
 }
 
+static void sandbox3d_draw_native_uv_preview_actions(sandbox3d_state* state,henka_ui_rect viewport)
+{
+    if (!state->modeling_operator.active ||
+        !sandbox3d_modeling_operator_is_uv(state->modeling_operator.kind) ||
+        state->modeling_operator.object!=state->authoring_object ||
+        !sandbox3d_authoring_object_has_preview(state->authoring_object))
+        return;
+    henka_ui_rect row;
+    if (!sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) || row.width<150.0f) return;
+    const float half=(row.width-6.0f)*0.5f;
+    if (henka_ui_button(state->ui,"uv_atlas_apply",
+        (henka_ui_rect){row.x,row.y,half,24.0f},"Apply UV"))
+    {
+        const henka_result r=sandbox3d_modeling_operator_commit(&state->modeling_operator);
+        if (r==HENKA_SUCCESS)
+            sandbox3d_mark_generic_modeling_applied(state,
+                sandbox3d_authoring_object_get_entity(state->authoring_object));
+        sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,"UV apply: %s",henka_result_to_string(r));
+    }
+    else if (henka_ui_button(state->ui,"uv_atlas_cancel",
+        (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Cancel UV"))
+    {
+        const henka_result r=sandbox3d_modeling_operator_cancel(&state->modeling_operator);
+        sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,"UV cancel: %s",henka_result_to_string(r));
+    }
+}
+
+static void sandbox3d_draw_native_uv_harmonic_control(sandbox3d_state* state,henka_ui_rect viewport)
+{
+    henka_ui_rect row;
+    if (!sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) || row.width<150.0f)
+        return;
+    if (henka_ui_button(state->ui,"uv_atlas_unwrap_harmonic",
+        (henka_ui_rect){row.x,row.y,row.width,24.0f},"Unwrap Curved Chart") &&
+        !state->modeling_operator.active &&
+        !sandbox3d_authoring_object_has_preview(state->authoring_object) &&
+        sandbox3d_authoring_object_get_selected_component_count(state->authoring_object)==1U)
+    {
+        const henka_result r=sandbox3d_preview_authoring_uv(state,
+            SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC,
+            SANDBOX3D_MODELING_OPERATOR_AXIS_NONE,0.02f);
+        sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,
+            "Harmonic unwrap: %s. Requires a seam-bounded triangular disk.",
+            henka_result_to_string(r));
+    }
+}
+
 static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect viewport)
 {
     if (!state->authoring_object) return;
@@ -116,6 +163,8 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
             state->native_uv_atlas_expanded?"UV Atlas (collapse)":"UV Atlas (expand)"))
         state->native_uv_atlas_expanded=!state->native_uv_atlas_expanded;
     if (!state->native_uv_atlas_expanded) return;
+    sandbox3d_draw_native_uv_preview_actions(state,viewport);
+    sandbox3d_draw_native_uv_harmonic_control(state,viewport);
     const henka_authoring_mesh* mesh=sandbox3d_authoring_object_get_display_mesh(state->authoring_object);
     if (!mesh) return;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
@@ -132,59 +181,61 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,
             partial?"Selected face only (atlas draw limit)":preview?"Preview atlas (read only)":"Atlas: click a face to select");
-    if (!sandbox3d_details_flow_next_row(state,viewport,190.0f,1U,&row) || row.width<150.0f) return;
-    const float size=fminf(row.width-8.0f,180.0f);
-    const henka_ui_rect rect={row.x+(row.width-size)*0.5f,row.y+4.0f,size,size};
-    (void)henka_ui_overlay_rect(state->ui,rect,(henka_vec4){0.08f,0.10f,0.13f,1});
-    for (size_t i=0;i<=4U;++i)
+    if (sandbox3d_details_flow_next_row(state,viewport,190.0f,1U,&row) && row.width>=150.0f)
     {
-        const float t=(float)i*0.25f;
-        const henka_vec4 color=i==0U || i==4U?(henka_vec4){0.42f,0.48f,0.55f,1}:
-            (henka_vec4){0.19f,0.22f,0.27f,1};
-        (void)henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,(henka_vec2){t,0}),
-            sandbox3d_uv_atlas_screen(rect,(henka_vec2){t,1}),1,color);
-        (void)henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,(henka_vec2){0,t}),
-            sandbox3d_uv_atlas_screen(rect,(henka_vec2){1,t}),1,color);
-    }
-    const henka_vec2 mouse=henka_ui_get_mouse_position(state->ui);
-    const bool inside=henka_ui_rect_contains(rect,mouse);
-    henka_ui_interaction_state interaction={0};
-    (void)henka_ui_custom_interaction(state->ui,"native_uv_atlas_canvas",inside,
-        !preview && !partial && !state->modeling_operator.active,&interaction);
-    const henka_vec2 uv={(mouse.x-rect.x)/rect.width,1-(mouse.y-rect.y)/rect.height};
-    henka_authoring_face_id hit=HENKA_AUTHORING_INVALID_ID;
-    size_t drawn=0;
-    bool failed=false;
-    for (size_t pass=0;pass<2U && !failed;++pass)
-        for (size_t i=0;i<d.max_faces && !failed;++i)
+        const float size=fminf(row.width-8.0f,180.0f);
+        const henka_ui_rect rect={row.x+(row.width-size)*0.5f,row.y+4.0f,size,size};
+        (void)henka_ui_overlay_rect(state->ui,rect,(henka_vec4){0.08f,0.10f,0.13f,1});
+        for (size_t i=0;i<=4U;++i)
         {
-            henka_authoring_face_id id;
-            if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS ||
-                (partial && id!=selected) || ((id==selected)!=(pass==1U))) continue;
-            const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
-            if (interaction.released && inside && sandbox3d_uv_atlas_hit(face,uv) &&
-                (hit==HENKA_AUTHORING_INVALID_ID || id<hit)) hit=id;
-            for (size_t k=0;k<face->corner_count;++k)
-            {
-                if (++drawn>SANDBOX3D_UV_ATLAS_MAX_LINES) {failed=true;break;}
-                henka_vec2 a,b;
-                if (!sandbox3d_uv_atlas_clip(face->uvs[k],face->uvs[(k+1U)%face->corner_count],&a,&b))
-                    continue;
-                const bool seam=henka_authoring_mesh_edge_is_seam(mesh,face->edges[k]);
-                const henka_vec4 color=id==selected?(henka_vec4){1,0.73f,0.25f,1}:
-                    seam?(henka_vec4){0.95f,0.36f,0.36f,1}:(henka_vec4){0.42f,0.75f,0.95f,1};
-                if (henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,a),
-                    sandbox3d_uv_atlas_screen(rect,b),id==selected?2.0f:1.0f,color)!=HENKA_SUCCESS)
-                {failed=true;break;}
-            }
+            const float t=(float)i*0.25f;
+            const henka_vec4 color=i==0U || i==4U?(henka_vec4){0.42f,0.48f,0.55f,1}:
+                (henka_vec4){0.19f,0.22f,0.27f,1};
+            (void)henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,(henka_vec2){t,0}),
+                sandbox3d_uv_atlas_screen(rect,(henka_vec2){t,1}),1,color);
+            (void)henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,(henka_vec2){0,t}),
+                sandbox3d_uv_atlas_screen(rect,(henka_vec2){1,t}),1,color);
         }
-    if (failed)
-        (void)henka_ui_label(state->ui,row.x,row.y+size-10.0f,0.8f,"Atlas display budget reached");
-    else if (hit!=HENKA_AUTHORING_INVALID_ID)
-    {
-        const henka_result r=sandbox3d_authoring_object_select_component(state->authoring_object,hit,false);
-        sandbox3d_set_status(state,r!=HENKA_SUCCESS,r==HENKA_SUCCESS?
-            "UV atlas face selected.":"UV atlas selection rejected.");
+        const henka_vec2 mouse=henka_ui_get_mouse_position(state->ui);
+        const bool inside=henka_ui_rect_contains(rect,mouse);
+        henka_ui_interaction_state interaction={0};
+        (void)henka_ui_custom_interaction(state->ui,"native_uv_atlas_canvas",inside,
+            !preview && !partial && !state->modeling_operator.active,&interaction);
+        const henka_vec2 uv={(mouse.x-rect.x)/rect.width,1-(mouse.y-rect.y)/rect.height};
+        henka_authoring_face_id hit=HENKA_AUTHORING_INVALID_ID;
+        size_t drawn=0;
+        bool failed=false;
+        for (size_t pass=0;pass<2U && !failed;++pass)
+            for (size_t i=0;i<d.max_faces && !failed;++i)
+            {
+                henka_authoring_face_id id;
+                if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS ||
+                    (partial && id!=selected) || ((id==selected)!=(pass==1U))) continue;
+                const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+                if (interaction.released && inside && sandbox3d_uv_atlas_hit(face,uv) &&
+                    (hit==HENKA_AUTHORING_INVALID_ID || id<hit)) hit=id;
+                for (size_t k=0;k<face->corner_count;++k)
+                {
+                    if (++drawn>SANDBOX3D_UV_ATLAS_MAX_LINES) {failed=true;break;}
+                    henka_vec2 a,b;
+                    if (!sandbox3d_uv_atlas_clip(face->uvs[k],face->uvs[(k+1U)%face->corner_count],&a,&b))
+                        continue;
+                    const bool seam=henka_authoring_mesh_edge_is_seam(mesh,face->edges[k]);
+                    const henka_vec4 color=id==selected?(henka_vec4){1,0.73f,0.25f,1}:
+                        seam?(henka_vec4){0.95f,0.36f,0.36f,1}:(henka_vec4){0.42f,0.75f,0.95f,1};
+                    if (henka_ui_overlay_line(state->ui,sandbox3d_uv_atlas_screen(rect,a),
+                        sandbox3d_uv_atlas_screen(rect,b),id==selected?2.0f:1.0f,color)!=HENKA_SUCCESS)
+                    {failed=true;break;}
+                }
+            }
+        if (failed)
+            (void)henka_ui_label(state->ui,row.x,row.y+size-10.0f,0.8f,"Atlas display budget reached");
+        else if (hit!=HENKA_AUTHORING_INVALID_ID)
+        {
+            const henka_result r=sandbox3d_authoring_object_select_component(state->authoring_object,hit,false);
+            sandbox3d_set_status(state,r!=HENKA_SUCCESS,r==HENKA_SUCCESS?
+                "UV atlas face selected.":"UV atlas selection rejected.");
+        }
     }
     sandbox3d_draw_native_uv_affine_controls(state, viewport);
 }
