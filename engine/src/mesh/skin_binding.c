@@ -320,15 +320,14 @@ static int skin_compare_influences(const void* left,const void* right)
     return a<b?-1:a>b?1:0;
 }
 
-static henka_result skin_normalize_block(skin_weight_block* block,size_t bones)
+static henka_result skin_normalize_ordered(skin_weight_block* block,size_t bones)
 {
     double sum=0.0;
-    qsort(block->values,block->count,sizeof(*block->values),skin_compare_influences);
     for (size_t i=0U;i<block->count;++i)
     {
         const henka_skin_influence value=block->values[i];
         if (value.bone>=bones || !isfinite(value.weight) || !(value.weight>0.0f) ||
-            (i && block->values[i-1U].bone==value.bone)) return HENKA_ERROR_INVALID_ARGUMENT;
+            (i && block->values[i-1U].bone>=value.bone)) return HENKA_ERROR_INVALID_ARGUMENT;
         sum+=value.weight;
     }
     for (size_t i=0U;i<block->count;++i)
@@ -337,6 +336,12 @@ static henka_result skin_normalize_block(skin_weight_block* block,size_t bones)
         if (!(block->values[i].weight>0.0f)) return HENKA_ERROR_NUMERIC_RANGE;
     }
     return HENKA_SUCCESS;
+}
+
+static henka_result skin_normalize_block(skin_weight_block* block,size_t bones)
+{
+    qsort(block->values,block->count,sizeof(*block->values),skin_compare_influences);
+    return skin_normalize_ordered(block,bones);
 }
 
 static henka_result skin_normalize(henka_skin_binding* binding,const henka_skin_weights* input,
@@ -559,22 +564,36 @@ static henka_result skin_paint_weights(henka_skin_binding* binding,const skin_we
     henka_result r=skin_block_allocate(binding,count,&candidate);
     if (r!=HENKA_SUCCESS) return r;
     size_t at=0U;
-    if (next>0.0) candidate->values[at++]=(henka_skin_influence){selected,(float)next};
+    bool inserted=false;
+    /* The source row is already canonical. Insert the selected joint at
+     * its ordered position rather than sorting every painted row again. */
     if (next<1.0 && others_sum>0.0)
         for (size_t i=0U;i<source->count;++i)
         {
             const henka_skin_influence value=source->values[i];
             if (value.bone==selected) continue;
+            if (next>0.0 && !inserted && value.bone>selected)
+            {
+                candidate->values[at++]=(henka_skin_influence){selected,(float)next};
+                inserted=true;
+            }
             candidate->values[at++]=(henka_skin_influence){value.bone,
                 (float)((1.0-next)*(double)value.weight/others_sum)};
         }
+    if (next>0.0 && !inserted)
+        candidate->values[at++]=(henka_skin_influence){selected,(float)next};
+    if (at!=count)
+    {
+        skin_block_release(binding,candidate);
+        return HENKA_ERROR_INVALID_STATE;
+    }
     for (size_t i=0U;i<count;++i)
         if (!(candidate->values[i].weight>0.0f))
         {
             skin_block_release(binding,candidate);
             return HENKA_ERROR_NUMERIC_RANGE;
         }
-    r=skin_normalize_block(candidate,binding->skeleton.count);
+    r=skin_normalize_ordered(candidate,binding->skeleton.count);
     if (r!=HENKA_SUCCESS || skin_weights_equal(candidate,source))
         skin_block_release(binding,candidate);
     else *out=candidate;
