@@ -254,3 +254,7 @@ Clip save/load uses explicit named files under the engine user-data animations d
 ### Staged self-contained character binding asset
 
 HSKN v1 embeds the validated HAMS mesh, ordered rest rig and exact stable-ID weight records in one atomically replaced file, with existing HAMS parsing and reserved temporary ownership reused. Source-level regression covers sparse logical IDs, exact weights, loaded deformation, nonempty output rejection and trailing data. No native execution, editor asset browser, manifest, Scene Document/Play integration, GPU performance or character production graduation is claimed. See [character authoring](character-authoring.md).
+
+### Staged native character import/export
+
+Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly labeled stale rest snapshot, and instantiate a separately owned scene-connected character with its restored rig and weights. Source-level regression exercises independent imported deformation and the non-baking save path. Native execution, asset-browser/manifest/Scene Document integration, production animation libraries and graphical acceptance remain pending.
