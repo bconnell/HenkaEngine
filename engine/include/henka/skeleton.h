@@ -7,7 +7,6 @@
 #include <henka/math.h>
 #include <henka/result.h>
 
-#define HENKA_SKELETON_MAX_BONES 128U
 #define HENKA_SKELETON_NAME_BYTES 48U
 #define HENKA_SKELETON_NO_PARENT UINT32_MAX
 
@@ -26,26 +25,39 @@ typedef struct henka_skeleton_bone
 typedef struct henka_skeleton
 {
     size_t count;
-    henka_skeleton_bone bones[HENKA_SKELETON_MAX_BONES];
+    size_t capacity;
+    henka_skeleton_bone* bones;
 } henka_skeleton;
 
 typedef struct henka_skeleton_pose
 {
     size_t count;
-    henka_transform local[HENKA_SKELETON_MAX_BONES];
+    henka_transform* local;
 } henka_skeleton_pose;
 
 typedef struct henka_skeleton_palette
 {
     size_t count;
-    henka_mat4 rest_global[HENKA_SKELETON_MAX_BONES];
-    henka_mat4 pose_global[HENKA_SKELETON_MAX_BONES];
-    henka_mat4 skin[HENKA_SKELETON_MAX_BONES];
+    henka_mat4* rest_global;
+    henka_mat4* pose_global;
+    henka_mat4* skin;
 } henka_skeleton_palette;
 
-/* Zero initialization is a valid empty authoring skeleton. Evaluation
- * requires at least one joint. Edits are transactional. Callers own any
- * dependent binding/clip migration before changing a referenced skeleton. */
+/* Owning values: initialize every skeleton, pose, palette and segment
+ * output to zero before its first use; destroy it when finished. Do not
+ * shallow-copy live owners. Clone creates independent storage and replaces
+ * an initialized destination only on success. A successful evaluation or
+ * pose operation replaces its initialized output; failure preserves it.
+ * Bone indices use uint32_t with UINT32_MAX reserved for no parent, and
+ * capacities otherwise follow checked allocation and available memory.
+ * Evaluation requires at least one joint. Dependent binding/clip migration
+ * remains explicit. */
+void henka_skeleton_destroy(henka_skeleton* skeleton);
+henka_result henka_skeleton_clone(const henka_skeleton* skeleton,henka_skeleton* out);
+henka_result henka_skeleton_reserve(henka_skeleton* skeleton,size_t capacity);
+void henka_skeleton_pose_destroy(henka_skeleton_pose* pose);
+henka_result henka_skeleton_pose_clone(const henka_skeleton_pose* pose,henka_skeleton_pose* out);
+void henka_skeleton_palette_destroy(henka_skeleton_palette* palette);
 bool henka_skeleton_transform_valid(henka_transform transform);
 bool henka_skeleton_validate(const henka_skeleton* skeleton);
 henka_result henka_skeleton_append(henka_skeleton* skeleton,
@@ -71,8 +83,9 @@ typedef struct henka_skeleton_segment
 typedef struct henka_skeleton_segments
 {
     size_t count;
-    henka_skeleton_segment bones[HENKA_SKELETON_MAX_BONES];
+    henka_skeleton_segment* bones;
 } henka_skeleton_segments;
+void henka_skeleton_segments_destroy(henka_skeleton_segments* segments);
 henka_result henka_skeleton_evaluate_segments(const henka_skeleton* skeleton,
     const henka_skeleton_pose* pose,henka_skeleton_segments* out);
 
@@ -80,7 +93,8 @@ henka_result henka_skeleton_evaluate_segments(const henka_skeleton* skeleton,
  * an effector. The root must be an ancestor (or the effector itself).
  * Only local rotations on that chain change. Optional limits are indexed
  * by bone, one maximum shortest-arc deviation from rest in [0, pi].
- * Zero locks a joint at rest. No heap allocation. A reachable target is
+ * Zero locks a joint at rest. Scratch storage follows actual chain and rig
+ * size. A reachable target is
  * not guaranteed; success returns the best valid constrained pose and
  * a measured residual. Iterations are a caller-selected positive effort
  * budget, not an engine ceiling; no-improvement passes stop early.

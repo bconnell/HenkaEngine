@@ -1,8 +1,11 @@
 #include <henka/skeleton.h>
+#include <henka/memory.h>
+#include "../core/checked.h"
 
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 static bool skeleton_name_valid(const char name[HENKA_SKELETON_NAME_BYTES])
 {
@@ -25,44 +28,120 @@ bool henka_skeleton_transform_valid(henka_transform t)
         isfinite(norm) && fabs(norm-1.0)<=1e-5;
 }
 
+static bool skeleton_storage_valid(const henka_skeleton* s)
+{
+    return s && s->count<=s->capacity &&
+        s->capacity<=henka_checked_array_maximum(sizeof(*s->bones),UINT32_MAX) &&
+        ((s->capacity!=0U)==(s->bones!=NULL));
+}
+
+static bool skeleton_bone_valid(const henka_skeleton_bone* b,size_t index)
+{
+    return b && skeleton_name_valid(b->name) &&
+        (b->parent==HENKA_SKELETON_NO_PARENT || b->parent<index) &&
+        henka_skeleton_transform_valid(b->rest) && isfinite(b->length) &&
+        b->length>0.0f;
+}
+
+static int skeleton_name_compare(const void* a,const void* b)
+{
+    return strcmp(*(const char* const*)a,*(const char* const*)b);
+}
+
 bool henka_skeleton_validate(const henka_skeleton* s)
 {
-    if (!s || s->count>HENKA_SKELETON_MAX_BONES) return false;
+    if (!skeleton_storage_valid(s)) return false;
     for (size_t i=0U;i<s->count;++i)
+        if (!skeleton_bone_valid(&s->bones[i],i)) return false;
+    if (s->count<2U) return true;
+    /* Fast exact name validation for large rigs. Optional scratch failure
+     * retains a complete comparison path rather than rejecting valid data. */
+    const char* small[32];
+    const char** names=small;
+    if (s->count>sizeof(small)/sizeof(small[0]))
     {
-        const henka_skeleton_bone* b=&s->bones[i];
-        if (!skeleton_name_valid(b->name) ||
-            (b->parent!=HENKA_SKELETON_NO_PARENT && b->parent>=i) ||
-            !henka_skeleton_transform_valid(b->rest) ||
-            !isfinite(b->length) || !(b->length>0.0f)) return false;
-        for (size_t j=0U;j<i;++j)
-            if (strcmp(b->name,s->bones[j].name)==0) return false;
+        names=s->count<=SIZE_MAX/sizeof(*names)?
+            henka_malloc(s->count*sizeof(*names)):NULL;
+        if (!names)
+        {
+            for (size_t i=1U;i<s->count;++i)
+                for (size_t j=0U;j<i;++j)
+                    if (strcmp(s->bones[i].name,s->bones[j].name)==0) return false;
+            return true;
+        }
     }
-    return true;
+    for (size_t i=0U;i<s->count;++i) names[i]=s->bones[i].name;
+    qsort(names,s->count,sizeof(*names),skeleton_name_compare);
+    bool valid=true;
+    for (size_t i=1U;i<s->count;++i)
+        if (strcmp(names[i-1U],names[i])==0) {valid=false;break;}
+    if (names!=small) henka_free(names);
+    return valid;
+}
+
+void henka_skeleton_destroy(henka_skeleton* s)
+{
+    if (!s) return;
+    henka_free(s->bones);
+    *s=(henka_skeleton){0};
+}
+
+henka_result henka_skeleton_reserve(henka_skeleton* s,size_t required)
+{
+    if (!skeleton_storage_valid(s)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (required<=s->capacity) return HENKA_SUCCESS;
+    size_t next,bytes;
+    if (!henka_checked_array_capacity(s->capacity,required,8U,
+            sizeof(*s->bones),UINT32_MAX,&next) ||
+        !henka_checked_size_multiply(next,sizeof(*s->bones),&bytes))
+        return HENKA_ERROR_LIMIT;
+    henka_skeleton_bone* grown=henka_realloc(s->bones,bytes);
+    if (!grown) return HENKA_ERROR_OUT_OF_MEMORY;
+    s->bones=grown;
+    s->capacity=next;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeleton_clone(const henka_skeleton* s,henka_skeleton* out)
+{
+    if (!out || !henka_skeleton_validate(s)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (out==s) return HENKA_SUCCESS;
+    henka_skeleton candidate={0};
+    const henka_result r=henka_skeleton_reserve(&candidate,s->count);
+    if (r!=HENKA_SUCCESS) return r;
+    if (s->count) memcpy(candidate.bones,s->bones,s->count*sizeof(*s->bones));
+    candidate.count=s->count;
+    henka_skeleton_destroy(out);
+    *out=candidate;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_skeleton_append(henka_skeleton* s,const henka_skeleton_bone* b,
     uint32_t* out_index)
 {
     if (!henka_skeleton_validate(s) || !b || !out_index) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (s->count==HENKA_SKELETON_MAX_BONES) return HENKA_ERROR_LIMIT;
-    henka_skeleton candidate=*s;
-    candidate.bones[candidate.count++]=*b;
-    if (!henka_skeleton_validate(&candidate)) return HENKA_ERROR_INVALID_ARGUMENT;
-    *s=candidate;
-    *out_index=(uint32_t)(s->count-1U);
+    if (s->count>=henka_checked_array_maximum(sizeof(*s->bones),UINT32_MAX))
+        return HENKA_ERROR_LIMIT;
+    if (!skeleton_bone_valid(b,s->count)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<s->count;++i)
+        if (strcmp(b->name,s->bones[i].name)==0) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_skeleton_bone candidate=*b;
+    const henka_result r=henka_skeleton_reserve(s,s->count+1U);
+    if (r!=HENKA_SUCCESS) return r;
+    s->bones[s->count]=candidate;
+    *out_index=(uint32_t)s->count++;
     return HENKA_SUCCESS;
 }
 
 henka_result henka_skeleton_replace(henka_skeleton* s,uint32_t index,
     const henka_skeleton_bone* b)
 {
-    if (!henka_skeleton_validate(s) || !b || index>=s->count)
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton candidate=*s;
-    candidate.bones[index]=*b;
-    if (!henka_skeleton_validate(&candidate)) return HENKA_ERROR_INVALID_ARGUMENT;
-    *s=candidate;
+    if (!henka_skeleton_validate(s) || index>=s->count ||
+        !skeleton_bone_valid(b,index)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<s->count;++i)
+        if (i!=index && strcmp(b->name,s->bones[i].name)==0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    s->bones[index]=*b;
     return HENKA_SUCCESS;
 }
 
@@ -74,19 +153,59 @@ henka_result henka_skeleton_remove_last(henka_skeleton* s)
     return HENKA_SUCCESS;
 }
 
+void henka_skeleton_pose_destroy(henka_skeleton_pose* p)
+{
+    if (!p) return;
+    henka_free(p->local);
+    *p=(henka_skeleton_pose){0};
+}
+
+static henka_result skeleton_pose_allocate(size_t count,henka_skeleton_pose* out)
+{
+    size_t bytes;
+    if (!count || !henka_checked_size_multiply(count,sizeof(*out->local),&bytes))
+        return HENKA_ERROR_LIMIT;
+    henka_transform* local=henka_malloc(bytes);
+    if (!local) return HENKA_ERROR_OUT_OF_MEMORY;
+    out->count=count;
+    out->local=local;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeleton_pose_clone(const henka_skeleton_pose* p,henka_skeleton_pose* out)
+{
+    if (!p || !out || ((p->count!=0U)!=(p->local!=NULL)) ||
+        p->count>UINT32_MAX || p->count>SIZE_MAX/sizeof(*p->local))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (p==out) return HENKA_SUCCESS;
+    henka_skeleton_pose candidate={0};
+    if (p->count)
+    {
+        const henka_result r=skeleton_pose_allocate(p->count,&candidate);
+        if (r!=HENKA_SUCCESS) return r;
+        memcpy(candidate.local,p->local,p->count*sizeof(*p->local));
+    }
+    henka_skeleton_pose_destroy(out);
+    *out=candidate;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_skeleton_rest_pose(const henka_skeleton* s,henka_skeleton_pose* out)
 {
     if (!henka_skeleton_validate(s) || !s->count || !out) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_skeleton_pose p={0};
-    p.count=s->count;
+    const henka_result r=skeleton_pose_allocate(s->count,&p);
+    if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<s->count;++i) p.local[i]=s->bones[i].rest;
+    henka_skeleton_pose_destroy(out);
     *out=p;
     return HENKA_SUCCESS;
 }
 
 bool henka_skeleton_pose_validate(const henka_skeleton* s,const henka_skeleton_pose* p)
 {
-    if (!henka_skeleton_validate(s) || !s->count || !p || p->count!=s->count) return false;
+    if (!henka_skeleton_validate(s) || !s->count || !p ||
+        !p->local || p->count!=s->count) return false;
     for (size_t i=0U;i<p->count;++i)
         if (!henka_skeleton_transform_valid(p->local[i])) return false;
     return true;
@@ -160,49 +279,92 @@ static bool skeleton_to_matrix(const skeleton_rigid* a,henka_mat4* m)
     return true;
 }
 
+void henka_skeleton_palette_destroy(henka_skeleton_palette* palette)
+{
+    if (!palette) return;
+    henka_free(palette->rest_global);
+    *palette=(henka_skeleton_palette){0};
+}
+
 henka_result henka_skeleton_evaluate(const henka_skeleton* s,
     const henka_skeleton_pose* p,henka_skeleton_palette* out)
 {
     if (!henka_skeleton_validate(s) || !s->count || !out ||
         (p && !henka_skeleton_pose_validate(s,p))) return HENKA_ERROR_INVALID_ARGUMENT;
-    skeleton_rigid rest[HENKA_SKELETON_MAX_BONES],posed[HENKA_SKELETON_MAX_BONES];
+    size_t scratch_count,scratch_bytes,matrix_count,matrix_bytes;
+    if (!henka_checked_size_multiply(s->count,p?2U:1U,&scratch_count) ||
+        !henka_checked_size_multiply(scratch_count,sizeof(skeleton_rigid),&scratch_bytes) ||
+        !henka_checked_size_multiply(s->count,3U,&matrix_count) ||
+        !henka_checked_size_multiply(matrix_count,sizeof(henka_mat4),&matrix_bytes))
+        return HENKA_ERROR_LIMIT;
+    skeleton_rigid* rest=henka_malloc(scratch_bytes);
+    if (!rest) return HENKA_ERROR_OUT_OF_MEMORY;
+    skeleton_rigid* posed=p?rest+s->count:rest;
     henka_skeleton_palette candidate={0};
+    candidate.rest_global=henka_malloc(matrix_bytes);
+    if (!candidate.rest_global)
+    {
+        henka_free(rest);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
     candidate.count=s->count;
+    candidate.pose_global=candidate.rest_global+s->count;
+    candidate.skin=candidate.pose_global+s->count;
+    henka_result r=HENKA_SUCCESS;
     for (size_t i=0U;i<s->count;++i)
     {
         const henka_skeleton_bone* b=&s->bones[i];
         rest[i]=skeleton_from_local(b->rest);
-        posed[i]=p?skeleton_from_local(p->local[i]):rest[i];
+        if (p) posed[i]=skeleton_from_local(p->local[i]);
         if (b->parent!=HENKA_SKELETON_NO_PARENT)
         {
             rest[i]=skeleton_compose(&rest[b->parent],&rest[i]);
-            posed[i]=skeleton_compose(&posed[b->parent],&posed[i]);
+            if (p) posed[i]=skeleton_compose(&posed[b->parent],&posed[i]);
         }
         if (!skeleton_to_matrix(&rest[i],&candidate.rest_global[i]) ||
             !skeleton_to_matrix(&posed[i],&candidate.pose_global[i]))
-            return HENKA_ERROR_NUMERIC_RANGE;
+        {r=HENKA_ERROR_NUMERIC_RANGE;break;}
         if (p)
         {
             const skeleton_rigid inv=skeleton_inverse(&rest[i]);
             const skeleton_rigid skin=skeleton_compose(&posed[i],&inv);
-            if (!skeleton_to_matrix(&skin,&candidate.skin[i])) return HENKA_ERROR_NUMERIC_RANGE;
+            if (!skeleton_to_matrix(&skin,&candidate.skin[i]))
+            {r=HENKA_ERROR_NUMERIC_RANGE;break;}
         }
         else candidate.skin[i]=henka_mat4_identity();
     }
+    henka_free(rest);
+    if (r!=HENKA_SUCCESS) {henka_skeleton_palette_destroy(&candidate);return r;}
+    henka_skeleton_palette_destroy(out);
     *out=candidate;
     return HENKA_SUCCESS;
+}
+
+void henka_skeleton_segments_destroy(henka_skeleton_segments* segments)
+{
+    if (!segments) return;
+    henka_free(segments->bones);
+    *segments=(henka_skeleton_segments){0};
 }
 
 henka_result henka_skeleton_evaluate_segments(const henka_skeleton* s,
     const henka_skeleton_pose* p,henka_skeleton_segments* out)
 {
     if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
-    const henka_result r=henka_skeleton_evaluate(s,p,&palette);
+    henka_skeleton_palette palette={0};
+    henka_result r=henka_skeleton_evaluate(s,p,&palette);
     if (r!=HENKA_SUCCESS) return r;
     henka_skeleton_segments candidate={0};
+    size_t bytes;
+    if (!henka_checked_size_multiply(palette.count,sizeof(*candidate.bones),&bytes))
+        r=HENKA_ERROR_LIMIT;
+    else
+    {
+        candidate.bones=henka_malloc(bytes);
+        if (!candidate.bones) r=HENKA_ERROR_OUT_OF_MEMORY;
+    }
     candidate.count=palette.count;
-    for (size_t i=0U;i<palette.count;++i)
+    for (size_t i=0U;i<palette.count && r==HENKA_SUCCESS;++i)
     {
         const henka_mat4* m=&palette.pose_global[i];
         const double length=(double)s->bones[i].length;
@@ -211,8 +373,11 @@ henka_result henka_skeleton_evaluate_segments(const henka_skeleton* s,
         if (!skeleton_float((double)m->m[12]+length*m->m[4],&b->tip.x) ||
             !skeleton_float((double)m->m[13]+length*m->m[5],&b->tip.y) ||
             !skeleton_float((double)m->m[14]+length*m->m[6],&b->tip.z))
-            return HENKA_ERROR_NUMERIC_RANGE;
+            r=HENKA_ERROR_NUMERIC_RANGE;
     }
+    henka_skeleton_palette_destroy(&palette);
+    if (r!=HENKA_SUCCESS) {henka_skeleton_segments_destroy(&candidate);return r;}
+    henka_skeleton_segments_destroy(out);
     *out=candidate;
     return HENKA_SUCCESS;
 }
@@ -319,23 +484,34 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
         for (size_t i=0U;i<s->count;++i)
             if (!isfinite(d->max_rest_angle[i]) || d->max_rest_angle[i]<0.0f ||
                 d->max_rest_angle[i]>SKELETON_IK_PI) return HENKA_ERROR_INVALID_ARGUMENT;
-    uint32_t chain[HENKA_SKELETON_MAX_BONES];
-    size_t count=0U;
+    size_t count=1U;
     uint32_t joint=d->effector;
-    for (;;)
+    while (joint!=d->root)
     {
-        chain[count++]=joint;
-        if (joint==d->root) break;
         joint=s->bones[joint].parent;
         if (joint==HENKA_SKELETON_NO_PARENT) return HENKA_ERROR_INVALID_ARGUMENT;
+        ++count;
     }
-    henka_skeleton_pose candidate;
-    if (input) candidate=*input;
-    else
+    size_t chain_bytes,global_bytes;
+    if (!henka_checked_size_multiply(count,sizeof(uint32_t),&chain_bytes) ||
+        !henka_checked_size_multiply(s->count,sizeof(skeleton_rigid),&global_bytes))
+        return HENKA_ERROR_LIMIT;
+    uint32_t* chain=henka_malloc(chain_bytes);
+    if (!chain) return HENKA_ERROR_OUT_OF_MEMORY;
+    joint=d->effector;
+    for (size_t i=0U;i<count;++i)
     {
-        const henka_result r=henka_skeleton_rest_pose(s,&candidate);
-        if (r!=HENKA_SUCCESS) return r;
+        chain[i]=joint;
+        joint=s->bones[joint].parent;
     }
+    henka_skeleton_pose candidate={0};
+    henka_skeleton_segments segments={0};
+    skeleton_rigid* globals=NULL;
+    henka_result r=input?henka_skeleton_pose_clone(input,&candidate):
+        henka_skeleton_rest_pose(s,&candidate);
+    if (r!=HENKA_SUCCESS) goto cleanup;
+    globals=henka_malloc(global_bytes);
+    if (!globals) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
     if (d->max_rest_angle)
         for (size_t i=0U;i<count;++i)
         {
@@ -343,10 +519,9 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
             candidate.local[j].rotation=skeleton_ik_limit(candidate.local[j].rotation,
                 s->bones[j].rest.rotation,d->max_rest_angle[j]);
         }
-    skeleton_rigid globals[HENKA_SKELETON_MAX_BONES];
     for (size_t i=0U;i<s->count;++i) skeleton_ik_update_global(s,&candidate,(uint32_t)i,globals);
     double residual=skeleton_ik_residual(s,globals,d);
-    if (!isfinite(residual)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (!isfinite(residual)) {r=HENKA_ERROR_NUMERIC_RANGE;goto cleanup;}
     uint32_t passes=0U;
     bool stagnated=false;
     while (passes<d->iterations && residual>(double)d->tolerance)
@@ -376,7 +551,7 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
             for (size_t k=i+1U;k>0U;--k)
                 skeleton_ik_update_global(s,&candidate,chain[k-1U],globals);
             const double distance=skeleton_ik_residual(s,globals,d);
-            if (!isfinite(distance)) return HENKA_ERROR_NUMERIC_RANGE;
+            if (!isfinite(distance)) {r=HENKA_ERROR_NUMERIC_RANGE;goto cleanup;}
             if (distance>residual)
             {
                 candidate.local[j].rotation=previous;
@@ -393,20 +568,26 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
     }
     /* Validate the entire final pose, including off-chain descendants and
      * renderable float palette, through the existing hierarchy authority. */
-    henka_skeleton_segments segments;
-    const henka_result r=henka_skeleton_evaluate_segments(s,&candidate,&segments);
-    if (r!=HENKA_SUCCESS) return r;
+    r=henka_skeleton_evaluate_segments(s,&candidate,&segments);
+    if (r!=HENKA_SUCCESS) goto cleanup;
     const bool internal_reached=residual<=(double)d->tolerance;
     const henka_vec3 tip=segments.bones[d->effector].tip;
     const double dx=(double)tip.x-d->target.x,dy=(double)tip.y-d->target.y,dz=(double)tip.z-d->target.z;
     residual=sqrt(dx*dx+dy*dy+dz*dz);
+    henka_skeleton_pose_destroy(out);
     *out=candidate;
+    candidate=(henka_skeleton_pose){0};
     const bool reached=residual<=(double)d->tolerance;
     const henka_skeleton_ik_stop_reason reason=reached?HENKA_SKELETON_IK_REACHED:
         internal_reached?HENKA_SKELETON_IK_OUTPUT_PRECISION:
         stagnated?HENKA_SKELETON_IK_STAGNATED:HENKA_SKELETON_IK_EFFORT_EXHAUSTED;
     *report=(henka_skeleton_ik_report){reached,passes,residual,reason};
-    return HENKA_SUCCESS;
+cleanup:
+    henka_skeleton_segments_destroy(&segments);
+    henka_skeleton_pose_destroy(&candidate);
+    henka_free(globals);
+    henka_free(chain);
+    return r;
 }
 
 henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
@@ -424,11 +605,20 @@ henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
         t.rotation=*model_rotation_delta;
         if (!henka_skeleton_transform_valid(t)) return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    uint32_t chain[HENKA_SKELETON_MAX_BONES];
     size_t count=0U;
     for (uint32_t parent=s->bones[bone].parent;parent!=HENKA_SKELETON_NO_PARENT;
-        parent=s->bones[parent].parent)
-        chain[count++]=parent;
+        parent=s->bones[parent].parent) ++count;
+    size_t bytes;
+    if (!henka_checked_size_multiply(count,sizeof(uint32_t),&bytes))
+        return HENKA_ERROR_LIMIT;
+    uint32_t* chain=count?henka_malloc(bytes):NULL;
+    if (count && !chain) return HENKA_ERROR_OUT_OF_MEMORY;
+    uint32_t parent=s->bones[bone].parent;
+    for (size_t i=0U;i<count;++i)
+    {
+        chain[i]=parent;
+        parent=s->bones[parent].parent;
+    }
     skeleton_rigid frame=skeleton_from_local(henka_transform_identity());
     henka_quat rotation=henka_quat_identity();
     for (size_t i=count;i>0U;--i)
@@ -438,7 +628,10 @@ henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
         frame=skeleton_compose(&frame,&next);
         rotation=henka_quat_normalize(henka_quat_multiply(rotation,local.rotation));
     }
-    henka_skeleton_pose candidate=*input;
+    henka_free(chain);
+    henka_skeleton_pose candidate={0};
+    henka_result r=henka_skeleton_pose_clone(input,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
     if (model_position)
     {
         const double v[3]={(double)model_position->x-frame.t[0],
@@ -448,7 +641,8 @@ henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
         {
             double component=0.0;
             for (size_t j=0U;j<3U;++j) component+=frame.r[j][i]*v[j];
-            if (!skeleton_float(component,&values[i])) return HENKA_ERROR_NUMERIC_RANGE;
+            if (!skeleton_float(component,&values[i]))
+            {henka_skeleton_pose_destroy(&candidate);return HENKA_ERROR_NUMERIC_RANGE;}
         }
         candidate.local[bone].position=(henka_vec3){values[0],values[1],values[2]};
     }
@@ -459,8 +653,14 @@ henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
         candidate.local[bone].rotation=henka_quat_normalize(
             henka_quat_multiply(delta,candidate.local[bone].rotation));
     }
-    henka_skeleton_palette palette;
-    const henka_result r=henka_skeleton_evaluate(s,&candidate,&palette);
-    if (r==HENKA_SUCCESS) *out=candidate;
+    henka_skeleton_palette palette={0};
+    r=henka_skeleton_evaluate(s,&candidate,&palette);
+    henka_skeleton_palette_destroy(&palette);
+    if (r==HENKA_SUCCESS)
+    {
+        henka_skeleton_pose_destroy(out);
+        *out=candidate;
+    }
+    else henka_skeleton_pose_destroy(&candidate);
     return r;
 }
