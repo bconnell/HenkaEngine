@@ -16987,6 +16987,57 @@ cleanup:
     return ok ? 1 : fail(stage);
 }
 
+static FILE* test_owned_mesh_stream(void)
+{
+#ifdef _WIN32
+    FILE* file=NULL;
+    if (tmpfile_s(&file)!=0) return NULL;
+    return file;
+#else
+    return tmpfile();
+#endif
+}
+
+static bool test_hams_single_reserve_and_preflight(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={64U,128U,64U,8U};
+    henka_authoring_mesh* mesh=NULL,*loaded=NULL;
+    FILE* file=test_owned_mesh_stream();
+    bool ok=file && henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS;
+    if (ok) ok=henka_authoring_mesh_write_stream(mesh,file)==HENKA_SUCCESS &&
+        fflush(file)==0 && fseek(file,0L,SEEK_SET)==0;
+    if (ok)
+    {
+        const size_t reserve_allocations=henka_memory_get_allocation_count()-baseline;
+        henka_memory_test_fail_after(reserve_allocations);
+        const henka_result result=henka_authoring_mesh_read_stream_new(file,true,&loaded);
+        henka_memory_test_disable_failures();
+        ok=result==HENKA_SUCCESS && henka_authoring_mesh_validate(loaded);
+    }
+    if (file && fclose(file)!=0) ok=false;
+    henka_authoring_mesh_destroy(loaded);loaded=NULL;
+    file=ok?test_owned_mesh_stream():NULL;
+    if (ok) ok=file && fwrite("HAMS",4U,1U,file)==1U && test_write_u32(file,8U) &&
+        test_write_u32(file,64U) && test_write_u32(file,128U) &&
+        test_write_u32(file,64U) && test_write_u32(file,8U) &&
+        test_write_u32(file,64U) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
+        test_write_u32(file,65U) && test_write_u32(file,1U) && test_write_u32(file,1U) &&
+        fflush(file)==0 && fseek(file,0L,SEEK_SET)==0;
+    if (ok)
+    {
+        henka_memory_test_fail_after(0U);
+        const henka_result result=henka_authoring_mesh_read_stream_new(file,true,&loaded);
+        henka_memory_test_disable_failures();
+        ok=result==HENKA_ERROR_INVALID_ARGUMENT && !loaded;
+    }
+    if (file && fclose(file)!=0) ok=false;
+    henka_authoring_mesh_destroy(loaded);
+    henka_authoring_mesh_destroy(mesh);
+    return (ok && henka_memory_get_allocation_count()==baseline) ||
+        fail("HAMS single reserve and truncated-record preflight");
+}
+
 static bool test_expandable_material_tables(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -17353,6 +17404,7 @@ int main(void)
         test_loose_component_representation_and_persistence() &&
         test_hams_loose_topology_versioning() &&
         test_material_region_bindings_roundtrip_and_history() &&
+        test_hams_single_reserve_and_preflight() &&
         test_expandable_material_tables() &&
         test_hams_v7_loads_with_implicit_default_material_slot() &&
         test_render_sections_follow_material_slot_bindings() ? 0 : 1;

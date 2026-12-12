@@ -1,5 +1,6 @@
 #include <henka/authoring_mesh.h>
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -4832,7 +4833,29 @@ henka_result henka_authoring_mesh_save_obj(
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
-static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE* file, bool require_eof)
+/* Probe the last required byte without allocating or consuming the records.
+ * Chunked seeks preserve large-file support on platforms with 32-bit long.
+ * A valid probe does not establish record validity, only byte availability. */
+static bool authoring_stream_has_bytes(FILE* file,uint64_t bytes)
+{
+    if (!bytes) return true;
+    fpos_t origin;
+    if (fgetpos(file,&origin)!=0) return false;
+    uint64_t skip=bytes-1U;
+    bool ok=true;
+    while (skip)
+    {
+        const long step=skip>(uint64_t)LONG_MAX?LONG_MAX:(long)skip;
+        if (fseek(file,step,SEEK_CUR)!=0) {ok=false;break;}
+        skip-=(uint64_t)step;
+    }
+    if (ok) ok=fgetc(file)!=EOF && !ferror(file);
+    const bool restored=fsetpos(file,&origin)==0;
+    return ok && restored;
+}
+
+static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE* file,
+    bool require_eof,henka_authoring_mesh** new_mesh)
 {
     henka_authoring_mesh* candidate = NULL;
     henka_authoring_mesh_desc file_desc;
@@ -4842,7 +4865,8 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
     uint32_t capacities[4];
     size_t index;
     henka_result result = HENKA_ERROR_ASSET_SOURCE;
-    if (!mesh || !file) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!file || (mesh==NULL)==(new_mesh==NULL) || (new_mesh && *new_mesh))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     {
         char magic[4];
         if (fread(magic, sizeof(magic), 1U, file) != 1U || memcmp(magic, "HAMS", 4U) != 0 ||
@@ -4871,19 +4895,31 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
     }
     file_desc = (henka_authoring_mesh_desc){capacities[0], capacities[1], capacities[2], capacities[3]};
     if (!authoring_file_desc_valid(version, &file_desc) ||
-        !authoring_desc_equal(&file_desc, &mesh->desc) ||
+        (mesh && !authoring_desc_equal(&file_desc, &mesh->desc)) ||
         records[0] > capacities[0] || records[1] > capacities[1] || records[2] > capacities[2])
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
     }
-    result = henka_authoring_mesh_create(&mesh->desc, &candidate);
+    /* Counts are uint32 fields. These minimum serialized lengths fit
+     * uint64 even at their maximum and do not trust declared reserves. */
+    const bool stable=authoring_file_has_stable_component_ids(version);
+    uint64_t minimum=(uint64_t)records[0]*(stable?28U:1U)+
+        (uint64_t)records[1]*(stable?(authoring_file_has_edge_seams(version)?26U:25U):1U)+
+        (uint64_t)records[2]*(stable?61U:1U);
+    if (authoring_file_has_material_bindings(version)) minimum+=20U;
+    if (!authoring_stream_has_bytes(file,minimum))
+    {
+        result=HENKA_ERROR_INVALID_ARGUMENT;
+        goto cleanup;
+    }
+    result = henka_authoring_mesh_create(&file_desc, &candidate);
     if (result != HENKA_SUCCESS)
     {
         goto cleanup;
     }
     result = HENKA_ERROR_INVALID_ARGUMENT;
-    if (authoring_file_has_stable_component_ids(version))
+    if (stable)
     {
         candidate->next_vertex_id = next_ids[0];
         candidate->next_edge_id = next_ids[1];
@@ -4940,10 +4976,12 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
             if (!authoring_read_u32(file, &face->id) ||
                 !authoring_read_u32(file, &corner_count) ||
                 corner_count < 3U || corner_count > candidate->desc.max_face_corners ||
+                corner_count > records[0] ||
                 !authoring_read_u32(file, &face->material_region) ||
                 !authoring_read_byte(file, &smooth) || smooth > 1U ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->vertices), &corner_bytes) ||
-                !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes))
+                !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes) ||
+                !authoring_stream_has_bytes(file,(uint64_t)corner_count*16U))
             {
                 goto cleanup;
             }
@@ -5035,11 +5073,12 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
             face->id = (henka_authoring_face_id)(index + 1U);
             face->active = true;
             if (!authoring_read_u32(file, &corner_count) || corner_count < 3U ||
-                corner_count > candidate->desc.max_face_corners ||
+                corner_count > candidate->desc.max_face_corners || corner_count > records[0] ||
                 !authoring_read_u32(file, &face->material_region) ||
                 !authoring_read_byte(file, &active) || active > 1U ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->vertices), &corner_bytes) ||
-                !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes)) goto cleanup;
+                !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes) ||
+                !authoring_stream_has_bytes(file,(uint64_t)corner_count*16U)) goto cleanup;
             face->corner_count = corner_count;
             face->smooth = active != 0U;
             face->vertices = henka_malloc(corner_bytes);
@@ -5167,15 +5206,23 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
     }
-    candidate->next_vertex_id = authoring_max_watermark(mesh->next_vertex_id, candidate->next_vertex_id);
-    candidate->next_edge_id = authoring_max_watermark(mesh->next_edge_id, candidate->next_edge_id);
-    candidate->next_face_id = authoring_max_watermark(mesh->next_face_id, candidate->next_face_id);
-    if (!henka_authoring_mesh_validate(candidate))
+    if (mesh)
     {
-        result = HENKA_ERROR_INVALID_ARGUMENT;
-        goto cleanup;
+        candidate->next_vertex_id = authoring_max_watermark(mesh->next_vertex_id, candidate->next_vertex_id);
+        candidate->next_edge_id = authoring_max_watermark(mesh->next_edge_id, candidate->next_edge_id);
+        candidate->next_face_id = authoring_max_watermark(mesh->next_face_id, candidate->next_face_id);
+        if (!henka_authoring_mesh_validate(candidate))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        authoring_mesh_swap(mesh, candidate);
     }
-    authoring_mesh_swap(mesh, candidate);
+    else
+    {
+        *new_mesh=candidate;
+        candidate=NULL;
+    }
     result = HENKA_SUCCESS;
 
 cleanup:
@@ -5188,60 +5235,15 @@ henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const ch
     if (!mesh || !path || !path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
     FILE* file = authoring_open_file(path, "rb");
     if (!file) return HENKA_ERROR_ASSET_SOURCE;
-    const henka_result result = authoring_mesh_read_stream(mesh, file, true);
+    const henka_result result = authoring_mesh_read_stream(mesh, file, true, NULL);
     (void)fclose(file);
     return result;
 }
 
 henka_result henka_authoring_mesh_read_stream_new(FILE* file, bool require_eof, henka_authoring_mesh** out_mesh)
 {
-    fpos_t start_position;
-    henka_authoring_mesh_desc desc;
-    henka_authoring_mesh* candidate = NULL;
-    henka_result result;
-
     if (!out_mesh || *out_mesh || !file) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (fgetpos(file, &start_position) != 0) return HENKA_ERROR_ASSET_SOURCE;
-    {
-        char magic[4];
-        uint32_t version = 0U;
-        uint32_t capacities[4] = {0U, 0U, 0U, 0U};
-        const bool header_ok = fread(magic, sizeof(magic), 1U, file) == 1U &&
-            memcmp(magic, "HAMS", sizeof(magic)) == 0 &&
-            authoring_read_u32(file, &version) &&
-            (version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION ||
-             version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V3 ||
-             version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V4 ||
-             version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V5 ||
-             version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V6 ||
-             version == HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V7 ||
-             version == HENKA_AUTHORING_MESH_FILE_VERSION) &&
-            authoring_read_u32(file, &capacities[0]) &&
-            authoring_read_u32(file, &capacities[1]) &&
-            authoring_read_u32(file, &capacities[2]) &&
-            authoring_read_u32(file, &capacities[3]);
-        desc = (henka_authoring_mesh_desc){
-            capacities[0], capacities[1], capacities[2], capacities[3]};
-        if (!header_ok || !authoring_file_desc_valid(version, &desc))
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    if (fsetpos(file, &start_position) != 0) return HENKA_ERROR_ASSET_SOURCE;
-    result = henka_authoring_mesh_create(&desc, &candidate);
-    if (result == HENKA_SUCCESS)
-    {
-        result = authoring_mesh_read_stream(candidate, file, require_eof);
-    }
-    if (result == HENKA_SUCCESS)
-    {
-        *out_mesh = candidate;
-    }
-    else
-    {
-        henka_authoring_mesh_destroy(candidate);
-    }
-    return result;
+    return authoring_mesh_read_stream(NULL,file,require_eof,out_mesh);
 }
 
 henka_result henka_authoring_mesh_load_file_new(const char* path, henka_authoring_mesh** out_mesh)
