@@ -351,6 +351,17 @@ henka_result henka_assets_enforce_texture_residency_budget(
     henka_asset_manager* manager,
     size_t max_evictions,
     size_t* out_evicted_textures);
+/* Services requests and budget trims using elapsed wall time instead of a
+ * fixed request count. Each round attempts one request and one trim before
+ * checking the deadline; individual transactions are not preemptible.
+ * A positive finite budget is required. Unprocessed requests remain queued.
+ * Call on the renderer-owning thread during an active residency frame.
+ * Report counts are optional and reflect completed attempts, not GPU success. */
+henka_result henka_assets_service_texture_residency(
+    henka_asset_manager* manager,
+    double work_budget_milliseconds,
+    size_t* out_processed_requests,
+    size_t* out_evicted_textures);
 /* Mesh loads require an initialized empty output slot. The returned mesh is
  * borrowed and manager-owned. A cached source failure uses a path-specific
  * diagnostic mesh object rather than the manager's shared fallback object, so
