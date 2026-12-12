@@ -7,6 +7,7 @@
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <henka/memory.h>
@@ -1098,6 +1099,100 @@ static void henka_scene_link_child(
     if (next == HENKA_INVALID_ENTITY) list->last = entity;
     else henka_scene_get_entity_record(scene, next)->previous_sibling = entity;
     ++list->count;
+}
+
+static int henka_scene_compare_entity_slots(const void* left, const void* right)
+{
+    const henka_entity a = *(const henka_entity*)left & HENKA_ENTITY_SLOT_MASK;
+    const henka_entity b = *(const henka_entity*)right & HENKA_ENTITY_SLOT_MASK;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+henka_result henka_scene_collect_subtree(
+    const henka_scene* scene, henka_entity root, henka_entity** out_entities, size_t* out_count)
+{
+    henka_entity* entities = NULL;
+    size_t capacity = 0U;
+    size_t count = 0U;
+    size_t index;
+    henka_result result = HENKA_SUCCESS;
+
+    if (out_entities == NULL || out_count == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_entities = NULL;
+    *out_count = 0U;
+    if (henka_scene_get_entity_record_const(scene, root) == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    capacity = scene->entity_count < 8U ? scene->entity_count : 8U;
+    if (capacity == 0U || capacity > SIZE_MAX / sizeof(*entities))
+        return HENKA_ERROR_LIMIT;
+    entities = henka_malloc(capacity * sizeof(*entities));
+    if (entities == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    entities[count++] = root;
+    /* Breadth-first collection visits each member and adjacency edge once.
+     * The same vector is the queue; no separate traversal allocation. */
+    for (index = 0U; index < count; ++index)
+    {
+        const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene, entities[index]);
+        henka_entity child;
+        size_t seen = 0U;
+        if (record == NULL)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
+        }
+        child = record->children.first;
+        while (child != HENKA_INVALID_ENTITY)
+        {
+            const henka_scene_entity_record* member = henka_scene_get_entity_record_const(scene, child);
+            if (member == NULL || member->parent != entities[index] ||
+                seen >= record->children.count || count >= scene->entity_count)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                goto failed;
+            }
+            if (count == capacity)
+            {
+                size_t next;
+                henka_entity* grown;
+                if (!henka_checked_array_capacity(capacity, count + 1U, capacity,
+                    sizeof(*entities), scene->entity_count, &next))
+                {
+                    result = HENKA_ERROR_LIMIT;
+                    goto failed;
+                }
+                grown = henka_realloc(entities, next * sizeof(*entities));
+                if (grown == NULL)
+                {
+                    result = HENKA_ERROR_OUT_OF_MEMORY;
+                    goto failed;
+                }
+                entities = grown;
+                capacity = next;
+            }
+            entities[count++] = child;
+            ++seen;
+            child = member->next_sibling;
+        }
+        if (seen != record->children.count)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
+        }
+    }
+    qsort(entities, count, sizeof(*entities), henka_scene_compare_entity_slots);
+    for (index = 1U; index < count; ++index)
+        if (henka_scene_compare_entity_slots(&entities[index - 1U], &entities[index]) == 0)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
+        }
+    *out_entities = entities;
+    *out_count = count;
+    return HENKA_SUCCESS;
+
+failed:
+    henka_free(entities);
+    return result;
 }
 
 static bool henka_scene_parent_chain_allows(
