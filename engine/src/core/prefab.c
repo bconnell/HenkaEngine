@@ -17,8 +17,6 @@
 #include "checked.h"
 #include "../henka_internal.h"
 
-#define HENKA_PREFAB_MAX_HIERARCHY_DEPTH 256U
-
 typedef struct henka_prefab_entry
 {
     henka_prefab_source_id source_id;
@@ -69,6 +67,14 @@ struct henka_prefab_instance
     size_t root_index;
     uint64_t prefab_revision;
 };
+
+static size_t henka_prefab_entity_capacity(void)
+{
+    const size_t scene_capacity = HENKA_SCENE_ENTITY_SLOT_CAPACITY;
+    const size_t format_capacity = scene_capacity < (size_t)INT_MAX ?
+        scene_capacity : (size_t)INT_MAX;
+    return henka_checked_array_maximum(sizeof(henka_prefab_entry), format_capacity);
+}
 
 static bool henka_prefab_transform_equal(
     henka_transform left,
@@ -170,7 +176,8 @@ static bool henka_prefab_is_descendant_or_root(
     henka_entity cursor = candidate;
     size_t depth;
 
-    for (depth = 0U; depth < HENKA_PREFAB_MAX_HIERARCHY_DEPTH; ++depth)
+    /* Parent traversal terminates at the actual active membership bound. */
+    for (depth = 0U; depth < henka_scene_get_entity_count(scene); ++depth)
     {
         henka_entity parent;
 
@@ -240,7 +247,7 @@ henka_result henka_prefab_create_from_scene(
             {
                 return HENKA_ERROR_INVALID_STATE;
             }
-            if (count >= HENKA_MAX_PREFAB_ENTITIES)
+            if (count >= henka_prefab_entity_capacity())
             {
                 return HENKA_ERROR_LIMIT;
             }
@@ -1287,7 +1294,7 @@ static henka_result henka_prefab_allocate_loaded(
     size_t index;
 
     if (out_prefab == NULL || entity_count == 0U ||
-        entity_count > HENKA_MAX_PREFAB_ENTITIES ||
+        entity_count > henka_prefab_entity_capacity() ||
         !henka_checked_size_multiply(
             entity_count, sizeof(henka_prefab_entry), &allocation_size))
     {
@@ -1524,7 +1531,7 @@ henka_result henka_prefab_save_file(
 
     if (prefab == NULL || project_root == NULL || project_root[0] == '\0' ||
         relative_path == NULL || relative_path[0] == '\0' ||
-        prefab->entity_count == 0U || prefab->entity_count > HENKA_MAX_PREFAB_ENTITIES ||
+        prefab->entity_count == 0U || prefab->entity_count > henka_prefab_entity_capacity() ||
         prefab->root_index >= prefab->entity_count || prefab->revision == 0U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1599,6 +1606,13 @@ henka_result henka_prefab_save_file(
     return result;
 }
 
+static int henka_prefab_compare_source_ids(const void* left, const void* right)
+{
+    const henka_prefab_source_id a = *(const henka_prefab_source_id*)left;
+    const henka_prefab_source_id b = *(const henka_prefab_source_id*)right;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
 henka_result henka_prefab_load_file(
     henka_asset_manager* asset_manager,
     henka_shader* inline_material_shader,
@@ -1618,7 +1632,7 @@ henka_result henka_prefab_load_file(
     int integer;
     henka_result result;
     size_t index;
-    size_t other_index;
+    henka_prefab_source_id* source_ids = NULL;
 
     if (out_prefab == NULL)
     {
@@ -1657,7 +1671,7 @@ henka_result henka_prefab_load_file(
             settings, "prefab.next_source_id", &next_source_id) ||
         !henka_prefab_settings_get_int(
             settings, "prefab.entity_count", &integer) || integer <= 0 ||
-        (size_t)integer > HENKA_MAX_PREFAB_ENTITIES ||
+        (size_t)integer > henka_prefab_entity_capacity() ||
         !henka_prefab_settings_get_int(
             settings, "prefab.root_index", &integer) || integer < 0)
     {
@@ -1668,6 +1682,7 @@ henka_result henka_prefab_load_file(
         settings, "prefab.entity_count", 0);
     root_index = (size_t)integer;
     if (root_index >= entity_count ||
+        entity_count > henka_settings_get_entry_count(settings) ||
         !henka_settings_has_key(settings, "prefab.identity"))
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
@@ -1680,6 +1695,54 @@ henka_result henka_prefab_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
+    /* Check declared membership against real mandatory source-id keys
+     * before allocating full entries or resolving external dependencies. */
+    for (index = 0U; index < entity_count; ++index)
+    {
+        char key[128];
+        uint64_t source_id;
+        if (!henka_prefab_make_key(key, sizeof(key), index, "source_id") ||
+            !henka_prefab_settings_get_u64(settings, key, &source_id) ||
+            source_id == HENKA_INVALID_PREFAB_SOURCE_ID || source_id == next_source_id)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
+    }
+    if (entity_count > SIZE_MAX / sizeof(*source_ids))
+    {
+        result = HENKA_ERROR_LIMIT;
+        goto load_cleanup;
+    }
+    source_ids = henka_malloc(entity_count * sizeof(*source_ids));
+    if (source_ids == NULL)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto load_cleanup;
+    }
+    for (index = 0U; index < entity_count; ++index)
+    {
+        char key[128];
+        uint64_t source_id;
+        if (!henka_prefab_make_key(key, sizeof(key), index, "source_id") ||
+            !henka_prefab_settings_get_u64(settings, key, &source_id))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
+        source_ids[index] = (henka_prefab_source_id)source_id;
+    }
+    qsort(source_ids, entity_count, sizeof(*source_ids), henka_prefab_compare_source_ids);
+    for (index = 1U; index < entity_count; ++index)
+    {
+        if (source_ids[index] == source_ids[index - 1U])
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
+    }
+    henka_free(source_ids);
+    source_ids = NULL;
     result = henka_prefab_allocate_loaded(entity_count, &prefab);
     if (result != HENKA_SUCCESS)
     {
@@ -1706,15 +1769,6 @@ henka_result henka_prefab_load_file(
             result = HENKA_ERROR_ASSET_SOURCE;
             goto load_cleanup;
         }
-        for (other_index = 0U; other_index < index; ++other_index)
-        {
-            if (prefab->entries[other_index].source_id ==
-                prefab->entries[index].source_id)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-                goto load_cleanup;
-            }
-        }
         if (prefab->entries[index].parent_index != SIZE_MAX &&
             prefab->entries[index].parent_index >= entity_count)
         {
@@ -1728,22 +1782,12 @@ henka_result henka_prefab_load_file(
             goto load_cleanup;
         }
     }
-    if (next_source_id != HENKA_INVALID_PREFAB_SOURCE_ID)
-    {
-        for (index = 0U; index < entity_count; ++index)
-        {
-            if (prefab->entries[index].source_id == next_source_id)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-                goto load_cleanup;
-            }
-        }
-    }
     *out_prefab = prefab;
     prefab = NULL;
     result = HENKA_SUCCESS;
 
 load_cleanup:
+    henka_free(source_ids);
     henka_prefab_destroy(prefab);
     henka_settings_destroy(settings);
     henka_free(resolved_path);
@@ -2550,7 +2594,7 @@ static henka_result henka_prefab_instance_reconcile_membership(
 
     prefab = instance->prefab;
     if (prefab->entity_count == 0U ||
-        prefab->entity_count > HENKA_MAX_PREFAB_ENTITIES ||
+        prefab->entity_count > henka_prefab_entity_capacity() ||
         prefab->root_index >= prefab->entity_count ||
         instance->root_index >= instance->entity_count)
     {
@@ -3933,9 +3977,8 @@ static henka_result henka_prefab_instantiate_internal(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     if (prefab->entity_count == 0U ||
-        prefab->entity_count > HENKA_MAX_PREFAB_ENTITIES ||
+        prefab->entity_count > henka_prefab_entity_capacity() ||
         prefab->root_index >= prefab->entity_count ||
-        prefab->entity_count > HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         henka_scene_get_entity_count(target_scene) > HENKA_SCENE_ENTITY_SLOT_CAPACITY - prefab->entity_count)
     {
         return HENKA_ERROR_LIMIT;
