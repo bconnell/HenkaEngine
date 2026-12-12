@@ -195,6 +195,9 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
         (void)snprintf(state->native_skin_asset_name,sizeof(state->native_skin_asset_name),"character");
         state->native_clip_confirm_discard=false;
+        state->native_clip_slot_seen=SIZE_MAX;
+        (void)snprintf(state->native_clip_target,sizeof(state->native_clip_target),"2");
+        (void)snprintf(state->native_clip_fade,sizeof(state->native_clip_fade),"250");
         state->native_clip_step=false;
         state->native_clip_mode=HENKA_SKELETAL_CLAMP;
         (void)snprintf(state->native_clip_name,sizeof(state->native_clip_name),"clip");
