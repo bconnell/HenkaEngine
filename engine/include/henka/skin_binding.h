@@ -4,14 +4,19 @@
 #include <henka/skeleton.h>
 #include <henka/authoring_mesh.h>
 
-#define HENKA_SKIN_MAX_INFLUENCES 4U
-
 typedef struct henka_skin_binding henka_skin_binding;
+typedef struct henka_skin_influence
+{
+    uint32_t bone;
+    float weight;
+} henka_skin_influence;
+
+/* Read-only view: caller-owned input arrays are copied on set. Returned
+ * views borrow the binding's storage until its next mutation or destruction. */
 typedef struct henka_skin_weights
 {
     size_t count;
-    uint32_t bone[HENKA_SKIN_MAX_INFLUENCES];
-    float weight[HENKA_SKIN_MAX_INFLUENCES];
+    const henka_skin_influence* influences;
 } henka_skin_weights;
 
 typedef struct henka_skin_brush
@@ -40,8 +45,9 @@ henka_result henka_skin_binding_set_weights(henka_skin_binding* binding,
 henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
     henka_authoring_vertex_id vertex,henka_skin_weights* out);
 /* Rest-space radial brush. Smoothstep falloff blends the selected bone
- * toward target [0,1] with strength [0,1]. At most four influences remain;
- * ties in pruning use bone index. Cannot remove a vertex's only influence
+ * toward target [0,1] with strength [0,1]. Positive influences are retained
+ * up to the actual rig membership; there is no fixed pruning quota.
+ * Cannot remove a vertex's only influence
  * without another bone to absorb the released weight. Entire dab is atomic. */
 henka_result henka_skin_binding_paint(henka_skin_binding* binding,
     const henka_skin_brush* brush,size_t* out_changed_vertices);
@@ -55,9 +61,13 @@ typedef struct henka_skin_weight_history_info
 {
     size_t undo_steps;
     size_t redo_steps;
+    /* Pointer/delta storage; shared influence blocks are counted separately. */
     size_t payload_bytes;
     size_t metadata_bytes;
     size_t pending_snapshot_bytes;
+    /* Actual owned influence-block allocation bytes, including live,
+     * committed history and pending snapshots, counted once per block. */
+    size_t influence_block_bytes;
 } henka_skin_weight_history_info;
 henka_skin_weight_history_info henka_skin_binding_get_weight_history_info(const henka_skin_binding* binding);
 /* Explicitly releases committed history, retaining current weights.
@@ -79,7 +89,7 @@ henka_result henka_skin_binding_redo_weights(henka_skin_binding* binding);
 henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
     const henka_skeleton_pose* pose,henka_authoring_mesh** out);
 
-/* Self-contained HSKN v1 asset: exact rest HAMS mesh, rigid rig and
+/* Self-contained HSKN v1/v2 asset: exact rest HAMS mesh, rigid rig and
  * stable-ID influences. Save atomically publishes a complete file.
  * Load requires an empty output and assigns it only on success.
  * Paths are trusted caller-selected asset paths. */
