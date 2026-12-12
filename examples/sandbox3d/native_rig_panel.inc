@@ -186,6 +186,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         state->native_rig_object=object;
         state->native_rig_owner=entity;state->native_rig_revision=revision;
         state->native_rig_joint=0U;state->native_rig_confirm_unbind=false;
+        state->native_skin_confirm_clear_history=false;
         state->native_rig_viewport_select=false;
         state->native_skin_viewport_paint=false;
         state->native_skin_stroke_active=false;
@@ -223,6 +224,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     {
         state->native_rig_expanded=!state->native_rig_expanded;
         state->native_rig_confirm_unbind=false;
+        state->native_skin_confirm_clear_history=false;
         if (!state->native_rig_expanded) {state->native_rig_viewport_select=false;state->native_skin_viewport_paint=false;state->native_skin_stroke_active=false;}
     }
     if (!state->native_rig_expanded && !preview) return;
@@ -295,6 +297,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
             if (!state->native_rig_confirm_unbind) state->native_rig_confirm_unbind=true;
             else
             {
+                state->native_skin_confirm_clear_history=false;
                 const henka_result r=sandbox3d_authoring_object_unbind_skin(object);
                 sandbox3d_rig_result(state,"Unbind",r);
                 state->native_rig_confirm_unbind=false;
@@ -461,6 +464,35 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         }
         return;
     }
+    const henka_skin_weight_history_info history=henka_skin_binding_get_weight_history_info(binding);
+    char history_label[128];
+    (void)snprintf(history_label,sizeof(history_label),"Weights: %zu undo / %zu redo",
+        history.undo_steps,history.redo_steps);
+    sandbox3d_rig_label(state,viewport,history_label);
+    (void)snprintf(history_label,sizeof(history_label),"History %.2f MiB; active edit %.2f MiB",
+        ((double)history.payload_bytes+(double)history.metadata_bytes)/(1024.0*1024.0),
+        (double)history.pending_snapshot_bytes/(1024.0*1024.0));
+    sandbox3d_rig_label(state,viewport,history_label);
+    if (!henka_skin_binding_weight_edit_active(binding) &&
+        (history.undo_steps || history.redo_steps || history.metadata_bytes))
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_skin_clear_history",
+            state->native_skin_confirm_clear_history?"Confirm Clear Weight History":"Clear Weight History"))
+        {
+            if (state->native_skin_confirm_clear_history)
+            {
+                state->native_skin_confirm_clear_history=false;
+                sandbox3d_rig_result(state,"Clear weight history",
+                    sandbox3d_authoring_object_clear_weight_history(object));
+            }
+            else state->native_skin_confirm_clear_history=true;
+            return;
+        }
+        if (state->native_skin_confirm_clear_history &&
+            sandbox3d_rig_button(state,viewport,"native_skin_keep_history","Keep Weight History"))
+            state->native_skin_confirm_clear_history=false;
+    }
+    else state->native_skin_confirm_clear_history=false;
     if (henka_skin_binding_can_undo_weights(binding) &&
         sandbox3d_rig_button(state,viewport,"native_skin_undo","Undo Weight Edit"))
     {
