@@ -1,5 +1,6 @@
 #include <henka/skin_binding.h>
 #include <henka/memory.h>
+#include <henka/resources.h>
 #include "authoring_mesh_stream.h"
 #include "../core/persistence_stream.h"
 #include "../core/checked.h"
@@ -48,6 +49,7 @@ struct henka_skin_binding
     skin_spatial_entry* spatial;
     size_t spatial_count;
     unsigned spatial_axis;
+    unsigned spatial_axes;
     bool edit_active;
     skin_weight_history_entry pending;
     skin_weight_history_entry* history;
@@ -265,7 +267,23 @@ static void skin_spatial_build(henka_skin_binding* binding)
     unsigned axis=0U;
     for (unsigned i=1U;i<3U;++i)
         if (high[i]-low[i]>high[axis]-low[axis]) axis=i;
-    skin_spatial_entry* index=henka_malloc(count*sizeof(*index));
+    /* Additional axes are optional acceleration, never an asset limit.
+     * Unknown pressure or failed allocation retains the cheaper path. */
+    unsigned axes=1U;
+    skin_spatial_entry* index=NULL;
+    size_t entries,bytes;
+    henka_system_resources resources={0};
+    uint64_t available=0U;
+    if (henka_checked_size_multiply(count,3U,&entries) &&
+        henka_checked_size_multiply(entries,sizeof(*index),&bytes) &&
+        henka_system_resources_query(&resources)==HENKA_SUCCESS &&
+        henka_system_resources_working_bytes(&resources,0U,&available) &&
+        (uint64_t)bytes<=available)
+    {
+        index=henka_malloc(bytes);
+        if (index) axes=3U;
+    }
+    if (!index) index=henka_malloc(count*sizeof(*index));
     if (!index) return; /* Preserve exact low-memory scan path. */
     size_t written=0U;
     for (size_t i=0U;i<binding->capacity;++i)
@@ -274,22 +292,28 @@ static void skin_spatial_build(henka_skin_binding* binding)
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
         const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(binding->rest,id);
         if (!v || written==count) {henka_free(index);return;}
-        index[written++]=(skin_spatial_entry){skin_axis(v->position,axis),i};
+        for (unsigned a=0U;a<axes;++a)
+            index[(size_t)a*count+written]=(skin_spatial_entry){
+                skin_axis(v->position,axes==3U?a:axis),i};
+        ++written;
     }
     if (written!=count) {henka_free(index);return;}
-    qsort(index,count,sizeof(*index),skin_spatial_compare);
+    for (unsigned a=0U;a<axes;++a)
+        qsort(index+(size_t)a*count,count,sizeof(*index),skin_spatial_compare);
     binding->spatial=index;
     binding->spatial_count=count;
     binding->spatial_axis=axis;
+    binding->spatial_axes=axes;
 }
 
-static size_t skin_spatial_bound(const henka_skin_binding* binding,double value,bool upper)
+static size_t skin_spatial_bound(const skin_spatial_entry* index,size_t count,
+    double value,bool upper)
 {
-    size_t low=0U,high=binding->spatial_count;
+    size_t low=0U,high=count;
     while (low<high)
     {
         const size_t middle=low+(high-low)/2U;
-        const double coordinate=binding->spatial[middle].coordinate;
+        const double coordinate=index[middle].coordinate;
         if (coordinate<value || (upper && coordinate==value)) low=middle+1U;
         else high=middle;
     }
@@ -619,15 +643,26 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
     size_t changed=0U;
     const double radius2=(double)brush->radius*brush->radius;
     size_t begin=0U,end=binding->capacity;
-    if (binding->spatial)
+    const skin_spatial_entry* selected_index=NULL;
+    for (unsigned a=0U;a<binding->spatial_axes;++a)
     {
-        const double center=skin_axis(brush->center,binding->spatial_axis);
-        begin=skin_spatial_bound(binding,center-(double)brush->radius,false);
-        end=skin_spatial_bound(binding,center+(double)brush->radius,true);
+        const skin_spatial_entry* index=binding->spatial+(size_t)a*binding->spatial_count;
+        const unsigned axis=binding->spatial_axes==3U?a:binding->spatial_axis;
+        const double center=skin_axis(brush->center,axis);
+        const size_t low=skin_spatial_bound(index,binding->spatial_count,
+            center-(double)brush->radius,false);
+        const size_t high=skin_spatial_bound(index,binding->spatial_count,
+            center+(double)brush->radius,true);
+        if (!selected_index || high-low<end-begin)
+        {
+            selected_index=index;
+            begin=low;
+            end=high;
+        }
     }
     for (size_t entry=begin;entry<end && r==HENKA_SUCCESS;++entry)
     {
-        const size_t i=binding->spatial?binding->spatial[entry].slot:entry;
+        const size_t i=selected_index?selected_index[entry].slot:entry;
         henka_authoring_vertex_id id;
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
         const henka_vec3 p=henka_authoring_mesh_get_vertex(binding->rest,id)->position;
