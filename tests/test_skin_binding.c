@@ -592,12 +592,17 @@ static bool test_spatial_brush_equivalence(void)
     henka_skeleton rig={0};
     henka_authoring_mesh* mesh=NULL;
     henka_skin_binding* indexed=NULL,*fallback=NULL;
-    henka_authoring_vertex_id ids[3],hole,edge,inside;
+    henka_authoring_vertex_id ids[3],hole,edge,inside,off_axis[6];
     CHECK(make_skeleton(&rig,3U) && make_source(&mesh,ids));
     CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,20,0},(henka_vec2){0,0},0U,&hole)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,50,0},(henka_vec2){0,0},0U,&edge)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,49,0},(henka_vec2){0,0},0U,&inside)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_remove_vertex(mesh,hole)==HENKA_SUCCESS);
+    /* The widest axis is Y, but these same-Y vertices can be excluded
+     * by the X slab when multi-axis acceleration is available. */
+    for (size_t i=0U;i<6U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){20.0f+(float)i,49,0},
+            (henka_vec2){0,0},0U,&off_axis[i])==HENKA_SUCCESS);
     const size_t before=henka_memory_get_allocation_count();
     CHECK(henka_skin_binding_create(mesh,&rig,3U,&indexed)==HENKA_SUCCESS);
     const size_t indexed_allocations=henka_memory_get_allocation_count()-before;
@@ -621,7 +626,8 @@ static bool test_spatial_brush_equivalence(void)
     size_t a=0U,b=0U;
     CHECK(henka_skin_binding_paint(indexed,&brush,&a)==HENKA_SUCCESS && a==1U);
     CHECK(henka_skin_binding_paint(fallback,&brush,&b)==HENKA_SUCCESS && b==a);
-    const henka_authoring_vertex_id live[]={ids[0],ids[1],ids[2],edge,inside};
+    const henka_authoring_vertex_id live[]={ids[0],ids[1],ids[2],edge,inside,
+        off_axis[0],off_axis[1],off_axis[2],off_axis[3],off_axis[4],off_axis[5]};
     for (size_t i=0U;i<sizeof(live)/sizeof(live[0]);++i)
     {
         henka_skin_weights wa,wb;
