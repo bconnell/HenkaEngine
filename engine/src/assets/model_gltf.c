@@ -1508,10 +1508,26 @@ static bool henka_gltf_parse_scene_materials(
     int material_index)
 {
     if (material_index < 0) return true;
-    if ((size_t)material_index >= HENKA_MODEL_MAX_SCENE_ITEMS) return false;
+    if (scene->materials == NULL)
+    {
+        const char* materials;
+        const char* materials_end;
+        size_t count;
+        if (!henka_gltf_find_member(context->json, context->json + context->json_size,
+                "materials", &materials, &materials_end) ||
+            !henka_gltf_array_count(materials, materials_end, &count) ||
+            !henka_gltf_table_count_is_valid(count, sizeof(*scene->materials)) ||
+            (size_t)material_index >= count) return false;
+        scene->materials = henka_calloc(count, sizeof(*scene->materials));
+        scene->material_present = henka_calloc(count, sizeof(*scene->material_present));
+        if (scene->materials == NULL || scene->material_present == NULL) return false;
+        scene->material_capacity = count;
+    }
+    if ((size_t)material_index >= scene->material_capacity) return false;
     if (scene->material_present[material_index]) return true;
     scene->material_present[material_index] = true;
-    if ((size_t)(material_index + 1) > scene->material_count) scene->material_count = (size_t)material_index + 1U;
+    if ((size_t)material_index + 1U > scene->material_count)
+        scene->material_count = (size_t)material_index + 1U;
     if (!henka_gltf_parse_material(context, primitive, primitive_end, &scene->materials[material_index])) return false;
     return true;
 }
@@ -2301,6 +2317,8 @@ void henka_model_scene_data_destroy(henka_model_scene_data* scene)
     for (index = 0U; index < scene->node_count; ++index) henka_free(scene->nodes[index].name);
     for (index = 0U; index < scene->camera_count; ++index) henka_free(scene->cameras[index].name);
     for (index = 0U; index < scene->light_count; ++index) henka_free(scene->lights[index].name);
+    henka_free(scene->materials);
+    henka_free(scene->material_present);
     henka_free(scene->primitives);
     henka_free(scene->nodes);
     henka_free(scene->cameras);
