@@ -4033,6 +4033,50 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_weight_stroke_samples(
+    henka_vec2 previous, henka_vec2 current, bool initial,
+    henka_vec2 points[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES], size_t* count)
+{
+    if (points == NULL || count == NULL ||
+        !isfinite(previous.x) || !isfinite(previous.y) ||
+        !isfinite(current.x) || !isfinite(current.y))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    if (initial)
+    {
+        points[0] = current;
+        *count = 1U;
+        return HENKA_SUCCESS;
+    }
+
+    /* Promote before subtraction; finite float endpoints may differ by
+     * more than FLT_MAX. No integer conversion precedes the cap. */
+    const double dx = (double)current.x - (double)previous.x;
+    const double dy = (double)current.y - (double)previous.y;
+    const double distance = sqrt(dx * dx + dy * dy);
+    if (distance < 4.0)
+    {
+        *count = 0U;
+        return HENKA_SUCCESS;
+    }
+
+    const double requested = ceil(distance / 4.0);
+    const size_t samples = requested >= (double)SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES
+        ? SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES : (size_t)requested;
+    for (size_t i = 0U; i + 1U < samples; ++i)
+    {
+        const double t = (double)(i + 1U) / (double)samples;
+        points[i] = (henka_vec2){
+            (float)((double)previous.x + dx * t),
+            (float)((double)previous.y + dy * t)};
+    }
+    points[samples - 1U] = current;
+    *count = samples;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed)
 {
