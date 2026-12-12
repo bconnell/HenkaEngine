@@ -14,7 +14,6 @@
 #include "../core/checked.h"
 
 #define HENKA_MAX_GLTF_SOURCE_BYTES ((size_t)67108864U)
-#define HENKA_MAX_GLTF_ARRAY_ITEMS 256U
 #define HENKA_MAX_GLTF_JSON_DEPTH 32U
 
 typedef struct henka_gltf_buffer
@@ -49,11 +48,11 @@ typedef struct henka_gltf_context
     const unsigned char* glb_binary;
     size_t glb_binary_size;
     char* base_directory;
-    henka_gltf_buffer buffers[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_buffer* buffers;
     size_t buffer_count;
-    henka_gltf_buffer_view views[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_buffer_view* views;
     size_t view_count;
-    henka_gltf_accessor accessors[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_accessor* accessors;
     size_t accessor_count;
 } henka_gltf_context;
 
@@ -323,6 +322,89 @@ static bool henka_gltf_array_item(
     }
 }
 
+/* The large metadata tables use a forward iterator instead of rescanning
+ * from the beginning for every record. End of array is a successful NULL
+ * item; malformed input is a distinct failure. */
+static bool henka_gltf_array_begin(
+    const char* array,
+    const char* array_end,
+    const char** out_cursor)
+{
+    const char* cursor;
+    if (array == NULL || array_end == NULL || out_cursor == NULL || array >= array_end)
+        return false;
+    cursor = henka_gltf_skip_space(array, array_end);
+    if (cursor >= array_end || *cursor != '[') return false;
+    *out_cursor = cursor + 1;
+    return true;
+}
+
+static bool henka_gltf_array_next(
+    const char** cursor,
+    const char* array_end,
+    const char** out_item,
+    const char** out_item_end)
+{
+    const char* item;
+    const char* item_end;
+    const char* next;
+    if (cursor == NULL || *cursor == NULL || array_end == NULL ||
+        out_item == NULL || out_item_end == NULL || *cursor >= array_end) return false;
+    *out_item = NULL;
+    *out_item_end = NULL;
+    item = henka_gltf_skip_space(*cursor, array_end);
+    if (item >= array_end) return false;
+    if (*item == ']')
+    {
+        if (item + 1 != array_end) return false;
+        *cursor = array_end;
+        return true;
+    }
+    if (!henka_gltf_value_end(item, array_end, &item_end) || item_end <= item)
+        return false;
+    next = henka_gltf_skip_space(item_end, array_end);
+    if (next >= array_end) return false;
+    if (*next == ',')
+    {
+        next = henka_gltf_skip_space(next + 1, array_end);
+        if (next >= array_end || *next == ']') return false;
+    }
+    else if (*next != ']') return false;
+    *cursor = next;
+    *out_item = item;
+    *out_item_end = item_end;
+    return true;
+}
+
+static bool henka_gltf_array_count(
+    const char* array,
+    const char* array_end,
+    size_t* out_count)
+{
+    const char* cursor;
+    const char* item;
+    const char* item_end;
+    size_t count = 0U;
+    if (out_count == NULL || !henka_gltf_array_begin(array, array_end, &cursor))
+        return false;
+    for (;;)
+    {
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end)) return false;
+        if (item == NULL) break;
+        if (!henka_checked_size_add(count, 1U, &count)) return false;
+    }
+    *out_count = count;
+    return true;
+}
+
+/* Table references use nonnegative signed int indices; allocations must
+ * additionally fit size_t. This is not an asset-count policy quota. */
+static bool henka_gltf_table_count_is_valid(size_t count, size_t element_size)
+{
+    return count > 0U && count - 1U <= (size_t)INT_MAX &&
+        element_size > 0U && count <= SIZE_MAX / element_size;
+}
+
 static bool henka_gltf_number(const char* value, const char* value_end, double* out_number)
 {
     char buffer[96];
@@ -582,6 +664,9 @@ static void henka_gltf_context_destroy(henka_gltf_context* context)
     size_t index;
     if (context == NULL) return;
     for (index = 0U; index < context->buffer_count; ++index) henka_free(context->buffers[index].owned_data);
+    henka_free(context->buffers);
+    henka_free(context->views);
+    henka_free(context->accessors);
     henka_free(context->json);
     henka_free(context->base_directory);
     memset(context, 0, sizeof(*context));
@@ -593,16 +678,25 @@ static bool henka_gltf_parse_buffers(henka_gltf_context* context)
     const char* array_end;
     const char* item;
     const char* item_end;
+    const char* cursor;
+    size_t count;
     size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "buffers", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "buffers", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->buffers)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->buffers = henka_calloc(count, sizeof(*context->buffers));
+    if (context->buffers == NULL) return false;
+    context->buffer_count = count;
+    for (index = 0U; index < count; ++index)
     {
         size_t expected_size;
         char uri[HENKA_MAX_ASSET_PATH_BYTES];
         const char* uri_end;
         size_t uri_length;
-        context->buffer_count = index + 1U;
-        if (!henka_gltf_member_size(item, item_end, "byteLength", &expected_size) || expected_size > HENKA_MAX_GLTF_SOURCE_BYTES) return false;
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL ||
+            !henka_gltf_member_size(item, item_end, "byteLength", &expected_size) ||
+            expected_size > HENKA_MAX_GLTF_SOURCE_BYTES) return false;
         context->buffers[index].data = NULL;
         context->buffers[index].size = 0U;
         context->buffers[index].owned_data = NULL;
@@ -637,18 +731,26 @@ static bool henka_gltf_parse_buffers(henka_gltf_context* context)
         else return false;
         if (context->buffers[index].data == NULL || context->buffers[index].size < expected_size) return false;
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->buffer_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_parse_views(henka_gltf_context* context)
 {
-    const char* array; const char* array_end; const char* item; const char* item_end; size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "bufferViews", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    const char* array; const char* array_end; const char* item; const char* item_end;
+    const char* cursor;
+    size_t count;
+    size_t index;
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "bufferViews", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->views)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->views = henka_calloc(count, sizeof(*context->views));
+    if (context->views == NULL) return false;
+    context->view_count = count;
+    for (index = 0U; index < count; ++index)
     {
         henka_gltf_buffer_view* view = &context->views[index];
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL) return false;
         view->buffer = -1; view->byte_offset = 0U; view->byte_stride = 0U;
         if (!henka_gltf_member_int(item, item_end, "buffer", &view->buffer) ||
             !henka_gltf_member_size(item, item_end, "byteLength", &view->byte_length) ||
@@ -659,9 +761,7 @@ static bool henka_gltf_parse_views(henka_gltf_context* context)
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "byteStride", &value, &value_end) && !henka_gltf_size_number(value, value_end, &view->byte_stride)) return false; }
         if (view->byte_stride > 0U && (view->byte_stride < 1U || view->byte_stride > 256U)) return false;
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->view_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_accessor_span_is_valid(
@@ -695,13 +795,23 @@ static bool henka_gltf_accessor_span_is_valid(
 
 static bool henka_gltf_parse_accessors(henka_gltf_context* context)
 {
-    const char* array; const char* array_end; const char* item; const char* item_end; size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "accessors", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    const char* array; const char* array_end; const char* item; const char* item_end;
+    const char* cursor;
+    size_t count;
+    size_t index;
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "accessors", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->accessors)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->accessors = henka_calloc(count, sizeof(*context->accessors));
+    if (context->accessors == NULL) return false;
+    context->accessor_count = count;
+    for (index = 0U; index < count; ++index)
     {
         henka_gltf_accessor* accessor = &context->accessors[index];
         size_t accessor_count;
         char type[16]; const char* type_value; const char* type_end;
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL) return false;
         accessor->buffer_view = -1; accessor->byte_offset = 0U; accessor->normalized = false;
         /* Sparse accessors require applying index/value patches before any
          * attribute is read. Rejecting them is safer than rendering a valid
@@ -732,9 +842,7 @@ static bool henka_gltf_parse_accessors(henka_gltf_context* context)
                     view, accessor->byte_offset, accessor->count, element_size)) return false;
         }
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->accessor_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_accessor_address(
@@ -1227,6 +1335,7 @@ static bool henka_gltf_parse_material(
 static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_model_data* out_model)
 {
     const char* meshes; const char* meshes_end; const char* mesh; const char* mesh_end; const char* primitives; const char* primitives_end; size_t primitive_index; henka_gltf_builder builder;
+    const char* primitive_cursor;
     bool first_has_material; int first_material_index;
     memset(&builder, 0, sizeof(builder));
     if (!henka_gltf_validate_extensions(context) || !henka_gltf_parse_buffers(context) ||
@@ -1251,9 +1360,21 @@ static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_
         }
         out_model->has_material = true;
     }
-    for (primitive_index = 0U; primitive_index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(primitives, primitives_end, primitive_index, &mesh, &mesh_end); ++primitive_index)
+    if (!henka_gltf_array_begin(primitives, primitives_end, &primitive_cursor))
+    {
+        henka_model_data_destroy(out_model);
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (;;)
     {
         bool has_material; int material_index;
+        if (!henka_gltf_array_next(&primitive_cursor, primitives_end, &mesh, &mesh_end))
+        {
+            henka_free(builder.vertices);
+            henka_model_data_destroy(out_model);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (mesh == NULL) break;
         if (!henka_gltf_primitive_material_index(mesh, mesh_end, &has_material, &material_index) ||
             has_material != first_has_material || (has_material && material_index != first_material_index))
         {
