@@ -260,3 +260,5 @@ HSKN v1 embeds the validated HAMS mesh, ordered rest rig and exact stable-ID wei
 Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly labeled stale rest snapshot, and instantiate a separately owned scene-connected character with its restored rig and weights. Source-level regression exercises independent imported deformation and the non-baking save path. Native execution, asset-browser/manifest/Scene Document integration, production animation libraries and graphical acceptance remain pending.
 
 - Character viewport: implemented posed/rest bone segment evaluation, explicit X-ray bone display and nearest-segment selection with scoped input ownership. Numeric local editing remains the manipulation authority; drag gizmos and native graphical validation remain outstanding.
+
+- Character weights: added exact-hit rest mesh ray brush bridge, movement-spaced viewport drag dabs, mutually exclusive input modes, and bounded selected-bone weight markers. Whole-stroke history, dense surface visualization, and native acceptance remain outstanding.
