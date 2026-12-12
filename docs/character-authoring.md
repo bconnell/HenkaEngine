@@ -250,3 +250,25 @@ scheduling for very expensive solves remain outstanding. The existing
 rigid hierarchy and rotation constraints are unchanged. Native regression
 source exercises high effort, one-pass exhaustion, continued refinement,
 convergence, and invalid-request preservation.
+
+### Lossless queued weight stroke scheduling
+
+The earlier 16-sample frame cap and long-segment coarsening are superseded.
+Captured screen segments enter a checked, dynamically growing FIFO with
+camera, viewport and brush parameters. Samples are generated lazily at
+intervals no larger than the selected spacing, including each endpoint;
+no full sample array or fixed sample count is required. The editor exposes
+spacing and a separate measured work time per frame. Defaults of four pixels
+and four milliseconds are editable starting choices, not capability ceilings.
+Faster processing completes more samples in a time slice; slower processing
+retains pending segments across frames. Release drains the captured input
+before committing one undo step. Escape or lost ownership with pending work
+rolls back the transaction instead of silently accepting a partial stroke.
+Camera changes close capture without connecting incompatible projections;
+a changed object transform cancels rather than misapplying queued rays.
+A new stroke waits until the prior transaction finishes. The scheduler
+cannot interrupt a single expensive ray/brush operation; spatial acceleration,
+measured frame-time acceptance, depth-aware picking and native interactive
+validation remain outstanding. Regression source covers all 125 samples of
+a 500-pixel segment, subpixel resolution, FIFO wrap and growth, preserved
+capture state, allocation failure and representation errors.
