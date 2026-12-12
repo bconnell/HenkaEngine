@@ -108,6 +108,13 @@ typedef struct henka_authoring_uv_harmonic_report
 henka_result henka_authoring_mesh_unwrap_harmonic(
     henka_authoring_mesh* mesh,henka_authoring_face_id seed,float padding,
     henka_authoring_uv_harmonic_report* out_report);
+/* Move one face corner, or both endpoints of its outgoing edge. Welded
+ * movement follows UV-continuous incident edges; split moves only the seed
+ * corner(s) and marks their affected shared edges as explicit seams.
+ * Coordinates may leave the unit tile. No geometric topology is changed. */
+henka_result henka_authoring_mesh_move_uv_component(
+    henka_authoring_mesh* mesh,henka_authoring_face_id face_id,size_t corner,
+    bool edge,bool split,henka_vec2 offset,size_t* out_moved);
 bool henka_authoring_mesh_face_uvs_are_finite(
     const henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);
