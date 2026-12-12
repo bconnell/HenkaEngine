@@ -1,4 +1,5 @@
 #include <henka/skeleton_asset.h>
+#include "skeleton_asset_stream.h"
 
 #include <float.h>
 #include <stdio.h>
@@ -153,4 +154,63 @@ henka_result henka_skeleton_load_file(const char* path,henka_skeleton* out)
     if (r==HENKA_SUCCESS) r=henka_skeleton_read_settings(settings,out);
     henka_settings_destroy(settings);
     return r;
+}
+
+/* The stream contains an eight-digit count followed by length-prefixed names
+ * and the existing fixed-width rest records. No native structure is persisted. */
+henka_result henka_skeleton_write_asset_stream(const henka_skeleton* skeleton, FILE* file)
+{
+    if (!file || !skeleton_asset_platform() || !henka_skeleton_validate(skeleton) ||
+        !skeleton->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_palette palette;
+    henka_result result = henka_skeleton_evaluate(skeleton,NULL,&palette);
+    if (result != HENKA_SUCCESS) return result;
+    char word[8];
+    skeleton_asset_hex(word,(uint32_t)skeleton->count);
+    if (fwrite(word,1U,sizeof(word),file)!=sizeof(word)) return HENKA_ERROR_ASSET_SOURCE;
+    for (size_t i=0U;i<skeleton->count;++i)
+    {
+        const henka_skeleton_bone* bone=&skeleton->bones[i];
+        const size_t length=strlen(bone->name);
+        char record[SKELETON_RECORD_BYTES];
+        skeleton_asset_hex(word,(uint32_t)length);
+        skeleton_asset_record(bone,record);
+        if (fwrite(word,1U,sizeof(word),file)!=sizeof(word) ||
+            fwrite(bone->name,1U,length,file)!=length ||
+            fwrite(record,1U,sizeof(record)-1U,file)!=sizeof(record)-1U)
+            return HENKA_ERROR_ASSET_SOURCE;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeleton_read_asset_stream(FILE* file, henka_skeleton* out)
+{
+    if (!file || !out || !skeleton_asset_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    char word[8];
+    uint32_t count;
+    if (fread(word,1U,sizeof(word),file)!=sizeof(word) ||
+        !skeleton_asset_unhex(word,&count) || !count || count>HENKA_SKELETON_MAX_BONES)
+        return HENKA_ERROR_ASSET_SOURCE;
+    henka_skeleton candidate={0};
+    candidate.count=count;
+    for (size_t i=0U;i<candidate.count;++i)
+    {
+        uint32_t length;
+        henka_skeleton_bone* bone=&candidate.bones[i];
+        char record[SKELETON_RECORD_BYTES];
+        if (fread(word,1U,sizeof(word),file)!=sizeof(word) ||
+            !skeleton_asset_unhex(word,&length) || !length || length>=sizeof(bone->name) ||
+            fread(bone->name,1U,length,file)!=length || memchr(bone->name,'\0',length) ||
+            fread(record,1U,sizeof(record)-1U,file)!=sizeof(record)-1U)
+            return HENKA_ERROR_ASSET_SOURCE;
+        bone->name[length]='\0';
+        record[sizeof(record)-1U]='\0';
+        if (!skeleton_asset_parse(record,bone)) return HENKA_ERROR_ASSET_SOURCE;
+    }
+    henka_skeleton_palette palette;
+    if (henka_skeleton_evaluate(&candidate,NULL,&palette)!=HENKA_SUCCESS)
+        return HENKA_ERROR_ASSET_SOURCE;
+    *out=candidate;
+    return HENKA_SUCCESS;
 }
