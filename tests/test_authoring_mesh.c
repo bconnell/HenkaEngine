@@ -17015,7 +17015,15 @@ static bool test_expandable_material_tables(void)
         ok=result==HENKA_ERROR_OUT_OF_MEMORY && denied==HENKA_AUTHORING_INVALID_ID &&
             henka_authoring_mesh_get_material_slot_count(mesh)==(size_t)workload+1U;
     }
-    if (ok) {file=tmpfile();ok=file!=NULL;}
+    if (ok)
+    {
+#ifdef _WIN32
+        if (tmpfile_s(&file)!=0) file=NULL;
+#else
+        file=tmpfile();
+#endif
+        ok=file!=NULL;
+    }
     if (ok) ok=henka_authoring_mesh_write_stream(mesh,file)==HENKA_SUCCESS &&
         fflush(file)==0 && fseek(file,0L,SEEK_SET)==0 &&
         henka_authoring_mesh_read_stream_new(file,true,&loaded)==HENKA_SUCCESS;
@@ -17028,7 +17036,15 @@ static bool test_expandable_material_tables(void)
     file=NULL;
     henka_authoring_mesh_destroy(loaded);loaded=NULL;
     /* A hostile declaration must not cause a huge table allocation. */
-    if (ok) {file=tmpfile();ok=file!=NULL;}
+    if (ok)
+    {
+#ifdef _WIN32
+        if (tmpfile_s(&file)!=0) file=NULL;
+#else
+        file=tmpfile();
+#endif
+        ok=file!=NULL;
+    }
     if (ok) ok=fwrite("HAMS",4U,1U,file)==1U && test_write_u32(file,8U) &&
         test_write_u32(file,3U) && test_write_u32(file,3U) &&
         test_write_u32(file,1U) && test_write_u32(file,3U) &&
