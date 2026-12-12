@@ -119,9 +119,108 @@ static henka_result physics_mesh_box_group(const henka_physics_body_state* body,
     return physics_contact_groups_offer(groups,&witness,&empty);
 }
 
+/* Suppress only a sphere's redundant interior-edge witness if a
+ * uniquely adjacent coplanar face supplies a real face contact.
+ * Boundary vertices, nonmanifold edges, unwelded geometry and creases
+ * keep their original collision witnesses. */
+static henka_result physics_mesh_redundant_sphere_edge(const henka_physics_body_state* mesh,
+    const physics_ccd_shape* shape,uint32_t index,const double triangle[3][3],
+    const double normal[3],const double point[3],size_t* budget,bool* redundant)
+{
+    *redundant=false;
+    if (shape->extent[1]!=0 || physics_mesh_face_aligned(triangle,normal)) return HENKA_SUCCESS;
+    const uint32_t* indices=mesh->collider.data.triangle_mesh.indices;
+    size_t edge=SIZE_MAX;
+    for (size_t i=0;i<3U;++i)
+    {
+        double d[3],p[3];
+        for (size_t k=0;k<3U;++k)
+        {
+            d[k]=triangle[(i+1U)%3U][k]-triangle[i][k];
+            p[k]=point[k]-triangle[i][k];
+        }
+        const double length=physics_ccd_dot(d,d);
+        if (!(length>0) || !isfinite(length)) continue;
+        const double t=physics_ccd_dot(p,d)/length;
+        if (t<=1e-6 || t>=1-1e-6) continue;
+        double residual[3];
+        for (size_t k=0;k<3U;++k) residual[k]=p[k]-t*d[k];
+        if (physics_ccd_dot(residual,residual)<=1e-12*fmin(1.0,length))
+        {edge=i;break;}
+    }
+    if (edge==SIZE_MAX) return HENKA_SUCCESS;
+    const uint32_t u=indices[index+edge],v=indices[index+(edge+1U)%3U];
+    uint32_t neighbor=UINT32_MAX;
+    for (uint32_t i=0;i<mesh->collider.data.triangle_mesh.index_count;i+=3U)
+    {
+        if (i==index) continue;
+        if (!*budget) return HENKA_ERROR_LIMIT;
+        --*budget;
+        bool has_u=false,has_v=false;
+        for (size_t k=0;k<3U;++k)
+        {
+            has_u|=indices[i+k]==u;
+            has_v|=indices[i+k]==v;
+        }
+        if (has_u && has_v)
+        {
+            if (neighbor!=UINT32_MAX) return HENKA_SUCCESS;
+            neighbor=i;
+        }
+    }
+    if (neighbor==UINT32_MAX) return HENKA_SUCCESS;
+    double other[3][3];
+    if (!henka_physics_triangle_mesh_world_triangle(mesh,neighbor,other))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    double e[3],left[3],right[3],face[3],adjacent[3];
+    size_t third=SIZE_MAX;
+    for (size_t i=0;i<3U;++i)
+        if (indices[neighbor+i]!=u && indices[neighbor+i]!=v) third=i;
+    if (third==SIZE_MAX) return HENKA_SUCCESS;
+    for (size_t k=0;k<3U;++k)
+    {
+        e[k]=triangle[(edge+1U)%3U][k]-triangle[edge][k];
+        left[k]=triangle[(edge+2U)%3U][k]-triangle[edge][k];
+        right[k]=other[third][k]-triangle[edge][k];
+    }
+    physics_ccd_cross(e,left,face);
+    physics_ccd_cross(e,right,adjacent);
+    const double f=hypot(hypot(face[0],face[1]),face[2]);
+    const double g=hypot(hypot(adjacent[0],adjacent[1]),adjacent[2]);
+    if (!(f>0) || !(g>0) || !isfinite(f) || !isfinite(g)) return HENKA_SUCCESS;
+    for (size_t k=0;k<3U;++k) {face[k]/=f;adjacent[k]/=g;}
+    /* Opposite sides of the shared edge, essentially identical planes.
+     * Do not weld a fold or overlapping triangles. */
+    if (physics_ccd_dot(face,adjacent)>-1+1e-12 ||
+        fabs(physics_ccd_dot(face,right))>1e-8) return HENKA_SUCCESS;
+    const double delta[3]={0,0,0};
+    bool hit;
+    double fraction,n[3],p[3],penetration;
+    const henka_result cast=physics_ccd_round_triangle(shape,other,delta,
+        PHYSICS_MESH_CONTACT_SKIN,&hit,&fraction,n,p,&penetration);
+    if (cast!=HENKA_SUCCESS || !hit) return cast;
+    if (fabs(physics_ccd_dot(face,n))<1-1e-12) return HENKA_SUCCESS;
+    /* Require the replacement witness to lie strictly inside the
+     * neighboring triangle, away from its own exterior edges. */
+    double ab[3],ac[3],ap[3];
+    for (size_t k=0;k<3U;++k)
+    {
+        ab[k]=other[1][k]-other[0][k];ac[k]=other[2][k]-other[0][k];
+        ap[k]=p[k]-other[0][k];
+    }
+    const double aa=physics_ccd_dot(ab,ab),bb=physics_ccd_dot(ac,ac);
+    const double c=physics_ccd_dot(ab,ac),d=physics_ccd_dot(ap,ab),h=physics_ccd_dot(ap,ac);
+    const double det=aa*bb-c*c;
+    if (!(det>0) || !isfinite(det)) return HENKA_SUCCESS;
+    const double x=(bb*d-c*h)/det,y=(aa*h-c*d)/det;
+    *redundant=x>1e-6 && y>1e-6 && x+y<1-1e-6;
+    return HENKA_SUCCESS;
+}
+
 static henka_result physics_mesh_round_group(const henka_physics_body_state* body,
     const henka_physics_body_state* mesh,const physics_ccd_shape* shape,
-    const double triangle[3][3],bool reverse,physics_contact_groups* groups)
+    const double triangle[3][3],bool reverse,uint32_t index,size_t* budget,
+    bool suppress_seams,physics_contact_groups* groups)
 {
     for (size_t i=0;i<3U;++i)
     {
@@ -138,6 +237,13 @@ static henka_result physics_mesh_round_group(const henka_physics_body_state* bod
     const henka_result cast=physics_ccd_round_triangle(shape,triangle,delta,
         PHYSICS_MESH_CONTACT_SKIN,&hit,&fraction,normal,point,&penetration);
     if (cast!=HENKA_SUCCESS || !hit) return cast;
+    if (suppress_seams)
+    {
+        bool redundant;
+        const henka_result seam=physics_mesh_redundant_sphere_edge(mesh,shape,index,
+            triangle,normal,point,budget,&redundant);
+        if (seam!=HENKA_SUCCESS || redundant) return seam;
+    }
     if (reverse)
         for (size_t i=0;i<3U;++i) normal[i]=-normal[i];
     henka_physics_contact witness;
@@ -149,7 +255,7 @@ static henka_result physics_mesh_round_group(const henka_physics_body_state* bod
 }
 
 static henka_result physics_mesh_contact_groups(const henka_physics_body_state* a,
-    const henka_physics_body_state* b,size_t* budget,physics_contact_groups* groups)
+    const henka_physics_body_state* b,size_t* budget,bool suppress_seams,physics_contact_groups* groups)
 {
     groups->count=0;
     const bool reverse=a->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
@@ -181,7 +287,7 @@ static henka_result physics_mesh_contact_groups(const henka_physics_body_state* 
                 return HENKA_ERROR_NUMERIC_RANGE;
             const henka_result r=is_box?
                 physics_mesh_box_group(&child,mesh,&box,triangle,reverse,groups):
-                physics_mesh_round_group(&child,mesh,&round,triangle,reverse,groups);
+                physics_mesh_round_group(&child,mesh,&round,triangle,reverse,t,budget,suppress_seams,groups);
             if (r!=HENKA_SUCCESS) return r;
         }
     }

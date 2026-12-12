@@ -91,7 +91,7 @@ static henka_result physics_global_collect_pair(henka_physics_world* world,
     {
         physics_contact_groups groups;
         const henka_result r=mesh?
-            physics_mesh_contact_groups(a,b,budget,&groups):
+            physics_mesh_contact_groups(a,b,budget,final_pose,&groups):
             physics_compound_contact_groups(a,b,budget,&groups);
         if (r!=HENKA_SUCCESS) return r;
         if (groups.count)
