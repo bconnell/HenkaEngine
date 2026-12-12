@@ -59,3 +59,17 @@ Regression source exercises sparse logical IDs, exact custom-weight roundtrip, a
 Rig & Skin now exposes an explicit named HSKN file under the confined engine user-data characters directory. Save / Replace Rest Binding stores the immutable rest mesh, rig and painted weights rather than baking the current display pose. A stale binding can be saved explicitly as its last bound rest snapshot. Import creates a separate native scene entity and authoring bridge from the embedded source, retains the restored rig/weights, registers the object and binds the normal static authoring collider when physics is available. Failure removes only the newly created entity and its owned state. Selection does not change midway through Details traversal; select the imported character in the hierarchy. Play-locked imports are refused. Existing geometry, selection, history, clip and character objects are not overwritten.
 
 This is independent scene character import/export, not a multi-clip character package, Asset Browser, Scene Document or native asset-manifest integration. Runtime material asset references must remain resolvable. Native test source exercises saving during a pose preview, rest-source restoration, separate object ownership and independent visible deformation. Native execution and graphical acceptance remain pending.
+
+### Viewport rig selection
+
+The Rig & Skin disclosure exposes **Show Bones / X-ray Select** for the active
+character. Bone origins and +Y tips come from the same evaluated rest or visible
+pose palette used by deformation, transformed into scene world space. Selected
+bones are highlighted in amber; other bones are cyan. In Select tool mode the
+explicit bone interaction consumes viewport clicks, including misses, rather
+than changing mesh or object selection. Closest projected segment within eight
+pixels wins, with stable bone order on ties. The selected bone loads the same
+local numeric rest/pose controls. Animation playback locks editing; collapse,
+object/revision changes and Play disable the mode. This is an X-ray overlay,
+not depth-tested geometry or a drag gizmo. Segments with unprojectable endpoints
+are omitted. Native graphical acceptance is pending.
