@@ -441,7 +441,7 @@ static void henka_test_model_rejects_unsafe_bounds(void)
     HENKA_TEST_ASSERT(model.vertices == NULL);
     HENKA_TEST_ASSERT(model.indices == NULL);
 
-    oversized_length = HENKA_MAX_OBJ_SOURCE_BYTES + 1U;
+    oversized_length = 16777217U; /* Historical source quota; comments alone remain invalid. */
     oversized_source = henka_malloc(oversized_length + 1U);
     HENKA_TEST_ASSERT(oversized_source != NULL);
     memset(oversized_source, '#', oversized_length);
@@ -705,6 +705,66 @@ static void henka_test_obj_file_rejects_embedded_nul(void)
     HENKA_TEST_ASSERT(henka_model_data_load_obj(path, &model) != HENKA_SUCCESS);
     HENKA_TEST_ASSERT(model.vertices == NULL);
     HENKA_TEST_ASSERT(model.indices == NULL);
+    (void)remove(path);
+}
+
+/* Cross the old source, line and record quotas with real valid geometry,
+ * then reject a malformed tail without replacing the previously loaded model. */
+static void henka_test_obj_large_source_and_records(void)
+{
+    static const char position[] = "v 0 0 0\n";
+    static const char triangle[] =
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 0 1 0\n"
+        "f 1000002 1000003 1000004\n";
+    static const char invalid_tail[] = "f 1000002 1000003 2000000\n";
+    const char* path = "build/test_tmp/obj-large-source.obj";
+    const size_t repeats = 1000001U;
+    const size_t comment_length = 9000000U;
+    const size_t length = comment_length + 1U +
+        repeats * (sizeof(position) - 1U) + sizeof(triangle) - 1U;
+    char* source = henka_malloc(length + sizeof(invalid_tail));
+    char* cursor;
+    henka_model_data model = {0};
+    henka_model_vertex* previous_vertices;
+    uint32_t* previous_indices;
+    size_t index;
+
+    HENKA_TEST_ASSERT(source != NULL);
+    if (source == NULL)
+    {
+        return;
+    }
+    memset(source, '#', comment_length);
+    source[comment_length] = '\n';
+    cursor = source + comment_length + 1U;
+    for (index = 0U; index < repeats; ++index)
+    {
+        memcpy(cursor, position, sizeof(position) - 1U);
+        cursor += sizeof(position) - 1U;
+    }
+    memcpy(cursor, triangle, sizeof(triangle));
+
+    HENKA_TEST_ASSERT(length > 16777216U);
+    HENKA_TEST_ASSERT(henka_model_data_load_obj_from_memory(
+        source, "large-memory.obj", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
+    henka_model_data_destroy(&model);
+
+    HENKA_TEST_ASSERT(henka_test_write_file(path, source, length));
+    HENKA_TEST_ASSERT(henka_model_data_load_obj(path, &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
+    previous_vertices = model.vertices;
+    previous_indices = model.indices;
+    memcpy(source + length, invalid_tail, sizeof(invalid_tail));
+    HENKA_TEST_ASSERT(henka_model_data_load_obj_from_memory(
+        source, "large-invalid-tail.obj", &model) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertices == previous_vertices && model.indices == previous_indices);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
+
+    henka_model_data_destroy(&model);
+    henka_free(source);
     (void)remove(path);
 }
 
@@ -2590,6 +2650,7 @@ void henka_test_model(void)
     henka_test_model_load_failure_preserves_destination();
     henka_test_obj_file_rejects_embedded_nul();
     henka_test_obj_utf8_bom_import();
+    henka_test_obj_large_source_and_records();
     henka_test_gltf_rejects_extra_material_vector_components();
     henka_test_gltf_rejects_material_values_outside_engine_range();
     henka_test_gltf_rejects_invalid_accessor_boolean();
