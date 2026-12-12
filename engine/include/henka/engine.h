@@ -8,6 +8,7 @@
 #include <henka/assets.h>
 #include <henka/math.h>
 #include <henka/result.h>
+#include <henka/resources.h>
 #include <henka/ui_font.h>
 
 typedef struct henka_engine henka_engine;
@@ -391,6 +392,8 @@ float henka_engine_get_viewport_exposure(const henka_engine* engine);
 henka_package_mode henka_engine_get_package_mode(const henka_engine* engine);
 const char* henka_engine_get_package_mode_label(henka_package_mode package_mode);
 henka_result henka_engine_get_diagnostics(const henka_engine* engine, henka_engine_diagnostics* out_diagnostics);
+/* Reports limits from the successfully initialized graphics context. */
+henka_result henka_engine_get_graphics_limits(const henka_engine* engine, henka_graphics_limits* out_limits);
 /*
  * Requests one application-owned capture of the next completed main-window
  * framebuffer. The path is copied before this function returns and the
