@@ -187,6 +187,8 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         state->native_rig_owner=entity;state->native_rig_revision=revision;
         state->native_rig_joint=0U;state->native_rig_confirm_unbind=false;
         state->native_rig_viewport_select=false;
+        state->native_skin_viewport_paint=false;
+        state->native_skin_stroke_active=false;
         sandbox3d_rig_load_form(state,object);
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
@@ -209,7 +211,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     {
         state->native_rig_expanded=!state->native_rig_expanded;
         state->native_rig_confirm_unbind=false;
-        if (!state->native_rig_expanded) state->native_rig_viewport_select=false;
+        if (!state->native_rig_expanded) {state->native_rig_viewport_select=false;state->native_skin_viewport_paint=false;state->native_skin_stroke_active=false;}
     }
     if (!state->native_rig_expanded && !preview) return;
     if (preview && sandbox3d_rig_button(state,viewport,"native_rig_cancel","Cancel Pose / Restore Rest"))
@@ -227,7 +229,11 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     }
     if (rig->count && sandbox3d_rig_button(state,viewport,"native_rig_viewport",
         state->native_rig_viewport_select?"Exit X-ray Bone Select":"Show Bones / X-ray Select"))
+    {
         state->native_rig_viewport_select=!state->native_rig_viewport_select;
+        state->native_skin_viewport_paint=false;
+        state->native_skin_stroke_active=false;
+    }
     if (state->native_rig_viewport_select)
         sandbox3d_rig_label(state,viewport,"Select tool: click a bone to load its local controls.");
     if (sandbox3d_authoring_object_animation_playing(object))
@@ -400,6 +406,22 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         }
         return;
     }
+    sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
+    sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
+    sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
+    if (sandbox3d_rig_button(state,viewport,"native_skin_paint_mode",
+        state->native_skin_viewport_paint?"Exit Viewport Weight Paint":"Viewport Weight Paint"))
+    {
+        state->native_skin_viewport_paint=!state->native_skin_viewport_paint;
+        state->native_rig_viewport_select=false;
+        state->native_skin_stroke_active=false;
+    }
+    if (state->native_skin_viewport_paint)
+    {
+        sandbox3d_rig_label(state,viewport,"Select tool: drag over rest mesh to paint.");
+        sandbox3d_rig_label(state,viewport,"Blue 0 / red 1; X-ray sampled vertex weights.");
+        return;
+    }
     if (sandbox3d_authoring_object_get_selection_mode(object)!=SANDBOX3D_AUTHORING_SELECTION_VERTEX ||
         sandbox3d_authoring_object_get_selected_component_count(object)!=1U)
     {
@@ -418,9 +440,6 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(label,sizeof(label),"%s: %.3f",rig->bones[weights.bone[i]].name,(double)weights.weight[i]);
         sandbox3d_rig_label(state,viewport,label);
     }
-    sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
-    sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
-    sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
     if (sandbox3d_rig_button(state,viewport,"native_rig_paint","Paint Selected Bone Weight"))
     {
         henka_skin_brush brush={0};
