@@ -426,6 +426,8 @@ struct henka_renderer
     struct henka_platform* platform;
     void* backend_state;
     bool vsync_enabled;
+    henka_graphics_limits graphics_limits;
+    bool graphics_limits_known;
     bool mouse_captured;
     bool frame_active;
     bool scene_viewport_custom;
