@@ -1,4 +1,5 @@
 #include <henka/authoring_modifiers.h>
+#include <henka/authoring_modeling.h>
 
 #include <float.h>
 #include <math.h>
@@ -25,12 +26,14 @@ static bool modifier_finite(henka_vec3 p)
 
 static bool modifier_valid(const henka_authoring_modifier* m)
 {
-    if (m->type<HENKA_AUTHORING_MODIFIER_MIRROR || m->type>HENKA_AUTHORING_MODIFIER_BEND ||
+    if (m->type<HENKA_AUTHORING_MODIFIER_MIRROR || m->type>=HENKA_AUTHORING_MODIFIER_COUNT ||
         m->axis<HENKA_AUTHORING_MODIFIER_X || m->axis>HENKA_AUTHORING_MODIFIER_Z ||
         !modifier_finite(m->origin) || !modifier_finite(m->offset) || !isfinite(m->amount)) return false;
     if (m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
+    if (m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION) return m->amount>=0 && m->amount<=1;
+    if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) return m->amount>0;
     return true;
 }
 
@@ -254,6 +257,8 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
     return HENKA_SUCCESS;
 }
 
+#include "authoring_surface_modifiers.inc"
+
 henka_result henka_authoring_modifier_stack_evaluate(
     const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report)
@@ -273,15 +278,24 @@ henka_result henka_authoring_modifier_stack_evaluate(
     {
         const henka_authoring_modifier* m=&modifiers[i];
         if (!m->enabled) continue;
-        if (m->type==HENKA_AUTHORING_MODIFIER_MIRROR || m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
+        if (m->type==HENKA_AUTHORING_MODIFIER_MIRROR || m->type==HENKA_AUTHORING_MODIFIER_ARRAY ||
+            m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION || m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY)
         {
             henka_authoring_mesh* next=NULL;
             r=henka_authoring_mesh_clone(current,&next);
-            if (r==HENKA_SUCCESS) r=modifier_duplicate(current,next,m);
+            if (r==HENKA_SUCCESS)
+            {
+                if (m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION)
+                    r=surface_subdivide(current,next,m->amount);
+                else if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY)
+                    r=surface_solidify(current,next,m->amount);
+                else r=modifier_duplicate(current,next,m);
+            }
             if (r==HENKA_SUCCESS)
             {henka_authoring_mesh_destroy(current);current=next;}
             else henka_authoring_mesh_destroy(next);
         }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
         if (r==HENKA_SUCCESS && !modifier_geometry_valid(current)) r=HENKA_ERROR_INVALID_ARGUMENT;
         if (r==HENKA_SUCCESS) ++applied;
