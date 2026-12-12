@@ -5596,6 +5596,15 @@ static void henka_test_sandbox3d_rig_weight_authoring(void)
     henka_skin_weights weights;
     HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(weights.count==1U && weights.bone[0]==1U && weights.weight[0]==1.0f);
+    /* Reset the vertex, then paint through a world ray hitting that same
+     * corner. A distant miss must not publish any new weight record. */
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_skin_weights(object,selected,&root_weight)==HENKA_SUCCESS);
+    const henka_ray hit={(henka_vec3){center.x,center.y,center.z*3.0f},(henka_vec3){0,0,center.z>0?-1.0f:1.0f}};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_ray(object,hit,10.0f,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    const henka_ray miss={(henka_vec3){100,100,100},(henka_vec3){0,0,-1}};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_ray(object,miss,10.0f,&brush,&changed)==HENKA_ERROR_UNKNOWN && changed==0U);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(weights.count==1U && weights.bone[0]==1U && weights.weight[0]==1.0f);
     henka_skeleton_pose pose;
     HENKA_TEST_ASSERT(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
     pose.local[1].position.y+=0.5f;
