@@ -225,7 +225,67 @@ static bool test_asset_roundtrip(void)
     return true;
 }
 
+static bool test_weight_history(void)
+{
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_skin_binding* binding=NULL;
+    henka_authoring_vertex_id ids[3];
+    CHECK(make_skeleton(&rig,2U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
+    const henka_skin_weights a={1U,{0U},{1.0f}},b={1U,{1U},{1.0f}};
+    henka_skin_weights w;
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[1],&a)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_can_undo_weights(binding) && !henka_skin_binding_can_redo_weights(binding));
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.bone[0]==1U);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_can_redo_weights(binding));
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_cancel_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_can_redo_weights(binding));
+    CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.bone[0]==0U);
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[2],&b)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(!henka_skin_binding_can_redo_weights(binding));
+    /* Eviction is bounded; exactly the most recent maximum steps survive. */
+    for (size_t i=0U;i<HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS+3U;++i)
+    {
+        CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+        CHECK(henka_skin_binding_set_weights(binding,ids[0],i%2U?&a:&b)==HENKA_SUCCESS);
+        CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    }
+    size_t count=0U;
+    while (henka_skin_binding_can_undo_weights(binding))
+    {
+        CHECK(count<HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS);
+        CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+        ++count;
+    }
+    CHECK(count==HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS);
+    CHECK(henka_skin_binding_can_redo_weights(binding));
+    /* Force an actual untracked mutation, not just a no-op. */
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],w.bone[0]==0U?&b:&a)==HENKA_SUCCESS);
+    CHECK(!henka_skin_binding_can_undo_weights(binding) && !henka_skin_binding_can_redo_weights(binding));
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history()?EXIT_SUCCESS:EXIT_FAILURE;
 }
