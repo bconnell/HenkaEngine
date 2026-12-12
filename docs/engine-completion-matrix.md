@@ -278,3 +278,5 @@ Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly 
 - Skeletal animation key scalability: removed the 2,048-key runtime quota; checked dynamic growth, logarithmic track selection/sampling, indexed timeline buckets and HCL2 atomic streamed persistence bypass the legacy settings entry limit. Existing v1 files retain compatibility. 32-bit time representation and fixed skeleton layout remain separate limitations. Native performance and execution evidence pending.
 
 - Character weight history: removed 16-step/8 MiB artificial quotas. Dynamically growing metadata, lossless sparse records, reserved full-snapshot fallback, allocation-free undo/redo and explicit confirmed release with visible memory accounting. Existing binding persistence is unchanged. Native execution, OS pressure handling and disk-backed history remain outstanding.
+
+- Character IK scalability: fixed 32-pass ceiling removed. Positive caller-selected effort and tolerance, continued refinement from visible pose, and exact stop reason reporting. Native tests authored; synchronous solve cancellation, adaptive scheduling and measured native performance remain outstanding.
