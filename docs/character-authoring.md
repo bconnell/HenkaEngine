@@ -178,3 +178,16 @@ still depend on the mesh. Regressions cover initial press, small motion,
 ordered and reversed segments, bounded long jumps, extreme finite coordinates
 and invalid inputs. Native compilation, interactive painting, dense surface
 heatmaps and representative frame-time measurements remain pending.
+
+### Expandable character clip libraries
+
+Eight initially empty slots are a starting layout, not a content limit.
+Additional slots grow the owned pointer array using checked geometric allocation;
+individual clips keep their identity across growth. Allocation failure preserves
+existing contents, and playback or a pending crossfade prevents slot changes.
+The editor paginates the library in groups of eight and provides an Add Empty
+Clip Slot command; all slots can be reached, including by crossfade target index.
+This changes no existing individual clip format. Whole-library persistence and
+native execution/graphical acceptance remain pending. The regression exercises
+multiple reallocations, earlier pointer identity, clips beyond the original
+range and transition adoption of an expanded slot.
