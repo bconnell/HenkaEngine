@@ -323,9 +323,12 @@ struct henka_gltf_scene_asset
     henka_mesh** retired_primitive_meshes;
     size_t retired_primitive_mesh_count;
     size_t retired_primitive_mesh_capacity;
-    henka_material materials[HENKA_MODEL_MAX_SCENE_ITEMS];
-    henka_material_asset material_assets[HENKA_MODEL_MAX_SCENE_ITEMS];
-    bool material_ready[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_material* materials;
+    /* Individually owned wrappers keep their addresses across reload.
+     * Removed slots retain wrappers but are no longer active. */
+    henka_material_asset** material_assets;
+    bool* material_ready;
+    size_t material_slot_count;
     henka_asset_metadata metadata;
     uint64_t revision;
 };
