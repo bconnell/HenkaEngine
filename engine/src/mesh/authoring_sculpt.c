@@ -207,6 +207,18 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
         if (result!=HENKA_SUCCESS) return result;
         v->changed=true;
     }
+    for (size_t i=0U;i<desc->max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(mesh,id);
+        if (!edge) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(mesh,edge->vertices[0]);
+        const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(mesh,edge->vertices[1]);
+        if (!a || !b || sculpt_length(sculpt_subtract(
+            sculpt_from_vec3(a->position),sculpt_from_vec3(b->position)))<=0.0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
     for (size_t i=0U;i<desc->max_faces;++i)
     {
         henka_authoring_face_id id;
@@ -238,7 +250,7 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
     if (!counts.faces) return HENKA_ERROR_INVALID_ARGUMENT;
     /* Descriptor limits are already validated by the source mesh. */
-    const size_t slots=desc.max_vertices+2U*desc.max_faces+desc.max_edges;
+    const size_t slots=2U*desc.max_vertices+2U*desc.max_faces+2U*desc.max_edges;
     if (slots>SCULPT_MAX_SLOT_VISITS/dab_count) return HENKA_ERROR_LIMIT;
     for (size_t i=0U;i<dab_count;++i)
         if (!sculpt_valid_dab(&dabs[i])) return HENKA_ERROR_INVALID_ARGUMENT;
