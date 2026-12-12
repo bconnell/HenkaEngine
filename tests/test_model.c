@@ -175,6 +175,8 @@ static bool henka_test_build_gltf_with_buffer_count(
     static const char* empty_data_uri = "data:application/octet-stream;base64,";
     size_t offset = 0U;
     size_t index;
+    char suffix[256];
+    int suffix_written;
 
     if (destination == NULL || out_size == NULL || buffer_count == 0U) return false;
     destination[0] = '\0';
@@ -188,18 +190,18 @@ static bool henka_test_build_gltf_with_buffer_count(
             sizeof(buffer_entry),
             "%s{\"uri\":\"%s\",\"byteLength\":%u}",
             index == 0U ? "" : ",",
-            index == 0U ? position_data_uri : empty_data_uri,
-            index == 0U ? 36U : 0U);
+            index == buffer_count - 1U ? position_data_uri : empty_data_uri,
+            index == buffer_count - 1U ? 36U : 0U);
         if (written < 0 || (size_t)written >= sizeof(buffer_entry) ||
             !henka_test_append_text(destination, capacity, &offset, buffer_entry)) return false;
     }
-    if (!henka_test_append_text(
-        destination,
-        capacity,
-        &offset,
-        "],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+    suffix_written = snprintf(suffix, sizeof(suffix),
+        "],\"bufferViews\":[{\"buffer\":%zu,\"byteLength\":36}],"
         "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
-        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")) return false;
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}",
+        buffer_count - 1U);
+    if (suffix_written < 0 || (size_t)suffix_written >= sizeof(suffix) ||
+        !henka_test_append_text(destination, capacity, &offset, suffix)) return false;
     *out_size = offset;
     return true;
 }
@@ -216,6 +218,8 @@ static bool henka_test_build_gltf_with_view_accessor_counts(
         "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA";
     size_t offset = 0U;
     size_t index;
+    char suffix[128];
+    int suffix_written;
 
     if (destination == NULL || out_size == NULL || view_count == 0U || accessor_count == 0U) return false;
     destination[0] = '\0';
@@ -235,7 +239,7 @@ static bool henka_test_build_gltf_with_view_accessor_counts(
             sizeof(view_entry),
             "%s{\"buffer\":0,\"byteLength\":%u}",
             index == 0U ? "" : ",",
-            index == 0U ? 36U : 0U);
+            index == view_count - 1U ? 36U : 0U);
         if (written < 0 || (size_t)written >= sizeof(view_entry) ||
             !henka_test_append_text(destination, capacity, &offset, view_entry)) return false;
     }
@@ -243,22 +247,23 @@ static bool henka_test_build_gltf_with_view_accessor_counts(
     for (index = 0U; index < accessor_count; ++index)
     {
         char accessor_entry[128];
-        int written = snprintf(
-            accessor_entry,
-            sizeof(accessor_entry),
-            "%s{%s\"componentType\":5126,\"count\":%u,\"type\":\"%s\"}",
-            index == 0U ? "" : ",",
-            index == 0U ? "\"bufferView\":0," : "",
-            index == 0U ? 3U : 0U,
-            index == 0U ? "VEC3" : "SCALAR");
+        int written;
+        if (index == accessor_count - 1U)
+            written = snprintf(accessor_entry, sizeof(accessor_entry),
+                "%s{\"bufferView\":%zu,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}",
+                index == 0U ? "" : ",", view_count - 1U);
+        else
+            written = snprintf(accessor_entry, sizeof(accessor_entry),
+                "%s{\"componentType\":5126,\"count\":0,\"type\":\"SCALAR\"}",
+                index == 0U ? "" : ",");
         if (written < 0 || (size_t)written >= sizeof(accessor_entry) ||
             !henka_test_append_text(destination, capacity, &offset, accessor_entry)) return false;
     }
-    if (!henka_test_append_text(
-        destination,
-        capacity,
-        &offset,
-        "],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")) return false;
+    suffix_written = snprintf(suffix, sizeof(suffix),
+        "],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":%zu}}]}]}",
+        accessor_count - 1U);
+    if (suffix_written < 0 || (size_t)suffix_written >= sizeof(suffix) ||
+        !henka_test_append_text(destination, capacity, &offset, suffix)) return false;
     *out_size = offset;
     return true;
 }
@@ -292,9 +297,8 @@ static void henka_test_gltf_boundary_table_and_buffer_cleanup(void)
         gltf, sizeof(gltf), 257U, &gltf_size));
     memset(&model, 0, sizeof(model));
     HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
-        gltf, gltf_size, "257-buffer-table.gltf", &model) != HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(model.vertices == NULL);
-    HENKA_TEST_ASSERT(model.indices == NULL);
+        gltf, gltf_size, "257-buffer-table.gltf", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
     henka_model_data_destroy(&model);
 
     allocations_before = henka_memory_get_allocation_count();
@@ -322,19 +326,65 @@ static void henka_test_gltf_boundary_table_and_buffer_cleanup(void)
         gltf, sizeof(gltf), 257U, 256U, &gltf_size));
     memset(&model, 0, sizeof(model));
     HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
-        gltf, gltf_size, "257-buffer-view-table.gltf", &model) != HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(model.vertices == NULL);
-    HENKA_TEST_ASSERT(model.indices == NULL);
+        gltf, gltf_size, "257-buffer-view-table.gltf", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
     henka_model_data_destroy(&model);
 
     HENKA_TEST_ASSERT(henka_test_build_gltf_with_view_accessor_counts(
         gltf, sizeof(gltf), 256U, 257U, &gltf_size));
     memset(&model, 0, sizeof(model));
     HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
-        gltf, gltf_size, "257-accessor-table.gltf", &model) != HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(model.vertices == NULL);
-    HENKA_TEST_ASSERT(model.indices == NULL);
+        gltf, gltf_size, "257-accessor-table.gltf", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
     henka_model_data_destroy(&model);
+}
+
+static void henka_test_gltf_all_primitives_are_consumed(void)
+{
+    static const char prefix[] =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,"
+        "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[";
+    static const char primitive[] = "{\"attributes\":{\"POSITION\":0}}";
+    static const char suffix[] = "]}]}";
+    static const char invalid_suffix[] = ",{\"attributes\":{\"POSITION\":9}}]}]}";
+    char gltf[16384];
+    size_t offset = 0U;
+    size_t index;
+    size_t suffix_offset;
+    size_t allocations_before = henka_memory_get_allocation_count();
+    henka_model_data model = {0};
+    henka_model_vertex* previous_vertices;
+    uint32_t* previous_indices;
+
+    gltf[0] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, prefix));
+    for (index = 0U; index < 300U; ++index)
+    {
+        if (index != 0U)
+            HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, ","));
+        HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, primitive));
+    }
+    suffix_offset = offset;
+    HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, suffix));
+    HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+        gltf, offset, "300-primitives.gltf", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 900U && model.index_count == 900U);
+    previous_vertices = model.vertices;
+    previous_indices = model.indices;
+
+    offset = suffix_offset;
+    gltf[offset] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, invalid_suffix));
+    HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+        gltf, offset, "301st-invalid-primitive.gltf", &model) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertices == previous_vertices && model.indices == previous_indices);
+    HENKA_TEST_ASSERT(model.vertex_count == 900U && model.index_count == 900U);
+    henka_model_data_destroy(&model);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
 }
 
 static void henka_test_model_rejects_unsafe_bounds(void)
@@ -2656,6 +2706,7 @@ void henka_test_model(void)
     henka_test_gltf_rejects_invalid_accessor_boolean();
     henka_test_gltf_rejects_invalid_tangent_handedness();
     henka_test_gltf_boundary_table_and_buffer_cleanup();
+    henka_test_gltf_all_primitives_are_consumed();
     henka_test_gltf_external_buffer_file_load();
     henka_test_gltf_external_interleaved_position_file_load();
     henka_test_gltf_external_image_file_load();
