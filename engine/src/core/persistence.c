@@ -1416,6 +1416,11 @@ henka_result henka_settings_update_ints_and_save_file(
     return result;
 }
 
+size_t henka_settings_get_entry_count(const henka_settings* settings)
+{
+    return settings == NULL ? 0U : settings->count;
+}
+
 bool henka_settings_has_key(const henka_settings* settings, const char* key)
 {
     return henka_settings_find_entry(settings, key) != NULL;
