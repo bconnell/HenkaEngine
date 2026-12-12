@@ -168,7 +168,38 @@ static bool test_inverse_kinematics(void)
     return true;
 }
 
+static bool test_model_joint_transform(void)
+{
+    henka_skeleton rig={0};
+    uint32_t index;
+    const henka_skeleton_bone a=bone("root",HENKA_SKELETON_NO_PARENT,0.0f);
+    const henka_skeleton_bone b=bone("child",0U,2.0f);
+    CHECK(henka_skeleton_append(&rig,&a,&index)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_append(&rig,&b,&index)==HENKA_SUCCESS);
+    henka_skeleton_pose pose;
+    CHECK(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
+    pose.local[0].position.x=3.0f;
+    pose.local[0].rotation=henka_quat_from_axis_angle((henka_vec3){0,0,1},1.57079632679f);
+    const henka_vec3 position={3,1,0};
+    const henka_quat delta=henka_quat_from_axis_angle((henka_vec3){0,1,0},1.57079632679f);
+    CHECK(henka_skeleton_pose_transform_joint(&rig,&pose,1U,&position,&delta,&pose)==HENKA_SUCCESS);
+    CHECK(closef(pose.local[1].position.x,1.0f) && closef(pose.local[1].position.y,0.0f));
+    CHECK(pose.local[0].position.x==3.0f && pose.local[1].scale.x==1.0f);
+    henka_skeleton_segments segments;
+    CHECK(henka_skeleton_evaluate_segments(&rig,&pose,&segments)==HENKA_SUCCESS);
+    CHECK(closef(segments.bones[1].origin.x,3.0f) && closef(segments.bones[1].origin.y,1.0f));
+    CHECK(closef(segments.bones[1].tip.x,3.0f) && closef(segments.bones[1].tip.y,1.0f) &&
+        closef(segments.bones[1].tip.z,1.0f));
+    const henka_skeleton_pose retained=pose;
+    const henka_quat invalid={0};
+    CHECK(henka_skeleton_pose_transform_joint(&rig,&pose,1U,NULL,&invalid,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&retained,&pose,sizeof(pose))==0);
+    CHECK(henka_skeleton_pose_transform_joint(&rig,&pose,2U,&position,NULL,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&retained,&pose,sizeof(pose))==0);
+    return true;
+}
+
 int main(void)
 {
-    return test_hierarchy() && test_capacity_and_range() && test_asset() && test_inverse_kinematics()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_hierarchy() && test_capacity_and_range() && test_asset() && test_inverse_kinematics() && test_model_joint_transform()?EXIT_SUCCESS:EXIT_FAILURE;
 }
