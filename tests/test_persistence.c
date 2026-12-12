@@ -8,6 +8,7 @@
 #include <henka/scene_document.h>
 #include <henka/memory.h>
 #include <henka/persistence.h>
+#include "../engine/src/core/memory_internal.h"
 
 static FILE* henka_test_open_file(const char* path, const char* mode)
 {
@@ -76,6 +77,62 @@ static bool henka_test_write_bytes(const char* path, const void* bytes, size_t s
         success = false;
     }
     return success;
+}
+
+static void henka_test_large_settings(void)
+{
+    const char* path="build/test_tmp/persistence_large.settings";
+    const size_t before=henka_memory_get_allocation_count();
+    henka_settings* settings=NULL;
+    henka_settings* loaded=NULL;
+    HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_create(&loaded)==HENKA_SUCCESS);
+    char key[64];
+    const size_t entries=8193U;
+    for (size_t i=0U;i<entries;++i)
+    {
+        (void)snprintf(key,sizeof(key),"large.%zu",i);
+        HENKA_TEST_ASSERT(henka_settings_set_int(settings,key,(int)i)==HENKA_SUCCESS);
+    }
+    HENKA_TEST_ASSERT(henka_settings_remove(settings,"large.4096")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_settings_has_key(settings,"large.4096"));
+    HENKA_TEST_ASSERT(henka_settings_get_int(settings,"large.8192",-1)==8192);
+    HENKA_TEST_ASSERT(henka_settings_set_int(settings,"large.4096",73)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(settings,path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_load_file(loaded,path)==HENKA_SUCCESS);
+    for (size_t i=0U;i<entries;++i)
+    {
+        (void)snprintf(key,sizeof(key),"large.%zu",i);
+        HENKA_TEST_ASSERT(henka_settings_get_int(loaded,key,-1)==(i==4096U?73:(int)i));
+    }
+
+    /* Test fixture sizes do not define an engine limit. */
+    henka_settings_int_update updates[65];
+    char keys[65][32];
+    for (size_t i=0U;i<65U;++i)
+    {
+        (void)snprintf(keys[i],sizeof(keys[i]),"large.%zu",i);
+        updates[i]=(henka_settings_int_update){keys[i],(int)i+10000};
+    }
+    HENKA_TEST_ASSERT(henka_settings_update_ints_and_save_file(loaded,path,updates,65U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_get_int(loaded,"large.64",-1)==10064);
+    updates[64].key=updates[0].key;
+    updates[0].value=-10;
+    HENKA_TEST_ASSERT(henka_settings_update_ints_and_save_file(loaded,path,updates,65U)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_settings_get_int(loaded,"large.0",-1)==10000);
+    HENKA_TEST_ASSERT(henka_settings_load_file(settings,path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_get_int(settings,"large.0",-1)==10000);
+
+    henka_memory_test_fail_after(0U);
+    henka_result result=henka_settings_set_int(loaded,"new.key",100);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(result==HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(!henka_settings_has_key(loaded,"new.key"));
+    HENKA_TEST_ASSERT(henka_settings_get_int(loaded,"large.8192",-1)==8192);
+    henka_settings_destroy(loaded);
+    henka_settings_destroy(settings);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==before);
+    (void)remove(path);
 }
 
 void henka_test_persistence(void)
@@ -445,4 +502,5 @@ void henka_test_persistence(void)
     remove("build/test_tmp/save_missing_field.save");
     remove("build/test_tmp/save_bad_flag.save");
     remove("build/test_tmp/scene_camera_roundtrip.hscene");
+    henka_test_large_settings();
 }
