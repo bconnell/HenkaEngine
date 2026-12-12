@@ -158,3 +158,23 @@ timeline panels lock while dragging. Gizmo misses cannot fall through to
 entity or component editing. Mathematical regressions cover parent-rotated
 translation, noncommuting rotation and failure preservation. Interactive
 native validation and unified rig/pose history remain pending.
+
+### Bounded continuous viewport stroke sampling
+
+The native weight paint input now samples the pointer segment between the last
+processed position and the current position. Initial press issues exactly one
+dab; motion below four viewport pixels accumulates until the next segment.
+Each eligible segment is divided into equal intervals, with the current
+endpoint included, and at most 16 ray tests and radial dabs are issued per
+frame. Segments up to 64 pixels have intervals of at most four pixels; larger
+jumps coarsen spacing to preserve bounded work. Each sample uses the actual
+camera and rest-surface ray picker. A surface miss is skipped rather than
+inventing a hit; a projection or brush error cancels the existing entire
+stroke transaction. Viewport dimension changes or failed local-coordinate
+conversion likewise cancel the stroke, rather than connecting incompatible
+screen coordinate systems. Existing single-stroke undo/redo remains the sole
+history authority. Sampling requires no heap allocation; ray and brush costs
+still depend on the mesh. Regressions cover initial press, small motion,
+ordered and reversed segments, bounded long jumps, extreme finite coordinates
+and invalid inputs. Native compilation, interactive painting, dense surface
+heatmaps and representative frame-time measurements remain pending.
