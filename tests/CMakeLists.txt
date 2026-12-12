@@ -1623,6 +1623,14 @@ file(COPY "${PROJECT_SOURCE_DIR}/tests/fixtures" DESTINATION "${CMAKE_BINARY_DIR
 # its parent exists before the first test starts (including sanitizer runs).
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/build/test_tmp")
 
+add_executable(henka_skeleton_tests test_skeleton.c)
+target_link_libraries(henka_skeleton_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeleton_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeleton_tests)
+add_test(NAME henka_skeleton_tests COMMAND henka_skeleton_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
