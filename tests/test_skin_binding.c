@@ -500,7 +500,62 @@ static bool test_sparse_dab_atomicity(void)
     return true;
 }
 
+static bool test_spatial_brush_equivalence(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_skin_binding* indexed=NULL,*fallback=NULL;
+    henka_authoring_vertex_id ids[3],hole,edge,inside;
+    CHECK(make_skeleton(&rig,3U) && make_source(&mesh,ids));
+    CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,20,0},(henka_vec2){0,0},0U,&hole)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,50,0},(henka_vec2){0,0},0U,&edge)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,49,0},(henka_vec2){0,0},0U,&inside)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_remove_vertex(mesh,hole)==HENKA_SUCCESS);
+    const size_t before=henka_memory_get_allocation_count();
+    CHECK(henka_skin_binding_create(mesh,&rig,3U,&indexed)==HENKA_SUCCESS);
+    const size_t indexed_allocations=henka_memory_get_allocation_count()-before;
+    /* For this small fixture, locate the first successful creation under
+     * injected allocation pressure. The optional final index allocation
+     * is denied, while every authoritative allocation must succeed. */
+    const size_t with_index=henka_memory_get_allocation_count();
+    for (size_t allowed=0U;allowed<128U && !fallback;++allowed)
+    {
+        henka_memory_test_fail_after(allowed);
+        const henka_result r=henka_skin_binding_create(mesh,&rig,3U,&fallback);
+        henka_memory_test_disable_failures();
+        if (r!=HENKA_SUCCESS)
+        {
+            CHECK(!fallback);
+            CHECK(henka_memory_get_allocation_count()==with_index);
+        }
+    }
+    CHECK(fallback && henka_memory_get_allocation_count()-with_index+1U==indexed_allocations);
+    const henka_skin_brush brush={{0,49,0},1.0f,1.0f,1.0f,2U};
+    size_t a=0U,b=0U;
+    CHECK(henka_skin_binding_paint(indexed,&brush,&a)==HENKA_SUCCESS && a==1U);
+    CHECK(henka_skin_binding_paint(fallback,&brush,&b)==HENKA_SUCCESS && b==a);
+    const henka_authoring_vertex_id live[]={ids[0],ids[1],ids[2],edge,inside};
+    for (size_t i=0U;i<sizeof(live)/sizeof(live[0]);++i)
+    {
+        henka_skin_weights wa,wb;
+        CHECK(henka_skin_binding_get_weights(indexed,live[i],&wa)==HENKA_SUCCESS);
+        CHECK(henka_skin_binding_get_weights(fallback,live[i],&wb)==HENKA_SUCCESS);
+        CHECK(wa.count==wb.count);
+        for (size_t j=0U;j<wa.count;++j)
+            CHECK(wa.influences[j].bone==wb.influences[j].bone &&
+                wa.influences[j].weight==wb.influences[j].weight);
+        if (live[i]==inside)
+            CHECK(wa.count==1U && wa.influences[0].bone==2U && wa.influences[0].weight==1.0f);
+    }
+    henka_skin_binding_destroy(fallback);
+    henka_skin_binding_destroy(indexed);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order() && test_sparse_dab_atomicity()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence()?EXIT_SUCCESS:EXIT_FAILURE;
 }
