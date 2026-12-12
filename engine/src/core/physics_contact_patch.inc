@@ -12,6 +12,7 @@ typedef struct physics_patch_point
     double effective[3][3];
     double lambda[3];
     double bounce;
+    double initial_speed;
     bool angular;
 } physics_patch_point;
 
@@ -227,6 +228,7 @@ static bool physics_patch_prepare(henka_physics_body_state* a,henka_physics_body
     const henka_vec3 relative=physics_patch_relative(a,b,row);
     const double speed=physics_contact_dot(relative,axes[0]);
     if (!isfinite(speed) || row->effective[0][0]<=0) return false;
+    row->initial_speed=speed;
     row->bounce=fmax(0,-speed*restitution);
     return true;
 }
