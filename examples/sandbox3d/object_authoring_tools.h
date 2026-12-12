@@ -164,6 +164,11 @@ henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* e
 henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed);
+/* A world-space ray locates the nearest exact triangle hit on the committed
+ * rest mesh (same triangle fan as native face picking). Brush center is
+ * replaced by the model-space hit. A miss never changes the weights. */
+henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
+    henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed);
 henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
     henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
 bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);
