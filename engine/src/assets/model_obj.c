@@ -1,5 +1,6 @@
 #include "henka_internal.h"
 #include "model_obj_internal.h"
+#include "asset_file_read.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -76,73 +77,6 @@ typedef struct henka_obj_parse_context
     size_t line_number;
     const char* error_message;
 } henka_obj_parse_context;
-
-/* Read until the actual end of the file. Chunk size controls I/O granularity,
- * not the maximum supported source. The caller owns the returned buffer. */
-static char* henka_read_binary_text_file(const char* path)
-{
-    unsigned char chunk[16384];
-    char* buffer = NULL;
-    size_t length = 0U;
-    size_t capacity = 0U;
-    FILE* file = NULL;
-
-    if (path == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL)
-    {
-        return NULL;
-    }
-
-    for (;;)
-    {
-        const size_t bytes_read = fread(chunk, 1U, sizeof(chunk), file);
-        size_t next_length;
-        size_t required;
-        size_t next_capacity;
-
-        /* Reject embedded NUL in every chunk, including trailing source. */
-        if (ferror(file) || memchr(chunk, '\0', bytes_read) != NULL ||
-            !henka_checked_size_add(length, bytes_read, &next_length) ||
-            !henka_checked_size_add(next_length, 1U, &required) ||
-            !henka_checked_capacity(capacity, required, sizeof(chunk), SIZE_MAX, &next_capacity))
-        {
-            goto failure;
-        }
-        if (next_capacity != capacity)
-        {
-            char* resized = henka_realloc(buffer, next_capacity);
-            if (resized == NULL)
-            {
-                goto failure;
-            }
-            buffer = resized;
-            capacity = next_capacity;
-        }
-        memcpy(buffer + length, chunk, bytes_read);
-        length = next_length;
-
-        if (bytes_read < sizeof(chunk))
-        {
-            if (!feof(file))
-            {
-                goto failure;
-            }
-            break;
-        }
-    }
-
-    if (fclose(file) != 0)
-    {
-        henka_free(buffer);
-        return NULL;
-    }
-    buffer[length] = '\0';
-    return buffer;
-
-failure:
-    (void)fclose(file);
-    henka_free(buffer);
-    return NULL;
-}
 
 static void henka_obj_set_error(henka_obj_parse_context* context, const char* message)
 {
@@ -1475,7 +1409,7 @@ henka_result henka_model_data_load_obj(const char* path, henka_model_data* out_m
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    source = henka_read_binary_text_file(path);
+    source = henka_asset_read_file(path, true, NULL);
     if (source == NULL)
     {
         HENKA_LOG_ERROR("Unable to read OBJ model '%s'", path);
