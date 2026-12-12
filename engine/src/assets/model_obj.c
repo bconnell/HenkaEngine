@@ -17,12 +17,6 @@
 
 #include "../core/checked.h"
 
-enum
-{
-    HENKA_OBJ_MAX_FACE_VERTICES = 128,
-    HENKA_OBJ_MAX_LINE_TOKENS = HENKA_OBJ_MAX_FACE_VERTICES + 1
-};
-
 /*
  * Parsed positive indices are converted to zero-based values and therefore
  * cannot equal INT_MAX. Parsed negative indices remain negative, so INT_MAX is
@@ -39,7 +33,12 @@ typedef struct henka_obj_index
 
 typedef struct henka_obj_face
 {
-    henka_obj_index indices[HENKA_OBJ_MAX_FACE_VERTICES];
+    henka_obj_index* indices;
+    size_t index_capacity;
+    henka_model_vertex* vertices;
+    size_t vertex_capacity;
+    int* remaining;
+    size_t remaining_capacity;
     int count;
 } henka_obj_face;
 
@@ -307,48 +306,31 @@ static bool henka_obj_is_ignored_statement(const char* keyword)
         strcmp(keyword, "usemtl") == 0;
 }
 
-static int henka_obj_split_tokens(char* line, char** tokens, int max_tokens)
+/* Reuse token storage across input lines. Allocation size, rather than a
+ * fixed token quota, determines whether a statement fits. */
+static henka_result henka_obj_split_tokens(
+    char* line, char*** tokens, size_t* capacity, size_t* out_count)
 {
-    char* cursor;
-    int count;
-
-    count = 0;
-    cursor = line;
+    char* cursor = line;
+    size_t count = 0U;
     while (*cursor != '\0')
     {
-        while (*cursor == ' ' || *cursor == '\t')
-        {
-            cursor += 1;
-        }
-
-        if (*cursor == '\0')
-        {
-            break;
-        }
-
-        if (count >= max_tokens)
-        {
-            return -1;
-        }
-
-        tokens[count] = cursor;
-        count += 1;
-
-        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t')
-        {
-            cursor += 1;
-        }
-
-        if (*cursor == '\0')
-        {
-            break;
-        }
-
-        *cursor = '\0';
-        cursor += 1;
+        size_t required;
+        henka_result result;
+        while (*cursor == ' ' || *cursor == '\t') ++cursor;
+        if (*cursor == '\0') break;
+        if (!henka_checked_size_add(count, 1U, &required))
+            return HENKA_ERROR_LIMIT;
+        result = henka_obj_array_reserve((void**)tokens, sizeof(**tokens),
+            capacity, required, 16U, SIZE_MAX / sizeof(**tokens));
+        if (result != HENKA_SUCCESS) return result;
+        (*tokens)[count++] = cursor;
+        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') ++cursor;
+        if (*cursor == '\0') break;
+        *cursor++ = '\0';
     }
-
-    return count;
+    *out_count = count;
+    return HENKA_SUCCESS;
 }
 
 static bool henka_parse_float_token(const char* token, float* out_value)
@@ -472,7 +454,7 @@ static bool henka_parse_face_index(const char* token, henka_obj_index* out_index
     return henka_parse_face_sub_index(normal_token, &out_index->normal_index, context);
 }
 
-static henka_result henka_parse_vertex_tokens(char** tokens, int token_count, henka_obj_vec3_array* positions, henka_obj_parse_context* context)
+static henka_result henka_parse_vertex_tokens(char** tokens, size_t token_count, henka_obj_vec3_array* positions, henka_obj_parse_context* context)
 {
     henka_vec3 value;
 
@@ -493,7 +475,7 @@ static henka_result henka_parse_vertex_tokens(char** tokens, int token_count, he
     return henka_obj_vec3_array_push(positions, value);
 }
 
-static henka_result henka_parse_uv_tokens(char** tokens, int token_count, henka_obj_vec2_array* texcoords, henka_obj_parse_context* context)
+static henka_result henka_parse_uv_tokens(char** tokens, size_t token_count, henka_obj_vec2_array* texcoords, henka_obj_parse_context* context)
 {
     henka_vec2 value;
 
@@ -513,7 +495,7 @@ static henka_result henka_parse_uv_tokens(char** tokens, int token_count, henka_
     return henka_obj_vec2_array_push(texcoords, value);
 }
 
-static henka_result henka_parse_normal_tokens(char** tokens, int token_count, henka_obj_vec3_array* normals, henka_obj_parse_context* context)
+static henka_result henka_parse_normal_tokens(char** tokens, size_t token_count, henka_obj_vec3_array* normals, henka_obj_parse_context* context)
 {
     henka_vec3 value;
 
@@ -534,35 +516,42 @@ static henka_result henka_parse_normal_tokens(char** tokens, int token_count, he
     return henka_obj_vec3_array_push(normals, value);
 }
 
-static henka_result henka_parse_face_tokens(char** tokens, int token_count, henka_obj_face* out_face, henka_obj_parse_context* context)
+static henka_result henka_parse_face_tokens(char** tokens, size_t token_count, henka_obj_face* out_face, henka_obj_parse_context* context)
 {
-    int token_index;
+    size_t token_index;
+    size_t count;
+    henka_result result;
 
-    if (token_count < 4)
+    if (token_count < 4U)
     {
         henka_obj_set_error(context, "faces require at least three vertices");
         return HENKA_ERROR_UNKNOWN;
     }
-
-    if (token_count > HENKA_OBJ_MAX_LINE_TOKENS)
+    count = token_count - 1U;
+    /* Existing triangulation uses signed positions; the output stores
+     * three uint32-indexed vertices for each of the count - 2 triangles. */
+    if (count > (size_t)INT_MAX ||
+        count - 2U > henka_checked_u32_element_capacity(sizeof(henka_model_vertex)) / 3U ||
+        count - 2U > henka_checked_u32_element_capacity(sizeof(uint32_t)) / 3U ||
+        count > SIZE_MAX / sizeof(*out_face->indices))
     {
-        henka_obj_set_error(context, "face has more vertices than the current safe OBJ limit");
-        return HENKA_ERROR_UNKNOWN;
+        henka_obj_set_error(context, "face exceeds representable geometry storage");
+        return HENKA_ERROR_LIMIT;
     }
-
+    result = henka_obj_array_reserve((void**)&out_face->indices,
+        sizeof(*out_face->indices), &out_face->index_capacity,
+        count, 16U, SIZE_MAX / sizeof(*out_face->indices));
+    if (result != HENKA_SUCCESS) return result;
     out_face->count = 0;
-    for (token_index = 1; token_index < token_count; ++token_index)
+    for (token_index = 1U; token_index < token_count; ++token_index)
     {
         if (!henka_parse_face_index(tokens[token_index], &out_face->indices[out_face->count], context))
-        {
             return HENKA_ERROR_UNKNOWN;
-        }
-
-        out_face->count += 1;
+        ++out_face->count;
     }
-
     return HENKA_SUCCESS;
 }
+
 static henka_result henka_resolve_face_index(int parsed_index, size_t count, henka_obj_parse_context* context, size_t* out_index)
 {
     size_t relative_from_end;
@@ -703,7 +692,7 @@ static henka_result henka_build_face_vertices(
     const henka_obj_vec2_array* texcoords,
     const henka_obj_vec3_array* normals,
     henka_obj_parse_context* context,
-    henka_model_vertex out_vertices[HENKA_OBJ_MAX_FACE_VERTICES])
+    henka_model_vertex* out_vertices)
 {
     henka_vec3 computed_normal;
     bool needs_computed_normal;
@@ -1069,7 +1058,7 @@ static bool henka_obj_face_projection(
 }
 
 static henka_result henka_emit_face(
-    const henka_obj_face* face,
+    henka_obj_face* face,
     const henka_obj_vec3_array* positions,
     const henka_obj_vec2_array* texcoords,
     const henka_obj_vec3_array* normals,
@@ -1078,13 +1067,33 @@ static henka_result henka_emit_face(
     henka_obj_index_array* indices)
 {
     const float epsilon = 0.0000001f;
-    henka_model_vertex face_vertices[HENKA_OBJ_MAX_FACE_VERTICES];
-    int remaining[HENKA_OBJ_MAX_FACE_VERTICES];
+    henka_model_vertex* face_vertices;
+    int* remaining;
+    size_t output_count;
+    size_t vertex_total;
+    size_t index_total;
     int remaining_count;
     int dropped_axis;
     float orientation;
     henka_result result;
     int index;
+
+    /* Reserve reusable scratch and certify the complete output count before
+     * entering the geometric algorithm. Failed imports never publish. */
+    if (!henka_checked_size_multiply((size_t)face->count - 2U, 3U, &output_count) ||
+        !henka_checked_size_add(vertices->count, output_count, &vertex_total) ||
+        !henka_checked_size_add(indices->count, output_count, &index_total) ||
+        vertex_total > henka_checked_u32_element_capacity(sizeof(*vertices->items)) ||
+        index_total > henka_checked_u32_element_capacity(sizeof(*indices->items)))
+        return HENKA_ERROR_LIMIT;
+    result = henka_obj_array_reserve((void**)&face->vertices, sizeof(*face->vertices),
+        &face->vertex_capacity, (size_t)face->count, 16U, SIZE_MAX / sizeof(*face->vertices));
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_obj_array_reserve((void**)&face->remaining, sizeof(*face->remaining),
+        &face->remaining_capacity, (size_t)face->count, 16U, SIZE_MAX / sizeof(*face->remaining));
+    if (result != HENKA_SUCCESS) return result;
+    face_vertices = face->vertices;
+    remaining = face->remaining;
 
     result = henka_build_face_vertices(
         face, positions, texcoords, normals, context, face_vertices);
@@ -1127,7 +1136,7 @@ static henka_result henka_emit_face(
         for (ear_index = 0; ear_index < remaining_count; ++ear_index)
         {
             const int previous_position =
-                (ear_index + remaining_count - 1) % remaining_count;
+                ear_index == 0 ? remaining_count - 1 : ear_index - 1;
             const int next_position = (ear_index + 1) % remaining_count;
             const int previous_index = remaining[previous_position];
             const int current_index = remaining[ear_index];
@@ -1223,7 +1232,7 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
 {
     henka_obj_parse_context context;
     const char* cursor;
-    henka_obj_face face;
+    henka_obj_face face = {0};
     henka_obj_index_array indices;
     char* inline_comment;
     char* line;
@@ -1235,8 +1244,9 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
     bool saw_vertex_statement;
     size_t source_length;
     henka_obj_vec2_array texcoords;
-    int token_count;
-    char* tokens[HENKA_OBJ_MAX_LINE_TOKENS];
+    size_t token_count;
+    size_t token_capacity = 0U;
+    char** tokens = NULL;
     char* trimmed_line;
     henka_obj_vertex_array vertices;
     uint32_t index_count = 0U;
@@ -1300,11 +1310,10 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
             continue;
         }
 
-        token_count = henka_obj_split_tokens(trimmed_line, tokens, (int)(sizeof(tokens) / sizeof(tokens[0])));
-        if (token_count < 0)
+        result = henka_obj_split_tokens(trimmed_line, &tokens, &token_capacity, &token_count);
+        if (result != HENKA_SUCCESS)
         {
-            henka_obj_set_error(&context, "a line contains too many tokens");
-            result = HENKA_ERROR_UNKNOWN;
+            henka_obj_set_error(&context, "unable to allocate or represent OBJ tokens");
         }
         else if (token_count == 0)
         {
@@ -1390,6 +1399,10 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
         memset(&candidate, 0, sizeof(candidate));
     }
 
+    henka_free(tokens);
+    henka_free(face.indices);
+    henka_free(face.vertices);
+    henka_free(face.remaining);
     henka_obj_vec3_array_destroy(&positions);
     henka_obj_vec2_array_destroy(&texcoords);
     henka_obj_vec3_array_destroy(&normals);
