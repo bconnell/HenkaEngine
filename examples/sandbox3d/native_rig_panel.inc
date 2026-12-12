@@ -453,6 +453,18 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         }
         return;
     }
+    if (henka_skin_binding_can_undo_weights(binding) &&
+        sandbox3d_rig_button(state,viewport,"native_skin_undo","Undo Weight Edit"))
+    {
+        sandbox3d_rig_result(state,"Undo weights",sandbox3d_authoring_object_undo_weights(object));
+        return;
+    }
+    if (henka_skin_binding_can_redo_weights(binding) &&
+        sandbox3d_rig_button(state,viewport,"native_skin_redo","Redo Weight Edit"))
+    {
+        sandbox3d_rig_result(state,"Redo weights",sandbox3d_authoring_object_redo_weights(object));
+        return;
+    }
     sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
     sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
     sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
@@ -466,6 +478,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     if (state->native_skin_viewport_paint)
     {
         sandbox3d_rig_label(state,viewport,"Select tool: drag over rest mesh to paint.");
+        sandbox3d_rig_label(state,viewport,"Release commits one undo step; Escape cancels.");
         sandbox3d_rig_label(state,viewport,"Blue 0 / red 1; X-ray sampled vertex weights.");
         return;
     }
