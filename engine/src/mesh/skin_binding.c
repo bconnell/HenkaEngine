@@ -6,17 +6,27 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* Immutable reference-counted rows. Snapshots share unchanged rows and
+ * undo/redo swaps ownership without allocation or deep copying. */
+typedef struct skin_weight_block
+{
+    size_t references;
+    size_t count;
+    henka_skin_influence values[];
+} skin_weight_block;
 
 typedef struct skin_weight_delta
 {
     size_t slot;
-    henka_skin_weights weights;
+    skin_weight_block* weights;
 } skin_weight_delta;
 
 typedef struct skin_weight_history_entry
 {
-    henka_skin_weights* full;
+    skin_weight_block** full;
     skin_weight_delta* delta;
     size_t count;
 } skin_weight_history_entry;
@@ -25,17 +35,92 @@ struct henka_skin_binding
 {
     henka_authoring_mesh* rest;
     henka_skeleton skeleton;
-    henka_skin_weights* weights;
+    skin_weight_block** weights;
     size_t capacity;
-    henka_skin_weights* edit_before;
+    skin_weight_block** edit_before;
     skin_weight_history_entry* history;
     size_t history_count;
     size_t history_cursor;
     size_t history_capacity;
     size_t history_payload_bytes;
+    size_t influence_block_bytes;
 };
 
-static bool skin_weights_equal(const henka_skin_weights* a,const henka_skin_weights* b);
+static bool skin_block_bytes(size_t count,size_t* bytes)
+{
+    size_t payload;
+    return henka_checked_size_multiply(count,sizeof(henka_skin_influence),&payload) &&
+        henka_checked_size_add(sizeof(skin_weight_block),payload,bytes);
+}
+
+static henka_result skin_block_allocate(henka_skin_binding* binding,size_t count,
+    skin_weight_block** out)
+{
+    size_t bytes,total;
+    *out=NULL;
+    if (!count || count>binding->skeleton.count || !skin_block_bytes(count,&bytes) ||
+        !henka_checked_size_add(binding->influence_block_bytes,bytes,&total))
+        return HENKA_ERROR_LIMIT;
+    skin_weight_block* block=henka_malloc(bytes);
+    if (!block) return HENKA_ERROR_OUT_OF_MEMORY;
+    block->references=1U;
+    block->count=count;
+    binding->influence_block_bytes=total;
+    *out=block;
+    return HENKA_SUCCESS;
+}
+
+static void skin_block_release(henka_skin_binding* binding,skin_weight_block* block)
+{
+    if (block && --block->references==0U)
+    {
+        size_t bytes=0U;
+        (void)skin_block_bytes(block->count,&bytes);
+        binding->influence_block_bytes-=bytes;
+        henka_free(block);
+    }
+}
+
+static void skin_rows_release(henka_skin_binding* binding,skin_weight_block** rows)
+{
+    if (!rows) return;
+    for (size_t i=0U;i<binding->capacity;++i) skin_block_release(binding,rows[i]);
+    henka_free(rows);
+}
+
+static henka_result skin_rows_snapshot(henka_skin_binding* binding,skin_weight_block*** out)
+{
+    *out=NULL;
+    if (binding->capacity>SIZE_MAX/sizeof(**out)) return HENKA_ERROR_LIMIT;
+    skin_weight_block** rows=henka_calloc(binding->capacity,sizeof(*rows));
+    if (!rows) return HENKA_ERROR_OUT_OF_MEMORY;
+    for (size_t i=0U;i<binding->capacity;++i)
+    {
+        skin_weight_block* block=binding->weights[i];
+        if (block)
+        {
+            if (block->references==SIZE_MAX)
+            {
+                skin_rows_release(binding,rows);
+                return HENKA_ERROR_LIMIT;
+            }
+            ++block->references;
+            rows[i]=block;
+        }
+    }
+    *out=rows;
+    return HENKA_SUCCESS;
+}
+
+static bool skin_weights_equal(const skin_weight_block* a,const skin_weight_block* b)
+{
+    if (a==b) return true;
+    if (!a || !b || a->count!=b->count) return false;
+    for (size_t i=0U;i<a->count;++i)
+        if (a->values[i].bone!=b->values[i].bone ||
+            a->values[i].weight!=b->values[i].weight) return false;
+    return true;
+}
 
 static void skin_history_trim(henka_skin_binding* binding,size_t keep)
 {
@@ -45,8 +130,11 @@ static void skin_history_trim(henka_skin_binding* binding,size_t keep)
         skin_weight_history_entry* entry=&binding->history[binding->history_count];
         binding->history_payload_bytes-=entry->delta?
             entry->count*sizeof(*entry->delta):binding->capacity*sizeof(*binding->weights);
+        if (entry->delta)
+            for (size_t i=0U;i<entry->count;++i)
+                skin_block_release(binding,entry->delta[i].weights);
         henka_free(entry->delta);
-        henka_free(entry->full);
+        skin_rows_release(binding,entry->full);
         *entry=(skin_weight_history_entry){0};
     }
     if (binding->history_cursor>keep) binding->history_cursor=keep;
@@ -76,76 +164,95 @@ static double skin_segment_distance(henka_vec3 point,const henka_mat4* m,float l
     return x*x+y*y+z*z;
 }
 
-static henka_result skin_normalize(const henka_skin_weights* input,size_t bones,
-    henka_skin_weights* out)
+static int skin_compare_influences(const void* left,const void* right)
 {
-    if (!input || !out || !input->count || input->count>HENKA_SKIN_MAX_INFLUENCES)
-        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t a=((const henka_skin_influence*)left)->bone;
+    const uint32_t b=((const henka_skin_influence*)right)->bone;
+    return a<b?-1:a>b?1:0;
+}
+
+static henka_result skin_normalize_block(skin_weight_block* block,size_t bones)
+{
     double sum=0.0;
-    henka_skin_weights candidate={0};
-    candidate.count=input->count;
-    for (size_t i=0U;i<input->count;++i)
+    qsort(block->values,block->count,sizeof(*block->values),skin_compare_influences);
+    for (size_t i=0U;i<block->count;++i)
     {
-        const uint32_t bone=input->bone[i];
-        const float w=input->weight[i];
-        if (bone>=bones || !isfinite(w) || !(w>0.0f)) return HENKA_ERROR_INVALID_ARGUMENT;
-        for (size_t j=0U;j<i;++j)
-            if (input->bone[j]==bone) return HENKA_ERROR_INVALID_ARGUMENT;
-        sum+=w;
-        size_t j=i;
-        while (j>0U && candidate.bone[j-1U]>bone)
-        {
-            candidate.bone[j]=candidate.bone[j-1U];
-            candidate.weight[j]=candidate.weight[j-1U];
-            --j;
-        }
-        candidate.bone[j]=bone;
-        candidate.weight[j]=w;
+        const henka_skin_influence value=block->values[i];
+        if (value.bone>=bones || !isfinite(value.weight) || !(value.weight>0.0f) ||
+            (i && block->values[i-1U].bone==value.bone)) return HENKA_ERROR_INVALID_ARGUMENT;
+        sum+=value.weight;
     }
-    for (size_t i=0U;i<candidate.count;++i)
+    for (size_t i=0U;i<block->count;++i)
     {
-        candidate.weight[i]=(float)((double)candidate.weight[i]/sum);
-        if (!(candidate.weight[i]>0.0f)) return HENKA_ERROR_NUMERIC_RANGE;
+        block->values[i].weight=(float)((double)block->values[i].weight/sum);
+        if (!(block->values[i].weight>0.0f)) return HENKA_ERROR_NUMERIC_RANGE;
     }
-    *out=candidate;
     return HENKA_SUCCESS;
 }
 
-static henka_result skin_auto_weights(henka_vec3 point,const henka_skeleton* s,
-    const henka_skeleton_palette* palette,size_t maximum,henka_skin_weights* out)
+static henka_result skin_normalize(henka_skin_binding* binding,const henka_skin_weights* input,
+    skin_weight_block** out)
 {
-    double distance[HENKA_SKIN_MAX_INFLUENCES];
-    uint32_t indices[HENKA_SKIN_MAX_INFLUENCES];
+    *out=NULL;
+    if (!input || !input->influences || !input->count ||
+        input->count>binding->skeleton.count) return HENKA_ERROR_INVALID_ARGUMENT;
+    skin_weight_block* candidate=NULL;
+    henka_result r=skin_block_allocate(binding,input->count,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    memcpy(candidate->values,input->influences,input->count*sizeof(*input->influences));
+    r=skin_normalize_block(candidate,binding->skeleton.count);
+    if (r!=HENKA_SUCCESS) skin_block_release(binding,candidate);
+    else *out=candidate;
+    return r;
+}
+
+typedef struct skin_nearest
+{
+    double distance;
+    uint32_t bone;
+} skin_nearest;
+
+static henka_result skin_auto_weights(henka_skin_binding* binding,henka_vec3 point,
+    const henka_skeleton_palette* palette,size_t maximum,skin_nearest* nearest,
+    skin_weight_block** out)
+{
+    const henka_skeleton* s=&binding->skeleton;
     size_t count=0U;
     for (size_t i=0U;i<s->count;++i)
     {
         const double d=skin_segment_distance(point,&palette->rest_global[i],s->bones[i].length);
         if (!isfinite(d) || d<0.0) return HENKA_ERROR_NUMERIC_RANGE;
         size_t at=count;
-        while (at>0U && d<distance[at-1U]) --at;
+        while (at>0U && d<nearest[at-1U].distance) --at;
         if (at>=maximum) continue;
         if (count<maximum) ++count;
-        for (size_t j=count-1U;j>at;--j)
-        {
-            indices[j]=indices[j-1U];
-            distance[j]=distance[j-1U];
-        }
-        indices[at]=(uint32_t)i;
-        distance[at]=d;
+        for (size_t j=count-1U;j>at;--j) nearest[j]=nearest[j-1U];
+        nearest[at]=(skin_nearest){d,(uint32_t)i};
     }
     if (!count) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skin_weights weights={0};
+    if (nearest[0].distance==0.0)
+    {
+        size_t tied=1U;
+        while (tied<count && nearest[tied].distance==0.0) ++tied;
+        count=tied;
+    }
+    skin_weight_block* block=NULL;
+    henka_result r=skin_block_allocate(binding,count,&block);
+    if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<count;++i)
     {
-        if (distance[0]==0.0 && distance[i]!=0.0) break;
-        const double relative=distance[0]==0.0?1.0:distance[0]/distance[i];
-        const float w=(float)relative;
-        if (!(w>0.0f)) continue;
-        const size_t at=weights.count++;
-        weights.bone[at]=indices[i];
-        weights.weight[at]=w;
+        const double relative=nearest[0].distance==0.0?1.0:nearest[0].distance/nearest[i].distance;
+        block->values[i]=(henka_skin_influence){nearest[i].bone,(float)relative};
+        if (!(block->values[i].weight>0.0f))
+        {
+            skin_block_release(binding,block);
+            return HENKA_ERROR_NUMERIC_RANGE;
+        }
     }
-    return skin_normalize(&weights,s->count,out);
+    r=skin_normalize_block(block,s->count);
+    if (r!=HENKA_SUCCESS) skin_block_release(binding,block);
+    else *out=block;
+    return r;
 }
 
 henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
@@ -153,7 +260,7 @@ henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
 {
     if (out) *out=NULL;
     if (!out || !henka_authoring_mesh_validate(source) || !henka_skeleton_validate(skeleton) ||
-        !skeleton->count || !maximum || maximum>HENKA_SKIN_MAX_INFLUENCES ||
+        !skeleton->count || !maximum ||
         !henka_authoring_mesh_get_counts(source).vertices) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_skeleton_palette palette;
     henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
@@ -161,17 +268,29 @@ henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
     henka_skin_binding* binding=henka_calloc(1U,sizeof(*binding));
     if (!binding) return HENKA_ERROR_OUT_OF_MEMORY;
     binding->skeleton=*skeleton;
+    if (maximum>skeleton->count) maximum=skeleton->count;
+    skin_nearest* nearest=NULL;
+    if (maximum>SIZE_MAX/sizeof(*nearest)) r=HENKA_ERROR_LIMIT;
+    else
+    {
+        nearest=henka_malloc(maximum*sizeof(*nearest));
+        if (!nearest) r=HENKA_ERROR_OUT_OF_MEMORY;
+    }
     binding->capacity=henka_authoring_mesh_get_desc(source).max_vertices;
-    binding->weights=henka_calloc(binding->capacity,sizeof(*binding->weights));
-    if (!binding->weights) r=HENKA_ERROR_OUT_OF_MEMORY;
+    if (r==HENKA_SUCCESS)
+    {
+        binding->weights=henka_calloc(binding->capacity,sizeof(*binding->weights));
+        if (!binding->weights) r=HENKA_ERROR_OUT_OF_MEMORY;
+    }
     if (r==HENKA_SUCCESS) r=henka_authoring_mesh_clone(source,&binding->rest);
     for (size_t i=0U;i<binding->capacity && r==HENKA_SUCCESS;++i)
     {
         henka_authoring_vertex_id id;
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
         const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(binding->rest,id);
-        r=skin_auto_weights(v->position,&binding->skeleton,&palette,maximum,&binding->weights[i]);
+        r=skin_auto_weights(binding,v->position,&palette,maximum,nearest,&binding->weights[i]);
     }
+    henka_free(nearest);
     if (r!=HENKA_SUCCESS) {henka_skin_binding_destroy(binding);return r;}
     *out=binding;
     return HENKA_SUCCESS;
@@ -181,8 +300,8 @@ void henka_skin_binding_destroy(henka_skin_binding* binding)
 {
     if (!binding) return;
     henka_authoring_mesh_destroy(binding->rest);
-    henka_free(binding->weights);
-    henka_free(binding->edit_before);
+    skin_rows_release(binding,binding->weights);
+    skin_rows_release(binding,binding->edit_before);
     skin_history_trim(binding,0U);
     henka_free(binding->history);
     henka_free(binding);
@@ -209,13 +328,16 @@ henka_result henka_skin_binding_set_weights(henka_skin_binding* binding,
     size_t slot;
     henka_result r=skin_slot(binding,vertex,&slot);
     if (r!=HENKA_SUCCESS) return r;
-    henka_skin_weights candidate;
-    r=skin_normalize(weights,binding->skeleton.count,&candidate);
-    if (r==HENKA_SUCCESS && !skin_weights_equal(&candidate,&binding->weights[slot]))
+    skin_weight_block* candidate=NULL;
+    r=skin_normalize(binding,weights,&candidate);
+    if (r==HENKA_SUCCESS && !skin_weights_equal(candidate,binding->weights[slot]))
     {
         if (!binding->edit_before) skin_history_trim(binding,0U);
+        skin_block_release(binding,binding->weights[slot]);
         binding->weights[slot]=candidate;
+        candidate=NULL;
     }
+    skin_block_release(binding,candidate);
     return r;
 }
 
@@ -223,69 +345,58 @@ henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
     henka_authoring_vertex_id vertex,henka_skin_weights* out)
 {
     size_t slot;
-    if (!out || skin_slot(binding,vertex,&slot)!=HENKA_SUCCESS)
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    *out=binding->weights[slot];
+    if (!out || skin_slot(binding,vertex,&slot)!=HENKA_SUCCESS ||
+        !binding->weights[slot]) return HENKA_ERROR_INVALID_ARGUMENT;
+    const skin_weight_block* block=binding->weights[slot];
+    *out=(henka_skin_weights){block->count,block->values};
     return HENKA_SUCCESS;
 }
 
-static bool skin_weights_equal(const henka_skin_weights* a,const henka_skin_weights* b)
+static henka_result skin_paint_weights(henka_skin_binding* binding,const skin_weight_block* source,
+    uint32_t selected,double alpha,float target,skin_weight_block** out)
 {
-    if (a->count!=b->count) return false;
-    for (size_t i=0U;i<a->count;++i)
-        if (a->bone[i]!=b->bone[i] || a->weight[i]!=b->weight[i]) return false;
-    return true;
-}
-
-static henka_result skin_paint_weights(const henka_skin_weights* source,size_t bones,
-    uint32_t selected,double alpha,float target,henka_skin_weights* out)
-{
-    *out=*source;
+    *out=NULL;
     if (!(alpha>0.0)) return HENKA_SUCCESS;
+    if (!source || !source->count) return HENKA_ERROR_INVALID_STATE;
     double old=0.0,others_sum=0.0;
-    henka_skin_weights others={0};
+    size_t others_count=0U;
     for (size_t i=0U;i<source->count;++i)
     {
-        if (source->bone[i]==selected) {old=source->weight[i];continue;}
-        const size_t j=others.count++;
-        others.bone[j]=source->bone[i];
-        others.weight[j]=source->weight[i];
-        others_sum+=source->weight[i];
+        const henka_skin_influence value=source->values[i];
+        if (value.bone==selected) old=value.weight;
+        else {others_sum+=value.weight;++others_count;}
     }
     const double total=old+others_sum;
     old/=total;
     const double next=fmin(1.0,fmax(0.0,old+alpha*((double)target-old)));
-    if (next==old || (others.count==0U && next<1.0)) return HENKA_SUCCESS;
-    /* Reserve a slot for the selected joint if its target remains nonzero. */
-    if (next>0.0 && others.count==HENKA_SKIN_MAX_INFLUENCES)
-    {
-        size_t drop=0U;
-        for (size_t i=1U;i<others.count;++i)
-            if (others.weight[i]<others.weight[drop] ||
-                (others.weight[i]==others.weight[drop] && others.bone[i]>others.bone[drop])) drop=i;
-        others_sum-=others.weight[drop];
-        for (size_t i=drop;i+1U<others.count;++i)
-        {others.bone[i]=others.bone[i+1U];others.weight[i]=others.weight[i+1U];}
-        --others.count;
-    }
-    henka_skin_weights candidate={0};
-    if (next>0.0)
-    {
-        const float w=(float)next;
-        if (w>0.0f)
-        {
-            candidate.bone[0]=selected;candidate.weight[0]=w;candidate.count=1U;
-        }
-    }
+    if (next==old || (!others_count && next<1.0)) return HENKA_SUCCESS;
+    /* The count follows actual positive contributions, not a quota.
+     * Adding a joint never discards another positive influence. */
+    const size_t count=(next>0.0?1U:0U)+(next<1.0?others_count:0U);
+    skin_weight_block* candidate=NULL;
+    henka_result r=skin_block_allocate(binding,count,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    size_t at=0U;
+    if (next>0.0) candidate->values[at++]=(henka_skin_influence){selected,(float)next};
     if (next<1.0 && others_sum>0.0)
-        for (size_t i=0U;i<others.count;++i)
+        for (size_t i=0U;i<source->count;++i)
         {
-            const float w=(float)((1.0-next)*(double)others.weight[i]/others_sum);
-            if (!(w>0.0f)) continue;
-            const size_t j=candidate.count++;
-            candidate.bone[j]=others.bone[i];candidate.weight[j]=w;
+            const henka_skin_influence value=source->values[i];
+            if (value.bone==selected) continue;
+            candidate->values[at++]=(henka_skin_influence){value.bone,
+                (float)((1.0-next)*(double)value.weight/others_sum)};
         }
-    return skin_normalize(&candidate,bones,out);
+    for (size_t i=0U;i<count;++i)
+        if (!(candidate->values[i].weight>0.0f))
+        {
+            skin_block_release(binding,candidate);
+            return HENKA_ERROR_NUMERIC_RANGE;
+        }
+    r=skin_normalize_block(candidate,binding->skeleton.count);
+    if (r!=HENKA_SUCCESS || skin_weights_equal(candidate,source))
+        skin_block_release(binding,candidate);
+    else *out=candidate;
+    return r;
 }
 
 henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_skin_brush* brush,
@@ -299,11 +410,10 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
         !isfinite(brush->target) || brush->target<0.0f || brush->target>1.0f)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (brush->strength==0.0f) return HENKA_SUCCESS;
-    henka_skin_weights* candidate=henka_calloc(binding->capacity,sizeof(*candidate));
-    if (!candidate) return HENKA_ERROR_OUT_OF_MEMORY;
-    memcpy(candidate,binding->weights,binding->capacity*sizeof(*candidate));
+    skin_weight_block** candidate=NULL;
+    henka_result r=skin_rows_snapshot(binding,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
     size_t changed=0U;
-    henka_result r=HENKA_SUCCESS;
     const double radius2=(double)brush->radius*brush->radius;
     for (size_t i=0U;i<binding->capacity && r==HENKA_SUCCESS;++i)
     {
@@ -314,18 +424,23 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
         if (distance2>=radius2) continue;
         const double t=1.0-sqrt(distance2/radius2);
         const double alpha=brush->strength*t*t*(3.0-2.0*t);
-        r=skin_paint_weights(&binding->weights[i],binding->skeleton.count,
-            brush->bone,alpha,brush->target,&candidate[i]);
-        if (r==HENKA_SUCCESS && !skin_weights_equal(&candidate[i],&binding->weights[i])) ++changed;
+        skin_weight_block* painted=NULL;
+        r=skin_paint_weights(binding,binding->weights[i],brush->bone,alpha,brush->target,&painted);
+        if (r==HENKA_SUCCESS && painted)
+        {
+            skin_block_release(binding,candidate[i]);
+            candidate[i]=painted;
+            ++changed;
+        }
     }
     if (r==HENKA_SUCCESS && changed)
     {
         if (!binding->edit_before) skin_history_trim(binding,0U);
-        henka_free(binding->weights);
+        skin_rows_release(binding,binding->weights);
         binding->weights=candidate;
         candidate=NULL;
     }
-    henka_free(candidate);
+    skin_rows_release(binding,candidate);
     if (r==HENKA_SUCCESS && out_changed) *out_changed=changed;
     return r;
 }
@@ -350,6 +465,7 @@ henka_skin_weight_history_info henka_skin_binding_get_weight_history_info(const 
         info.metadata_bytes=binding->history_capacity*sizeof(*binding->history);
         info.pending_snapshot_bytes=binding->edit_before?
             binding->capacity*sizeof(*binding->weights):0U;
+        info.influence_block_bytes=binding->influence_block_bytes;
     }
     return info;
 }
@@ -376,8 +492,9 @@ henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding)
         return HENKA_ERROR_LIMIT;
 
     /* Reserve the full fallback record before any weight can change. */
-    henka_skin_weights* before=henka_malloc(bytes);
-    if (!before) return HENKA_ERROR_OUT_OF_MEMORY;
+    skin_weight_block** before=NULL;
+    henka_result result=skin_rows_snapshot(binding,&before);
+    if (result!=HENKA_SUCCESS) return result;
     if (required>binding->history_capacity)
     {
         size_t capacity,metadata_bytes;
@@ -385,19 +502,18 @@ henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding)
                 SIZE_MAX/sizeof(*binding->history),&capacity) ||
             !henka_checked_size_multiply(capacity,sizeof(*binding->history),&metadata_bytes))
         {
-            henka_free(before);
+            skin_rows_release(binding,before);
             return HENKA_ERROR_LIMIT;
         }
         skin_weight_history_entry* next=henka_realloc(binding->history,metadata_bytes);
         if (!next)
         {
-            henka_free(before);
+            skin_rows_release(binding,before);
             return HENKA_ERROR_OUT_OF_MEMORY;
         }
         binding->history=next;
         binding->history_capacity=capacity;
     }
-    memcpy(before,binding->weights,bytes);
     binding->edit_before=before;
     return HENKA_SUCCESS;
 }
@@ -408,10 +524,10 @@ henka_result henka_skin_binding_commit_weight_edit(henka_skin_binding* binding)
     if (!binding->edit_before) return HENKA_ERROR_INVALID_STATE;
     size_t changed=0U;
     for (size_t i=0U;i<binding->capacity;++i)
-        if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i])) ++changed;
+        if (!skin_weights_equal(binding->weights[i],binding->edit_before[i])) ++changed;
     if (!changed)
     {
-        henka_free(binding->edit_before);
+        skin_rows_release(binding,binding->edit_before);
         binding->edit_before=NULL;
         return HENKA_SUCCESS;
     }
@@ -425,12 +541,15 @@ henka_result henka_skin_binding_commit_weight_edit(henka_skin_binding* binding)
         if (entry.delta)
         {
             for (size_t i=0U;i<binding->capacity;++i)
-                if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i]))
+                if (!skin_weights_equal(binding->weights[i],binding->edit_before[i]))
+                {
                     entry.delta[entry.count++]=(skin_weight_delta){i,binding->edit_before[i]};
+                    binding->edit_before[i]=NULL; /* transfer retained reference */
+                }
             stored_bytes=delta_bytes;
         }
     }
-    if (entry.delta) henka_free(binding->edit_before);
+    if (entry.delta) skin_rows_release(binding,binding->edit_before);
     else entry.full=binding->edit_before;
     skin_history_trim(binding,binding->history_cursor);
     binding->history[binding->history_count++]=entry;
@@ -444,7 +563,7 @@ henka_result henka_skin_binding_cancel_weight_edit(henka_skin_binding* binding)
 {
     if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!binding->edit_before) return HENKA_ERROR_INVALID_STATE;
-    henka_free(binding->weights);
+    skin_rows_release(binding,binding->weights);
     binding->weights=binding->edit_before;
     binding->edit_before=NULL;
     return HENKA_SUCCESS;
@@ -458,14 +577,14 @@ static void skin_history_swap(henka_skin_binding* binding,size_t index)
         for (size_t i=0U;i<entry->count;++i)
         {
             skin_weight_delta* delta=&entry->delta[i];
-            const henka_skin_weights previous=binding->weights[delta->slot];
+            skin_weight_block* previous=binding->weights[delta->slot];
             binding->weights[delta->slot]=delta->weights;
             delta->weights=previous;
         }
     }
     else
     {
-        henka_skin_weights* previous=binding->weights;
+        skin_weight_block** previous=binding->weights;
         binding->weights=entry->full;
         entry->full=previous;
     }
@@ -502,12 +621,13 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
         henka_authoring_vertex_id id;
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
         const henka_vec3 v=henka_authoring_mesh_get_vertex(binding->rest,id)->position;
-        const henka_skin_weights* w=&binding->weights[i];
+        const skin_weight_block* w=binding->weights[i];
+        if (!w) {r=HENKA_ERROR_INVALID_STATE;break;}
         double p[3]={0.0,0.0,0.0},sum=0.0;
         for (size_t j=0U;j<w->count;++j)
         {
-            const henka_mat4* m=&palette.skin[w->bone[j]];
-            const double weight=w->weight[j];
+            const henka_mat4* m=&palette.skin[w->values[j].bone];
+            const double weight=w->values[j].weight;
             for (size_t k=0U;k<3U;++k)
                 p[k]+=weight*((double)m->m[k]*v.x+(double)m->m[4U+k]*v.y+
                     (double)m->m[8U+k]*v.z+m->m[12U+k]);
@@ -525,7 +645,7 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
     return HENKA_SUCCESS;
 }
 
-/* HSKN v1: little-endian words and IEEE binary32 fields, variable-length
+/* HSKN v1/v2: little-endian words and IEEE binary32 fields, variable-length
  * validated joint names, embedded HAMS and stable vertex weight records. */
 static bool skin_asset_platform(void)
 {
@@ -605,15 +725,15 @@ static bool skin_read_rig(FILE* f,henka_skeleton* rig)
     return henka_skeleton_evaluate(rig,NULL,&palette)==HENKA_SUCCESS;
 }
 
-static bool skin_canonical_weights(const henka_skin_weights* w,size_t bones)
+static bool skin_canonical_weights(const skin_weight_block* w,size_t bones)
 {
-    if (!w->count || w->count>HENKA_SKIN_MAX_INFLUENCES) return false;
+    if (!w || !w->count || w->count>bones) return false;
     double sum=0.0;
     for (size_t i=0U;i<w->count;++i)
     {
-        if (w->bone[i]>=bones || (i && w->bone[i]<=w->bone[i-1U]) ||
-            !isfinite(w->weight[i]) || !(w->weight[i]>0.0f)) return false;
-        sum+=w->weight[i];
+        if (w->values[i].bone>=bones || (i && w->values[i].bone<=w->values[i-1U].bone) ||
+            !isfinite(w->values[i].weight) || !(w->values[i].weight>0.0f)) return false;
+        sum+=w->values[i].weight;
     }
     /* Preserve the stored binary32 values; do not normalize twice. */
     return fabs(sum-1.0)<=4.0*FLT_EPSILON;
@@ -622,7 +742,11 @@ static bool skin_canonical_weights(const henka_skin_weights* w,size_t bones)
 static henka_result skin_write_asset(FILE* f,const void* context)
 {
     const henka_skin_binding* binding=context;
-    if (fwrite("HSKN",1U,4U,f)!=4U || !skin_write_word(f,1U) ||
+    uint32_t version=1U;
+    /* Keep v1 interoperability when representable; v2 expands the count. */
+    for (size_t i=0U;i<binding->capacity;++i)
+        if (binding->weights[i] && binding->weights[i]->count>4U) {version=2U;break;}
+    if (fwrite("HSKN",1U,4U,f)!=4U || !skin_write_word(f,version) ||
         !skin_write_rig(f,&binding->skeleton)) return HENKA_ERROR_ASSET_SOURCE;
     henka_result r=henka_authoring_mesh_write_stream(binding->rest,f);
     if (r!=HENKA_SUCCESS) return r;
@@ -632,12 +756,12 @@ static henka_result skin_write_asset(FILE* f,const void* context)
     {
         henka_authoring_vertex_id id;
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
-        const henka_skin_weights* w=&binding->weights[i];
+        const skin_weight_block* w=binding->weights[i];
         if (!skin_canonical_weights(w,binding->skeleton.count)) return HENKA_ERROR_INVALID_ARGUMENT;
         if (!skin_write_word(f,id) || !skin_write_word(f,(uint32_t)w->count))
             return HENKA_ERROR_ASSET_SOURCE;
         for (size_t j=0U;j<w->count;++j)
-            if (!skin_write_word(f,w->bone[j]) || !skin_write_float(f,w->weight[j]))
+            if (!skin_write_word(f,w->values[j].bone) || !skin_write_float(f,w->values[j].weight))
                 return HENKA_ERROR_ASSET_SOURCE;
     }
     return HENKA_SUCCESS;
@@ -658,7 +782,7 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
     uint32_t version;
     henka_skeleton rig;
     if (fread(magic,1U,4U,f)!=4U || memcmp(magic,"HSKN",4U)!=0 ||
-        !skin_read_word(f,&version) || version!=1U || !skin_read_rig(f,&rig))
+        !skin_read_word(f,&version) || (version!=1U && version!=2U) || !skin_read_rig(f,&rig))
         return HENKA_ERROR_ASSET_SOURCE;
     henka_skin_binding* candidate=henka_calloc(1U,sizeof(*candidate));
     if (!candidate) return HENKA_ERROR_OUT_OF_MEMORY;
@@ -682,13 +806,15 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
         if (henka_authoring_mesh_get_vertex_id_at(candidate->rest,i,&expected)!=HENKA_SUCCESS) continue;
         uint32_t id,count;
         if (!skin_read_word(f,&id) || id!=expected || !skin_read_word(f,&count) ||
-            !count || count>HENKA_SKIN_MAX_INFLUENCES)
+            !count || count>rig.count || (version==1U && count>4U))
         {r=HENKA_ERROR_ASSET_SOURCE;break;}
-        henka_skin_weights* w=&candidate->weights[i];
-        w->count=count;
+        skin_weight_block* w=NULL;
+        r=skin_block_allocate(candidate,count,&w);
+        if (r!=HENKA_SUCCESS) break;
+        candidate->weights[i]=w;
         for (size_t j=0U;j<w->count;++j)
         {
-            if (!skin_read_word(f,&w->bone[j]) || !skin_read_float(f,&w->weight[j]))
+            if (!skin_read_word(f,&w->values[j].bone) || !skin_read_float(f,&w->values[j].weight))
             {r=HENKA_ERROR_ASSET_SOURCE;break;}
         }
         if (r==HENKA_SUCCESS && !skin_canonical_weights(w,rig.count))
