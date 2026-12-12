@@ -94,16 +94,22 @@ static henka_result uv_component_apply(const henka_authoring_mesh* source,
     henka_authoring_mesh* candidate,const uv_component_ref* queue,size_t count,
     bool split,henka_vec2 offset,size_t* moved)
 {
+    if (!count) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_face* seed=henka_authoring_mesh_get_face(source,queue[0].face);
+    if (!seed || queue[0].corner>=seed->corner_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec2 seed_uv=seed->uvs[queue[0].corner];
+    const double x=(double)seed_uv.x+offset.x,y=(double)seed_uv.y+offset.y;
+    if (!isfinite(x) || !isfinite(y) || fabs(x)>FLT_MAX || fabs(y)>FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    /* Welded corners use one identical stored target, avoiding new seams
+     * caused by independent rounding of previously near-equal UVs. */
+    const henka_vec2 next={(float)x,(float)y};
     for (size_t i=0U;i<count;++i)
     {
         const henka_authoring_face* f=henka_authoring_mesh_get_face(source,queue[i].face);
         const size_t corner=queue[i].corner;
         if (!f || corner>=f->corner_count) return HENKA_ERROR_INVALID_ARGUMENT;
         const henka_vec2 old=f->uvs[corner];
-        const double x=(double)old.x+offset.x,y=(double)old.y+offset.y;
-        if (!isfinite(x) || !isfinite(y) || fabs(x)>FLT_MAX || fabs(y)>FLT_MAX)
-            return HENKA_ERROR_NUMERIC_RANGE;
-        const henka_vec2 next={(float)x,(float)y};
         if (old.x==next.x && old.y==next.y) continue;
         henka_result r=henka_authoring_mesh_set_face_corner_uv(candidate,f->id,corner,next);
         if (r!=HENKA_SUCCESS) return r;
