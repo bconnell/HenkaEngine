@@ -1,0 +1,60 @@
+#ifndef HENKA_AUTHORING_MODIFIERS_H
+#define HENKA_AUTHORING_MODIFIERS_H
+
+#include <henka/authoring_mesh.h>
+
+#define HENKA_AUTHORING_MAX_MODIFIERS 16U
+#define HENKA_AUTHORING_MAX_ARRAY_COPIES 32U
+
+typedef enum henka_authoring_modifier_type
+{
+    HENKA_AUTHORING_MODIFIER_MIRROR=0,
+    HENKA_AUTHORING_MODIFIER_ARRAY,
+    HENKA_AUTHORING_MODIFIER_SHEAR,
+    HENKA_AUTHORING_MODIFIER_TAPER,
+    HENKA_AUTHORING_MODIFIER_TWIST,
+    HENKA_AUTHORING_MODIFIER_BEND
+} henka_authoring_modifier_type;
+
+typedef enum henka_authoring_modifier_axis
+{
+    HENKA_AUTHORING_MODIFIER_X=0,
+    HENKA_AUTHORING_MODIFIER_Y,
+    HENKA_AUTHORING_MODIFIER_Z
+} henka_authoring_modifier_axis;
+
+typedef struct henka_authoring_modifier
+{
+    henka_authoring_modifier_type type;
+    henka_authoring_modifier_axis axis;
+    bool enabled;
+    /* Mirror weld shares vertices exactly on the plane at origin[axis].
+     * A welded source must lie entirely on one side of that plane. */
+    bool weld;
+    henka_vec3 origin;
+    /* Array count includes the original, with a nonzero local offset. */
+    henka_vec3 offset;
+    size_t copies;
+    /* Shear/taper factors per axial unit; twist/bend radians per unit.
+     * Bend and shear use the next cyclic coordinate as the bend/shear
+     * direction. Nonlinear modifiers require triangular source faces. */
+    float amount;
+} henka_authoring_modifier;
+
+typedef struct henka_authoring_modifier_report
+{
+    size_t applied;
+    henka_authoring_mesh_counts source;
+    henka_authoring_mesh_counts evaluated;
+} henka_authoring_modifier_report;
+
+/* Ordered non-destructive evaluation. The output retains source lineage
+ * and untouched component IDs. New components receive fresh IDs. No source
+ * mutation or history publication occurs on success or failure. Disabled
+ * entries are skipped. Descriptors/array counts and mesh capacities bound
+ * all work; the caller owns the output on success only. */
+henka_result henka_authoring_modifier_stack_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report);
+
+#endif
