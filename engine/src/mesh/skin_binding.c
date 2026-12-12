@@ -2,10 +2,24 @@
 #include <henka/memory.h>
 #include "authoring_mesh_stream.h"
 #include "../core/persistence_stream.h"
+#include "../core/checked.h"
 
 #include <float.h>
 #include <math.h>
 #include <string.h>
+
+typedef struct skin_weight_delta
+{
+    size_t slot;
+    henka_skin_weights weights;
+} skin_weight_delta;
+
+typedef struct skin_weight_history_entry
+{
+    henka_skin_weights* full;
+    skin_weight_delta* delta;
+    size_t count;
+} skin_weight_history_entry;
 
 struct henka_skin_binding
 {
@@ -14,9 +28,11 @@ struct henka_skin_binding
     henka_skin_weights* weights;
     size_t capacity;
     henka_skin_weights* edit_before;
-    henka_skin_weights* history[HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS];
+    skin_weight_history_entry* history;
     size_t history_count;
     size_t history_cursor;
+    size_t history_capacity;
+    size_t history_payload_bytes;
 };
 
 static bool skin_weights_equal(const henka_skin_weights* a,const henka_skin_weights* b);
@@ -26,8 +42,12 @@ static void skin_history_trim(henka_skin_binding* binding,size_t keep)
     while (binding->history_count>keep)
     {
         --binding->history_count;
-        henka_free(binding->history[binding->history_count]);
-        binding->history[binding->history_count]=NULL;
+        skin_weight_history_entry* entry=&binding->history[binding->history_count];
+        binding->history_payload_bytes-=entry->delta?
+            entry->count*sizeof(*entry->delta):binding->capacity*sizeof(*binding->weights);
+        henka_free(entry->delta);
+        henka_free(entry->full);
+        *entry=(skin_weight_history_entry){0};
     }
     if (binding->history_cursor>keep) binding->history_cursor=keep;
 }
@@ -164,6 +184,7 @@ void henka_skin_binding_destroy(henka_skin_binding* binding)
     henka_free(binding->weights);
     henka_free(binding->edit_before);
     skin_history_trim(binding,0U);
+    henka_free(binding->history);
     henka_free(binding);
 }
 
@@ -318,15 +339,64 @@ bool henka_skin_binding_can_undo_weights(const henka_skin_binding* binding)
 bool henka_skin_binding_can_redo_weights(const henka_skin_binding* binding)
 {return binding && !binding->edit_before && binding->history_cursor<binding->history_count;}
 
+henka_skin_weight_history_info henka_skin_binding_get_weight_history_info(const henka_skin_binding* binding)
+{
+    henka_skin_weight_history_info info={0};
+    if (binding)
+    {
+        info.undo_steps=binding->history_cursor;
+        info.redo_steps=binding->history_count-binding->history_cursor;
+        info.payload_bytes=binding->history_payload_bytes;
+        info.metadata_bytes=binding->history_capacity*sizeof(*binding->history);
+        info.pending_snapshot_bytes=binding->edit_before?
+            binding->capacity*sizeof(*binding->weights):0U;
+    }
+    return info;
+}
+
+henka_result henka_skin_binding_clear_weight_history(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (binding->edit_before) return HENKA_ERROR_INVALID_STATE;
+    skin_history_trim(binding,0U);
+    henka_free(binding->history);
+    binding->history=NULL;
+    binding->history_capacity=0U;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding)
 {
     if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
     if (binding->edit_before) return HENKA_ERROR_INVALID_STATE;
-    if (!binding->capacity || binding->capacity>HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES/sizeof(*binding->weights))
+    size_t bytes,required;
+    if (!binding->capacity ||
+        !henka_checked_size_multiply(binding->capacity,sizeof(*binding->weights),&bytes) ||
+        !henka_checked_size_add(binding->history_cursor,1U,&required))
         return HENKA_ERROR_LIMIT;
-    const size_t bytes=binding->capacity*sizeof(*binding->weights);
+
+    /* Reserve the full fallback record before any weight can change. */
     henka_skin_weights* before=henka_malloc(bytes);
     if (!before) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (required>binding->history_capacity)
+    {
+        size_t capacity,metadata_bytes;
+        if (!henka_checked_capacity(binding->history_capacity,required,8U,
+                SIZE_MAX/sizeof(*binding->history),&capacity) ||
+            !henka_checked_size_multiply(capacity,sizeof(*binding->history),&metadata_bytes))
+        {
+            henka_free(before);
+            return HENKA_ERROR_LIMIT;
+        }
+        skin_weight_history_entry* next=henka_realloc(binding->history,metadata_bytes);
+        if (!next)
+        {
+            henka_free(before);
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        }
+        binding->history=next;
+        binding->history_capacity=capacity;
+    }
     memcpy(before,binding->weights,bytes);
     binding->edit_before=before;
     return HENKA_SUCCESS;
@@ -336,27 +406,35 @@ henka_result henka_skin_binding_commit_weight_edit(henka_skin_binding* binding)
 {
     if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!binding->edit_before) return HENKA_ERROR_INVALID_STATE;
-    bool changed=false;
+    size_t changed=0U;
     for (size_t i=0U;i<binding->capacity;++i)
-        if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i]))
-        {changed=true;break;}
+        if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i])) ++changed;
     if (!changed)
     {
         henka_free(binding->edit_before);
         binding->edit_before=NULL;
         return HENKA_SUCCESS;
     }
-    size_t maximum=HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES/(binding->capacity*sizeof(*binding->weights));
-    if (maximum>HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS) maximum=HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS;
-    skin_history_trim(binding,binding->history_cursor);
-    if (binding->history_count==maximum)
+    skin_weight_history_entry entry={0};
+    size_t stored_bytes=binding->capacity*sizeof(*binding->weights);
+    size_t delta_bytes;
+    if (henka_checked_size_multiply(changed,sizeof(*entry.delta),&delta_bytes) &&
+        delta_bytes<stored_bytes)
     {
-        henka_free(binding->history[0]);
-        --binding->history_count;
-        memmove(binding->history,binding->history+1U,binding->history_count*sizeof(binding->history[0]));
-        binding->history[binding->history_count]=NULL;
+        entry.delta=henka_malloc(delta_bytes);
+        if (entry.delta)
+        {
+            for (size_t i=0U;i<binding->capacity;++i)
+                if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i]))
+                    entry.delta[entry.count++]=(skin_weight_delta){i,binding->edit_before[i]};
+            stored_bytes=delta_bytes;
+        }
     }
-    binding->history[binding->history_count++]=binding->edit_before;
+    if (entry.delta) henka_free(binding->edit_before);
+    else entry.full=binding->edit_before;
+    skin_history_trim(binding,binding->history_cursor);
+    binding->history[binding->history_count++]=entry;
+    binding->history_payload_bytes+=stored_bytes;
     binding->history_cursor=binding->history_count;
     binding->edit_before=NULL;
     return HENKA_SUCCESS;
@@ -374,9 +452,23 @@ henka_result henka_skin_binding_cancel_weight_edit(henka_skin_binding* binding)
 
 static void skin_history_swap(henka_skin_binding* binding,size_t index)
 {
-    henka_skin_weights* previous=binding->weights;
-    binding->weights=binding->history[index];
-    binding->history[index]=previous;
+    skin_weight_history_entry* entry=&binding->history[index];
+    if (entry->delta)
+    {
+        for (size_t i=0U;i<entry->count;++i)
+        {
+            skin_weight_delta* delta=&entry->delta[i];
+            const henka_skin_weights previous=binding->weights[delta->slot];
+            binding->weights[delta->slot]=delta->weights;
+            delta->weights=previous;
+        }
+    }
+    else
+    {
+        henka_skin_weights* previous=binding->weights;
+        binding->weights=entry->full;
+        entry->full=previous;
+    }
 }
 
 henka_result henka_skin_binding_undo_weights(henka_skin_binding* binding)
