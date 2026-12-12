@@ -1,5 +1,6 @@
 #include "test_suite.h"
 
+#include <errno.h>
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -1767,6 +1768,96 @@ static void henka_test_prefab_instance_refresh_updates_manager_material(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_prefab_expandable_membership(void)
+{
+    enum { count = 4097 };
+    const char* project_root = "build/test_tmp";
+    const char* relative_path = "prefabs/expandable-membership.hprefab";
+    const char* path = "build/test_tmp/prefabs/expandable-membership.hprefab";
+    henka_scene* source = NULL;
+    henka_scene* target = NULL;
+    henka_prefab* prefab = NULL;
+    henka_prefab* loaded = NULL;
+    henka_prefab* rejected = NULL;
+    henka_prefab_instance* instance = NULL;
+    henka_settings* settings = NULL;
+    henka_entity root;
+    henka_entity last = HENKA_INVALID_ENTITY;
+    henka_entity mapped;
+    henka_entity parent;
+    henka_prefab_source_id last_id;
+    size_t last_index;
+    size_t index;
+    const size_t baseline = henka_memory_get_allocation_count();
+    bool fixture_owned = false;
+    bool passed = false;
+    FILE* existing = NULL;
+
+#if defined(_WIN32)
+    if (fopen_s(&existing, path, "rb") == 0 && existing != NULL)
+#else
+    existing = fopen(path, "rb");
+    if (existing != NULL)
+#endif
+    {
+        fclose(existing);
+        goto cleanup;
+    }
+    if (errno != ENOENT) goto cleanup;
+    if (henka_scene_create(&source) != HENKA_SUCCESS) goto cleanup;
+    root = henka_scene_create_entity_named(source, "Large Prefab Root");
+    if (root == HENKA_INVALID_ENTITY) goto cleanup;
+    for (index = 1U; index < count; ++index)
+    {
+        last = henka_scene_create_entity_named(source, "Large Prefab Member");
+        if (last == HENKA_INVALID_ENTITY ||
+            henka_scene_set_entity_parent(source, last, root, HENKA_SCENE_PARENT_KEEP_LOCAL) != HENKA_SUCCESS)
+            goto cleanup;
+    }
+    if (henka_prefab_create_from_scene(source, root, &prefab) != HENKA_SUCCESS ||
+        henka_prefab_get_entity_count(prefab) != count ||
+        henka_prefab_find_source_index(prefab, last, &last_index) != HENKA_SUCCESS ||
+        henka_prefab_get_source_id_at(prefab, last_index, &last_id) != HENKA_SUCCESS)
+        goto cleanup;
+    fixture_owned = true;
+    if (henka_prefab_save_file(prefab, NULL, project_root, relative_path) != HENKA_SUCCESS ||
+        henka_prefab_load_file(NULL, NULL, project_root, relative_path, &loaded) != HENKA_SUCCESS ||
+        henka_prefab_get_entity_count(loaded) != count ||
+        henka_scene_create(&target) != HENKA_SUCCESS ||
+        henka_prefab_instantiate_with_instance(loaded, target, henka_transform_identity(), &instance) != HENKA_SUCCESS ||
+        henka_scene_get_entity_count(target) != count ||
+        henka_prefab_instance_get_entity_for_source_id(instance, last_id, &mapped) != HENKA_SUCCESS ||
+        henka_prefab_instance_get_root_entity(instance, &root) != HENKA_SUCCESS ||
+        henka_scene_get_entity_parent(target, mapped, &parent) != HENKA_SUCCESS || parent != root)
+        goto cleanup;
+    /* A malicious declared count without corresponding records cannot trigger
+     * a full prefab allocation. Duplicate IDs fail before dependency loads. */
+    if (henka_settings_create(&settings) != HENKA_SUCCESS ||
+        henka_settings_load_file(settings, path) != HENKA_SUCCESS ||
+        henka_settings_set_int(settings, "prefab.entity_count", 2000000) != HENKA_SUCCESS ||
+        henka_settings_save_file(settings, path) != HENKA_SUCCESS ||
+        henka_prefab_load_file(NULL, NULL, project_root, relative_path, &rejected) == HENKA_SUCCESS ||
+        rejected != NULL ||
+        henka_settings_set_int(settings, "prefab.entity_count", count) != HENKA_SUCCESS ||
+        henka_settings_set_string(settings, "entry.1.source_id",
+            henka_settings_get_string(settings, "entry.0.source_id", "")) != HENKA_SUCCESS ||
+        henka_settings_save_file(settings, path) != HENKA_SUCCESS ||
+        henka_prefab_load_file(NULL, NULL, project_root, relative_path, &rejected) == HENKA_SUCCESS ||
+        rejected != NULL) goto cleanup;
+    passed = true;
+cleanup:
+    henka_settings_destroy(settings);
+    henka_prefab_instance_destroy(instance);
+    henka_prefab_destroy(rejected);
+    henka_prefab_destroy(loaded);
+    henka_prefab_destroy(prefab);
+    henka_scene_destroy(target);
+    henka_scene_destroy(source);
+    if (fixture_owned) (void)remove(path);
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
 static void henka_test_prefab_asset_persistence(void)
 {
     const char* project_root = "build/test_tmp";
@@ -3095,6 +3186,7 @@ void henka_test_scene(void)
     henka_test_prefab_instance_refresh_updates_source_mesh();
     henka_test_prefab_instance_refresh_updates_manager_material();
     henka_test_prefab_asset_persistence();
+    henka_test_prefab_expandable_membership();
     henka_test_prefab_revision_capacity_transaction();
     henka_test_prefab_allocation_failure_transaction();
 }
