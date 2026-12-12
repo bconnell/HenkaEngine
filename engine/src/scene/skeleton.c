@@ -312,7 +312,7 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
         d->root>=s->count || d->effector>=s->count ||
         !isfinite(d->target.x) || !isfinite(d->target.y) || !isfinite(d->target.z) ||
         !isfinite(d->tolerance) || d->tolerance<=0.0f ||
-        !d->iterations || d->iterations>HENKA_SKELETON_IK_MAX_ITERATIONS ||
+        !d->iterations ||
         (d->max_rest_angle?d->limit_count!=s->count:d->limit_count!=0U))
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (d->max_rest_angle)
@@ -348,6 +348,7 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
     double residual=skeleton_ik_residual(s,globals,d);
     if (!isfinite(residual)) return HENKA_ERROR_NUMERIC_RANGE;
     uint32_t passes=0U;
+    bool stagnated=false;
     while (passes<d->iterations && residual>(double)d->tolerance)
     {
         const double before=residual;
@@ -384,18 +385,27 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
             }
             else residual=distance;
         }
-        if (residual>=before) break;
+        if (residual>=before)
+        {
+            stagnated=true;
+            break;
+        }
     }
     /* Validate the entire final pose, including off-chain descendants and
      * renderable float palette, through the existing hierarchy authority. */
     henka_skeleton_segments segments;
     const henka_result r=henka_skeleton_evaluate_segments(s,&candidate,&segments);
     if (r!=HENKA_SUCCESS) return r;
+    const bool internal_reached=residual<=(double)d->tolerance;
     const henka_vec3 tip=segments.bones[d->effector].tip;
     const double dx=(double)tip.x-d->target.x,dy=(double)tip.y-d->target.y,dz=(double)tip.z-d->target.z;
     residual=sqrt(dx*dx+dy*dy+dz*dz);
     *out=candidate;
-    *report=(henka_skeleton_ik_report){residual<=d->tolerance,passes,residual};
+    const bool reached=residual<=(double)d->tolerance;
+    const henka_skeleton_ik_stop_reason reason=reached?HENKA_SKELETON_IK_REACHED:
+        internal_reached?HENKA_SKELETON_IK_OUTPUT_PRECISION:
+        stagnated?HENKA_SKELETON_IK_STAGNATED:HENKA_SKELETON_IK_EFFORT_EXHAUSTED;
+    *report=(henka_skeleton_ik_report){reached,passes,residual,reason};
     return HENKA_SUCCESS;
 }
 
