@@ -85,7 +85,9 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
                 sandbox3d_authoring_object_get_clip_at(object,i)?"clip":"empty");
             if (sandbox3d_rig_button(state,viewport,id,label) && i!=slot)
             {
-                sandbox3d_rig_result(state,"Select clip slot",sandbox3d_authoring_object_select_clip_slot(object,i));
+                const henka_result r=sandbox3d_authoring_object_select_clip_slot(object,i);
+                if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+                sandbox3d_rig_result(state,"Select clip slot",r);
                 return;
             }
         }
