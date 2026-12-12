@@ -58,7 +58,8 @@ bool henka_skeletal_rigs_match(const henka_skeleton* a,const henka_skeleton* b);
 /* Samples a 64-bit clock without overflowing the loop/ping-pong period.
  * Translation is linear and rotation uses normalized shortest-arc slerp.
  * No interpolation across loop wrap; author matching endpoints if needed.
- * Output is unchanged on failure. */
+ * Initialize pose outputs to zero before first use and destroy them when
+ * finished. Output is unchanged on failure. */
 henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t tick,
     henka_skeletal_playback playback,henka_skeleton_pose* out);
 /* Blend two compatible local poses. Optional per-bone mask has exactly

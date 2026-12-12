@@ -22,7 +22,9 @@ typedef struct henka_skeletal_player
 
 /* Start and all cursor mutations publish only after producing a valid pose.
  * A clamp player pauses when its final endpoint is reached, unless it is
- * transitioning. Loop and ping-pong clocks never overflow uint64_t. */
+ * transitioning. Loop and ping-pong clocks never overflow uint64_t.
+ * All pose outputs must be initialized owners; failure preserves both the
+ * cursor and the pose. Destroy the pose when finished. */
 henka_result henka_skeletal_player_start(henka_skeletal_player* player,
     const henka_skeletal_clip* clip,henka_skeletal_playback mode,uint64_t tick,
     bool playing,henka_skeleton_pose* out);

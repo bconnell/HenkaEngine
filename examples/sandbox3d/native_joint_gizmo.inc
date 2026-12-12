@@ -52,8 +52,8 @@ static bool sandbox3d_rig_gizmo_target(const sandbox3d_state* state,henka_transf
     henka_skeleton_pose pose={0};
     henka_transform world;
     henka_skeleton_segments segments={0};
-    bool valid=sandbox3d_rig_world_frame(state,&world) &&
-        sandbox3d_rig_gizmo_pose(state,&pose) &&
+    bool valid=sandbox3d_rig_gizmo_pose(state,&pose) &&
+        sandbox3d_rig_world_frame(state,&world) &&
         henka_skeleton_evaluate_segments(sandbox3d_authoring_object_get_rig(state->authoring_object),
             &pose,&segments)==HENKA_SUCCESS;
     if (valid)
