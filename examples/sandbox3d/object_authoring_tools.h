@@ -169,6 +169,7 @@ henka_result sandbox3d_authoring_object_begin_weight_edit(sandbox3d_authoring_ob
 henka_result sandbox3d_authoring_object_finish_weight_edit(sandbox3d_authoring_object* object,bool cancel);
 henka_result sandbox3d_authoring_object_undo_weights(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_clear_weight_history(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed);
 /* Screen-space stroke sampling is independent of mesh authority. Initial press
