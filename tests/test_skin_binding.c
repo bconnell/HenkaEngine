@@ -506,6 +506,17 @@ static bool test_sparse_dab_atomicity(void)
         CHECK(actual.count==before[i].count && actual.influences==before[i].influences);
     }
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    /* Three prepared rows plus candidate metadata succeed; journal growth fails. */
+    henka_memory_test_fail_after(4U);
+    r=henka_skin_binding_paint(binding,&brush,&changed);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && changed==0U);
+    CHECK(henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes==0U);
+    for (size_t i=0U;i<3U;++i)
+    {
+        CHECK(henka_skin_binding_get_weights(binding,ids[i],&actual)==HENKA_SUCCESS);
+        CHECK(actual.count==before[i].count && actual.influences==before[i].influences);
+    }
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==3U);
     CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
