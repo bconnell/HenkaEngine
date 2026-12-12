@@ -50006,6 +50006,30 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     state = (sandbox3d_state*)user_data;
     if (state != NULL)
     {
+        /* A stroke is owned by the actual binding, not a UI pointer.
+         * Finalize any registered edit that lost its interaction scope,
+         * including a selection switch or modal before the viewport path. */
+        const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+        for (size_t i=0U;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+        {
+            sandbox3d_authoring_object* object=state->authoring_objects[i];
+            if (!sandbox3d_authoring_object_has_weight_edit(object)) continue;
+            if (cancel || object!=state->authoring_object || !state->native_skin_stroke_active ||
+                !henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_LEFT) ||
+                !sandbox3d_skin_viewport_active(state) || !state->ui || !henka_ui_is_visible(state->ui) ||
+                henka_engine_is_mouse_captured(engine) ||
+                state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+                state->scene_path_editor.delete_confirmation_active)
+            {
+                (void)sandbox3d_authoring_object_finish_weight_edit(object,cancel);
+                state->native_skin_stroke_active=false;
+                if (cancel)
+                {
+                    henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+                    sandbox3d_set_status(state,false,"Weight stroke cancelled.");
+                }
+            }
+        }
         sandbox3d_automation_frame_capture_update(
             state->automation_frame_capture,
             engine);
@@ -51090,11 +51114,20 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             mouse_in_viewport && !ui_wants_mouse && !alt_orbit_held && !middle_pan_held &&
             !right_pan_held && !state->gizmo.drag.dragging && !state->modeling_selection.active &&
             sandbox3d_evaluate_select_reject_reason(&gate)==SANDBOX3D_INTERACTION_REJECT_NONE;
-        if (!skin_paint_allowed || !left_down) state->native_skin_stroke_active=false;
+        if (!skin_paint_allowed || !left_down)
+        {
+            if (sandbox3d_authoring_object_has_weight_edit(state->authoring_object))
+                (void)sandbox3d_authoring_object_finish_weight_edit(state->authoring_object,false);
+            state->native_skin_stroke_active=false;
+        }
         if (skin_paint_allowed && left_pressed)
         {
-            state->native_skin_stroke_active=true;
+            const henka_result begin=sandbox3d_authoring_object_begin_weight_edit(state->authoring_object);
+            state->native_skin_stroke_active=begin==HENKA_SUCCESS;
             state->native_skin_last_dab=(henka_vec2){0,0};
+            navigation_active=true;
+            if (begin!=HENKA_SUCCESS)
+                sandbox3d_set_statusf(state,true,false,"Weight stroke: %s.",henka_result_to_string(begin));
         }
         if (skin_paint_allowed && state->native_skin_stroke_active && left_down)
         {
@@ -51120,8 +51153,9 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                         paint=sandbox3d_authoring_object_paint_skin_ray(state->authoring_object,ray,1000000.0f,&brush,&changed);
                     if (paint!=HENKA_SUCCESS && paint!=HENKA_ERROR_UNKNOWN)
                     {
+                        (void)sandbox3d_authoring_object_finish_weight_edit(state->authoring_object,true);
                         state->native_skin_stroke_active=false;
-                        sandbox3d_set_statusf(state,true,false,"Weight paint: %s.",henka_result_to_string(paint));
+                        sandbox3d_set_statusf(state,true,false,"Weight stroke rolled back: %s.",henka_result_to_string(paint));
                     }
                 }
             }
