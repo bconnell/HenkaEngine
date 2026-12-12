@@ -15,7 +15,6 @@
 
 #include "../../engine/src/core/checked.h"
 
-#define SANDBOX3D_AUTHORING_MAX_HISTORY_STEPS 64U
 #define SANDBOX3D_AUTHORING_IMPORT_VERTEX_RESERVE 256U
 #define SANDBOX3D_AUTHORING_IMPORT_EDGE_RESERVE 512U
 #define SANDBOX3D_AUTHORING_IMPORT_FACE_RESERVE 128U
@@ -1406,6 +1405,56 @@ static void sandbox3d_authoring_clear_component_selection_history(
     }
 }
 
+/* Keep both editor histories in lockstep with the core mesh snapshots.
+ * Reserve their next slot before a geometry checkpoint can publish. */
+static henka_result sandbox3d_authoring_reserve_selection_history(
+    sandbox3d_authoring_object* object,size_t required)
+{
+    if (object->history_steps && required>object->history_steps)
+        required=object->history_steps;
+    if (required<=object->selection_history_capacity) return HENKA_SUCCESS;
+    const size_t face_max=SIZE_MAX/sizeof(*object->selection_history);
+    const size_t component_max=SIZE_MAX/sizeof(*object->component_selection_history);
+    size_t maximum=face_max<component_max?face_max:component_max;
+    if (object->history_steps && object->history_steps<maximum)
+        maximum=object->history_steps;
+    const size_t initial=maximum<8U?maximum:8U;
+    size_t capacity;
+    if (!henka_checked_capacity(object->selection_history_capacity,required,
+            initial,maximum,&capacity)) return HENKA_ERROR_LIMIT;
+    henka_authoring_face_id* faces=henka_calloc(capacity,sizeof(*faces));
+    sandbox3d_authoring_component_selection_snapshot* components=
+        henka_calloc(capacity,sizeof(*components));
+    if (!faces || !components)
+    {
+        henka_free(faces);
+        henka_free(components);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    if (object->selection_history_count)
+    {
+        memcpy(faces,object->selection_history,
+            object->selection_history_count*sizeof(*faces));
+        memcpy(components,object->component_selection_history,
+            object->selection_history_count*sizeof(*components));
+    }
+    henka_free(object->selection_history);
+    henka_free(object->component_selection_history);
+    object->selection_history=faces;
+    object->component_selection_history=components;
+    object->selection_history_capacity=capacity;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_authoring_prepare_selection_checkpoint(
+    sandbox3d_authoring_object* object)
+{
+    size_t required;
+    if (!henka_checked_size_add(object->selection_history_cursor,2U,&required))
+        return HENKA_ERROR_LIMIT;
+    return sandbox3d_authoring_reserve_selection_history(object,required);
+}
+
 static void sandbox3d_authoring_reset_selection_history(sandbox3d_authoring_object* object)
 {
     if (object == NULL || object->selection_history == NULL || object->selection_history_capacity == 0U)
@@ -1459,6 +1508,10 @@ static void sandbox3d_authoring_commit_selection_history(
             (object->selection_history_count - 1U) *
                 sizeof(*object->component_selection_history));
         --object->selection_history_count;
+        /* memmove transferred ownership; the vacated tail is an alias,
+         * not another owned component snapshot. */
+        object->component_selection_history[object->selection_history_count]=
+            (sandbox3d_authoring_component_selection_snapshot){0};
         if (object->selection_history_cursor > 0U)
         {
             --object->selection_history_cursor;
@@ -1766,6 +1819,11 @@ static henka_result sandbox3d_authoring_publish_candidate(
     if (result != HENKA_SUCCESS)
     {
         return result;
+    }
+    if (checkpoint_history)
+    {
+        result=sandbox3d_authoring_prepare_selection_checkpoint(object);
+        if (result!=HENKA_SUCCESS) return result;
     }
     result = sandbox3d_authoring_evaluate_render(object, candidate,
         &candidate_render, &candidate_bounds);
@@ -2194,8 +2252,7 @@ static henka_result sandbox3d_authoring_object_create_from_owned_mesh(
     henka_result result;
 
     if (out_object == NULL || engine == NULL || scene == NULL || mesh == NULL ||
-        entity == HENKA_INVALID_ENTITY || !henka_scene_is_entity_valid(scene, entity) ||
-        history_steps == 0U || history_steps > SANDBOX3D_AUTHORING_MAX_HISTORY_STEPS)
+        entity == HENKA_INVALID_ENTITY || !henka_scene_is_entity_valid(scene, entity))
     {
         henka_authoring_mesh_destroy(mesh);
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2246,21 +2303,11 @@ static henka_result sandbox3d_authoring_object_create_from_owned_mesh(
         sandbox3d_authoring_object_destroy(object);
         return result;
     }
-    object->selection_history_capacity = history_steps;
-    object->selection_history = henka_calloc(
-        object->selection_history_capacity, sizeof(*object->selection_history));
-    if (object->selection_history == NULL)
+    result=sandbox3d_authoring_reserve_selection_history(object,1U);
+    if (result!=HENKA_SUCCESS)
     {
         sandbox3d_authoring_object_destroy(object);
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    object->component_selection_history = henka_calloc(
-        object->selection_history_capacity,
-        sizeof(*object->component_selection_history));
-    if (object->component_selection_history == NULL)
-    {
-        sandbox3d_authoring_object_destroy(object);
-        return HENKA_ERROR_OUT_OF_MEMORY;
+        return result;
     }
     sandbox3d_authoring_reset_selection_history(object);
     result = henka_authoring_mesh_history_create(mesh, history_steps, &object->history);
@@ -2323,8 +2370,7 @@ henka_result sandbox3d_authoring_object_create_box(
     henka_result result;
 
     if (out_object == NULL || engine == NULL || scene == NULL ||
-        entity == HENKA_INVALID_ENTITY || !henka_scene_is_entity_valid(scene, entity) ||
-        history_steps == 0U || history_steps > SANDBOX3D_AUTHORING_MAX_HISTORY_STEPS)
+        entity == HENKA_INVALID_ENTITY || !henka_scene_is_entity_valid(scene, entity))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -2942,7 +2988,7 @@ henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* e
 {
     if (!out_object || *out_object || !path || !path[0] || !engine || !scene ||
         !sandbox3d_object_authoring_can_edit_entity(scene,entity) ||
-        !history_steps || history_steps>SANDBOX3D_AUTHORING_MAX_HISTORY_STEPS)
+        !path || !path[0])
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_skin_binding* binding=NULL;
     henka_result r=henka_skin_binding_load_file(path,&binding);
@@ -3418,6 +3464,8 @@ henka_result sandbox3d_authoring_object_commit_preview(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     if (object->preview_is_skin) return HENKA_ERROR_INVALID_STATE;
+    result=sandbox3d_authoring_prepare_selection_checkpoint(object);
+    if (result!=HENKA_SUCCESS) return result;
     result = sandbox3d_authoring_next_geometry_revision(
         object, &next_geometry_revision);
     if (result != HENKA_SUCCESS)
