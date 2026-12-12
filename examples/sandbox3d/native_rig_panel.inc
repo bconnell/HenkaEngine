@@ -194,6 +194,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
+        (void)snprintf(state->native_skin_work_ms,sizeof(state->native_skin_work_ms),"4");
         (void)snprintf(state->native_skin_asset_name,sizeof(state->native_skin_asset_name),"character");
         state->native_clip_confirm_discard=false;
         state->native_ik_expanded=false;
@@ -218,6 +219,16 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     if (state->native_rig_drag_active)
     {
         sandbox3d_rig_label(state,viewport,"Joint drag active. Release to finish; Escape cancels.");
+        return;
+    }
+    if (state->native_skin_stroke_active && state->native_skin_stroke_owner==object)
+    {
+        char pending[128];
+        (void)snprintf(pending,sizeof(pending),"%zu pending stroke segments",
+            state->native_skin_stroke_queue.count);
+        sandbox3d_rig_label(state,viewport,state->native_skin_stroke_closing?
+            "Finishing captured stroke; Escape cancels.":"Painting; release to finish; Escape cancels.");
+        sandbox3d_rig_label(state,viewport,pending);
         return;
     }
     if (sandbox3d_rig_button(state,viewport,"native_rig_expand",
@@ -519,6 +530,8 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
     sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
     sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
+    sandbox3d_rig_field(state,viewport,"native_skin_work_ms","Work ms/frame",state->native_skin_work_ms,sizeof(state->native_skin_work_ms));
+    sandbox3d_rig_label(state,viewport,"Time budget schedules work; it never drops captured samples.");
     if (sandbox3d_rig_button(state,viewport,"native_skin_paint_mode",
         state->native_skin_viewport_paint?"Exit Viewport Weight Paint":"Viewport Weight Paint"))
     {
@@ -529,7 +542,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     if (state->native_skin_viewport_paint)
     {
         sandbox3d_rig_label(state,viewport,"Select tool: drag over rest mesh to paint.");
-        sandbox3d_rig_label(state,viewport,"Release commits one undo step; Escape cancels.");
+        sandbox3d_rig_label(state,viewport,"Release finishes queued samples as one undo step.");
         sandbox3d_rig_label(state,viewport,"Blue 0 / red 1; X-ray sampled vertex weights.");
         return;
     }
