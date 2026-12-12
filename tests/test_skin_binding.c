@@ -365,45 +365,51 @@ static bool test_expandable_influences(void)
     henka_skin_weights view;
     henka_skeleton_pose pose;
     size_t changed=0U;
+    bool passed=false;
     FILE* fixture=skin_test_open(path,"wbx");
-    CHECK(fixture && fclose(fixture)==0);
-    CHECK(make_skeleton(&rig,16U) && make_source(&mesh,ids));
-    CHECK(henka_skin_binding_create(mesh,&rig,16U,&binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weights(binding,ids[2],&view)==HENKA_SUCCESS && view.count==16U);
+    if (!fixture) return false; /* Never remove a pre-existing file. */
+    if (fclose(fixture)!=0) goto cleanup;
+#define EXPAND_CHECK(condition) do { if (!(condition)) { fprintf(stderr,"Expanded influence regression line %d: %s\n",__LINE__,#condition); goto cleanup; } } while (0)
+    EXPAND_CHECK(make_skeleton(&rig,16U) && make_source(&mesh,ids));
+    EXPAND_CHECK(henka_skin_binding_create(mesh,&rig,16U,&binding)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_get_weights(binding,ids[2],&view)==HENKA_SUCCESS && view.count==16U);
     for (size_t i=0U;i<12U;++i) values[i]=(henka_skin_influence){(uint32_t)i,1.0f};
     const henka_skin_weights manual={12U,values};
-    CHECK(henka_skin_binding_set_weights(binding,ids[0],&manual)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_set_weights(binding,ids[0],&manual)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     henka_skin_brush brush={{0,0,0},0.5f,0.5f,1.0f,12U};
     henka_memory_test_fail_after(1U);
     henka_result r=henka_skin_binding_paint(binding,&brush,&changed);
     henka_memory_test_disable_failures();
-    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && changed==0U);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
-    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==13U);
-    CHECK(closef(view.influences[12].weight,0.5f));
+    EXPAND_CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && changed==0U);
+    EXPAND_CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
+    EXPAND_CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    EXPAND_CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==13U);
+    EXPAND_CHECK(closef(view.influences[12].weight,0.5f));
     for (size_t i=0U;i<12U;++i)
-        CHECK(view.influences[i].bone==i && closef(view.influences[i].weight,0.5f/12.0f));
-    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
-    CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weights(loaded,ids[0],&view)==HENKA_SUCCESS &&
+        EXPAND_CHECK(view.influences[i].bone==i && closef(view.influences[i].weight,0.5f/12.0f));
+    EXPAND_CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
+    EXPAND_CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skin_binding_get_weights(loaded,ids[0],&view)==HENKA_SUCCESS &&
         view.count==13U && closef(view.influences[12].weight,0.5f));
-    CHECK(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
+    EXPAND_CHECK(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
     pose.local[12].position.y=4.0f;
-    CHECK(henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS);
-    CHECK(closef(henka_authoring_mesh_get_vertex(posed,ids[0])->position.y,2.0f));
+    EXPAND_CHECK(henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS);
+    EXPAND_CHECK(closef(henka_authoring_mesh_get_vertex(posed,ids[0])->position.y,2.0f));
+    passed=true;
+cleanup:
     henka_authoring_mesh_destroy(posed);
     henka_skin_binding_destroy(loaded);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
-    CHECK(remove(path)==0);
-    CHECK(henka_memory_get_allocation_count()==baseline);
-    return true;
+    if (remove(path)!=0) passed=false;
+    if (henka_memory_get_allocation_count()!=baseline) passed=false;
+#undef EXPAND_CHECK
+    return passed;
 }
 
 int main(void)
