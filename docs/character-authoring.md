@@ -73,3 +73,20 @@ local numeric rest/pose controls. Animation playback locks editing; collapse,
 object/revision changes and Play disable the mode. This is an X-ray overlay,
 not depth-tested geometry or a drag gizmo. Segments with unprojectable endpoints
 are omitted. Native graphical acceptance is pending.
+
+### Viewport weight painting
+
+With a current binding in rest mode, select a bone, set radius/strength/target,
+then enable Viewport Weight Paint. Select-tool left drag issues an initial
+surface dab and subsequent dabs after at least four pixels of movement, at
+most one dab per frame. Ray intersection reuses the native face picker's
+triangle fan, excluding its near-edge fallback. The closest hit is converted
+from scene world to rest mesh space; the existing normalized, atomic radial
+weight brush owns each dab. A miss changes no weight. A failed dab ends the
+stroke; earlier successful dabs remain. Leaving the viewport or entering
+navigation requires a new press. Bone selection and weight paint modes are
+mutually exclusive. Blue-to-red X-ray markers read the selected bone's actual
+weight; up to 1,024 physical slots are sampled to bound overlay work.
+This is radial painting, not a depth-isolated or geodesic surface brush.
+Concave fan limitations, high-speed stroke interpolation, whole-stroke
+undo/redo, dense surface heatmaps and measured performance remain outstanding.
