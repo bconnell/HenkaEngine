@@ -123,3 +123,20 @@ existing scene preview and key recording authority. Per-joint limit editing,
 hinge/swing-twist axes, persistent IK targets, interactive manipulation and
 native acceptance remain outstanding. Regression source covers reachable,
 locked, antiparallel, unreachable and invalid-chain cases.
+
+### Transactional weight edit history
+
+An explicit edit owns one before-state snapshot of the immutable binding's
+weight array. Each complete viewport stroke commits one undo record; individual
+numeric commands acquire their own transaction. Cancellation restores every
+weight exactly. A failed viewport dab rolls back the whole stroke; normal
+release or loss of viewport scope commits the successful dabs. No-op edits
+retain redo; a new committed edit truncates redo. Undo/redo swap owned arrays
+without allocations. History retains at most 16 steps and 8 MiB per binding,
+plus a single in-progress snapshot; large meshes retain fewer steps. Direct
+headless mutations outside a transaction invalidate old history only when
+weights change. Save, unbind and geometry/pose publication reject an open
+weight edit. Native Undo/Redo Weight Edit controls are scoped to the current
+rest binding. History is session-only; persistent history and unified rig/clip
+history remain outstanding. Native regressions are authored for grouped edits,
+exact undo/redo, no-op, cancel, redo truncation and eviction; execution pending.
