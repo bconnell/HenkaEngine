@@ -268,3 +268,5 @@ Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly 
 - Character IK: bounded CCD chain-tip solver, optional per-bone rest-angle constraints, residual reporting, native numeric target preview and analytic regression source. Persistent constraints, viewport target gizmos, hinge limits and native validation remain outstanding.
 
 - Character weights: explicit stroke transactions, whole-stroke cancellation and undo/redo, bounded snapshot history, native history controls and regression source. Rig/animation history, dense visualization, stroke interpolation and native acceptance remain outstanding.
+
+- Character viewport: shared native Move/Rotate gizmos target selected joints in explicit rig mode, with parent-frame conversion, rest/pose routing, fixed baseline cancellation and mathematical regression source. Native interactive acceptance and rig/pose history remain outstanding.
