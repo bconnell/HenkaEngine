@@ -556,6 +556,8 @@ typedef struct sandbox3d_state
     int native_skin_stroke_width;
     int native_skin_stroke_height;
     char native_skin_work_ms[32];
+    char native_skin_spacing[32];
+    float native_skin_stroke_spacing;
     double native_skin_slice_seconds;
     henka_entity native_rig_owner;
     const sandbox3d_authoring_object* native_rig_object;
@@ -51318,10 +51320,11 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             }
             else
             {
-                float work_ms;
+                float work_ms,spacing;
                 henka_transform transform;
                 henka_result begin=HENKA_ERROR_INVALID_ARGUMENT;
                 if (sandbox3d_sculpt_parse(state->native_skin_work_ms,&work_ms) && work_ms>0.0f &&
+                    sandbox3d_sculpt_parse(state->native_skin_spacing,&spacing) && spacing>0.0f &&
                     henka_scene_get_entity_world_transform(state->scene,
                         sandbox3d_authoring_object_get_entity(state->authoring_object),&transform)==HENKA_SUCCESS)
                     begin=sandbox3d_authoring_object_begin_weight_edit(state->authoring_object);
@@ -51337,6 +51340,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                     state->native_skin_stroke_width=state->frame_layout.scene_viewport.width;
                     state->native_skin_stroke_height=state->frame_layout.scene_viewport.height;
                     state->native_skin_slice_seconds=(double)work_ms/1000.0;
+                    state->native_skin_stroke_spacing=spacing;
                     initial_skin_sample=true;
                 }
                 else sandbox3d_set_statusf(state,true,false,"Weight stroke: %s.",henka_result_to_string(begin));
@@ -51359,7 +51363,8 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                 sandbox3d_sculpt_parse(state->native_rig_target,&brush.target))
                 paint=sandbox3d_weight_stroke_enqueue(&state->native_skin_stroke_queue,
                     state->native_skin_last_dab,local,initial_skin_sample,&state->native_skin_stroke_camera,
-                    state->native_skin_stroke_width,state->native_skin_stroke_height,&brush,&added);
+                    state->native_skin_stroke_width,state->native_skin_stroke_height,&brush,
+                    state->native_skin_stroke_spacing,&added);
             if (paint!=HENKA_SUCCESS)
             {
                 sandbox3d_finish_native_skin_stroke(state,state->authoring_object,true);
