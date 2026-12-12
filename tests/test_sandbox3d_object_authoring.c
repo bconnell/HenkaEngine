@@ -14285,8 +14285,64 @@ static void henka_test_sandbox3d_create_revision_boundary(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_expandable_selection_history(void)
+{
+    const size_t allocations=henka_memory_get_allocation_count();
+    henka_engine_config config={0};
+    config.application_name="Henka expandable geometry history";
+    config.window_width=320;config.window_height=240;
+    config.enable_vsync=false;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"History box");
+    const henka_authoring_mesh_desc desc={32U,64U,32U,8U};
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_box(engine,scene,entity,1,1,1,&desc,0U,&object)==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_id_at(sandbox3d_authoring_object_get_mesh(object),0U,&face)==HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,face,false)==HENKA_SUCCESS);
+    const henka_authoring_vertex_id vertex=henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->vertices[0];
+    const float start=henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),vertex)->position.y;
+    float positions[73];
+    positions[0]=start;
+    for (size_t i=1U;i<=72U;++i)
+    {
+        sandbox3d_modeling_operator_session session={0};
+        HENKA_TEST_ASSERT(sandbox3d_modeling_operator_begin(&session,object,SANDBOX3D_MODELING_OPERATOR_MOVE)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_operator_set_axis(&session,SANDBOX3D_MODELING_OPERATOR_AXIS_Y)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_operator_preview(&session,i%2U?0.03125f:-0.03125f,false,false)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_operator_commit(&session)==HENKA_SUCCESS);
+        positions[i]=henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),vertex)->position.y;
+        HENKA_TEST_ASSERT(positions[i]!=positions[i-1U]);
+    }
+    for (size_t i=72U;i>0U;--i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object)==face);
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),vertex)->position.y==positions[i-1U]);
+    }
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)!=HENKA_SUCCESS);
+    for (size_t i=1U;i<=72U;++i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object)==face);
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),vertex)->position.y==positions[i]);
+    }
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)!=HENKA_SUCCESS);
+    sandbox3d_authoring_object_destroy(object);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocations);
+}
+
 void henka_test_sandbox3d_object_authoring(void)
 {
+    henka_test_sandbox3d_expandable_selection_history();
     henka_test_sandbox3d_object_authoring_scene_policy();
     henka_test_sandbox3d_object_authoring_triangulate_face();
     henka_test_sandbox3d_object_authoring_triangulates_closed_face();
