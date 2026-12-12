@@ -398,3 +398,59 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleto
     *report=(henka_skeleton_ik_report){residual<=d->tolerance,passes,residual};
     return HENKA_SUCCESS;
 }
+
+henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* s,
+    const henka_skeleton_pose* input,uint32_t bone,const henka_vec3* model_position,
+    const henka_quat* model_rotation_delta,henka_skeleton_pose* out)
+{
+    if (!out || (!model_position && !model_rotation_delta) ||
+        !henka_skeleton_pose_validate(s,input) || bone>=s->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (model_position && (!isfinite(model_position->x) || !isfinite(model_position->y) ||
+        !isfinite(model_position->z))) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (model_rotation_delta)
+    {
+        henka_transform t=henka_transform_identity();
+        t.rotation=*model_rotation_delta;
+        if (!henka_skeleton_transform_valid(t)) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    uint32_t chain[HENKA_SKELETON_MAX_BONES];
+    size_t count=0U;
+    for (uint32_t parent=s->bones[bone].parent;parent!=HENKA_SKELETON_NO_PARENT;
+        parent=s->bones[parent].parent)
+        chain[count++]=parent;
+    skeleton_rigid frame=skeleton_from_local(henka_transform_identity());
+    henka_quat rotation=henka_quat_identity();
+    for (size_t i=count;i>0U;--i)
+    {
+        const henka_transform local=input->local[chain[i-1U]];
+        const skeleton_rigid next=skeleton_from_local(local);
+        frame=skeleton_compose(&frame,&next);
+        rotation=henka_quat_normalize(henka_quat_multiply(rotation,local.rotation));
+    }
+    henka_skeleton_pose candidate=*input;
+    if (model_position)
+    {
+        const double v[3]={(double)model_position->x-frame.t[0],
+            (double)model_position->y-frame.t[1],(double)model_position->z-frame.t[2]};
+        float values[3];
+        for (size_t i=0U;i<3U;++i)
+        {
+            double component=0.0;
+            for (size_t j=0U;j<3U;++j) component+=frame.r[j][i]*v[j];
+            if (!skeleton_float(component,&values[i])) return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        candidate.local[bone].position=(henka_vec3){values[0],values[1],values[2]};
+    }
+    if (model_rotation_delta)
+    {
+        const henka_quat delta=henka_quat_multiply(
+            henka_quat_multiply(skeleton_ik_conjugate(rotation),*model_rotation_delta),rotation);
+        candidate.local[bone].rotation=henka_quat_normalize(
+            henka_quat_multiply(delta,candidate.local[bone].rotation));
+    }
+    henka_skeleton_palette palette;
+    const henka_result r=henka_skeleton_evaluate(s,&candidate,&palette);
+    if (r==HENKA_SUCCESS) *out=candidate;
+    return r;
+}
