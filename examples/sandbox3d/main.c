@@ -533,6 +533,7 @@ typedef struct sandbox3d_state
     bool native_rig_initialized;
     bool native_rig_expanded;
     bool native_rig_confirm_unbind;
+    bool native_skin_confirm_clear_history;
     bool native_rig_viewport_select;
     bool native_rig_drag_active;
     bool native_rig_drag_bound;
