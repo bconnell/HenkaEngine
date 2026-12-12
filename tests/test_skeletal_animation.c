@@ -10,9 +10,9 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"Skeletal clip line %d: %s\n", \
     __LINE__,#x); return false; } } while (0)
 
-static bool make_rig(henka_skeleton* rig)
+static bool make_rig_count(henka_skeleton* rig,uint32_t count)
 {
-    for (uint32_t i=0U;i<2U;++i)
+    for (uint32_t i=0U;i<count;++i)
     {
         henka_skeleton_bone b={0};
         (void)snprintf(b.name,sizeof(b.name),"joint%u",(unsigned int)i);
@@ -23,6 +23,9 @@ static bool make_rig(henka_skeleton* rig)
     }
     return true;
 }
+
+static bool make_rig(henka_skeleton* rig)
+{return make_rig_count(rig,2U);}
 
 static bool near(float a,float b)
 {return fabsf(a-b)<0.0001f;}
@@ -46,7 +49,7 @@ static bool test_sampling_and_edits(void)
     henka_skeletal_key start=make_key(0U,0U,0.0f);
     CHECK(henka_skeletal_clip_set_key(clip,&end)==HENKA_SUCCESS);
     CHECK(henka_skeletal_clip_set_key(clip,&start)==HENKA_SUCCESS);
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeletal_clip_sample(clip,500U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
     CHECK(near(pose.local[0].position.x,5.0f));
     CHECK(near(pose.local[0].rotation.z,0.38268343f));
@@ -81,7 +84,9 @@ static bool test_sampling_and_edits(void)
     CHECK(henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(clip)));
     rig.bones[1].rest.position.y=2.0f;
     CHECK(!henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(clip)));
+    henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(clip);
+    henka_skeleton_destroy(&rig);
     return true;
 }
 
@@ -89,9 +94,10 @@ static bool test_blend(void)
 {
     henka_skeleton rig={0};
     CHECK(make_rig(&rig));
-    henka_skeleton_pose a,b;
+    henka_skeleton_pose a={0},b={0};
     CHECK(henka_skeleton_rest_pose(&rig,&a)==HENKA_SUCCESS);
-    b=a;b.local[0].position.x=8.0f;b.local[1].position.x=10.0f;
+    CHECK(henka_skeleton_pose_clone(&a,&b)==HENKA_SUCCESS);
+    b.local[0].position.x=8.0f;b.local[1].position.x=10.0f;
     b.local[0].rotation=(henka_quat){0,0,0,-1};
     const float mask[]={0.5f,0.0f};
     CHECK(henka_skeletal_pose_blend(&rig,&a,&b,0.5f,mask,2U,&a)==HENKA_SUCCESS);
@@ -102,6 +108,9 @@ static bool test_blend(void)
     CHECK(near(a.local[0].position.x,2.0f) && a.local[1].position.x==0.0f);
     CHECK(henka_skeletal_pose_blend(&rig,&a,&b,1.0f,NULL,0U,&a)==HENKA_SUCCESS);
     CHECK(a.local[1].position.x==10.0f);
+    henka_skeleton_pose_destroy(&a);
+    henka_skeleton_pose_destroy(&b);
+    henka_skeleton_destroy(&rig);
     return true;
 }
 
@@ -133,10 +142,12 @@ static bool test_capacity(void)
     CHECK(first==keys && end==(size_t)keys+1U);
     CHECK(henka_skeletal_clip_lower_bound(clip,0U,4097U,&index)==HENKA_SUCCESS);
     CHECK(index==4096U);
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeletal_clip_sample(clip,4097U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
     CHECK(pose.local[0].position.x==4097.0f && pose.local[1].position.x==1.0f);
+    henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(clip);
+    henka_skeleton_destroy(&rig);
     return true;
 }
 
@@ -155,13 +166,13 @@ static bool test_asset(void)
 {
     const char* path="skeletal-clip-test.hclip";
     henka_skeleton rig={0};
-    if (!make_rig(&rig)) return false;
+    if (!make_rig_count(&rig,300U)) {henka_skeleton_destroy(&rig);return false;}
     FILE* file=exclusive_file(path);
-    if (!file) return false;
+    if (!file) {henka_skeleton_destroy(&rig);return false;}
     bool ok=fclose(file)==0;
     henka_skeletal_clip* clip=NULL,*loaded=NULL;
     henka_settings* settings=NULL;
-    const henka_skeletal_key key=make_key(1U,17U,0.33333334f);
+    const henka_skeletal_key key=make_key(299U,17U,0.33333334f);
     if (ok) ok=henka_skeletal_clip_create(&rig,1000U,&clip)==HENKA_SUCCESS;
     if (ok) ok=henka_skeletal_clip_set_key(clip,&key)==HENKA_SUCCESS;
     if (ok) ok=henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS;
@@ -181,6 +192,7 @@ static bool test_asset(void)
     henka_settings_destroy(settings);
     henka_skeletal_clip_destroy(loaded);
     henka_skeletal_clip_destroy(clip);
+    henka_skeleton_destroy(&rig);
     if (remove(path)!=0) ok=false;
     return ok;
 }
@@ -194,11 +206,11 @@ static bool test_streamed_asset(void)
     henka_skeleton rig={0};
     henka_skeletal_clip* clip=NULL,*loaded=NULL;
     const uint32_t count=8193U;
-    if (ok) ok=make_rig(&rig);
+    if (ok) ok=make_rig_count(&rig,300U);
     if (ok) ok=henka_skeletal_clip_create(&rig,count,&clip)==HENKA_SUCCESS;
     for (uint32_t i=0U;i<count && ok;++i)
     {
-        const henka_skeletal_key key=make_key(0U,i,(float)i/3.0f);
+        const henka_skeletal_key key=make_key(299U,i,(float)i/3.0f);
         ok=henka_skeletal_clip_set_key(clip,&key)==HENKA_SUCCESS;
     }
     if (ok) ok=henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS;
@@ -226,7 +238,7 @@ static bool test_streamed_asset(void)
         henka_skeletal_key original,decoded;
         ok=henka_skeletal_clip_get_key(clip,count-1U,&original)==HENKA_SUCCESS &&
             henka_skeletal_clip_get_key(loaded,count-1U,&decoded)==HENKA_SUCCESS &&
-            decoded.tick==original.tick && decoded.local.position.x==original.local.position.x;
+            decoded.bone==299U && decoded.tick==original.tick && decoded.local.position.x==original.local.position.x;
     }
     if (ok)
     {
@@ -234,6 +246,10 @@ static bool test_streamed_asset(void)
         ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_ERROR_INVALID_ARGUMENT &&
             loaded==retained;
     }
+    henka_skeleton_pose pose={0};
+    if (ok) ok=henka_skeletal_clip_sample(loaded,count-1U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS &&
+        pose.count==300U && pose.local[299U].position.x==(float)(count-1U)/3.0f;
+    henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(loaded);loaded=NULL;
     if (ok)
     {
@@ -254,6 +270,7 @@ static bool test_streamed_asset(void)
         henka_skeletal_clip_load_file(path,&loaded)==HENKA_SUCCESS;
     henka_skeletal_clip_destroy(loaded);
     henka_skeletal_clip_destroy(clip);
+    henka_skeleton_destroy(&rig);
     if (remove(path)!=0) ok=false;
     CHECK(ok);
     return true;

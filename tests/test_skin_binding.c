@@ -68,7 +68,7 @@ static bool test_binding_and_pose(void)
     CHECK(henka_skin_binding_evaluate(binding,NULL,&posed)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_get_vertex(posed,ids[2])->position.y==1.0f);
     henka_authoring_mesh_destroy(posed);posed=NULL;
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeleton_rest_pose(henka_skin_binding_get_skeleton(binding),&pose)==HENKA_SUCCESS);
     pose.local[1].position.y=2.0f;
     CHECK(henka_skin_binding_evaluate(binding,&pose,&posed)==HENKA_SUCCESS);
@@ -90,6 +90,8 @@ static bool test_binding_and_pose(void)
     CHECK(henka_skin_binding_evaluate(binding,&pose,&posed)==HENKA_ERROR_INVALID_ARGUMENT && !posed);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(source);
+    henka_skeleton_pose_destroy(&pose);
+    henka_skeleton_destroy(&skeleton);
     return true;
 }
 
@@ -131,6 +133,7 @@ static bool test_paint(void)
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_ERROR_INVALID_ARGUMENT);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(source);
+    henka_skeleton_destroy(&skeleton);
     return true;
 }
 
@@ -144,13 +147,15 @@ static bool test_numeric_range(void)
     CHECK(henka_authoring_mesh_set_vertex_position(source,ids[2],(henka_vec3){FLT_MAX,1,0})==HENKA_SUCCESS);
     henka_skin_binding* binding=NULL;
     CHECK(henka_skin_binding_create(source,&skeleton,1U,&binding)==HENKA_SUCCESS);
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeleton_rest_pose(&skeleton,&pose)==HENKA_SUCCESS);
     pose.local[0].position.x=FLT_MAX;
     CHECK(henka_skin_binding_evaluate(binding,&pose,&posed)==HENKA_ERROR_NUMERIC_RANGE && !posed);
     CHECK(henka_authoring_mesh_get_vertex(henka_skin_binding_get_rest_mesh(binding),ids[2])->position.x==FLT_MAX);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(source);
+    henka_skeleton_pose_destroy(&pose);
+    henka_skeleton_destroy(&skeleton);
     return true;
 }
 
@@ -191,7 +196,7 @@ static bool test_asset_roundtrip(void)
         actual.influences[1].weight==expected.influences[1].weight &&
         henka_authoring_mesh_get_counts(henka_skin_binding_get_rest_mesh(loaded)).faces==1U &&
         henka_authoring_mesh_get_vertex(henka_skin_binding_get_rest_mesh(loaded),hole)==NULL;
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     if (ok) ok=henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS;
     if (ok)
     {
@@ -222,6 +227,8 @@ static bool test_asset_roundtrip(void)
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(posed);
     henka_authoring_mesh_destroy(source);
+    henka_skeleton_pose_destroy(&pose);
+    henka_skeleton_destroy(&rig);
     if (remove(path)!=0) ok=false;
     CHECK(ok);
     return true;
@@ -296,6 +303,7 @@ static bool test_weight_history(void)
     CHECK(!henka_skin_binding_can_undo_weights(binding) && !henka_skin_binding_can_redo_weights(binding));
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     return true;
 }
 
@@ -370,6 +378,7 @@ static bool test_weight_history_resource_failure(void)
         actual.count==1U && actual.influences[0].bone==1U);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     CHECK(henka_memory_get_allocation_count()==before_allocations);
     return true;
 }
@@ -386,7 +395,7 @@ static bool test_expandable_influences(void)
     henka_authoring_vertex_id ids[3];
     henka_skin_influence values[12];
     henka_skin_weights view;
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     size_t changed=0U;
     bool passed=false;
     FILE* fixture=skin_test_open(path,"wbx");
@@ -430,6 +439,8 @@ cleanup:
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
     if (remove(path)!=0) passed=false;
+    henka_skeleton_pose_destroy(&pose);
+    henka_skeleton_destroy(&rig);
     if (henka_memory_get_allocation_count()!=baseline) passed=false;
 #undef EXPAND_CHECK
     return passed;
@@ -483,6 +494,7 @@ static bool test_ordered_paint_insertion(void)
         actual.influences[2].bone==5U);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     CHECK(henka_memory_get_allocation_count()==baseline);
     return true;
 }
@@ -519,6 +531,7 @@ static bool test_nearest_selection_order(void)
     CHECK(w.count==1U && w.influences[0].bone==4U && w.influences[0].weight==1.0f);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     CHECK(henka_memory_get_allocation_count()==baseline);
     return true;
 }
@@ -582,6 +595,7 @@ static bool test_sparse_dab_atomicity(void)
     CHECK(actual.count==1U && actual.influences[0].bone==2U && actual.influences[0].weight==1.0f);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     CHECK(henka_memory_get_allocation_count()==baseline);
     return true;
 }
@@ -643,11 +657,52 @@ static bool test_spatial_brush_equivalence(void)
     henka_skin_binding_destroy(fallback);
     henka_skin_binding_destroy(indexed);
     henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
     CHECK(henka_memory_get_allocation_count()==baseline);
     return true;
 }
 
+static bool test_large_rig_binding(void)
+{
+    const char* path="henka_skin_large_rig.hskn";
+    const size_t before=henka_memory_get_allocation_count();
+    FILE* file=skin_test_open(path,"wbx");
+    if (!file) return false;
+    bool ok=fclose(file)==0;
+    henka_skeleton rig={0};
+    henka_skeleton_pose pose={0};
+    henka_authoring_mesh* mesh=NULL,*posed=NULL;
+    henka_skin_binding* binding=NULL,*loaded=NULL;
+    henka_authoring_vertex_id ids[3];
+    if (ok) ok=make_skeleton(&rig,300U) && make_source(&mesh,ids);
+    if (ok) ok=henka_skin_binding_create(mesh,&rig,1U,&binding)==HENKA_SUCCESS;
+    const henka_skin_influence high={299U,1.0f};
+    const henka_skin_weights weights={1U,&high};
+    if (ok) ok=henka_skin_binding_set_weights(binding,ids[0],&weights)==HENKA_SUCCESS &&
+        henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS;
+    if (ok) ok=henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS &&
+        henka_skin_binding_get_skeleton(loaded)->count==300U;
+    henka_skin_weights actual={0};
+    if (ok) ok=henka_skin_binding_get_weights(loaded,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.influences[0].bone==299U;
+    if (ok) ok=henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS;
+    if (ok)
+    {
+        pose.local[299U].position.y+=5.0f;
+        ok=henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS &&
+            closef(henka_authoring_mesh_get_vertex(posed,ids[0])->position.y,5.0f);
+    }
+    henka_authoring_mesh_destroy(posed);
+    henka_skin_binding_destroy(loaded);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_pose_destroy(&pose);
+    henka_skeleton_destroy(&rig);
+    if (remove(path)!=0) ok=false;
+    return ok && henka_memory_get_allocation_count()==before;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_ordered_paint_insertion() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_ordered_paint_insertion() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence() && test_large_rig_binding()?EXIT_SUCCESS:EXIT_FAILURE;
 }

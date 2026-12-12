@@ -34,7 +34,7 @@ static bool test_clocks(void)
     henka_skeletal_clip* clip=NULL;
     CHECK(make_clip(&rig,"root",0.0f,10.0f,&clip));
     henka_skeletal_player p={0};
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeletal_player_start(&p,clip,HENKA_SKELETAL_CLAMP,0U,true,&pose)==HENKA_SUCCESS);
     CHECK(p.playing && pose.local[0].position.x==0.0f);
     CHECK(henka_skeletal_player_advance(&p,250U,&pose)==HENKA_SUCCESS);
@@ -56,7 +56,9 @@ static bool test_clocks(void)
     CHECK(p.active_phase==1250U && close_to(pose.local[0].position.x,7.5f));
     CHECK(henka_skeletal_player_start(&p,clip,(henka_skeletal_playback)99,0U,true,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(p.active_phase==1250U && close_to(pose.local[0].position.x,7.5f));
+    henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(clip);
+    henka_skeleton_destroy(&rig);
     return true;
 }
 
@@ -68,12 +70,18 @@ static bool test_transitions(void)
     CHECK(make_clip(&b,"root",100.0f,110.0f,&second));
     CHECK(make_clip(&wrong,"other",20.0f,30.0f,&invalid));
     henka_skeletal_player p={0};
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     CHECK(henka_skeletal_player_start(&p,first,HENKA_SKELETAL_CLAMP,0U,true,&pose)==HENKA_SUCCESS);
     CHECK(henka_skeletal_player_transition(&p,invalid,HENKA_SKELETAL_CLAMP,0U,1000U,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(!p.incoming && pose.local[0].position.x==0.0f);
     CHECK(henka_skeletal_player_transition(&p,second,HENKA_SKELETAL_CLAMP,0U,1000U,&pose)==HENKA_SUCCESS);
     CHECK(p.incoming==second && p.fade_elapsed==0U && pose.local[0].position.x==0.0f);
+    const henka_transform* before_pose=pose.local;
+    henka_memory_test_fail_after(0U);
+    const henka_result denied=henka_skeletal_player_advance(&p,500U,&pose);
+    henka_memory_test_disable_failures();
+    CHECK(denied==HENKA_ERROR_OUT_OF_MEMORY && p.fade_elapsed==0U &&
+        p.incoming==second && pose.local==before_pose && pose.local[0].position.x==0.0f);
     CHECK(henka_skeletal_player_advance(&p,500U,&pose)==HENKA_SUCCESS);
     CHECK(close_to(pose.local[0].position.x,55.0f) && p.fade_elapsed==500U);
     CHECK(henka_skeletal_player_seek(&p,0U,&pose)==HENKA_ERROR_INVALID_STATE);
@@ -91,7 +99,9 @@ static bool test_transitions(void)
     CHECK(p.incoming==second && p.fade_elapsed==UINT64_MAX-1U);
     CHECK(henka_skeletal_player_advance(&p,UINT64_MAX,&pose)==HENKA_SUCCESS);
     CHECK(p.active==second && !p.incoming && p.playing && p.active_phase<2000U);
+    henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(first);henka_skeletal_clip_destroy(second);henka_skeletal_clip_destroy(invalid);
+    henka_skeleton_destroy(&a);henka_skeleton_destroy(&b);henka_skeleton_destroy(&wrong);
     return true;
 }
 
