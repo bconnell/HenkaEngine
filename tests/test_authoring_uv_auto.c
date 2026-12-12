@@ -2,6 +2,7 @@
 #include <henka/authoring_uv.h>
 
 #include <math.h>
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -106,7 +107,61 @@ static bool test_curved_and_rejected(void)
     return true;
 }
 
+static bool test_affine_uv(void)
+{
+    const henka_authoring_mesh_desc d = {32U, 64U, 32U, 8U};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_face_id ids[2];
+    henka_vec2 original[2][4];
+    CHECK(henka_authoring_mesh_create_grid(&d, 2, 1, 2U, 1U, &mesh) == HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_unwrap_auto(mesh, 0.01f, NULL) == HENKA_SUCCESS);
+    for (size_t i = 0U; i < 2U; ++i)
+    {
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh, i, &ids[i]) == HENKA_SUCCESS);
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
+        CHECK(face->corner_count == 4U);
+        for (size_t j = 0U; j < 4U; ++j) original[i][j] = face->uvs[j];
+    }
+    const henka_vec2 pivot = {0.5f, 0.5f};
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], true, (henka_vec2){1, 1},
+        1.5707963267948966f, pivot, (henka_vec2){0.125f, -0.25f}) == HENKA_SUCCESS);
+    henka_vec2 rotated[2][4];
+    for (size_t i = 0U; i < 2U; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
+        for (size_t j = 0U; j < 4U; ++j)
+        {
+            rotated[i][j] = face->uvs[j];
+            CHECK(fabsf(face->uvs[j].x - (1.125f - original[i][j].y)) < 1e-6f);
+            CHECK(fabsf(face->uvs[j].y - (original[i][j].x - 0.25f)) < 1e-6f);
+        }
+    }
+    CHECK(!henka_authoring_mesh_faces_share_uv_seam(mesh, ids[0], ids[1]));
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], true, (henka_vec2){FLT_MAX, FLT_MAX},
+        0, (henka_vec2){-1, -1}, (henka_vec2){FLT_MAX, FLT_MAX}) == HENKA_ERROR_NUMERIC_RANGE);
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], false, (henka_vec2){0, 1},
+        0, pivot, (henka_vec2){0, 0}) == HENKA_ERROR_INVALID_ARGUMENT);
+    for (size_t i = 0U; i < 2U; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
+        for (size_t j = 0U; j < 4U; ++j)
+            CHECK(face->uvs[j].x == rotated[i][j].x && face->uvs[j].y == rotated[i][j].y);
+    }
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], false, (henka_vec2){-1, 1},
+        0, pivot, (henka_vec2){0, 0}) == HENKA_SUCCESS);
+    const henka_authoring_face* first = henka_authoring_mesh_get_face(mesh, ids[0]);
+    const henka_authoring_face* second = henka_authoring_mesh_get_face(mesh, ids[1]);
+    for (size_t j = 0U; j < 4U; ++j)
+    {
+        CHECK(fabsf(first->uvs[j].x - (1.0f - rotated[0][j].x)) < 1e-6f);
+        CHECK(second->uvs[j].x == rotated[1][j].x && second->uvs[j].y == rotated[1][j].y);
+    }
+    CHECK(henka_authoring_mesh_validate(mesh));
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_grid_and_box() && test_curved_and_rejected()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv()?EXIT_SUCCESS:EXIT_FAILURE;
 }
