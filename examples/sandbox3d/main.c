@@ -566,6 +566,8 @@ typedef struct sandbox3d_state
     char native_ik_root[24];
     char native_ik_target[64];
     char native_ik_limit[24];
+    char native_ik_iterations[24];
+    char native_ik_tolerance[32];
     bool native_clip_expanded;
     bool native_clip_confirm_discard;
     bool native_clip_step;
