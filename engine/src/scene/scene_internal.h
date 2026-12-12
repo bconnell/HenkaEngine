@@ -41,11 +41,21 @@ typedef struct henka_scene_entity_record
     henka_scene_sprite2d sprite2d;
 } henka_scene_entity_record;
 
+typedef struct henka_scene_hierarchy_frame
+{
+    henka_entity entity;
+    henka_transform world;
+    size_t next_child_index;
+    bool entered;
+} henka_scene_hierarchy_frame;
+
 struct henka_scene
 {
     henka_scene_entity_record* entities;
     size_t entity_capacity;
     size_t entity_count;
+    henka_scene_hierarchy_frame* hierarchy_frames;
+    size_t hierarchy_frame_capacity;
     bool destroyed;
     size_t linked_physics_ref_count;
     const void* linked_physics2d_owner;
