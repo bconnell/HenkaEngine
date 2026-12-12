@@ -1041,26 +1041,6 @@ static bool henka_scene_try_world_to_local_transform(
     return true;
 }
 
-static bool henka_scene_entity_has_child(
-    const henka_scene* scene,
-    henka_entity parent)
-{
-    size_t index;
-
-    if (scene == NULL || parent == HENKA_INVALID_ENTITY)
-    {
-        return false;
-    }
-    for (index = 0U; index < scene->entity_capacity; ++index)
-    {
-        if (scene->entities[index].active && scene->entities[index].parent == parent)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool henka_scene_parent_chain_allows(
     const henka_scene* scene,
     henka_entity child,
@@ -1174,6 +1154,7 @@ static henka_result henka_scene_walk_hierarchy_subtree(
                 size_t next_capacity;
                 size_t bytes;
                 henka_scene_hierarchy_frame* grown;
+                const bool using_inline = frames == inline_frames;
                 if (apply ||
                     !henka_checked_array_capacity(capacity, depth + 1U, capacity,
                         sizeof(*frames), SIZE_MAX, &next_capacity) ||
@@ -1186,7 +1167,7 @@ static henka_result henka_scene_walk_hierarchy_subtree(
                 {
                     return HENKA_ERROR_OUT_OF_MEMORY;
                 }
-                if (frames == inline_frames)
+                if (using_inline)
                 {
                     memcpy(grown, inline_frames, depth * sizeof(*frames));
                 }
@@ -3268,13 +3249,13 @@ henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity e
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     {
-            const henka_result hierarchy_result =
-                henka_scene_validate_hierarchy_subtree(scene, entity, sanitized_transform);
-            if (hierarchy_result != HENKA_SUCCESS)
-            {
-                return hierarchy_result;
-            }
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, sanitized_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
         }
+    }
     if (henka_scene_transform_equal(record->transform, sanitized_transform) &&
         henka_scene_transform_equal(record->local_transform, local_transform))
     {
@@ -3325,13 +3306,13 @@ henka_result henka_scene_set_entity_local_transform(
             sanitized_transform);
     }
     {
-            const henka_result hierarchy_result =
-                henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
-            if (hierarchy_result != HENKA_SUCCESS)
-            {
-                return hierarchy_result;
-            }
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
         }
+    }
     if (henka_scene_transform_equal(record->transform, world_transform) &&
         henka_scene_transform_equal(record->local_transform, sanitized_transform))
     {
@@ -3405,13 +3386,13 @@ henka_result henka_scene_set_entity_parent(
     }
 
     {
-            const henka_result hierarchy_result =
-                henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
-            if (hierarchy_result != HENKA_SUCCESS)
-            {
-                return hierarchy_result;
-            }
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
         }
+    }
     if (record->parent == parent &&
         henka_scene_transform_equal(record->transform, world_transform) &&
         henka_scene_transform_equal(record->local_transform, local_transform))
