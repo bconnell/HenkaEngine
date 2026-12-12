@@ -191,3 +191,26 @@ This changes no existing individual clip format. Whole-library persistence and
 native execution/graphical acceptance remain pending. The regression exercises
 multiple reallocations, earlier pointer identity, clips beyond the original
 range and transition adoption of an expanded slot.
+
+### Scalable skeletal key storage and streamed clip files
+
+The former 2,048-key runtime ceiling is removed. The sorted key array grows
+through checked allocation, bounded by representable size and allocation
+success rather than a fixed engine quota. Track ranges and lower bounds use
+binary search, so pose evaluation skips entire tracks and the timeline queries
+its display buckets without scanning all stored keys each frame. Insertion
+in the middle of a sorted array still shifts later keys.
+
+The existing v1 settings representation remains the writer for clips with up
+to 2,048 keys and the reader for existing v1 files. Larger clips use HCL2:
+explicit magic, hexadecimal duration and 64-bit key count, exact embedded
+rig records, and the existing fixed-width key representation. The atomic
+stream writer avoids the settings-map entry ceiling and whole-file buffering.
+The reader incrementally allocates only for records received, checks ordered
+unique keys and rig validity, rejects truncation/trailing data, and never
+replaces a nonempty output. This is a format extension, not a key count cap.
+A newer Henka reader is required for HCL2; the old v1 files remain readable.
+The 32-bit millisecond timestamp and existing rigid skeleton representation
+are unchanged. Native execution, allocation-pressure and performance evidence
+remain pending. Regressions cover more than 8,000 keys, track queries, pose
+sampling, lossless streamed roundtrip and malformed trailing data.
