@@ -17,6 +17,9 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_TRIANGULATE,
     HENKA_AUTHORING_MODIFIER_SUBDIVISION,
     HENKA_AUTHORING_MODIFIER_SOLIDIFY,
+    HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION,
+    HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE,
+    HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION,
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
 
@@ -46,6 +49,9 @@ typedef struct henka_authoring_modifier
      * Solidify: positive thickness of a coplanar open manifold sheet.
      * Triangulate ignores amount. */
     float amount;
+    /* Orthogonal CSG: origin is the box center, offset its positive half
+     * extents. The source must be a closed rectangular-face solid. */
+    uint32_t cut_material_region;
 } henka_authoring_modifier;
 
 typedef struct henka_authoring_modifier_report
@@ -56,7 +62,8 @@ typedef struct henka_authoring_modifier_report
 } henka_authoring_modifier_report;
 
 /* Ordered non-destructive evaluation. The output retains source lineage
- * and untouched component IDs. Subdivision replaces edge/face identities;
+ * and untouched component IDs. Boolean rebuilds all component identities;
+ * subdivision replaces edge/face identities;
  * new components receive fresh IDs. No source
  * mutation or history publication occurs on success or failure. Disabled
  * entries are skipped. Descriptors/array counts and mesh capacities bound
