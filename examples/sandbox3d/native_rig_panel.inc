@@ -145,6 +145,15 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
+        state->native_clip_confirm_discard=false;
+        state->native_clip_step=false;
+        state->native_clip_mode=HENKA_SKELETAL_CLAMP;
+        (void)snprintf(state->native_clip_name,sizeof(state->native_clip_name),"clip");
+        const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(object);
+        (void)snprintf(state->native_clip_duration,sizeof(state->native_clip_duration),"%u",
+            (unsigned)(clip?henka_skeletal_clip_get_duration(clip):1000U));
+        (void)snprintf(state->native_clip_tick,sizeof(state->native_clip_tick),"0");
+        (void)snprintf(state->native_clip_move,sizeof(state->native_clip_move),"0");
     }
     const bool preview=sandbox3d_authoring_object_has_skin_preview(object);
     if (sandbox3d_rig_button(state,viewport,"native_rig_expand",
@@ -166,6 +175,11 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
         (sandbox3d_authoring_object_has_preview(object) && !preview))
     {
         sandbox3d_rig_label(state,viewport,"Finish the active modeling preview first.");
+        return;
+    }
+    if (sandbox3d_authoring_object_animation_playing(object))
+    {
+        sandbox3d_rig_label(state,viewport,"Pause Animation Clip before editing joints.");
         return;
     }
     const henka_skin_binding* binding=sandbox3d_authoring_object_get_skin_binding(object);
