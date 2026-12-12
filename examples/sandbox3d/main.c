@@ -11079,7 +11079,7 @@ static henka_result sandbox3d_create_default_ground_authoring(
         state->scene,
         state->ground_entity,
         ground_source,
-        32U,
+        0U,
         &ground_object);
     henka_authoring_mesh_destroy(ground_source);
     if (result != HENKA_SUCCESS)
@@ -19046,7 +19046,7 @@ static bool sandbox3d_make_selected_object_editable(
         return false;
     }
     result = sandbox3d_authoring_object_create_from_model_primitive(
-        engine, state->scene, entity, primitive, 32U, &object);
+        engine, state->scene, entity, primitive, 0U, &object);
     if (result != HENKA_SUCCESS || object == NULL)
     {
         printf(
@@ -19532,7 +19532,7 @@ static bool sandbox3d_add_primitive_object(henka_engine* engine, sandbox3d_state
             1.0f,
             1.0f,
             NULL,
-            32U,
+            0U,
             &authoring_object) != HENKA_SUCCESS ||
         !sandbox3d_register_authoring_object(state, authoring_object))
     {
@@ -19979,7 +19979,7 @@ static bool sandbox3d_open_native_asset_document(
             state->scene,
             henka_engine_get_user_data_base_path(engine),
             relative_manifest_path,
-            32U,
+            0U,
             &material_template,
             &candidate) != HENKA_SUCCESS)
     {
@@ -20419,7 +20419,7 @@ static bool sandbox3d_duplicate_selected_object(henka_engine* engine, sandbox3d_
                 state->scene,
                 duplicate,
                 sandbox3d_authoring_object_get_mesh(source_authoring),
-                32U,
+                0U,
                 &duplicate_authoring) != HENKA_SUCCESS ||
             !sandbox3d_register_authoring_object(state, duplicate_authoring) ||
             sandbox3d_bind_authoring_physics(state, duplicate_authoring, selected_entity) != HENKA_SUCCESS)
@@ -47909,7 +47909,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
         1.0f,
         1.0f,
         NULL,
-        32U,
+        0U,
         &state->authoring_object);
     if (result != HENKA_SUCCESS)
     {
