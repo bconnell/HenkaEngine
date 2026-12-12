@@ -134,6 +134,10 @@ henka_result henka_skeleton_read_settings(const henka_settings* settings,henka_s
     if (!version || strcmp(version,"1")!=0 || !count || strlen(count)!=8U ||
         !skeleton_asset_unhex(count,&n) || !n)
         return HENKA_ERROR_ASSET_SOURCE;
+    const size_t entries=henka_settings_get_entry_count(settings);
+    /* Two distinct metadata keys and two distinct fields per joint. */
+    if (entries<2U || (size_t)n>(entries-2U)/2U)
+        return HENKA_ERROR_ASSET_SOURCE;
     henka_skeleton candidate={0};
     henka_result r=HENKA_SUCCESS;
     for (size_t i=0U;i<(size_t)n;++i)

@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#define CLIP_LEGACY_MAX_KEYS 2048U
+/* Preserve the original small-file writer choice for older readers.
+ * This is a codec selection threshold, not a reader or product limit. */
+#define CLIP_LEGACY_WRITE_COMPAT_KEYS 2048U
 #define CLIP_WORDS 10U
 #define CLIP_RECORD_BYTES (CLIP_WORDS*8U+1U)
 
@@ -96,8 +98,8 @@ static bool clip_unpack(const char* text,henka_skeletal_key* key)
     return henka_skeleton_transform_valid(key->local);
 }
 
-/* Large clips bypass the settings-map entry ceiling and its linear lookup.
- * HCL2 is an explicit stream version; key fields reuse the exact v1 codec. */
+/* HCL2 streams large clips without materializing a settings map.
+ * Key fields reuse the exact v1 codec. */
 static henka_result clip_write_stream(FILE* file,const void* context)
 {
     const henka_skeletal_clip* clip=context;
@@ -170,7 +172,7 @@ static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
 henka_result henka_skeletal_clip_save_file(const henka_skeletal_clip* clip,const char* path)
 {
     if (!clip || !path || !path[0] || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (henka_skeletal_clip_get_key_count(clip)>CLIP_LEGACY_MAX_KEYS)
+    if (henka_skeletal_clip_get_key_count(clip)>CLIP_LEGACY_WRITE_COMPAT_KEYS)
         return henka_persistence_write_atomic_stream(path,clip_write_stream,clip);
     henka_settings* settings=NULL;
     henka_result r=henka_settings_create(&settings);
@@ -207,7 +209,7 @@ static henka_result clip_load_legacy(const char* path,henka_skeletal_clip** out)
         const char* version=henka_settings_get_string(settings,"clip.version",NULL);
         if (!version || strcmp(version,"1")!=0 || !clip_get_word(settings,"clip.duration",&duration) ||
             !duration || !clip_get_word(settings,"clip.count",&count) ||
-            count>CLIP_LEGACY_MAX_KEYS) r=HENKA_ERROR_ASSET_SOURCE;
+            (size_t)count>henka_settings_get_entry_count(settings)) r=HENKA_ERROR_ASSET_SOURCE;
     }
     if (r==HENKA_SUCCESS) r=henka_skeleton_read_settings(settings,&rig);
     henka_skeletal_clip* candidate=NULL;
