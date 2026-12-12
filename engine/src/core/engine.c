@@ -186,6 +186,12 @@ static bool henka_engine_config_is_valid(const henka_engine_config* config)
         return false;
     }
 
+    if (!isfinite(config->texture_residency_work_budget_milliseconds) ||
+        config->texture_residency_work_budget_milliseconds < 0.0)
+    {
+        return false;
+    }
+
     if (config->window_width <= 0 || config->window_height <= 0)
     {
         return false;
@@ -686,7 +692,6 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
 {
     henka_result result;
     size_t index;
-    size_t processed_texture_requests = 0U;
     henka_sprite2d_submission sprite_frame;
     bool sprite_pending;
 
@@ -727,9 +732,9 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
 
     /*
      * Service residency work only while the renderer owns the active frame
-     * context.  The queue and replacement path are bounded and transactional;
-     * one request and one budget eviction per frame keep ordinary rendering
-     * responsive.  The default progression is synchronous, while the opt-in
+     * context. The queue retains pending demand, while a measured time slice
+     * determines how many request/trim transactions fit in this frame.
+     * The default progression is synchronous, while the opt-in
      * Windows worker moves only source-file reads off the render thread;
      * validation and GPU replacement remain here. Individual failures remain
      * diagnostics rather than invalidating an otherwise healthy frame.
@@ -751,24 +756,16 @@ static henka_result henka_engine_render_frame(henka_engine* engine)
             }
         }
         henka_engine_queue_visible_texture_residency(engine);
-        result = henka_assets_process_texture_residency_requests(
+        result = henka_assets_service_texture_residency(
             engine->asset_manager,
-            1U,
-            &processed_texture_requests);
+            engine->config.texture_residency_work_budget_milliseconds > 0.0 ?
+                engine->config.texture_residency_work_budget_milliseconds : 2.0,
+            NULL,
+            NULL);
         if (result != HENKA_SUCCESS)
         {
             HENKA_LOG_WARN(
-                "texture residency request service failed: %s",
-                henka_result_to_string(result));
-        }
-        result = henka_assets_enforce_texture_residency_budget(
-            engine->asset_manager,
-            1U,
-            NULL);
-        if (result != HENKA_SUCCESS && result != HENKA_ERROR_LIMIT)
-        {
-            HENKA_LOG_WARN(
-                "texture residency budget service failed: %s",
+                "texture residency service failed: %s",
                 henka_result_to_string(result));
         }
     }
