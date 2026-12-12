@@ -46,6 +46,7 @@ struct sandbox3d_authoring_object
     henka_bounds previous_bounds;
     bool preview_active;
     bool preview_is_modifier;
+    bool preview_is_sculpt;
     henka_authoring_modifier_recipe modifier_recipe;
     henka_authoring_mesh* preview_mesh;
     henka_mesh* preview_render_mesh;
@@ -1875,6 +1876,7 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     henka_mesh_destroy(object->preview_render_mesh);
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_is_sculpt = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
@@ -2675,6 +2677,37 @@ henka_result sandbox3d_authoring_object_get_modifier_recipe(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_authoring_object_preview_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count, henka_authoring_sculpt_report* out_report)
+{
+    henka_authoring_sculpt_report report={0};
+    if (out_report) *out_report=report;
+    if (!object || !object->mesh) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active) return HENKA_ERROR_INVALID_STATE;
+    henka_authoring_mesh* candidate=NULL;
+    henka_result result=henka_authoring_mesh_clone(object->mesh,&candidate);
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_mesh_sculpt_stroke(candidate,dabs,dab_count,&report);
+    if (result==HENKA_SUCCESS && report.changed_vertices)
+    {
+        result=sandbox3d_authoring_object_preview_candidate(object,candidate);
+        if (result==HENKA_SUCCESS)
+        {
+            object->preview_is_sculpt=true;
+            candidate=NULL;
+        }
+    }
+    henka_authoring_mesh_destroy(candidate);
+    if (result==HENKA_SUCCESS && out_report) *out_report=report;
+    return result;
+}
+
+bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object)
+{
+    return object && object->preview_active && object->preview_is_sculpt;
+}
+
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object)
 {
     return object && object->preview_active && object->preview_is_modifier;
@@ -2766,6 +2799,7 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     }
     object->preview_active = true;
     object->preview_is_modifier = false;
+    object->preview_is_sculpt = false;
     object->preview_mesh = candidate;
     object->preview_render_mesh = candidate_render;
     object->preview_had_bounds = had_bounds;
@@ -2840,6 +2874,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->geometry_revision = next_geometry_revision;
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_is_sculpt = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
