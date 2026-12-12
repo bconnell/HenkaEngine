@@ -10,8 +10,6 @@
 typedef struct henka_settings henka_settings;
 typedef struct henka_save_data henka_save_data;
 
-#define HENKA_SETTINGS_MAX_ATOMIC_INT_UPDATES 16U
-
 typedef struct henka_settings_int_update
 {
     const char* key;
@@ -45,8 +43,10 @@ henka_result henka_file_atomic_replace(
     const char* prepared_path,
     const char* destination_path);
 /*
- * Applies a bounded batch of integer keys to a candidate settings map, saves
+ * Applies a caller-sized batch of distinct integer keys to a candidate settings map, saves
  * it atomically, then publishes the in-memory map only after the file commit.
+ * Entry and batch counts grow with available resources; individual key and
+ * value validation remains unchanged.
  */
 henka_result henka_settings_update_ints_and_save_file(
     henka_settings* settings,
