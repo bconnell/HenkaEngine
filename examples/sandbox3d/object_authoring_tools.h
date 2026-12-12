@@ -13,6 +13,7 @@
 #include <henka/skin_binding.h>
 #include <henka/skeletal_player.h>
 #include <henka/engine.h>
+#include <henka/camera.h>
 #include <henka/model.h>
 #include <henka/physics.h>
 #include <henka/scene.h>
