@@ -13,6 +13,7 @@ add_library(henka_runtime STATIC
     src/scene/tilemap2d.c
     src/core/log.c
     src/core/memory.c
+    src/core/resources.c
     src/core/persistence.c
     src/core/weather_track.c
     src/core/solar_position.c
