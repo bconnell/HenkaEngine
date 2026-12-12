@@ -12,8 +12,9 @@
 #include <henka/core.h>
 
 #include "../core/checked.h"
+#include "asset_file_read.h"
+#include "model_gltf_internal.h"
 
-#define HENKA_MAX_GLTF_SOURCE_BYTES ((size_t)67108864U)
 #define HENKA_MAX_GLTF_JSON_DEPTH 32U
 
 typedef struct henka_gltf_buffer
@@ -439,7 +440,7 @@ static bool henka_gltf_size_number(const char* value, const char* value_end, siz
 {
     double number;
     if (out_size != NULL) *out_size = 0U;
-    if (!henka_gltf_number(value, value_end, &number) || number < 0.0 || number > (double)SIZE_MAX ||
+    if (!henka_gltf_number(value, value_end, &number) || number < 0.0 || number >= ldexp(1.0, (int)(sizeof(size_t) * CHAR_BIT)) ||
         floor(number) != number || out_size == NULL)
     {
         return false;
@@ -631,34 +632,6 @@ static bool henka_gltf_decode_base64(const char* source, size_t source_length, u
     return true;
 }
 
-static char* henka_gltf_read_file(const char* path, size_t* out_size)
-{
-    FILE* file = NULL;
-    long length;
-    char* data;
-    size_t size;
-    if (out_size != NULL) *out_size = 0U;
-    if (path == NULL || out_size == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL) return NULL;
-    if (fseek(file, 0, SEEK_END) != 0 || (length = ftell(file)) < 0 ||
-        (unsigned long long)length > HENKA_MAX_GLTF_SOURCE_BYTES || fseek(file, 0, SEEK_SET) != 0)
-    {
-        fclose(file);
-        return NULL;
-    }
-    size = (size_t)length;
-    data = henka_malloc(size + 1U);
-    if (data == NULL || fread(data, 1U, size, file) != size)
-    {
-        henka_free(data);
-        fclose(file);
-        return NULL;
-    }
-    fclose(file);
-    data[size] = '\0';
-    *out_size = size;
-    return data;
-}
-
 static void henka_gltf_context_destroy(henka_gltf_context* context)
 {
     size_t index;
@@ -670,6 +643,51 @@ static void henka_gltf_context_destroy(henka_gltf_context* context)
     henka_free(context->json);
     henka_free(context->base_directory);
     memset(context, 0, sizeof(*context));
+}
+
+/* A data URI is asset content, not a filesystem path. Preserve the
+ * existing path confinement and string rules while sizing embedded content
+ * storage from the actual JSON string. */
+static bool henka_gltf_load_buffer_uri(
+    const henka_gltf_context* context,
+    const char* value,
+    const char* value_end,
+    henka_gltf_buffer* buffer)
+{
+    const char* start = henka_gltf_skip_space(value, value_end);
+    size_t span;
+    if (start >= value_end || *start != '"' || value_end[-1] != '"') return false;
+    span = (size_t)(value_end - start);
+    if (span >= 7U && memcmp(start + 1, "data:", 5U) == 0)
+    {
+        char* uri = henka_malloc(span);
+        bool success = false;
+        if (uri == NULL) return false;
+        if (henka_gltf_read_string(start, value_end, uri, span, NULL))
+        {
+            const char* separator = strstr(uri, ";base64,");
+            if (separator != NULL)
+            {
+                const size_t encoded_offset = (size_t)(separator - uri) + 8U;
+                success = henka_gltf_decode_base64(uri + encoded_offset,
+                    strlen(uri) - encoded_offset, &buffer->owned_data, &buffer->size);
+            }
+        }
+        henka_free(uri);
+        return success;
+    }
+    else
+    {
+        char uri[HENKA_MAX_ASSET_PATH_BYTES];
+        char* resolved = NULL;
+        if (!henka_gltf_read_string(start, value_end, uri, sizeof(uri), NULL) ||
+            context->base_directory == NULL ||
+            henka_path_resolve_confined(context->base_directory, uri, &resolved) != HENKA_SUCCESS)
+            return false;
+        buffer->owned_data = (unsigned char*)henka_asset_read_file(resolved, false, &buffer->size);
+        henka_free(resolved);
+        return buffer->owned_data != NULL;
+    }
 }
 
 static bool henka_gltf_parse_buffers(henka_gltf_context* context)
@@ -691,36 +709,17 @@ static bool henka_gltf_parse_buffers(henka_gltf_context* context)
     for (index = 0U; index < count; ++index)
     {
         size_t expected_size;
-        char uri[HENKA_MAX_ASSET_PATH_BYTES];
+        const char* uri_value;
         const char* uri_end;
-        size_t uri_length;
         if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL ||
-            !henka_gltf_member_size(item, item_end, "byteLength", &expected_size) ||
-            expected_size > HENKA_MAX_GLTF_SOURCE_BYTES) return false;
+            !henka_gltf_member_size(item, item_end, "byteLength", &expected_size)) return false;
         context->buffers[index].data = NULL;
         context->buffers[index].size = 0U;
         context->buffers[index].owned_data = NULL;
-        if (henka_gltf_find_member(item, item_end, "uri", &item, &uri_end))
+        if (henka_gltf_find_member(item, item_end, "uri", &uri_value, &uri_end))
         {
-            if (!henka_gltf_read_string(item, uri_end, uri, sizeof(uri), &uri_end)) return false;
-            uri_length = strlen(uri);
-            if (strncmp(uri, "data:", 5U) == 0)
-            {
-                const char* separator = strstr(uri, ";base64,");
-                size_t encoded_offset;
-                if (separator == NULL) return false;
-                encoded_offset = (size_t)(separator - uri) + 8U;
-                if (!henka_gltf_decode_base64(uri + encoded_offset, uri_length - encoded_offset, &context->buffers[index].owned_data, &context->buffers[index].size)) return false;
-            }
-            else
-            {
-                char* resolved = NULL;
-                size_t external_size = 0U;
-                if (context->base_directory == NULL || henka_path_resolve_confined(context->base_directory, uri, &resolved) != HENKA_SUCCESS) return false;
-                context->buffers[index].owned_data = (unsigned char*)henka_gltf_read_file(resolved, &external_size);
-                henka_free(resolved);
-                context->buffers[index].size = external_size;
-            }
+            if (!henka_gltf_load_buffer_uri(context, uri_value, uri_end, &context->buffers[index]))
+                return false;
             context->buffers[index].data = context->buffers[index].owned_data;
         }
         else if (context->glb_binary != NULL && index == 0U)
@@ -1010,7 +1009,6 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
         size_t sequence_index = index;
         size_t source_index;
         henka_model_vertex vertex;
-        float component;
 
         if (mode == 5)
         {
@@ -1040,8 +1038,11 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
         source_index = sequence_index;
         if (index_accessor >= 0)
         {
-            if (!henka_gltf_read_component(context, index_accessor, sequence_index, 0U, &component) || component < 0.0f || floor(component) != component || component >= (float)context->accessors[position_accessor].count) return false;
-            source_index = (size_t)component;
+            const unsigned char* index_bytes;
+            const int index_type = context->accessors[index_accessor].component_type;
+            if (!henka_gltf_accessor_address(context, index_accessor, sequence_index, 0U, &index_bytes) ||
+                !henka_gltf_decode_index(index_bytes, henka_gltf_component_size(index_type), index_type,
+                    context->accessors[position_accessor].count, &source_index)) return false;
         }
         memset(&vertex, 0, sizeof(vertex));
         vertex.color = (henka_vec4){1.0f, 1.0f, 1.0f, 1.0f};
@@ -2032,9 +2033,10 @@ static bool henka_gltf_prepare_json(
 {
     size_t offset = 0U;
     size_t json_size = 0U;
+    size_t json_allocation_size;
     const unsigned char* json_data = NULL;
     const char* parsed_end;
-    if (data == NULL || data_size == 0U || data_size > HENKA_MAX_GLTF_SOURCE_BYTES || context == NULL) return false;
+    if (data == NULL || data_size == 0U || data_size > (size_t)PTRDIFF_MAX || context == NULL) return false;
     if (data_size >= 12U && memcmp(data, "glTF", 4U) == 0)
     {
         uint32_t version; uint32_t total_length;
@@ -2076,7 +2078,8 @@ static bool henka_gltf_prepare_json(
         json_size = data_size;
     }
     while (json_size > 0U && isspace(json_data[json_size - 1U])) json_size -= 1U;
-    context->json = henka_malloc(json_size + 1U);
+    if (!henka_checked_size_add(json_size, 1U, &json_allocation_size)) return false;
+    context->json = henka_malloc(json_allocation_size);
     if (context->json == NULL) return false;
     memcpy(context->json, json_data, json_size);
     context->json[json_size] = '\0';
@@ -2127,7 +2130,7 @@ henka_result henka_model_data_load_gltf(const char* path, henka_model_data* out_
     char* data; size_t data_size; henka_gltf_context context; henka_result result; const char* separator; size_t directory_length; henka_model_data candidate;
     if (path == NULL || out_model == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     memset(&candidate, 0, sizeof(candidate));
-    data = henka_gltf_read_file(path, &data_size);
+    data = henka_asset_read_file(path, false, &data_size);
     if (data == NULL) return HENKA_ERROR_PLATFORM;
     memset(&context, 0, sizeof(context));
     separator = strrchr(path, '/');
@@ -2243,7 +2246,7 @@ henka_result henka_model_scene_data_load_gltf(
     if (path == NULL || out_scene == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     candidate = henka_calloc(1U, sizeof(*candidate));
     if (candidate == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
-    data = henka_gltf_read_file(path, &data_size);
+    data = henka_asset_read_file(path, false, &data_size);
     if (data == NULL)
     {
         henka_free(candidate);
