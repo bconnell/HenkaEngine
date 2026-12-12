@@ -6,6 +6,7 @@
 
 #include <henka/authoring_mesh.h>
 #include <henka/authoring_modeling.h>
+#include <henka/authoring_modifiers.h>
 #include <henka/authoring_topology.h>
 #include <henka/authoring_uv.h>
 #include <henka/engine.h>
@@ -136,6 +137,11 @@ henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(
 henka_result sandbox3d_authoring_object_preview_candidate(
     sandbox3d_authoring_object* object,
     henka_authoring_mesh* candidate);
+/* Evaluate a modifier stack from the committed source and publish only
+ * its preview. An unrelated active modeling preview is never replaced. */
+henka_result sandbox3d_authoring_object_preview_modifiers(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report);
 bool sandbox3d_authoring_object_has_preview(
     const sandbox3d_authoring_object* object);
 /* Publishes the active preview candidate as one source/render/history/
