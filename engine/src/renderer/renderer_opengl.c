@@ -1092,7 +1092,7 @@ static bool henka_opengl_version_is_supported(const char* version)
     return major > 3UL || (major == 3UL && minor >= 3UL);
 }
 
-static bool henka_opengl_log_capability_probe(void)
+static bool henka_opengl_log_capability_probe(henka_graphics_limits* out_limits)
 {
     typedef const GLubyte* (APIENTRYP henka_gl_get_string_fn)(GLenum name);
     henka_gl_get_string_fn get_string;
@@ -1176,6 +1176,7 @@ static bool henka_opengl_log_capability_probe(void)
         limits.max_texture_size,
         limits.max_cube_map_texture_size);
 
+    if (baseline_available && out_limits != NULL) *out_limits = limits;
     return baseline_available;
 }
 
@@ -5496,7 +5497,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
         return HENKA_ERROR_RENDERER;
     }
 
-    if (!henka_opengl_log_capability_probe())
+    if (!henka_opengl_log_capability_probe(&renderer->graphics_limits))
     {
         SDL_GL_DestroyContext(state->gl_context);
         henka_free(state);
@@ -5505,6 +5506,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
 
     renderer->backend_state = state;
     renderer->platform = platform;
+    renderer->graphics_limits_known = true;
 
     if (!henka_opengl_load_functions())
     {
