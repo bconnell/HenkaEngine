@@ -90,6 +90,11 @@ struct henka_scene
     henka_scene_fog_desc fog;
 };
 
+/* Collect an owned, canonical slot-ordered subtree snapshot. The caller
+ * releases the returned array with henka_free. Outputs are empty on failure. */
+henka_result henka_scene_collect_subtree(
+    const henka_scene* scene, henka_entity root, henka_entity** out_entities, size_t* out_count);
+
 /* A borrowed cross-scene transform update used by runtime transactions. The
  * scene module validates every update and every per-scene revision budget
  * before committing any update. Duplicate scene/entity pairs are rejected so
