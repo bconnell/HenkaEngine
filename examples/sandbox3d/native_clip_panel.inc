@@ -26,6 +26,22 @@ static henka_result sandbox3d_clip_asset_path(henka_engine* engine,const char* n
     return henka_path_resolve_confined(henka_engine_get_user_data_base_path(engine),relative,out);
 }
 
+static bool sandbox3d_clip_parse_slot(const char* text, size_t* out)
+{
+    if (!text || !text[0] || !out) return false;
+    size_t value = 0U;
+    for (const char* p = text; *p; ++p)
+    {
+        if (*p < '0' || *p > '9') return false;
+        const size_t digit = (size_t)(*p - '0');
+        if (value > (SIZE_MAX - digit) / 10U) return false;
+        value = value * 10U + digit;
+    }
+    if (!value) return false;
+    *out = value - 1U;
+    return true;
+}
+
 static void sandbox3d_clip_set_tick(sandbox3d_state* state,uint32_t tick)
 {
     (void)snprintf(state->native_clip_tick,sizeof(state->native_clip_tick),"%u",(unsigned)tick);
@@ -73,12 +89,38 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     }
     if (!state->native_clip_expanded && !playing && !fading) return;
     char slot_label[96];
-    (void)snprintf(slot_label,sizeof(slot_label),"Clip slot %zu / %u (%s)",slot+1U,
-        (unsigned)SANDBOX3D_CHARACTER_CLIP_SLOTS,clip?"occupied":"empty");
+    const size_t slots = sandbox3d_authoring_object_get_clip_slot_count(object);
+    (void)snprintf(slot_label,sizeof(slot_label),"Clip slot %zu / %zu (%s)",slot+1U,
+        slots,clip?"occupied":"empty");
     sandbox3d_rig_label(state,viewport,slot_label);
     if (!playing && !fading)
     {
-        for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+        /* Paginate presentation, not the underlying library. */
+        const size_t first = slot - slot % 8U;
+        const size_t end = slots - first > 8U ? first + 8U : slots;
+        if (first && sandbox3d_rig_button(state,viewport,"native_clip_page_previous","Previous Clip Slots"))
+        {
+            const henka_result r = sandbox3d_authoring_object_select_clip_slot(object,first-8U);
+            if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+            sandbox3d_rig_result(state,"Previous clip slots",r);
+            return;
+        }
+        if (end < slots && sandbox3d_rig_button(state,viewport,"native_clip_page_next","Next Clip Slots"))
+        {
+            const henka_result r = sandbox3d_authoring_object_select_clip_slot(object,end);
+            if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+            sandbox3d_rig_result(state,"Next clip slots",r);
+            return;
+        }
+        if (sandbox3d_rig_button(state,viewport,"native_clip_append_slot","Add Empty Clip Slot"))
+        {
+            henka_result r = sandbox3d_authoring_object_append_clip_slot(object);
+            if (r==HENKA_SUCCESS) r = sandbox3d_authoring_object_select_clip_slot(object,slots);
+            if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+            sandbox3d_rig_result(state,"Add / select clip slot",r);
+            return;
+        }
+        for (size_t i=first;i<end;++i)
         {
             char id[40],label[64];
             (void)snprintf(id,sizeof(id),"native_clip_slot_%zu",i);
@@ -124,14 +166,15 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     }
     if (have_player && clip)
     {
-        sandbox3d_rig_field(state,viewport,"native_clip_target","Target slot (1-8)",state->native_clip_target,sizeof(state->native_clip_target));
+        sandbox3d_rig_field(state,viewport,"native_clip_target","Target slot",state->native_clip_target,sizeof(state->native_clip_target));
         sandbox3d_rig_field(state,viewport,"native_clip_fade","Fade ms",state->native_clip_fade,sizeof(state->native_clip_fade));
         if (sandbox3d_rig_button(state,viewport,"native_clip_crossfade","Crossfade to Target Slot"))
         {
-            uint32_t target,duration;
-            const henka_result r=sandbox3d_rig_uint(state->native_clip_target,&target) && target>0U &&
+            size_t target;
+            uint32_t duration;
+            const henka_result r=sandbox3d_clip_parse_slot(state->native_clip_target,&target) &&
                 sandbox3d_rig_uint(state->native_clip_fade,&duration)?
-                sandbox3d_authoring_object_crossfade_clip(object,target-1U,state->native_clip_mode,0U,duration):
+                sandbox3d_authoring_object_crossfade_clip(object,target,state->native_clip_mode,0U,duration):
                 HENKA_ERROR_INVALID_ARGUMENT;
             sandbox3d_rig_result(state,"Crossfade",r);
             return;
