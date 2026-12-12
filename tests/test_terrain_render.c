@@ -7,6 +7,7 @@
 #include <henka/terrain_render.h>
 
 #include "../engine/src/core/memory_internal.h"
+#include "../engine/src/core/checked.h"
 #include "../engine/src/renderer/mesh_validation.h"
 
 typedef struct terrain_pass_test_context
@@ -40,6 +41,38 @@ static int test_terrain_upload_validation_rejects_malformed_payload(void)
     indices[2] = 2U;
     return henka_mesh_validate_terrain_upload_data(
                finite_vertices, 3U, indices, 3U) == HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+static int test_terrain_upload_crosses_former_quota(void)
+{
+    const size_t count = 4000002U;
+    const henka_vertex vertices[3] = {
+        {{0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}},
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f}},
+        {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f}}};
+    size_t bytes = 0U;
+    size_t index;
+    unsigned int* indices;
+    int passed;
+    if (!henka_checked_draw_buffer_size(count, sizeof(*indices), &bytes) ||
+        bytes != count * sizeof(*indices) ||
+        henka_checked_draw_buffer_size((size_t)INT_MAX + 1U, 1U, &bytes) ||
+        bytes != count * sizeof(*indices) ||
+        henka_checked_draw_buffer_size(2U, (size_t)PTRDIFF_MAX, &bytes) ||
+        bytes != count * sizeof(*indices) ||
+        henka_checked_u32_element_capacity(sizeof(*indices)) < count)
+    {
+        return 0;
+    }
+    indices = henka_malloc(bytes);
+    if (indices == NULL) return 0;
+    for (index = 0U; index < count; ++index) indices[index] = (unsigned int)(index % 3U);
+    passed = henka_mesh_validate_terrain_upload_data(vertices, 3U, indices, count) == HENKA_SUCCESS;
+    indices[count - 1U] = 3U;
+    passed = passed && henka_mesh_validate_terrain_upload_data(
+        vertices, 3U, indices, count) == HENKA_ERROR_INVALID_ARGUMENT;
+    henka_free(indices);
+    return passed;
 }
 
 static henka_result terrain_pass_test_initialize(
@@ -862,6 +895,7 @@ cleanup:
 int main(void)
 {
     return test_terrain_upload_validation_rejects_malformed_payload() &&
+        test_terrain_upload_crosses_former_quota() &&
         test_default_descriptor() && test_invalid_boundaries() &&
         test_edit_request_requires_valid_inputs() &&
         test_dirty_refresh_requires_valid_runtime() &&
