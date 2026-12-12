@@ -29,7 +29,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         !preview)
         state->native_modifier_expanded=!state->native_modifier_expanded;
     if (!state->native_modifier_expanded && !preview) return;
-    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify"};
+    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify","Box Union","Box Difference","Box Intersection"};
     const char* axes[]={"X","Y","Z"};
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
@@ -56,7 +56,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         const char* label=state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR?"Plane":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SOLIDIFY?"Thickness":
-            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SUBDIVISION?"Smooth":"Factor";
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SUBDIVISION?"Smooth":
+            state->native_modifier_type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION?"Half size":"Factor";
         (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,label);
         bool changed=false;
         (void)henka_ui_text_field(state->ui,"native_modifier_amount",
@@ -106,6 +107,13 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             }
             if (m.type==HENKA_AUTHORING_MODIFIER_SUBDIVISION) valid=valid && value>=0 && value<=1;
             if (m.type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) valid=valid && value>0;
+            if (m.type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
+            {
+                /* Initial compact editor workflow: centered cube cutter.
+                 * Rectangular cutters and arbitrary centers are public API. */
+                valid=valid && value>0;
+                m.offset=(henka_vec3){value,value,value};
+            }
             if (valid && state->native_modifier_count<HENKA_AUTHORING_MAX_MODIFIERS)
             {
                 state->native_modifiers[state->native_modifier_count++]=m;
