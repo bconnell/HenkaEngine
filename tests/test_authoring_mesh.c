@@ -17015,11 +17015,15 @@ static bool test_geometry_representation_capacity(void)
         test_write_u32(file,count) && test_write_u32(file,(uint32_t)desc.max_edges) &&
         test_write_u32(file,(uint32_t)desc.max_faces) &&
         test_write_u32(file,(uint32_t)desc.max_face_corners) &&
-        test_write_u32(file,count) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
-        test_write_u32(file,count+1U) && test_write_u32(file,1U) && test_write_u32(file,1U);
+        test_write_u32(file,count) && test_write_u32(file,1U) && test_write_u32(file,0U) &&
+        test_write_u32(file,count+1U) && test_write_u32(file,2U) && test_write_u32(file,1U);
     for (uint32_t id=1U;ok && id<=count;++id)
         ok=test_write_u32(file,id) && test_write_vec3(file,(henka_vec3){(float)id,0,0}) &&
             test_write_vec2(file,(henka_vec2){0,0}) && test_write_u32(file,0U);
+    if (ok) ok=test_write_u32(file,1U) && test_write_u32(file,1U) &&
+        test_write_u32(file,count) && test_write_u32(file,HENKA_AUTHORING_INVALID_ID) &&
+        test_write_u32(file,HENKA_AUTHORING_INVALID_ID) && test_write_u32(file,0U) &&
+        fputc(0,file)!=EOF && fputc(0,file)!=EOF;
     if (ok) ok=test_write_u32(file,1U) && test_write_u32(file,0U) &&
         test_write_u32(file,1U) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
         fflush(file)==0 && fseek(file,0L,SEEK_SET)==0 &&
@@ -17040,7 +17044,9 @@ static bool test_geometry_representation_capacity(void)
         const henka_authoring_topology_options options=henka_authoring_topology_options_default();
         henka_authoring_topology_report report={0};
         ok=henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS &&
-            report.vertex_count==count && report.isolated_vertex_count==count;
+            report.vertex_count==count && report.edge_count==1U &&
+            report.isolated_vertex_count==count-2U && report.max_vertex_valence==1U &&
+            report.connected_component_count==count-1U;
     }
     if (ok) {file=test_owned_mesh_stream();ok=file!=NULL;}
     if (ok) ok=henka_authoring_mesh_write_stream(mesh,file)==HENKA_SUCCESS &&
@@ -17048,7 +17054,8 @@ static bool test_geometry_representation_capacity(void)
     henka_authoring_mesh_destroy(mesh);mesh=NULL;
     if (ok) ok=henka_authoring_mesh_read_stream_new(file,true,&loaded)==HENKA_SUCCESS &&
         henka_authoring_mesh_get_counts(loaded).vertices==count &&
-        henka_authoring_mesh_get_vertex(loaded,count)!=NULL;
+        henka_authoring_mesh_get_vertex(loaded,count)!=NULL &&
+        henka_authoring_mesh_get_vertex_edge_count(loaded,count)==1U;
     if (file && fclose(file)!=0) ok=false;
     henka_authoring_mesh_destroy(loaded);
     return (ok && henka_memory_get_allocation_count()==baseline) ||
