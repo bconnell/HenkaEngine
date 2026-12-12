@@ -90,8 +90,10 @@ henka_result sandbox3d_object_authoring_duplicate_entity(
     const char* duplicate_name,
     henka_entity* out_duplicate);
 
-/* A bounded scene-connected authoring source of truth for one editable entity.
- * The bridge owns its authoring mesh, history, and evaluated render mesh. */
+/* A scene-connected authoring source of truth for one editable entity.
+ * The bridge owns its mesh, history, and evaluated render mesh. A zero
+ * history_steps policy retains all checkpoints; positive values explicitly
+ * select retention, including the initial checkpoint. */
 henka_result sandbox3d_authoring_object_create_box(
     henka_engine* engine,
     henka_scene* scene,
