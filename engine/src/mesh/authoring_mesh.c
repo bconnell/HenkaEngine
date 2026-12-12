@@ -1,6 +1,13 @@
-#include <henka/authoring_mesh.h>
+#if !defined(_WIN32)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+#endif
 
-#include <limits.h>
+#include <henka/authoring_mesh.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -4833,25 +4840,40 @@ henka_result henka_authoring_mesh_save_obj(
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
-/* Probe the last required byte without allocating or consuming the records.
- * Chunked seeks preserve large-file support on platforms with 32-bit long.
- * A valid probe does not establish record validity, only byte availability. */
-static bool authoring_stream_has_bytes(FILE* file,uint64_t bytes)
+/* Determine the enclosing stream's byte extent once, using large-file
+ * offsets. Embedded meshes may occupy less than this extent; the parser
+ * still consumes exactly its own records and validates their contents. */
+static bool authoring_stream_position(FILE* file,uint64_t* out)
 {
-    if (!bytes) return true;
+#ifdef _WIN32
+    const int64_t position=_ftelli64(file);
+#else
+    const off_t position=ftello(file);
+#endif
+    if (position<0) return false;
+    *out=(uint64_t)position;
+    return true;
+}
+
+static bool authoring_stream_extent(FILE* file,uint64_t* out)
+{
     fpos_t origin;
     if (fgetpos(file,&origin)!=0) return false;
-    uint64_t skip=bytes-1U;
-    bool ok=true;
-    while (skip)
-    {
-        const long step=skip>(uint64_t)LONG_MAX?LONG_MAX:(long)skip;
-        if (fseek(file,step,SEEK_CUR)!=0) {ok=false;break;}
-        skip-=(uint64_t)step;
-    }
-    if (ok) ok=fgetc(file)!=EOF && !ferror(file);
+#ifdef _WIN32
+    const bool sought=_fseeki64(file,0,SEEK_END)==0;
+#else
+    const bool sought=fseeko(file,0,SEEK_END)==0;
+#endif
+    const bool measured=sought && authoring_stream_position(file,out);
     const bool restored=fsetpos(file,&origin)==0;
-    return ok && restored;
+    return measured && restored;
+}
+
+static bool authoring_stream_has_bytes(FILE* file,uint64_t end,uint64_t bytes)
+{
+    uint64_t position;
+    return authoring_stream_position(file,&position) && position<=end &&
+        bytes<=end-position;
 }
 
 static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE* file,
@@ -4908,7 +4930,9 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
         (uint64_t)records[1]*(stable?(authoring_file_has_edge_seams(version)?26U:25U):1U)+
         (uint64_t)records[2]*(stable?61U:1U);
     if (authoring_file_has_material_bindings(version)) minimum+=20U;
-    if (!authoring_stream_has_bytes(file,minimum))
+    uint64_t stream_end;
+    if (!authoring_stream_extent(file,&stream_end) ||
+        !authoring_stream_has_bytes(file,stream_end,minimum))
     {
         result=HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
@@ -4981,7 +5005,7 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
                 !authoring_read_byte(file, &smooth) || smooth > 1U ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->vertices), &corner_bytes) ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes) ||
-                !authoring_stream_has_bytes(file,(uint64_t)corner_count*16U))
+                !authoring_stream_has_bytes(file,stream_end,(uint64_t)corner_count*16U))
             {
                 goto cleanup;
             }
@@ -5078,7 +5102,7 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
                 !authoring_read_byte(file, &active) || active > 1U ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->vertices), &corner_bytes) ||
                 !henka_checked_size_multiply((size_t)corner_count, sizeof(*face->uvs), &uv_bytes) ||
-                !authoring_stream_has_bytes(file,(uint64_t)corner_count*16U)) goto cleanup;
+                !authoring_stream_has_bytes(file,stream_end,(uint64_t)corner_count*16U)) goto cleanup;
             face->corner_count = corner_count;
             face->smooth = active != 0U;
             face->vertices = henka_malloc(corner_bytes);
