@@ -51,6 +51,7 @@ add_library(henka_runtime STATIC
     src/mesh/authoring_uv.c
     src/mesh/authoring_sculpt.c
     src/mesh/authoring_vegetation.c
+    src/mesh/skin_binding.c
     src/terrain/terrain.c
     src/terrain/terrain_edit.c
     src/terrain/terrain_edit_history.c
