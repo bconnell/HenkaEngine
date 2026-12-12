@@ -2628,6 +2628,23 @@ const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_
     return object == NULL ? NULL : object->mesh;
 }
 
+henka_result sandbox3d_authoring_object_preview_modifiers(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report)
+{
+    if (out_report) *out_report=(henka_authoring_modifier_report){0};
+    if (!object || object->preview_active || !count) return HENKA_ERROR_INVALID_STATE;
+    henka_authoring_mesh* candidate=NULL;
+    henka_authoring_modifier_report report;
+    henka_result r=henka_authoring_modifier_stack_evaluate(object->mesh,
+        modifiers,count,&candidate,&report);
+    if (r!=HENKA_SUCCESS) return r;
+    r=sandbox3d_authoring_object_preview_candidate(object,candidate);
+    if (r!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
+    else if (out_report) *out_report=report;
+    return r;
+}
+
 bool sandbox3d_authoring_object_has_preview(
     const sandbox3d_authoring_object* object)
 {
