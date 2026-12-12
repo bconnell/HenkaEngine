@@ -1824,6 +1824,53 @@ static void henka_test_prefab_instance_refresh_updates_manager_material(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_prefab_indexed_capture(void)
+{
+    henka_scene* scene = NULL;
+    henka_prefab* prefab = NULL;
+    henka_entity root;
+    henka_entity child;
+    henka_entity external;
+    henka_entity leaf;
+    size_t index;
+    size_t baseline = henka_memory_get_allocation_count();
+
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    child = henka_scene_create_entity(scene);
+    external = henka_scene_create_entity(scene);
+    root = henka_scene_create_entity(scene);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene, child, root,
+        HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+    leaf = child;
+    for (index = 0U; index < 320U; ++index)
+    {
+        const henka_entity next = henka_scene_create_entity(scene);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene, next, leaf,
+            HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+        leaf = next;
+    }
+    for (index = 0U; index < 128U; ++index)
+        HENKA_TEST_ASSERT(henka_scene_create_entity(scene) != HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene, root, &prefab) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_get_entity_count(prefab) == 322U);
+    HENKA_TEST_ASSERT(henka_prefab_find_source_index(prefab, child, &index) == HENKA_SUCCESS && index == 0U);
+    HENKA_TEST_ASSERT(henka_prefab_find_source_index(prefab, root, &index) == HENKA_SUCCESS && index == 1U);
+    HENKA_TEST_ASSERT(henka_prefab_find_source_index(prefab, leaf, &index) == HENKA_SUCCESS && index == 321U);
+    HENKA_TEST_ASSERT(henka_prefab_find_source_index(prefab, external, &index) != HENKA_SUCCESS);
+    henka_prefab_destroy(prefab);
+    prefab = NULL;
+    henka_memory_test_fail_after(1U);
+    {
+        const henka_result result = henka_prefab_create_from_scene(scene, root, &prefab);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(result == HENKA_ERROR_OUT_OF_MEMORY && prefab == NULL);
+    }
+    HENKA_TEST_ASSERT(henka_scene_is_entity_valid(scene, root));
+    HENKA_TEST_ASSERT(henka_scene_is_entity_valid(scene, leaf));
+    henka_scene_destroy(scene);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
 static void henka_test_prefab_expandable_membership(void)
 {
     enum { count = 4097 };
@@ -3303,6 +3350,7 @@ void henka_test_scene(void)
     henka_test_prefab_instance_refresh_updates_manager_material();
     henka_test_prefab_asset_persistence();
     henka_test_prefab_expandable_membership();
+    henka_test_prefab_indexed_capture();
     henka_test_prefab_revision_capacity_transaction();
     henka_test_prefab_allocation_failure_transaction();
 }
