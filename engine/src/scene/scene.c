@@ -557,10 +557,9 @@ henka_result henka_material_describe(const henka_material* material, char* buffe
     return HENKA_SUCCESS;
 }
 
-#define HENKA_ENTITY_SLOT_BITS 21U
 #define HENKA_ENTITY_SLOT_MASK \
-    ((((henka_entity)1U) << HENKA_ENTITY_SLOT_BITS) - (henka_entity)1U)
-#define HENKA_ENTITY_GENERATION_SHIFT HENKA_ENTITY_SLOT_BITS
+    ((((henka_entity)1U) << HENKA_SCENE_ENTITY_SLOT_BITS) - (henka_entity)1U)
+#define HENKA_ENTITY_GENERATION_SHIFT HENKA_SCENE_ENTITY_SLOT_BITS
 #define HENKA_ENTITY_GENERATION_MASK \
     (UINT64_MAX >> HENKA_ENTITY_GENERATION_SHIFT)
 
@@ -570,7 +569,7 @@ static henka_entity henka_scene_make_entity(
 {
     const henka_entity slot = (henka_entity)index + (henka_entity)1U;
 
-    if (index >= HENKA_MAX_SCENE_ENTITIES ||
+    if (index >= HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         slot == HENKA_INVALID_ENTITY ||
         slot > HENKA_ENTITY_SLOT_MASK ||
         generation == 0U ||
@@ -2026,11 +2025,12 @@ static henka_result henka_scene_grow(henka_scene* scene)
 
     if (scene == NULL ||
         !henka_checked_size_add(scene->entity_capacity, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             scene->entity_capacity,
             required,
             8U,
-            HENKA_MAX_SCENE_ENTITIES,
+            sizeof(*new_entities),
+            HENKA_SCENE_ENTITY_SLOT_CAPACITY,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*new_entities), &allocation_size))
     {
@@ -2122,9 +2122,9 @@ henka_result henka_scene_clone(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     *out_clone = NULL;
-    if (source == NULL || source->destroyed || source->entity_count > HENKA_MAX_SCENE_ENTITIES ||
+    if (source == NULL || source->destroyed || source->entity_count > HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         source->entity_count > source->entity_capacity ||
-        source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
+        source->entity_capacity > henka_checked_array_maximum(sizeof(*source->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
         !henka_checked_size_multiply(
             source->entity_capacity,
             sizeof(*source->entities),
@@ -2278,8 +2278,8 @@ henka_result henka_scene_replace_contents_structural(
         prepared_source->linked_physics_ref_count != 0U ||
         prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
-        destination->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
-        prepared_source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
+        destination->entity_capacity > henka_checked_array_maximum(sizeof(*destination->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
+        prepared_source->entity_capacity > henka_checked_array_maximum(sizeof(*prepared_source->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
         destination->entity_count > destination->entity_capacity ||
         prepared_source->entity_count > prepared_source->entity_capacity)
     {
@@ -2412,7 +2412,7 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     henka_result copy_result;
 
     if (scene == NULL ||
-        scene->entity_count >= HENKA_MAX_SCENE_ENTITIES ||
+        scene->entity_count >= HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         !henka_scene_render_revision_available(scene))
     {
         return HENKA_INVALID_ENTITY;
