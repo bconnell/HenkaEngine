@@ -2987,8 +2987,7 @@ henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* e
     sandbox3d_authoring_object** out_object)
 {
     if (!out_object || *out_object || !path || !path[0] || !engine || !scene ||
-        !sandbox3d_object_authoring_can_edit_entity(scene,entity) ||
-        !path || !path[0])
+        !sandbox3d_object_authoring_can_edit_entity(scene,entity))
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_skin_binding* binding=NULL;
     henka_result r=henka_skin_binding_load_file(path,&binding);
