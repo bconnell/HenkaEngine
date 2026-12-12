@@ -62,7 +62,7 @@ static henka_result physics_global_prepare(henka_physics_world* world,
     out->mu_static=sqrt((double)a->material.static_friction*b->material.static_friction);
     out->mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
     if (!physics_patch_basis(contact->normal,out->axes)) return HENKA_ERROR_NUMERIC_RANGE;
-    const double restitution=fmax(a->material.restitution,b->material.restitution);
+    const double restitution=physics_contact_restitution(first,second,contact);
     for (size_t i=0;i<patch.count;++i)
         if (!physics_patch_prepare(a,b,patch.points[i],out->axes,restitution,angular,&out->rows[i]))
             return HENKA_ERROR_NUMERIC_RANGE;
@@ -79,7 +79,7 @@ static henka_result physics_global_iterate(henka_physics_world* world,double dt,
         {
             const henka_physics_joint_state* joint=&world->joints[i];
             if (joint->desc.type==HENKA_PHYSICS_JOINT_SPRING) continue;
-            const henka_result r=physics_joint_rows(world,joint,dt);
+            const henka_result r=physics_joint_rows(world,joint,dt,false);
             if (r!=HENKA_SUCCESS) return r;
         }
         /* Deterministic alternating traversal reduces pair-order bias

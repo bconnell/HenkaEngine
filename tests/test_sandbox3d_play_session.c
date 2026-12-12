@@ -59,12 +59,13 @@ static bool test_character_controller_play_integration(bool advanced)
     henka_scene_document_id player_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_entity ground_entity = HENKA_INVALID_ENTITY;
     henka_entity player_entity = HENKA_INVALID_ENTITY;
-    henka_transform initial_transform;
-    henka_transform moved_transform;
+    henka_transform initial_transform = {0};
+    henka_transform moved_transform = {0};
     henka_transform jump_transform = {0};
     test_character_controller_input input = {false, false, 0U};
-    size_t tick_index;
+    size_t tick_index = 0U;
     bool success = false;
+    const char* failure_phase = "scene setup";
 
     ground.source.kind = HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
     ground.source.primitive = HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
@@ -112,6 +113,7 @@ static bool test_character_controller_play_integration(bool advanced)
 
     if (advanced)
     {
+        failure_phase = "advanced controller configuration";
         const sandbox3d_play_character_controller_config config={
             .document_id=player_id,.radius=0.45f,.half_height=0.5f,.max_speed=2,.jump_speed=4,
             .air_control=1,.slope_limit_degrees=45,.layer=1,.mask=HENKA_PHYSICS_ALL_LAYERS,
@@ -120,6 +122,7 @@ static bool test_character_controller_play_integration(bool advanced)
             sandbox3d_play_session_set_character_controller(session,&config)!=HENKA_SUCCESS ||
             henka_physics_world_get_continuous_collision(physics_world)) goto cleanup;
     }
+    failure_phase = "Play start and collision mode";
     if (henka_scene_get_entity_transform(scene, player_entity, &initial_transform) != HENKA_SUCCESS ||
         sandbox3d_play_session_start(session) != HENKA_SUCCESS ||
         henka_physics_world_get_continuous_collision(physics_world)!=advanced)
@@ -127,6 +130,7 @@ static bool test_character_controller_play_integration(bool advanced)
         goto cleanup;
     }
 
+    failure_phase = "movement ticks";
     input.forward = true;
     for (tick_index = 0U; tick_index < 180U; ++tick_index)
     {
@@ -136,6 +140,7 @@ static bool test_character_controller_play_integration(bool advanced)
         }
     }
     input.forward = false;
+    failure_phase = "movement result";
     if (henka_scene_get_entity_transform(scene, player_entity, &moved_transform) != HENKA_SUCCESS ||
         moved_transform.position.z >= initial_transform.position.z - 0.5f ||
         moved_transform.position.y < 0.8f ||
@@ -144,6 +149,7 @@ static bool test_character_controller_play_integration(bool advanced)
         goto cleanup;
     }
 
+    failure_phase = "jump action";
     input.jump = true;
     if (sandbox3d_play_session_tick(session) != HENKA_SUCCESS ||
         henka_scene_get_entity_transform(scene, player_entity, &jump_transform) != HENKA_SUCCESS ||
@@ -152,6 +158,7 @@ static bool test_character_controller_play_integration(bool advanced)
         goto cleanup;
     }
     input.jump = false;
+    failure_phase = "Play stop and state restoration";
     if (sandbox3d_play_session_stop(session) != HENKA_SUCCESS ||
         henka_physics_world_get_continuous_collision(physics_world) ||
         henka_physics_world_get_body_count(physics_world) != 0U ||
@@ -165,6 +172,21 @@ static bool test_character_controller_play_integration(bool advanced)
     success = true;
 
 cleanup:
+    if (!success)
+    {
+        fprintf(stderr,
+            "character controller Play integration failed: phase=%s advanced=%u ticks=%zu queries=%zu initial=(%.4f,%.4f,%.4f) moved=(%.4f,%.4f,%.4f)\n",
+            failure_phase,
+            advanced ? 1U : 0U,
+            tick_index,
+            input.query_count,
+            initial_transform.position.x,
+            initial_transform.position.y,
+            initial_transform.position.z,
+            moved_transform.position.x,
+            moved_transform.position.y,
+            moved_transform.position.z);
+    }
     sandbox3d_play_session_destroy(session);
     sandbox3d_scene_document_bridge_destroy(bridge);
     henka_physics_world_destroy(physics_world);
@@ -194,11 +216,11 @@ static bool test_advanced_physics_play_overrides(void)
         object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
         object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
         object.source.primitive_dimensions=(henka_vec3){1,1,1};
-        object.transform.position.x=i?3:0;
+        object.transform.position.x=i?3.0f:0.0f;
         object.physics.enabled=true;object.physics.body_type=i?HENKA_PHYSICS_BODY_DYNAMIC:HENKA_PHYSICS_BODY_STATIC;
         object.physics.shape=HENKA_PHYSICS_SHAPE_BOX;
         object.physics.box_half_extents=(henka_vec3){0.5f,0.5f,0.5f};
-        object.physics.mass=i?1:0;
+        object.physics.mass=i?1.0f:0.0f;
         object.physics.material=(henka_physics_material){0,0,0,0,0};
         if (henka_scene_document_add_object(document,&object,&ids[i])!=HENKA_SUCCESS ||
             (entities[i]=henka_scene_create_entity_named(scene,object.name))==HENKA_INVALID_ENTITY) goto cleanup;

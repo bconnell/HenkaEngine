@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <henka/character_controller.h>
@@ -1373,10 +1374,71 @@ static void henka_test_character_controller_tangent_speed(void)
     henka_physics_world_destroy(w);
 }
 
+static void henka_test_character_controller_keeps_grounding_after_traversal_walk(void)
+{
+    henka_physics_world* world = NULL;
+    henka_character_controller* controller = NULL;
+    henka_physics_body_desc floor = {0};
+    henka_character_controller_desc desc = henka_test_character_controller_desc();
+    henka_character_controller_state state;
+
+    HENKA_TEST_ASSERT(henka_physics_world_create(&world) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(world, true) == HENKA_SUCCESS);
+    floor.type = HENKA_PHYSICS_BODY_STATIC;
+    floor.transform = henka_transform_identity();
+    floor.transform.position = (henka_vec3){0.0f, -0.5f, 0.0f};
+    floor.collider = henka_physics_collider_box((henka_vec3){20.0f, 0.5f, 20.0f});
+    henka_physics_body_id floor_id = HENKA_INVALID_PHYSICS_BODY_ID;
+    HENKA_TEST_ASSERT(henka_physics_body_create(world, &floor, &floor_id) == HENKA_SUCCESS);
+
+    desc.transform.position = (henka_vec3){0.0f, 2.0f, 0.0f};
+    desc.radius = 0.45f;
+    desc.half_height = 0.5f;
+    desc.max_speed = 2.0f;
+    desc.jump_speed = 4.0f;
+    HENKA_TEST_ASSERT(henka_character_controller_create(world, &desc, &controller) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_set_traversal(controller, 0.3f, 0.3f, true) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_set_planar_velocity(
+        controller, (henka_vec3){0.0f, 0.0f, -2.0f}) == HENKA_SUCCESS);
+    for (size_t tick = 0U; tick < 180U; ++tick)
+    {
+        HENKA_TEST_ASSERT(henka_character_controller_prepare_step(controller) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(controller) == HENKA_SUCCESS);
+    }
+    HENKA_TEST_ASSERT(henka_character_controller_get_state(controller, &state) == HENKA_SUCCESS);
+    if (!state.grounded)
+    {
+        henka_physics_body_state body_state = {0};
+        size_t contact_count = 0U;
+        (void)henka_physics_body_get_state(world, state.body, &body_state);
+        (void)henka_physics_world_get_contacts(world, &contact_count);
+        (void)fprintf(stderr,
+            "traversal walk lost support: y=%.6f vy=%.6f controller_grounded=%u body_grounded=%u contacts=%zu\n",
+            state.transform.position.y, state.velocity.y, state.grounded ? 1U : 0U,
+            body_state.grounded ? 1U : 0U, contact_count);
+    }
+    HENKA_TEST_ASSERT(state.grounded);
+    const float before_jump_y = state.transform.position.y;
+    HENKA_TEST_ASSERT(henka_character_controller_set_planar_velocity(
+        controller, (henka_vec3){0.0f, 0.0f, 0.0f}) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_queue_jump(controller) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_prepare_step(controller) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_sync_after_step(controller) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_character_controller_get_state(controller, &state) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(state.transform.position.y > before_jump_y + 0.01f);
+
+    HENKA_TEST_ASSERT(henka_character_controller_destroy(controller) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(world, floor_id) == HENKA_SUCCESS);
+    henka_physics_world_destroy(world);
+}
+
 void henka_test_character_controller(void)
 {
     henka_test_character_controller_swept_step();
     henka_test_character_controller_moving_snap();
+    henka_test_character_controller_keeps_grounding_after_traversal_walk();
     henka_test_character_controller_tangent_speed();
     henka_test_character_controller_continuous_wall();
     henka_test_character_controller_create_and_validate();

@@ -782,7 +782,7 @@ henka_result henka_character_controller_prepare_step(
         velocity=(henka_vec3){(float)vx,(float)vy,(float)vz};
     }
     const henka_physics_traversal_request request={
-        traversal && controller->grounded && !apply_jump && (controller->step_height>0 || controller->ground_snap>0),
+        traversal && !apply_jump && (controller->step_height>0 || controller->ground_snap>0),
         controller->step_height,controller->ground_snap,controller->slope_limit_cosine,traversal_drive};
     result=henka_physics_prepare_character_motion(controller->world,controller->body,velocity,request);
     if (result != HENKA_SUCCESS)

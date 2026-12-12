@@ -290,13 +290,12 @@ static bool physics_patch_correct(henka_physics_body_state* a,henka_physics_body
 
 /* The impact path uses the same accumulated rows in a single pair. */
 static bool physics_patch_solve(henka_physics_body_state* a,henka_physics_body_state* b,
-    const physics_contact_patch* patch,const henka_physics_contact* contact)
+    const physics_contact_patch* patch,const henka_physics_contact* contact,double restitution)
 {
     if (henka_physics_inverse_mass(a)+henka_physics_inverse_mass(b)<=0 || contact->is_trigger) return true;
     henka_vec3 axes[3];
     if (!physics_patch_basis(contact->normal,axes)) return false;
     physics_patch_point rows[PHYSICS_PATCH_MAX_POINTS];
-    const double restitution=fmax(a->material.restitution,b->material.restitution);
     const double mu_static=sqrt((double)a->material.static_friction*b->material.static_friction);
     const double mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
     for (size_t i=0;i<patch->count;++i)

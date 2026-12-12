@@ -151,7 +151,7 @@ static double physics_joint_bias(double error,double dt)
  * hard rows are solved repeatedly in stable joint order. */
 static henka_result physics_joint_linear(henka_physics_body_state* a,henka_physics_body_state* b,
     henka_vec3 ra,henka_vec3 rb,henka_vec3 n,double error,double dt,
-    bool spring,double stiffness,double damping,int unilateral)
+    bool include_position_bias,bool spring,double stiffness,double damping,int unilateral)
 {
     const double ma=henka_physics_inverse_mass(a),mb=henka_physics_inverse_mass(b);
     const henka_vec3 ja=henka_vec3_cross(ra,n),jb=henka_vec3_cross(rb,n);
@@ -168,7 +168,7 @@ static henka_result physics_joint_linear(henka_physics_body_state* a,henka_physi
         const double soft=dt*(damping+dt*stiffness);
         impulse=-(dt*stiffness*error+soft*speed)/(1+soft*k);
     }
-    else impulse=-(speed+physics_joint_bias(error,dt))/k;
+    else impulse=-(speed+(include_position_bias?physics_joint_bias(error,dt):0.0))/k;
     if (unilateral>0) impulse=fmax(0,impulse);
     if (unilateral<0) impulse=fmin(0,impulse);
     henka_vec3 va,vb,wa,wb;
@@ -182,7 +182,7 @@ static henka_result physics_joint_linear(henka_physics_body_state* a,henka_physi
 }
 
 static henka_result physics_joint_angular(henka_physics_body_state* a,henka_physics_body_state* b,
-    henka_vec3 n,double error,double dt)
+    henka_vec3 n,double error,double dt,bool include_position_bias)
 {
     henka_vec3 ia,ib;
     if (!physics_joint_inverse_inertia(a,n,&ia) || !physics_joint_inverse_inertia(b,n,&ib))
@@ -196,7 +196,7 @@ static henka_result physics_joint_angular(henka_physics_body_state* a,henka_phys
      * prescribed relative rotation instead of pretending to solve it. */
     if (k<=0)
         return fabs(error)<=0.0001 && fabs(speed)<=0.0001?HENKA_SUCCESS:HENKA_ERROR_LIMIT;
-    const double impulse=-(speed+physics_joint_bias(error,dt))/k;
+    const double impulse=-(speed+(include_position_bias?physics_joint_bias(error,dt):0.0))/k;
     henka_vec3 na,nb;
     if (!henka_physics_try_add_scaled_vec3(a->angular_velocity,ia,-impulse,&na) ||
         !henka_physics_try_add_scaled_vec3(b->angular_velocity,ib,impulse,&nb))
@@ -204,7 +204,8 @@ static henka_result physics_joint_angular(henka_physics_body_state* a,henka_phys
     a->angular_velocity=na;b->angular_velocity=nb;return HENKA_SUCCESS;
 }
 
-static henka_result physics_joint_rows(henka_physics_world* w,const henka_physics_joint_state* j,double dt)
+static henka_result physics_joint_rows(henka_physics_world* w,const henka_physics_joint_state* j,
+    double dt,bool include_position_bias)
 {
     henka_physics_body_record* first=henka_physics_find_body(w,j->desc.body_a);
     henka_physics_body_record* second=henka_physics_find_body(w,j->desc.body_b);
@@ -228,14 +229,14 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
             for (size_t i=0;i<3U;++i)
             {
                 henka_result r=physics_joint_linear(a,b,ra,rb,axes[i],
-                    physics_joint_dot(separation,axes[i]),dt,false,0,0,0);
+                    physics_joint_dot(separation,axes[i]),dt,include_position_bias,false,0,0,0);
                 if (r!=HENKA_SUCCESS) return r;
             }
             return HENKA_SUCCESS;
         }
         if (!physics_joint_unit(separation,&n)) n=(henka_vec3){1,0,0};
         return physics_joint_linear(a,b,ra,rb,n,length-d->rest_length,dt,
-            d->type==HENKA_PHYSICS_JOINT_SPRING,d->stiffness,d->damping,0);
+            include_position_bias,d->type==HENKA_PHYSICS_JOINT_SPRING,d->stiffness,d->damping,0);
     }
     const henka_vec3 world_axes[3]={{1,0,0},{0,1,0},{0,0,1}};
     henka_vec3 axis={1,0,0},u={0,1,0},v={0,0,1};
@@ -253,7 +254,7 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
         for (size_t i=0;i<2U;++i)
         {
             henka_result r=physics_joint_linear(a,b,ra,rb,tangents[i],physics_joint_dot(separation,tangents[i]),
-                dt,false,0,0,0);
+                dt,include_position_bias,false,0,0,0);
             if (r!=HENKA_SUCCESS) return r;
         }
         if (d->limits_enabled)
@@ -265,13 +266,15 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
             if (x<d->lower_limit || predicted<d->lower_limit)
             {
                 const double error=x-d->lower_limit;
-                henka_result r=physics_joint_linear(a,b,ra,rb,axis,error>=0?4*error:error,dt,false,0,0,1);
+                henka_result r=physics_joint_linear(a,b,ra,rb,axis,error>=0?4*error:error,dt,
+                    include_position_bias,false,0,0,1);
                 if (r!=HENKA_SUCCESS) return r;
             }
             else if (x>d->upper_limit || predicted>d->upper_limit)
             {
                 const double error=x-d->upper_limit;
-                henka_result r=physics_joint_linear(a,b,ra,rb,axis,error<=0?4*error:error,dt,false,0,0,-1);
+                henka_result r=physics_joint_linear(a,b,ra,rb,axis,error<=0?4*error:error,dt,
+                    include_position_bias,false,0,0,-1);
                 if (r!=HENKA_SUCCESS) return r;
             }
         }
@@ -281,7 +284,8 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
         for (size_t i=0;i<3U;++i)
         {
             const henka_vec3 n=world_axes[i];
-            henka_result r=physics_joint_linear(a,b,ra,rb,n,physics_joint_dot(separation,n),dt,false,0,0,0);
+            henka_result r=physics_joint_linear(a,b,ra,rb,n,physics_joint_dot(separation,n),dt,
+                include_position_bias,false,0,0,0);
             if (r!=HENKA_SUCCESS) return r;
         }
     }
@@ -299,9 +303,9 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
                 return HENKA_ERROR_NUMERIC_RANGE;
         }
         else if (dot<0) error=henka_vec3_scale(u,3.14159265358979323846f);
-        henka_result r=physics_joint_angular(a,b,u,physics_joint_dot(error,u),dt);
+        henka_result r=physics_joint_angular(a,b,u,physics_joint_dot(error,u),dt,include_position_bias);
         if (r!=HENKA_SUCCESS) return r;
-        return physics_joint_angular(a,b,v,physics_joint_dot(error,v),dt);
+        return physics_joint_angular(a,b,v,physics_joint_dot(error,v),dt,include_position_bias);
     }
     const henka_quat desired=henka_quat_multiply(a->transform.rotation,j->relative_rotation);
     henka_quat q=henka_quat_normalize(henka_quat_multiply(b->transform.rotation,physics_joint_conjugate(desired)));
@@ -313,7 +317,8 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
         return HENKA_ERROR_NUMERIC_RANGE;
     for (size_t i=0;i<3U;++i)
     {
-        const henka_result r=physics_joint_angular(a,b,world_axes[i],physics_joint_dot(error,world_axes[i]),dt);
+        const henka_result r=physics_joint_angular(a,b,world_axes[i],
+            physics_joint_dot(error,world_axes[i]),dt,include_position_bias);
         if (r!=HENKA_SUCCESS) return r;
     }
     return HENKA_SUCCESS;
@@ -327,8 +332,78 @@ static henka_result physics_joint_solve(henka_physics_world* w,double dt)
         {
             const henka_physics_joint_state* j=&w->joints[i];
             if (iteration && j->desc.type==HENKA_PHYSICS_JOINT_SPRING) continue;
-            const henka_result r=physics_joint_rows(w,j,dt);
+            const henka_result r=physics_joint_rows(w,j,dt,true);
             if (r!=HENKA_SUCCESS) return r;
         }
+    return HENKA_SUCCESS;
+}
+
+static bool physics_joint_has_solid_contact(const henka_physics_world* w,henka_physics_body_id id)
+{
+    for (size_t i=0;i<w->contact_count;++i)
+        if (!w->contacts[i].is_trigger &&
+            (w->contacts[i].body_a==id || w->contacts[i].body_b==id)) return true;
+    return false;
+}
+
+static bool physics_joint_has_static_support(const henka_physics_world* w,henka_physics_body_id id)
+{
+    const henka_physics_body_record* body=henka_physics_find_body_const(w,id);
+    if (!body || !body->state.grounded) return false;
+    for (size_t i=0;i<w->contact_count;++i)
+    {
+        const henka_physics_contact* contact=&w->contacts[i];
+        if (contact->is_trigger || (contact->body_a!=id && contact->body_b!=id)) continue;
+        const henka_physics_body_id other_id=contact->body_a==id?contact->body_b:contact->body_a;
+        const henka_physics_body_record* other=henka_physics_find_body_const(w,other_id);
+        if (other && henka_physics_inverse_mass(&other->state)<=0.0f) return true;
+    }
+    return false;
+}
+
+/* The final coupled pass runs after positions were integrated. Convert the
+ * distance-joint portion of Baumgarte correction into a bounded positional
+ * correction when a static support prevents its normal velocity correction
+ * from moving one endpoint. The free endpoint then satisfies the same hard
+ * constraint without publishing a velocity that the completed tick cannot
+ * integrate. */
+static henka_result physics_joint_correct_supported_distance_positions(henka_physics_world* w,double dt)
+{
+    if (!(dt>0.0) || !isfinite(dt)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<w->joint_count;++i)
+    {
+        const henka_physics_joint_state* joint=&w->joints[i];
+        const henka_physics_joint_desc* desc=&joint->desc;
+        if (desc->type!=HENKA_PHYSICS_JOINT_DISTANCE) continue;
+        const bool supported_a=physics_joint_has_static_support(w,desc->body_a);
+        const bool supported_b=physics_joint_has_static_support(w,desc->body_b);
+        if (supported_a==supported_b) continue;
+        const henka_physics_body_id moving_id=supported_a?desc->body_b:desc->body_a;
+        if (physics_joint_has_solid_contact(w,moving_id)) continue;
+        henka_physics_body_record* a=henka_physics_find_body(w,desc->body_a);
+        henka_physics_body_record* b=henka_physics_find_body(w,desc->body_b);
+        if (!a || !b) return HENKA_ERROR_INVALID_STATE;
+        henka_physics_body_record* moving=supported_a?b:a;
+        if (henka_physics_inverse_mass(&moving->state)<=0.0f) continue;
+        const henka_vec3 ra=henka_quat_rotate_vec3(a->state.transform.rotation,desc->anchor_a);
+        const henka_vec3 rb=henka_quat_rotate_vec3(b->state.transform.rotation,desc->anchor_b);
+        henka_vec3 separation;
+        if (!henka_physics_try_vec3(
+            (double)b->state.transform.position.x+rb.x-a->state.transform.position.x-ra.x,
+            (double)b->state.transform.position.y+rb.y-a->state.transform.position.y-ra.y,
+            (double)b->state.transform.position.z+rb.z-a->state.transform.position.z-ra.z,&separation))
+            return HENKA_ERROR_NUMERIC_RANGE;
+        const double length=physics_joint_length(separation);
+        henka_vec3 axis;
+        if (!(length>1e-8) || !physics_joint_unit(separation,&axis)) continue;
+        const double error=length-desc->rest_length;
+        const double correction=physics_joint_bias(error,dt)*dt;
+        henka_vec3 position;
+        if (!henka_physics_try_add_scaled_vec3(moving->state.transform.position,axis,
+            supported_a?-correction:correction,&position))
+            return HENKA_ERROR_NUMERIC_RANGE;
+        moving->state.transform.position=position;
+        if (!henka_physics_body_candidate_valid(moving)) return HENKA_ERROR_NUMERIC_RANGE;
+    }
     return HENKA_SUCCESS;
 }

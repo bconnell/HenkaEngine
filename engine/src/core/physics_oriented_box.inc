@@ -479,7 +479,8 @@ static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_b
     if (contact->is_trigger || ma+mb<=0) return true;
     physics_contact_patch patch;
     if (!physics_patch_build(a,b,contact,&patch)) return false;
-    if (patch.count>=2U) return physics_patch_solve(a,b,&patch,contact);
+    if (patch.count>=2U) return physics_patch_solve(a,b,&patch,contact,
+        physics_contact_restitution(first,second,contact));
     const henka_vec3 n=contact->normal;
     const henka_vec3 ra=henka_vec3_subtract(contact->point,henka_physics_collider_center(a));
     const henka_vec3 rb=henka_vec3_subtract(contact->point,henka_physics_collider_center(b));
@@ -492,7 +493,7 @@ static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_b
         !henka_physics_try_add_scaled_vec3(b->transform.position,n,correction*mb,&pb)) return false;
     a->transform.position=pa;b->transform.position=pb;
     if (speed>=0) return true;
-    const double restitution=fmax(a->material.restitution,b->material.restitution);
+    const double restitution=physics_contact_restitution(first,second,contact);
     double impulse;
     if (!physics_obb_impulse(a,b,ra,rb,n,-(1+restitution)*speed,DBL_MAX,&impulse)) return false;
     relative=henka_vec3_subtract(physics_contact_velocity(b,rb),physics_contact_velocity(a,ra));
