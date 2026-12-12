@@ -214,3 +214,24 @@ The 32-bit millisecond timestamp and existing rigid skeleton representation
 are unchanged. Native execution, allocation-pressure and performance evidence
 remain pending. Regressions cover more than 8,000 keys, track queries, pose
 sampling, lossless streamed roundtrip and malformed trailing data.
+
+### Expandable, resource-aware weight history
+
+The earlier fixed 16-step and 8 MiB history ceilings are removed. An edit
+reserves its full before-state and enough metadata for a new undo record
+before changing weights. A completed edit stores only changed physical
+slots and their exact previous weights when that representation is smaller;
+if optional compression cannot allocate, the reserved full snapshot is
+retained. The immutable rest topology makes slot identities stable within
+this binding. Undo and redo swap recorded values or full arrays without
+allocation. No-op edits preserve redo, a new edit truncates redo, and an
+explicit history clear releases storage without changing current weights.
+The editor displays actual allocated history payload, metadata, pending
+snapshot memory and step counts; clearing requires confirmation. There is
+no automatic eviction based on a predetermined memory budget. An allocation
+failure before an edit preserves the current weights and history. History
+remains session-owned and memory-resident; disk-backed retention, operating
+system resource-pressure monitoring, native acceptance and profiling are
+separate outstanding work. Regression sources exercise 65 retained edits,
+exact undo/redo, sparse storage, metadata and snapshot allocation failure,
+full-record fallback, and explicit release.
