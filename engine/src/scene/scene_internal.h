@@ -64,6 +64,8 @@ typedef struct henka_scene_hierarchy_frame
 struct henka_scene
 {
     henka_scene_entity_record* entities;
+    /* Sorted live slot indices; stable handles still use the entity records. */
+    uint32_t* active_slots;
     size_t entity_capacity;
     size_t entity_count;
     henka_scene_children roots;
