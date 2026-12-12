@@ -298,7 +298,7 @@ static henka_result henka_obj_vertex_array_push(
     uint32_t index;
 
     if (array == NULL || !henka_checked_size_add(array->count, 1U, &required) ||
-        required > HENKA_MAX_OBJ_OUTPUT_ELEMENTS ||
+        required > henka_checked_u32_element_capacity(sizeof(*array->items)) ||
         !henka_checked_size_to_u32(array->count, &index))
     {
         return HENKA_ERROR_UNKNOWN;
@@ -310,7 +310,7 @@ static henka_result henka_obj_vertex_array_push(
         &array->capacity,
         required,
         24U,
-        HENKA_MAX_OBJ_OUTPUT_ELEMENTS);
+        henka_checked_u32_element_capacity(sizeof(*array->items)));
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -332,7 +332,7 @@ static henka_result henka_obj_index_array_push(henka_obj_index_array* array, uin
     henka_result result;
 
     if (array == NULL || !henka_checked_size_add(array->count, 1U, &required) ||
-        required > HENKA_MAX_OBJ_OUTPUT_ELEMENTS)
+        required > henka_checked_u32_element_capacity(sizeof(*array->items)))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -343,7 +343,7 @@ static henka_result henka_obj_index_array_push(henka_obj_index_array* array, uin
         &array->capacity,
         required,
         36U,
-        HENKA_MAX_OBJ_OUTPUT_ELEMENTS);
+        henka_checked_u32_element_capacity(sizeof(*array->items)));
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -1546,8 +1546,8 @@ henka_result henka_mesh_create_from_model_data(henka_engine* engine, const henka
     if (engine == NULL || model == NULL || out_mesh == NULL || *out_mesh != NULL ||
         model->vertices == NULL || model->indices == NULL ||
         model->vertex_count == 0U || model->index_count == 0U ||
-        model->vertex_count > HENKA_MAX_MESH_ELEMENTS ||
-        model->index_count > HENKA_MAX_MESH_ELEMENTS ||
+        !henka_checked_draw_buffer_size(model->vertex_count, sizeof(*vertices), NULL) ||
+        !henka_checked_draw_buffer_size(model->index_count, sizeof(unsigned int), NULL) ||
         !henka_checked_size_to_int((size_t)model->vertex_count, &vertex_count) ||
         !henka_checked_size_to_int((size_t)model->index_count, &index_count))
     {
@@ -1704,8 +1704,8 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
         index_count = vertex_count;
     }
     if (vertex_count == 0U || index_count == 0U ||
-        vertex_count > HENKA_MAX_MESH_ELEMENTS ||
-        index_count > HENKA_MAX_MESH_ELEMENTS ||
+        !henka_checked_draw_buffer_size(vertex_count, sizeof(*vertices), NULL) ||
+        !henka_checked_draw_buffer_size(index_count, sizeof(*indices), NULL) ||
         !henka_checked_size_to_int(vertex_count, &renderer_vertex_count) ||
         !henka_checked_size_to_int(index_count, &renderer_index_count))
     {
@@ -1863,9 +1863,11 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
         index_count += face_indices;
     }
     if (vertex_count == 0U || index_count == 0U ||
-        vertex_count > HENKA_MAX_MESH_ELEMENTS ||
-        index_count > HENKA_MAX_MESH_ELEMENTS ||
-        vertex_count > UINT32_MAX || index_count > UINT32_MAX)
+        !henka_checked_draw_buffer_size(vertex_count, sizeof(henka_vertex), NULL) ||
+        !henka_checked_draw_buffer_size(index_count, sizeof(unsigned int), NULL) ||
+        vertex_count > henka_checked_u32_element_capacity(sizeof(*render_vertices)) ||
+        vertex_count > henka_checked_u32_element_capacity(sizeof(*model_vertices)) ||
+        index_count > henka_checked_u32_element_capacity(sizeof(*model_indices)))
     {
         return HENKA_ERROR_LIMIT;
     }
