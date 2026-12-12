@@ -6141,6 +6141,8 @@ static henka_result sandbox3d_replace_scene_document(
         HENKA_INVALID_ENTITY;
     state->hierarchy_parent_picker_open = false;
     state->hierarchy_parent_picker_child = HENKA_INVALID_ENTITY;
+    state->native_rig_drag_active=false;
+    state->native_rig_drag_scene=NULL;
     state->gizmo.drag.dragging = false;
     state->gizmo.drag.target_entity = HENKA_INVALID_ENTITY;
     state->gizmo.hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
