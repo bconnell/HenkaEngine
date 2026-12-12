@@ -173,8 +173,9 @@ henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object*
 henka_result sandbox3d_authoring_object_clear_weight_history(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed);
-/* Captured screen segments retain every sample at intervals of at most
- * four pixels. Work can be consumed incrementally without changing spacing.
+/* Captured screen segments retain every sample at intervals no larger
+ * than the caller's positive spacing. Work can be consumed incrementally
+ * without changing spacing.
  * Queue owns segment storage; zero initialize and clear at stroke end. */
 typedef struct sandbox3d_weight_stroke_segment sandbox3d_weight_stroke_segment;
 typedef struct sandbox3d_weight_stroke_queue
@@ -194,7 +195,7 @@ typedef struct sandbox3d_weight_stroke_sample
 } sandbox3d_weight_stroke_sample;
 henka_result sandbox3d_weight_stroke_enqueue(sandbox3d_weight_stroke_queue* queue,
     henka_vec2 previous,henka_vec2 current,bool initial,const henka_camera* camera,
-    int width,int height,const henka_skin_brush* brush,bool* added);
+    int width,int height,const henka_skin_brush* brush,float spacing,bool* added);
 bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
     sandbox3d_weight_stroke_sample* sample);
 void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue);
