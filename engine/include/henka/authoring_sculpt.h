@@ -1,0 +1,46 @@
+#ifndef HENKA_AUTHORING_SCULPT_H
+#define HENKA_AUTHORING_SCULPT_H
+
+#include <henka/authoring_mesh.h>
+
+#define HENKA_AUTHORING_SCULPT_MAX_DABS 64U
+
+typedef enum henka_authoring_sculpt_mode
+{
+    HENKA_AUTHORING_SCULPT_INFLATE = 0,
+    HENKA_AUTHORING_SCULPT_SMOOTH,
+    HENKA_AUTHORING_SCULPT_FLATTEN,
+    HENKA_AUTHORING_SCULPT_GRAB
+} henka_authoring_sculpt_mode;
+
+typedef struct henka_authoring_sculpt_dab
+{
+    henka_authoring_sculpt_mode mode;
+    henka_vec3 center;
+    float radius;
+    /* Inflate: signed local distance. Other modes: blend in [0,1]. */
+    float strength;
+    /* Flatten: local plane normal. Grab: local displacement vector. */
+    henka_vec3 direction;
+    bool preserve_features;
+} henka_authoring_sculpt_dab;
+
+typedef struct henka_authoring_sculpt_report
+{
+    size_t changed_vertices;
+    size_t applied_dabs;
+} henka_authoring_sculpt_report;
+
+/* Evaluate a bounded ordered stroke on a triangular authoring surface.
+ * Each dab uses a simultaneous immutable-position snapshot and a compact
+ * radial falloff. Hard/seamed/boundary edges may be protected. All dabs
+ * succeed together or the source is unchanged. Triangle collapse and
+ * winding reversal are rejected; global surface intersection is not certified.
+ * Logical IDs, topology, corner UVs and material metadata are unchanged. */
+henka_result henka_authoring_mesh_sculpt_stroke(
+    henka_authoring_mesh* mesh,
+    const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count,
+    henka_authoring_sculpt_report* out_report);
+
+#endif
