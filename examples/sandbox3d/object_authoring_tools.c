@@ -9545,6 +9545,7 @@ static henka_result sandbox3d_authoring_history_move(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (sandbox3d_authoring_object_has_weight_edit(object)) return HENKA_ERROR_INVALID_STATE;
     result = henka_authoring_mesh_clone(object->mesh, &candidate);
     if (result != HENKA_SUCCESS)
     {
