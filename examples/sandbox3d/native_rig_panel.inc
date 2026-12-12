@@ -134,10 +134,11 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
     if (!rig) return;
     const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
-    if (!state->native_rig_initialized || state->native_rig_owner!=entity ||
+    if (!state->native_rig_initialized || state->native_rig_object!=object || state->native_rig_owner!=entity ||
         state->native_rig_revision!=revision)
     {
         state->native_rig_initialized=true;
+        state->native_rig_object=object;
         state->native_rig_owner=entity;state->native_rig_revision=revision;
         state->native_rig_joint=0U;state->native_rig_confirm_unbind=false;
         sandbox3d_rig_load_form(state,object);
@@ -147,8 +148,12 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
     }
     const bool preview=sandbox3d_authoring_object_has_skin_preview(object);
     if (sandbox3d_rig_button(state,viewport,"native_rig_expand",
-        state->native_rig_expanded||preview?"Rig & Skin (collapse)":"Rig & Skin (expand)") && !preview)
+        preview?"Rig & Skin (pose preview)":
+        state->native_rig_expanded?"Rig & Skin (collapse)":"Rig & Skin (expand)") && !preview)
+    {
         state->native_rig_expanded=!state->native_rig_expanded;
+        state->native_rig_confirm_unbind=false;
+    }
     if (!state->native_rig_expanded && !preview) return;
     if (preview && sandbox3d_rig_button(state,viewport,"native_rig_cancel","Cancel Pose / Restore Rest"))
     {
