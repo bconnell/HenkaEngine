@@ -2,6 +2,7 @@
 #define HENKA_AUTHORING_MODIFIERS_H
 
 #include <henka/authoring_mesh.h>
+#include <henka/persistence.h>
 
 #define HENKA_AUTHORING_MAX_MODIFIERS 16U
 #define HENKA_AUTHORING_MAX_ARRAY_COPIES 32U
@@ -60,6 +61,24 @@ typedef struct henka_authoring_modifier_report
     henka_authoring_mesh_counts source;
     henka_authoring_mesh_counts evaluated;
 } henka_authoring_modifier_report;
+
+/* An editable, ordered recipe is distinct from a baked source mesh.
+ * Persisted recipes do not automatically modify the source on load. */
+typedef struct henka_authoring_modifier_recipe
+{
+    size_t count;
+    henka_authoring_modifier items[HENKA_AUTHORING_MAX_MODIFIERS];
+} henka_authoring_modifier_recipe;
+
+bool henka_authoring_modifier_recipe_validate(const henka_authoring_modifier_recipe* recipe);
+/* Writes exact binary32 fields encoded as canonical hexadecimal records
+ * into a caller-owned candidate settings map. The enclosing owner performs
+ * atomic file publication. Reading publishes only a fully validated recipe.
+ * Prefix uses the owning asset's existing settings namespace. */
+henka_result henka_authoring_modifier_recipe_write_settings(
+    const henka_authoring_modifier_recipe* recipe,henka_settings* settings,const char* prefix);
+henka_result henka_authoring_modifier_recipe_read_settings(
+    const henka_settings* settings,const char* prefix,henka_authoring_modifier_recipe* out_recipe);
 
 /* Ordered non-destructive evaluation. The output retains source lineage
  * and untouched component IDs. Boolean rebuilds all component identities;
