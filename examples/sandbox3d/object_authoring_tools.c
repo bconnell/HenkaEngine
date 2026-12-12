@@ -1487,7 +1487,7 @@ static void sandbox3d_authoring_commit_selection_history(
     }
     object->selection_history[object->selection_history_cursor] = selected_before;
     for (size_t index = object->selection_history_cursor + 1U;
-         index < object->selection_history_capacity;
+         index < object->selection_history_count;
          ++index)
     {
         sandbox3d_authoring_destroy_component_selection_snapshot(
