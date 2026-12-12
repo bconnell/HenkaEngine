@@ -126,7 +126,49 @@ static bool test_asset(void)
     return true;
 }
 
+static bool test_inverse_kinematics(void)
+{
+    henka_skeleton rig={0};
+    uint32_t index;
+    const henka_skeleton_bone a=bone("root",HENKA_SKELETON_NO_PARENT,0.0f);
+    const henka_skeleton_bone b=bone("end",0U,1.0f);
+    const henka_skeleton_bone other=bone("other",HENKA_SKELETON_NO_PARENT,5.0f);
+    CHECK(henka_skeleton_append(&rig,&a,&index)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_append(&rig,&b,&index)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_append(&rig,&other,&index)==HENKA_SUCCESS);
+    henka_skeleton_pose p;
+    CHECK(henka_skeleton_rest_pose(&rig,&p)==HENKA_SUCCESS);
+    henka_skeleton_ik_desc d={0U,1U,{1,1,0},0.002f,32U,NULL,0U};
+    henka_skeleton_ik_report report;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(report.reached && report.residual<=d.tolerance);
+    CHECK(p.local[1].position.y==1.0f && p.local[2].position.y==5.0f &&
+        p.local[2].rotation.w==1.0f);
+    henka_skeleton_segments segments;
+    CHECK(henka_skeleton_evaluate_segments(&rig,&p,&segments)==HENKA_SUCCESS);
+    CHECK(fabsf(segments.bones[1].tip.x-1.0f)<0.002f &&
+        fabsf(segments.bones[1].tip.y-1.0f)<0.002f);
+    float limits[3]={0,0,0};
+    d.max_rest_angle=limits;d.limit_count=3U;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(!report.reached && fabs(report.residual-sqrt(2.0))<1e-5);
+    CHECK(p.local[0].rotation.w==1.0f && p.local[1].rotation.w==1.0f);
+    d.max_rest_angle=NULL;d.limit_count=0U;
+    d.root=1U;d.target=(henka_vec3){0,0,0};
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(report.reached && p.local[0].rotation.w==1.0f);
+    d.target=(henka_vec3){0,-100,0};
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(!report.reached && report.residual>90.0);
+    const henka_skeleton_pose saved=p;
+    const henka_skeleton_ik_report saved_report=report;
+    d.root=2U;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&saved,&p,sizeof(p))==0 && report.residual==saved_report.residual);
+    return true;
+}
+
 int main(void)
 {
-    return test_hierarchy() && test_capacity_and_range() && test_asset()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_hierarchy() && test_capacity_and_range() && test_asset() && test_inverse_kinematics()?EXIT_SUCCESS:EXIT_FAILURE;
 }
