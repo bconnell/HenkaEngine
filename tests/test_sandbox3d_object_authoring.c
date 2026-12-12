@@ -5369,6 +5369,25 @@ static void henka_test_sandbox3d_auto_uv_preview(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
         sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==preview.x);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_begin(
+        &session,object,SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_TRANSFORM)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_set_uv_affine(&session,
+        (henka_vec2){1,1},0,(henka_vec2){0.5f,0.5f},(henka_vec2){0.125f,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_preview(&session,0,false,false)==HENKA_SUCCESS);
+    const henka_vec2 moved=henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_display_mesh(object),face)->uvs[0];
+    HENKA_TEST_ASSERT(fabsf(moved.x-(preview.x+0.125f))<1e-6f && moved.y==preview.y);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==preview.x);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_commit(&session)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==moved.x);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==preview.x);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==moved.x);
     sandbox3d_authoring_object_destroy(object);
     henka_authoring_mesh_destroy(source);
     henka_scene_destroy(scene);
