@@ -76,4 +76,33 @@ typedef struct henka_skeleton_segments
 henka_result henka_skeleton_evaluate_segments(const henka_skeleton* skeleton,
     const henka_skeleton_pose* pose,henka_skeleton_segments* out);
 
+/* Bounded cyclic coordinate descent, targeting the model-space +Y tip of
+ * an effector. The root must be an ancestor (or the effector itself).
+ * Only local rotations on that chain change. Optional limits are indexed
+ * by bone, one maximum shortest-arc deviation from rest in [0, pi].
+ * Zero locks a joint at rest. No heap allocation. A reachable target is
+ * not guaranteed; success returns the best valid constrained pose and
+ * a measured residual. Invalid input or range error preserves outputs.
+ * The output pose may alias the input pose. */
+#define HENKA_SKELETON_IK_MAX_ITERATIONS 32U
+typedef struct henka_skeleton_ik_desc
+{
+    uint32_t root;
+    uint32_t effector;
+    henka_vec3 target;
+    float tolerance;
+    uint32_t iterations;
+    const float* max_rest_angle;
+    size_t limit_count;
+} henka_skeleton_ik_desc;
+typedef struct henka_skeleton_ik_report
+{
+    bool reached;
+    uint32_t iterations;
+    double residual;
+} henka_skeleton_ik_report;
+henka_result henka_skeleton_solve_ik(const henka_skeleton* skeleton,
+    const henka_skeleton_pose* input,const henka_skeleton_ik_desc* desc,
+    henka_skeleton_pose* out,henka_skeleton_ik_report* report);
+
 #endif
