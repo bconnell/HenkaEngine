@@ -125,7 +125,8 @@ typedef enum sandbox3d_modeling_operator_kind
      * configured operator axis. */
     SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL,
     /* Transactionally toggles the explicit seam state of selected edges. */
-    SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE
+    SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE,
+    SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO
 } sandbox3d_modeling_operator_kind;
 
 typedef enum sandbox3d_modeling_operator_state
