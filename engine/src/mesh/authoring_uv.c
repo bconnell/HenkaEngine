@@ -1,6 +1,8 @@
 #include <henka/authoring_uv.h>
 
 #include <math.h>
+#include <float.h>
+#include <stdlib.h>
 #include <stdint.h>
 
 #include <henka/memory.h>
@@ -1523,3 +1525,5 @@ bool henka_authoring_mesh_faces_share_uv_seam(
     }
     return false;
 }
+
+#include "authoring_uv_auto.inc"
