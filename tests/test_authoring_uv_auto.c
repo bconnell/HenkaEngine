@@ -255,7 +255,74 @@ static bool test_harmonic_closed_and_seam_cut(void)
     return true;
 }
 
+static bool test_uv_component_moves(void)
+{
+    const henka_authoring_mesh_desc d={16U,32U,16U,8U};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 points[4]={{0,0,0},{1,0,0},{1,1,0},{0,1,0}};
+    henka_authoring_vertex_id ids[4];
+    for (size_t i=0U;i<4U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,points[i],
+            (henka_vec2){points[i].x,points[i].y},0U,&ids[i])==HENKA_SUCCESS);
+    const henka_authoring_vertex_id a[3]={ids[0],ids[1],ids[2]};
+    const henka_authoring_vertex_id b[3]={ids[0],ids[2],ids[3]};
+    henka_authoring_face_id first,second;
+    CHECK(henka_authoring_mesh_add_face(mesh,a,3U,0U,true,&first)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_face(mesh,b,3U,0U,true,&second)==HENKA_SUCCESS);
+    CHECK(clear_chart_edges(mesh));
+    size_t moved=0U;
+    /* Nearly equal UVs belong to the same welded fan. Their final target
+     * must be bit-identical, not independently rounded. */
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,second,0U,
+        (henka_vec2){0.00005f,0})==HENKA_SUCCESS);
+    CHECK(!henka_authoring_mesh_faces_share_uv_seam(mesh,first,second));
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,0U,false,false,
+        (henka_vec2){0.125f,0.25f},&moved)==HENKA_SUCCESS && moved==2U);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].x==0.125f);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[0].x==0.125f);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[1].x==1.0f);
+    CHECK(!henka_authoring_mesh_faces_share_uv_seam(mesh,first,second));
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,2U,true,false,
+        (henka_vec2){0.25f,0},&moved)==HENKA_SUCCESS && moved==4U);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].x==0.375f);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[0].x==0.375f);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[2].x==1.25f);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[1].x==1.25f);
+    const henka_authoring_edge_id shared=henka_authoring_mesh_get_face(mesh,first)->edges[2];
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,0U,false,true,
+        (henka_vec2){0.125f,0},&moved)==HENKA_SUCCESS && moved==1U);
+    CHECK(henka_authoring_mesh_edge_is_seam(mesh,shared));
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].x==0.5f);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[0].x==0.375f);
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,2U,false,false,
+        (henka_vec2){0.125f,0},&moved)==HENKA_SUCCESS && moved==1U);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[1].x==1.25f);
+    CHECK(henka_authoring_mesh_set_edge_seam(mesh,shared,false)==HENKA_SUCCESS);
+    /* An implicit discontinuity at either endpoint also blocks the weld. */
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,second,1U,
+        henka_authoring_mesh_get_face(mesh,first)->uvs[2])==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,2U,false,false,
+        (henka_vec2){0.125f,0},&moved)==HENKA_SUCCESS && moved==1U);
+    CHECK(henka_authoring_mesh_get_face(mesh,second)->uvs[1].x==1.375f);
+    const henka_vec2 prior=henka_authoring_mesh_get_face(mesh,first)->uvs[0];
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,first,1U,
+        (henka_vec2){FLT_MAX,0})==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,0U,true,true,
+        (henka_vec2){FLT_MAX,0},&moved)==HENKA_ERROR_NUMERIC_RANGE && moved==0U);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].x==prior.x);
+    CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].y==prior.y);
+    CHECK(!henka_authoring_mesh_edge_is_seam(mesh,shared));
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,3U,false,false,
+        (henka_vec2){0.1f,0},&moved)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_authoring_mesh_move_uv_component(mesh,first,0U,false,true,
+        (henka_vec2){0,0},&moved)==HENKA_SUCCESS && moved==0U);
+    CHECK(henka_authoring_mesh_validate(mesh));
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv() && test_harmonic_curved_disk() && test_harmonic_closed_and_seam_cut()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv() && test_harmonic_curved_disk() && test_harmonic_closed_and_seam_cut() && test_uv_component_moves()?EXIT_SUCCESS:EXIT_FAILURE;
 }

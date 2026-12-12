@@ -531,6 +531,15 @@ typedef struct sandbox3d_state
     char native_authoring_edge_slide_factor[16];
     bool native_modifier_expanded;
     bool native_uv_atlas_expanded;
+    unsigned int native_uv_component_mode;
+    bool native_uv_component_split;
+    bool native_uv_component_selected;
+    henka_entity native_uv_component_owner;
+    uint64_t native_uv_component_revision;
+    henka_authoring_face_id native_uv_component_face;
+    size_t native_uv_component_corner;
+    char native_uv_component_u[24];
+    char native_uv_component_v[24];
     bool native_sculpt_expanded;
     bool native_sculpt_allow_features;
     char native_sculpt_radius[24];
@@ -2482,6 +2491,7 @@ static bool sandbox3d_modeling_operator_is_uv(
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC ||
+        kind == SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL;
 }

@@ -1603,3 +1603,4 @@ bool henka_authoring_mesh_faces_share_uv_seam(
 
 #include "authoring_uv_auto.inc"
 #include "authoring_uv_harmonic.inc"
+#include "authoring_uv_components.inc"
