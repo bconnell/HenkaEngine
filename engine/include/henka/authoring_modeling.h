@@ -66,6 +66,22 @@ henka_result henka_authoring_mesh_create_quad_sphere(
     size_t subdivisions,
     henka_authoring_mesh** out_mesh);
 
+/* Production primitives use shared native vertices, per-corner UVs,
+ * bounded topology capacities, and a null output on failure. Capsule
+ * cylinder_height excludes the two hemispheres. */
+henka_result henka_authoring_mesh_create_grid(
+    const henka_authoring_mesh_desc* desc,float width,float depth,
+    size_t columns,size_t rows,henka_authoring_mesh** out_mesh);
+henka_result henka_authoring_mesh_create_tube(
+    const henka_authoring_mesh_desc* desc,float outer_radius,float inner_radius,
+    float height,size_t segments,henka_authoring_mesh** out_mesh);
+henka_result henka_authoring_mesh_create_torus(
+    const henka_authoring_mesh_desc* desc,float major_radius,float minor_radius,
+    size_t segments,size_t ring_segments,henka_authoring_mesh** out_mesh);
+henka_result henka_authoring_mesh_create_capsule(
+    const henka_authoring_mesh_desc* desc,float radius,float cylinder_height,
+    size_t segments,size_t hemisphere_segments,henka_authoring_mesh** out_mesh);
+
 henka_result henka_authoring_mesh_duplicate_face(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,

@@ -931,3 +931,7 @@ interior-path, independent interior-path batch, uniquely enclosed closed-cycle,
 branching-fan, and compatible single-sided interior-edge extrusion paths cover
 their documented domains only. glTF and KTX2 material ownership continues
 through the existing asset system.
+
+### Staged production primitive expansion
+
+Native editable grid, hollow tube, torus and upright capsule constructors use shared stable vertices, bounded descriptor capacities, real polygon topology and per-corner UVs. Grid dimensions and subdivisions, tube inner/outer radius and height, torus major/minor radius and both ring resolutions, and capsule radius, cylindrical height and hemisphere resolution are independently configurable through the public API. The three closed primitives preserve manifold connectivity; tube caps are flat with explicit hard edges, and parametric UV discontinuities retain explicit seams. The Scene Objects panel exposes all four through the native asset controller, with existing HAMS and manifest persistence. Existing primitive kind values are unchanged; new values extend the manifest vocabulary and older readers may reject new kinds. Regression sources cover exact topology counts, winding, UV ranges, bounds, invalid dimensions and capacities, scene creation, asset save and reload. Native execution and visual acceptance remain pending.

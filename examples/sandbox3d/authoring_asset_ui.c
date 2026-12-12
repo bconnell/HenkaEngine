@@ -32,6 +32,18 @@ static henka_result sandbox3d_authoring_asset_ui_action_to_primitive_kind(
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_QUAD_SPHERE:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE;
             return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRID:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_GRID;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TUBE:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_TUBE;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TORUS:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_TORUS;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE;
+            return HENKA_SUCCESS;
         default:
             return HENKA_ERROR_INVALID_ARGUMENT;
     }

@@ -7,7 +7,7 @@ static bool sandbox3d_authoring_asset_commands_is_primitive_action(
     sandbox3d_authoring_asset_ui_action action)
 {
     return action >= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_BOX &&
-        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_QUAD_SPHERE;
+        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE;
 }
 
 henka_result sandbox3d_authoring_asset_commands_get_manifest_path(
@@ -132,6 +132,7 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
     request.primitive.height = 1.0f;
     request.primitive.depth = 1.0f;
     request.primitive.radius = 0.5f;
+    request.primitive.minor_radius = 0.2f;
     /* New native assets should begin with a smooth, authorable surface while
      * keeping the default lightweight. Higher segment counts remain available
      * through the configured authoring primitive request. */

@@ -44,6 +44,7 @@ add_library(henka_runtime STATIC
     src/mesh/authoring_mesh.c
     src/mesh/authoring_topology.c
     src/mesh/authoring_modeling.c
+    src/mesh/authoring_primitives.c
     src/mesh/authoring_uv.c
     src/terrain/terrain.c
     src/terrain/terrain_edit.c
