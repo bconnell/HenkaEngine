@@ -11,6 +11,15 @@
  * headless runtime build.  Keeping the scene layout here prevents those
  * translation paths from silently drifting apart.
  */
+/* Intrusive, slot-ordered adjacency: no separate allocations or borrowed
+ * addresses into the reallocatable entity table. */
+typedef struct henka_scene_children
+{
+    henka_entity first;
+    henka_entity last;
+    size_t count;
+} henka_scene_children;
+
 typedef struct henka_scene_entity_record
 {
     bool active;
@@ -19,6 +28,9 @@ typedef struct henka_scene_entity_record
     uint32_t flags;
     henka_entity selection_owner;
     henka_entity parent;
+    henka_entity previous_sibling;
+    henka_entity next_sibling;
+    henka_scene_children children;
     char* name;
     char* tag;
     henka_transform local_transform;
@@ -45,7 +57,7 @@ typedef struct henka_scene_hierarchy_frame
 {
     henka_entity entity;
     henka_transform world;
-    size_t next_child_index;
+    henka_entity next_child;
     bool entered;
 } henka_scene_hierarchy_frame;
 
@@ -54,6 +66,7 @@ struct henka_scene
     henka_scene_entity_record* entities;
     size_t entity_capacity;
     size_t entity_count;
+    henka_scene_children roots;
     henka_scene_hierarchy_frame* hierarchy_frames;
     size_t hierarchy_frame_capacity;
     bool destroyed;
