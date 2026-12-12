@@ -435,6 +435,58 @@ cleanup:
     return passed;
 }
 
+static bool test_ordered_paint_insertion(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_skin_binding* binding=NULL;
+    henka_authoring_vertex_id ids[3];
+    CHECK(make_skeleton(&rig,8U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,8U,&binding)==HENKA_SUCCESS);
+    /* Manual input deliberately unordered; the same canonical contract
+     * must still hold for external input and for every brush insertion. */
+    const henka_skin_influence initial[]={{5U,1.0f},{1U,1.0f},{3U,1.0f}};
+    const henka_skin_weights input={3U,initial};
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&input)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    henka_skin_brush brush={{0,0,0},0.5f,0.5f,1.0f,2U};
+    size_t changed=0U;
+    henka_skin_weights actual;
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS && actual.count==4U);
+    CHECK(actual.influences[0].bone==1U && actual.influences[1].bone==2U &&
+        actual.influences[2].bone==3U && actual.influences[3].bone==5U);
+    CHECK(closef(actual.influences[1].weight,0.5f));
+    brush.bone=0U;
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==5U && actual.influences[0].bone==0U);
+    brush.bone=7U;
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==6U && actual.influences[5].bone==7U);
+    brush.bone=3U;brush.target=0.0f;brush.strength=1.0f;
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS && actual.count==5U);
+    const uint32_t expected[]={0U,1U,2U,5U,7U};
+    double total=0.0;
+    for (size_t i=0U;i<5U;++i)
+    {
+        CHECK(actual.influences[i].bone==expected[i] && actual.influences[i].weight>0.0f);
+        total+=actual.influences[i].weight;
+    }
+    CHECK(closef((float)total,1.0f));
+    CHECK(henka_skin_binding_cancel_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS && actual.count==3U);
+    CHECK(actual.influences[0].bone==1U && actual.influences[1].bone==3U &&
+        actual.influences[2].bone==5U);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 static bool test_nearest_selection_order(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -591,5 +643,5 @@ static bool test_spatial_brush_equivalence(void)
 
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_ordered_paint_insertion() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence()?EXIT_SUCCESS:EXIT_FAILURE;
 }
