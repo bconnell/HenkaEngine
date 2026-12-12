@@ -534,6 +534,15 @@ typedef struct sandbox3d_state
     bool native_rig_expanded;
     bool native_rig_confirm_unbind;
     bool native_rig_viewport_select;
+    bool native_rig_drag_active;
+    bool native_rig_drag_bound;
+    bool native_rig_drag_had_preview;
+    bool native_rig_drag_published;
+    const henka_scene* native_rig_drag_scene;
+    uint64_t native_rig_drag_revision;
+    uint32_t native_rig_drag_joint;
+    henka_transform native_rig_drag_world;
+    henka_skeleton_pose native_rig_drag_baseline;
     bool native_skin_viewport_paint;
     bool native_skin_stroke_active;
     henka_vec2 native_skin_last_dab;
@@ -2867,6 +2876,11 @@ static sandbox3d_authoring_object* sandbox3d_find_authoring_object(
     henka_entity entity);
 static bool sandbox3d_file_exists(const char* path);
 static void sandbox3d_rig_load_form(sandbox3d_state* state,sandbox3d_authoring_object* object);
+static bool sandbox3d_rig_viewport_active(const sandbox3d_state* state);
+static bool sandbox3d_rig_gizmo_target(const sandbox3d_state* state,henka_transform* out);
+static bool sandbox3d_begin_rig_drag(sandbox3d_state* state);
+static void sandbox3d_finish_rig_drag(sandbox3d_state* state,bool cancel);
+static henka_result sandbox3d_apply_rig_drag(sandbox3d_state* state,henka_transform transform);
 static bool sandbox3d_register_authoring_object(
     sandbox3d_state* state,
     sandbox3d_authoring_object* object);
@@ -8462,11 +8476,14 @@ static bool sandbox3d_try_build_gizmo_model(henka_engine* engine, const sandbox3
     selected_entity = sandbox3d_get_real_selected_entity(state);
     if (selected_entity == HENKA_INVALID_ENTITY ||
         !henka_scene_is_entity_visible(state->scene, selected_entity) ||
-        henka_scene_is_entity_transform_locked(state->scene, selected_entity) ||
-        sandbox3d_entity_get_transform(state->scene, selected_entity, &selected_transform) != HENKA_SUCCESS)
-    {
+        henka_scene_is_entity_transform_locked(state->scene, selected_entity))
         return false;
+    if (sandbox3d_rig_viewport_active(state))
+    {
+        if (!sandbox3d_rig_gizmo_target(state,&selected_transform)) return false;
     }
+    else if (sandbox3d_entity_get_transform(state->scene, selected_entity, &selected_transform) != HENKA_SUCCESS)
+        return false;
 
     return henka_gizmo_build_model(
                &state->camera,
@@ -9220,6 +9237,8 @@ static bool sandbox3d_skin_viewport_active(const sandbox3d_state* state)
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(state->authoring_object);
     return rig && state->native_rig_joint<rig->count;
 }
+
+#include "native_joint_gizmo.inc"
 
 typedef struct sandbox3d_projected_bone
 {
@@ -13153,6 +13172,7 @@ static void sandbox3d_clear_gizmo_drag(sandbox3d_state* state, bool clear_hover_
         return;
     }
 
+    sandbox3d_finish_rig_drag(state,clear_hover_axis);
     state->gizmo.drag.dragging = false;
     state->gizmo.drag.target_entity = HENKA_INVALID_ENTITY;
     state->gizmo.drag.drag_start_mouse_framebuffer = (henka_vec2){0.0f, 0.0f};
@@ -24635,11 +24655,21 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
                 sandbox3d_set_status(state, true, "Gizmo drag could not start.");
                 return true;
             }
+            if (sandbox3d_rig_viewport_active(state) && !sandbox3d_begin_rig_drag(state))
+            {
+                sandbox3d_set_status(state,true,"Joint drag unavailable.");
+                return true;
+            }
             state->gizmo.drag = drag_state;
             state->gizmo.drag.drag_start_viewport = scene_viewport;
             state->gizmo.hover_axis = gizmo_axis;
             state->gizmo.hover_handle_type = handle_type;
             state->gizmo.active_handle_type = handle_type;
+            if (state->native_rig_drag_active)
+            {
+                sandbox3d_set_status(state,false,"Joint gizmo drag started.");
+                return true;
+            }
             sandbox3d_report_scale_gizmo_drag_diagnostic(
                 state,
                 "started",
@@ -24694,6 +24724,8 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             "Gizmo unavailable; checking viewport selection");
     }
 
+    /* In explicit rig mode a miss cannot edit the entity or its mesh. */
+    if (sandbox3d_rig_viewport_active(state)) return true;
     /* While a native source is actively being edited, validate its own
      * component ray before allowing a frontmost helper/floor entity to steal
      * the click.  The source remains the selected owner, so this does not
@@ -25007,6 +25039,19 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
         return;
     }
 
+    if (state->native_rig_drag_active)
+    {
+        if (!state->native_rig_drag_published &&
+            current_mouse_local.x==state->gizmo.drag.drag_start_mouse_local.x &&
+            current_mouse_local.y==state->gizmo.drag.drag_start_mouse_local.y) return;
+        const henka_result r=sandbox3d_apply_rig_drag(state,transform);
+        if (r!=HENKA_SUCCESS)
+        {
+            sandbox3d_clear_gizmo_drag(state,true);
+            sandbox3d_set_statusf(state,true,false,"Joint drag stopped: %s.",henka_result_to_string(r));
+        }
+        return;
+    }
     entity_name = sandbox3d_safe_entity_name(state, target_entity, "object");
     memset(&request, 0, sizeof(request));
 
@@ -50010,6 +50055,15 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
          * Finalize any registered edit that lost its interaction scope,
          * including a selection switch or modal before the viewport path. */
         const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+        if (state->native_rig_drag_active &&
+            (cancel || !sandbox3d_rig_viewport_active(state) || !state->ui ||
+             !henka_ui_is_visible(state->ui) || henka_engine_is_mouse_captured(engine) ||
+             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+             state->scene_path_editor.delete_confirmation_active))
+        {
+            sandbox3d_clear_gizmo_drag(state,true);
+            if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+        }
         for (size_t i=0U;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
         {
             sandbox3d_authoring_object* object=state->authoring_objects[i];
