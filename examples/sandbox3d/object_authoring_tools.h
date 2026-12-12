@@ -200,10 +200,11 @@ henka_result sandbox3d_authoring_object_preview_player(sandbox3d_authoring_objec
     const henka_skeletal_player* player);
 henka_result sandbox3d_authoring_object_advance_player(sandbox3d_authoring_object* object,
     henka_skeletal_player* player,uint64_t elapsed);
-/* Eight independent clip slots, allocated only when populated. Existing
- * clip operations act on the selected slot. Slot selection restores rest
- * geometry; playback and transitions pin all clip mutations. */
-#define SANDBOX3D_CHARACTER_CLIP_SLOTS 8U
+/* Expandable clip slots. Eight initially empty slots are a convenience,
+ * not a maximum. Slot selection restores rest geometry; playback and
+ * transitions pin mutations. Appending retains all existing clip identities. */
+size_t sandbox3d_authoring_object_get_clip_slot_count(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_append_clip_slot(sandbox3d_authoring_object* object);
 size_t sandbox3d_authoring_object_get_clip_slot(const sandbox3d_authoring_object* object);
 const henka_skeletal_clip* sandbox3d_authoring_object_get_clip_at(const sandbox3d_authoring_object* object,size_t slot);
 henka_result sandbox3d_authoring_object_select_clip_slot(sandbox3d_authoring_object* object,size_t slot);
