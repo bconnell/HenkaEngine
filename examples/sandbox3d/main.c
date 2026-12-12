@@ -533,6 +533,7 @@ typedef struct sandbox3d_state
     bool native_rig_initialized;
     bool native_rig_expanded;
     bool native_rig_confirm_unbind;
+    bool native_rig_viewport_select;
     henka_entity native_rig_owner;
     const sandbox3d_authoring_object* native_rig_object;
     uint64_t native_rig_revision;
@@ -2855,6 +2856,7 @@ static sandbox3d_authoring_object* sandbox3d_find_authoring_object(
     const sandbox3d_state* state,
     henka_entity entity);
 static bool sandbox3d_file_exists(const char* path);
+static void sandbox3d_rig_load_form(sandbox3d_state* state,sandbox3d_authoring_object* object);
 static bool sandbox3d_register_authoring_object(
     sandbox3d_state* state,
     sandbox3d_authoring_object* object);
@@ -9174,6 +9176,112 @@ static void sandbox3d_draw_terrain_brush_preview(sandbox3d_state* state, henka_v
         (henka_vec3){state->diagnostics.terrain_pick.position.x, y, state->diagnostics.terrain_pick.position.z + 0.35f},
         2.0f,
         color);
+}
+
+/* Explicit X-ray bone selection mode is scoped to the active authoring
+ * object. Drawing and hit testing share exactly the same projection. */
+static bool sandbox3d_rig_viewport_active(const sandbox3d_state* state)
+{
+    if (!state || !state->scene || !state->authoring_object ||
+        !state->native_rig_initialized || !state->native_rig_viewport_select ||
+        state->native_rig_object!=state->authoring_object ||
+        state->native_rig_revision!=sandbox3d_authoring_object_get_geometry_revision(state->authoring_object) ||
+        !state->native_rig_expanded || state->modeling_operator.active ||
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring))
+        return false;
+    const henka_entity entity=sandbox3d_authoring_object_get_entity(state->authoring_object);
+    return entity==sandbox3d_get_real_selected_entity(state) &&
+        henka_scene_is_entity_visible(state->scene,entity) &&
+        (!sandbox3d_authoring_object_has_preview(state->authoring_object) ||
+         sandbox3d_authoring_object_has_skin_preview(state->authoring_object));
+}
+
+typedef struct sandbox3d_projected_bone
+{
+    henka_vec2 start;
+    henka_vec2 end;
+    bool visible;
+} sandbox3d_projected_bone;
+
+static size_t sandbox3d_project_rig(const sandbox3d_state* state,henka_viewport viewport,
+    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES])
+{
+    if (!sandbox3d_rig_viewport_active(state) || !henka_viewport_is_valid(viewport)) return 0U;
+    const sandbox3d_authoring_object* object=state->authoring_object;
+    const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
+    henka_skeleton_pose pose;
+    const bool posed=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS;
+    henka_skeleton_segments segments;
+    henka_transform world;
+    if (henka_skeleton_evaluate_segments(rig,posed?&pose:NULL,&segments)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_world_transform(state->scene,
+            sandbox3d_authoring_object_get_entity(object),&world)!=HENKA_SUCCESS)
+        return 0U;
+    for (size_t i=0U;i<segments.count;++i)
+    {
+        projected[i]=(sandbox3d_projected_bone){0};
+        projected[i].visible=sandbox3d_project_handle_point(state,viewport,
+            sandbox3d_transform_authoring_point(world,segments.bones[i].origin),&projected[i].start) &&
+            sandbox3d_project_handle_point(state,viewport,
+            sandbox3d_transform_authoring_point(world,segments.bones[i].tip),&projected[i].end) &&
+            isfinite(projected[i].start.x) && isfinite(projected[i].start.y) &&
+            isfinite(projected[i].end.x) && isfinite(projected[i].end.y);
+    }
+    return segments.count;
+}
+
+static void sandbox3d_draw_rig_viewport(sandbox3d_state* state,henka_viewport viewport)
+{
+    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES];
+    const size_t count=sandbox3d_project_rig(state,viewport,projected);
+    for (size_t i=0U;i<count;++i)
+    {
+        const sandbox3d_projected_bone* b=&projected[i];
+        if (!b->visible) continue;
+        const bool selected=i==state->native_rig_joint;
+        const henka_vec4 color=selected?(henka_vec4){1.0f,0.76f,0.15f,1.0f}:
+            (henka_vec4){0.24f,0.85f,1.0f,0.95f};
+        const float radius=selected?5.0f:3.0f;
+        (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,b->start,b->end,
+            selected?4.0f:2.0f,color);
+        (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,
+            (henka_vec2){b->start.x-radius,b->start.y},(henka_vec2){b->start.x+radius,b->start.y},2.0f,color);
+        (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,
+            (henka_vec2){b->start.x,b->start.y-radius},(henka_vec2){b->start.x,b->start.y+radius},2.0f,color);
+    }
+}
+
+static bool sandbox3d_pick_rig_viewport(sandbox3d_state* state,henka_viewport viewport,henka_vec2 mouse)
+{
+    if (!sandbox3d_rig_viewport_active(state)) return false;
+    /* Consume the click in this explicit mode even when it misses. Do not
+     * let a miss edit mesh components or select an unrelated scene object. */
+    if (sandbox3d_authoring_object_animation_playing(state->authoring_object)) return true;
+    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES];
+    const size_t count=sandbox3d_project_rig(state,viewport,projected);
+    size_t best=count;
+    double best_distance=64.0;
+    for (size_t i=0U;i<count;++i)
+    {
+        if (!projected[i].visible) continue;
+        henka_vec2 a=projected[i].start,b=projected[i].end;
+        if (!sandbox3d_clip_line_to_rect(&a,&b,(henka_ui_rect){0,0,(float)viewport.width,(float)viewport.height})) continue;
+        const double dx=(double)b.x-a.x,dy=(double)b.y-a.y;
+        const double length2=dx*dx+dy*dy;
+        double t=length2>0.0?(((double)mouse.x-a.x)*dx+((double)mouse.y-a.y)*dy)/length2:0.0;
+        if (t<0.0) t=0.0;
+        if (t>1.0) t=1.0;
+        const double x=(double)mouse.x-a.x-t*dx,y=(double)mouse.y-a.y-t*dy;
+        const double distance=x*x+y*y;
+        if (distance<best_distance || (best==count && distance==best_distance))
+        {best=i;best_distance=distance;}
+    }
+    if (best<count)
+    {
+        state->native_rig_joint=(uint32_t)best;
+        sandbox3d_rig_load_form(state,state->authoring_object);
+    }
+    return true;
 }
 
 static void sandbox3d_draw_authoring_component_hover(
@@ -24435,6 +24543,9 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
     }
 
     selected_entity = sandbox3d_get_real_selected_entity(state);
+    if (state->viewport_tool==SANDBOX3D_VIEWPORT_TOOL_SELECT &&
+        sandbox3d_pick_rig_viewport(state,scene_viewport,mouse_local))
+        return true;
     gate.supported_mouse_button = true;
     gate.cursor_in_viewport = true;
     gate.selected_object_present = selected_entity != HENKA_INVALID_ENTITY;
@@ -46069,6 +46180,7 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         sandbox3d_draw_reflection_probe_overlay(state, layout.scene_viewport);
         sandbox3d_draw_terrain_brush_preview(state, layout.scene_viewport);
         sandbox3d_draw_selection_highlight(state, layout.scene_viewport);
+        sandbox3d_draw_rig_viewport(state, layout.scene_viewport);
         sandbox3d_draw_modeling_box_selection(state, layout.scene_viewport);
         sandbox3d_draw_gizmo_overlay(engine, state, layout.scene_viewport);
         /* Keep the editor controls above scene geometry and gizmo lines. The
@@ -46300,6 +46412,7 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         sandbox3d_draw_reflection_probe_overlay(state, layout.scene_viewport);
         sandbox3d_draw_terrain_brush_preview(state, layout.scene_viewport);
         sandbox3d_draw_selection_highlight(state, layout.scene_viewport);
+        sandbox3d_draw_rig_viewport(state, layout.scene_viewport);
         sandbox3d_draw_gizmo_overlay(engine, state, layout.scene_viewport);
         sandbox3d_draw_physics_overlay(state, layout.scene_viewport);
         if (!state->capture_mode_requested)
@@ -50921,6 +51034,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                 selected_entity,
                 sandbox3d_authoring_object_get_entity(state->authoring_object)) &&
             !state->modeling_operator.active &&
+            !sandbox3d_rig_viewport_active(state) &&
             sandbox3d_evaluate_select_reject_reason(&gate) ==
                 SANDBOX3D_INTERACTION_REJECT_NONE)
         {
