@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"Skin binding regression line %d: %s\n", \
     __LINE__,#x); return false; } } while (0)
@@ -260,22 +262,34 @@ static bool test_weight_history(void)
     CHECK(henka_skin_binding_set_weights(binding,ids[2],&b)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(!henka_skin_binding_can_redo_weights(binding));
-    /* Eviction is bounded; exactly the most recent maximum steps survive. */
-    for (size_t i=0U;i<HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS+3U;++i)
+    /* Earlier edits remain available across multiple metadata reallocations. */
+    const size_t edits=64U;
+    for (size_t i=0U;i<edits;++i)
     {
         CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
         CHECK(henka_skin_binding_set_weights(binding,ids[0],i%2U?&a:&b)==HENKA_SUCCESS);
         CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
     }
+    const henka_skin_weight_history_info info=henka_skin_binding_get_weight_history_info(binding);
+    CHECK(info.undo_steps==edits+1U && info.redo_steps==0U);
+    CHECK(info.payload_bytes<(edits+1U)*8U*sizeof(henka_skin_weights));
     size_t count=0U;
     while (henka_skin_binding_can_undo_weights(binding))
     {
-        CHECK(count<HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS);
+        CHECK(count<edits+1U);
         CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
         ++count;
     }
-    CHECK(count==HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS);
+    CHECK(count==edits+1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.count==2U);
     CHECK(henka_skin_binding_can_redo_weights(binding));
+    for (size_t i=0U;i<edits+1U;++i)
+        CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
+    CHECK(!henka_skin_binding_can_redo_weights(binding));
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS &&
+        w.count==1U && w.bone[0]==1U);
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
     /* Force an actual untracked mutation, not just a no-op. */
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_set_weights(binding,ids[0],w.bone[0]==0U?&b:&a)==HENKA_SUCCESS);
@@ -285,7 +299,59 @@ static bool test_weight_history(void)
     return true;
 }
 
+static bool test_weight_history_resource_failure(void)
+{
+    const size_t before_allocations=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_skin_binding* binding=NULL;
+    henka_authoring_vertex_id ids[3];
+    CHECK(make_skeleton(&rig,2U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
+    const henka_skin_weights b={1U,{1U},{1.0f}};
+    henka_skin_weights actual;
+    /* Snapshot or metadata failure precedes any publication. */
+    henka_memory_test_fail_after(0U);
+    henka_result r=henka_skin_binding_begin_weight_edit(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !henka_skin_binding_weight_edit_active(binding));
+    henka_memory_test_fail_after(1U);
+    r=henka_skin_binding_begin_weight_edit(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !henka_skin_binding_weight_edit_active(binding));
+    CHECK(henka_skin_binding_get_weight_history_info(binding).metadata_bytes==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.bone[0]==0U);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_ERROR_INVALID_STATE);
+    const size_t full_bytes=henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes;
+    CHECK(full_bytes==8U*sizeof(henka_skin_weights));
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
+    /* A failed optional compression must still commit the reserved full record. */
+    henka_memory_test_fail_after(0U);
+    r=henka_skin_binding_commit_weight_edit(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weight_history_info(binding).payload_bytes==full_bytes);
+    henka_memory_test_fail_after(0U);
+    r=henka_skin_binding_undo_weights(binding);
+    const henka_result redo=henka_skin_binding_redo_weights(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_SUCCESS && redo==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.bone[0]==1U);
+    CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_SUCCESS);
+    const henka_skin_weight_history_info empty=henka_skin_binding_get_weight_history_info(binding);
+    CHECK(!empty.undo_steps && !empty.redo_steps && !empty.metadata_bytes && !empty.payload_bytes);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.bone[0]==1U);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==before_allocations);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure()?EXIT_SUCCESS:EXIT_FAILURE;
 }
