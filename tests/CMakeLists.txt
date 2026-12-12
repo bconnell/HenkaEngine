@@ -880,6 +880,11 @@ target_link_libraries(henka_authoring_modifiers_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_authoring_modifiers_tests)
 add_test(NAME henka_authoring_modifiers_tests COMMAND henka_authoring_modifiers_tests)
 
+add_executable(henka_authoring_uv_auto_tests test_authoring_uv_auto.c)
+target_link_libraries(henka_authoring_uv_auto_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_uv_auto_tests)
+add_test(NAME henka_authoring_uv_auto_tests COMMAND henka_authoring_uv_auto_tests)
+
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
 )

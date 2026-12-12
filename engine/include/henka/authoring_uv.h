@@ -69,6 +69,20 @@ henka_result henka_authoring_mesh_unwrap_spherical_faces(
     henka_authoring_mesh* mesh,
     henka_authoring_uv_projection_axis axis,
     float padding);
+typedef struct henka_authoring_uv_atlas_report
+{
+    size_t chart_count;
+    size_t added_seams;
+    double atlas_scale;
+} henka_authoring_uv_atlas_report;
+
+/* Automatic convex surface charts. Compatible coplanar neighbors share
+ * one orthonormal chart if their projected interiors do not overlap.
+ * Other faces form separate charts. A common atlas scale preserves
+ * relative projected texel density. Padding is absolute in (0,0.5).
+ * Concave/degenerate polygons or insufficient budget fail transactionally. */
+henka_result henka_authoring_mesh_unwrap_auto(
+    henka_authoring_mesh* mesh,float padding,henka_authoring_uv_atlas_report* out_report);
 bool henka_authoring_mesh_face_uvs_are_finite(
     const henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);

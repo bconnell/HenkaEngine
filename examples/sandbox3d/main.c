@@ -530,6 +530,7 @@ typedef struct sandbox3d_state
     char native_authoring_loop_cut_cuts[16];
     char native_authoring_edge_slide_factor[16];
     bool native_modifier_expanded;
+    bool native_uv_atlas_expanded;
     bool native_modifier_weld;
     henka_entity native_modifier_owner;
     uint64_t native_modifier_revision;
@@ -2475,6 +2476,7 @@ static bool sandbox3d_modeling_operator_is_uv(
         kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+             kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL;
 }
@@ -2556,6 +2558,7 @@ static henka_result sandbox3d_preview_authoring_uv(
              kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+             kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
              kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) ? padding :
                 (kind == SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM ||
@@ -33870,6 +33873,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
 }
 
 #include "native_modifier_panel.inc"
+#include "native_uv_atlas_panel.inc"
 
 static void sandbox3d_draw_object_details_panel(
     henka_engine* engine,
@@ -35992,6 +35996,8 @@ details_group_authoring:
                 selection_label,
                 selected_component_count);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
+            if (selection_mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
+                sandbox3d_draw_native_uv_atlas(state,flow_desc.bounds);
             if (sandbox3d_details_flow_reserve_row(
                     state,
                     flow_desc.bounds,
@@ -41286,6 +41292,18 @@ details_group_authoring:
                         0.02f) == HENKA_SUCCESS)
                 {
                     sandbox3d_set_status(state, false, "Planar UV unwrap preview ready; Apply or Cancel.");
+                }
+                if (sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
+                    row.width >= 176.0f &&
+                    henka_ui_button(state->ui,"authoring_unwrap_uv_auto",
+                        (henka_ui_rect){row.x,row.y,176.0f,24.0f},"Preview Auto Unwrap"))
+                {
+                    const henka_result result=sandbox3d_preview_authoring_uv(state,
+                        SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO,
+                        SANDBOX3D_MODELING_OPERATOR_AXIS_NONE,0.002f);
+                    sandbox3d_set_status(state,result!=HENKA_SUCCESS,result==HENKA_SUCCESS?
+                        "Automatic UV chart preview ready; Apply or Cancel.":
+                        "Automatic UV unwrap rejected; inspect polygon topology or atlas capacity.");
                 }
                 if (sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                     row.width >= 290.0f)

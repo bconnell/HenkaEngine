@@ -121,6 +121,8 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
 henka_entity sandbox3d_authoring_object_get_entity(const sandbox3d_authoring_object* object);
 const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_authoring_object* object);
+/* Borrowed visible geometry, including an active preview. Never use as committed source. */
+const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sandbox3d_authoring_object* object);
 /* Identifies the published source/evaluated-render pair.  It advances only
  * after a successful transactional authoring publication or reload. */
 uint64_t sandbox3d_authoring_object_get_geometry_revision(
