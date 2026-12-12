@@ -186,6 +186,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         state->native_rig_object=object;
         state->native_rig_owner=entity;state->native_rig_revision=revision;
         state->native_rig_joint=0U;state->native_rig_confirm_unbind=false;
+        state->native_rig_viewport_select=false;
         sandbox3d_rig_load_form(state,object);
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
@@ -208,6 +209,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     {
         state->native_rig_expanded=!state->native_rig_expanded;
         state->native_rig_confirm_unbind=false;
+        if (!state->native_rig_expanded) state->native_rig_viewport_select=false;
     }
     if (!state->native_rig_expanded && !preview) return;
     if (preview && sandbox3d_rig_button(state,viewport,"native_rig_cancel","Cancel Pose / Restore Rest"))
@@ -223,6 +225,11 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         sandbox3d_rig_label(state,viewport,"Finish the active modeling preview first.");
         return;
     }
+    if (rig->count && sandbox3d_rig_button(state,viewport,"native_rig_viewport",
+        state->native_rig_viewport_select?"Exit X-ray Bone Select":"Show Bones / X-ray Select"))
+        state->native_rig_viewport_select=!state->native_rig_viewport_select;
+    if (state->native_rig_viewport_select)
+        sandbox3d_rig_label(state,viewport,"Select tool: click a bone to load its local controls.");
     if (sandbox3d_authoring_object_animation_playing(object))
     {
         sandbox3d_rig_label(state,viewport,"Pause Animation Clip before editing joints.");
