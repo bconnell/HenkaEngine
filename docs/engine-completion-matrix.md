@@ -262,3 +262,5 @@ Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly 
 - Character viewport: implemented posed/rest bone segment evaluation, explicit X-ray bone display and nearest-segment selection with scoped input ownership. Numeric local editing remains the manipulation authority; drag gizmos and native graphical validation remain outstanding.
 
 - Character weights: added exact-hit rest mesh ray brush bridge, movement-spaced viewport drag dabs, mutually exclusive input modes, and bounded selected-bone weight markers. Whole-stroke history, dense surface visualization, and native acceptance remain outstanding.
+
+- Character animation library: eight lazy owned clip slots, selected-slot timeline, rig compatibility across all occupied slots, explicit crossfade control with transactional visible publication, pause/resume and target adoption. Persistent named transition graphs and native acceptance remain outstanding.
