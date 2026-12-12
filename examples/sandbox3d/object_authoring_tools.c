@@ -4082,48 +4082,108 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     return HENKA_SUCCESS;
 }
 
-henka_result sandbox3d_weight_stroke_samples(
-    henka_vec2 previous, henka_vec2 current, bool initial,
-    henka_vec2 points[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES], size_t* count)
+struct sandbox3d_weight_stroke_segment
 {
-    if (points == NULL || count == NULL ||
+    henka_vec2 previous;
+    henka_vec2 current;
+    size_t samples;
+    size_t consumed;
+    henka_camera camera;
+    henka_skin_brush brush;
+    int width;
+    int height;
+};
+
+henka_result sandbox3d_weight_stroke_enqueue(sandbox3d_weight_stroke_queue* queue,
+    henka_vec2 previous,henka_vec2 current,bool initial,const henka_camera* camera,
+    int width,int height,const henka_skin_brush* brush,bool* added)
+{
+    if (!queue || !added || !camera || !brush || width<=0 || height<=0 ||
         !isfinite(previous.x) || !isfinite(previous.y) ||
         !isfinite(current.x) || !isfinite(current.y))
-    {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t samples=1U;
+    if (!initial)
+    {
+        const double dx=(double)current.x-previous.x;
+        const double dy=(double)current.y-previous.y;
+        const double distance=sqrt(dx*dx+dy*dy);
+        if (distance<4.0)
+        {
+            *added=false;
+            return HENKA_SUCCESS;
+        }
+        const double requested=ceil(distance/4.0);
+        /* Avoid undefined float-to-integer conversion; this is the
+         * representation boundary, not an arbitrary sample quota. */
+        if (requested>=(double)SIZE_MAX) return HENKA_ERROR_LIMIT;
+        samples=(size_t)requested;
     }
 
-    if (initial)
+    if (queue->count==queue->capacity)
     {
-        points[0] = current;
-        *count = 1U;
-        return HENKA_SUCCESS;
+        size_t required,capacity,bytes;
+        if (!henka_checked_size_add(queue->count,1U,&required) ||
+            !henka_checked_capacity(queue->capacity,required,8U,
+                SIZE_MAX/sizeof(*queue->segments),&capacity) ||
+            !henka_checked_size_multiply(capacity,sizeof(*queue->segments),&bytes))
+            return HENKA_ERROR_LIMIT;
+        sandbox3d_weight_stroke_segment* next=henka_malloc(bytes);
+        if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+        for (size_t i=0U;i<queue->count;++i)
+        {
+            /* The ring stores count <= capacity, with at most one wrap. */
+            const size_t until_wrap=queue->capacity-queue->head;
+            next[i]=queue->segments[i<until_wrap?queue->head+i:i-until_wrap];
+        }
+        henka_free(queue->segments);
+        queue->segments=next;
+        queue->capacity=capacity;
+        queue->head=0U;
     }
-
-    /* Promote before subtraction; finite float endpoints may differ by
-     * more than FLT_MAX. No integer conversion precedes the cap. */
-    const double dx = (double)current.x - (double)previous.x;
-    const double dy = (double)current.y - (double)previous.y;
-    const double distance = sqrt(dx * dx + dy * dy);
-    if (distance < 4.0)
-    {
-        *count = 0U;
-        return HENKA_SUCCESS;
-    }
-
-    const double requested = ceil(distance / 4.0);
-    const size_t samples = requested >= (double)SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES
-        ? SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES : (size_t)requested;
-    for (size_t i = 0U; i + 1U < samples; ++i)
-    {
-        const double t = (double)(i + 1U) / (double)samples;
-        points[i] = (henka_vec2){
-            (float)((double)previous.x + dx * t),
-            (float)((double)previous.y + dy * t)};
-    }
-    points[samples - 1U] = current;
-    *count = samples;
+    const size_t until_wrap=queue->capacity-queue->head;
+    const size_t tail=queue->count<until_wrap?queue->head+queue->count:queue->count-until_wrap;
+    queue->segments[tail]=(sandbox3d_weight_stroke_segment){
+        previous,current,samples,0U,*camera,*brush,width,height};
+    ++queue->count;
+    *added=true;
     return HENKA_SUCCESS;
+}
+
+bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
+    sandbox3d_weight_stroke_sample* sample)
+{
+    if (!queue || !sample || !queue->count) return false;
+    const sandbox3d_weight_stroke_segment* segment=&queue->segments[queue->head];
+    henka_vec2 point=segment->current;
+    if (segment->consumed+1U<segment->samples)
+    {
+        const double t=(double)(segment->consumed+1U)/(double)segment->samples;
+        point=(henka_vec2){
+            (float)((double)segment->previous.x+((double)segment->current.x-segment->previous.x)*t),
+            (float)((double)segment->previous.y+((double)segment->current.y-segment->previous.y)*t)};
+    }
+    *sample=(sandbox3d_weight_stroke_sample){
+        point,segment->camera,segment->brush,segment->width,segment->height};
+    return true;
+}
+
+void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue)
+{
+    if (!queue || !queue->count) return;
+    sandbox3d_weight_stroke_segment* segment=&queue->segments[queue->head];
+    if (++segment->consumed==segment->samples)
+    {
+        --queue->count;
+        queue->head=queue->count?(queue->head+1U==queue->capacity?0U:queue->head+1U):0U;
+    }
+}
+
+void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue)
+{
+    if (!queue) return;
+    henka_free(queue->segments);
+    *queue=(sandbox3d_weight_stroke_queue){0};
 }
 
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
