@@ -2723,7 +2723,8 @@ henka_result henka_assets_queue_texture_residency_request_with_priority(
     uint32_t priority)
 {
     size_t index;
-    size_t weakest_index;
+    size_t required;
+    size_t capacity;
 
     if (manager == NULL || texture == NULL || resident_mip_count == 0U)
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2741,51 +2742,69 @@ henka_result henka_assets_queue_texture_residency_request_with_priority(
         return HENKA_ERROR_INVALID_ARGUMENT;
     for (index = 0U; index < manager->texture_residency_request_count; ++index)
     {
-        if (manager->texture_residency_request_textures[index] == texture)
+        henka_texture_residency_request* request = &manager->texture_residency_requests[index];
+        if (request->texture == texture)
         {
-            /* A texture can be referenced by several visible materials. Keep
-             * the strongest request so a later, farther reference cannot
-             * demote a nearer reference before the request is serviced. */
-            if (manager->texture_residency_request_mips[index] < resident_mip_count)
-                manager->texture_residency_request_mips[index] = resident_mip_count;
-            if (manager->texture_residency_request_priorities[index] < priority)
-                manager->texture_residency_request_priorities[index] = priority;
-            manager->texture_residency_request_revisions[index] = texture->content_revision;
+            if (request->revision != texture->content_revision)
+            {
+                *request = (henka_texture_residency_request){
+                    texture, resident_mip_count, priority, texture->content_revision};
+                if (manager->texture_residency_cancelled_requests < UINT64_MAX)
+                    ++manager->texture_residency_cancelled_requests;
+                return HENKA_SUCCESS;
+            }
+            /* Several visible materials may share this texture. Coalesce the
+             * strongest demand without displacing any other pending texture. */
+            if (request->mips < resident_mip_count) request->mips = resident_mip_count;
+            if (request->priority < priority) request->priority = priority;
             return HENKA_SUCCESS;
         }
     }
-    if (manager->texture_residency_request_count >= HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS)
+    if (!henka_checked_size_add(manager->texture_residency_request_count, 1U, &required) ||
+        !henka_checked_capacity(manager->texture_residency_request_capacity, required, 16U,
+            SIZE_MAX / sizeof(*manager->texture_residency_requests), &capacity))
+        return HENKA_ERROR_LIMIT;
+    if (capacity != manager->texture_residency_request_capacity)
     {
-        weakest_index = 0U;
-        for (index = 1U;
-             index < manager->texture_residency_request_count;
-             ++index)
-        {
-            if (manager->texture_residency_request_priorities[index] <
-                    manager->texture_residency_request_priorities[weakest_index] ||
-                (manager->texture_residency_request_priorities[index] ==
-                        manager->texture_residency_request_priorities[weakest_index] &&
-                    manager->texture_residency_request_mips[index] <
-                        manager->texture_residency_request_mips[weakest_index]))
-                weakest_index = index;
-        }
-        if (priority < manager->texture_residency_request_priorities[weakest_index] ||
-            (priority == manager->texture_residency_request_priorities[weakest_index] &&
-                resident_mip_count <=
-                    manager->texture_residency_request_mips[weakest_index]))
-            return HENKA_ERROR_LIMIT;
-        manager->texture_residency_request_textures[weakest_index] = texture;
-        manager->texture_residency_request_mips[weakest_index] = resident_mip_count;
-        manager->texture_residency_request_priorities[weakest_index] = priority;
-        manager->texture_residency_request_revisions[weakest_index] = texture->content_revision;
-        return HENKA_SUCCESS;
+        henka_texture_residency_request* resized = henka_realloc(manager->texture_residency_requests,
+            capacity * sizeof(*resized));
+        if (resized == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+        manager->texture_residency_requests = resized;
+        manager->texture_residency_request_capacity = capacity;
     }
     index = manager->texture_residency_request_count++;
-    manager->texture_residency_request_textures[index] = texture;
-    manager->texture_residency_request_mips[index] = resident_mip_count;
-    manager->texture_residency_request_priorities[index] = priority;
-    manager->texture_residency_request_revisions[index] = texture->content_revision;
+    manager->texture_residency_requests[index] = (henka_texture_residency_request){
+        texture, resident_mip_count, priority, texture->content_revision};
     return HENKA_SUCCESS;
+}
+
+/* Preserve FIFO ties while selecting the strongest pending record. */
+static size_t henka_assets_best_residency_request(const henka_asset_manager* manager)
+{
+    size_t best = 0U;
+    size_t index;
+    for (index = 1U; index < manager->texture_residency_request_count; ++index)
+    {
+        const henka_texture_residency_request* candidate = &manager->texture_residency_requests[index];
+        const henka_texture_residency_request* current = &manager->texture_residency_requests[best];
+        if (candidate->priority > current->priority ||
+            (candidate->priority == current->priority && candidate->mips > current->mips))
+            best = index;
+    }
+    return best;
+}
+
+static henka_texture_residency_request henka_assets_take_residency_request(
+    henka_asset_manager* manager, size_t index)
+{
+    const henka_texture_residency_request request = manager->texture_residency_requests[index];
+    const size_t trailing = manager->texture_residency_request_count - index - 1U;
+    if (trailing != 0U)
+        memmove(&manager->texture_residency_requests[index],
+            &manager->texture_residency_requests[index + 1U],
+            trailing * sizeof(*manager->texture_residency_requests));
+    --manager->texture_residency_request_count;
+    return request;
 }
 
 #if defined(_WIN32)
@@ -2900,26 +2919,23 @@ static henka_result henka_assets_process_texture_residency_requests_async(
             break;
         }
         {
-            size_t request_index = 0U;
+            const henka_texture_residency_request request = henka_assets_take_residency_request(
+                manager, henka_assets_best_residency_request(manager));
             size_t index;
-            henka_texture* texture;
-            uint32_t resident_mip_count;
+            henka_texture* texture = request.texture;
+            uint32_t resident_mip_count = request.mips;
             henka_asset_texture_entry* entry = NULL;
             char* resolved_path = NULL;
             henka_result result;
 
-            for (index = 1U; index < manager->texture_residency_request_count; ++index)
+            if (texture == NULL || texture->content_revision != request.revision)
             {
-                if (manager->texture_residency_request_priorities[index] >
-                        manager->texture_residency_request_priorities[request_index] ||
-                    (manager->texture_residency_request_priorities[index] ==
-                            manager->texture_residency_request_priorities[request_index] &&
-                        manager->texture_residency_request_mips[index] >
-                            manager->texture_residency_request_mips[request_index]))
-                    request_index = index;
+                if (manager->texture_residency_cancelled_requests < UINT64_MAX)
+                    ++manager->texture_residency_cancelled_requests;
+                LeaveCriticalSection((CRITICAL_SECTION*)manager->texture_residency_worker_lock);
+                ++processed;
+                continue;
             }
-            texture = manager->texture_residency_request_textures[request_index];
-            resident_mip_count = manager->texture_residency_request_mips[request_index];
             for (index = 0U; index < manager->texture_count; ++index)
             {
                 if (manager->texture_entries[index].texture == texture)
@@ -2928,22 +2944,6 @@ static henka_result henka_assets_process_texture_residency_requests_async(
                     break;
                 }
             }
-            if (request_index + 1U < manager->texture_residency_request_count)
-            {
-                memmove(&manager->texture_residency_request_textures[request_index],
-                    &manager->texture_residency_request_textures[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_textures[0]));
-                memmove(&manager->texture_residency_request_mips[request_index],
-                    &manager->texture_residency_request_mips[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_mips[0]));
-                memmove(&manager->texture_residency_request_priorities[request_index],
-                    &manager->texture_residency_request_priorities[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_priorities[0]));
-                memmove(&manager->texture_residency_request_revisions[request_index],
-                    &manager->texture_residency_request_revisions[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_revisions[0]));
-            }
-            --manager->texture_residency_request_count;
             if (entry == NULL || texture == NULL || texture->content_revision == 0U)
                 result = HENKA_ERROR_ASSET_SOURCE;
             else
@@ -2999,51 +2999,15 @@ henka_result henka_assets_process_texture_residency_requests(
     while (manager->texture_residency_request_count > 0U &&
         (max_requests == 0U || processed < max_requests))
     {
-        size_t request_index = 0U;
-        size_t index;
-        henka_texture* texture;
-        uint32_t resident_mips;
-        uint64_t request_revision;
+        const henka_texture_residency_request request = henka_assets_take_residency_request(
+            manager, henka_assets_best_residency_request(manager));
+        henka_texture* texture = request.texture;
+        const uint32_t resident_mips = request.mips;
+        const uint64_t request_revision = request.revision;
         uint64_t failed_bytes_before;
         henka_texture_info info;
         henka_result result;
 
-        for (index = 1U; index < manager->texture_residency_request_count; ++index)
-        {
-            if (manager->texture_residency_request_priorities[index] >
-                    manager->texture_residency_request_priorities[request_index] ||
-                (manager->texture_residency_request_priorities[index] ==
-                        manager->texture_residency_request_priorities[request_index] &&
-                    manager->texture_residency_request_mips[index] >
-                        manager->texture_residency_request_mips[request_index]))
-            {
-                request_index = index;
-            }
-        }
-        texture = manager->texture_residency_request_textures[request_index];
-        resident_mips = manager->texture_residency_request_mips[request_index];
-        request_revision = manager->texture_residency_request_revisions[request_index];
-
-        if (request_index + 1U < manager->texture_residency_request_count)
-        {
-            memmove(
-                &manager->texture_residency_request_textures[request_index],
-                &manager->texture_residency_request_textures[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_textures[0]));
-            memmove(
-                &manager->texture_residency_request_mips[request_index],
-                &manager->texture_residency_request_mips[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_mips[0]));
-            memmove(
-                &manager->texture_residency_request_priorities[request_index],
-                &manager->texture_residency_request_priorities[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_priorities[0]));
-            memmove(
-                &manager->texture_residency_request_revisions[request_index],
-                &manager->texture_residency_request_revisions[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_revisions[0]));
-        }
-        --manager->texture_residency_request_count;
         if (texture == NULL || texture->content_revision != request_revision)
         {
             if (manager->texture_residency_cancelled_requests < UINT64_MAX)
@@ -3109,14 +3073,9 @@ henka_result henka_assets_cancel_texture_residency_requests(
     else
         manager->texture_residency_cancelled_requests += (uint64_t)cancelled;
     manager->texture_residency_request_count = 0U;
-    memset(manager->texture_residency_request_textures, 0,
-        sizeof(manager->texture_residency_request_textures));
-    memset(manager->texture_residency_request_mips, 0,
-        sizeof(manager->texture_residency_request_mips));
-    memset(manager->texture_residency_request_priorities, 0,
-        sizeof(manager->texture_residency_request_priorities));
-    memset(manager->texture_residency_request_revisions, 0,
-        sizeof(manager->texture_residency_request_revisions));
+    henka_free(manager->texture_residency_requests);
+    manager->texture_residency_requests = NULL;
+    manager->texture_residency_request_capacity = 0U;
     if (out_cancelled_requests != NULL)
         *out_cancelled_requests = cancelled;
     return HENKA_SUCCESS;
