@@ -85,8 +85,9 @@ henka_result henka_skeleton_write_settings(const henka_skeleton* s,henka_setting
 {
     if (!settings || !skeleton_asset_platform() || !henka_skeleton_validate(s) || !s->count)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
+    henka_skeleton_palette palette={0};
     henka_result r=henka_skeleton_evaluate(s,NULL,&palette);
+    henka_skeleton_palette_destroy(&palette);
     if (r!=HENKA_SUCCESS) return r;
     char count[9];
     skeleton_asset_hex(count,(uint32_t)s->count);count[8]='\0';
@@ -105,6 +106,25 @@ henka_result henka_skeleton_write_settings(const henka_skeleton* s,henka_setting
     return r;
 }
 
+/* Evaluate the complete decoded candidate before replacing an existing
+ * owner. Structural/numeric defects are asset errors; resource failures
+ * remain distinguishable so the caller can recover. */
+static henka_result skeleton_asset_publish(henka_skeleton* candidate,henka_skeleton* out)
+{
+    henka_skeleton_palette palette={0};
+    henka_result r=henka_skeleton_evaluate(candidate,NULL,&palette);
+    henka_skeleton_palette_destroy(&palette);
+    if (r==HENKA_SUCCESS)
+    {
+        henka_skeleton_destroy(out);
+        *out=*candidate;
+        *candidate=(henka_skeleton){0};
+    }
+    else if (r!=HENKA_ERROR_OUT_OF_MEMORY && r!=HENKA_ERROR_LIMIT)
+        r=HENKA_ERROR_ASSET_SOURCE;
+    return r;
+}
+
 henka_result henka_skeleton_read_settings(const henka_settings* settings,henka_skeleton* out)
 {
     if (!settings || !out || !skeleton_asset_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -112,26 +132,30 @@ henka_result henka_skeleton_read_settings(const henka_settings* settings,henka_s
     const char* count=henka_settings_get_string(settings,"skeleton.count",NULL);
     uint32_t n;
     if (!version || strcmp(version,"1")!=0 || !count || strlen(count)!=8U ||
-        !skeleton_asset_unhex(count,&n) || !n || n>HENKA_SKELETON_MAX_BONES)
+        !skeleton_asset_unhex(count,&n) || !n)
         return HENKA_ERROR_ASSET_SOURCE;
     henka_skeleton candidate={0};
-    candidate.count=n;
-    for (size_t i=0U;i<candidate.count;++i)
+    henka_result r=HENKA_SUCCESS;
+    for (size_t i=0U;i<(size_t)n;++i)
     {
         char key[64];
-        if (!skeleton_asset_key(key,sizeof(key),i,"name")) return HENKA_ERROR_LIMIT;
+        henka_skeleton_bone bone={0};
+        if (!skeleton_asset_key(key,sizeof(key),i,"name")) {r=HENKA_ERROR_LIMIT;break;}
         const char* name=henka_settings_get_string(settings,key,NULL);
-        if (!name || strlen(name)>=HENKA_SKELETON_NAME_BYTES) return HENKA_ERROR_ASSET_SOURCE;
-        memcpy(candidate.bones[i].name,name,strlen(name)+1U);
-        if (!skeleton_asset_key(key,sizeof(key),i,"rest")) return HENKA_ERROR_LIMIT;
-        if (!skeleton_asset_parse(henka_settings_get_string(settings,key,NULL),&candidate.bones[i]))
-            return HENKA_ERROR_ASSET_SOURCE;
+        if (!name || strlen(name)>=sizeof(bone.name)) {r=HENKA_ERROR_ASSET_SOURCE;break;}
+        memcpy(bone.name,name,strlen(name)+1U);
+        if (!skeleton_asset_key(key,sizeof(key),i,"rest")) {r=HENKA_ERROR_LIMIT;break;}
+        if (!skeleton_asset_parse(henka_settings_get_string(settings,key,NULL),&bone))
+        {r=HENKA_ERROR_ASSET_SOURCE;break;}
+        /* Do not allocate from the declared count. Grow after receiving
+         * each complete record. Final evaluation checks the entire rig. */
+        r=henka_skeleton_reserve(&candidate,i+1U);
+        if (r!=HENKA_SUCCESS) break;
+        candidate.bones[candidate.count++]=bone;
     }
-    henka_skeleton_palette palette;
-    if (henka_skeleton_evaluate(&candidate,NULL,&palette)!=HENKA_SUCCESS)
-        return HENKA_ERROR_ASSET_SOURCE;
-    *out=candidate;
-    return HENKA_SUCCESS;
+    if (r==HENKA_SUCCESS) r=skeleton_asset_publish(&candidate,out);
+    henka_skeleton_destroy(&candidate);
+    return r;
 }
 
 henka_result henka_skeleton_save_file(const henka_skeleton* s,const char* path)
@@ -163,8 +187,9 @@ henka_result henka_skeleton_write_asset_stream(const henka_skeleton* skeleton, F
     if (!file || !skeleton_asset_platform() || !henka_skeleton_validate(skeleton) ||
         !skeleton->count)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
+    henka_skeleton_palette palette={0};
     henka_result result = henka_skeleton_evaluate(skeleton,NULL,&palette);
+    henka_skeleton_palette_destroy(&palette);
     if (result != HENKA_SUCCESS) return result;
     char word[8];
     skeleton_asset_hex(word,(uint32_t)skeleton->count);
@@ -190,27 +215,28 @@ henka_result henka_skeleton_read_asset_stream(FILE* file, henka_skeleton* out)
     char word[8];
     uint32_t count;
     if (fread(word,1U,sizeof(word),file)!=sizeof(word) ||
-        !skeleton_asset_unhex(word,&count) || !count || count>HENKA_SKELETON_MAX_BONES)
+        !skeleton_asset_unhex(word,&count) || !count)
         return HENKA_ERROR_ASSET_SOURCE;
     henka_skeleton candidate={0};
-    candidate.count=count;
-    for (size_t i=0U;i<candidate.count;++i)
+    henka_result r=HENKA_SUCCESS;
+    for (size_t i=0U;i<(size_t)count;++i)
     {
         uint32_t length;
-        henka_skeleton_bone* bone=&candidate.bones[i];
+        henka_skeleton_bone bone={0};
         char record[SKELETON_RECORD_BYTES];
         if (fread(word,1U,sizeof(word),file)!=sizeof(word) ||
-            !skeleton_asset_unhex(word,&length) || !length || length>=sizeof(bone->name) ||
-            fread(bone->name,1U,length,file)!=length || memchr(bone->name,'\0',length) ||
+            !skeleton_asset_unhex(word,&length) || !length || length>=sizeof(bone.name) ||
+            fread(bone.name,1U,length,file)!=length || memchr(bone.name,'\0',length) ||
             fread(record,1U,sizeof(record)-1U,file)!=sizeof(record)-1U)
-            return HENKA_ERROR_ASSET_SOURCE;
-        bone->name[length]='\0';
+        {r=HENKA_ERROR_ASSET_SOURCE;break;}
+        bone.name[length]='\0';
         record[sizeof(record)-1U]='\0';
-        if (!skeleton_asset_parse(record,bone)) return HENKA_ERROR_ASSET_SOURCE;
+        if (!skeleton_asset_parse(record,&bone)) {r=HENKA_ERROR_ASSET_SOURCE;break;}
+        r=henka_skeleton_reserve(&candidate,i+1U);
+        if (r!=HENKA_SUCCESS) break;
+        candidate.bones[candidate.count++]=bone;
     }
-    henka_skeleton_palette palette;
-    if (henka_skeleton_evaluate(&candidate,NULL,&palette)!=HENKA_SUCCESS)
-        return HENKA_ERROR_ASSET_SOURCE;
-    *out=candidate;
-    return HENKA_SUCCESS;
+    if (r==HENKA_SUCCESS) r=skeleton_asset_publish(&candidate,out);
+    henka_skeleton_destroy(&candidate);
+    return r;
 }

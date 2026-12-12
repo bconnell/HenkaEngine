@@ -43,12 +43,14 @@ henka_result henka_skeletal_clip_create(const henka_skeleton* skeleton,uint32_t 
     if (out) *out=NULL;
     if (!out || !duration || !henka_skeleton_validate(skeleton) || !skeleton->count)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
-    const henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
+    henka_skeleton_palette palette={0};
+    henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
+    henka_skeleton_palette_destroy(&palette);
     if (r!=HENKA_SUCCESS) return r;
     henka_skeletal_clip* clip=henka_calloc(1U,sizeof(*clip));
     if (!clip) return HENKA_ERROR_OUT_OF_MEMORY;
-    clip->skeleton=*skeleton;
+    r=henka_skeleton_clone(skeleton,&clip->skeleton);
+    if (r!=HENKA_SUCCESS) {henka_skeletal_clip_destroy(clip);return r;}
     clip->duration=duration;
     *out=clip;
     return HENKA_SUCCESS;
@@ -58,6 +60,7 @@ void henka_skeletal_clip_destroy(henka_skeletal_clip* clip)
 {
     if (!clip) return;
     henka_free(clip->keys);
+    henka_skeleton_destroy(&clip->skeleton);
     henka_free(clip);
 }
 
@@ -242,7 +245,7 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
         local%=period;
         if (local>duration) local=period-local;
     }
-    henka_skeleton_pose candidate;
+    henka_skeleton_pose candidate={0};
     const henka_result r=henka_skeleton_rest_pose(&clip->skeleton,&candidate);
     if (r!=HENKA_SUCCESS) return r;
     size_t start=0U;
@@ -263,6 +266,7 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
         }
         start=end;
     }
+    henka_skeleton_pose_destroy(out);
     *out=candidate;
     return HENKA_SUCCESS;
 }
@@ -275,14 +279,18 @@ henka_result henka_skeletal_pose_blend(const henka_skeleton* skeleton,
         !henka_skeleton_pose_validate(skeleton,b) || !isfinite(weight) ||
         weight<0.0f || weight>1.0f || (mask?mask_count!=skeleton->count:mask_count!=0U))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_pose candidate=*a;
+    for (size_t i=0U;mask && i<a->count;++i)
+        if (!isfinite(mask[i]) || mask[i]<0.0f || mask[i]>1.0f)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_pose candidate={0};
+    const henka_result r=henka_skeleton_pose_clone(a,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<a->count;++i)
     {
-        if (mask && (!isfinite(mask[i]) || mask[i]<0.0f || mask[i]>1.0f))
-            return HENKA_ERROR_INVALID_ARGUMENT;
         const double t=mask?(double)weight*mask[i]:weight;
         candidate.local[i]=skeletal_mix(a->local[i],b->local[i],t);
     }
+    henka_skeleton_pose_destroy(out);
     *out=candidate;
     return HENKA_SUCCESS;
 }

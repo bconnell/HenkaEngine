@@ -134,7 +134,7 @@ static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
         return HENKA_ERROR_ASSET_SOURCE;
     const uint64_t count=((uint64_t)high<<32U)|low;
     if (count>SIZE_MAX/sizeof(henka_skeletal_key)) return HENKA_ERROR_LIMIT;
-    henka_skeleton rig;
+    henka_skeleton rig={0};
     henka_result result=henka_skeleton_read_asset_stream(file,&rig);
     henka_skeletal_clip* candidate=NULL;
     if (result==HENKA_SUCCESS) result=henka_skeletal_clip_create(&rig,duration,&candidate);
@@ -161,6 +161,7 @@ static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
     }
     if (result==HENKA_SUCCESS && (fgetc(file)!=EOF || ferror(file)))
         result=HENKA_ERROR_ASSET_SOURCE;
+    henka_skeleton_destroy(&rig);
     if (result==HENKA_SUCCESS) *out=candidate;
     else henka_skeletal_clip_destroy(candidate);
     return result;
@@ -200,7 +201,7 @@ static henka_result clip_load_legacy(const char* path,henka_skeletal_clip** out)
     henka_result r=henka_settings_create(&settings);
     if (r==HENKA_SUCCESS) r=henka_settings_load_file(settings,path);
     uint32_t duration=0U,count=0U;
-    henka_skeleton rig;
+    henka_skeleton rig={0};
     if (r==HENKA_SUCCESS)
     {
         const char* version=henka_settings_get_string(settings,"clip.version",NULL);
@@ -225,6 +226,7 @@ static henka_result clip_load_legacy(const char* path,henka_skeletal_clip** out)
         last_bone=key.bone;last_tick=key.tick;
     }
     henka_settings_destroy(settings);
+    henka_skeleton_destroy(&rig);
     if (r!=HENKA_SUCCESS) {henka_skeletal_clip_destroy(candidate);return r;}
     *out=candidate;
     return HENKA_SUCCESS;

@@ -472,12 +472,18 @@ henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
     if (!out || !henka_authoring_mesh_validate(source) || !henka_skeleton_validate(skeleton) ||
         !skeleton->count || !maximum ||
         !henka_authoring_mesh_get_counts(source).vertices) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
+    henka_skeleton_palette palette={0};
     henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
     if (r!=HENKA_SUCCESS) return r;
     henka_skin_binding* binding=henka_calloc(1U,sizeof(*binding));
-    if (!binding) return HENKA_ERROR_OUT_OF_MEMORY;
-    binding->skeleton=*skeleton;
+    if (!binding) {henka_skeleton_palette_destroy(&palette);return HENKA_ERROR_OUT_OF_MEMORY;}
+    r=henka_skeleton_clone(skeleton,&binding->skeleton);
+    if (r!=HENKA_SUCCESS)
+    {
+        henka_skeleton_palette_destroy(&palette);
+        henka_skin_binding_destroy(binding);
+        return r;
+    }
     if (maximum>skeleton->count) maximum=skeleton->count;
     skin_nearest* nearest=NULL;
     if (maximum>SIZE_MAX/sizeof(*nearest)) r=HENKA_ERROR_LIMIT;
@@ -501,6 +507,7 @@ henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
         r=skin_auto_weights(binding,v->position,&palette,maximum,nearest,&binding->weights[i]);
     }
     henka_free(nearest);
+    henka_skeleton_palette_destroy(&palette);
     if (r!=HENKA_SUCCESS) {henka_skin_binding_destroy(binding);return r;}
     skin_spatial_build(binding);
     *out=binding;
@@ -516,6 +523,7 @@ void henka_skin_binding_destroy(henka_skin_binding* binding)
     skin_history_trim(binding,0U);
     henka_free(binding->history);
     henka_free(binding->spatial);
+    henka_skeleton_destroy(&binding->skeleton);
     henka_free(binding);
 }
 
@@ -835,7 +843,7 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
 {
     if (out) *out=NULL;
     if (!binding || !out) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_palette palette;
+    henka_skeleton_palette palette={0};
     henka_result r=henka_skeleton_evaluate(&binding->skeleton,pose,&palette);
     if (r!=HENKA_SUCCESS) return r;
     henka_authoring_mesh* candidate=NULL;
@@ -863,6 +871,7 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
             r=HENKA_ERROR_NUMERIC_RANGE;
         else r=henka_authoring_mesh_set_vertex_position(candidate,id,next);
     }
+    henka_skeleton_palette_destroy(&palette);
     if (r==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate)) r=HENKA_ERROR_INVALID_ARGUMENT;
     if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(candidate);return r;}
     *out=candidate;
@@ -925,28 +934,46 @@ static bool skin_write_rig(FILE* f,const henka_skeleton* rig)
     return true;
 }
 
-static bool skin_read_rig(FILE* f,henka_skeleton* rig)
+static henka_result skin_read_rig(FILE* f,henka_skeleton* rig)
 {
     uint32_t count;
-    if (!skin_read_word(f,&count) || !count || count>HENKA_SKELETON_MAX_BONES) return false;
-    *rig=(henka_skeleton){0};
-    rig->count=count;
-    for (size_t i=0U;i<rig->count;++i)
+    if (!skin_read_word(f,&count) || !count) return HENKA_ERROR_ASSET_SOURCE;
+    henka_skeleton candidate={0};
+    henka_result r=HENKA_SUCCESS;
+    for (size_t i=0U;i<(size_t)count;++i)
     {
-        henka_skeleton_bone* b=&rig->bones[i];
+        henka_skeleton_bone bone={0};
+        henka_skeleton_bone* b=&bone;
         uint32_t n;
         b->rest=henka_transform_identity();
-        if (!skin_read_word(f,&n) || !n || n>=HENKA_SKELETON_NAME_BYTES ||
+        if (!skin_read_word(f,&n) || !n || n>=sizeof(b->name) ||
             fread(b->name,1U,n,f)!=n || memchr(b->name,'\0',n) ||
             !skin_read_word(f,&b->parent) || !skin_read_float(f,&b->length) ||
             !skin_read_float(f,&b->rest.position.x) || !skin_read_float(f,&b->rest.position.y) ||
             !skin_read_float(f,&b->rest.position.z) || !skin_read_float(f,&b->rest.rotation.x) ||
             !skin_read_float(f,&b->rest.rotation.y) || !skin_read_float(f,&b->rest.rotation.z) ||
-            !skin_read_float(f,&b->rest.rotation.w)) return false;
+            !skin_read_float(f,&b->rest.rotation.w))
+        {r=HENKA_ERROR_ASSET_SOURCE;break;}
         b->name[n]='\0';
+        r=henka_skeleton_reserve(&candidate,i+1U);
+        if (r!=HENKA_SUCCESS) break;
+        candidate.bones[candidate.count++]=bone;
     }
-    henka_skeleton_palette palette;
-    return henka_skeleton_evaluate(rig,NULL,&palette)==HENKA_SUCCESS;
+    henka_skeleton_palette palette={0};
+    if (r==HENKA_SUCCESS)
+    {
+        r=henka_skeleton_evaluate(&candidate,NULL,&palette);
+        if (r!=HENKA_SUCCESS && r!=HENKA_ERROR_OUT_OF_MEMORY && r!=HENKA_ERROR_LIMIT)
+            r=HENKA_ERROR_ASSET_SOURCE;
+    }
+    henka_skeleton_palette_destroy(&palette);
+    if (r==HENKA_SUCCESS)
+    {
+        henka_skeleton_destroy(rig);
+        *rig=candidate;
+    }
+    else henka_skeleton_destroy(&candidate);
+    return r;
 }
 
 static bool skin_canonical_weights(const skin_weight_block* w,size_t bones)
@@ -1004,14 +1031,17 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
 {
     char magic[4];
     uint32_t version;
-    henka_skeleton rig;
+    henka_skeleton rig={0};
     if (fread(magic,1U,4U,f)!=4U || memcmp(magic,"HSKN",4U)!=0 ||
-        !skin_read_word(f,&version) || (version!=1U && version!=2U) || !skin_read_rig(f,&rig))
+        !skin_read_word(f,&version) || (version!=1U && version!=2U))
         return HENKA_ERROR_ASSET_SOURCE;
+    henka_result r=skin_read_rig(f,&rig);
+    if (r!=HENKA_SUCCESS) return r;
     henka_skin_binding* candidate=henka_calloc(1U,sizeof(*candidate));
-    if (!candidate) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (!candidate) {henka_skeleton_destroy(&rig);return HENKA_ERROR_OUT_OF_MEMORY;}
     candidate->skeleton=rig;
-    henka_result r=henka_authoring_mesh_read_stream_new(f,false,&candidate->rest);
+    rig=(henka_skeleton){0};
+    r=henka_authoring_mesh_read_stream_new(f,false,&candidate->rest);
     if (r==HENKA_SUCCESS)
     {
         uint32_t count;
@@ -1030,7 +1060,7 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
         if (henka_authoring_mesh_get_vertex_id_at(candidate->rest,i,&expected)!=HENKA_SUCCESS) continue;
         uint32_t id,count;
         if (!skin_read_word(f,&id) || id!=expected || !skin_read_word(f,&count) ||
-            !count || count>rig.count || (version==1U && count>4U))
+            !count || count>candidate->skeleton.count || (version==1U && count>4U))
         {r=HENKA_ERROR_ASSET_SOURCE;break;}
         skin_weight_block* w=NULL;
         r=skin_block_allocate(candidate,count,&w);
@@ -1041,7 +1071,7 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
             if (!skin_read_word(f,&w->values[j].bone) || !skin_read_float(f,&w->values[j].weight))
             {r=HENKA_ERROR_ASSET_SOURCE;break;}
         }
-        if (r==HENKA_SUCCESS && !skin_canonical_weights(w,rig.count))
+        if (r==HENKA_SUCCESS && !skin_canonical_weights(w,candidate->skeleton.count))
             r=HENKA_ERROR_ASSET_SOURCE;
     }
     if (r==HENKA_SUCCESS && (fgetc(f)!=EOF || ferror(f))) r=HENKA_ERROR_ASSET_SOURCE;

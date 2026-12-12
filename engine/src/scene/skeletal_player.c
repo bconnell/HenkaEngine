@@ -52,12 +52,12 @@ static void player_pause_at_end(henka_skeletal_player* player)
 henka_result henka_skeletal_player_sample(const henka_skeletal_player* player,henka_skeleton_pose* out)
 {
     if (!out || !player_valid(player)) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_pose candidate;
+    henka_skeleton_pose candidate={0};
     henka_result r=henka_skeletal_clip_sample(player->active,player->active_phase,
         player->active_mode,&candidate);
     if (r==HENKA_SUCCESS && player->incoming)
     {
-        henka_skeleton_pose incoming;
+        henka_skeleton_pose incoming={0};
         r=henka_skeletal_clip_sample(player->incoming,player->incoming_phase,
             player->incoming_mode,&incoming);
         if (r==HENKA_SUCCESS)
@@ -66,21 +66,22 @@ henka_result henka_skeletal_player_sample(const henka_skeletal_player* player,he
             r=henka_skeletal_pose_blend(henka_skeletal_clip_get_skeleton(player->active),
                 &candidate,&incoming,weight,NULL,0U,&candidate);
         }
+        henka_skeleton_pose_destroy(&incoming);
     }
-    if (r==HENKA_SUCCESS) *out=candidate;
+    if (r==HENKA_SUCCESS)
+    {
+        henka_skeleton_pose_destroy(out);
+        *out=candidate;
+    }
+    else henka_skeleton_pose_destroy(&candidate);
     return r;
 }
 
 static henka_result player_publish(henka_skeletal_player* player,
     const henka_skeletal_player* candidate,henka_skeleton_pose* out)
 {
-    henka_skeleton_pose pose;
-    const henka_result r=henka_skeletal_player_sample(candidate,&pose);
-    if (r==HENKA_SUCCESS)
-    {
-        *player=*candidate;
-        *out=pose;
-    }
+    const henka_result r=henka_skeletal_player_sample(candidate,out);
+    if (r==HENKA_SUCCESS) *player=*candidate;
     return r;
 }
 
