@@ -712,7 +712,7 @@ static bool henka_gltf_parse_accessors(henka_gltf_context* context)
             !henka_gltf_find_member(item, item_end, "type", &type_value, &type_end) ||
             !henka_gltf_read_string(type_value, type_end, type, sizeof(type), NULL)) return false;
         accessor->count = accessor_count;
-        if (accessor->count > HENKA_MAX_MESH_ELEMENTS || (accessor->component_count = henka_gltf_component_count(type, type + strlen(type))) == 0 || henka_gltf_component_size(accessor->component_type) == 0) return false;
+        if ((accessor->component_count = henka_gltf_component_count(type, type + strlen(type))) == 0 || henka_gltf_component_size(accessor->component_type) == 0) return false;
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "bufferView", &value, &value_end) && !henka_gltf_member_int(item, item_end, "bufferView", &accessor->buffer_view)) return false; }
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "byteOffset", &value, &value_end) && !henka_gltf_size_number(value, value_end, &accessor->byte_offset)) return false; }
         if (henka_gltf_find_member(item, item_end, "normalized", &type_value, &type_end) &&
@@ -818,7 +818,9 @@ static bool henka_gltf_read_component(const henka_gltf_context* context, int acc
 static bool henka_gltf_builder_push(henka_gltf_builder* builder, const henka_model_vertex* vertex)
 {
     size_t capacity; henka_model_vertex* vertices;
-    if (builder == NULL || vertex == NULL || builder->count >= HENKA_MAX_MESH_ELEMENTS || !henka_checked_capacity(builder->capacity, builder->count + 1U, 128U, HENKA_MAX_MESH_ELEMENTS, &capacity)) return false;
+    const size_t maximum = henka_checked_u32_element_capacity(sizeof(*vertices));
+    if (builder == NULL || vertex == NULL || builder->count >= maximum ||
+        !henka_checked_capacity(builder->capacity, builder->count + 1U, 128U, maximum, &capacity)) return false;
     if (capacity != builder->capacity)
     {
         vertices = henka_realloc(builder->vertices, capacity * sizeof(*vertices));
@@ -884,11 +886,15 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
     else
     {
         if (index_count < 3U ||
-            !henka_checked_size_multiply(index_count - 2U, 3U, &output_count) ||
-            output_count > HENKA_MAX_MESH_ELEMENTS)
+            !henka_checked_size_multiply(index_count - 2U, 3U, &output_count))
         {
             return false;
         }
+    }
+    if (builder->count > henka_checked_u32_element_capacity(sizeof(*builder->vertices)) ||
+        output_count > henka_checked_u32_element_capacity(sizeof(*builder->vertices)) - builder->count)
+    {
+        return false;
     }
     base_vertex_count = builder->count;
     for (index = 0U; index < output_count; ++index)
@@ -1262,7 +1268,8 @@ static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
-    if (builder.count == 0U || builder.count > HENKA_MAX_MESH_ELEMENTS || builder.count % 3U != 0U)
+    if (builder.count == 0U || builder.count > henka_checked_u32_element_capacity(sizeof(*out_model->vertices)) ||
+        builder.count > henka_checked_u32_element_capacity(sizeof(*out_model->indices)) || builder.count % 3U != 0U)
     {
         henka_free(builder.vertices);
         henka_model_data_destroy(out_model);
