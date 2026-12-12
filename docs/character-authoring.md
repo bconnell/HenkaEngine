@@ -90,3 +90,18 @@ weight; up to 1,024 physical slots are sampled to bound overlay work.
 This is radial painting, not a depth-isolated or geodesic surface brush.
 Concave fan limitations, high-speed stroke interpolation, whole-stroke
 undo/redo, dense surface heatmaps and measured performance remain outstanding.
+
+### Native clip library and crossfade authoring
+
+Each character owns eight lazy clip slots; the selected slot supplies the
+existing timeline, save/load and edit commands. Empty slots allocate nothing.
+Slot switches restore rest geometry before changing ownership selection. Every
+populated slot pins the exact rest rig. A compatible loaded slot can be a
+crossfade target; the current source and incoming clocks advance through the
+existing player, and the editor adopts the incoming slot only after a
+successful visible frame at fade completion. Paused fades retain both clocks
+and pin draft mutations. Resume uses the same cursor, not a restart. Explicit
+cancel restores rest. The slot list, target slot, fade duration and transition
+progress are exposed in the native panel. This is a bounded session library
+with individual clip files, not a persisted transition graph or full character
+package. Native build, runtime and graphical acceptance remain pending.
