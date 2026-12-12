@@ -6,8 +6,10 @@
 #include <math.h>
 
 #include <henka/core.h>
+#include <henka/camera.h>
 #include <henka/scene.h>
 #include <henka/scene_document.h>
+#include <henka/scene2d_runtime.h>
 
 #include "../engine/src/core/memory_internal.h"
 
@@ -1961,10 +1963,15 @@ static bool test_scene_document_sprite2d(void)
     henka_scene_document_object o = henka_scene_document_object_default();
     henka_scene_document_object actual;
     henka_scene_sprite2d sprite;
+    henka_camera camera = henka_camera_create_perspective(
+        55.0f * 0.017453292519943295f, 1000.0f / 720.0f, 0.1f, 100.0f);
     bool equal = false;
     bool ok = false;
     if (henka_scene_document_create(&d) != HENKA_SUCCESS ||
         henka_scene_document_create(&loaded) != HENKA_SUCCESS ||
+        henka_camera2d_configure(&camera, (henka_camera2d_viewport){1000, 720},
+            (henka_vec2){0.0f, 0.0f}, 6.0f) != HENKA_SUCCESS ||
+        henka_scene_document_set_camera(d, &camera) != HENKA_SUCCESS ||
         henka_scene_document_add_object(d, &o, &id) != HENKA_SUCCESS ||
         henka_scene_document_save_file(d, ".", path) != HENKA_SUCCESS ||
         !test_scene_document_write_v16_or_v17_fixture(path, legacy, 19U) ||
@@ -2179,10 +2186,16 @@ static bool test_scene_document_player2d(void)
 {
     const char* path="build/test_tmp/player2d_v23.hscene";
     const char* legacy="build/test_tmp/player2d_v22.hscene";
+    const char* runtime_path="build/test_tmp/player2d_runtime.hscene";
     henka_scene_document* d=NULL;
     henka_scene_document* loaded=NULL;
+    henka_scene_document* runtime=NULL;
     henka_scene_document_object o=henka_scene_document_object_default(),actual;
+    henka_scene_document_object runtime_object;
     henka_scene_document_id id=0U;
+    henka_camera camera=henka_camera_create_perspective(
+        55.0f*0.017453292519943295f,1000.0f/720.0f,0.1f,100.0f);
+    const char* failure_stage="base scene and legacy v22";
     bool equal=false,ok=false;
     o.sprite2d.enabled=true;
     o.sprite2d.descriptor=henka_texture_descriptor_default_color();
@@ -2197,6 +2210,7 @@ static bool test_scene_document_player2d(void)
         henka_scene_document_load_file(loaded,".",legacy)!=HENKA_SUCCESS ||
         henka_scene_document_get_object(loaded,id,&actual)!=HENKA_SUCCESS || actual.player2d.enabled ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    failure_stage="Player2D persistence and legacy v22 rejection";
     o.player2d.enabled=true;o.player2d.follow_camera=true;
     o.player2d.controller=(henka_controller2d_config){HENKA_CONTROLLER2D_PLATFORMER,{0.25f,0.4f},5,30,18,7,25,3,6,8};
     o.player2d.initial_state=UINT64_MAX;
@@ -2212,12 +2226,33 @@ static bool test_scene_document_player2d(void)
         !test_scene_document_write_v16_or_v17_fixture(path,legacy,22U) ||
         henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
+    /* Emit a self-contained runtime scene without an optional animation-graph dependency. */
+    failure_stage="runtime document creation";
+    if (henka_scene_document_create(&runtime)!=HENKA_SUCCESS) goto cleanup;
+    failure_stage="runtime document copy";
+    if (henka_scene_document_copy(runtime,d)!=HENKA_SUCCESS) goto cleanup;
+    failure_stage="runtime camera configuration";
+    if (henka_camera2d_configure(&camera,(henka_camera2d_viewport){1000,720},(henka_vec2){0,0},6.0f)!=HENKA_SUCCESS) goto cleanup;
+    failure_stage="runtime camera assignment";
+    if (henka_scene_document_set_camera(runtime,&camera)!=HENKA_SUCCESS) goto cleanup;
+    failure_stage="runtime player retrieval";
+    if (henka_scene_document_get_object(runtime,id,&runtime_object)!=HENKA_SUCCESS) goto cleanup;
+    runtime_object.player2d.animation_path[0]='\0';
+    runtime_object.player2d.initial_state=0U;
+    failure_stage="runtime player validation";
+    if (henka_scene_document_set_object(runtime,&runtime_object)!=HENKA_SUCCESS) goto cleanup;
+    failure_stage="runtime fixture persistence";
+    if (henka_scene_document_save_file(runtime,".",runtime_path)!=HENKA_SUCCESS) goto cleanup;
+    henka_scene_document_destroy(runtime);
+    runtime=NULL;
     /* Existing player payloads still load without a camera profile. */
+    failure_stage="legacy v23 without camera profile";
     if (!test_scene_document_write_v16_or_v17_fixture(path,legacy,23U) ||
         henka_scene_document_load_file(loaded,".",legacy)!=HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
     o.player2d.camera_profile_enabled=true;
     o.player2d.camera_profile=(henka_camera2d_profile){{{1,2},0.3f,4},true,true,{{-10,-20},{10,20}},32,2};
+    failure_stage="camera-profile persistence and rejection";
     if (henka_scene_document_set_object(d,&o)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
         henka_scene_document_load_file(loaded,".",path)!=HENKA_SUCCESS ||
@@ -2228,6 +2263,7 @@ static bool test_scene_document_player2d(void)
         henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS ||
         henka_scene_document_content_equal(d,loaded,&equal)!=HENKA_SUCCESS || !equal) goto cleanup;
     actual=o;actual.player2d.camera_profile.follow.responsiveness=-1;
+    failure_stage="invalid Player2D and parallax values";
     if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     actual=o;actual.parallax2d_enabled=true;actual.parallax2d_factor=(henka_vec2){0.5f,1};
     if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
@@ -2245,6 +2281,7 @@ static bool test_scene_document_player2d(void)
         actual.player2d.enabled || actual.player2d.animation_path[0] || actual.player2d.initial_state)
         goto cleanup;
     actual.parallax2d_enabled=true;actual.parallax2d_factor=(henka_vec2){0,2};
+    failure_stage="disabled-player cleanup and parallax round trip";
     actual.parallax2d_repeat_x=true;actual.parallax2d_repeat_y=true;
     if (henka_scene_document_set_object(d,&actual)!=HENKA_SUCCESS ||
         henka_scene_document_save_file(d,".",path)!=HENKA_SUCCESS ||
@@ -2259,7 +2296,8 @@ static bool test_scene_document_player2d(void)
     if (henka_scene_document_set_object(d,&actual)==HENKA_SUCCESS) goto cleanup;
     ok=true;
 cleanup:
-    henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
+    if (!ok) fprintf(stderr,"player2d document regression failed during %s\n",failure_stage);
+    henka_scene_document_destroy(runtime);henka_scene_document_destroy(loaded);henka_scene_document_destroy(d);
     return ok;
 }
 

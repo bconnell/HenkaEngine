@@ -12,6 +12,7 @@
 typedef struct star_preview_options {
     const char* root;
     const char* path;
+    const char* capture_path;
     double tt,ut1,latitude,longitude;
     uint32_t frames;
     float magnitude,flux_scale;
@@ -35,7 +36,7 @@ static inline bool star_preview_date_valid(const star_preview_options* o)
 /* C numeric locale is selected by the standalone tool, not by the engine. */
 static inline bool star_preview_parse(int argc,char* const* argv,star_preview_options* out)
 {
-    if (!out || !argv || argc<7 || argc>18) return false;
+    if (!out || !argv || argc<7 || argc>20) return false;
     for (int i=1;i<argc;++i) if (!argv[i] || !*argv[i]) return false;
     star_preview_options next={0};
     next.root=argv[1];next.path=argv[2];
@@ -45,7 +46,7 @@ static inline bool star_preview_parse(int argc,char* const* argv,star_preview_op
     if (!csv_number(argv[3],&next.tt) || !csv_number(argv[4],&next.ut1) ||
         !csv_number(argv[5],&next.latitude) || !csv_number(argv[6],&next.longitude) ||
         !star_preview_date_valid(&next)) return false;
-    bool magnitude_set=false,flux_set=false;
+    bool magnitude_set=false,flux_set=false,capture_set=false;
     for (int i=7;i<argc;)
     {
         if (strcmp(argv[i],"--frames")==0)
@@ -53,6 +54,11 @@ static inline bool star_preview_parse(int argc,char* const* argv,star_preview_op
             uint64_t frames;
             if (next.frames || i+1>=argc || strlen(argv[i+1])>6U || !csv_id(argv[i+1],&frames) || frames>100000U) return false;
             next.frames=(uint32_t)frames;i+=2;
+        }
+        else if (strcmp(argv[i],"--capture")==0)
+        {
+            if (capture_set || i+1>=argc || !argv[i+1][0] || strncmp(argv[i+1],"--",2U)==0) return false;
+            next.capture_path=argv[i+1];capture_set=true;i+=2;
         }
         else if (strcmp(argv[i],"--magnitude")==0)
         {
@@ -79,6 +85,7 @@ static inline bool star_preview_parse(int argc,char* const* argv,star_preview_op
         }
         else return false;
     }
+    if (capture_set && next.frames==0U) return false;
     *out=next;return true;
 }
 

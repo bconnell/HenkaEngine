@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. Saves use v20 format.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v27, applying versioned defaults for fields absent from HSCN v1-v26 files. Current saves use v27 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v20 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v27 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source

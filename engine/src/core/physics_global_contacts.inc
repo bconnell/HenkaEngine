@@ -1,8 +1,7 @@
 /* Shared final-pose contact convergence for advanced shape worlds.
- * Impact response still runs inside time-resolved CCD. Scratch storage
- * is allocated only for actual solid pairs and released on every path.
- * Fixed ceilings bound memory and work before any velocity publication. */
-#define PHYSICS_GLOBAL_MAX_PAIRS 256U
+ * Impact response still runs inside time-resolved CCD. The pair workspace
+ * is world-owned reusable scratch, sized to the observed dynamic contacts;
+ * it is never part of candidate state or published simulation authority. */
 
 typedef struct physics_global_contact
 {
@@ -120,9 +119,11 @@ static henka_result physics_global_iterate(henka_physics_world* world,double dt,
     return HENKA_SUCCESS;
 }
 
-static henka_result physics_global_contacts_solve(henka_physics_world* world,double dt,size_t* budget)
+static henka_result physics_global_contacts_solve(henka_physics_world* world,
+    henka_physics_world* scratch_owner,double dt,size_t* budget)
 {
     size_t count=0;
+    if (!world || !scratch_owner) return HENKA_ERROR_INVALID_ARGUMENT;
     for (size_t i=0;i<world->contact_count;++i)
     {
         const henka_physics_contact* c=&world->contacts[i];
@@ -131,11 +132,14 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         const henka_physics_body_record* b=henka_physics_find_body_const(world,c->body_b);
         if (!a || !b) return HENKA_ERROR_INVALID_STATE;
         if (henka_physics_inverse_mass(&a->state)+henka_physics_inverse_mass(&b->state)<=0) continue;
-        if (++count>PHYSICS_GLOBAL_MAX_PAIRS) return HENKA_ERROR_LIMIT;
+        if (!henka_checked_size_add(count,1U,&count)) return HENKA_ERROR_OUT_OF_MEMORY;
     }
     if (!count) return HENKA_SUCCESS;
-    physics_global_contact* pairs=henka_calloc(count,sizeof(*pairs));
-    if (!pairs) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (!henka_physics_reserve((void**)&scratch_owner->global_contact_scratch,
+        sizeof(*scratch_owner->global_contact_scratch),
+        &scratch_owner->global_contact_scratch_capacity,count))
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    physics_global_contact* pairs=scratch_owner->global_contact_scratch;
     size_t used=0;
     henka_result result=HENKA_SUCCESS;
     for (size_t i=0;i<world->contact_count && result==HENKA_SUCCESS;++i)
@@ -145,9 +149,13 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         const henka_physics_body_record* a=henka_physics_find_body_const(world,c->body_a);
         const henka_physics_body_record* b=henka_physics_find_body_const(world,c->body_b);
         if (henka_physics_inverse_mass(&a->state)+henka_physics_inverse_mass(&b->state)<=0) continue;
-        result=physics_global_prepare(world,c,budget,&pairs[used++]);
+        memset(&pairs[used],0,sizeof(pairs[used]));
+        result=physics_global_prepare(world,c,budget,&pairs[used]);
+        ++used;
     }
     if (result==HENKA_SUCCESS) result=physics_global_iterate(world,dt,pairs,used);
-    henka_free(pairs);
+    /* Pair records borrow candidate body addresses. Clear even partially
+     * prepared records before the candidate can be committed or released. */
+    memset(pairs,0,used*sizeof(*pairs));
     return result;
 }

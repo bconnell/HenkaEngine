@@ -326,7 +326,6 @@ static henka_result physics_joint_rows(henka_physics_world* w,const henka_physic
 
 static henka_result physics_joint_solve(henka_physics_world* w,double dt)
 {
-    if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
         for (size_t i=0;i<w->joint_count;++i)
         {

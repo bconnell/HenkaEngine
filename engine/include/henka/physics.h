@@ -332,6 +332,8 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world);
  * unconverged fixed step without publishing any candidate state.
  * Swept contacts are observed by the existing event history; the contact
  * array describes the final pose, including touching primitive pairs. */
+/* Retained as a source-compatibility constant. CCD traversal storage grows
+ * with world capacity; this value is not an enforced body-slot limit. */
 #define HENKA_PHYSICS_CCD_MAX_BODY_SLOTS 256U
 #define HENKA_PHYSICS_CCD_MAX_IMPACTS 32U
 #define HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS 262144U

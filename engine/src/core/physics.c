@@ -32,6 +32,9 @@ typedef struct henka_physics_pair
     henka_physics_contact contact;
 } henka_physics_pair;
 
+struct physics_global_contact;
+struct physics_traversal_tick;
+
 struct henka_physics_world
 {
     henka_physics_body_record* bodies;
@@ -58,6 +61,11 @@ struct henka_physics_world
     henka_physics_event* events;
     size_t event_count;
     size_t event_capacity;
+    struct physics_global_contact* global_contact_scratch;
+    size_t global_contact_scratch_capacity;
+    /* Reusable workspace owned by the live world. Candidate copies never own it. */
+    struct physics_traversal_tick* ccd_traversal_scratch;
+    size_t ccd_traversal_scratch_capacity;
 };
 
 static void henka_physics_release_body_owned_data(
@@ -879,11 +887,17 @@ static const henka_physics_body_record* henka_physics_find_body_const(const henk
 static bool henka_physics_reserve(void** values, size_t element_size, size_t* capacity, size_t required)
 {
     size_t allocation_size;
+    size_t maximum_capacity;
     size_t next_capacity;
     void* resized;
 
-    if (values == NULL || capacity == NULL || element_size == 0U ||
-        !henka_checked_capacity(*capacity, required, 8U, HENKA_MAX_PHYSICS_ITEMS, &next_capacity) ||
+    if (values == NULL || capacity == NULL || element_size == 0U)
+    {
+        return false;
+    }
+
+    maximum_capacity = SIZE_MAX / element_size;
+    if (!henka_checked_capacity(*capacity, required, 8U, maximum_capacity, &next_capacity) ||
         !henka_checked_size_multiply(element_size, next_capacity, &allocation_size))
     {
         return false;
@@ -3495,7 +3509,6 @@ henka_result henka_physics_world_sweep_body(const henka_physics_world* w,
     physics_ccd_shape primitive;
     if (!a) return HENKA_ERROR_INVALID_ARGUMENT;
     if (a->state.collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX && a->state.collider.shape!=HENKA_PHYSICS_SHAPE_COMPOUND && !physics_ccd_primitive(&a->state,&primitive)) return HENKA_ERROR_INVALID_STATE;
-    if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     henka_physics_sweep_hit best={0};
     size_t budget=HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS;
     for (size_t i=0;i<w->body_capacity;++i)
@@ -3635,7 +3648,6 @@ static henka_result physics_coupled_impact_solve(henka_physics_world* world,doub
 static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
 {
     const double dt=remaining;
-    if (w->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     size_t angular_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
     for (unsigned impact=0;remaining>0;++impact)
     {
@@ -3831,6 +3843,10 @@ static henka_result henka_physics_prepare_candidate(
     candidate->events = NULL;
     candidate->event_count = 0U;
     candidate->event_capacity = 0U;
+    candidate->global_contact_scratch = NULL;
+    candidate->global_contact_scratch_capacity = 0U;
+    candidate->ccd_traversal_scratch = NULL;
+    candidate->ccd_traversal_scratch_capacity = 0U;
 
     if (world->body_capacity > 0U)
     {
@@ -4012,7 +4028,6 @@ static henka_result physics_coupled_contact_rows(henka_physics_world* world,doub
     for (size_t i=0;i<count;++i)
         if (!contacts[i].is_trigger) {solid=true;break;}
     if (!solid) return HENKA_SUCCESS;
-    if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     /* Only constraints witnessed at the current candidate pose participate.
      * Never replay earlier swept observations as persistent contacts. */
     for (unsigned iteration=0;iteration<HENKA_PHYSICS_JOINT_ITERATIONS;++iteration)
@@ -4055,6 +4070,7 @@ static henka_result physics_coupled_velocity_solve(henka_physics_world* world,do
 
 static henka_result henka_physics_simulate_candidate(
     henka_physics_world* world,
+    henka_physics_world* scratch_owner,
     float delta_seconds)
 {
     size_t index;
@@ -4201,8 +4217,29 @@ static henka_result henka_physics_simulate_candidate(
     const bool global_contacts=physics_global_contacts_enabled(world);
     if (world->continuous_collision)
     {
-        if (world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
-        physics_traversal_tick traversal[HENKA_PHYSICS_CCD_MAX_BODY_SLOTS]={0};
+        physics_traversal_tick* traversal=NULL;
+        size_t traversal_bytes=0U;
+        if (world->body_capacity>0U)
+        {
+            if (scratch_owner==NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+            if (!henka_checked_size_multiply(
+                    world->body_capacity,
+                    sizeof(*traversal),
+                    &traversal_bytes))
+            {
+                return HENKA_ERROR_OUT_OF_MEMORY;
+            }
+            if (!henka_physics_reserve(
+                    (void**)&scratch_owner->ccd_traversal_scratch,
+                    sizeof(*scratch_owner->ccd_traversal_scratch),
+                    &scratch_owner->ccd_traversal_scratch_capacity,
+                    world->body_capacity))
+            {
+                return HENKA_ERROR_OUT_OF_MEMORY;
+            }
+            traversal=(physics_traversal_tick*)scratch_owner->ccd_traversal_scratch;
+            memset(traversal,0,traversal_bytes);
+        }
         henka_result result=physics_traversal_begin(world,delta_seconds,&triangle_budget,traversal);
         if (result!=HENKA_SUCCESS) return result;
         result=physics_ccd_move(world,delta_seconds,&triangle_budget);
@@ -4293,7 +4330,7 @@ static henka_result henka_physics_simulate_candidate(
     }
     {
         const henka_result coupled=global_contacts?
-            physics_global_contacts_solve(world,delta_seconds,&triangle_budget):
+            physics_global_contacts_solve(world,scratch_owner,delta_seconds,&triangle_budget):
             physics_coupled_velocity_solve(world,delta_seconds);
         if (coupled!=HENKA_SUCCESS) return coupled;
     }
@@ -4381,6 +4418,7 @@ static henka_result henka_physics_substep(
 
     result = henka_physics_simulate_candidate(
         &candidate,
+        world,
         delta_seconds);
     if (result != HENKA_SUCCESS)
     {
@@ -4558,6 +4596,8 @@ void henka_physics_world_destroy(henka_physics_world* world)
     henka_free(world->current_pairs);
     henka_free(world->previous_pairs);
     henka_free(world->events);
+    henka_free(world->global_contact_scratch);
+    henka_free(world->ccd_traversal_scratch);
     henka_free(world);
 }
 
@@ -4654,8 +4694,6 @@ henka_result henka_physics_body_create(
         }
     }
 
-    if (world->continuous_collision && index>=HENKA_PHYSICS_CCD_MAX_BODY_SLOTS)
-        return HENKA_ERROR_LIMIT;
     old_capacity = world->body_capacity;
     if (index == world->body_capacity)
     {
@@ -5365,7 +5403,6 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world)
 henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled)
 {
     if (!world) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (enabled && world->body_capacity>HENKA_PHYSICS_CCD_MAX_BODY_SLOTS) return HENKA_ERROR_LIMIT;
     world->continuous_collision=enabled;
     if (!enabled) world->angular_collision=false;
     return HENKA_SUCCESS;

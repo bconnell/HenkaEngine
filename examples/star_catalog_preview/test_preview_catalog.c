@@ -5,7 +5,11 @@ int main(void)
 {
     const char* path="catalog-preview-regression.hstr";
     char* args[]={"preview",".","catalog-preview-regression.hstr","2451545","2451545","0","0","--frames","100000"};
+    char* capture_args[]={"preview",".","catalog.hstr","2451545","2451545","0","0","--frames","2","--capture","preview.bmp"};
+    char* no_frames_capture_args[]={"preview",".","catalog.hstr","2451545","2451545","0","0","--capture","preview.bmp"};
+    char* duplicate_capture_args[]={"preview",".","catalog.hstr","2451545","2451545","0","0","--frames","2","--capture","preview.bmp","--capture","other.bmp"};
     star_preview_options options={0};
+    star_preview_options capture_options={0};
     star_preview_catalog cached={0},replacement={0};
     bool owns=false;
     int result=1;
@@ -13,6 +17,14 @@ int main(void)
     CHECK(star_preview_parse(9,args,&options) && options.frames==100000U);
     args[8]="100001";CHECK(!star_preview_parse(9,args,&options) && options.frames==100000U);
     args[8]="0";CHECK(!star_preview_parse(9,args,&options));
+    CHECK(star_preview_parse(11,capture_args,&capture_options) && capture_options.frames==2U &&
+        strcmp(capture_options.capture_path,"preview.bmp")==0);
+    CHECK(!star_preview_parse(9,no_frames_capture_args,&capture_options) && capture_options.frames==2U &&
+        strcmp(capture_options.capture_path,"preview.bmp")==0);
+    CHECK(!star_preview_parse(13,duplicate_capture_args,&capture_options) && capture_options.frames==2U &&
+        strcmp(capture_options.capture_path,"preview.bmp")==0);
+    CHECK(!star_preview_parse(10,capture_args,&capture_options) && capture_options.frames==2U &&
+        strcmp(capture_options.capture_path,"preview.bmp")==0);
     args[3]="NaN";CHECK(!star_preview_parse(7,args,&options));
     args[3]="2451545";args[5]="91";CHECK(!star_preview_parse(7,args,&options));
     args[5]="0";CHECK(star_preview_parse(7,args,&options) && options.frames==0U);

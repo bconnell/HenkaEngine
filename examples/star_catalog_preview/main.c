@@ -12,6 +12,7 @@ typedef struct catalog_preview {
     henka_camera camera;
     henka_result failure;
     uint32_t submitted;
+    bool capture_requested;
 } catalog_preview;
 
 static void observation_status(const star_preview_options* o,size_t projected)
@@ -137,6 +138,18 @@ static void update(henka_engine* engine,double elapsed,void* data)
     (void)elapsed;
     if (s->options.frames && s->submitted==s->options.frames)
     {
+        if (s->options.capture_path && !s->capture_requested)
+        {
+            const henka_result capture_result=henka_engine_request_frame_capture(engine,s->options.capture_path);
+            if (capture_result!=HENKA_SUCCESS)
+            {
+                s->failure=capture_result;
+                henka_engine_request_exit(engine);
+                return;
+            }
+            s->capture_requested=true;
+            return;
+        }
         henka_engine_request_exit(engine);return;
     }
     int w,h;
@@ -182,7 +195,7 @@ int main(int argc,char** argv)
     catalog_preview s={0};
     if (!setlocale(LC_NUMERIC,"C") || !star_preview_parse(argc,argv,&s.options))
     {
-        fputs("Usage: henka_star_catalog_preview <root> <catalog.hstr> <TT-JD> <UT1-JD> <latitude> <east-longitude> [--frames N] [--magnitude N] [--flux N] [--atmosphere depth fade visibility] [--twilight]\n",stderr);
+        fputs("Usage: henka_star_catalog_preview <root> <catalog.hstr> <TT-JD> <UT1-JD> <latitude> <east-longitude> [--frames N] [--capture BMP_PATH] [--magnitude N] [--flux N] [--atmosphere depth fade visibility] [--twilight]\n",stderr);
         return 2;
     }
     s.initial_options=s.options;

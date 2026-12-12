@@ -3350,12 +3350,19 @@ static void henka_test_physics_global_contact_convergence(void)
     }
 }
 
-/* More than 256 solid pairs must reject the entire candidate rather
- * than silently drop constraints or publish a partially solved world. */
-static void henka_test_physics_global_contact_limit(void)
+/* A modest dense scene grows the world-owned solver workspace past its old
+ * ceiling, rejects an injected workspace allocation failure atomically,
+ * and reuses the grown storage on the next 276-pair step. */
+static void henka_test_physics_global_contact_capacity(void)
 {
     henka_physics_world* w=NULL;
     henka_physics_body_id ids[24];
+    henka_physics_body_state initial[24];
+    henka_physics_body_state state;
+    henka_result result;
+    size_t allocation_baseline=henka_memory_get_allocation_count();
+    size_t allocations_before_failure;
+    size_t count=0U;
     HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
     henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
@@ -3363,20 +3370,160 @@ static void henka_test_physics_global_contact_limit(void)
     desc.material=(henka_physics_material){0,0,0,0,0};
     desc.linear_velocity.x=1;
     for (size_t i=0;i<24U;++i)
+    {
         HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&ids[i])==HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_ERROR_LIMIT);
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[i],&initial[i])==HENKA_SUCCESS);
+    }
+
+    /* For this fixture, the growing global-pair workspace is the only
+     * per-step allocation larger than 128 KiB. Its injected failure must
+     * leave all authoritative body, contact, and event state untouched. */
+    allocations_before_failure=henka_memory_get_allocation_count();
+    henka_memory_test_fail_larger_than(128U*1024U);
+    result=henka_physics_world_step_fixed(w);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(result==HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocations_before_failure);
     for (size_t i=0;i<24U;++i)
     {
-        henka_physics_body_state state;
         HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[i],&state)==HENKA_SUCCESS);
-        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.transform.position.x,0,0.000001f);
-        HENKA_TEST_ASSERT_FLOAT_CLOSE(state.linear_velocity.x,1,0.000001f);
-        HENKA_TEST_ASSERT(!state.colliding);
+        HENKA_TEST_ASSERT(state.id==initial[i].id);
+        HENKA_TEST_ASSERT(state.type==initial[i].type);
+        HENKA_TEST_ASSERT(memcmp(&state.transform,&initial[i].transform,
+            sizeof(state.transform))==0);
+        HENKA_TEST_ASSERT(memcmp(&state.initial_transform,&initial[i].initial_transform,
+            sizeof(state.initial_transform))==0);
+        HENKA_TEST_ASSERT(state.mass==initial[i].mass);
+        HENKA_TEST_ASSERT(memcmp(&state.linear_velocity,&initial[i].linear_velocity,
+            sizeof(state.linear_velocity))==0);
+        HENKA_TEST_ASSERT(memcmp(&state.angular_velocity,&initial[i].angular_velocity,
+            sizeof(state.angular_velocity))==0);
+        HENKA_TEST_ASSERT(state.colliding==initial[i].colliding);
+        HENKA_TEST_ASSERT(state.grounded==initial[i].grounded);
     }
-    size_t count=99U;
     (void)henka_physics_world_get_contacts(w,&count);
     HENKA_TEST_ASSERT(count==0U);
+    (void)henka_physics_world_get_events(w,&count);
+    HENKA_TEST_ASSERT(count==0U);
+
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    for (size_t i=0;i<24U;++i)
+    {
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[i],&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_test_physics_float_is_finite(state.transform.position.x));
+        HENKA_TEST_ASSERT(henka_test_physics_float_is_finite(state.transform.position.y));
+        HENKA_TEST_ASSERT(henka_test_physics_float_is_finite(state.transform.position.z));
+        HENKA_TEST_ASSERT(henka_test_physics_float_is_finite(state.linear_velocity.x));
+        HENKA_TEST_ASSERT(state.colliding);
+    }
+    HENKA_TEST_ASSERT(henka_physics_world_get_contacts(w,&count)!=NULL);
+    HENKA_TEST_ASSERT(count==276U);
+
+    /* Recreate the same dense contact set through the public body transform
+     * path. A second large-allocation fault must not fire: the solver uses
+     * the scratch capacity established by the preceding successful step. */
+    for (size_t i=0;i<24U;++i)
+        HENKA_TEST_ASSERT(henka_physics_body_set_transform(
+            w,ids[i],desc.transform,true)==HENKA_SUCCESS);
+    henka_memory_test_fail_larger_than(128U*1024U);
+    result=henka_physics_world_step_fixed(w);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(result==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_get_contacts(w,&count)!=NULL);
+    HENKA_TEST_ASSERT(count==276U);
+
     henka_physics_world_destroy(w);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocation_baseline);
+}
+
+/* Continuous collision traversal grows with the world's actual body capacity.
+ * A failed first workspace allocation must leave the live world unchanged,
+ * and a later step must reuse the successfully published storage. */
+static void henka_test_physics_ccd_traversal_capacity(void)
+{
+    enum { BODY_COUNT=257 };
+    henka_physics_world* w=NULL;
+    henka_physics_body_id ids[BODY_COUNT];
+    henka_physics_body_state initial[BODY_COUNT];
+    henka_physics_body_state state;
+    const size_t allocation_baseline=henka_memory_get_allocation_count();
+    size_t allocations_before_failure=0U;
+    size_t count=0U;
+
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    for (size_t i=0U;i<BODY_COUNT;++i)
+    {
+        henka_physics_body_desc desc=henka_test_physics_body(
+            HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_sphere(0.25f),
+            (henka_vec3){(float)i*3.0f,0,0});
+        const henka_result create_result=henka_physics_body_create(w,&desc,&ids[i]);
+        if (create_result!=HENKA_SUCCESS)
+        {
+            henka_physics_world_destroy(w);
+            HENKA_TEST_ASSERT(create_result==HENKA_SUCCESS);
+            return;
+        }
+        const henka_result state_result=henka_physics_body_get_state(w,ids[i],&initial[i]);
+        if (state_result!=HENKA_SUCCESS)
+        {
+            henka_physics_world_destroy(w);
+            HENKA_TEST_ASSERT(state_result==HENKA_SUCCESS);
+            return;
+        }
+        if (i==0U)
+        {
+            const henka_result enable_result=henka_physics_world_set_continuous_collision(w,true);
+            if (enable_result!=HENKA_SUCCESS)
+            {
+                henka_physics_world_destroy(w);
+                HENKA_TEST_ASSERT(enable_result==HENKA_SUCCESS);
+                return;
+            }
+        }
+    }
+    HENKA_TEST_ASSERT(henka_physics_world_get_body_count(w)==BODY_COUNT);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_set_continuous_collision(w,true)==HENKA_SUCCESS);
+    allocations_before_failure=henka_memory_get_allocation_count();
+
+    /* Candidate body copy is the first allocation; the CCD traversal buffer
+     * is the next. Fail that growth and compare the complete public body
+     * state plus contact/event collections before allowing a retry. */
+    henka_memory_test_fail_after(1U);
+    const henka_result failed_step=henka_physics_world_step_fixed(w);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed_step==HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocations_before_failure);
+    for (size_t i=0U;i<BODY_COUNT;++i)
+    {
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[i],&state)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(memcmp(&state,&initial[i],sizeof(state))==0);
+    }
+    (void)henka_physics_world_get_contacts(w,&count);
+    HENKA_TEST_ASSERT(count==0U);
+    (void)henka_physics_world_get_events(w,&count);
+    HENKA_TEST_ASSERT(count==0U);
+
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[BODY_COUNT-1U],&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(state.id==initial[BODY_COUNT-1U].id);
+    HENKA_TEST_ASSERT(memcmp(&state.transform,&initial[BODY_COUNT-1U].transform,
+        sizeof(state.transform))==0);
+
+    /* After one successful growth, only the candidate body copy is needed on
+     * this empty-contact step. A second allocation would be the old per-step
+     * traversal allocation and must fail this reuse check. */
+    henka_memory_test_fail_after(1U);
+    const henka_result reused_step=henka_physics_world_step_fixed(w);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(reused_step==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ids[BODY_COUNT-1U],&state)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(state.id==initial[BODY_COUNT-1U].id);
+
+    henka_physics_world_destroy(w);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocation_baseline);
 }
 
 static void henka_test_physics_compound_support_patch(void)
@@ -3722,7 +3869,8 @@ void henka_test_physics(void)
     henka_test_physics_oriented_box();
     henka_test_physics_contact_patch();
     henka_test_physics_global_contact_convergence();
-    henka_test_physics_global_contact_limit();
+    henka_test_physics_global_contact_capacity();
+    henka_test_physics_ccd_traversal_capacity();
     henka_test_physics_compound_support_patch();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();

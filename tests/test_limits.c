@@ -25,6 +25,13 @@ void henka_test_limits(void)
     HENKA_TEST_ASSERT(henka_checked_capacity(16U, 16U, 8U, 64U, &capacity));
     HENKA_TEST_ASSERT(capacity == 16U);
     HENKA_TEST_ASSERT(!henka_checked_capacity(32U, 65U, 8U, 64U, &capacity));
+    HENKA_TEST_ASSERT(henka_checked_capacity(
+        (size_t)1048576U,
+        (size_t)1048577U,
+        8U,
+        SIZE_MAX,
+        &capacity));
+    HENKA_TEST_ASSERT(capacity == (size_t)2097152U);
 
     HENKA_TEST_ASSERT(henka_checked_size_to_int((size_t)INT_MAX, &int_value));
     HENKA_TEST_ASSERT(int_value == INT_MAX);
