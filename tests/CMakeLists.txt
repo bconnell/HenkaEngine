@@ -875,6 +875,11 @@ henka_enable_project_warnings(henka_authoring_production_primitives_tests)
 add_test(NAME henka_authoring_production_primitives_tests
     COMMAND henka_authoring_production_primitives_tests)
 
+add_executable(henka_authoring_modifiers_tests test_authoring_modifiers.c)
+target_link_libraries(henka_authoring_modifiers_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_modifiers_tests)
+add_test(NAME henka_authoring_modifiers_tests COMMAND henka_authoring_modifiers_tests)
+
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
 )
