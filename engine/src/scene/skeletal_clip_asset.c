@@ -1,0 +1,158 @@
+#include <henka/skeletal_clip_asset.h>
+#include <henka/skeleton_asset.h>
+
+#include <float.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CLIP_WORDS 10U
+#define CLIP_RECORD_BYTES (CLIP_WORDS*8U+1U)
+
+static bool clip_platform(void)
+{
+    return sizeof(float)==sizeof(uint32_t) && FLT_RADIX==2 && FLT_MANT_DIG==24 && FLT_MAX_EXP==128;
+}
+
+static void clip_hex(char* out,uint32_t value)
+{
+    const char digits[]="0123456789abcdef";
+    for (size_t i=0U;i<8U;++i) out[i]=digits[(value>>((7U-i)*4U))&15U];
+}
+
+static bool clip_unhex(const char* text,uint32_t* out)
+{
+    uint32_t value=0U;
+    for (size_t i=0U;i<8U;++i)
+    {
+        const char c=text[i];
+        uint32_t n;
+        if (c>='0' && c<='9') n=(uint32_t)(c-'0');
+        else if (c>='a' && c<='f') n=(uint32_t)(c-'a'+10);
+        else return false;
+        value=(value<<4U)|n;
+    }
+    *out=value;
+    return true;
+}
+
+static uint32_t clip_bits(float value)
+{
+    uint32_t bits=0U;
+    memcpy(&bits,&value,sizeof(bits));
+    return bits;
+}
+
+static float clip_float(uint32_t bits)
+{
+    float value=0.0f;
+    memcpy(&value,&bits,sizeof(bits));
+    return value;
+}
+
+static henka_result clip_put_word(henka_settings* s,const char* key,uint32_t value)
+{
+    char text[9];
+    clip_hex(text,value);text[8]='\0';
+    return henka_settings_set_string(s,key,text);
+}
+
+static bool clip_get_word(const henka_settings* s,const char* key,uint32_t* value)
+{
+    const char* text=henka_settings_get_string(s,key,NULL);
+    return text && strlen(text)==8U && clip_unhex(text,value);
+}
+
+static bool clip_key_name(char* text,size_t capacity,size_t index)
+{
+    const int n=snprintf(text,capacity,"clip.key.%zu",index);
+    return n>0 && (size_t)n<capacity;
+}
+
+static void clip_pack(const henka_skeletal_key* key,char text[CLIP_RECORD_BYTES])
+{
+    const henka_transform t=key->local;
+    const uint32_t words[CLIP_WORDS]={key->bone,key->tick,(uint32_t)key->interpolation,
+        clip_bits(t.position.x),clip_bits(t.position.y),clip_bits(t.position.z),
+        clip_bits(t.rotation.x),clip_bits(t.rotation.y),clip_bits(t.rotation.z),clip_bits(t.rotation.w)};
+    for (size_t i=0U;i<CLIP_WORDS;++i) clip_hex(text+8U*i,words[i]);
+    text[CLIP_RECORD_BYTES-1U]='\0';
+}
+
+static bool clip_unpack(const char* text,henka_skeletal_key* key)
+{
+    if (!text || strlen(text)!=CLIP_RECORD_BYTES-1U) return false;
+    uint32_t w[CLIP_WORDS];
+    for (size_t i=0U;i<CLIP_WORDS;++i)
+        if (!clip_unhex(text+8U*i,&w[i])) return false;
+    if (w[2]>(uint32_t)HENKA_SKELETAL_LINEAR) return false;
+    key->bone=w[0];key->tick=w[1];
+    key->interpolation=(henka_skeletal_interpolation)w[2];
+    key->local=henka_transform_identity();
+    key->local.position=(henka_vec3){clip_float(w[3]),clip_float(w[4]),clip_float(w[5])};
+    key->local.rotation=(henka_quat){clip_float(w[6]),clip_float(w[7]),clip_float(w[8]),clip_float(w[9])};
+    return henka_skeleton_transform_valid(key->local);
+}
+
+henka_result henka_skeletal_clip_save_file(const henka_skeletal_clip* clip,const char* path)
+{
+    if (!clip || !path || !path[0] || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result r=henka_settings_create(&settings);
+    if (r==HENKA_SUCCESS)
+        r=henka_skeleton_write_settings(henka_skeletal_clip_get_skeleton(clip),settings);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_string(settings,"clip.version","1");
+    if (r==HENKA_SUCCESS) r=clip_put_word(settings,"clip.duration",henka_skeletal_clip_get_duration(clip));
+    const size_t count=henka_skeletal_clip_get_key_count(clip);
+    if (r==HENKA_SUCCESS) r=clip_put_word(settings,"clip.count",(uint32_t)count);
+    for (size_t i=0U;i<count && r==HENKA_SUCCESS;++i)
+    {
+        char name[48],text[CLIP_RECORD_BYTES];
+        henka_skeletal_key key;
+        r=henka_skeletal_clip_get_key(clip,i,&key);
+        if (r!=HENKA_SUCCESS) break;
+        if (!clip_key_name(name,sizeof(name),i)) {r=HENKA_ERROR_LIMIT;break;}
+        clip_pack(&key,text);
+        r=henka_settings_set_string(settings,name,text);
+    }
+    if (r==HENKA_SUCCESS) r=henka_settings_save_file(settings,path);
+    henka_settings_destroy(settings);
+    return r;
+}
+
+henka_result henka_skeletal_clip_load_file(const char* path,henka_skeletal_clip** out)
+{
+    if (out) *out=NULL;
+    if (!out || !path || !path[0] || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result r=henka_settings_create(&settings);
+    if (r==HENKA_SUCCESS) r=henka_settings_load_file(settings,path);
+    uint32_t duration=0U,count=0U;
+    henka_skeleton rig;
+    if (r==HENKA_SUCCESS)
+    {
+        const char* version=henka_settings_get_string(settings,"clip.version",NULL);
+        if (!version || strcmp(version,"1")!=0 || !clip_get_word(settings,"clip.duration",&duration) ||
+            !duration || !clip_get_word(settings,"clip.count",&count) ||
+            count>HENKA_SKELETAL_CLIP_MAX_KEYS) r=HENKA_ERROR_ASSET_SOURCE;
+    }
+    if (r==HENKA_SUCCESS) r=henka_skeleton_read_settings(settings,&rig);
+    henka_skeletal_clip* candidate=NULL;
+    if (r==HENKA_SUCCESS) r=henka_skeletal_clip_create(&rig,duration,&candidate);
+    uint32_t last_bone=0U,last_tick=0U;
+    for (uint32_t i=0U;i<count && r==HENKA_SUCCESS;++i)
+    {
+        char name[48];
+        henka_skeletal_key key;
+        if (!clip_key_name(name,sizeof(name),i) ||
+            !clip_unpack(henka_settings_get_string(settings,name,NULL),&key) ||
+            key.bone>=rig.count || key.tick>duration ||
+            (i && (key.bone<last_bone || (key.bone==last_bone && key.tick<=last_tick))))
+        {r=HENKA_ERROR_ASSET_SOURCE;break;}
+        r=henka_skeletal_clip_set_key(candidate,&key);
+        last_bone=key.bone;last_tick=key.tick;
+    }
+    henka_settings_destroy(settings);
+    if (r!=HENKA_SUCCESS) {henka_skeletal_clip_destroy(candidate);return r;}
+    *out=candidate;
+    return HENKA_SUCCESS;
+}

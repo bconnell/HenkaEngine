@@ -1,0 +1,265 @@
+#include <henka/skeletal_animation.h>
+#include <henka/memory.h>
+
+#include <math.h>
+#include <string.h>
+
+struct henka_skeletal_clip
+{
+    henka_skeleton skeleton;
+    uint32_t duration;
+    size_t count;
+    size_t capacity;
+    henka_skeletal_key* keys;
+};
+
+static bool skeletal_transform_equal(henka_transform a,henka_transform b)
+{
+    return a.position.x==b.position.x && a.position.y==b.position.y &&
+        a.position.z==b.position.z && a.rotation.x==b.rotation.x &&
+        a.rotation.y==b.rotation.y && a.rotation.z==b.rotation.z &&
+        a.rotation.w==b.rotation.w && a.scale.x==b.scale.x &&
+        a.scale.y==b.scale.y && a.scale.z==b.scale.z;
+}
+
+bool henka_skeletal_rigs_match(const henka_skeleton* a,const henka_skeleton* b)
+{
+    if (!henka_skeleton_validate(a) || !henka_skeleton_validate(b) || a->count!=b->count)
+        return false;
+    for (size_t i=0U;i<a->count;++i)
+    {
+        const henka_skeleton_bone* x=&a->bones[i];
+        const henka_skeleton_bone* y=&b->bones[i];
+        if (x->parent!=y->parent || x->length!=y->length ||
+            strcmp(x->name,y->name)!=0 || !skeletal_transform_equal(x->rest,y->rest)) return false;
+    }
+    return true;
+}
+
+henka_result henka_skeletal_clip_create(const henka_skeleton* skeleton,uint32_t duration,
+    henka_skeletal_clip** out)
+{
+    if (out) *out=NULL;
+    if (!out || !duration || !henka_skeleton_validate(skeleton) || !skeleton->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_palette palette;
+    const henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_skeletal_clip* clip=henka_calloc(1U,sizeof(*clip));
+    if (!clip) return HENKA_ERROR_OUT_OF_MEMORY;
+    clip->skeleton=*skeleton;
+    clip->duration=duration;
+    *out=clip;
+    return HENKA_SUCCESS;
+}
+
+void henka_skeletal_clip_destroy(henka_skeletal_clip* clip)
+{
+    if (!clip) return;
+    henka_free(clip->keys);
+    henka_free(clip);
+}
+
+const henka_skeleton* henka_skeletal_clip_get_skeleton(const henka_skeletal_clip* clip)
+{return clip?&clip->skeleton:NULL;}
+
+uint32_t henka_skeletal_clip_get_duration(const henka_skeletal_clip* clip)
+{return clip?clip->duration:0U;}
+
+size_t henka_skeletal_clip_get_key_count(const henka_skeletal_clip* clip)
+{return clip?clip->count:0U;}
+
+henka_result henka_skeletal_clip_get_key(const henka_skeletal_clip* clip,size_t index,
+    henka_skeletal_key* out)
+{
+    if (!clip || !out || index>=clip->count) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=clip->keys[index];
+    return HENKA_SUCCESS;
+}
+
+static size_t skeletal_lower_bound(const henka_skeletal_clip* clip,uint32_t bone,uint32_t tick)
+{
+    size_t lo=0U,hi=clip->count;
+    while (lo<hi)
+    {
+        const size_t mid=lo+(hi-lo)/2U;
+        const henka_skeletal_key* k=&clip->keys[mid];
+        if (k->bone<bone || (k->bone==bone && k->tick<tick)) lo=mid+1U;
+        else hi=mid;
+    }
+    return lo;
+}
+
+static bool skeletal_key_at(const henka_skeletal_clip* clip,size_t at,uint32_t bone,uint32_t tick)
+{
+    return at<clip->count && clip->keys[at].bone==bone && clip->keys[at].tick==tick;
+}
+
+static bool skeletal_key_valid(const henka_skeletal_clip* clip,const henka_skeletal_key* key)
+{
+    return clip && key && key->bone<clip->skeleton.count && key->tick<=clip->duration &&
+        (key->interpolation==HENKA_SKELETAL_STEP || key->interpolation==HENKA_SKELETAL_LINEAR) &&
+        henka_skeleton_transform_valid(key->local);
+}
+
+henka_result henka_skeletal_clip_set_duration(henka_skeletal_clip* clip,uint32_t duration)
+{
+    if (!clip || !duration) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<clip->count;++i)
+        if (clip->keys[i].tick>duration) return HENKA_ERROR_INVALID_STATE;
+    clip->duration=duration;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_clip_set_key(henka_skeletal_clip* clip,const henka_skeletal_key* key)
+{
+    if (!skeletal_key_valid(clip,key)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_skeletal_key candidate=*key;
+    const size_t at=skeletal_lower_bound(clip,candidate.bone,candidate.tick);
+    if (skeletal_key_at(clip,at,candidate.bone,candidate.tick))
+    {
+        clip->keys[at]=candidate;
+        return HENKA_SUCCESS;
+    }
+    if (clip->count==HENKA_SKELETAL_CLIP_MAX_KEYS) return HENKA_ERROR_LIMIT;
+    if (clip->count==clip->capacity)
+    {
+        const size_t capacity=clip->capacity?clip->capacity*2U:16U;
+        henka_skeletal_key* next=henka_realloc(clip->keys,capacity*sizeof(*next));
+        if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+        clip->keys=next;
+        clip->capacity=capacity;
+    }
+    memmove(clip->keys+at+1U,clip->keys+at,(clip->count-at)*sizeof(*clip->keys));
+    clip->keys[at]=candidate;
+    ++clip->count;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_clip_remove_key(henka_skeletal_clip* clip,uint32_t bone,uint32_t tick)
+{
+    if (!clip) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t at=skeletal_lower_bound(clip,bone,tick);
+    if (!skeletal_key_at(clip,at,bone,tick)) return HENKA_ERROR_INVALID_ARGUMENT;
+    memmove(clip->keys+at,clip->keys+at+1U,(clip->count-at-1U)*sizeof(*clip->keys));
+    --clip->count;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_clip_move_key(henka_skeletal_clip* clip,uint32_t bone,uint32_t from,uint32_t to)
+{
+    if (!clip || to>clip->duration) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t src=skeletal_lower_bound(clip,bone,from);
+    if (!skeletal_key_at(clip,src,bone,from)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (from==to) return HENKA_SUCCESS;
+    size_t dst=skeletal_lower_bound(clip,bone,to);
+    if (skeletal_key_at(clip,dst,bone,to)) return HENKA_ERROR_INVALID_STATE;
+    henka_skeletal_key candidate=clip->keys[src];
+    candidate.tick=to;
+    if (dst>src)
+    {
+        --dst;
+        memmove(clip->keys+src,clip->keys+src+1U,(dst-src)*sizeof(*clip->keys));
+    }
+    else
+        memmove(clip->keys+dst+1U,clip->keys+dst,(src-dst)*sizeof(*clip->keys));
+    clip->keys[dst]=candidate;
+    return HENKA_SUCCESS;
+}
+
+static henka_quat skeletal_slerp(henka_quat a,henka_quat b,double t)
+{
+    a=henka_quat_normalize(a);
+    b=henka_quat_normalize(b);
+    double dot=(double)a.x*b.x+(double)a.y*b.y+(double)a.z*b.z+(double)a.w*b.w;
+    if (dot<0.0)
+    {
+        b=(henka_quat){-b.x,-b.y,-b.z,-b.w};
+        dot=-dot;
+    }
+    double x=1.0-t,y=t;
+    if (dot<0.9995)
+    {
+        const double theta=acos(fmin(1.0,dot));
+        const double inv=1.0/sin(theta);
+        x=sin((1.0-t)*theta)*inv;
+        y=sin(t*theta)*inv;
+    }
+    return henka_quat_normalize((henka_quat){
+        (float)(x*a.x+y*b.x),(float)(x*a.y+y*b.y),
+        (float)(x*a.z+y*b.z),(float)(x*a.w+y*b.w)});
+}
+
+static henka_transform skeletal_mix(henka_transform a,henka_transform b,double t)
+{
+    if (t<=0.0) return a;
+    if (t>=1.0) return b;
+    const double x=1.0-t;
+    return (henka_transform){
+        {(float)(x*a.position.x+t*b.position.x),
+         (float)(x*a.position.y+t*b.position.y),
+         (float)(x*a.position.z+t*b.position.z)},
+        skeletal_slerp(a.rotation,b.rotation,t),{1.0f,1.0f,1.0f}};
+}
+
+henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t tick,
+    henka_skeletal_playback playback,henka_skeleton_pose* out)
+{
+    if (!clip || !out || (playback!=HENKA_SKELETAL_CLAMP &&
+        playback!=HENKA_SKELETAL_LOOP && playback!=HENKA_SKELETAL_PING_PONG))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint64_t duration=clip->duration;
+    uint64_t local=tick;
+    if (playback==HENKA_SKELETAL_CLAMP) {if (local>duration) local=duration;}
+    else if (playback==HENKA_SKELETAL_LOOP) local%=duration;
+    else
+    {
+        const uint64_t period=2U*duration;
+        local%=period;
+        if (local>duration) local=period-local;
+    }
+    henka_skeleton_pose candidate;
+    const henka_result r=henka_skeleton_rest_pose(&clip->skeleton,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    size_t i=0U;
+    while (i<clip->count)
+    {
+        const uint32_t bone=clip->keys[i].bone;
+        const size_t start=i;
+        while (i<clip->count && clip->keys[i].bone==bone) ++i;
+        const size_t end=i;
+        const size_t right=skeletal_lower_bound(clip,bone,(uint32_t)local);
+        if (right==start) candidate.local[bone]=clip->keys[start].local;
+        else if (right==end) candidate.local[bone]=clip->keys[end-1U].local;
+        else if (clip->keys[right].tick==local) candidate.local[bone]=clip->keys[right].local;
+        else
+        {
+            const henka_skeletal_key* a=&clip->keys[right-1U];
+            const henka_skeletal_key* b=&clip->keys[right];
+            candidate.local[bone]=a->interpolation==HENKA_SKELETAL_STEP?a->local:
+                skeletal_mix(a->local,b->local,(double)(local-a->tick)/(double)(b->tick-a->tick));
+        }
+    }
+    *out=candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_pose_blend(const henka_skeleton* skeleton,
+    const henka_skeleton_pose* a,const henka_skeleton_pose* b,float weight,
+    const float* mask,size_t mask_count,henka_skeleton_pose* out)
+{
+    if (!out || !henka_skeleton_pose_validate(skeleton,a) ||
+        !henka_skeleton_pose_validate(skeleton,b) || !isfinite(weight) ||
+        weight<0.0f || weight>1.0f || (mask?mask_count!=skeleton->count:mask_count!=0U))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_pose candidate=*a;
+    for (size_t i=0U;i<a->count;++i)
+    {
+        if (mask && (!isfinite(mask[i]) || mask[i]<0.0f || mask[i]>1.0f))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        const double t=mask?(double)weight*mask[i]:weight;
+        candidate.local[i]=skeletal_mix(a->local[i],b->local[i],t);
+    }
+    *out=candidate;
+    return HENKA_SUCCESS;
+}

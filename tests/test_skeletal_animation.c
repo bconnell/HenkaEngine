@@ -1,0 +1,182 @@
+#include <henka/skeletal_animation.h>
+#include <henka/skeletal_clip_asset.h>
+#include <henka/skeleton_asset.h>
+#include <henka/memory.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"Skeletal clip line %d: %s\n", \
+    __LINE__,#x); return false; } } while (0)
+
+static bool make_rig(henka_skeleton* rig)
+{
+    for (uint32_t i=0U;i<2U;++i)
+    {
+        henka_skeleton_bone b={0};
+        (void)snprintf(b.name,sizeof(b.name),"joint%u",(unsigned int)i);
+        b.parent=i?0U:HENKA_SKELETON_NO_PARENT;
+        b.rest=henka_transform_identity();b.rest.position.y=(float)i;b.length=1.0f;
+        uint32_t index;
+        CHECK(henka_skeleton_append(rig,&b,&index)==HENKA_SUCCESS);
+    }
+    return true;
+}
+
+static bool near(float a,float b)
+{return fabsf(a-b)<0.0001f;}
+
+static henka_skeletal_key make_key(uint32_t bone,uint32_t tick,float x)
+{
+    henka_skeletal_key key={0};
+    key.bone=bone;key.tick=tick;key.local=henka_transform_identity();
+    key.local.position.x=x;key.interpolation=HENKA_SKELETAL_LINEAR;
+    return key;
+}
+
+static bool test_sampling_and_edits(void)
+{
+    henka_skeleton rig={0};
+    CHECK(make_rig(&rig));
+    henka_skeletal_clip* clip=NULL;
+    CHECK(henka_skeletal_clip_create(&rig,1000U,&clip)==HENKA_SUCCESS);
+    henka_skeletal_key end=make_key(0U,1000U,10.0f);
+    end.local.rotation=henka_quat_from_axis_angle((henka_vec3){0,0,1},1.57079632679f);
+    henka_skeletal_key start=make_key(0U,0U,0.0f);
+    CHECK(henka_skeletal_clip_set_key(clip,&end)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_set_key(clip,&start)==HENKA_SUCCESS);
+    henka_skeleton_pose pose;
+    CHECK(henka_skeletal_clip_sample(clip,500U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(near(pose.local[0].position.x,5.0f));
+    CHECK(near(pose.local[0].rotation.z,0.38268343f));
+    CHECK(near(pose.local[0].rotation.w,0.92387953f));
+    CHECK(pose.local[1].position.y==1.0f);
+    CHECK(henka_skeletal_clip_sample(clip,1500U,HENKA_SKELETAL_LOOP,&pose)==HENKA_SUCCESS);
+    CHECK(near(pose.local[0].position.x,5.0f));
+    CHECK(henka_skeletal_clip_sample(clip,1250U,HENKA_SKELETAL_PING_PONG,&pose)==HENKA_SUCCESS);
+    CHECK(near(pose.local[0].position.x,7.5f));
+    CHECK(henka_skeletal_clip_sample(clip,UINT64_MAX,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(pose.local[0].position.x==10.0f);
+    CHECK(henka_skeletal_clip_sample(clip,UINT64_MAX,HENKA_SKELETAL_LOOP,&pose)==HENKA_SUCCESS);
+    CHECK(near(pose.local[0].position.x,(float)(UINT64_MAX%1000U)/100.0f));
+    CHECK(henka_skeletal_clip_set_duration(clip,999U)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skeletal_clip_get_duration(clip)==1000U);
+    CHECK(henka_skeletal_clip_move_key(clip,0U,1000U,0U)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skeletal_clip_move_key(clip,0U,1000U,750U)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_set_duration(clip,750U)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_sample(clip,375U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(near(pose.local[0].position.x,5.0f));
+    start.interpolation=HENKA_SKELETAL_STEP;
+    CHECK(henka_skeletal_clip_set_key(clip,&start)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_sample(clip,749U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(pose.local[0].position.x==0.0f);
+    CHECK(henka_skeletal_clip_sample(clip,750U,HENKA_SKELETAL_CLAMP,&pose)==HENKA_SUCCESS);
+    CHECK(pose.local[0].position.x==10.0f);
+    CHECK(henka_skeletal_clip_remove_key(clip,0U,750U)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_get_key_count(clip)==1U);
+    start.local.rotation=(henka_quat){0};
+    CHECK(henka_skeletal_clip_set_key(clip,&start)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_skeletal_clip_get_key_count(clip)==1U);
+    CHECK(henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(clip)));
+    rig.bones[1].rest.position.y=2.0f;
+    CHECK(!henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(clip)));
+    henka_skeletal_clip_destroy(clip);
+    return true;
+}
+
+static bool test_blend(void)
+{
+    henka_skeleton rig={0};
+    CHECK(make_rig(&rig));
+    henka_skeleton_pose a,b;
+    CHECK(henka_skeleton_rest_pose(&rig,&a)==HENKA_SUCCESS);
+    b=a;b.local[0].position.x=8.0f;b.local[1].position.x=10.0f;
+    b.local[0].rotation=(henka_quat){0,0,0,-1};
+    const float mask[]={0.5f,0.0f};
+    CHECK(henka_skeletal_pose_blend(&rig,&a,&b,0.5f,mask,2U,&a)==HENKA_SUCCESS);
+    CHECK(near(a.local[0].position.x,2.0f) && a.local[1].position.x==0.0f);
+    CHECK(near(fabsf(a.local[0].rotation.w),1.0f));
+    const float invalid[]={1.0f,NAN};
+    CHECK(henka_skeletal_pose_blend(&rig,&a,&b,1.0f,invalid,2U,&a)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(near(a.local[0].position.x,2.0f) && a.local[1].position.x==0.0f);
+    CHECK(henka_skeletal_pose_blend(&rig,&a,&b,1.0f,NULL,0U,&a)==HENKA_SUCCESS);
+    CHECK(a.local[1].position.x==10.0f);
+    return true;
+}
+
+static bool test_capacity(void)
+{
+    henka_skeleton rig={0};
+    CHECK(make_rig(&rig));
+    henka_skeletal_clip* clip=NULL;
+    CHECK(henka_skeletal_clip_create(&rig,HENKA_SKELETAL_CLIP_MAX_KEYS,&clip)==HENKA_SUCCESS);
+    for (uint32_t i=0U;i<HENKA_SKELETAL_CLIP_MAX_KEYS;++i)
+    {
+        const henka_skeletal_key k=make_key(0U,i,(float)i);
+        CHECK(henka_skeletal_clip_set_key(clip,&k)==HENKA_SUCCESS);
+    }
+    henka_skeletal_key extra=make_key(1U,0U,1.0f);
+    CHECK(henka_skeletal_clip_set_key(clip,&extra)==HENKA_ERROR_LIMIT);
+    CHECK(henka_skeletal_clip_get_key_count(clip)==HENKA_SKELETAL_CLIP_MAX_KEYS);
+    extra.bone=0U;extra.tick=0U;
+    CHECK(henka_skeletal_clip_set_key(clip,&extra)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_move_key(clip,0U,0U,HENKA_SKELETAL_CLIP_MAX_KEYS)==HENKA_SUCCESS);
+    henka_skeletal_key last;
+    CHECK(henka_skeletal_clip_get_key(clip,HENKA_SKELETAL_CLIP_MAX_KEYS-1U,&last)==HENKA_SUCCESS);
+    CHECK(last.tick==HENKA_SKELETAL_CLIP_MAX_KEYS && last.local.position.x==1.0f);
+    henka_skeletal_clip_destroy(clip);
+    return true;
+}
+
+static FILE* exclusive_file(const char* path)
+{
+#if defined(_WIN32)
+    FILE* f=NULL;
+    if (fopen_s(&f,path,"wbx")!=0) return NULL;
+    return f;
+#else
+    return fopen(path,"wbx");
+#endif
+}
+
+static bool test_asset(void)
+{
+    const char* path="skeletal-clip-test.hclip";
+    henka_skeleton rig={0};
+    if (!make_rig(&rig)) return false;
+    FILE* file=exclusive_file(path);
+    if (!file) return false;
+    bool ok=fclose(file)==0;
+    henka_skeletal_clip* clip=NULL,*loaded=NULL;
+    henka_settings* settings=NULL;
+    const henka_skeletal_key key=make_key(1U,17U,0.33333334f);
+    if (ok) ok=henka_skeletal_clip_create(&rig,1000U,&clip)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_clip_set_key(clip,&key)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_rigs_match(&rig,henka_skeletal_clip_get_skeleton(loaded));
+    henka_skeletal_key decoded;
+    if (ok) ok=henka_skeletal_clip_get_key(loaded,0U,&decoded)==HENKA_SUCCESS &&
+        decoded.bone==key.bone && decoded.tick==key.tick && decoded.local.position.x==key.local.position.x;
+    henka_skeletal_clip_destroy(loaded);loaded=NULL;
+    if (ok) ok=henka_settings_create(&settings)==HENKA_SUCCESS;
+    if (ok) ok=henka_settings_load_file(settings,path)==HENKA_SUCCESS;
+    if (ok) ok=henka_settings_set_string(settings,"clip.count","00000002")==HENKA_SUCCESS;
+    if (ok) ok=henka_settings_set_string(settings,"clip.key.1",
+        henka_settings_get_string(settings,"clip.key.0",""))==HENKA_SUCCESS;
+    if (ok) ok=henka_settings_save_file(settings,path)==HENKA_SUCCESS;
+    if (ok) ok=henka_skeletal_clip_load_file(path,&loaded)==HENKA_ERROR_ASSET_SOURCE && !loaded;
+    henka_settings_destroy(settings);
+    henka_skeletal_clip_destroy(loaded);
+    henka_skeletal_clip_destroy(clip);
+    if (remove(path)!=0) ok=false;
+    return ok;
+}
+
+int main(void)
+{
+    const size_t before=henka_memory_get_allocation_count();
+    return test_sampling_and_edits() && test_blend() && test_capacity() && test_asset() &&
+        henka_memory_get_allocation_count()==before?EXIT_SUCCESS:EXIT_FAILURE;
+}
