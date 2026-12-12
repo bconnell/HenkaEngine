@@ -127,7 +127,7 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
     memset(&request, 0, sizeof(request));
     request.action = action;
     request.name = part_name;
-    request.history_steps = 32U;
+    request.history_steps = 0U;
     request.primitive.width = 1.0f;
     request.primitive.height = 1.0f;
     request.primitive.depth = 1.0f;
