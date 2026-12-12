@@ -546,6 +546,8 @@ typedef struct sandbox3d_state
     bool native_skin_viewport_paint;
     bool native_skin_stroke_active;
     henka_vec2 native_skin_last_dab;
+    int native_skin_stroke_width;
+    int native_skin_stroke_height;
     henka_entity native_rig_owner;
     const sandbox3d_authoring_object* native_rig_object;
     uint64_t native_rig_revision;
@@ -51181,6 +51183,8 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             const henka_result begin=sandbox3d_authoring_object_begin_weight_edit(state->authoring_object);
             state->native_skin_stroke_active=begin==HENKA_SUCCESS;
             state->native_skin_last_dab=(henka_vec2){0,0};
+            state->native_skin_stroke_width=state->frame_layout.scene_viewport.width;
+            state->native_skin_stroke_height=state->frame_layout.scene_viewport.height;
             navigation_active=true;
             if (begin!=HENKA_SUCCESS)
                 sandbox3d_set_statusf(state,true,false,"Weight stroke: %s.",henka_result_to_string(begin));
@@ -51190,7 +51194,15 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             navigation_active=true;
             state->view_navigation.empty_viewport_drag_candidate=false;
             henka_vec2 local;
-            if (henka_viewport_window_to_local(state->frame_layout.scene_viewport,mouse_position,&local)==HENKA_SUCCESS)
+            if (state->native_skin_stroke_width != state->frame_layout.scene_viewport.width ||
+                state->native_skin_stroke_height != state->frame_layout.scene_viewport.height ||
+                henka_viewport_window_to_local(state->frame_layout.scene_viewport,mouse_position,&local)!=HENKA_SUCCESS)
+            {
+                (void)sandbox3d_authoring_object_finish_weight_edit(state->authoring_object, true);
+                state->native_skin_stroke_active = false;
+                sandbox3d_set_status(state, true, "Weight stroke cancelled because its viewport changed or projection failed.");
+            }
+            else
             {
                 henka_vec2 samples[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES];
                 size_t sample_count = 0U;
