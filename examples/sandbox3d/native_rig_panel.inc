@@ -195,6 +195,10 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
         (void)snprintf(state->native_skin_asset_name,sizeof(state->native_skin_asset_name),"character");
         state->native_clip_confirm_discard=false;
+        state->native_ik_expanded=false;
+        (void)snprintf(state->native_ik_root,sizeof(state->native_ik_root),"0");
+        (void)snprintf(state->native_ik_target,sizeof(state->native_ik_target),"1,1,0");
+        (void)snprintf(state->native_ik_limit,sizeof(state->native_ik_limit),"180");
         state->native_clip_slot_seen=SIZE_MAX;
         (void)snprintf(state->native_clip_target,sizeof(state->native_clip_target),"2");
         (void)snprintf(state->native_clip_fade,sizeof(state->native_clip_fade),"250");
@@ -382,6 +386,46 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         return;
     }
     if (!rig->count) return;
+    if (sandbox3d_rig_button(state,viewport,"native_ik_expand",
+        state->native_ik_expanded?"IK Target (collapse)":"IK Target (expand)"))
+        state->native_ik_expanded=!state->native_ik_expanded;
+    if (state->native_ik_expanded)
+    {
+        sandbox3d_rig_label(state,viewport,"Selected bone tip is the effector.");
+        sandbox3d_rig_field(state,viewport,"native_ik_root","Root index",state->native_ik_root,sizeof(state->native_ik_root));
+        sandbox3d_rig_field(state,viewport,"native_ik_target","Target model XYZ",state->native_ik_target,sizeof(state->native_ik_target));
+        sandbox3d_rig_field(state,viewport,"native_ik_limit","Rest limit deg",state->native_ik_limit,sizeof(state->native_ik_limit));
+        if (sandbox3d_rig_button(state,viewport,"native_ik_solve","Solve IK / Preview Pose"))
+        {
+            henka_skeleton_ik_desc d={0};
+            d.effector=state->native_rig_joint;d.tolerance=0.001f;d.iterations=HENKA_SKELETON_IK_MAX_ITERATIONS;
+            float degrees;
+            henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
+            henka_skeleton_pose pose;
+            henka_skeleton_ik_report report;
+            float limits[HENKA_SKELETON_MAX_BONES];
+            if (sandbox3d_rig_uint(state->native_ik_root,&d.root) &&
+                sandbox3d_parse_modifier_vector(state->native_ik_target,&d.target) &&
+                sandbox3d_sculpt_parse(state->native_ik_limit,&degrees) &&
+                degrees>=0.0f && degrees<=180.0f)
+            {
+                for (size_t i=0U;i<rig->count;++i) limits[i]=degrees*(HENKA_PI/180.0f);
+                d.max_rest_angle=limits;d.limit_count=rig->count;
+                r=preview?sandbox3d_authoring_object_get_skin_preview_pose(object,&pose):
+                    henka_skeleton_rest_pose(rig,&pose);
+                if (r==HENKA_SUCCESS) r=henka_skeleton_solve_ik(rig,&pose,&d,&pose,&report);
+                if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_preview_skin(object,&pose);
+            }
+            if (r==HENKA_SUCCESS)
+            {
+                sandbox3d_rig_load_form(state,object);
+                sandbox3d_set_statusf(state,!report.reached,false,"IK: %s; residual %.6g (%u iterations).",
+                    report.reached?"target reached":"closest constrained pose",report.residual,(unsigned)report.iterations);
+            }
+            else sandbox3d_rig_result(state,"IK preview",r);
+            return;
+        }
+    }
     if (sandbox3d_rig_button(state,viewport,"native_rig_preview","Preview Joint Pose"))
     {
         henka_skeleton_pose pose;
