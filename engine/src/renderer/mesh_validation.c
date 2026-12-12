@@ -14,7 +14,8 @@ henka_result henka_mesh_validate_terrain_upload_data(
     size_t index;
 
     if (vertices == NULL || indices == NULL || vertex_count == 0U || index_count == 0U ||
-        vertex_count > HENKA_MAX_MESH_ELEMENTS || index_count > HENKA_MAX_MESH_ELEMENTS ||
+        !henka_checked_draw_buffer_size(vertex_count, sizeof(*vertices), NULL) ||
+        !henka_checked_draw_buffer_size(index_count, sizeof(*indices), NULL) ||
         (index_count % 3U) != 0U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
