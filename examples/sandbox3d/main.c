@@ -51192,27 +51192,48 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             henka_vec2 local;
             if (henka_viewport_window_to_local(state->frame_layout.scene_viewport,mouse_position,&local)==HENKA_SUCCESS)
             {
-                const float dx=local.x-state->native_skin_last_dab.x,dy=local.y-state->native_skin_last_dab.y;
-                if (left_pressed || dx*dx+dy*dy>=16.0f)
+                henka_vec2 samples[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES];
+                size_t sample_count = 0U;
+                henka_result paint = sandbox3d_weight_stroke_samples(
+                    state->native_skin_last_dab, local, left_pressed, samples, &sample_count);
+                if (paint == HENKA_SUCCESS && sample_count != 0U)
                 {
-                    state->native_skin_last_dab=local;
-                    henka_skin_brush brush={0};
-                    brush.bone=state->native_rig_joint;
-                    henka_ray ray;
-                    size_t changed=0U;
-                    henka_result paint=HENKA_ERROR_INVALID_ARGUMENT;
-                    if (sandbox3d_sculpt_parse(state->native_rig_radius,&brush.radius) &&
-                        sandbox3d_sculpt_parse(state->native_rig_strength,&brush.strength) &&
-                        sandbox3d_sculpt_parse(state->native_rig_target,&brush.target) &&
-                        henka_camera_screen_point_to_ray(&state->camera,state->frame_layout.scene_viewport.width,
-                            state->frame_layout.scene_viewport.height,local,&ray)==HENKA_SUCCESS)
-                        paint=sandbox3d_authoring_object_paint_skin_ray(state->authoring_object,ray,1000000.0f,&brush,&changed);
-                    if (paint!=HENKA_SUCCESS && paint!=HENKA_ERROR_UNKNOWN)
+                    henka_skin_brush brush = {0};
+                    brush.bone = state->native_rig_joint;
+                    if (!sandbox3d_sculpt_parse(state->native_rig_radius, &brush.radius) ||
+                        !sandbox3d_sculpt_parse(state->native_rig_strength, &brush.strength) ||
+                        !sandbox3d_sculpt_parse(state->native_rig_target, &brush.target))
                     {
-                        (void)sandbox3d_authoring_object_finish_weight_edit(state->authoring_object,true);
-                        state->native_skin_stroke_active=false;
-                        sandbox3d_set_statusf(state,true,false,"Weight stroke rolled back: %s.",henka_result_to_string(paint));
+                        paint = HENKA_ERROR_INVALID_ARGUMENT;
                     }
+
+                    for (size_t i = 0U; paint == HENKA_SUCCESS && i < sample_count; ++i)
+                    {
+                        henka_ray ray;
+                        size_t changed = 0U;
+                        paint = henka_camera_screen_point_to_ray(
+                            &state->camera, state->frame_layout.scene_viewport.width,
+                            state->frame_layout.scene_viewport.height, samples[i], &ray);
+                        if (paint == HENKA_SUCCESS)
+                        {
+                            paint = sandbox3d_authoring_object_paint_skin_ray(
+                                state->authoring_object, ray, 1000000.0f, &brush, &changed);
+                            /* A ray miss is not a stroke failure; never bridge the
+                             * surface gap with a fictitious model-space hit. */
+                            if (paint == HENKA_ERROR_UNKNOWN)
+                                paint = HENKA_SUCCESS;
+                        }
+                    }
+
+                    if (paint == HENKA_SUCCESS)
+                        state->native_skin_last_dab = local;
+                }
+
+                if (paint != HENKA_SUCCESS)
+                {
+                    (void)sandbox3d_authoring_object_finish_weight_edit(state->authoring_object, true);
+                    state->native_skin_stroke_active = false;
+                    sandbox3d_set_statusf(state, true, false, "Weight stroke rolled back: %s.", henka_result_to_string(paint));
                 }
             }
         }
