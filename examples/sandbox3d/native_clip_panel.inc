@@ -1,5 +1,5 @@
-/* One clip draft belongs to the native authoring object; these fields are
- * merely scoped UI scratch. The ruler shows the selected bone's key track. */
+/* Clip slots belong to the native authoring object. The ruler shows the
+ * selected slot's bone track; playback borrows immutable slot contents. */
 static uint32_t sandbox3d_clip_display_tick(const henka_skeletal_player* player)
 {
     const uint64_t duration=henka_skeletal_clip_get_duration(player->active);
@@ -50,6 +50,19 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     if (!rig || !rig->count) return;
     const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(object);
     const bool playing=sandbox3d_authoring_object_animation_playing(object);
+    const size_t slot=sandbox3d_authoring_object_get_clip_slot(object);
+    henka_skeletal_player cursor;
+    const bool have_player=sandbox3d_authoring_object_get_animation_player(object,&cursor)==HENKA_SUCCESS;
+    const bool fading=have_player && cursor.incoming;
+    if (state->native_clip_slot_seen!=slot)
+    {
+        state->native_clip_slot_seen=slot;
+        state->native_clip_confirm_discard=false;
+        (void)snprintf(state->native_clip_duration,sizeof(state->native_clip_duration),"%u",
+            (unsigned)(clip?henka_skeletal_clip_get_duration(clip):1000U));
+        (void)snprintf(state->native_clip_name,sizeof(state->native_clip_name),"clip_%zu",slot+1U);
+        sandbox3d_clip_set_tick(state,have_player?sandbox3d_clip_display_tick(&cursor):0U);
+    }
     if (sandbox3d_rig_button(state,viewport,"native_clip_expand",
         playing?"Animation Clip (playing)":state->native_clip_expanded?
         "Animation Clip (collapse)":"Animation Clip (expand)") && !playing)
@@ -57,7 +70,26 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
         state->native_clip_expanded=!state->native_clip_expanded;
         state->native_clip_confirm_discard=false;
     }
-    if (!state->native_clip_expanded && !playing) return;
+    if (!state->native_clip_expanded && !playing && !fading) return;
+    char slot_label[96];
+    (void)snprintf(slot_label,sizeof(slot_label),"Clip slot %zu / %u (%s)",slot+1U,
+        (unsigned)SANDBOX3D_CHARACTER_CLIP_SLOTS,clip?"occupied":"empty");
+    sandbox3d_rig_label(state,viewport,slot_label);
+    if (!playing && !fading)
+    {
+        for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+        {
+            char id[40],label[64];
+            (void)snprintf(id,sizeof(id),"native_clip_slot_%zu",i);
+            (void)snprintf(label,sizeof(label),"%sSlot %zu: %s",i==slot?"> ":"",i+1U,
+                sandbox3d_authoring_object_get_clip_at(object,i)?"clip":"empty");
+            if (sandbox3d_rig_button(state,viewport,id,label) && i!=slot)
+            {
+                sandbox3d_rig_result(state,"Select clip slot",sandbox3d_authoring_object_select_clip_slot(object,i));
+                return;
+            }
+        }
+    }
     if (playing && sandbox3d_rig_button(state,viewport,"native_clip_pause","Pause Clip"))
     {
         const henka_result r=sandbox3d_authoring_object_pause_animation(object);
@@ -75,6 +107,32 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     {
         sandbox3d_rig_label(state,viewport,"Finish the active modeling preview first.");
         return;
+    }
+    if (fading)
+    {
+        (void)snprintf(slot_label,sizeof(slot_label),"Transition: %llu / %llu ms",
+            (unsigned long long)cursor.fade_elapsed,(unsigned long long)cursor.fade_duration);
+        sandbox3d_rig_label(state,viewport,slot_label);
+        if (!playing && sandbox3d_rig_button(state,viewport,"native_clip_resume_fade","Resume Transition"))
+            sandbox3d_rig_result(state,"Resume transition",sandbox3d_authoring_object_resume_animation(object));
+        if (sandbox3d_rig_button(state,viewport,"native_clip_cancel_fade","Cancel Transition / Restore Rest"))
+            sandbox3d_rig_result(state,"Cancel transition",sandbox3d_authoring_object_cancel_preview(object));
+        return;
+    }
+    if (have_player && clip)
+    {
+        sandbox3d_rig_field(state,viewport,"native_clip_target","Target slot (1-8)",state->native_clip_target,sizeof(state->native_clip_target));
+        sandbox3d_rig_field(state,viewport,"native_clip_fade","Fade ms",state->native_clip_fade,sizeof(state->native_clip_fade));
+        if (sandbox3d_rig_button(state,viewport,"native_clip_crossfade","Crossfade to Target Slot"))
+        {
+            uint32_t target,duration;
+            const henka_result r=sandbox3d_rig_uint(state->native_clip_target,&target) && target>0U &&
+                sandbox3d_rig_uint(state->native_clip_fade,&duration)?
+                sandbox3d_authoring_object_crossfade_clip(object,target-1U,state->native_clip_mode,0U,duration):
+                HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Crossfade",r);
+            return;
+        }
     }
     if (!playing)
     {
@@ -239,7 +297,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
         }
         if (has_cursor && sandbox3d_rig_button(state,viewport,"native_clip_resume","Resume Visible Sample"))
         {
-            const henka_result r=sandbox3d_authoring_object_start_animation(object,player.active_phase,player.active_mode,true);
+            const henka_result r=sandbox3d_authoring_object_resume_animation(object);
             sandbox3d_rig_result(state,"Resume",r);
             return;
         }
