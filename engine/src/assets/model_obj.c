@@ -73,71 +73,61 @@ typedef struct henka_obj_index_array
 typedef struct henka_obj_parse_context
 {
     const char* label;
-    int line_number;
+    size_t line_number;
     const char* error_message;
 } henka_obj_parse_context;
 
-static const size_t g_henka_obj_max_line_length = 4096U;
-
+/* Read until the actual end of the file. Chunk size controls I/O granularity,
+ * not the maximum supported source. The caller owns the returned buffer. */
 static char* henka_read_binary_text_file(const char* path)
 {
-    size_t allocation_size;
-    char* buffer;
-    size_t bytes_read;
-    FILE* file;
-    long file_length;
-    size_t length;
+    unsigned char chunk[16384];
+    char* buffer = NULL;
+    size_t length = 0U;
+    size_t capacity = 0U;
+    FILE* file = NULL;
 
-    if (path == NULL)
+    if (path == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL)
     {
         return NULL;
     }
 
-    file = NULL;
-    if (fopen_s(&file, path, "rb") != 0 || file == NULL)
+    for (;;)
     {
-        return NULL;
-    }
+        const size_t bytes_read = fread(chunk, 1U, sizeof(chunk), file);
+        size_t next_length;
+        size_t required;
+        size_t next_capacity;
 
-    if (fseek(file, 0L, SEEK_END) != 0)
-    {
-        fclose(file);
-        return NULL;
-    }
+        /* Reject embedded NUL in every chunk, including trailing source. */
+        if (ferror(file) || memchr(chunk, '\0', bytes_read) != NULL ||
+            !henka_checked_size_add(length, bytes_read, &next_length) ||
+            !henka_checked_size_add(next_length, 1U, &required) ||
+            !henka_checked_capacity(capacity, required, sizeof(chunk), SIZE_MAX, &next_capacity))
+        {
+            goto failure;
+        }
+        if (next_capacity != capacity)
+        {
+            char* resized = henka_realloc(buffer, next_capacity);
+            if (resized == NULL)
+            {
+                goto failure;
+            }
+            buffer = resized;
+            capacity = next_capacity;
+        }
+        memcpy(buffer + length, chunk, bytes_read);
+        length = next_length;
 
-    file_length = ftell(file);
-    if (file_length < 0L || (size_t)file_length > HENKA_MAX_OBJ_SOURCE_BYTES)
-    {
-        fclose(file);
-        return NULL;
-    }
-
-    if (fseek(file, 0L, SEEK_SET) != 0)
-    {
-        fclose(file);
-        return NULL;
-    }
-
-    length = (size_t)file_length;
-    if (!henka_checked_size_add(length, 1U, &allocation_size))
-    {
-        fclose(file);
-        return NULL;
-    }
-
-    buffer = henka_malloc(allocation_size);
-    if (buffer == NULL)
-    {
-        fclose(file);
-        return NULL;
-    }
-
-    bytes_read = fread(buffer, 1U, length, file);
-    if (bytes_read != length || ferror(file))
-    {
-        fclose(file);
-        henka_free(buffer);
-        return NULL;
+        if (bytes_read < sizeof(chunk))
+        {
+            if (!feof(file))
+            {
+                goto failure;
+            }
+            break;
+        }
     }
 
     if (fclose(file) != 0)
@@ -145,16 +135,13 @@ static char* henka_read_binary_text_file(const char* path)
         henka_free(buffer);
         return NULL;
     }
-
-    /* OBJ files are text; never parse a valid prefix and ignore trailing bytes. */
-    if (memchr(buffer, '\0', length) != NULL)
-    {
-        henka_free(buffer);
-        return NULL;
-    }
-
     buffer[length] = '\0';
     return buffer;
+
+failure:
+    (void)fclose(file);
+    henka_free(buffer);
+    return NULL;
 }
 
 static void henka_obj_set_error(henka_obj_parse_context* context, const char* message)
@@ -238,7 +225,8 @@ static henka_result henka_obj_vec2_array_push(henka_obj_vec2_array* array, henka
     henka_result result;
 
     if (array == NULL || !henka_checked_size_add(array->count, 1U, &required) ||
-        required > HENKA_MAX_OBJ_RECORDS)
+        required > (size_t)INT_MAX ||
+        required > SIZE_MAX / sizeof(*array->items))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -249,7 +237,8 @@ static henka_result henka_obj_vec2_array_push(henka_obj_vec2_array* array, henka
         &array->capacity,
         required,
         16U,
-        HENKA_MAX_OBJ_RECORDS);
+        SIZE_MAX / sizeof(*array->items) < (size_t)INT_MAX ?
+            SIZE_MAX / sizeof(*array->items) : (size_t)INT_MAX);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -266,7 +255,8 @@ static henka_result henka_obj_vec3_array_push(henka_obj_vec3_array* array, henka
     henka_result result;
 
     if (array == NULL || !henka_checked_size_add(array->count, 1U, &required) ||
-        required > HENKA_MAX_OBJ_RECORDS)
+        required > (size_t)INT_MAX ||
+        required > SIZE_MAX / sizeof(*array->items))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -277,7 +267,8 @@ static henka_result henka_obj_vec3_array_push(henka_obj_vec3_array* array, henka
         &array->capacity,
         required,
         16U,
-        HENKA_MAX_OBJ_RECORDS);
+        SIZE_MAX / sizeof(*array->items) < (size_t)INT_MAX ?
+            SIZE_MAX / sizeof(*array->items) : (size_t)INT_MAX);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -710,7 +701,13 @@ static char* henka_copy_line_range(const char* start, size_t length)
 {
     char* line;
 
-    line = henka_malloc(length + 1U);
+    size_t allocation_size;
+
+    if (!henka_checked_size_add(length, 1U, &allocation_size))
+    {
+        return NULL;
+    }
+    line = henka_malloc(allocation_size);
     if (line == NULL)
     {
         return NULL;
@@ -744,15 +741,16 @@ static henka_result henka_get_next_line(const char** cursor, char** out_line, he
         length += 1U;
     }
 
-    if (length > g_henka_obj_max_line_length)
     {
-        henka_obj_set_error(context, "a line is longer than the current safe OBJ limit");
-        return HENKA_ERROR_UNKNOWN;
+        /* Comments do not contribute to geometry. Do not allocate a copy of
+         * an arbitrarily large comment just to discard it in the parser. */
+        const char* comment = memchr(start, '#', length);
+        const size_t content_length = comment != NULL ? (size_t)(comment - start) : length;
+        *out_line = henka_copy_line_range(start, content_length);
     }
-
-    *out_line = henka_copy_line_range(start, length);
     if (*out_line == NULL)
     {
+        henka_obj_set_error(context, "unable to allocate OBJ line storage");
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
 
@@ -1318,16 +1316,8 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
 
     memset(&candidate, 0, sizeof(candidate));
 
-    source_length = 0U;
-    while (source[source_length] != '\0')
-    {
-        if (source_length >= HENKA_MAX_OBJ_SOURCE_BYTES)
-        {
-            HENKA_LOG_ERROR("OBJ '%s' exceeds the supported source-size limit", label != NULL ? label : "<memory>");
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        ++source_length;
-    }
+    /* The memory API accepts a caller-owned NUL-terminated string. */
+    source_length = strlen(source);
 
     memset(&positions, 0, sizeof(positions));
     memset(&texcoords, 0, sizeof(texcoords));
@@ -1354,13 +1344,6 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
 
     while (*cursor != '\0')
     {
-        if (line_count >= HENKA_MAX_OBJ_RECORDS)
-        {
-            henka_obj_set_error(&context, "the file contains too many lines");
-            result = HENKA_ERROR_UNKNOWN;
-            break;
-        }
-
         result = henka_get_next_line(&cursor, &line, &context);
         if (result != HENKA_SUCCESS)
         {
@@ -1368,7 +1351,7 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
         }
 
         ++line_count;
-        context.line_number = (int)line_count;
+        context.line_number = line_count;
         trimmed_line = henka_trim_whitespace(line);
         inline_comment = strchr(trimmed_line, '#');
         if (inline_comment != NULL)
@@ -1427,11 +1410,11 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
         {
             if (context.error_message != NULL)
             {
-                HENKA_LOG_ERROR("OBJ '%s' line %d: %s", context.label, context.line_number, context.error_message);
+                HENKA_LOG_ERROR("OBJ '%s' line %zu: %s", context.label, context.line_number, context.error_message);
             }
             else
             {
-                HENKA_LOG_ERROR("OBJ '%s' line %d: unable to parse this line", context.label, context.line_number);
+                HENKA_LOG_ERROR("OBJ '%s' line %zu: unable to parse this line", context.label, context.line_number);
             }
             break;
         }
