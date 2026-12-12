@@ -5556,6 +5556,84 @@ static void henka_test_sandbox3d_auto_uv_preview(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_skin_preview(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka skin preview regression";
+    config.window_width=320;config.window_height=240;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Rigged source");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create_box(
+        &(henka_authoring_mesh_desc){64U,128U,64U,8U},2,2,2,&source)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
+        engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    henka_skeleton skeleton={0};
+    henka_skeleton_bone root={0};
+    (void)snprintf(root.name,sizeof(root.name),"root");
+    root.parent=HENKA_SKELETON_NO_PARENT;root.rest=henka_transform_identity();root.length=2.0f;
+    uint32_t index;
+    HENKA_TEST_ASSERT(henka_skeleton_append(&skeleton,&root,&index)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&skeleton)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(object,4U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_skin_binding_is_current(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&skeleton)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(object,4U)==HENKA_ERROR_INVALID_STATE);
+    henka_skeleton_pose pose;
+    HENKA_TEST_ASSERT(henka_skeleton_rest_pose(&skeleton,&pose)==HENKA_SUCCESS);
+    henka_authoring_vertex_id vertex;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_id_at(source,0U,&vertex)==HENKA_SUCCESS);
+    const henka_vec3 original=henka_authoring_mesh_get_vertex(source,vertex)->position;
+    henka_mesh* original_render=NULL;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&original_render)==HENKA_SUCCESS);
+    pose.local[0].position.y=2.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_has_skin_preview(object));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(object),vertex)->position.y,original.y+2.0f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_unbind_skin(object)==HENKA_ERROR_INVALID_STATE);
+    const henka_authoring_mesh* visible=sandbox3d_authoring_object_get_display_mesh(object);
+    henka_skeleton_pose invalid=pose;invalid.local[0].rotation=(henka_quat){0};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&invalid)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_display_mesh(object)==visible);
+    henka_authoring_mesh* unrelated=NULL;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_clone(source,&unrelated)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_candidate(object,unrelated)==HENKA_ERROR_INVALID_STATE);
+    pose.local[0].position.y=3.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_SUCCESS);
+    henka_skeleton_pose visible_pose;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_preview_pose(object,&visible_pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(visible_pose.local[0].position.y==3.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(object),vertex)->position.y,original.y+3.0f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==revision);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    henka_mesh* restored_render=NULL;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&restored_render)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(restored_render==original_render);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_preview_pose(object,&visible_pose)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_candidate(object,unrelated)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_skin_binding_is_current(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_binding(object)!=NULL);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_unbind_skin(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(object,4U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_skin_binding_is_current(object));
+    sandbox3d_authoring_object_destroy(object);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_modifier_stack_preview(void)
 {
     henka_engine_config config={0};
@@ -13826,6 +13904,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modeling_operator_face_region_extrude();
     henka_test_sandbox3d_modeling_operator_face_region_preview();
     henka_test_sandbox3d_modifier_stack_preview();
+    henka_test_sandbox3d_skin_preview();
     henka_test_sandbox3d_auto_uv_preview();
     henka_test_sandbox3d_harmonic_uv_preview();
     henka_test_sandbox3d_sculpt_preview();

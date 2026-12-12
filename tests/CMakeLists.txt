@@ -1631,6 +1631,14 @@ endif()
 henka_enable_project_warnings(henka_skeleton_tests)
 add_test(NAME henka_skeleton_tests COMMAND henka_skeleton_tests)
 
+add_executable(henka_skin_binding_tests test_skin_binding.c)
+target_link_libraries(henka_skin_binding_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skin_binding_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skin_binding_tests)
+add_test(NAME henka_skin_binding_tests COMMAND henka_skin_binding_tests)
+
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.
 get_property(HENKA_TEST_NAMES DIRECTORY PROPERTY TESTS)
