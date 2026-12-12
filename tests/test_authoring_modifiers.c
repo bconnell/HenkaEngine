@@ -215,8 +215,81 @@ static bool test_solidify(void)
     return true;
 }
 
+static double signed_volume(const henka_authoring_mesh* mesh)
+{
+    const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
+    double volume=0;
+    for (size_t i=0;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,id);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(mesh,f->vertices[0])->position;
+        for (size_t j=1;j+1U<f->corner_count;++j)
+        {
+            const henka_vec3 q=henka_authoring_mesh_get_vertex(mesh,f->vertices[j])->position;
+            const henka_vec3 t=henka_authoring_mesh_get_vertex(mesh,f->vertices[j+1U])->position;
+            volume+=((double)p.x*((double)q.y*t.z-(double)q.z*t.y)+
+                (double)p.y*((double)q.z*t.x-(double)q.x*t.z)+
+                (double)p.z*((double)q.x*t.y-(double)q.y*t.x))/6.0;
+        }
+    }
+    return volume;
+}
+
+static bool test_boolean(void)
+{
+    const henka_authoring_mesh_desc d={256U,512U,256U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(source)-8.0)<1e-9);
+    henka_authoring_modifier m={0};
+    m.enabled=true;m.origin=(henka_vec3){0.5f,0,0};m.offset=(henka_vec3){1,0.5f,0.5f};
+    m.cut_material_region=7U;
+    const henka_authoring_modifier_type types[]={HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION,
+        HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE,HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION};
+    const double volumes[]={8.5,6.5,1.5};
+    for (size_t i=0;i<3U;++i)
+    {
+        m.type=types[i];
+        CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(fabs(signed_volume(out)-volumes[i])<1e-8);
+        const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(out);
+        CHECK(check_surface(out,c.vertices,c.edges,c.faces,0U));
+        bool cut=false;
+        for (size_t j=0;j<d.max_faces;++j)
+        {
+            henka_authoring_face_id id;
+            if (henka_authoring_mesh_get_face_id_at(out,j,&id)!=HENKA_SUCCESS) continue;
+            if (henka_authoring_mesh_get_face(out,id)->material_region==7U) cut=true;
+        }
+        CHECK(cut);
+        henka_authoring_mesh_destroy(out);out=NULL;
+    }
+    m.type=HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE;
+    m.origin=(henka_vec3){0,0,0};m.offset=(henka_vec3){0.5f,0.5f,2};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(out)-6.0)<1e-8);
+    const henka_authoring_mesh_counts through=henka_authoring_mesh_get_counts(out);
+    CHECK(check_surface(out,through.vertices,through.edges,through.faces,0U));
+    CHECK(through.vertices+through.faces==through.edges);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    m.offset=(henka_vec3){0.5f,0.5f,0.5f};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(out)-7.0)<1e-8);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    m.offset=(henka_vec3){2,2,2};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(fabs(signed_volume(source)-8.0)<1e-9);
+    m.type=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION;
+    m.origin=(henka_vec3){2,2,2};m.offset=(henka_vec3){1,1,1};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
 int main(void)
 {
     return test_duplicate() && test_weld() && test_deformation() &&
-        test_subdivision() && test_solidify()?EXIT_SUCCESS:EXIT_FAILURE;
+        test_subdivision() && test_solidify() && test_boolean()?EXIT_SUCCESS:EXIT_FAILURE;
 }

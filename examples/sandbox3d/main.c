@@ -536,6 +536,8 @@ typedef struct sandbox3d_state
     henka_authoring_modifier_type native_modifier_type;
     henka_authoring_modifier_axis native_modifier_axis;
     char native_modifier_amount[24];
+    char native_boolean_center[64];
+    char native_boolean_extents[64];
     char native_modifier_copies[16];
     henka_authoring_modifier native_modifiers[HENKA_AUTHORING_MAX_MODIFIERS];
     size_t native_modifier_count;
