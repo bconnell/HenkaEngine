@@ -109,7 +109,7 @@ typedef struct henka_model_scene_light
  * Zero-initialize before first load; do not shallow-copy ownership. */
 typedef struct henka_model_scene_data
 {
-    henka_model_scene_primitive primitives[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_scene_primitive* primitives;
     size_t primitive_count;
     henka_model_material_source materials[HENKA_MODEL_MAX_SCENE_ITEMS];
     bool material_present[HENKA_MODEL_MAX_SCENE_ITEMS];
