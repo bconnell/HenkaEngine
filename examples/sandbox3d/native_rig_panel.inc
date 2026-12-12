@@ -200,6 +200,8 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_ik_root,sizeof(state->native_ik_root),"0");
         (void)snprintf(state->native_ik_target,sizeof(state->native_ik_target),"1,1,0");
         (void)snprintf(state->native_ik_limit,sizeof(state->native_ik_limit),"180");
+        (void)snprintf(state->native_ik_iterations,sizeof(state->native_ik_iterations),"32");
+        (void)snprintf(state->native_ik_tolerance,sizeof(state->native_ik_tolerance),"0.001");
         state->native_clip_slot_seen=SIZE_MAX;
         (void)snprintf(state->native_clip_target,sizeof(state->native_clip_target),"2");
         (void)snprintf(state->native_clip_fade,sizeof(state->native_clip_fade),"250");
@@ -406,16 +408,21 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         sandbox3d_rig_field(state,viewport,"native_ik_root","Root index",state->native_ik_root,sizeof(state->native_ik_root));
         sandbox3d_rig_field(state,viewport,"native_ik_target","Target model XYZ",state->native_ik_target,sizeof(state->native_ik_target));
         sandbox3d_rig_field(state,viewport,"native_ik_limit","Rest limit deg",state->native_ik_limit,sizeof(state->native_ik_limit));
-        if (sandbox3d_rig_button(state,viewport,"native_ik_solve","Solve IK / Preview Pose"))
+        sandbox3d_rig_field(state,viewport,"native_ik_iterations","Solve passes",state->native_ik_iterations,sizeof(state->native_ik_iterations));
+        sandbox3d_rig_field(state,viewport,"native_ik_tolerance","Tolerance",state->native_ik_tolerance,sizeof(state->native_ik_tolerance));
+        sandbox3d_rig_label(state,viewport,"Passes are per solve; refine again from the visible pose.");
+        if (sandbox3d_rig_button(state,viewport,"native_ik_solve",preview?"Refine IK / Preview Pose":"Solve IK / Preview Pose"))
         {
             henka_skeleton_ik_desc d={0};
-            d.effector=state->native_rig_joint;d.tolerance=0.001f;d.iterations=HENKA_SKELETON_IK_MAX_ITERATIONS;
+            d.effector=state->native_rig_joint;
             float degrees;
             henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
             henka_skeleton_pose pose;
             henka_skeleton_ik_report report;
             float limits[HENKA_SKELETON_MAX_BONES];
             if (sandbox3d_rig_uint(state->native_ik_root,&d.root) &&
+                sandbox3d_rig_uint(state->native_ik_iterations,&d.iterations) && d.iterations>0U &&
+                sandbox3d_sculpt_parse(state->native_ik_tolerance,&d.tolerance) && d.tolerance>0.0f &&
                 sandbox3d_parse_modifier_vector(state->native_ik_target,&d.target) &&
                 sandbox3d_sculpt_parse(state->native_ik_limit,&degrees) &&
                 degrees>=0.0f && degrees<=180.0f)
@@ -430,8 +437,12 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
             if (r==HENKA_SUCCESS)
             {
                 sandbox3d_rig_load_form(state,object);
+                const char* reason=report.stop_reason==HENKA_SKELETON_IK_REACHED?"target reached":
+                    report.stop_reason==HENKA_SKELETON_IK_STAGNATED?"no further improvement":
+                    report.stop_reason==HENKA_SKELETON_IK_OUTPUT_PRECISION?"output precision limit":
+                    "requested effort completed; refine if needed";
                 sandbox3d_set_statusf(state,!report.reached,false,"IK: %s; residual %.6g (%u iterations).",
-                    report.reached?"target reached":"closest constrained pose",report.residual,(unsigned)report.iterations);
+                    reason,report.residual,(unsigned)report.iterations);
             }
             else sandbox3d_rig_result(state,"IK preview",r);
             return;
