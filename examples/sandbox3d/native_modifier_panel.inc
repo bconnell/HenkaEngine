@@ -1,3 +1,5 @@
+#include "native_sculpt_panel.inc"
+
 /* A transient ordered stack, scoped to the selected source revision.
  * Preview and bake use the existing scene/render/history transaction. */
 static bool sandbox3d_parse_modifier_vector(const char* text,henka_vec3* out)
@@ -26,6 +28,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
 {
     sandbox3d_authoring_object* object=state->authoring_object;
     if (!object) return;
+    sandbox3d_draw_native_sculpt(state,entity,viewport);
     const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
     if (state->native_modifier_owner!=entity || state->native_modifier_revision!=revision)
     {
