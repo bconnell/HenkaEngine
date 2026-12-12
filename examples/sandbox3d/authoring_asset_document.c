@@ -377,7 +377,7 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
     *out_part_index = SIZE_MAX;
 
     if (document == NULL || document->engine == NULL || document->scene == NULL ||
-        history_steps == 0U || !sandbox3d_authoring_asset_name_is_valid(part_name, &part_name_length) ||
+        !sandbox3d_authoring_asset_name_is_valid(part_name, &part_name_length) ||
         !sandbox3d_authoring_primitive_desc_is_finite(desc))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1130,7 +1130,7 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
     size_t name_length;
     if (document == NULL || document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY ||
         !sandbox3d_authoring_asset_name_is_valid(name, &name_length) ||
-        kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS || history_steps == 0U ||
+        kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
         source_path == NULL || !sandbox3d_authoring_asset_vec3_is_finite(transform.position) ||
         !sandbox3d_authoring_asset_vec3_is_finite(transform.scale) || transform.scale.x <= 0.0f ||
         transform.scale.y <= 0.0f || transform.scale.z <= 0.0f || !isfinite(transform.rotation.x) ||
@@ -1178,7 +1178,7 @@ henka_result sandbox3d_authoring_asset_document_load(
     if (out_document == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_document = NULL;
     if (engine == NULL || scene == NULL || project_root == NULL || project_root[0] == '\0' ||
-        relative_manifest_path == NULL || relative_manifest_path[0] == '\0' || history_steps == 0U) return HENKA_ERROR_INVALID_ARGUMENT;
+        relative_manifest_path == NULL || relative_manifest_path[0] == '\0') return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_path_resolve_confined(project_root, relative_manifest_path, &manifest_path);
     if (result == HENKA_SUCCESS) result = henka_settings_create(&settings);
     if (result == HENKA_SUCCESS) result = henka_settings_load_file(settings, manifest_path);
