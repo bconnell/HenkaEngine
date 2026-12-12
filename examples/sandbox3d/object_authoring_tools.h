@@ -11,6 +11,7 @@
 #include <henka/authoring_uv.h>
 #include <henka/authoring_sculpt.h>
 #include <henka/skin_binding.h>
+#include <henka/skeletal_player.h>
 #include <henka/engine.h>
 #include <henka/model.h>
 #include <henka/physics.h>
@@ -160,6 +161,14 @@ henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_au
     henka_skeleton_pose* out);
 henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
     const henka_skeleton_pose* pose);
+/* Exact rig compatibility is mandatory for clip previews. Playback cursor
+ * advancement is committed only after the visible render preview succeeds. */
+henka_result sandbox3d_authoring_object_preview_clip(sandbox3d_authoring_object* object,
+    const henka_skeletal_clip* clip,uint64_t tick,henka_skeletal_playback mode);
+henka_result sandbox3d_authoring_object_preview_player(sandbox3d_authoring_object* object,
+    const henka_skeletal_player* player);
+henka_result sandbox3d_authoring_object_advance_player(sandbox3d_authoring_object* object,
+    henka_skeletal_player* player,uint64_t elapsed);
 /* Evaluate a modifier stack from the committed source and publish only
  * its preview. An unrelated active modeling preview is never replaced. */
 henka_result sandbox3d_authoring_object_preview_modifiers(
