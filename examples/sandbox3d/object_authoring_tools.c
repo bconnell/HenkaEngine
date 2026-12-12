@@ -4096,9 +4096,10 @@ struct sandbox3d_weight_stroke_segment
 
 henka_result sandbox3d_weight_stroke_enqueue(sandbox3d_weight_stroke_queue* queue,
     henka_vec2 previous,henka_vec2 current,bool initial,const henka_camera* camera,
-    int width,int height,const henka_skin_brush* brush,bool* added)
+    int width,int height,const henka_skin_brush* brush,float spacing,bool* added)
 {
     if (!queue || !added || !camera || !brush || width<=0 || height<=0 ||
+        !isfinite(spacing) || !(spacing>0.0f) ||
         !isfinite(previous.x) || !isfinite(previous.y) ||
         !isfinite(current.x) || !isfinite(current.y))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -4108,12 +4109,12 @@ henka_result sandbox3d_weight_stroke_enqueue(sandbox3d_weight_stroke_queue* queu
         const double dx=(double)current.x-previous.x;
         const double dy=(double)current.y-previous.y;
         const double distance=sqrt(dx*dx+dy*dy);
-        if (distance<4.0)
+        if (distance<(double)spacing)
         {
             *added=false;
             return HENKA_SUCCESS;
         }
-        const double requested=ceil(distance/4.0);
+        const double requested=ceil(distance/(double)spacing);
         /* Avoid undefined float-to-integer conversion; this is the
          * representation boundary, not an arbitrary sample quota. */
         if (requested>=(double)SIZE_MAX) return HENKA_ERROR_LIMIT;
