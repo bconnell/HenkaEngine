@@ -10,7 +10,7 @@ int main(int argc,char** argv)
     const char* path=argv[1];
     henka_scene_document* doc=NULL;
     henka_scene_document_object o=henka_scene_document_object_default();
-    henka_scene_document_id first,second;
+    henka_scene_document_id first=0U,second=0U;
     FILE* f=NULL;
 #if defined(_WIN32)
     if (fopen_s(&f,path,"wbx")!=0 || !f) return 1;

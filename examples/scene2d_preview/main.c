@@ -396,7 +396,7 @@ static void select_at_cursor(henka_engine* engine, preview_state* s)
         henka_scene_document2d_has_parallax(s->view.projection) || henka_scene_document2d_has_particles(s->view.projection))
     {
         henka_camera camera;
-        size_t draws,batches,hit=SIZE_MAX;
+        size_t draws=0U,batches=0U,hit=SIZE_MAX;
         r=refresh_items(&s->view,&s->tiles);
         if (r==HENKA_SUCCESS) r=henka_scene_get_camera(scene,&camera);
         if (r==HENKA_SUCCESS) r=henka_sprite2d_prepare(&camera,s->view.viewport,s->view.items,s->view.document_count+s->tiles.count,
