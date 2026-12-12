@@ -1,0 +1,343 @@
+/* Native numeric rig/weight controls operate only on the session-owned
+ * authoring object. The mesh's committed geometry remains the rest source. */
+static bool sandbox3d_rig_uint(const char* text,uint32_t* value)
+{
+    if (!text || !text[0]) return false;
+    uint32_t n=0U;
+    for (const char* p=text;*p;++p)
+    {
+        if (*p<'0' || *p>'9') return false;
+        const uint32_t digit=(uint32_t)(*p-'0');
+        if (n>(UINT32_MAX-digit)/10U) return false;
+        n=n*10U+digit;
+    }
+    *value=n;
+    return true;
+}
+
+static bool sandbox3d_rig_rotation(const char* text,henka_quat* out)
+{
+    float v[4];
+    const char* cursor=text;
+    for (size_t i=0U;i<4U;++i)
+    {
+        char* end=NULL;
+        errno=0;
+        v[i]=strtof(cursor,&end);
+        if (end==cursor || errno==ERANGE || !isfinite(v[i])) return false;
+        if (i<3U) {if (*end!=',') return false;cursor=end+1;}
+        else if (*end!='\0') return false;
+    }
+    const henka_quat q={v[0],v[1],v[2],v[3]};
+    henka_transform t=henka_transform_identity();t.rotation=q;
+    if (!henka_skeleton_transform_valid(t)) return false;
+    *out=q;
+    return true;
+}
+
+static void sandbox3d_rig_load_transform(sandbox3d_state* state,henka_transform t)
+{
+    (void)snprintf(state->native_rig_position,sizeof(state->native_rig_position),
+        "%.9g,%.9g,%.9g",(double)t.position.x,(double)t.position.y,(double)t.position.z);
+    (void)snprintf(state->native_rig_rotation,sizeof(state->native_rig_rotation),
+        "%.9g,%.9g,%.9g,%.9g",(double)t.rotation.x,(double)t.rotation.y,
+        (double)t.rotation.z,(double)t.rotation.w);
+}
+
+static void sandbox3d_rig_load_form(sandbox3d_state* state,sandbox3d_authoring_object* object)
+{
+    const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
+    if (!rig || !rig->count)
+    {
+        state->native_rig_joint=0U;
+        (void)snprintf(state->native_rig_name,sizeof(state->native_rig_name),"root");
+        (void)snprintf(state->native_rig_parent,sizeof(state->native_rig_parent),"root");
+        (void)snprintf(state->native_rig_length,sizeof(state->native_rig_length),"1");
+        sandbox3d_rig_load_transform(state,henka_transform_identity());
+        return;
+    }
+    if (state->native_rig_joint>=rig->count) state->native_rig_joint=(uint32_t)(rig->count-1U);
+    const henka_skeleton_bone* bone=&rig->bones[state->native_rig_joint];
+    (void)snprintf(state->native_rig_name,sizeof(state->native_rig_name),"%s",bone->name);
+    if (bone->parent==HENKA_SKELETON_NO_PARENT)
+        (void)snprintf(state->native_rig_parent,sizeof(state->native_rig_parent),"root");
+    else
+        (void)snprintf(state->native_rig_parent,sizeof(state->native_rig_parent),"%u",(unsigned)bone->parent);
+    (void)snprintf(state->native_rig_length,sizeof(state->native_rig_length),"%.9g",(double)bone->length);
+    henka_skeleton_pose pose;
+    const bool posed=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS;
+    sandbox3d_rig_load_transform(state,posed?pose.local[state->native_rig_joint]:bone->rest);
+}
+
+static bool sandbox3d_rig_read_transform(const sandbox3d_state* state,henka_transform* out)
+{
+    henka_transform t=henka_transform_identity();
+    if (!sandbox3d_parse_modifier_vector(state->native_rig_position,&t.position) ||
+        !sandbox3d_rig_rotation(state->native_rig_rotation,&t.rotation)) return false;
+    *out=t;
+    return true;
+}
+
+static bool sandbox3d_rig_read_bone(const sandbox3d_state* state,henka_skeleton_bone* out)
+{
+    henka_skeleton_bone bone={0};
+    const size_t n=strlen(state->native_rig_name);
+    if (!n || n>=sizeof(bone.name) ||
+        !sandbox3d_rig_read_transform(state,&bone.rest) ||
+        !sandbox3d_sculpt_parse(state->native_rig_length,&bone.length) || !(bone.length>0.0f))
+        return false;
+    memcpy(bone.name,state->native_rig_name,n+1U);
+    if (strcmp(state->native_rig_parent,"root")==0) bone.parent=HENKA_SKELETON_NO_PARENT;
+    else if (!sandbox3d_rig_uint(state->native_rig_parent,&bone.parent) ||
+        bone.parent==HENKA_SKELETON_NO_PARENT) return false;
+    *out=bone;
+    return true;
+}
+
+static void sandbox3d_rig_label(sandbox3d_state* state,henka_ui_rect viewport,const char* text)
+{
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
+        (void)henka_ui_label(state->ui,row.x,row.y+5.0f,0.8f,text);
+}
+
+static void sandbox3d_rig_field(sandbox3d_state* state,henka_ui_rect viewport,const char* id,
+    const char* label,char* value,size_t capacity)
+{
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+    {
+        bool changed=false;
+        (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,label);
+        (void)henka_ui_text_field(state->ui,id,(henka_ui_rect){row.x+94.0f,row.y,row.width-94.0f,24.0f},
+            value,capacity,&changed);
+    }
+}
+
+static bool sandbox3d_rig_button(sandbox3d_state* state,henka_ui_rect viewport,
+    const char* id,const char* label)
+{
+    henka_ui_rect row;
+    return sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
+        henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,row.width,24.0f},label);
+}
+
+static void sandbox3d_rig_result(sandbox3d_state* state,const char* action,henka_result result)
+{
+    sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,"%s: %s.",action,henka_result_to_string(result));
+}
+
+static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity,henka_ui_rect viewport)
+{
+    sandbox3d_authoring_object* object=state->authoring_object;
+    if (!object) return;
+    const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
+    if (!rig) return;
+    const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    if (!state->native_rig_initialized || state->native_rig_object!=object || state->native_rig_owner!=entity ||
+        state->native_rig_revision!=revision)
+    {
+        state->native_rig_initialized=true;
+        state->native_rig_object=object;
+        state->native_rig_owner=entity;state->native_rig_revision=revision;
+        state->native_rig_joint=0U;state->native_rig_confirm_unbind=false;
+        sandbox3d_rig_load_form(state,object);
+        (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
+        (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
+        (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
+    }
+    const bool preview=sandbox3d_authoring_object_has_skin_preview(object);
+    if (sandbox3d_rig_button(state,viewport,"native_rig_expand",
+        preview?"Rig & Skin (pose preview)":
+        state->native_rig_expanded?"Rig & Skin (collapse)":"Rig & Skin (expand)") && !preview)
+    {
+        state->native_rig_expanded=!state->native_rig_expanded;
+        state->native_rig_confirm_unbind=false;
+    }
+    if (!state->native_rig_expanded && !preview) return;
+    if (preview && sandbox3d_rig_button(state,viewport,"native_rig_cancel","Cancel Pose / Restore Rest"))
+    {
+        const henka_result r=sandbox3d_authoring_object_cancel_preview(object);
+        sandbox3d_rig_result(state,"Pose cancel",r);
+        if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+        return;
+    }
+    if (state->modeling_operator.active ||
+        (sandbox3d_authoring_object_has_preview(object) && !preview))
+    {
+        sandbox3d_rig_label(state,viewport,"Finish the active modeling preview first.");
+        return;
+    }
+    const henka_skin_binding* binding=sandbox3d_authoring_object_get_skin_binding(object);
+    const bool current=sandbox3d_authoring_object_skin_binding_is_current(object);
+    sandbox3d_rig_label(state,viewport,binding?
+        (current?"Bound rig; rest hierarchy locked":"Stale binding; unbind before rebinding"):
+        "Session rig; not yet part of Save Asset");
+    if (binding && !preview)
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_rig_unbind",
+            state->native_rig_confirm_unbind?"Confirm discard skin weights":"Unbind Skin (discards weights)"))
+        {
+            if (!state->native_rig_confirm_unbind) state->native_rig_confirm_unbind=true;
+            else
+            {
+                const henka_result r=sandbox3d_authoring_object_unbind_skin(object);
+                sandbox3d_rig_result(state,"Unbind",r);
+                state->native_rig_confirm_unbind=false;
+                if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+                return;
+            }
+        }
+        if (state->native_rig_confirm_unbind &&
+            sandbox3d_rig_button(state,viewport,"native_rig_unbind_cancel","Keep Existing Weights"))
+            state->native_rig_confirm_unbind=false;
+    }
+    if (binding && !current) return;
+    if (rig->count)
+    {
+        if (state->native_rig_joint>=rig->count) state->native_rig_joint=(uint32_t)(rig->count-1U);
+        char label[128];
+        const henka_skeleton_bone* bone=&rig->bones[state->native_rig_joint];
+        (void)snprintf(label,sizeof(label),"Bone %u / %zu: %s",
+            (unsigned)state->native_rig_joint,rig->count-1U,bone->name);
+        sandbox3d_rig_label(state,viewport,label);
+        if (bone->parent==HENKA_SKELETON_NO_PARENT)
+            sandbox3d_rig_label(state,viewport,"Parent: root");
+        else
+        {
+            (void)snprintf(label,sizeof(label),"Parent %u: %s",(unsigned)bone->parent,rig->bones[bone->parent].name);
+            sandbox3d_rig_label(state,viewport,label);
+        }
+        henka_ui_rect row;
+        if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+        {
+            const float half=(row.width-6.0f)*0.5f;
+            if (henka_ui_button(state->ui,"native_rig_prev",(henka_ui_rect){row.x,row.y,half,24.0f},"Previous Bone") &&
+                state->native_rig_joint>0U)
+            {--state->native_rig_joint;sandbox3d_rig_load_form(state,object);}
+            if (henka_ui_button(state->ui,"native_rig_next",(henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Next Bone") &&
+                state->native_rig_joint+1U<rig->count)
+            {++state->native_rig_joint;sandbox3d_rig_load_form(state,object);}
+        }
+        if (sandbox3d_rig_button(state,viewport,"native_rig_reload_form","Load Selected Bone Values"))
+            sandbox3d_rig_load_form(state,object);
+    }
+    if (!binding)
+    {
+        sandbox3d_rig_field(state,viewport,"native_rig_name","Name",state->native_rig_name,sizeof(state->native_rig_name));
+        sandbox3d_rig_field(state,viewport,"native_rig_parent","Parent index",state->native_rig_parent,sizeof(state->native_rig_parent));
+        sandbox3d_rig_field(state,viewport,"native_rig_length","Length",state->native_rig_length,sizeof(state->native_rig_length));
+        sandbox3d_rig_label(state,viewport,"Parent: root or earlier zero-based index");
+    }
+    sandbox3d_rig_field(state,viewport,"native_rig_position",binding?"Pose XYZ":"Rest XYZ",
+        state->native_rig_position,sizeof(state->native_rig_position));
+    sandbox3d_rig_field(state,viewport,"native_rig_rotation","Quat XYZW",
+        state->native_rig_rotation,sizeof(state->native_rig_rotation));
+    if (!binding)
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_rig_add","Append Bone"))
+        {
+            henka_skeleton candidate=*rig;
+            henka_skeleton_bone bone;
+            uint32_t selected=0U;
+            henka_result r=sandbox3d_rig_read_bone(state,&bone)?
+                henka_skeleton_append(&candidate,&bone,&selected):HENKA_ERROR_INVALID_ARGUMENT;
+            if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+            if (r==HENKA_SUCCESS) {state->native_rig_joint=selected;sandbox3d_rig_load_form(state,object);}
+            sandbox3d_rig_result(state,"Append bone",r);
+            return;
+        }
+        if (rig->count)
+        {
+            if (sandbox3d_rig_button(state,viewport,"native_rig_replace","Update Selected Bone"))
+            {
+                henka_skeleton candidate=*rig;
+                henka_skeleton_bone bone;
+                henka_result r=sandbox3d_rig_read_bone(state,&bone)?
+                    henka_skeleton_replace(&candidate,state->native_rig_joint,&bone):HENKA_ERROR_INVALID_ARGUMENT;
+                if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+                if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+                sandbox3d_rig_result(state,"Update bone",r);
+                return;
+            }
+            if (sandbox3d_rig_button(state,viewport,"native_rig_remove","Remove Last Bone"))
+            {
+                henka_skeleton candidate=*rig;
+                henka_result r=henka_skeleton_remove_last(&candidate);
+                if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+                if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+                sandbox3d_rig_result(state,"Remove bone",r);
+                return;
+            }
+            if (sandbox3d_rig_button(state,viewport,"native_rig_bind","Auto Bind Skin (up to 4 influences)"))
+            {
+                const henka_result r=sandbox3d_authoring_object_bind_skin(object,4U);
+                if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+                sandbox3d_rig_result(state,"Auto bind",r);
+                return;
+            }
+        }
+        return;
+    }
+    if (!rig->count) return;
+    if (sandbox3d_rig_button(state,viewport,"native_rig_preview","Preview Joint Pose"))
+    {
+        henka_skeleton_pose pose;
+        henka_result r=preview?sandbox3d_authoring_object_get_skin_preview_pose(object,&pose):
+            henka_skeleton_rest_pose(rig,&pose);
+        if (r==HENKA_SUCCESS &&
+            !sandbox3d_rig_read_transform(state,&pose.local[state->native_rig_joint])) r=HENKA_ERROR_INVALID_ARGUMENT;
+        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_preview_skin(object,&pose);
+        sandbox3d_rig_result(state,"Pose preview",r);
+        return;
+    }
+    if (preview)
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_rig_reset_joint","Reset Selected Joint to Rest"))
+        {
+            henka_skeleton_pose pose;
+            henka_result r=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose);
+            if (r==HENKA_SUCCESS)
+            {
+                pose.local[state->native_rig_joint]=rig->bones[state->native_rig_joint].rest;
+                r=sandbox3d_authoring_object_preview_skin(object,&pose);
+            }
+            if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
+            sandbox3d_rig_result(state,"Reset joint",r);
+        }
+        return;
+    }
+    if (sandbox3d_authoring_object_get_selection_mode(object)!=SANDBOX3D_AUTHORING_SELECTION_VERTEX ||
+        sandbox3d_authoring_object_get_selected_component_count(object)!=1U)
+    {
+        sandbox3d_rig_label(state,viewport,"Select one rest-mesh vertex to paint weights.");
+        return;
+    }
+    const henka_authoring_vertex_id vertex_id=(henka_authoring_vertex_id)
+        sandbox3d_authoring_object_get_active_component_id(object);
+    const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),vertex_id);
+    henka_skin_weights weights;
+    if (!vertex || henka_skin_binding_get_weights(binding,vertex_id,&weights)!=HENKA_SUCCESS) return;
+    for (size_t i=0U;i<weights.count;++i)
+    {
+        char label[128];
+        (void)snprintf(label,sizeof(label),"%s: %.3f",rig->bones[weights.bone[i]].name,(double)weights.weight[i]);
+        sandbox3d_rig_label(state,viewport,label);
+    }
+    sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
+    sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
+    sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
+    if (sandbox3d_rig_button(state,viewport,"native_rig_paint","Paint Selected Bone Weight"))
+    {
+        henka_skin_brush brush={0};
+        brush.center=vertex->position;brush.bone=state->native_rig_joint;
+        size_t changed=0U;
+        const henka_result r=sandbox3d_sculpt_parse(state->native_rig_radius,&brush.radius) &&
+            sandbox3d_sculpt_parse(state->native_rig_strength,&brush.strength) &&
+            sandbox3d_sculpt_parse(state->native_rig_target,&brush.target)?
+            sandbox3d_authoring_object_paint_skin(object,&brush,&changed):HENKA_ERROR_INVALID_ARGUMENT;
+        sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,"Weight brush: %s (%zu vertices changed).",
+            henka_result_to_string(r),changed);
+    }
+}

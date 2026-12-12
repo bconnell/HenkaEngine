@@ -5556,6 +5556,65 @@ static void henka_test_sandbox3d_auto_uv_preview(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_rig_weight_authoring(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka rig weight authoring regression";
+    config.window_width=320;config.window_height=240;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Weighted box");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create_box(
+        &(henka_authoring_mesh_desc){64U,128U,64U,8U},2,2,2,&source)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
+        engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    henka_skeleton rig={0};
+    henka_skeleton_bone bone={0};
+    (void)snprintf(bone.name,sizeof(bone.name),"root");
+    bone.parent=HENKA_SKELETON_NO_PARENT;bone.rest=henka_transform_identity();bone.length=1.0f;
+    uint32_t index;
+    HENKA_TEST_ASSERT(henka_skeleton_append(&rig,&bone,&index)==HENKA_SUCCESS);
+    (void)snprintf(bone.name,sizeof(bone.name),"child");
+    bone.parent=0U;bone.rest.position.y=1.0f;
+    HENKA_TEST_ASSERT(henka_skeleton_append(&rig,&bone,&index)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&rig)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(object,2U)==HENKA_SUCCESS);
+    henka_authoring_vertex_id selected;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_id_at(source,0U,&selected)==HENKA_SUCCESS);
+    const henka_vec3 center=henka_authoring_mesh_get_vertex(source,selected)->position;
+    const henka_skin_weights root_weight={1U,{0U},{1.0f}};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_skin_weights(object,selected,&root_weight)==HENKA_SUCCESS);
+    henka_skin_brush brush={center,0.1f,1.0f,1.0f,1U};
+    size_t changed=0U;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin(object,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    henka_skin_weights weights;
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(weights.count==1U && weights.bone[0]==1U && weights.weight[0]==1.0f);
+    henka_skeleton_pose pose;
+    HENKA_TEST_ASSERT(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
+    pose.local[1].position.y+=0.5f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(object),selected)->position.y,center.y+0.5f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin(object,&brush,&changed)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==revision);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),selected)->position.y,center.y,0.0001f);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(weights.count==1U && weights.bone[0]==1U);
+    sandbox3d_authoring_object_destroy(object);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_skin_preview(void)
 {
     henka_engine_config config={0};
@@ -13905,6 +13964,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modeling_operator_face_region_preview();
     henka_test_sandbox3d_modifier_stack_preview();
     henka_test_sandbox3d_skin_preview();
+    henka_test_sandbox3d_rig_weight_authoring();
     henka_test_sandbox3d_auto_uv_preview();
     henka_test_sandbox3d_harmonic_uv_preview();
     henka_test_sandbox3d_sculpt_preview();
