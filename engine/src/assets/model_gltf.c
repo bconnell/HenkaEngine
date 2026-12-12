@@ -1524,63 +1524,83 @@ static bool henka_gltf_parse_scene_meshes(
     const char* meshes_end;
     const char* mesh;
     const char* mesh_end;
-    const char* primitives;
-    const char* primitives_end;
+    const char* mesh_cursor;
+    size_t mesh_count;
     size_t mesh_index;
+    size_t total = 0U;
 
-    /* A valid glTF scene may contain only cameras, lights, or empty node
-     * structure. Geometry is optional at the scene level; when meshes are
-     * present, every mesh still must contain at least one bounded primitive. */
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "meshes", &meshes, &meshes_end)) return true;
-    if (henka_gltf_skip_space(meshes, meshes_end) >= meshes_end ||
-        *henka_gltf_skip_space(meshes, meshes_end) != '[') return false;
-    if (!henka_gltf_array_item(meshes, meshes_end, 0U, &mesh, &mesh_end)) return true;
-    for (mesh_index = 0U; mesh_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(meshes, meshes_end, mesh_index, &mesh, &mesh_end); ++mesh_index)
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size,
+        "meshes", &meshes, &meshes_end)) return true;
+    if (!henka_gltf_array_count(meshes, meshes_end, &mesh_count)) return false;
+    if (mesh_count == 0U) return true;
+    if (!henka_gltf_table_count_is_valid(mesh_count, sizeof(*scene->primitives)) ||
+        !henka_gltf_array_begin(meshes, meshes_end, &mesh_cursor)) return false;
+
+    /* Preflight the entire flattened primitive table before decoding any
+     * geometry. Mesh indices are signed at the node-reference boundary. */
+    for (mesh_index = 0U; mesh_index < mesh_count; ++mesh_index)
     {
-        size_t primitive_index;
-        if (!henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end)) return false;
-        for (primitive_index = 0U; primitive_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-            henka_gltf_array_item(primitives, primitives_end, primitive_index, &mesh, &mesh_end); ++primitive_index)
+        const char* primitives;
+        const char* primitives_end;
+        size_t count;
+        if (!henka_gltf_array_next(&mesh_cursor, meshes_end, &mesh, &mesh_end) ||
+            mesh == NULL ||
+            !henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end) ||
+            !henka_gltf_array_count(primitives, primitives_end, &count) || count == 0U ||
+            !henka_checked_size_add(total, count, &total) ||
+            total > SIZE_MAX / sizeof(*scene->primitives)) return false;
+    }
+    scene->primitives = henka_calloc(total, sizeof(*scene->primitives));
+    if (scene->primitives == NULL ||
+        !henka_gltf_array_begin(meshes, meshes_end, &mesh_cursor)) return false;
+    for (mesh_index = 0U; mesh_index < mesh_count; ++mesh_index)
+    {
+        const char* primitives;
+        const char* primitives_end;
+        const char* primitive_cursor;
+        const char* primitive;
+        const char* primitive_end;
+        if (!henka_gltf_array_next(&mesh_cursor, meshes_end, &mesh, &mesh_end) ||
+            mesh == NULL ||
+            !henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end) ||
+            !henka_gltf_array_begin(primitives, primitives_end, &primitive_cursor)) return false;
+        for (;;)
         {
-            henka_gltf_builder builder;
+            henka_gltf_builder builder = {0};
             henka_model_scene_primitive* output;
             bool has_material;
             int material_index;
             size_t vertex_index;
-
-            if (scene->primitive_count >= HENKA_MODEL_MAX_SCENE_ITEMS ||
-                !henka_gltf_primitive_material_index(mesh, mesh_end, &has_material, &material_index))
-            {
+            if (!henka_gltf_array_next(&primitive_cursor, primitives_end, &primitive, &primitive_end))
                 return false;
-            }
-            memset(&builder, 0, sizeof(builder));
-            if (!henka_gltf_parse_primitive(context, mesh, mesh_end, &builder))
+            if (primitive == NULL) break;
+            if (scene->primitive_count >= total ||
+                !henka_gltf_primitive_material_index(primitive, primitive_end, &has_material, &material_index))
+                return false;
+            if (!henka_gltf_parse_primitive(context, primitive, primitive_end, &builder) ||
+                builder.count == 0U || builder.count > UINT32_MAX ||
+                builder.count > SIZE_MAX / sizeof(uint32_t))
             {
                 henka_free(builder.vertices);
                 return false;
             }
-            output = &scene->primitives[scene->primitive_count];
+            /* Publish ownership to the candidate immediately so every
+             * subsequent allocation or material failure unwinds exactly once. */
+            output = &scene->primitives[scene->primitive_count++];
             output->vertices = builder.vertices;
             output->vertex_count = (uint32_t)builder.count;
             output->indices = henka_malloc(builder.count * sizeof(*output->indices));
-            if (output->indices == NULL)
-            {
-                henka_free(builder.vertices);
-                return false;
-            }
+            if (output->indices == NULL) return false;
             for (vertex_index = 0U; vertex_index < builder.count; ++vertex_index)
                 output->indices[vertex_index] = (uint32_t)vertex_index;
             output->index_count = (uint32_t)builder.count;
             output->mesh_index = (uint32_t)mesh_index;
             output->material_index = has_material ? material_index : -1;
-            scene->primitive_count += 1U;
-            if (!henka_gltf_parse_scene_materials(context, scene, mesh, mesh_end, output->material_index)) return false;
+            if (!henka_gltf_parse_scene_materials(context, scene, primitive, primitive_end,
+                output->material_index)) return false;
         }
-        if (primitive_index == 0U) return false;
-        if (henka_gltf_array_item(primitives, primitives_end, HENKA_MODEL_MAX_SCENE_ITEMS, &mesh, &mesh_end)) return false;
     }
-    return mesh_index > 0U && !henka_gltf_array_item(meshes, meshes_end, HENKA_MODEL_MAX_SCENE_ITEMS, &mesh, &mesh_end);
+    return scene->primitive_count == total;
 }
 
 static bool henka_gltf_parse_scene_cameras(
@@ -2281,6 +2301,7 @@ void henka_model_scene_data_destroy(henka_model_scene_data* scene)
     for (index = 0U; index < scene->node_count; ++index) henka_free(scene->nodes[index].name);
     for (index = 0U; index < scene->camera_count; ++index) henka_free(scene->cameras[index].name);
     for (index = 0U; index < scene->light_count; ++index) henka_free(scene->lights[index].name);
+    henka_free(scene->primitives);
     henka_free(scene->nodes);
     henka_free(scene->cameras);
     henka_free(scene->lights);
