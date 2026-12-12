@@ -2,6 +2,8 @@
 #include <henka/authoring_modeling.h>
 
 #include <float.h>
+#include <stdio.h>
+#include <string.h>
 #include <math.h>
 #include <henka/memory.h>
 #include "../core/checked.h"
@@ -257,6 +259,7 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
     return HENKA_SUCCESS;
 }
 
+#include "authoring_modifier_recipe.inc"
 #include "authoring_surface_modifiers.inc"
 #include "authoring_boolean_modifiers.inc"
 
