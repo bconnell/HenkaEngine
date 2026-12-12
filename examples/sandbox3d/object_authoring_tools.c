@@ -3011,6 +3011,13 @@ henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object*
     return henka_skin_binding_redo_weights(object->skin_binding);
 }
 
+henka_result sandbox3d_authoring_object_clear_weight_history(sandbox3d_authoring_object* object)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_weights_editable(object)) return HENKA_ERROR_INVALID_STATE;
+    return henka_skin_binding_clear_weight_history(object->skin_binding);
+}
+
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed)
 {
