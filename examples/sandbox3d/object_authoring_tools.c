@@ -48,6 +48,7 @@ struct sandbox3d_authoring_object
     bool preview_is_modifier;
     bool preview_is_sculpt;
     henka_authoring_modifier_recipe modifier_recipe;
+    henka_authoring_modifier_recipe preview_modifier_recipe;
     henka_authoring_mesh* preview_mesh;
     henka_mesh* preview_render_mesh;
     bool preview_had_bounds;
@@ -1876,6 +1877,7 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     henka_mesh_destroy(object->preview_render_mesh);
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
@@ -2663,6 +2665,7 @@ static henka_result sandbox3d_authoring_preview_modifier_stack(
     else
     {
         object->preview_is_modifier=true;
+        object->preview_modifier_recipe=recipe;
         if (out_report) *out_report=report;
     }
     return r;
@@ -2680,6 +2683,15 @@ henka_result sandbox3d_authoring_object_refresh_modifier_preview(
     size_t count,henka_authoring_modifier_report* out_report)
 {
     return sandbox3d_authoring_preview_modifier_stack(object,modifiers,count,true,out_report);
+}
+
+henka_result sandbox3d_authoring_object_get_preview_modifier_recipe(
+    const sandbox3d_authoring_object* object,henka_authoring_modifier_recipe* out_recipe)
+{
+    if (!object || !out_recipe) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!object->preview_active || !object->preview_is_modifier) return HENKA_ERROR_INVALID_STATE;
+    *out_recipe=object->preview_modifier_recipe;
+    return HENKA_SUCCESS;
 }
 
 henka_result sandbox3d_authoring_object_set_modifier_recipe(
@@ -2821,6 +2833,7 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     }
     object->preview_active = true;
     object->preview_is_modifier = false;
+    object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_mesh = candidate;
     object->preview_render_mesh = candidate_render;
@@ -2893,6 +2906,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->geometry_revision = next_geometry_revision;
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
