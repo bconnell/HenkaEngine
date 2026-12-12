@@ -1634,3 +1634,8 @@ if(HENKA_TEST_NAMES)
             WORKING_DIRECTORY "${HENKA_TEST_WORKING_DIRECTORY}"
             TIMEOUT 300)
 endif()
+
+add_executable(henka_authoring_vegetation_tests test_authoring_vegetation.c)
+target_link_libraries(henka_authoring_vegetation_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_vegetation_tests)
+add_test(NAME henka_authoring_vegetation_tests COMMAND henka_authoring_vegetation_tests)
