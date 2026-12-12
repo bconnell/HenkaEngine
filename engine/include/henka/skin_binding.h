@@ -52,4 +52,11 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,
 henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
     const henka_skeleton_pose* pose,henka_authoring_mesh** out);
 
+/* Self-contained HSKN v1 asset: exact rest HAMS mesh, rigid rig and
+ * stable-ID influences. Save atomically publishes a complete file.
+ * Load requires an empty output and assigns it only on success.
+ * Paths are trusted caller-selected asset paths. */
+henka_result henka_skin_binding_save_file(const henka_skin_binding* binding,const char* path);
+henka_result henka_skin_binding_load_file(const char* path,henka_skin_binding** out);
+
 #endif
