@@ -1,0 +1,101 @@
+#include <henka/authoring_sculpt.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"Sculpt regression line %d: %s\n", \
+    __LINE__,#x); return false; } } while (0)
+
+static bool create_fan(henka_authoring_mesh** out_mesh, henka_authoring_vertex_id ids[5])
+{
+    const henka_authoring_mesh_desc desc={32U,64U,32U,8U};
+    const henka_vec3 positions[5]={{0,0,0},{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
+    CHECK(henka_authoring_mesh_create(&desc,out_mesh)==HENKA_SUCCESS);
+    for (size_t i=0U;i<5U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(*out_mesh,positions[i],
+            (henka_vec2){0.25f,0.75f},7U,&ids[i])==HENKA_SUCCESS);
+    for (size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_vertex_id triangle[3]={ids[0],ids[i+1U],ids[1U+(i+1U)%4U]};
+        henka_authoring_face_id face;
+        CHECK(henka_authoring_mesh_add_face(*out_mesh,triangle,3U,7U,true,&face)==HENKA_SUCCESS);
+    }
+    return true;
+}
+
+static bool test_brush_modes(void)
+{
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[5];
+    CHECK(create_fan(&mesh,ids));
+    const henka_authoring_mesh_counts before=henka_authoring_mesh_get_counts(mesh);
+    henka_authoring_sculpt_report report;
+    henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_INFLATE,{0,0,0},1.0f,
+        0.2f,{0,0,0},true};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report)==HENKA_SUCCESS);
+    CHECK(report.applied_dabs==1U && report.changed_vertices==1U);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.z-0.2f)<1e-6f);
+    dab=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_SMOOTH,{0,0,0.2f},
+        0.5f,0.5f,{0,0,0},true};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report)==HENKA_SUCCESS);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.z-0.1f)<1e-6f);
+    dab=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_FLATTEN,{0,0,0},0.5f,
+        1.0f,{0,0,2},true};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report)==HENKA_SUCCESS);
+    const float flattened=henka_authoring_mesh_get_vertex(mesh,ids[0])->position.z;
+    CHECK(flattened>=0 && flattened<0.1f);
+    dab=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_GRAB,{0,0,flattened},0.5f,
+        1.0f,{0.1f,0,0},true};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report)==HENKA_SUCCESS);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.x-0.1f)<1e-6f);
+    dab=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_INFLATE,{-1,-1,0},0.1f,
+        0.05f,{0,0,0},true};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report)==HENKA_SUCCESS);
+    CHECK(report.changed_vertices==0U);
+    for (size_t i=1U;i<5U;++i)
+        CHECK(henka_authoring_mesh_get_vertex(mesh,ids[i])->position.z==0.0f);
+    const henka_authoring_mesh_counts after=henka_authoring_mesh_get_counts(mesh);
+    CHECK(after.vertices==before.vertices && after.edges==before.edges && after.faces==before.faces);
+    for (size_t i=0U;i<4U;++i)
+    {
+        henka_authoring_face_id id;
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        CHECK(face->corner_count==3U && face->material_region==7U);
+        for (size_t j=0U;j<3U;++j)
+            CHECK(face->uvs[j].x==0.25f && face->uvs[j].y==0.75f);
+    }
+    CHECK(henka_authoring_mesh_validate(mesh));
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
+static bool test_atomic_stroke(void)
+{
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[5];
+    CHECK(create_fan(&mesh,ids));
+    const henka_authoring_sculpt_dab dabs[2]={
+        {HENKA_AUTHORING_SCULPT_INFLATE,{0,0,0},0.8f,0.1f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_GRAB,{0,0,0.1f},1.3f,1.0f,{1.2f,0,0},true}};
+    henka_authoring_sculpt_report report;
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,dabs,2U,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(report.changed_vertices==0U && report.applied_dabs==0U);
+    const henka_vec3 p=henka_authoring_mesh_get_vertex(mesh,ids[0])->position;
+    CHECK(p.x==0.0f && p.y==0.0f && p.z==0.0f);
+    const henka_authoring_sculpt_dab good[2]={
+        {HENKA_AUTHORING_SCULPT_INFLATE,{0,0,0},0.8f,0.1f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_GRAB,{0,0,0.1f},0.8f,1.0f,{0.1f,0,0},true}};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,good,2U,&report)==HENKA_SUCCESS);
+    CHECK(report.changed_vertices==1U && report.applied_dabs==2U);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.z-0.1f)<1e-6f);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.x-0.1f)<1e-6f);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
+int main(void)
+{
+    return test_brush_modes() && test_atomic_stroke()?EXIT_SUCCESS:EXIT_FAILURE;
+}
