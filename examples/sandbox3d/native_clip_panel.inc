@@ -211,8 +211,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     const uint32_t duration=henka_skeletal_clip_get_duration(clip);
     const size_t count=henka_skeletal_clip_get_key_count(clip);
     char label[144];
-    (void)snprintf(label,sizeof(label),"Clip: %u ms, %zu / %u keys",(unsigned)duration,count,
-        (unsigned)HENKA_SKELETAL_CLIP_MAX_KEYS);
+    (void)snprintf(label,sizeof(label),"Clip: %u ms, %zu keys",(unsigned)duration,count);
     sandbox3d_rig_label(state,viewport,label);
     henka_skeletal_player player;
     const bool has_cursor=sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS;
@@ -233,16 +232,38 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     size_t track_count=0U;
     bool have_previous=false,have_next=false,has_key=false;
     uint32_t previous=0U,next=0U;
-    for (size_t i=0U;i<count;++i)
+    size_t first,end;
+    if (henka_skeletal_clip_get_track_range(clip,selected,&first,&end)==HENKA_SUCCESS)
     {
-        henka_skeletal_key key;
-        if (henka_skeletal_clip_get_key(clip,i,&key)!=HENKA_SUCCESS || key.bone!=selected) continue;
-        ++track_count;
-        const size_t bucket=(size_t)(((uint64_t)key.tick*127U)/duration);
-        buckets[bucket]=true;
-        if (tick_valid && key.tick<tick) {previous=key.tick;have_previous=true;}
-        if (tick_valid && key.tick>tick && !have_next) {next=key.tick;have_next=true;}
-        if (tick_valid && key.tick==tick) has_key=true;
+        track_count=end-first;
+        if (track_count)
+        {
+            /* Visual buckets are presentation resolution, not stored-key limits.
+             * Query each bucket by lower bound instead of walking every key. */
+            for (size_t b=0U;b<128U;++b)
+            {
+                const uint32_t start=(uint32_t)(((uint64_t)b*duration+126U)/127U);
+                size_t index;
+                henka_skeletal_key key;
+                if (henka_skeletal_clip_lower_bound(clip,selected,start,&index)==HENKA_SUCCESS &&
+                    index<end && henka_skeletal_clip_get_key(clip,index,&key)==HENKA_SUCCESS)
+                    buckets[b]=((uint64_t)key.tick*127U)/duration==b;
+            }
+            size_t index;
+            henka_skeletal_key key;
+            if (tick_valid && henka_skeletal_clip_lower_bound(clip,selected,tick,&index)==HENKA_SUCCESS)
+            {
+                if (index>first && henka_skeletal_clip_get_key(clip,index-1U,&key)==HENKA_SUCCESS)
+                {previous=key.tick;have_previous=true;}
+                if (index<end && henka_skeletal_clip_get_key(clip,index,&key)==HENKA_SUCCESS)
+                {
+                    has_key=key.tick==tick;
+                    if (has_key) ++index;
+                    if (index<end && henka_skeletal_clip_get_key(clip,index,&key)==HENKA_SUCCESS)
+                    {next=key.tick;have_next=true;}
+                }
+            }
+        }
     }
     henka_ui_rect row;
     if (sandbox3d_details_flow_next_row(state,viewport,44.0f,1U,&row) && row.width>=150.0f)
