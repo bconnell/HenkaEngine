@@ -361,9 +361,13 @@ henka_result henka_authoring_mesh_transform_face_uv(
             const henka_vec2 uv = source->uvs[corner];
             result = henka_authoring_mesh_set_face_corner_uv(candidate, face_id, corner,
                 (henka_vec2){uv.x * scale.x + offset.x, uv.y * scale.y + offset.y});
-            if (result != HENKA_SUCCESS ||
-                !uv_finite_vec2(henka_authoring_mesh_get_face(candidate, face_id)->uvs[corner]))
+            if (result != HENKA_SUCCESS)
             {
+                break;
+            }
+            if (!uv_finite_vec2(henka_authoring_mesh_get_face(candidate, face_id)->uvs[corner]))
+            {
+                result = HENKA_ERROR_NUMERIC_RANGE;
                 break;
             }
         }
@@ -409,6 +413,77 @@ henka_result henka_authoring_mesh_transform_uv_island(
     }
     henka_authoring_mesh_destroy(candidate);
     henka_free(face_ids);
+    return result;
+}
+
+henka_result henka_authoring_mesh_affine_uv(
+    henka_authoring_mesh* mesh,
+    henka_authoring_face_id seed_face_id,
+    bool whole_island,
+    henka_vec2 scale,
+    float radians,
+    henka_vec2 pivot,
+    henka_vec2 translation)
+{
+    henka_authoring_face_id* island = NULL;
+    const henka_authoring_face_id* ids = &seed_face_id;
+    size_t count = 1U;
+    henka_authoring_mesh* candidate = NULL;
+    henka_result result;
+    double cosine, sine;
+    if (mesh == NULL || !uv_finite_vec2(scale) || !isfinite(radians) ||
+        !uv_finite_vec2(pivot) || !uv_finite_vec2(translation) ||
+        scale.x == 0.0f || scale.y == 0.0f ||
+        !henka_authoring_mesh_validate(mesh) || !uv_face_valid(mesh, seed_face_id))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (whole_island)
+    {
+        result = uv_collect_island(mesh, seed_face_id, &island, &count);
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        ids = island;
+    }
+    cosine = cos((double)radians);
+    sine = sin((double)radians);
+    result = henka_authoring_mesh_clone(mesh, &candidate);
+    for (size_t i = 0U; i < count && result == HENKA_SUCCESS; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
+        if (face == NULL || !uv_face_valid(mesh, ids[i]))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        for (size_t j = 0U; j < face->corner_count; ++j)
+        {
+            const double x = ((double)face->uvs[j].x - pivot.x) * scale.x;
+            const double y = ((double)face->uvs[j].y - pivot.y) * scale.y;
+            const double u = cosine * x - sine * y + pivot.x + translation.x;
+            const double v = sine * x + cosine * y + pivot.y + translation.y;
+            if (!isfinite(u) || !isfinite(v) || fabs(u) > FLT_MAX || fabs(v) > FLT_MAX)
+            {
+                result = HENKA_ERROR_NUMERIC_RANGE;
+                break;
+            }
+            result = henka_authoring_mesh_set_face_corner_uv(
+                candidate, ids[i], j, (henka_vec2){(float)u, (float)v});
+            if (result != HENKA_SUCCESS)
+            {
+                break;
+            }
+        }
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = uv_commit(mesh, candidate);
+        candidate = NULL;
+    }
+    henka_authoring_mesh_destroy(candidate);
+    henka_free(island);
     return result;
 }
 
