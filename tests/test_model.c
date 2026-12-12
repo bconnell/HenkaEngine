@@ -580,6 +580,43 @@ static void henka_test_gltf_expandable_hierarchy(void)
     henka_free(json);
 }
 
+static void henka_test_gltf_many_scene_primitives(void)
+{
+    enum { count = 300 };
+    char source[16384];
+    size_t offset = 0U;
+    size_t index;
+    size_t baseline = henka_memory_get_allocation_count();
+    henka_model_scene_data scene = {0};
+    henka_model_scene_primitive* previous;
+    source[0] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":["));
+    for (index = 0U; index < count; ++index)
+        HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
+            index == 0U ? "{\"attributes\":{\"POSITION\":0}}" :
+                ",{\"attributes\":{\"POSITION\":0}}"));
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
+        "]}],\"nodes\":[{\"mesh\":0}]}"));
+    HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
+        source, offset, "many-primitives.gltf", &scene) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(scene.primitive_count == count);
+    if (scene.primitive_count == count)
+        for (index = 0U; index < count; ++index)
+            HENKA_TEST_ASSERT(scene.primitives[index].mesh_index == 0U &&
+                scene.primitives[index].index_count == 3U);
+    previous = scene.primitives;
+    HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
+        source, offset - 1U, "truncated-primitives.gltf", &scene) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(scene.primitives == previous && scene.primitive_count == count);
+    henka_model_scene_data_destroy(&scene);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
 static void henka_test_model_rejects_unsafe_bounds(void)
 {
     static const char* unsupported_gltf_extension =
@@ -2976,6 +3013,7 @@ void henka_test_model(void)
     henka_test_gltf_large_embedded_buffer();
     henka_test_gltf_large_glb_source();
     henka_test_gltf_expandable_hierarchy();
+    henka_test_gltf_many_scene_primitives();
     henka_test_gltf_external_buffer_file_load();
     henka_test_gltf_external_interleaved_position_file_load();
     henka_test_gltf_external_image_file_load();
