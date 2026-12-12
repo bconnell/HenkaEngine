@@ -109,7 +109,114 @@ static bool test_deformation(void)
     return true;
 }
 
+static bool check_surface(const henka_authoring_mesh* mesh,size_t v,size_t e,size_t f,size_t boundary)
+{
+    const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(mesh);
+    CHECK(c.vertices==v && c.edges==e && c.faces==f);
+    const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+    henka_authoring_topology_report report;
+    CHECK(henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS);
+    CHECK(report.boundary_edge_count==boundary && report.inconsistent_winding_edge_count==0 &&
+        report.nonmanifold_edge_count==0 && report.degenerate_face_count==0);
+    return true;
+}
+
+static bool test_subdivision(void)
+{
+    const henka_authoring_mesh_desc d={128U,256U,128U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id original;
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&original)==HENKA_SUCCESS);
+    const henka_vec3 p=henka_authoring_mesh_get_vertex(source,original)->position;
+    for (size_t i=0;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(source,i,&id)==HENKA_SUCCESS)
+            CHECK(henka_authoring_mesh_set_edge_hard(source,id,false)==HENKA_SUCCESS);
+    }
+    henka_authoring_modifier m={0};
+    m.type=HENKA_AUTHORING_MODIFIER_SUBDIVISION;m.enabled=true;m.amount=1;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,26U,48U,24U,0U));
+    const henka_vec3 q=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(fabsf(q.x-p.x*5.0f/9.0f)<0.0001f);
+    CHECK(fabsf(q.y-p.y*5.0f/9.0f)<0.0001f);
+    CHECK(fabsf(q.z-p.z*5.0f/9.0f)<0.0001f);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==6U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    for (size_t i=0;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(source,i,&id)==HENKA_SUCCESS)
+            CHECK(henka_authoring_mesh_set_edge_hard(source,id,true)==HENKA_SUCCESS);
+    }
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    const henka_vec3 hard=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(hard.x==p.x && hard.y==p.y && hard.z==p.z);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+
+    CHECK(henka_authoring_mesh_create_grid(&d,2,2,2U,2U,&source)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&original)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,25U,40U,16U,16U));
+    const henka_vec3 corner=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(fabsf(corner.x+0.875f)<0.0001f && fabsf(corner.z+0.875f)<0.0001f);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+
+    /* Disconnected face fans meeting only at one vertex are not a
+     * manifold subdivision source even though every edge is valid. */
+    CHECK(henka_authoring_mesh_create(&d,&source)==HENKA_SUCCESS);
+    const henka_vec3 points[]={{0,0,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1}};
+    henka_authoring_vertex_id ids[5];
+    for (size_t i=0;i<5U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(source,points[i],(henka_vec2){0,0},0,&ids[i])==HENKA_SUCCESS);
+    const henka_authoring_vertex_id a[3]={ids[0],ids[1],ids[2]},b[3]={ids[0],ids[3],ids[4]};
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_add_face(source,a,3U,0,false,&face)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_face(source,b,3U,0,false,&face)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==2U);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_solidify(void)
+{
+    const henka_authoring_mesh_desc d={128U,256U,128U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_grid(&d,3,3,3U,3U,&source)==HENKA_SUCCESS);
+    henka_authoring_face_id middle;
+    CHECK(henka_authoring_mesh_get_face_id_at(source,4U,&middle)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_remove_face(source,middle)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};
+    m.type=HENKA_AUTHORING_MODIFIER_SOLIDIFY;m.enabled=true;m.amount=0.25f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,32U,64U,32U,0U));
+    henka_vec3 center,extent;
+    CHECK(henka_authoring_mesh_get_bounds(out,&center,&extent)==HENKA_SUCCESS);
+    CHECK(fabsf(center.y+0.125f)<0.0001f && fabsf(extent.y-0.125f)<0.0001f);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==8U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_modifier stack[2]={0};
+    stack[0].type=HENKA_AUTHORING_MODIFIER_TRIANGULATE;stack[0].enabled=true;
+    stack[1].type=HENKA_AUTHORING_MODIFIER_TWIST;stack[1].enabled=true;
+    stack[1].axis=HENKA_AUTHORING_MODIFIER_Y;stack[1].amount=0.1f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,stack,2,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,8U,18U,12U,0U));
+    CHECK(henka_authoring_mesh_get_counts(source).faces==6U);
+    henka_authoring_mesh_destroy(out);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
 int main(void)
 {
-    return test_duplicate() && test_weld() && test_deformation()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_duplicate() && test_weld() && test_deformation() &&
+        test_subdivision() && test_solidify()?EXIT_SUCCESS:EXIT_FAILURE;
 }

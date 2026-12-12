@@ -29,7 +29,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         !preview)
         state->native_modifier_expanded=!state->native_modifier_expanded;
     if (!state->native_modifier_expanded && !preview) return;
-    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend"};
+    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify"};
     const char* axes[]={"X","Y","Z"};
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
@@ -38,10 +38,11 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             (henka_ui_rect){row.x,row.y,half,24.0f},types[state->native_modifier_type]) && editable)
         {
             state->native_modifier_type=(henka_authoring_modifier_type)
-                (((unsigned)state->native_modifier_type+1U)%6U);
+                (((unsigned)state->native_modifier_type+1U)%(unsigned)HENKA_AUTHORING_MODIFIER_COUNT);
             (void)snprintf(state->native_modifier_amount,sizeof(state->native_modifier_amount),
                 "%s",state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR?"0":
-                    state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"2":"0.25");
+                    state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"2":
+                    state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SUBDIVISION?"1":"0.25");
         }
         char axis[24];
         (void)snprintf(axis,sizeof(axis),"Axis %s",axes[state->native_modifier_axis]);
@@ -53,7 +54,9 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const char* label=state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR?"Plane":
-            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":"Factor";
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SOLIDIFY?"Thickness":
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SUBDIVISION?"Smooth":"Factor";
         (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,label);
         bool changed=false;
         (void)henka_ui_text_field(state->ui,"native_modifier_amount",
@@ -101,6 +104,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                     (copies==1UL || value!=0.0f);
                 m.copies=(size_t)copies;m.offset=axial;
             }
+            if (m.type==HENKA_AUTHORING_MODIFIER_SUBDIVISION) valid=valid && value>=0 && value<=1;
+            if (m.type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) valid=valid && value>0;
             if (valid && state->native_modifier_count<HENKA_AUTHORING_MAX_MODIFIERS)
             {
                 state->native_modifiers[state->native_modifier_count++]=m;

@@ -13,7 +13,11 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_SHEAR,
     HENKA_AUTHORING_MODIFIER_TAPER,
     HENKA_AUTHORING_MODIFIER_TWIST,
-    HENKA_AUTHORING_MODIFIER_BEND
+    HENKA_AUTHORING_MODIFIER_BEND,
+    HENKA_AUTHORING_MODIFIER_TRIANGULATE,
+    HENKA_AUTHORING_MODIFIER_SUBDIVISION,
+    HENKA_AUTHORING_MODIFIER_SOLIDIFY,
+    HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
 
 typedef enum henka_authoring_modifier_axis
@@ -37,7 +41,10 @@ typedef struct henka_authoring_modifier
     size_t copies;
     /* Shear/taper factors per axial unit; twist/bend radians per unit.
      * Bend and shear use the next cyclic coordinate as the bend/shear
-     * direction. Nonlinear modifiers require triangular source faces. */
+     * direction. Nonlinear modifiers require triangular source faces.
+     * Subdivision: one Catmull-Clark level, smoothing [0,1].
+     * Solidify: positive thickness of a coplanar open manifold sheet.
+     * Triangulate ignores amount. */
     float amount;
 } henka_authoring_modifier;
 
@@ -49,7 +56,8 @@ typedef struct henka_authoring_modifier_report
 } henka_authoring_modifier_report;
 
 /* Ordered non-destructive evaluation. The output retains source lineage
- * and untouched component IDs. New components receive fresh IDs. No source
+ * and untouched component IDs. Subdivision replaces edge/face identities;
+ * new components receive fresh IDs. No source
  * mutation or history publication occurs on success or failure. Disabled
  * entries are skipped. Descriptors/array counts and mesh capacities bound
  * all work; the caller owns the output on success only. */
