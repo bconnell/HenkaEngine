@@ -310,13 +310,9 @@ static bool test_weight_history_resource_failure(void)
     CHECK(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
     const henka_skin_weights b={1U,(const henka_skin_influence[]){{1U,1.0f}}};
     henka_skin_weights actual;
-    /* Snapshot or metadata failure precedes any publication. */
+    /* Metadata reservation failure precedes any publication. */
     henka_memory_test_fail_after(0U);
     henka_result r=henka_skin_binding_begin_weight_edit(binding);
-    henka_memory_test_disable_failures();
-    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !henka_skin_binding_weight_edit_active(binding));
-    henka_memory_test_fail_after(1U);
-    r=henka_skin_binding_begin_weight_edit(binding);
     henka_memory_test_disable_failures();
     CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !henka_skin_binding_weight_edit_active(binding));
     CHECK(henka_skin_binding_get_weight_history_info(binding).metadata_bytes==0U);
@@ -324,20 +320,47 @@ static bool test_weight_history_resource_failure(void)
         actual.count==1U && actual.influences[0].bone==0U);
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_ERROR_INVALID_STATE);
-    const size_t full_bytes=henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes;
-    CHECK(full_bytes==8U*sizeof(void*));
+    CHECK(henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes==0U);
+    /* Candidate row succeeds, but first-touch journal growth fails. */
+    henka_memory_test_fail_after(1U);
+    r=henka_skin_binding_set_weights(binding,ids[0],&b);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && henka_skin_binding_weight_edit_active(binding));
+    CHECK(henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.influences[0].bone==0U);
     CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
-    /* A failed optional compression must still commit the reserved full record. */
+    const size_t sparse_bytes=henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes;
+    CHECK(sparse_bytes>0U && sparse_bytes<8U*sizeof(void*));
+    /* Commit must not need any additional allocation. */
     henka_memory_test_fail_after(0U);
     r=henka_skin_binding_commit_weight_edit(binding);
     henka_memory_test_disable_failures();
     CHECK(r==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weight_history_info(binding).payload_bytes==full_bytes);
+    CHECK(henka_skin_binding_get_weight_history_info(binding).payload_bytes==sparse_bytes);
     henka_memory_test_fail_after(0U);
     r=henka_skin_binding_undo_weights(binding);
     const henka_result redo=henka_skin_binding_redo_weights(binding);
     henka_memory_test_disable_failures();
     CHECK(r==HENKA_SUCCESS && redo==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
+        actual.count==1U && actual.influences[0].bone==1U);
+    /* Repeated touches retain the first original and cancellation is allocation-free. */
+    const henka_skin_weights a={1U,(const henka_skin_influence[]){{0U,1.0f}}};
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&a)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes==sparse_bytes);
+    henka_memory_test_fail_after(0U);
+    r=henka_skin_binding_commit_weight_edit(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_SUCCESS && henka_skin_binding_get_weight_history_info(binding).undo_steps==1U);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&a)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    r=henka_skin_binding_cancel_weight_edit(binding);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_SUCCESS);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
         actual.count==1U && actual.influences[0].bone==1U);
     CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_SUCCESS);
