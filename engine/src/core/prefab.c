@@ -3935,7 +3935,8 @@ static henka_result henka_prefab_instantiate_internal(
     if (prefab->entity_count == 0U ||
         prefab->entity_count > HENKA_MAX_PREFAB_ENTITIES ||
         prefab->root_index >= prefab->entity_count ||
-        henka_scene_get_entity_count(target_scene) > HENKA_MAX_SCENE_ENTITIES - prefab->entity_count)
+        prefab->entity_count > HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
+        henka_scene_get_entity_count(target_scene) > HENKA_SCENE_ENTITY_SLOT_CAPACITY - prefab->entity_count)
     {
         return HENKA_ERROR_LIMIT;
     }
