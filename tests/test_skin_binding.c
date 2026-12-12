@@ -51,19 +51,19 @@ static bool test_binding_and_pose(void)
     CHECK(henka_skin_binding_create(source,&skeleton,2U,&binding)==HENKA_SUCCESS);
     henka_skin_weights w;
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
-    CHECK(w.count==1U && w.bone[0]==0U && w.weight[0]==1.0f);
+    CHECK(w.count==1U && w.influences[0].bone==0U && w.influences[0].weight==1.0f);
     CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS);
-    CHECK(w.count==1U && w.bone[0]==1U && w.weight[0]==1.0f);
+    CHECK(w.count==1U && w.influences[0].bone==1U && w.influences[0].weight==1.0f);
     CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS);
-    CHECK(w.count==2U && w.bone[0]==0U && w.bone[1]==1U &&
-        w.weight[0]==0.5f && w.weight[1]==0.5f);
-    const henka_skin_weights manual={2U,{1U,0U},{3.0f,1.0f}};
+    CHECK(w.count==2U && w.influences[0].bone==0U && w.influences[1].bone==1U &&
+        w.influences[0].weight==0.5f && w.influences[1].weight==0.5f);
+    const henka_skin_weights manual={2U,(const henka_skin_influence[]){{1U,3.0f},{0U,1.0f}}};
     CHECK(henka_skin_binding_set_weights(binding,ids[2],&manual)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS);
-    CHECK(w.bone[0]==0U && w.weight[0]==0.25f && w.weight[1]==0.75f);
-    const henka_skin_weights duplicate={2U,{1U,1U},{0.5f,0.5f}};
+    CHECK(w.influences[0].bone==0U && w.influences[0].weight==0.25f && w.influences[1].weight==0.75f);
+    const henka_skin_weights duplicate={2U,(const henka_skin_influence[]){{1U,0.5f},{1U,0.5f}}};
     CHECK(henka_skin_binding_set_weights(binding,ids[2],&duplicate)==HENKA_ERROR_INVALID_ARGUMENT);
-    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.weight[1]==0.75f);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.influences[1].weight==0.75f);
     CHECK(henka_skin_binding_get_weights(binding,HENKA_AUTHORING_INVALID_ID,&w)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(henka_skin_binding_evaluate(binding,NULL,&posed)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_get_vertex(posed,ids[2])->position.y==1.0f);
@@ -102,31 +102,31 @@ static bool test_paint(void)
     CHECK(make_source(&source,ids));
     henka_skin_binding* binding=NULL;
     CHECK(henka_skin_binding_create(source,&skeleton,4U,&binding)==HENKA_SUCCESS);
-    const henka_skin_weights manual={4U,{0U,1U,2U,3U},{1,1,1,1}};
+    const henka_skin_weights manual={4U,(const henka_skin_influence[]){{0U,1},{1U,1},{2U,1},{3U,1}}};
     CHECK(henka_skin_binding_set_weights(binding,ids[0],&manual)==HENKA_SUCCESS);
     henka_skin_brush brush={{0,0,0},0.5f,0.5f,1.0f,4U};
     size_t changed=0U;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
     henka_skin_weights w;
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
-    CHECK(w.count==4U && w.bone[0]==0U && w.bone[1]==1U && w.bone[2]==2U && w.bone[3]==4U);
-    CHECK(closef(w.weight[3],0.5f) && closef(w.weight[0],1.0f/6.0f));
+    CHECK(w.count==5U && w.influences[0].bone==0U && w.influences[1].bone==1U && w.influences[2].bone==2U && w.influences[3].bone==3U && w.influences[4].bone==4U);
+    CHECK(closef(w.influences[4].weight,0.5f) && closef(w.influences[0].weight,1.0f/8.0f));
     CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS &&
-        w.count==1U && w.bone[0]==1U);
+        w.count==1U && w.influences[0].bone==1U);
     brush.target=0.0f;brush.strength=1.0f;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS &&
-        w.count==3U && closef(w.weight[0],1.0f/3.0f));
+        w.count==4U && closef(w.influences[0].weight,1.0f/4.0f));
     brush.target=1.0f;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS &&
-        w.count==1U && w.bone[0]==4U && w.weight[0]==1.0f);
+        w.count==1U && w.influences[0].bone==4U && w.influences[0].weight==1.0f);
     brush.target=0.0f;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==0U);
     brush.bone=5U;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_ERROR_INVALID_ARGUMENT && changed==0U);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS &&
-        w.count==1U && w.bone[0]==4U);
+        w.count==1U && w.influences[0].bone==4U);
     brush.bone=0U;brush.radius=0.0f;
     CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_ERROR_INVALID_ARGUMENT);
     henka_skin_binding_destroy(binding);
@@ -179,16 +179,16 @@ static bool test_asset_roundtrip(void)
         henka_authoring_mesh_add_vertex(source,(henka_vec3){4,2,0},(henka_vec2){0,0},0U,&tail)==HENKA_SUCCESS &&
         henka_authoring_mesh_remove_vertex(source,hole)==HENKA_SUCCESS;
     if (ok) ok=henka_skin_binding_create(source,&rig,2U,&binding)==HENKA_SUCCESS;
-    const henka_skin_weights custom={2U,{0U,1U},{0.13f,0.87f}};
+    const henka_skin_weights custom={2U,(const henka_skin_influence[]){{0U,0.13f},{1U,0.87f}}};
     henka_skin_weights expected={0},actual={0};
     if (ok) ok=henka_skin_binding_set_weights(binding,tail,&custom)==HENKA_SUCCESS &&
         henka_skin_binding_get_weights(binding,tail,&expected)==HENKA_SUCCESS &&
         henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS;
     if (ok) ok=henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS;
     if (ok) ok=henka_skin_binding_get_weights(loaded,tail,&actual)==HENKA_SUCCESS &&
-        actual.count==expected.count && actual.bone[0]==expected.bone[0] &&
-        actual.bone[1]==expected.bone[1] && actual.weight[0]==expected.weight[0] &&
-        actual.weight[1]==expected.weight[1] &&
+        actual.count==expected.count && actual.influences[0].bone==expected.influences[0].bone &&
+        actual.influences[1].bone==expected.influences[1].bone && actual.influences[0].weight==expected.influences[0].weight &&
+        actual.influences[1].weight==expected.influences[1].weight &&
         henka_authoring_mesh_get_counts(henka_skin_binding_get_rest_mesh(loaded)).faces==1U &&
         henka_authoring_mesh_get_vertex(henka_skin_binding_get_rest_mesh(loaded),hole)==NULL;
     henka_skeleton_pose pose;
@@ -197,7 +197,7 @@ static bool test_asset_roundtrip(void)
     {
         pose.local[1].position.y=2.0f;
         ok=henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS &&
-            closef(henka_authoring_mesh_get_vertex(posed,tail)->position.y,2.0f+2.0f*expected.weight[1]);
+            closef(henka_authoring_mesh_get_vertex(posed,tail)->position.y,2.0f+2.0f*expected.influences[1].weight);
     }
     if (ok)
     {
@@ -235,7 +235,7 @@ static bool test_weight_history(void)
     henka_authoring_vertex_id ids[3];
     CHECK(make_skeleton(&rig,2U) && make_source(&mesh,ids));
     CHECK(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
-    const henka_skin_weights a={1U,{0U},{1.0f}},b={1U,{1U},{1.0f}};
+    const henka_skin_weights a={1U,(const henka_skin_influence[]){{0U,1.0f}}},b={1U,(const henka_skin_influence[]){{1U,1.0f}}};
     henka_skin_weights w;
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_ERROR_INVALID_STATE);
@@ -245,8 +245,8 @@ static bool test_weight_history(void)
     CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_can_undo_weights(binding) && !henka_skin_binding_can_redo_weights(binding));
     CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==0U);
-    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.bone[0]==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.influences[0].bone==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.influences[0].bone==1U);
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_can_redo_weights(binding));
@@ -255,8 +255,8 @@ static bool test_weight_history(void)
     CHECK(henka_skin_binding_cancel_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_can_redo_weights(binding));
     CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==1U);
-    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.bone[0]==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.influences[0].bone==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[1],&w)==HENKA_SUCCESS && w.influences[0].bone==0U);
     CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_set_weights(binding,ids[2],&b)==HENKA_SUCCESS);
@@ -272,7 +272,7 @@ static bool test_weight_history(void)
     }
     const henka_skin_weight_history_info info=henka_skin_binding_get_weight_history_info(binding);
     CHECK(info.undo_steps==edits+1U && info.redo_steps==0U);
-    CHECK(info.payload_bytes<(edits+1U)*8U*sizeof(henka_skin_weights));
+    CHECK(info.payload_bytes<(edits+1U)*8U*sizeof(void*));
     size_t count=0U;
     while (henka_skin_binding_can_undo_weights(binding))
     {
@@ -281,18 +281,18 @@ static bool test_weight_history(void)
         ++count;
     }
     CHECK(count==edits+1U);
-    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.bone[0]==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS && w.influences[0].bone==0U);
     CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.count==2U);
     CHECK(henka_skin_binding_can_redo_weights(binding));
     for (size_t i=0U;i<edits+1U;++i)
         CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
     CHECK(!henka_skin_binding_can_redo_weights(binding));
     CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS &&
-        w.count==1U && w.bone[0]==1U);
+        w.count==1U && w.influences[0].bone==1U);
     CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
     /* Force an actual untracked mutation, not just a no-op. */
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
-    CHECK(henka_skin_binding_set_weights(binding,ids[0],w.bone[0]==0U?&b:&a)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],w.influences[0].bone==0U?&b:&a)==HENKA_SUCCESS);
     CHECK(!henka_skin_binding_can_undo_weights(binding) && !henka_skin_binding_can_redo_weights(binding));
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
@@ -308,7 +308,7 @@ static bool test_weight_history_resource_failure(void)
     henka_authoring_vertex_id ids[3];
     CHECK(make_skeleton(&rig,2U) && make_source(&mesh,ids));
     CHECK(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
-    const henka_skin_weights b={1U,{1U},{1.0f}};
+    const henka_skin_weights b={1U,(const henka_skin_influence[]){{1U,1.0f}}};
     henka_skin_weights actual;
     /* Snapshot or metadata failure precedes any publication. */
     henka_memory_test_fail_after(0U);
@@ -321,11 +321,11 @@ static bool test_weight_history_resource_failure(void)
     CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !henka_skin_binding_weight_edit_active(binding));
     CHECK(henka_skin_binding_get_weight_history_info(binding).metadata_bytes==0U);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
-        actual.count==1U && actual.bone[0]==0U);
+        actual.count==1U && actual.influences[0].bone==0U);
     CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
     CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_ERROR_INVALID_STATE);
     const size_t full_bytes=henka_skin_binding_get_weight_history_info(binding).pending_snapshot_bytes;
-    CHECK(full_bytes==8U*sizeof(henka_skin_weights));
+    CHECK(full_bytes==8U*sizeof(void*));
     CHECK(henka_skin_binding_set_weights(binding,ids[0],&b)==HENKA_SUCCESS);
     /* A failed optional compression must still commit the reserved full record. */
     henka_memory_test_fail_after(0U);
@@ -339,19 +339,74 @@ static bool test_weight_history_resource_failure(void)
     henka_memory_test_disable_failures();
     CHECK(r==HENKA_SUCCESS && redo==HENKA_SUCCESS);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
-        actual.count==1U && actual.bone[0]==1U);
+        actual.count==1U && actual.influences[0].bone==1U);
     CHECK(henka_skin_binding_clear_weight_history(binding)==HENKA_SUCCESS);
     const henka_skin_weight_history_info empty=henka_skin_binding_get_weight_history_info(binding);
     CHECK(!empty.undo_steps && !empty.redo_steps && !empty.metadata_bytes && !empty.payload_bytes);
     CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS &&
-        actual.count==1U && actual.bone[0]==1U);
+        actual.count==1U && actual.influences[0].bone==1U);
     henka_skin_binding_destroy(binding);
     henka_authoring_mesh_destroy(mesh);
     CHECK(henka_memory_get_allocation_count()==before_allocations);
     return true;
 }
 
+static bool test_expandable_influences(void)
+{
+    const char* path="henka_skin_expandable_influences.hskn";
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_mesh* posed=NULL;
+    henka_skin_binding* binding=NULL;
+    henka_skin_binding* loaded=NULL;
+    henka_authoring_vertex_id ids[3];
+    henka_skin_influence values[12];
+    henka_skin_weights view;
+    henka_skeleton_pose pose;
+    size_t changed=0U;
+    FILE* fixture=skin_test_open(path,"wbx");
+    CHECK(fixture && fclose(fixture)==0);
+    CHECK(make_skeleton(&rig,16U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,16U,&binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&view)==HENKA_SUCCESS && view.count==16U);
+    for (size_t i=0U;i<12U;++i) values[i]=(henka_skin_influence){(uint32_t)i,1.0f};
+    const henka_skin_weights manual={12U,values};
+    CHECK(henka_skin_binding_set_weights(binding,ids[0],&manual)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    henka_skin_brush brush={{0,0,0},0.5f,0.5f,1.0f,12U};
+    henka_memory_test_fail_after(1U);
+    henka_result r=henka_skin_binding_paint(binding,&brush,&changed);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && changed==0U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==1U);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==13U);
+    CHECK(closef(view.influences[12].weight,0.5f));
+    for (size_t i=0U;i<12U;++i)
+        CHECK(view.influences[i].bone==i && closef(view.influences[i].weight,0.5f/12.0f));
+    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&view)==HENKA_SUCCESS && view.count==12U);
+    CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(loaded,ids[0],&view)==HENKA_SUCCESS &&
+        view.count==13U && closef(view.influences[12].weight,0.5f));
+    CHECK(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
+    pose.local[12].position.y=4.0f;
+    CHECK(henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS);
+    CHECK(closef(henka_authoring_mesh_get_vertex(posed,ids[0])->position.y,2.0f));
+    henka_authoring_mesh_destroy(posed);
+    henka_skin_binding_destroy(loaded);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(remove(path)==0);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences()?EXIT_SUCCESS:EXIT_FAILURE;
 }
