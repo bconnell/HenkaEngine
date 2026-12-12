@@ -9,11 +9,9 @@
 #define HENKA_MAX_SHADER_SOURCE_BYTES ((size_t)1048576U)
 #define HENKA_MAX_OBJ_SOURCE_BYTES ((size_t)16777216U)
 #define HENKA_MAX_OBJ_RECORDS ((size_t)1000000U)
-#define HENKA_MAX_OBJ_OUTPUT_ELEMENTS ((size_t)4000000U)
 #define HENKA_MAX_TEXTURE_DIMENSION 16384
 #define HENKA_MAX_TEXTURE_ENCODED_BYTES ((size_t)67108864U)
 #define HENKA_MAX_TEXTURE_DECODED_BYTES ((size_t)268435456U)
-#define HENKA_MAX_MESH_ELEMENTS ((size_t)4000000U)
 #define HENKA_MAX_ASSET_CACHE_ENTRIES ((size_t)1048576U)
 #define HENKA_MAX_SCENE_ENTITIES ((size_t)1048576U)
 #define HENKA_MAX_PHYSICS_ITEMS ((size_t)1048576U)
@@ -65,6 +63,32 @@ static inline bool henka_checked_size_multiply(size_t left, size_t right, size_t
     }
 
     *out_value = left * right;
+    return true;
+}
+
+/* Model counts are serialized as uint32_t. Allocation size remains a separate
+ * representability constraint, especially on narrow address spaces. */
+static inline size_t henka_checked_u32_element_capacity(size_t element_size)
+{
+    size_t capacity;
+    if (element_size == 0U) return 0U;
+    capacity = SIZE_MAX / element_size;
+    return capacity < (size_t)UINT32_MAX ? capacity : (size_t)UINT32_MAX;
+}
+
+/* OpenGL draw counts are signed integers and buffer sizes are signed
+ * pointer-sized values. No project-wide geometry quota is imposed here. */
+static inline bool henka_checked_draw_buffer_size(
+    size_t count, size_t element_size, size_t* out_bytes)
+{
+    size_t bytes;
+    if (count == 0U || count > (size_t)INT_MAX || element_size == 0U ||
+        !henka_checked_size_multiply(count, element_size, &bytes) ||
+        bytes > (size_t)PTRDIFF_MAX)
+    {
+        return false;
+    }
+    if (out_bytes != NULL) *out_bytes = bytes;
     return true;
 }
 
