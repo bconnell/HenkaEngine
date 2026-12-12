@@ -54,6 +54,8 @@ henka_result henka_settings_update_ints_and_save_file(
     const henka_settings_int_update* updates,
     size_t update_count);
 
+/* Number of distinct stored keys, not the number of source file lines. */
+size_t henka_settings_get_entry_count(const henka_settings* settings);
 bool henka_settings_has_key(const henka_settings* settings, const char* key);
 const char* henka_settings_get_string(const henka_settings* settings, const char* key, const char* default_value);
 int henka_settings_get_int(const henka_settings* settings, const char* key, int default_value);
