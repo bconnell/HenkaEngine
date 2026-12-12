@@ -71,6 +71,17 @@ typedef struct henka_authoring_modifier_recipe
 } henka_authoring_modifier_recipe;
 
 bool henka_authoring_modifier_recipe_validate(const henka_authoring_modifier_recipe* recipe);
+/* Ordered recipe mutations validate a private copy before publication.
+ * Insertion accepts index == count; move uses final-list indices.
+ * Replacing an item also supports enable/disable without a second authority. */
+henka_result henka_authoring_modifier_recipe_insert(
+    henka_authoring_modifier_recipe* recipe,size_t index,const henka_authoring_modifier* item);
+henka_result henka_authoring_modifier_recipe_replace(
+    henka_authoring_modifier_recipe* recipe,size_t index,const henka_authoring_modifier* item);
+henka_result henka_authoring_modifier_recipe_remove(
+    henka_authoring_modifier_recipe* recipe,size_t index);
+henka_result henka_authoring_modifier_recipe_move(
+    henka_authoring_modifier_recipe* recipe,size_t from,size_t to);
 /* Writes exact binary32 fields encoded as canonical hexadecimal records
  * into a caller-owned candidate settings map. The enclosing owner performs
  * atomic file publication. Reading publishes only a fully validated recipe.
