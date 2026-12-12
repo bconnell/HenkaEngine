@@ -708,11 +708,11 @@ static henka_result henka_asset_manager_grow_shaders(henka_asset_manager* manage
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->shader_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->shader_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -739,11 +739,11 @@ static henka_result henka_asset_manager_grow_textures(henka_asset_manager* manag
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->texture_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->texture_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -770,11 +770,11 @@ static henka_result henka_asset_manager_grow_meshes(henka_asset_manager* manager
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->mesh_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->mesh_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -801,11 +801,11 @@ static henka_result henka_asset_manager_grow_audio(henka_asset_manager* manager)
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->audio_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->audio_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -832,8 +832,8 @@ static henka_result henka_asset_manager_grow_materials(henka_asset_manager* mana
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->material_count, 1U, &required) ||
-        !henka_checked_capacity(manager->material_capacity, required, 8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES, &new_capacity) ||
+        !henka_checked_array_capacity(manager->material_capacity, required, 8U,
+            sizeof(*entries), SIZE_MAX, &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
@@ -854,8 +854,8 @@ static henka_result henka_asset_manager_grow_gltf_scenes(henka_asset_manager* ma
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->gltf_scene_count, 1U, &required) ||
-        !henka_checked_capacity(manager->gltf_scene_capacity, required, 4U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES, &new_capacity) ||
+        !henka_checked_array_capacity(manager->gltf_scene_capacity, required, 4U,
+            sizeof(*entries), SIZE_MAX, &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
@@ -877,11 +877,11 @@ static henka_result henka_asset_manager_grow_prefabs(
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->prefab_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->prefab_capacity,
             required,
             4U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(
             new_capacity, sizeof(*entries), &allocation_size))
