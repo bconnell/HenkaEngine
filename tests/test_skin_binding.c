@@ -412,7 +412,43 @@ cleanup:
     return passed;
 }
 
+static bool test_nearest_selection_order(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[3];
+    henka_skin_binding* binding=NULL;
+    henka_skin_weights w;
+    CHECK(make_skeleton(&rig,8U) && make_source(&mesh,ids));
+    /* Closest candidates arrive late; ties at the selection boundary must
+     * prefer the lower bone index, independent of heap layout. */
+    const float x[]={10,8,6,4,0,2,0,2};
+    for (size_t i=0U;i<8U;++i) rig.bones[i].rest.position.x=x[i];
+    CHECK(henka_skin_binding_create(mesh,&rig,3U,&binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&w)==HENKA_SUCCESS);
+    CHECK(w.count==2U && w.influences[0].bone==4U && w.influences[1].bone==6U);
+    CHECK(w.influences[0].weight==0.5f && w.influences[1].weight==0.5f);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.count==3U);
+    for (size_t i=0U;i<3U;++i)
+        CHECK(w.influences[i].bone==4U+i && closef(w.influences[i].weight,1.0f/3.0f));
+    henka_skin_binding_destroy(binding);binding=NULL;
+    CHECK(henka_skin_binding_create(mesh,&rig,5U,&binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS && w.count==5U);
+    CHECK(w.influences[0].bone==3U && closef(w.influences[0].weight,1.0f/37.0f));
+    for (size_t i=1U;i<5U;++i)
+        CHECK(w.influences[i].bone==3U+i && closef(w.influences[i].weight,9.0f/37.0f));
+    henka_skin_binding_destroy(binding);binding=NULL;
+    CHECK(henka_skin_binding_create(mesh,&rig,1U,&binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[2],&w)==HENKA_SUCCESS);
+    CHECK(w.count==1U && w.influences[0].bone==4U && w.influences[0].weight==1.0f);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order()?EXIT_SUCCESS:EXIT_FAILURE;
 }
