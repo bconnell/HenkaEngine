@@ -253,6 +253,9 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     if (preview && sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+5.0f,0.8f,
             "Live preview: edits are evaluated from the source.");
+    bool pending_edit=false;
+    henka_authoring_modifier_recipe pending_recipe={0};
+    henka_result pending_result=HENKA_SUCCESS;
     for (size_t i=0U;i<state->native_modifier_count;++i)
     {
         const henka_authoring_modifier m=state->native_modifiers[i];
@@ -277,29 +280,26 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             char id[48];
             const float third=(row.width-12.0f)/3.0f;
             (void)snprintf(id,sizeof(id),"native_modifier_up_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,third,24.0f},"Up") && i>0U)
+            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,third,24.0f},"Up") && !pending_edit && i>0U)
             {
-                henka_authoring_modifier_recipe recipe=sandbox3d_native_modifier_list(state);
-                const henka_result r=henka_authoring_modifier_recipe_move(&recipe,i,i-1U);
-                sandbox3d_native_modifier_publish_list(state,&recipe,r);
-                return;
+                pending_recipe=sandbox3d_native_modifier_list(state);
+                pending_result=henka_authoring_modifier_recipe_move(&pending_recipe,i,i-1U);
+                pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_down_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+third+6.0f,row.y,third,24.0f},"Down") &&
+            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+third+6.0f,row.y,third,24.0f},"Down") && !pending_edit &&
                 i+1U<state->native_modifier_count)
             {
-                henka_authoring_modifier_recipe recipe=sandbox3d_native_modifier_list(state);
-                const henka_result r=henka_authoring_modifier_recipe_move(&recipe,i,i+1U);
-                sandbox3d_native_modifier_publish_list(state,&recipe,r);
-                return;
+                pending_recipe=sandbox3d_native_modifier_list(state);
+                pending_result=henka_authoring_modifier_recipe_move(&pending_recipe,i,i+1U);
+                pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_delete_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+2.0f*(third+6.0f),row.y,third,24.0f},"Remove"))
+            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+2.0f*(third+6.0f),row.y,third,24.0f},"Remove") && !pending_edit)
             {
-                henka_authoring_modifier_recipe recipe=sandbox3d_native_modifier_list(state);
-                const henka_result r=henka_authoring_modifier_recipe_remove(&recipe,i);
-                sandbox3d_native_modifier_publish_list(state,&recipe,r);
-                return;
+                pending_recipe=sandbox3d_native_modifier_list(state);
+                pending_result=henka_authoring_modifier_recipe_remove(&pending_recipe,i);
+                pending_edit=true;
             }
         }
         if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
@@ -308,32 +308,32 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             const float half=(row.width-6.0f)*0.5f;
             (void)snprintf(id,sizeof(id),"native_modifier_toggle_%zu",i);
             if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,half,24.0f},
-                m.enabled?"Disable":"Enable"))
+                m.enabled?"Disable":"Enable") && !pending_edit)
             {
                 henka_authoring_modifier item=m;
                 item.enabled=!m.enabled;
-                henka_authoring_modifier_recipe recipe=sandbox3d_native_modifier_list(state);
-                const henka_result r=henka_authoring_modifier_recipe_replace(&recipe,i,&item);
-                sandbox3d_native_modifier_publish_list(state,&recipe,r);
-                return;
+                pending_recipe=sandbox3d_native_modifier_list(state);
+                pending_result=henka_authoring_modifier_recipe_replace(&pending_recipe,i,&item);
+                pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_replace_%zu",i);
             if (henka_ui_button(state->ui,id,
-                (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Use Form"))
+                (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Use Form") && !pending_edit)
             {
                 henka_authoring_modifier item;
-                henka_authoring_modifier_recipe recipe=sandbox3d_native_modifier_list(state);
-                henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
+                pending_recipe=sandbox3d_native_modifier_list(state);
+                pending_result=HENKA_ERROR_INVALID_ARGUMENT;
                 if (sandbox3d_native_modifier_read_form(state,&item))
                 {
                     item.enabled=m.enabled;
-                    r=henka_authoring_modifier_recipe_replace(&recipe,i,&item);
+                    pending_result=henka_authoring_modifier_recipe_replace(&pending_recipe,i,&item);
                 }
-                sandbox3d_native_modifier_publish_list(state,&recipe,r);
-                return;
+                pending_edit=true;
             }
         }
     }
+    if (pending_edit)
+        sandbox3d_native_modifier_publish_list(state,&pending_recipe,pending_result);
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const float half=(row.width-6.0f)*0.5f;
