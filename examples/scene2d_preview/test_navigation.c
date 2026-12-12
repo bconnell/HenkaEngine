@@ -27,7 +27,9 @@ int main(void)
     CHECK(!preview_scale_pointer(0.0f,0.0f,0,100,200,300,false,&p));
     CHECK(!preview_scale_pointer(0.0f,0.0f,100,100,16385,300,false,&p));
     volatile float maximum_float=FLT_MAX;
-    CHECK(!preview_scale_pointer(maximum_float,0.0f,1,100,200,300,false,&p));
+    bool (*volatile scale_pointer_fn)(float,float,int,int,int,int,bool,preview_pointer*)=
+        preview_scale_pointer;
+    CHECK(!scale_pointer_fn(maximum_float,0.0f,1,100,200,300,false,&p));
     CHECK(p.x==-10.0f && p.y==30.0f);
     CHECK(!preview_scale_pointer(0.0f,0.0f,1,1,1,1,false,NULL));
     uint32_t seed=UINT32_C(192837);

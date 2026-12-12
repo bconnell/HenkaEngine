@@ -1339,12 +1339,12 @@ static henka_result w2_substep(henka_world2d* w,const henka_world2d_config* c,do
                 if (!w2_pair_present(&pairs,i,j) || a->trigger || b->trigger ||
                     a->inverse_mass+b->inverse_mass==0.0f || !w2_candidate(a,b,travel)) continue;
                 {
-                    w2_contact initial;
+                    w2_contact initial={0};
                     const bool one_way=w2_oneway_pair(a,b);
                     if (one_way && !allowed[i][j]) continue;
                     const bool inside=one_way?w2_oneway_measure(a,b,0,&initial):true;
                     if (!one_way) initial=w2_measure(a,b,0);
-                    if (initial.gap<=W2_SKIN && inside)
+                    if (inside && initial.gap<=W2_SKIN)
                     {
                         /* Existing contacts are iteratively constrained.
                          * Bound inward/rotational support travel by a

@@ -25,7 +25,7 @@ static henka_result append_document_layer(henka_scene_document2d* p,const henka_
     henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
     descriptor.min_filter=descriptor.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
     henka_texture* atlas=NULL;
-    henka_texture_info info;
+    henka_texture_info info={0};
     r=henka_assets_load_texture_with_descriptor(p->assets,layer->atlas_path,&descriptor,&atlas);
     if (r==HENKA_SUCCESS) r=henka_texture_get_info(atlas,&info);
     if (r!=HENKA_SUCCESS) goto cleanup;
@@ -53,7 +53,7 @@ static henka_result append_document_layer(henka_scene_document2d* p,const henka_
     if (existing<p->texture_count) key=p->textures[existing].key;
     r=tileset?henka_tileset2d_asset_definitions(tileset,&grid,key,definitions,definition_count,&definition_count):
         henka_tilemap2d_grid_definitions(&grid,key,definitions,definition_count,&definition_count);
-    henka_sprite2d_texture_binding binding;
+    henka_sprite2d_texture_binding binding={0};
     if (r==HENKA_SUCCESS) r=henka_assets_resolve_sprite2d_atlas(p->assets,layer->atlas_path,
         &descriptor,&definitions[0].region,key,&binding);
     if (r!=HENKA_SUCCESS) goto cleanup;

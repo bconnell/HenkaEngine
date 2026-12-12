@@ -1000,7 +1000,7 @@ henka_result henka_play2d_navigate(henka_play2d* p,henka_scene_document_id objec
     if (actor->config.mode!=HENKA_CONTROLLER2D_TOP_DOWN || actor->config.speed<=0.0f)
         return HENKA_ERROR_INVALID_STATE;
     henka_transform transform;
-    henka_scene2d_transform pose;
+    henka_scene2d_transform pose={0};
     henka_result r=henka_scene_get_entity_local_transform(p->projection->scene,actor->entity,&transform);
     if (r==HENKA_SUCCESS) r=henka_scene2d_transform_decode(&transform,&pose);
     if (r!=HENKA_SUCCESS) return r;
