@@ -442,9 +442,11 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
         !isfinite(brush->target) || brush->target<0.0f || brush->target>1.0f)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (brush->strength==0.0f) return HENKA_SUCCESS;
-    skin_weight_block** candidate=NULL;
-    henka_result r=skin_rows_snapshot(binding,&candidate);
-    if (r!=HENKA_SUCCESS) return r;
+    /* Prepare only changed rows. No live row or history is touched until
+     * every candidate allocation and calculation has succeeded. */
+    skin_weight_delta* candidate=NULL;
+    size_t candidate_capacity=0U;
+    henka_result r=HENKA_SUCCESS;
     size_t changed=0U;
     const double radius2=(double)brush->radius*brush->radius;
     for (size_t i=0U;i<binding->capacity && r==HENKA_SUCCESS;++i)
@@ -460,19 +462,38 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
         r=skin_paint_weights(binding,binding->weights[i],brush->bone,alpha,brush->target,&painted);
         if (r==HENKA_SUCCESS && painted)
         {
-            skin_block_release(binding,candidate[i]);
-            candidate[i]=painted;
-            ++changed;
+            if (changed==candidate_capacity)
+            {
+                size_t next;
+                if (!henka_checked_array_capacity(candidate_capacity,changed+1U,
+                    16U,sizeof(*candidate),binding->capacity,&next))
+                    r=HENKA_ERROR_LIMIT;
+                else
+                {
+                    skin_weight_delta* grown=henka_realloc(candidate,next*sizeof(*candidate));
+                    if (!grown) r=HENKA_ERROR_OUT_OF_MEMORY;
+                    else {candidate=grown;candidate_capacity=next;}
+                }
+            }
+            if (r==HENKA_SUCCESS)
+                candidate[changed++]=(skin_weight_delta){i,painted};
+            else skin_block_release(binding,painted);
         }
     }
     if (r==HENKA_SUCCESS && changed)
     {
         if (!binding->edit_before) skin_history_trim(binding,0U);
-        skin_rows_release(binding,binding->weights);
-        binding->weights=candidate;
-        candidate=NULL;
+        for (size_t i=0U;i<changed;++i)
+        {
+            const size_t slot=candidate[i].slot;
+            skin_block_release(binding,binding->weights[slot]);
+            binding->weights[slot]=candidate[i].weights;
+        }
     }
-    skin_rows_release(binding,candidate);
+    else
+        for (size_t i=0U;i<changed;++i)
+            skin_block_release(binding,candidate[i].weights);
+    henka_free(candidate);
     if (r==HENKA_SUCCESS && out_changed) *out_changed=changed;
     return r;
 }
