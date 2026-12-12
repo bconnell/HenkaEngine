@@ -3293,8 +3293,9 @@ void henka_test_assets(void)
     size_t processed_residency_requests;
     size_t cancelled_residency_requests;
     size_t refreshed_material_count;
-    henka_asset_texture_entry texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U];
-    henka_texture stress_textures[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U];
+    enum { stress_request_count = 129U };
+    henka_asset_texture_entry texture_entries[stress_request_count];
+    henka_texture stress_textures[stress_request_count];
     henka_mesh fallback_mesh;
     henka_mesh* mesh;
     char* resolved_path;
@@ -3798,10 +3799,10 @@ void henka_test_assets(void)
         &manager, &fallback_texture, 1U) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request(
         &manager, &fallback_texture, 2U) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_mips[0] == 2U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].mips == 2U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
         &manager, &fallback_texture, 2U, 7U) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_priorities[0] == 7U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].priority == 7U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request(
         &manager, &fallback_texture, 1U) == HENKA_SUCCESS);
     {
@@ -3845,7 +3846,7 @@ void henka_test_assets(void)
         &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(processed_residency_requests == 1U);
     HENKA_TEST_ASSERT(manager.texture_residency_request_count == 1U);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_textures[0] == &fallback_texture);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == &fallback_texture);
     HENKA_TEST_ASSERT(henka_assets_process_texture_residency_requests(
         &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(processed_residency_requests == 1U);
@@ -3866,50 +3867,49 @@ void henka_test_assets(void)
         HENKA_TEST_ASSERT(residency.queued_request_count == 0U);
         HENKA_TEST_ASSERT(residency.cancelled_request_count == 2U);
     }
-    manager.texture_residency_request_count = 0U;
-    manager.texture_count = HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U;
+    manager.texture_count = stress_request_count;
     memset(stress_textures, 0, sizeof(stress_textures));
-    for (size_t stress_index = 2U;
-         stress_index < HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U;
-         ++stress_index)
+    for (size_t stress_index = 2U; stress_index < stress_request_count; ++stress_index)
     {
         texture_entries[stress_index].texture = &stress_textures[stress_index];
         texture_entries[stress_index].owns_texture = true;
         texture_entries[stress_index].metadata.fallback = false;
     }
-    for (size_t stress_index = 0U;
-         stress_index < HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS;
-         ++stress_index)
+    for (size_t stress_index = 0U; stress_index < stress_request_count - 1U; ++stress_index)
     {
         HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-            &manager,
-            texture_entries[stress_index].texture,
-            2U,
+            &manager, texture_entries[stress_index].texture, 2U,
             (uint32_t)stress_index) == HENKA_SUCCESS);
     }
-    HENKA_TEST_ASSERT(manager.texture_residency_request_count ==
-        HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_capacity == stress_request_count - 1U);
+    henka_memory_test_fail_after(0U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture,
-        1U,
-        0U) == HENKA_ERROR_LIMIT);
+        &manager, texture_entries[stress_request_count - 1U].texture, 1U, 0U) == HENKA_ERROR_OUT_OF_MEMORY);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture,
-        2U,
-        UINT32_MAX) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_textures[0] ==
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_priorities[0] == UINT32_MAX);
+        &manager, texture_entries[stress_request_count - 1U].texture, 1U, 0U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS - 1U].texture,
-        3U,
-        UINT32_MAX) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_count ==
-        HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS);
-    manager.texture_residency_request_count = 0U;
+        &manager, texture_entries[stress_request_count - 1U].texture, 3U, UINT32_MAX) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[stress_request_count - 1U].priority == UINT32_MAX);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count);
+    /* Invalidate the highest-priority request to exercise actual queue order
+     * without requiring GPU work on this deliberately CPU-only fixture. */
+    ++stress_textures[stress_request_count - 1U].content_revision;
+    HENKA_TEST_ASSERT(henka_assets_process_texture_residency_requests(
+        &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(processed_residency_requests == 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
+    HENKA_TEST_ASSERT(henka_assets_cancel_texture_residency_requests(
+        &manager, &cancelled_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(cancelled_residency_requests == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests == NULL &&
+        manager.texture_residency_request_capacity == 0U);
     manager.texture_count = 2U;
     texture_entries[0].metadata.fallback = true;
     texture_entries[0].owns_texture = false;
