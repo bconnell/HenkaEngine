@@ -174,13 +174,16 @@ static henka_result uv_auto_build_charts(const henka_authoring_mesh* mesh,
     uv_auto_face* faces,uv_auto_chart* charts,uv_auto_point* points,size_t* queue,
     const henka_authoring_mesh_desc d,size_t* out_count)
 {
-    size_t budget=UV_AUTO_MAX_OVERLAP_WORK,chart_count=0;
+    size_t budget=UV_AUTO_MAX_OVERLAP_WORK,projection_budget=UV_AUTO_MAX_OVERLAP_WORK,chart_count=0;
     for (size_t i=0;i<d.max_faces;++i)
     {
         uv_auto_face* seed=&faces[i];
         if (!seed->id || seed->chart) continue;
         uv_auto_chart* chart=&charts[chart_count];
         chart->id=++chart_count;
+        const size_t seed_cost=3U*seed->count*seed->count;
+        if (projection_budget<seed_cost) return HENKA_ERROR_LIMIT;
+        projection_budget-=seed_cost;
         if (!uv_auto_basis(seed,chart) || !uv_auto_project(mesh,seed,chart,points,false))
             return HENKA_ERROR_INVALID_ARGUMENT;
         chart->min=seed->min;chart->max=seed->max;seed->chart=chart->id;
@@ -206,8 +209,11 @@ static henka_result uv_auto_build_charts(const henka_authoring_mesh* mesh,
                 const henka_authoring_face* neighbor=henka_authoring_mesh_get_face(mesh,other_id);
                 if (other->chart || current->material_region!=neighbor->material_region ||
                     !uv_auto_winding_opposes(current,neighbor,edge->id) ||
-                    uv_auto_dot(other->normal,chart->normal)<1-1e-10 ||
-                    !uv_auto_project(mesh,other,chart,points,true)) continue;
+                    uv_auto_dot(other->normal,chart->normal)<1-1e-10) continue;
+                const size_t cost=other->count*other->count;
+                if (projection_budget<cost) return HENKA_ERROR_LIMIT;
+                projection_budget-=cost;
+                if (!uv_auto_project(mesh,other,chart,points,true)) continue;
                 bool overlap=false;
                 for (size_t n=0;n<used && !overlap;++n)
                 {
@@ -281,7 +287,7 @@ henka_result henka_authoring_mesh_unwrap_auto(
     henka_authoring_mesh* mesh,float padding,henka_authoring_uv_atlas_report* out_report)
 {
     if (out_report) *out_report=(henka_authoring_uv_atlas_report){0};
-    if (!mesh || !isfinite(padding) || padding<=0 || padding>=0.5f ||
+    if (!mesh || !isfinite(padding) || padding<1e-6f || padding>=0.5f ||
         !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
     const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(mesh);
@@ -318,8 +324,9 @@ henka_result henka_authoring_mesh_unwrap_auto(
     if (r==HENKA_SUCCESS) r=henka_authoring_mesh_clone(mesh,&candidate);
     for (size_t i=0;i<d.max_faces && r==HENKA_SUCCESS;++i)
     {
-        const uv_auto_face* f=&faces[i];
+        uv_auto_face* f=&faces[i];
         if (!f->id) continue;
+        f->min=(uv_auto_point){DBL_MAX,DBL_MAX};f->max=(uv_auto_point){-DBL_MAX,-DBL_MAX};
         const uv_auto_chart* chart=&charts[f->chart-1U];
         uv_auto_point packed[UV_AUTO_MAX_FACE_CORNERS];
         for (size_t j=0;j<f->count && r==HENKA_SUCCESS;++j)
@@ -331,6 +338,9 @@ henka_result henka_authoring_mesh_unwrap_auto(
             if (!uv_finite_vec2(uv) || uv.x<0 || uv.x>1 || uv.y<0 || uv.y>1)
             {r=HENKA_ERROR_NUMERIC_RANGE;break;}
             packed[j]=(uv_auto_point){uv.x,uv.y};
+            points[f->start+j]=packed[j];
+            f->min.x=fmin(f->min.x,uv.x);f->min.y=fmin(f->min.y,uv.y);
+            f->max.x=fmax(f->max.x,uv.x);f->max.y=fmax(f->max.y,uv.y);
             r=henka_authoring_mesh_set_face_corner_uv(candidate,f->id,j,uv);
         }
         /* Reject collapsed packed faces rather than publishing a chart
@@ -342,6 +352,24 @@ henka_result henka_authoring_mesh_unwrap_auto(
                 if (k!=j && k!=next && uv_auto_turn(packed[j],packed[next],packed[k])<=0)
                 {r=HENKA_ERROR_NUMERIC_RANGE;break;}
             }
+    }
+    /* Recheck the actual binary32 packed coordinates, not only the
+     * double-precision projection. If rounding introduces overlap in
+     * a chart, reject publication. Across charts the positive minimum
+     * padding exceeds unit-square binary32 rounding error. */
+    size_t final_budget=UV_AUTO_MAX_OVERLAP_WORK;
+    for (size_t i=0;i<d.max_faces && r==HENKA_SUCCESS;++i)
+    {
+        if (!faces[i].id) continue;
+        for (size_t j=0;j<i && r==HENKA_SUCCESS;++j)
+        {
+            if (!faces[j].id || faces[j].chart!=faces[i].chart) continue;
+            if (!final_budget) {r=HENKA_ERROR_LIMIT;break;}
+            --final_budget;
+            bool overlap=false;
+            r=uv_auto_overlap(&faces[i],&faces[j],points,&final_budget,&overlap);
+            if (r==HENKA_SUCCESS && overlap) r=HENKA_ERROR_NUMERIC_RANGE;
+        }
     }
     for (size_t i=0;i<d.max_edges && r==HENKA_SUCCESS;++i)
     {
