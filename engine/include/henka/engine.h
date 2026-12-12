@@ -299,6 +299,9 @@ typedef struct henka_engine_config
     /* Appended for positional-initializer compatibility. NULL preserves
      * immediate native close behavior; programmatic request_exit is unchanged. */
     henka_engine_close_requested_fn on_close_requested;
+    /* Positive elapsed-time allowance for residency service per frame.
+     * Zero selects the default 2 ms policy. Not an asset capacity limit. */
+    double texture_residency_work_budget_milliseconds;
 } henka_engine_config;
 
 /*
