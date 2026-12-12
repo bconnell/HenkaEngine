@@ -5615,6 +5615,86 @@ static void henka_test_sandbox3d_rig_weight_authoring(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_owned_clip_timeline(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka owned clip timeline regression";
+    config.window_width=320;config.window_height=240;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Timeline box");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    const henka_authoring_mesh_desc desc={64U,128U,64U,8U};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_box(engine,scene,entity,2,2,2,&desc,8U,&object)==HENKA_SUCCESS);
+    henka_skeleton rig={0};
+    henka_skeleton_bone bone={0};
+    (void)snprintf(bone.name,sizeof(bone.name),"root");
+    bone.parent=HENKA_SKELETON_NO_PARENT;bone.rest=henka_transform_identity();bone.length=1.0f;
+    uint32_t index;
+    HENKA_TEST_ASSERT(henka_skeleton_append(&rig,&bone,&index)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&rig)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_clip(object,1000U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_clip(object,2000U)==HENKA_ERROR_INVALID_STATE);
+    henka_skeleton changed_rig=rig;
+    changed_rig.bones[0].length=2.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&changed_rig)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(object,0U,0U,HENKA_SKELETAL_LINEAR)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(object,1U)==HENKA_SUCCESS);
+    henka_skeleton_pose pose;
+    HENKA_TEST_ASSERT(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
+    pose.local[0].position.y=2.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(object,0U,1000U,HENKA_SKELETAL_LINEAR)==HENKA_SUCCESS);
+    const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(object);
+    HENKA_TEST_ASSERT(henka_skeletal_clip_get_key_count(clip)==2U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_move_clip_key(object,0U,1000U,0U)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_clip_duration(object,999U)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_start_animation(object,0U,HENKA_SKELETAL_CLAMP,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_animation_playing(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(object,0U,1U,HENKA_SKELETAL_STEP)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_discard_clip(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(object,&pose)==HENKA_ERROR_INVALID_STATE);
+    henka_skeletal_player player;
+    for (size_t i=0U;i<3U;++i)
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,0.00025)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active_phase==0U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,0.00025)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active_phase==1U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,0.499)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active_phase==500U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(pose.local[0].position.y,1.0f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_pause_animation(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,1.0)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active_phase==500U && !player.playing);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(object,0U,500U,HENKA_SKELETAL_STEP)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_skeletal_clip_get_key_count(clip)==3U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_start_animation(object,750U,HENKA_SKELETAL_CLAMP,false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(pose.local[0].position.y,1.0f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_animation_playing(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_remove_clip_key(object,0U,500U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_move_clip_key(object,0U,1000U,750U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_clip_duration(object,750U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_discard_clip(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_get_clip(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_unbind_skin(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(object,&changed_rig)==HENKA_SUCCESS);
+    sandbox3d_authoring_object_destroy(object);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_clip_playback(void)
 {
     henka_engine_config config={0};
@@ -14032,6 +14112,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modifier_stack_preview();
     henka_test_sandbox3d_skin_preview();
     henka_test_sandbox3d_clip_playback();
+    henka_test_sandbox3d_owned_clip_timeline();
     henka_test_sandbox3d_rig_weight_authoring();
     henka_test_sandbox3d_auto_uv_preview();
     henka_test_sandbox3d_harmonic_uv_preview();

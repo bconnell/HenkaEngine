@@ -1,0 +1,276 @@
+/* One clip draft belongs to the native authoring object; these fields are
+ * merely scoped UI scratch. The ruler shows the selected bone's key track. */
+static uint32_t sandbox3d_clip_display_tick(const henka_skeletal_player* player)
+{
+    const uint64_t duration=henka_skeletal_clip_get_duration(player->active);
+    const uint64_t phase=player->active_phase;
+    return (uint32_t)(player->active_mode==HENKA_SKELETAL_PING_PONG && phase>duration?
+        2U*duration-phase:phase);
+}
+
+static henka_result sandbox3d_clip_asset_path(henka_engine* engine,const char* name,char** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    const size_t n=strlen(name);
+    if (!n || n>40U) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<n;++i)
+    {
+        const char c=name[i];
+        if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_'))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    char relative[80];
+    const int written=snprintf(relative,sizeof(relative),"animations/%s.hclip",name);
+    if (written<0 || (size_t)written>=sizeof(relative)) return HENKA_ERROR_LIMIT;
+    return henka_path_resolve_confined(henka_engine_get_user_data_base_path(engine),relative,out);
+}
+
+static void sandbox3d_clip_set_tick(sandbox3d_state* state,uint32_t tick)
+{
+    (void)snprintf(state->native_clip_tick,sizeof(state->native_clip_tick),"%u",(unsigned)tick);
+}
+
+static void sandbox3d_clip_seek(sandbox3d_state* state,sandbox3d_authoring_object* object,uint32_t tick)
+{
+    const henka_result r=sandbox3d_authoring_object_start_animation(object,tick,HENKA_SKELETAL_CLAMP,false);
+    if (r==HENKA_SUCCESS)
+    {
+        sandbox3d_clip_set_tick(state,tick);
+        sandbox3d_rig_load_form(state,object);
+    }
+    sandbox3d_rig_result(state,"Clip seek",r);
+}
+
+static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* state,
+    henka_ui_rect viewport)
+{
+    sandbox3d_authoring_object* object=state->authoring_object;
+    const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
+    if (!rig || !rig->count) return;
+    const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(object);
+    const bool playing=sandbox3d_authoring_object_animation_playing(object);
+    if (sandbox3d_rig_button(state,viewport,"native_clip_expand",
+        playing?"Animation Clip (playing)":state->native_clip_expanded?
+        "Animation Clip (collapse)":"Animation Clip (expand)") && !playing)
+    {
+        state->native_clip_expanded=!state->native_clip_expanded;
+        state->native_clip_confirm_discard=false;
+    }
+    if (!state->native_clip_expanded && !playing) return;
+    if (playing && sandbox3d_rig_button(state,viewport,"native_clip_pause","Pause Clip"))
+    {
+        const henka_result r=sandbox3d_authoring_object_pause_animation(object);
+        henka_skeletal_player p;
+        if (r==HENKA_SUCCESS && sandbox3d_authoring_object_get_animation_player(object,&p)==HENKA_SUCCESS)
+        {
+            sandbox3d_clip_set_tick(state,sandbox3d_clip_display_tick(&p));
+            sandbox3d_rig_load_form(state,object);
+        }
+        sandbox3d_rig_result(state,"Pause",r);
+        return;
+    }
+    if (state->modeling_operator.active ||
+        (sandbox3d_authoring_object_has_preview(object) && !sandbox3d_authoring_object_has_skin_preview(object)))
+    {
+        sandbox3d_rig_label(state,viewport,"Finish the active modeling preview first.");
+        return;
+    }
+    if (!playing)
+    {
+        sandbox3d_rig_field(state,viewport,"native_clip_name","Clip file",state->native_clip_name,sizeof(state->native_clip_name));
+        sandbox3d_rig_label(state,viewport,"Files: user data / animations / name.hclip");
+    }
+    if (!clip)
+    {
+        sandbox3d_rig_field(state,viewport,"native_clip_duration","Duration ms",state->native_clip_duration,sizeof(state->native_clip_duration));
+        if (sandbox3d_rig_button(state,viewport,"native_clip_create","Create Clip"))
+        {
+            uint32_t duration;
+            const henka_result r=sandbox3d_rig_uint(state->native_clip_duration,&duration)?
+                sandbox3d_authoring_object_create_clip(object,duration):HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Create clip",r);
+        }
+        if (sandbox3d_rig_button(state,viewport,"native_clip_load","Load Matching Clip File"))
+        {
+            char* path=NULL;
+            henka_result r=sandbox3d_clip_asset_path(engine,state->native_clip_name,&path);
+            if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_load_clip(object,path);
+            henka_free(path);
+            sandbox3d_rig_result(state,"Load clip",r);
+            if (r==HENKA_SUCCESS)
+                (void)snprintf(state->native_clip_duration,sizeof(state->native_clip_duration),"%u",
+                    (unsigned)henka_skeletal_clip_get_duration(sandbox3d_authoring_object_get_clip(object)));
+        }
+        return;
+    }
+    const uint32_t duration=henka_skeletal_clip_get_duration(clip);
+    const size_t count=henka_skeletal_clip_get_key_count(clip);
+    char label[144];
+    (void)snprintf(label,sizeof(label),"Clip: %u ms, %zu / %u keys",(unsigned)duration,count,
+        (unsigned)HENKA_SKELETAL_CLIP_MAX_KEYS);
+    sandbox3d_rig_label(state,viewport,label);
+    henka_skeletal_player player;
+    const bool has_cursor=sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS;
+    const uint32_t shown=has_cursor?sandbox3d_clip_display_tick(&player):0U;
+    if (has_cursor)
+    {
+        (void)snprintf(label,sizeof(label),"Visible sample: %u ms (%s)",(unsigned)shown,player.playing?"playing":"paused");
+        sandbox3d_rig_label(state,viewport,label);
+    }
+    const bool current=sandbox3d_authoring_object_skin_binding_is_current(object);
+    if (!current) sandbox3d_rig_label(state,viewport,"Bind the current rest mesh to preview the clip.");
+    const uint32_t selected=state->native_rig_joint<rig->count?state->native_rig_joint:0U;
+    (void)snprintf(label,sizeof(label),"Bone track: %s",rig->bones[selected].name);
+    sandbox3d_rig_label(state,viewport,label);
+    bool buckets[128]={0};
+    uint32_t tick=0U;
+    const bool tick_valid=sandbox3d_rig_uint(state->native_clip_tick,&tick) && tick<=duration;
+    size_t track_count=0U;
+    bool have_previous=false,have_next=false,has_key=false;
+    uint32_t previous=0U,next=0U;
+    for (size_t i=0U;i<count;++i)
+    {
+        henka_skeletal_key key;
+        if (henka_skeletal_clip_get_key(clip,i,&key)!=HENKA_SUCCESS || key.bone!=selected) continue;
+        ++track_count;
+        const size_t bucket=(size_t)(((uint64_t)key.tick*127U)/duration);
+        buckets[bucket]=true;
+        if (tick_valid && key.tick<tick) {previous=key.tick;have_previous=true;}
+        if (tick_valid && key.tick>tick && !have_next) {next=key.tick;have_next=true;}
+        if (tick_valid && key.tick==tick) has_key=true;
+    }
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state,viewport,44.0f,1U,&row) && row.width>=150.0f)
+    {
+        const henka_ui_rect bar={row.x+4.0f,row.y+4.0f,row.width-8.0f,30.0f};
+        (void)henka_ui_overlay_rect(state->ui,bar,(henka_vec4){0.08f,0.10f,0.13f,1});
+        for (size_t i=0U;i<=4U;++i)
+        {
+            const float x=bar.x+(bar.width-1.0f)*(float)i*0.25f;
+            (void)henka_ui_overlay_line(state->ui,(henka_vec2){x,bar.y},
+                (henka_vec2){x,bar.y+bar.height},1.0f,(henka_vec4){0.25f,0.28f,0.33f,1});
+        }
+        for (size_t i=0U;i<128U;++i)
+            if (buckets[i])
+            {
+                const float x=bar.x+(bar.width-3.0f)*(float)i/127.0f;
+                (void)henka_ui_overlay_rect(state->ui,(henka_ui_rect){x,bar.y+7.0f,3.0f,16.0f},
+                    (henka_vec4){0.90f,0.65f,0.23f,1});
+            }
+        if (has_cursor || tick_valid)
+        {
+            const uint32_t cursor=has_cursor?shown:tick;
+            const float x=bar.x+(bar.width-2.0f)*(float)((double)cursor/duration);
+            (void)henka_ui_overlay_rect(state->ui,(henka_ui_rect){x,bar.y,2.0f,bar.height},
+                (henka_vec4){0.25f,0.78f,1.0f,1});
+        }
+        const henka_vec2 mouse=henka_ui_get_mouse_position(state->ui);
+        const bool inside=henka_ui_rect_contains(bar,mouse);
+        henka_ui_interaction_state interaction={0};
+        (void)henka_ui_custom_interaction(state->ui,"native_clip_ruler",inside,!playing && current,&interaction);
+        if (inside && interaction.released && !playing && current)
+        {
+            const double fraction=fmin(1.0,fmax(0.0,((double)mouse.x-bar.x)/bar.width));
+            sandbox3d_clip_seek(state,object,(uint32_t)floor(fraction*duration+0.5));
+            return;
+        }
+    }
+    (void)snprintf(label,sizeof(label),"%zu keys on selected bone; click ruler to seek",track_count);
+    sandbox3d_rig_label(state,viewport,label);
+    if (playing) return;
+    if (sandbox3d_rig_button(state,viewport,"native_clip_save","Save / Replace Clip File"))
+    {
+        char* path=NULL;
+        henka_result r=sandbox3d_clip_asset_path(engine,state->native_clip_name,&path);
+        if (r==HENKA_SUCCESS) r=henka_path_ensure_parent_directory(path);
+        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_save_clip(object,path);
+        henka_free(path);
+        sandbox3d_rig_result(state,"Save clip",r);
+    }
+    if (sandbox3d_rig_button(state,viewport,"native_clip_discard",
+        state->native_clip_confirm_discard?"Confirm discard clip draft":"Discard Clip Draft"))
+    {
+        if (!state->native_clip_confirm_discard) state->native_clip_confirm_discard=true;
+        else
+        {
+            const henka_result r=sandbox3d_authoring_object_discard_clip(object);
+            state->native_clip_confirm_discard=false;
+            sandbox3d_rig_result(state,"Discard draft",r);
+            return;
+        }
+    }
+    if (state->native_clip_confirm_discard &&
+        sandbox3d_rig_button(state,viewport,"native_clip_keep","Keep Clip Draft"))
+        state->native_clip_confirm_discard=false;
+    sandbox3d_rig_field(state,viewport,"native_clip_duration","Duration ms",state->native_clip_duration,sizeof(state->native_clip_duration));
+    if (sandbox3d_rig_button(state,viewport,"native_clip_set_duration","Set Clip Duration"))
+    {
+        uint32_t value;
+        const henka_result r=sandbox3d_rig_uint(state->native_clip_duration,&value)?
+            sandbox3d_authoring_object_set_clip_duration(object,value):HENKA_ERROR_INVALID_ARGUMENT;
+        sandbox3d_rig_result(state,"Set duration",r);
+        return;
+    }
+    sandbox3d_rig_field(state,viewport,"native_clip_tick","Key / seek ms",state->native_clip_tick,sizeof(state->native_clip_tick));
+    uint32_t requested;
+    const bool valid=sandbox3d_rig_uint(state->native_clip_tick,&requested) && requested<=duration;
+    if (current)
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_clip_seek","Seek to Entered Time"))
+        {
+            if (valid) sandbox3d_clip_seek(state,object,requested);
+            else sandbox3d_rig_result(state,"Seek",HENKA_ERROR_INVALID_ARGUMENT);
+            return;
+        }
+        if (have_previous && sandbox3d_rig_button(state,viewport,"native_clip_prev_key","Seek Previous Key"))
+        {sandbox3d_clip_seek(state,object,previous);return;}
+        if (have_next && sandbox3d_rig_button(state,viewport,"native_clip_next_key","Seek Next Key"))
+        {sandbox3d_clip_seek(state,object,next);return;}
+        const char* modes[]={"Playback: Clamp","Playback: Loop","Playback: Ping-Pong"};
+        if (sandbox3d_rig_button(state,viewport,"native_clip_mode",modes[state->native_clip_mode]))
+            state->native_clip_mode=(henka_skeletal_playback)(((unsigned)state->native_clip_mode+1U)%3U);
+        if (sandbox3d_rig_button(state,viewport,"native_clip_play","Play from Entered Time"))
+        {
+            const henka_result r=valid?sandbox3d_authoring_object_start_animation(object,requested,state->native_clip_mode,true):
+                HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Play clip",r);
+            return;
+        }
+        if (has_cursor && sandbox3d_rig_button(state,viewport,"native_clip_resume","Resume Visible Sample"))
+        {
+            const henka_result r=sandbox3d_authoring_object_start_animation(object,player.active_phase,player.active_mode,true);
+            sandbox3d_rig_result(state,"Resume",r);
+            return;
+        }
+    }
+    if (sandbox3d_rig_button(state,viewport,"native_clip_interpolation",
+        state->native_clip_step?"Key interpolation: Step":"Key interpolation: Linear"))
+        state->native_clip_step=!state->native_clip_step;
+    if (sandbox3d_rig_button(state,viewport,"native_clip_record","Record Visible Bone Pose at Entered Time"))
+    {
+        const henka_result r=valid?sandbox3d_authoring_object_record_clip_key(object,selected,requested,
+            state->native_clip_step?HENKA_SKELETAL_STEP:HENKA_SKELETAL_LINEAR):HENKA_ERROR_INVALID_ARGUMENT;
+        sandbox3d_rig_result(state,"Record key",r);
+        return;
+    }
+    if (has_key)
+    {
+        if (sandbox3d_rig_button(state,viewport,"native_clip_delete_key","Delete Key at Entered Time"))
+        {
+            const henka_result r=valid?sandbox3d_authoring_object_remove_clip_key(object,selected,requested):
+                HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Delete key",r);
+            return;
+        }
+        sandbox3d_rig_field(state,viewport,"native_clip_move","Move to ms",state->native_clip_move,sizeof(state->native_clip_move));
+        if (sandbox3d_rig_button(state,viewport,"native_clip_move_key","Retime Selected Key"))
+        {
+            uint32_t target;
+            const henka_result r=valid && sandbox3d_rig_uint(state->native_clip_move,&target)?
+                sandbox3d_authoring_object_move_clip_key(object,selected,requested,target):HENKA_ERROR_INVALID_ARGUMENT;
+            if (r==HENKA_SUCCESS) sandbox3d_clip_set_tick(state,target);
+            sandbox3d_rig_result(state,"Retime key",r);
+        }
+    }
+}
