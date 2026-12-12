@@ -56,8 +56,6 @@ typedef struct henka_model_material_source
     size_t thickness_embedded_size;
 } henka_model_material_source;
 
-#define HENKA_MODEL_MAX_SCENE_ITEMS 256U
-
 typedef struct henka_model_scene_primitive
 {
     henka_model_vertex* vertices;
@@ -111,9 +109,10 @@ typedef struct henka_model_scene_data
 {
     henka_model_scene_primitive* primitives;
     size_t primitive_count;
-    henka_model_material_source materials[HENKA_MODEL_MAX_SCENE_ITEMS];
-    bool material_present[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_material_source* materials;
+    bool* material_present;
     size_t material_count;
+    size_t material_capacity;
     henka_model_scene_node* nodes;
     size_t node_count;
     henka_model_scene_camera* cameras;
