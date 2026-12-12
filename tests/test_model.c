@@ -499,6 +499,87 @@ static void henka_test_gltf_large_glb_source(void)
     henka_free(glb);
 }
 
+static void henka_test_gltf_expandable_hierarchy(void)
+{
+    enum { node_count = 600, scene_count = 300, table_count = 300 };
+    const size_t capacity = 131072U;
+    char* json = henka_malloc(capacity);
+    size_t offset = 0U;
+    size_t node_start;
+    size_t index;
+    henka_model_scene_data scene = {0};
+    henka_model_scene_node* previous_nodes;
+    size_t allocations_before;
+
+    HENKA_TEST_ASSERT(json != NULL);
+    if (json == NULL) return;
+    allocations_before = henka_memory_get_allocation_count();
+    json[0] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset,
+        "{\"asset\":{\"version\":\"2.0\"},\"extensions\":{\"KHR_lights_punctual\":{\"lights\":["));
+    for (index = 0U; index < table_count; ++index)
+        HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset,
+            index == 0U ? "{\"type\":\"point\"}" : ",{\"type\":\"point\"}"));
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, "]}},\"cameras\":["));
+    for (index = 0U; index < table_count; ++index)
+        HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset,
+            index == 0U ? "{\"type\":\"perspective\",\"perspective\":{\"yfov\":1,\"znear\":0.1}}" :
+                ",{\"type\":\"perspective\",\"perspective\":{\"yfov\":1,\"znear\":0.1}}"));
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, "],\"nodes\":["));
+    node_start = offset;
+    /* Reverse parent ordering forces the first matrix evaluation to walk the
+     * entire deep chain. Each local transform contributes exactly one unit. */
+    for (index = 0U; index < node_count; ++index)
+    {
+        char entry[160];
+        int written;
+        if (index == 0U)
+            written = snprintf(entry, sizeof(entry),
+                "{\"translation\":[1,0,0],\"camera\":299,\"extensions\":{\"KHR_lights_punctual\":{\"light\":299}}}");
+        else
+            written = snprintf(entry, sizeof(entry),
+                ",{\"translation\":[1,0,0],\"children\":[%zu]}", index - 1U);
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(entry));
+        HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, entry));
+    }
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, "],\"scenes\":["));
+    for (index = 0U; index < scene_count; ++index)
+        HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset,
+            index == 0U ? "{\"nodes\":[599]}" : ",{\"nodes\":[599]}"));
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, "],\"scene\":299}"));
+    HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
+        json, offset, "large-hierarchy.gltf", &scene) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(scene.node_count == node_count && scene.scene_count == scene_count);
+    HENKA_TEST_ASSERT(scene.camera_count == table_count && scene.light_count == table_count);
+    HENKA_TEST_ASSERT(scene.scene_root_node_count == scene_count && scene.active_scene_index == 299U);
+    if (scene.nodes != NULL && scene.node_count == node_count)
+    {
+        HENKA_TEST_ASSERT(scene.nodes[0].parent_index == 1 && scene.nodes[599].parent_index == -1);
+        HENKA_TEST_ASSERT(scene.nodes[0].camera_index == 299 && scene.nodes[0].light_index == 299);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(scene.nodes[0].world_transform.position.x, 600.0f, 0.001f);
+    }
+    HENKA_TEST_ASSERT(henka_model_scene_data_set_active_scene(&scene, 299U) == HENKA_SUCCESS);
+    previous_nodes = scene.nodes;
+    offset = node_start;
+    json[offset] = '\0';
+    for (index = 0U; index < node_count; ++index)
+    {
+        char entry[96];
+        const int written = snprintf(entry, sizeof(entry),
+            "%s{\"children\":[%zu]}", index == 0U ? "" : ",",
+            index == 0U ? (size_t)node_count - 1U : index - 1U);
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(entry));
+        HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, entry));
+    }
+    HENKA_TEST_ASSERT(henka_test_append_text(json, capacity, &offset, "]}"));
+    HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
+        json, offset, "large-cycle.gltf", &scene) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(scene.nodes == previous_nodes && scene.node_count == node_count);
+    henka_model_scene_data_destroy(&scene);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
+    henka_free(json);
+}
+
 static void henka_test_model_rejects_unsafe_bounds(void)
 {
     static const char* unsupported_gltf_extension =
@@ -2894,6 +2975,7 @@ void henka_test_model(void)
     henka_test_gltf_exact_index_decoding();
     henka_test_gltf_large_embedded_buffer();
     henka_test_gltf_large_glb_source();
+    henka_test_gltf_expandable_hierarchy();
     henka_test_gltf_external_buffer_file_load();
     henka_test_gltf_external_interleaved_position_file_load();
     henka_test_gltf_external_image_file_load();
