@@ -2908,6 +2908,40 @@ henka_result sandbox3d_authoring_object_bind_skin(sandbox3d_authoring_object* ob
     return r;
 }
 
+henka_result sandbox3d_authoring_object_save_binding(const sandbox3d_authoring_object* object,
+    const char* path)
+{
+    if (!object || !path || !path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!object->skin_binding) return HENKA_ERROR_INVALID_STATE;
+    return henka_skin_binding_save_file(object->skin_binding,path);
+}
+
+henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* engine,
+    henka_scene* scene,henka_entity entity,const char* path,size_t history_steps,
+    sandbox3d_authoring_object** out_object)
+{
+    if (!out_object || *out_object || !path || !path[0] || !engine || !scene ||
+        !sandbox3d_object_authoring_can_edit_entity(scene,entity) ||
+        !history_steps || history_steps>SANDBOX3D_AUTHORING_MAX_HISTORY_STEPS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skin_binding* binding=NULL;
+    henka_result r=henka_skin_binding_load_file(path,&binding);
+    sandbox3d_authoring_object* candidate=NULL;
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_authoring_object_create_from_mesh(engine,scene,entity,
+            henka_skin_binding_get_rest_mesh(binding),history_steps,&candidate);
+    if (r!=HENKA_SUCCESS)
+    {
+        henka_skin_binding_destroy(binding);
+        return r;
+    }
+    candidate->rig=*henka_skin_binding_get_skeleton(binding);
+    candidate->skin_binding=binding;
+    candidate->skin_bind_revision=candidate->geometry_revision;
+    *out_object=candidate;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object)
 {
     if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
