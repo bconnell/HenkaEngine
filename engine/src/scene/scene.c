@@ -3124,6 +3124,121 @@ static bool henka_scene_sprite2d_equal(const henka_scene_sprite2d* a,
         x->texture_vertically_flipped == y->texture_vertically_flipped;
 }
 
+henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count,
+    const henka_scene_frame2d_pose_update* poses,size_t pose_count)
+{
+    if (!scene || scene->destroyed || count>HENKA_SCENE_FRAME2D_MAX_SPRITES || (count && !updates) ||
+        pose_count>HENKA_SCENE_FRAME2D_MAX_POSES || (pose_count && !poses) ||
+        (player!=HENKA_INVALID_ENTITY && (!transform || !sprite)) ||
+        (player==HENKA_INVALID_ENTITY && (transform || sprite)) ||
+        (camera && !henka_camera_is_valid(camera))) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene_entity_record* record=NULL;
+    henka_transform next={0};
+    bool pose_changed=false,sprite_changed=false,other_changed=false;
+    if (player!=HENKA_INVALID_ENTITY)
+    {
+        record=henka_scene_get_entity_record(scene,player);
+        if (!record || !record->has_sprite2d) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (record->parent!=HENKA_INVALID_ENTITY || henka_scene_entity_has_child(scene,player) ||
+            scene->linked_physics_ref_count || scene->linked_physics2d_owner ||
+            henka_scene_is_entity_transform_locked(scene,player)) return HENKA_ERROR_INVALID_STATE;
+        if (!henka_transform_is_valid(*transform)) return HENKA_ERROR_INVALID_ARGUMENT;
+        next=henka_transform_sanitize(*transform);
+        if (!henka_scene_validate_hierarchy_subtree(scene,player,next,0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_sprite2d_item item=henka_scene_sprite2d_item(record,player,sprite);
+        item.world=next;
+        const henka_result r=henka_sprite2d_validate_item(&item);
+        if (r!=HENKA_SUCCESS) return r;
+        pose_changed=!henka_scene_transform_equal(record->local_transform,next) ||
+            !henka_scene_transform_equal(record->transform,next);
+        sprite_changed=!henka_scene_sprite2d_equal(&record->sprite2d,sprite);
+    }
+    henka_scene_entity_record* records[HENKA_SCENE_FRAME2D_MAX_SPRITES];
+    for (size_t i=0;i<count;++i)
+    {
+        if (updates[i].entity==player) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0;j<i;++j)
+            if (updates[i].entity==updates[j].entity) return HENKA_ERROR_INVALID_ARGUMENT;
+        records[i]=henka_scene_get_entity_record(scene,updates[i].entity);
+        if (!records[i] || !records[i]->has_sprite2d) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_sprite2d_item item=henka_scene_sprite2d_item(records[i],updates[i].entity,&updates[i].sprite);
+        const henka_result r=henka_sprite2d_validate_item(&item);
+        if (r!=HENKA_SUCCESS) return r;
+        if (!henka_scene_sprite2d_equal(&records[i]->sprite2d,&updates[i].sprite)) other_changed=true;
+    }
+    henka_scene_entity_record* pose_records[HENKA_SCENE_FRAME2D_MAX_POSES];
+    henka_transform prepared[HENKA_SCENE_FRAME2D_MAX_POSES];
+    bool moving=false;
+    if (pose_count && (scene->linked_physics_ref_count || scene->linked_physics2d_owner))
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<pose_count;++i)
+    {
+        const henka_entity entity=poses[i].entity;
+        if (entity==player || !henka_transform_is_valid(poses[i].transform)) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0;j<i;++j)
+            if (poses[j].entity==entity) return HENKA_ERROR_INVALID_ARGUMENT;
+        pose_records[i]=henka_scene_get_entity_record(scene,entity);
+        if (!pose_records[i]) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (pose_records[i]->parent!=HENKA_INVALID_ENTITY || henka_scene_entity_has_child(scene,entity) ||
+            henka_scene_is_entity_transform_locked(scene,entity)) return HENKA_ERROR_INVALID_STATE;
+        prepared[i]=henka_transform_sanitize(poses[i].transform);
+        if (!henka_scene_validate_hierarchy_subtree(scene,entity,prepared[i],0U))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if (pose_records[i]->has_sprite2d)
+        {
+            const henka_scene_sprite2d* appearance=&pose_records[i]->sprite2d;
+            for (size_t j=0;j<count;++j)
+                if (updates[j].entity==entity) {appearance=&updates[j].sprite;break;}
+            henka_sprite2d_item item=henka_scene_sprite2d_item(pose_records[i],entity,appearance);
+            item.world=prepared[i];
+            const henka_result r=henka_sprite2d_validate_item(&item);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        if (!henka_scene_transform_equal(pose_records[i]->local_transform,prepared[i]) ||
+            !henka_scene_transform_equal(pose_records[i]->transform,prepared[i])) moving=true;
+    }
+    const bool changed=pose_changed || sprite_changed || other_changed || moving;
+    const bool camera_changed=camera && (!scene->has_camera || !henka_scene_cameras_equal(&scene->camera,camera));
+    if (changed && !henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    if (camera_changed && !henka_scene_camera_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    if (pose_changed)
+    {
+        record->local_transform=next;
+        henka_scene_apply_hierarchy_subtree(scene,player,next,0U);
+    }
+    if (moving)
+        for (size_t i=0;i<pose_count;++i)
+            if (!henka_scene_transform_equal(pose_records[i]->local_transform,prepared[i]) ||
+                !henka_scene_transform_equal(pose_records[i]->transform,prepared[i]))
+            {
+                pose_records[i]->local_transform=prepared[i];
+                henka_scene_apply_hierarchy_subtree(scene,poses[i].entity,prepared[i],0U);
+            }
+    if (sprite_changed) record->sprite2d=*sprite;
+    if (other_changed)
+        for (size_t i=0;i<count;++i) records[i]->sprite2d=updates[i].sprite;
+    if (camera_changed) {scene->camera=*camera;scene->has_camera=true;}
+    if (changed) (void)henka_scene_bump_render_revision(scene);
+    else if (camera_changed) (void)henka_scene_bump_camera_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_apply_2d_frame(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count)
+{
+    return henka_scene_apply_2d_frame_with_poses(scene,player,transform,sprite,camera,updates,count,NULL,0U);
+}
+
+henka_result henka_scene_apply_player2d_frame(henka_scene* scene,henka_entity entity,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera)
+{
+    if (entity==HENKA_INVALID_ENTITY) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_scene_apply_2d_frame(scene,entity,transform,sprite,camera,NULL,0U);
+}
+
 henka_result henka_scene_set_entity_sprite2d(henka_scene* scene, henka_entity entity,
     const henka_scene_sprite2d* sprite)
 {

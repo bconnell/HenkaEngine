@@ -610,7 +610,7 @@ First-class 2D is in active integration; 2.5D remains a later composition goal. 
 
 Settings and save slots use confined paths, bounded identifiers, validated records, same-directory temporary files, flush/close-before-replace behavior, and failure retention of prior in-memory state.
 
-Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v20 `.hscene` Scene Document path, material history, and workspace layout history are also available.
+Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed HSCN v27 `.hscene` Scene Document path, material history, and workspace layout history are also available.
 
 ### Current Development
 
@@ -618,7 +618,7 @@ The next persistence work extends these bounded foundations into broader scene/p
 
 ### Future Work
 
-A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v20 `.hscene` foundations.
+A complete project-wide authoring serializer, broader project manifests, and remote or network-backed save policy remain future work beyond the current HAMS, `henka.project` startup selection, and HSCN v27 `.hscene` foundations.
 
 ## Scripting and behavior authoring
 

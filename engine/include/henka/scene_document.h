@@ -9,11 +9,20 @@
 #include <henka/audio.h>
 #include <henka/camera.h>
 #include <henka/physics.h>
+#include <henka/physics2d.h>
+#include <henka/scene2d_runtime.h>
 #include <henka/result.h>
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(20)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(27)
+#define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
+#define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
+#define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
+#define HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION UINT32_C(24)
+#define HENKA_SCENE_DOCUMENT_PLAYER2D_FORMAT_VERSION UINT32_C(23)
+#define HENKA_SCENE_DOCUMENT_TILESET2D_FORMAT_VERSION UINT32_C(22)
+#define HENKA_SCENE_DOCUMENT_TILEMAP2D_FORMAT_VERSION UINT32_C(21)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V19 UINT32_C(19)
 #define HENKA_SCENE_DOCUMENT_SPRITE2D_FORMAT_VERSION UINT32_C(20)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V18 UINT32_C(18)
@@ -224,6 +233,70 @@ typedef struct henka_scene_document_sprite2d
     int32_t layer, order;
 } henka_scene_document_sprite2d;
 
+/* An H2TM layer remains an independent tile-cell asset. The Scene Document
+ * owns its placement, visibility, atlas identity and ordering. Root-only
+ * axis-aligned planar transforms: XY position is grid origin, positive XY
+ * scale is cell size, Z is depth. Exact authored atlas dimensions prevent
+ * silent tile-ID remapping on an incompatible atlas replacement. */
+typedef struct henka_scene_document_tilemap2d
+{
+    bool enabled;
+    char layer_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char atlas_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint32_t texture_width, texture_height, tile_width, tile_height;
+    int32_t layer, order;
+    /* Optional H2TS collision and terrain metadata, empty for plain atlas. */
+    char tileset_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+} henka_scene_document_tilemap2d;
+
+/* Explicit player binding for a root sprite. Optional HAG2 graph uses
+ * 1-based row-major uniform atlas cells of the authored sprite's size.
+ * Authored controller half extents are world units, not sprite pixels.
+ * Camera following is optional; runtime cursor/velocity are never saved. */
+typedef struct henka_scene_document_player2d
+{
+    bool enabled;
+    henka_controller2d_config controller;
+    bool follow_camera;
+    char animation_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint64_t initial_state;
+    bool camera_profile_enabled;
+    henka_camera2d_profile camera_profile;
+    /* Initial H2PW asset: body/joint IDs refer to document objects. Scene
+     * transforms override asset poses. Nonzero layer opts into coupling. */
+    char physics_world_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint32_t collision_layer;
+    float collision_friction;
+} henka_scene_document_player2d;
+
+typedef struct henka_scene_document_controller2d
+{
+    bool enabled;
+    henka_controller2d_config config;
+    uint32_t collision_layer;
+    float collision_friction;
+} henka_scene_document_controller2d;
+
+/* Explicit static 2D lighting object. Ambient defines the receiver layer
+ * range; point and blocker positions come from the root object transform.
+ * Blocker half extents are world units. No 3D light conversion is implied. */
+typedef enum henka_scene_document_light2d_kind {
+    HENKA_DOCUMENT_LIGHT2D_NONE=0,HENKA_DOCUMENT_LIGHT2D_AMBIENT,
+    HENKA_DOCUMENT_LIGHT2D_POINT,HENKA_DOCUMENT_LIGHT2D_OCCLUDER
+} henka_scene_document_light2d_kind;
+typedef struct henka_scene_document_light2d {
+    henka_scene_document_light2d_kind kind;
+    henka_vec3 color;
+    float radius,intensity;
+    int32_t minimum_layer,maximum_layer;
+    uint32_t mask;
+    henka_vec2 half;
+} henka_scene_document_light2d;
+
+typedef enum henka_particle2d_activation {
+    HENKA_PARTICLE2D_AUTOSTART=0,HENKA_PARTICLE2D_TRIGGER_BEGIN,HENKA_PARTICLE2D_GRAPH_ENTRY
+} henka_particle2d_activation;
+
 /* Pure authoring data. It contains no renderer pointers, asset-manager
  * ownership, physics body IDs, runtime scene handles, or UI state. */
 typedef struct henka_scene_document_object
@@ -242,6 +315,30 @@ typedef struct henka_scene_document_object
     henka_scene_document_behavior behaviors[HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT];
     henka_scene_document_id parent_id;
     henka_scene_document_sprite2d sprite2d;
+    henka_scene_document_tilemap2d tilemap2d;
+    henka_scene_document_player2d player2d;
+    /* Render-only parallax on an authored root sprite. A factor of one
+     * preserves world motion; zero anchors that axis to the camera origin.
+     * Never changes canonical pose, collision or authoring history. */
+    bool parallax2d_enabled;
+    henka_vec2 parallax2d_factor;
+    bool parallax2d_repeat_x, parallax2d_repeat_y;
+    henka_scene_document_light2d light2d;
+    /* A stationary root sprite becomes the particle appearance template;
+     * the original is not drawn during particle presentation. */
+    bool particle2d_enabled;
+    henka_particle2d_config particle2d;
+    /* Event-driven finite emitters restart on a matching committed event.
+     * A zero binding matches any tile layer or entered graph state. */
+    henka_particle2d_activation particle2d_activation;
+    uint64_t particle2d_event_id;
+    /* Independent passive animation of a non-player sprite. HAG2 states
+     * and atlas-cell numbering are identical to the player binding. */
+    bool animation2d_enabled;
+    char animation2d_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint64_t animation2d_initial_state;
+    uint32_t animation2d_flags;
+    henka_scene_document_controller2d controller2d;
 } henka_scene_document_object;
 
 henka_scene_document_object henka_scene_document_object_default(void);

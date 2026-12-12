@@ -54,9 +54,9 @@ static float safe_boundary(double b, int normal)
     if ((normal > 0 && p < b) || (normal < 0 && p > b)) p=nextafterf(p,normal > 0 ? INFINITY : -INFINITY);
     return p;
 }
-henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes, size_t count,
-    henka_vec2 p, henka_vec2 half, henka_vec2 displacement, uint32_t mask, bool drop,
-    henka_physics2d_motion* out)
+static henka_result move_box(const henka_physics2d_box* boxes,size_t count,
+    henka_vec2 p,henka_vec2 half,henka_vec2 displacement,uint32_t mask,bool drop,
+    bool slide,henka_physics2d_motion* out)
 {
     henka_physics2d_motion m={0}; double dx=displacement.x,dy=displacement.y;
     if (out == NULL || !valid_boxes(boxes,count) || !valid_point(p) || !valid_half(half) || !valid_point(displacement))
@@ -64,6 +64,7 @@ henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes, size_t c
     for (size_t i=0;i<count;++i)
         if (selected(&boxes[i],mask) && !boxes[i].trigger && !boxes[i].one_way && penetrates(&boxes[i],p,half))
             return HENKA_ERROR_INVALID_STATE;
+    m.path[m.path_count++]=p;
     for (int pass=0;pass<3 && (dx!=0.0 || dy!=0.0);++pass)
     {
         bool found=false; double best=1.0,boundary=0.0; int axis=0,normal=0; uint64_t id=0;
@@ -76,10 +77,12 @@ henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes, size_t c
         }
         if (!valid_number(p.x+dx*best) || !valid_number(p.y+dy*best)) return HENKA_ERROR_NUMERIC_RANGE;
         p.x=(float)(p.x+dx*best); p.y=(float)(p.y+dy*best);
-        if (!found) { dx=0.0; dy=0.0; break; }
+        if (!found) { m.path[m.path_count++]=p; dx=0.0; dy=0.0; break; }
         dx*=1.0-best; dy*=1.0-best;
         if (axis==0) { p.x=safe_boundary(boundary,normal); dx=0.0; m.blocked_x=true; }
         else { p.y=safe_boundary(boundary,normal); dy=0.0; m.blocked_y=true; m.ceiling=normal<0; }
+        m.path[m.path_count++]=p;
+        if (!slide) break;
     }
     if (!valid_point(p)) return HENKA_ERROR_NUMERIC_RANGE;
     for (size_t i=0;i<count;++i)
@@ -92,6 +95,141 @@ henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes, size_t c
             (!m.grounded || b->id<m.ground_id)) { m.grounded=true; m.ground_id=b->id; }
     }
     m.position=p; m.remaining=(henka_vec2){(float)dx,(float)dy}; *out=m; return HENKA_SUCCESS;
+}
+henka_result henka_physics2d_move_box(const henka_physics2d_box* boxes,size_t count,
+    henka_vec2 p,henka_vec2 half,henka_vec2 displacement,uint32_t mask,bool drop,
+    henka_physics2d_motion* out)
+{
+    return move_box(boxes,count,p,half,displacement,mask,drop,true,out);
+}
+henka_result henka_physics2d_move_box_linear(const henka_physics2d_box* boxes,size_t count,
+    henka_vec2 p,henka_vec2 half,henka_vec2 displacement,uint32_t mask,bool drop,
+    henka_physics2d_motion* out)
+{
+    return move_box(boxes,count,p,half,displacement,mask,drop,false,out);
+}
+
+static bool shorten_motion(henka_physics2d_linear_motion* m,double fraction,int axis)
+{
+    const henka_vec2 previous=m->target;
+    const double x=m->start.x+((double)m->target.x-m->start.x)*fraction;
+    const double y=m->start.y+((double)m->target.y-m->start.y)*fraction;
+    m->target=(henka_vec2){(float)x,(float)y};
+    /* Ensure rounding never keeps a moving endpoint unchanged or rounds
+     * an endpoint past the shortened segment. */
+    if (previous.x!=m->start.x && m->target.x==previous.x)
+        m->target.x=nextafterf(previous.x,m->start.x);
+    if (previous.y!=m->start.y && m->target.y==previous.y)
+        m->target.y=nextafterf(previous.y,m->start.y);
+    if (m->target.x==previous.x && m->target.y==previous.y) return false;
+    if (axis==0) m->blocked_x=true;else m->blocked_y=true;
+    return true;
+}
+
+henka_result henka_physics2d_resolve_linear_motions(henka_physics2d_linear_motion* motions,size_t count)
+{
+    if (count>HENKA_PHYSICS2D_MAX_LINEAR_MOTIONS || (count && !motions))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_physics2d_linear_motion work[HENKA_PHYSICS2D_MAX_LINEAR_MOTIONS];
+    size_t order[HENKA_PHYSICS2D_MAX_LINEAR_MOTIONS];
+    for (size_t i=0;i<count;++i)
+    {
+        const henka_physics2d_linear_motion* m=&motions[i];
+        if (!m->id || !m->layer || !valid_point(m->start) || !valid_point(m->target) ||
+            !valid_half(m->half)) return HENKA_ERROR_INVALID_ARGUMENT;
+        work[i]=*m;
+        size_t at=i;
+        while (at && motions[order[at-1U]].id>m->id) {order[at]=order[at-1U];--at;}
+        if (at && motions[order[at-1U]].id==m->id) return HENKA_ERROR_INVALID_ARGUMENT;
+        order[at]=i;
+    }
+    /* Re-evaluate every path after shortening: a previously safe crossing
+     * can become unsafe when one of its participants stops earlier. */
+    for (size_t pass=0;pass<=count*count;++pass)
+    {
+        bool changed=false;
+        for (size_t i=0;i<count;++i)
+            for (size_t j=i+1U;j<count;++j)
+            {
+                henka_physics2d_linear_motion* a=&work[order[i]],*b=&work[order[j]];
+                if (!(a->mask&b->layer) || !(b->mask&a->layer)) continue;
+                henka_physics2d_box box={b->start,b->half,b->id,b->layer,false,false};
+                if (penetrates(&box,a->start,a->half)) return HENKA_ERROR_INVALID_STATE;
+                const double dx=((double)a->target.x-a->start.x)-((double)b->target.x-b->start.x);
+                const double dy=((double)a->target.y-a->start.y)-((double)b->target.y-b->start.y);
+                double time,boundary;int axis,normal;
+                const bool hit=sweep(&box,a->start,a->half,dx,dy,false,&time,&axis,&normal,&boundary);
+                box.center=b->target;
+                if ((!hit || time>=1.0) && !penetrates(&box,a->target,a->half)) continue;
+                /* If rounded endpoints overlap even with no reported slab
+                 * crossing, refuse rather than publish ambiguous motion. */
+                if (!hit) return HENKA_ERROR_NUMERIC_RANGE;
+                const double distance=hypot(dx,dy);
+                const double fraction=fmax(0.0,time-fmin(0.000001,0.00001/fmax(distance,0.00001)));
+                const bool moved_a=shorten_motion(a,fraction,axis);
+                const bool moved_b=shorten_motion(b,fraction,axis);
+                if (!moved_a && !moved_b) return HENKA_ERROR_NUMERIC_RANGE;
+                changed=true;
+            }
+        if (!changed)
+        {
+            for (size_t i=0;i<count;++i) motions[i]=work[i];
+            return HENKA_SUCCESS;
+        }
+    }
+    return HENKA_ERROR_LIMIT;
+}
+
+static bool trigger_segment(const henka_physics2d_box* box,henka_vec2 start,henka_vec2 end,henka_vec2 half)
+{
+    double enter=0.0,leave=1.0;
+    const double from[2]={start.x,start.y},to[2]={end.x,end.y};
+    const double center[2]={box->center.x,box->center.y};
+    const double extent[2]={(double)box->half.x+half.x,(double)box->half.y+half.y};
+    for (size_t i=0;i<2U;++i)
+    {
+        const double delta=to[i]-from[i],low=center[i]-extent[i],high=center[i]+extent[i];
+        if (delta==0.0)
+        {
+            if (from[i]<low || from[i]>high) return false;
+        }
+        else
+        {
+            const double a=(low-from[i])/delta,b=(high-from[i])/delta;
+            enter=fmax(enter,fmin(a,b));leave=fmin(leave,fmax(a,b));
+            if (enter>leave) return false;
+        }
+    }
+    return true;
+}
+static bool trigger_path(const henka_physics2d_box* box,const henka_physics2d_motion* motion,henka_vec2 half)
+{
+    if (motion->path_count==1U) return trigger_segment(box,motion->path[0],motion->path[0],half);
+    for (size_t i=1U;i<motion->path_count;++i)
+        if (trigger_segment(box,motion->path[i-1U],motion->path[i],half)) return true;
+    return false;
+}
+henka_result henka_physics2d_sweep_triggers(const henka_physics2d_box* boxes,size_t count,
+    const henka_physics2d_motion* motion,henka_vec2 half,uint32_t mask,
+    uint64_t* ids,size_t capacity,size_t* out_count)
+{
+    if (!motion || !out_count || (!ids && capacity) || !valid_boxes(boxes,count) || !valid_half(half) ||
+        !motion->path_count || motion->path_count>HENKA_PHYSICS2D_MAX_PATH_POINTS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<motion->path_count;++i)
+        if (!valid_point(motion->path[i])) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec2 end=motion->path[motion->path_count-1U];
+    if (end.x!=motion->position.x || end.y!=motion->position.y) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t required=0;
+    for (size_t i=0;i<count;++i)
+        if (boxes[i].trigger && selected(&boxes[i],mask) && trigger_path(&boxes[i],motion,half)) ++required;
+    *out_count=required;
+    if (!ids) return HENKA_SUCCESS;
+    if (capacity<required) return HENKA_ERROR_LIMIT;
+    size_t at=0;
+    for (size_t i=0;i<count;++i)
+        if (boxes[i].trigger && selected(&boxes[i],mask) && trigger_path(&boxes[i],motion,half)) ids[at++]=boxes[i].id;
+    return HENKA_SUCCESS;
 }
 static bool overlap(const henka_physics2d_box* b, henka_vec2 p, henka_vec2 h, double radius)
 {
@@ -132,8 +270,13 @@ static bool config_valid(const henka_controller2d_config* c)
         valid_number(c->gravity) && c->gravity>=0 && valid_number(c->jump_speed) && c->jump_speed>=0 &&
         valid_number(c->terminal_speed) && c->terminal_speed>0 && c->coyote_ticks<=120 && c->buffer_ticks<=120;
 }
-henka_result henka_controller2d_step(const henka_controller2d_config* c,const henka_physics2d_box* boxes,size_t count,
-    henka_controller2d_input input,float dt,henka_vec2* p,henka_controller2d_state* state,henka_physics2d_motion* out)
+henka_result henka_controller2d_validate_config(const henka_controller2d_config* c)
+{
+    return config_valid(c)?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+static henka_result controller_step(const henka_controller2d_config* c,const henka_physics2d_box* boxes,size_t count,
+    henka_controller2d_input input,float dt,henka_vec2* p,henka_controller2d_state* state,
+    bool slide,henka_physics2d_motion* out)
 {
     henka_controller2d_state next; henka_physics2d_motion m; henka_result result; double x,y,len;
     if (!config_valid(c) || p==NULL || state==NULL || out==NULL || !valid_point(*p) || !valid_point(state->velocity) ||
@@ -163,14 +306,39 @@ henka_result henka_controller2d_step(const henka_controller2d_config* c,const he
         }
         next.velocity.y=(float)fmax(-c->terminal_speed,(double)next.velocity.y-c->gravity*dt);
     }
-    result=henka_physics2d_move_box(boxes,count,*p,c->half,(henka_vec2){next.velocity.x*dt,next.velocity.y*dt},c->mask,input.drop_through,&m);
+    result=move_box(boxes,count,*p,c->half,(henka_vec2){next.velocity.x*dt,next.velocity.y*dt},c->mask,input.drop_through,true,&m);
     if (result!=HENKA_SUCCESS) return result;
+    if (!slide)
+    {
+        /* A support contact at t=0 must not consume the whole horizontal
+         * step. First find the ordinary slid endpoint; certify that its
+         * straight chord is clear, or stop the chord at its first hit. */
+        const henka_vec2 displacement={m.position.x-p->x,m.position.y-p->y};
+        henka_physics2d_motion linear;
+        result=move_box(boxes,count,*p,c->half,displacement,c->mask,input.drop_through,false,&linear);
+        if (result!=HENKA_SUCCESS) return result;
+        linear.blocked_x=linear.blocked_x || m.blocked_x;
+        linear.blocked_y=linear.blocked_y || m.blocked_y;
+        linear.ceiling=linear.ceiling || m.ceiling;
+        m=linear;
+    }
     if (m.blocked_x) next.velocity.x=0;
     if (m.blocked_y) next.velocity.y=0;
     next.grounded=c->mode==HENKA_CONTROLLER2D_PLATFORMER && m.grounded;
     *p=m.position; *state=next; *out=m; return HENKA_SUCCESS;
 }
 
+
+henka_result henka_controller2d_step(const henka_controller2d_config* c,const henka_physics2d_box* boxes,size_t count,
+    henka_controller2d_input input,float dt,henka_vec2* p,henka_controller2d_state* state,henka_physics2d_motion* out)
+{
+    return controller_step(c,boxes,count,input,dt,p,state,true,out);
+}
+henka_result henka_controller2d_step_linear(const henka_controller2d_config* c,const henka_physics2d_box* boxes,size_t count,
+    henka_controller2d_input input,float dt,henka_vec2* p,henka_controller2d_state* state,henka_physics2d_motion* out)
+{
+    return controller_step(c,boxes,count,input,dt,p,state,false,out);
+}
 
 /* Dynamic body solver deliberately uses the same planar bounds as the
  * kinematic collision API, but owns no scene or renderer resources. */

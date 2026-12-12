@@ -6,6 +6,46 @@
 #define OK(x) CHECK((x)==HENKA_SUCCESS)
 static bool near(float a,float b) {return fabsf(a-b)<0.001f;}
 
+static int test_linear_controller_paths(void)
+{
+    const henka_physics2d_box wall={{2,0},{0.25f,5},1,1,false,false};
+    henka_physics2d_motion motion;
+    OK(henka_physics2d_move_box_linear(&wall,1,(henka_vec2){0,0},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,2},1,false,&motion));
+    CHECK(motion.blocked_x && near(motion.position.x,1.5f) && near(motion.position.y,0.75f));
+    OK(henka_physics2d_move_box(&wall,1,(henka_vec2){0,0},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,2},1,false,&motion));
+    CHECK(near(motion.position.y,2));
+    const henka_physics2d_box floor={{0,-1},{5,1},2,1,false,false};
+    const henka_controller2d_config platform={HENKA_CONTROLLER2D_PLATFORMER,{0.25f,0.25f},4,100,20,5,20,1,2,2};
+    henka_controller2d_state state={0};state.grounded=true;
+    henka_vec2 position={0,0.25f};
+    for (size_t i=0;i<10;++i)
+        OK(henka_controller2d_step_linear(&platform,&floor,1,(henka_controller2d_input){{1,0},false,false},
+            1.0f/60.0f,&position,&state,&motion));
+    CHECK(position.x>0.4f && near(position.y,0.25f) && state.grounded);
+    henka_physics2d_linear_motion m[3]={
+        {20,1,1,{-2,0},{0.5f,0.5f},{2,0},false,false},
+        {10,1,1,{2,0},{0.5f,0.5f},{-2,0},false,false},
+        {30,1,1,{0,4},{0.5f,0.5f},{3,4},false,false}};
+    henka_physics2d_linear_motion reverse[3]={m[2],m[1],m[0]},saved[3];
+    OK(henka_physics2d_resolve_linear_motions(m,3));
+    OK(henka_physics2d_resolve_linear_motions(reverse,3));
+    CHECK(near(m[0].target.x,-0.5f) && near(m[1].target.x,0.5f) && m[0].blocked_x && m[1].blocked_x);
+    CHECK(m[2].target.x==3 && !m[2].blocked_x && m[0].target.x==reverse[2].target.x &&
+        m[1].target.x==reverse[1].target.x);
+    m[0].start=(henka_vec2){-2,0};m[0].target=(henka_vec2){2,0};
+    m[1].start=(henka_vec2){0,-2};m[1].target=(henka_vec2){0,2};
+    OK(henka_physics2d_resolve_linear_motions(m,2));
+    CHECK(near(m[0].target.x,-1) && near(m[1].target.y,-1));
+    m[0].start=(henka_vec2){0,0};m[1].start=(henka_vec2){0,0};
+    memcpy(saved,m,sizeof(m));
+    CHECK(henka_physics2d_resolve_linear_motions(m,2)==HENKA_ERROR_INVALID_STATE &&
+        memcmp(saved,m,sizeof(m))==0);
+    m[0].mask=0;
+    OK(henka_physics2d_resolve_linear_motions(m,2));
+    return 0;
+}
 static int test_dynamic_bodies(void)
 {
     const henka_physics2d_body floor_body={{0,-1},{20,1},{0,0},1,1,1,0,0,1,0};
@@ -130,8 +170,43 @@ static int test_broadphase(void)
     return 0;
 }
 
+static int test_swept_triggers(void)
+{
+    /* Diagonal movement hits the wall, then slides upward. A trigger
+     * behind the wall is not reached. The actual bend, rather than its
+     * straight chord, crosses the narrow first trigger. */
+    const henka_physics2d_box boxes[]={
+        {{0,0},{0.1f,10},1,1,false,false},
+        {{-0.35f,0.5f},{0.01f,0.01f},2,1,true,false},
+        {{1,1},{0.2f,0.2f},3,1,true,false},
+        {{-0.35f,1.2f},{0.02f,0.02f},4,2,true,false},
+        {{-0.35f,2.0f},{0.02f,0.02f},5,1,true,false}};
+    henka_physics2d_motion motion;
+    CHECK(henka_physics2d_move_box(boxes,5,(henka_vec2){-2,-1},(henka_vec2){0.25f,0.25f},
+        (henka_vec2){4,4},1,false,&motion)==HENKA_SUCCESS);
+    CHECK(motion.path_count==3U && motion.blocked_x && motion.position.y>2.99f);
+    uint64_t ids[5]={0};size_t count=0;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        NULL,0,&count)==HENKA_SUCCESS && count==2U);
+    ids[0]=99;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        ids,1,&count)==HENKA_ERROR_LIMIT && ids[0]==99 && count==2U);
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&motion,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_SUCCESS && count==2U && ids[0]==2 && ids[1]==5);
+    /* Repeated segment visits remain a single observation. */
+    henka_physics2d_motion back={0};
+    back.path_count=3;back.path[0]=(henka_vec2){-2,2};
+    back.path[1]=(henka_vec2){-0.35f,2};back.path[2]=back.path[0];back.position=back.path[2];
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&back,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_SUCCESS && count==1U && ids[0]==5);
+    back.path_count=5;
+    CHECK(henka_physics2d_sweep_triggers(boxes,5,&back,(henka_vec2){0.25f,0.25f},1,
+        ids,5,&count)==HENKA_ERROR_INVALID_ARGUMENT && ids[0]==5);
+    return 0;
+}
 int main(void)
 {
+    if (test_swept_triggers()!=0) return 1;
     henka_physics2d_box b[]={{{0,-1},{10,1},1,1,false,false},{{3,3},{0.5f,5},2,1,false,false},{{0,3},{2,0.2f},3,1,false,true},{{0,0.5f},{1,1},4,2,true,false}};
     henka_physics2d_motion m={0},saved;
     henka_vec2 h={0.5f,0.5f},p={0,2}; size_t n; uint64_t ids[4]={0};
@@ -157,6 +232,7 @@ int main(void)
     henka_vec2 old=p; henka_controller2d_state old_s=s;
     CHECK(henka_controller2d_step(&c,NULL,0,(henka_controller2d_input){{1,1},false,false},NAN,&p,&s,&m)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&p,&old,sizeof(p))==0 && memcmp(&s,&old_s,sizeof(s))==0);
+    CHECK(test_linear_controller_paths()==0);
     CHECK(test_dynamic_bodies()==0);
     CHECK(test_broadphase()==0);
     puts("2D continuous collision, overlap queries, controllers and dynamic body fixtures passed"); return 0;

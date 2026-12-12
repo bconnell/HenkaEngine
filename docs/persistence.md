@@ -74,12 +74,13 @@ The key/value settings and save-slot layer is distinct from the versioned binary
 
 | Format | Current writer | Authority and supported boundary |
 | --- | --- | --- |
-| `.hscene` / HSCN | v20 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v20. |
+| `.hscene` / HSCN | v26 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v26. |
 | HAMS | v8 | [Authoring Mesh](authoring-mesh.md); editable mesh topology, UV seams, capacities and material bindings. Reads supported v2-v8. |
 | `.hprefab` | Versioned | [Current Capabilities](current-capabilities.md#prefabs--reusable-scene-objects); reusable source snapshot and provenance. |
 | H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |
+| H2TS | v1 | [2D foundations](2d-foundation.md#tileset-metadata-and-terrain-rules); exact atlas grid, collision overrides and terrain rules. Optional HSCN v22+ reference. |
 | HAG2 | v1 | [Animation graph assets](animation2d-asset.md); authored state graph, not live playback state. |
-| H2PW | v2 | [2D foundations](2d-foundation.md#portable-physics-checkpoints); explicit world checkpoint, reads v1, no native handles. |
+| H2PW | v4 | [2D foundations](2d-foundation.md#portable-physics-checkpoints); explicit world checkpoint, reads v1-v3, no native handles. |
 | HWTK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-weather-assets-and-explicit-playback); authored weather timeline, not an automatic scene scheduler. |
 | HCLK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-celestial-clock-asset); explicit astronomical clock. |
 

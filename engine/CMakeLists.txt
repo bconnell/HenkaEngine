@@ -3,12 +3,15 @@ add_library(henka_runtime STATIC
     src/core/texture_descriptor.c
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
+    src/scene/particle2d.c
     src/scene/scene_animation2d.c
     src/scene/animation2d_asset.c
     src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
     src/scene/tilemap2d_file.c
     src/scene/tilemap2d_atlas.c
+    src/scene/tileset2d_asset.c
+    src/scene/tileset2d_asset_file.c
     src/core/log.c
     src/core/memory.c
     src/core/persistence.c
@@ -34,6 +37,7 @@ add_library(henka_runtime STATIC
     src/core/prefab.c
     src/core/result.c
     src/core/scene_document.c
+    src/core/scene_document_physics2d.c
     src/core/time.c
     src/core/audio.c
     src/scripting/script_host.c

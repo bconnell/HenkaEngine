@@ -1817,7 +1817,7 @@ static henka_result sandbox3d_game_authoring_materialize_source(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (object->sprite2d.enabled) return HENKA_ERROR_INVALID_STATE;
+    if (object->sprite2d.enabled || object->tilemap2d.enabled) return HENKA_ERROR_INVALID_STATE;
     if (object->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_NONE)
     {
         return sandbox3d_game_authoring_materialize_material(

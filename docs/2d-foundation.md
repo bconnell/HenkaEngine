@@ -32,6 +32,10 @@ Cell edits and rectangle paint/erase operations validate their capacity before m
 
 H2TM v1 is the bounded little-endian tile-layer file format. It stores occupied cells with signed coordinates and nonzero tile IDs. Decode validates the complete payload before replacing the live layer.
 
+### Tileset metadata and terrain rules
+
+H2TS v1 stores the uniform atlas grid, a deterministic terrain seed, sparse collision overrides, and bounded terrain-variant rules. Runtime material and texture keys are resolved separately. The tile navigation helper finds deterministic shortest cardinal routes in a caller-bounded rectangle; it is point-agent routing, not swept-body clearance or dynamic avoidance.
+
 ## Canonical tile layer payload
 
 H2TM v1 stores a sparse layer as a versioned little-endian payload. Its occupied-cell records have signed X/Y coordinates and stable nonzero tile IDs in deterministic order. Decode rejects malformed, truncated, trailing, duplicate, unsorted, out-of-range, or insufficient-capacity input before replacing layer state. This is a tile-layer payload, not complete scene persistence.
@@ -54,12 +58,12 @@ A separate convex rigid-body world supports fixed-step simulation, bounded body 
 
 ### Portable physics checkpoints
 
-H2PW v2 stores a bounded portable physics-world checkpoint and continues to read v1. The format uses explicit fields rather than platform structure layout or native pointers; decoding validates the complete payload before publishing state. It is a physics-world checkpoint, not a complete scene save.
+H2PW v4 stores a bounded portable physics-world checkpoint and continues to read v1-v3. The format uses explicit fields rather than platform structure layout or native pointers; decoding validates the complete payload before publishing state. It is a physics-world checkpoint, not a complete scene save.
 
 ## Scene and editor integration
 
-The HSCN v20 document path persists supported sprite and group records and projects them into the canonical scene with managed atlas resolution. A saved-scene preview and the animation and physics workbenches are experimental tools, not standard production editor modes.
+The HSCN v27 scene document persists supported planar sprite, group, tile-layer and tileset references, player/controller and physics-world bindings, camera and parallax settings, lighting, particle, and animation data. The 2D presentation projection resolves supported assets into an independent scene; tile layers and passive animation require the project-root creation path. Unsupported source components are rejected rather than silently dropped. The projection is presentation-only: authored player settings are inert there, and the preview and workbench executables remain opt-in tools rather than standard editor modes.
 
-The 2D capability remains at Foundation maturity. The standard editor does not yet provide a complete integrated sprite and tile-layer authoring workflow. Tile layers are not yet a general scene-document component. Animation, physics, and behavior are not fully orchestrated through the normal Game Authoring Play workflow. General 2D/3D composition and complete external-project/package acceptance for 2D remain open.
+The 2D capability remains at Foundation maturity. The standard editor does not yet provide a complete integrated sprite and tile-layer authoring workflow, and 2D behavior is not fully orchestrated through normal Game Authoring Play. General 2D/3D composition and complete external-project/package acceptance for 2D remain open.
 
 See [Current Capabilities](current-capabilities.md#2d), [2D animation assets](animation2d-asset.md), [Physics](physics.md), and the [Engine Completion Matrix](engine-completion-matrix.md) for the current supported scope.
