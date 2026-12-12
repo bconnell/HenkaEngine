@@ -47,6 +47,11 @@ struct sandbox3d_authoring_object
     bool preview_active;
     bool preview_is_modifier;
     bool preview_is_sculpt;
+    bool preview_is_skin;
+    henka_skeleton rig;
+    henka_skin_binding* skin_binding;
+    uint64_t skin_bind_revision;
+    henka_skeleton_pose skin_preview_pose;
     henka_authoring_modifier_recipe modifier_recipe;
     henka_authoring_modifier_recipe preview_modifier_recipe;
     henka_authoring_mesh* preview_mesh;
@@ -1735,6 +1740,7 @@ static henka_result sandbox3d_authoring_publish_candidate(
         : HENKA_AUTHORING_INVALID_ID;
     henka_result result;
 
+    if (object && object->preview_is_skin) return HENKA_ERROR_INVALID_STATE;
     if (object == NULL || candidate == NULL ||
         !henka_scene_is_entity_valid(object->scene, object->entity))
     {
@@ -1879,6 +1885,8 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     object->preview_is_modifier = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_is_skin = false;
+    object->skin_preview_pose = (henka_skeleton_pose){0};
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
@@ -1908,6 +1916,7 @@ static henka_result sandbox3d_authoring_replace_loaded_source(
          object->selected_face_count > 0U);
     henka_result result;
 
+    if (object && object->preview_is_skin) return HENKA_ERROR_INVALID_STATE;
     if (object == NULL || candidate == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2554,6 +2563,7 @@ void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object)
             }
         }
     }
+    henka_skin_binding_destroy(object->skin_binding);
     henka_mesh_destroy(object->render_mesh);
     henka_authoring_mesh_history_destroy(object->history);
     henka_authoring_mesh_destroy(object->mesh);
@@ -2754,9 +2764,9 @@ bool sandbox3d_authoring_object_has_preview(
     return object != NULL && object->preview_active;
 }
 
-henka_result sandbox3d_authoring_object_preview_candidate(
+static henka_result sandbox3d_authoring_preview_candidate_internal(
     sandbox3d_authoring_object* object,
-    henka_authoring_mesh* candidate)
+    henka_authoring_mesh* candidate,bool skin_refresh)
 {
     henka_mesh* candidate_render = NULL;
     henka_bounds candidate_bounds = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
@@ -2774,6 +2784,7 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (object->preview_is_skin && !skin_refresh) return HENKA_ERROR_INVALID_STATE;
     const bool replacing=object->preview_active;
     /* Preflight the forward and rollback pairs, retaining the existing
      * replacement budget. Do not cancel a valid preview before evaluation. */
@@ -2835,10 +2846,119 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     object->preview_is_modifier = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_is_skin = false;
+    object->skin_preview_pose = (henka_skeleton_pose){0};
     object->preview_mesh = candidate;
     object->preview_render_mesh = candidate_render;
     object->preview_selected_face = HENKA_AUTHORING_INVALID_ID;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_preview_candidate(
+    sandbox3d_authoring_object* object,henka_authoring_mesh* candidate)
+{
+    return sandbox3d_authoring_preview_candidate_internal(object,candidate,false);
+}
+
+const henka_skeleton* sandbox3d_authoring_object_get_rig(const sandbox3d_authoring_object* object)
+{return object?&object->rig:NULL;}
+
+henka_result sandbox3d_authoring_object_set_rig(sandbox3d_authoring_object* object,
+    const henka_skeleton* skeleton)
+{
+    if (!object || !henka_skeleton_validate(skeleton)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || object->skin_binding) return HENKA_ERROR_INVALID_STATE;
+    if (skeleton->count)
+    {
+        henka_skeleton_palette palette;
+        const henka_result r=henka_skeleton_evaluate(skeleton,NULL,&palette);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    object->rig=*skeleton;
+    return HENKA_SUCCESS;
+}
+
+const henka_skin_binding* sandbox3d_authoring_object_get_skin_binding(
+    const sandbox3d_authoring_object* object)
+{return object?object->skin_binding:NULL;}
+
+bool sandbox3d_authoring_object_skin_binding_is_current(const sandbox3d_authoring_object* object)
+{return object && object->skin_binding && object->skin_bind_revision==object->geometry_revision;}
+
+henka_result sandbox3d_authoring_object_bind_skin(sandbox3d_authoring_object* object,size_t influences)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || object->skin_binding) return HENKA_ERROR_INVALID_STATE;
+    henka_skin_binding* candidate=NULL;
+    const henka_result r=henka_skin_binding_create(object->mesh,&object->rig,influences,&candidate);
+    if (r==HENKA_SUCCESS)
+    {
+        object->skin_binding=candidate;
+        object->skin_bind_revision=object->geometry_revision;
+    }
+    return r;
+}
+
+henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || !object->skin_binding) return HENKA_ERROR_INVALID_STATE;
+    henka_skin_binding_destroy(object->skin_binding);
+    object->skin_binding=NULL;
+    object->skin_bind_revision=0U;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
+    const henka_skin_brush* brush,size_t* changed)
+{
+    if (changed) *changed=0U;
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || !sandbox3d_authoring_object_skin_binding_is_current(object))
+        return HENKA_ERROR_INVALID_STATE;
+    return henka_skin_binding_paint(object->skin_binding,brush,changed);
+}
+
+henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
+    henka_authoring_vertex_id vertex,const henka_skin_weights* weights)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || !sandbox3d_authoring_object_skin_binding_is_current(object))
+        return HENKA_ERROR_INVALID_STATE;
+    return henka_skin_binding_set_weights(object->skin_binding,vertex,weights);
+}
+
+bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object)
+{return object && object->preview_active && object->preview_is_skin;}
+
+henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
+    henka_skeleton_pose* out)
+{
+    if (!object || !out) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_authoring_object_has_skin_preview(object)) return HENKA_ERROR_INVALID_STATE;
+    *out=object->skin_preview_pose;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* pose)
+{
+    if (!object || !pose) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_authoring_object_skin_binding_is_current(object) ||
+        (object->preview_active && !object->preview_is_skin)) return HENKA_ERROR_INVALID_STATE;
+    /* Copy before replacement clears the previous preview's state. */
+    const henka_skeleton_pose requested=*pose;
+    henka_authoring_mesh* candidate=NULL;
+    henka_result r=henka_skin_binding_evaluate(object->skin_binding,&requested,&candidate);
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_authoring_preview_candidate_internal(object,candidate,true);
+    if (r==HENKA_SUCCESS)
+    {
+        object->preview_is_skin=true;
+        object->skin_preview_pose=requested;
+    }
+    else henka_authoring_mesh_destroy(candidate);
+    return r;
 }
 
 henka_result sandbox3d_authoring_object_commit_preview(
@@ -2867,6 +2987,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (object->preview_is_skin) return HENKA_ERROR_INVALID_STATE;
     result = sandbox3d_authoring_next_geometry_revision(
         object, &next_geometry_revision);
     if (result != HENKA_SUCCESS)
@@ -2908,6 +3029,8 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->preview_is_modifier = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_is_skin = false;
+    object->skin_preview_pose = (henka_skeleton_pose){0};
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
