@@ -15,6 +15,7 @@
 #include "../engine/src/core/checked.h"
 #include "../engine/src/henka_internal.h"
 #include "../engine/src/assets/model_obj_internal.h"
+#include "../engine/src/assets/model_gltf_internal.h"
 
 static void henka_test_write_u32(unsigned char* destination, uint32_t value)
 {
@@ -385,6 +386,116 @@ static void henka_test_gltf_all_primitives_are_consumed(void)
     HENKA_TEST_ASSERT(model.vertex_count == 900U && model.index_count == 900U);
     henka_model_data_destroy(&model);
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
+}
+
+static void henka_test_gltf_exact_index_decoding(void)
+{
+    const unsigned char odd_large[] = {1U, 0U, 0U, 1U};
+    const unsigned char maximum[] = {255U, 255U, 255U, 255U};
+    const unsigned char short_index[] = {1U, 1U};
+    size_t index = 0U;
+
+    HENKA_TEST_ASSERT(henka_gltf_decode_index(odd_large, sizeof(odd_large),
+        5125, 16777218U, &index));
+    HENKA_TEST_ASSERT(index == 16777217U);
+    HENKA_TEST_ASSERT(!henka_gltf_decode_index(odd_large, sizeof(odd_large),
+        5125, 16777217U, &index));
+    HENKA_TEST_ASSERT(index == 16777217U);
+    HENKA_TEST_ASSERT(henka_gltf_decode_index(short_index, sizeof(short_index),
+        5123, 258U, &index) && index == 257U);
+    HENKA_TEST_ASSERT(henka_gltf_decode_index(short_index, sizeof(short_index),
+        5121, 2U, &index) && index == 1U);
+    HENKA_TEST_ASSERT(!henka_gltf_decode_index(short_index, sizeof(short_index),
+        5125, 1000U, &index));
+    HENKA_TEST_ASSERT(!henka_gltf_decode_index(maximum, sizeof(maximum),
+        5125, (size_t)UINT32_MAX, &index));
+    HENKA_TEST_ASSERT(index == 1U);
+#if SIZE_MAX > UINT32_MAX
+    HENKA_TEST_ASSERT(henka_gltf_decode_index(maximum, sizeof(maximum),
+        5125, (size_t)UINT32_MAX + 1U, &index));
+    HENKA_TEST_ASSERT(index == (size_t)UINT32_MAX);
+#endif
+}
+
+static void henka_test_gltf_large_embedded_buffer(void)
+{
+    static const char prefix[] =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,";
+    static const char suffix[] =
+        "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":6180}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":6144,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}";
+    char gltf[10000];
+    size_t offset = 0U;
+    size_t allocations_before = henka_memory_get_allocation_count();
+    henka_model_data model = {0};
+
+    gltf[0] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, prefix));
+    memset(gltf + offset, 'A', 8192U);
+    offset += 8192U;
+    gltf[offset] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(gltf, sizeof(gltf), &offset, suffix));
+    HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+        gltf, offset, "large-data-uri.gltf", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
+    if (model.vertices != NULL && model.vertex_count == 3U)
+    {
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(model.vertices[1].position.x, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(model.vertices[2].position.y, 1.0f, 0.0001f);
+    }
+    henka_model_data_destroy(&model);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
+}
+
+static void henka_test_gltf_large_glb_source(void)
+{
+    static const char json[] =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"byteLength\":67108900}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":67108864,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}";
+    const size_t binary_prefix = 67108864U;
+    const size_t binary_size = binary_prefix + 36U;
+    const size_t json_size = sizeof(json) - 1U;
+    const size_t json_padded = (json_size + 3U) & ~((size_t)3U);
+    const size_t total_size = 28U + json_padded + binary_size;
+    const float positions[] = {0.0f,0.0f,0.0f,1.0f,0.0f,0.0f,0.0f,1.0f,0.0f};
+    unsigned char* glb = henka_calloc(1U, total_size);
+    unsigned char* binary;
+    size_t offset = binary_prefix;
+    size_t index;
+    henka_model_data model = {0};
+    henka_model_vertex* previous_vertices;
+
+    HENKA_TEST_ASSERT(glb != NULL);
+    if (glb == NULL) return;
+    memcpy(glb, "glTF", 4U);
+    henka_test_write_u32(glb + 4U, 2U);
+    henka_test_write_u32(glb + 8U, (uint32_t)total_size);
+    henka_test_write_u32(glb + 12U, (uint32_t)json_padded);
+    henka_test_write_u32(glb + 16U, 0x4E4F534AU);
+    memset(glb + 20U, ' ', json_padded);
+    memcpy(glb + 20U, json, json_size);
+    henka_test_write_u32(glb + 20U + json_padded, (uint32_t)binary_size);
+    henka_test_write_u32(glb + 24U + json_padded, 0x004E4942U);
+    binary = glb + 28U + json_padded;
+    for (index = 0U; index < sizeof(positions) / sizeof(positions[0]); ++index)
+        HENKA_TEST_ASSERT(henka_test_write_f32_le(binary, binary_size, &offset, positions[index]));
+
+    HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+        glb, total_size, "large-glb-source.glb", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U && model.index_count == 3U);
+    previous_vertices = model.vertices;
+    henka_test_write_u32(glb + 8U, (uint32_t)(total_size - 4U));
+    HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+        glb, total_size, "large-malformed-glb.glb", &model) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertices == previous_vertices && model.vertex_count == 3U);
+    henka_model_data_destroy(&model);
+    henka_free(glb);
 }
 
 static void henka_test_model_rejects_unsafe_bounds(void)
@@ -2707,6 +2818,9 @@ void henka_test_model(void)
     henka_test_gltf_rejects_invalid_tangent_handedness();
     henka_test_gltf_boundary_table_and_buffer_cleanup();
     henka_test_gltf_all_primitives_are_consumed();
+    henka_test_gltf_exact_index_decoding();
+    henka_test_gltf_large_embedded_buffer();
+    henka_test_gltf_large_glb_source();
     henka_test_gltf_external_buffer_file_load();
     henka_test_gltf_external_interleaved_position_file_load();
     henka_test_gltf_external_image_file_load();
