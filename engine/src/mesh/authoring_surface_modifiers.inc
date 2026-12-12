@@ -178,7 +178,8 @@ static henka_result surface_analyze(const henka_authoring_mesh* source,surface_a
     *a=(surface_analysis){0};
     a->d=henka_authoring_mesh_get_desc(source);
     a->c=henka_authoring_mesh_get_counts(source);
-    if (!a->c.faces || a->d.max_face_corners<4U) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!a->c.faces || a->d.max_face_corners<4U || !modifier_geometry_valid(source))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     for (size_t i=0;i<a->d.max_faces;++i)
     {
         henka_authoring_face_id id;
