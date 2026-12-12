@@ -3659,7 +3659,7 @@ static henka_result physics_coupled_impact_solve(henka_physics_world* world,doub
 
 #define PHYSICS_CCD_MAX_SIMULTANEOUS_PAIRS 256U
 static henka_result physics_solve_impact_batch(henka_physics_world* world,double dt,
-    const henka_physics_contact* contacts,size_t count,size_t* budget);
+    const henka_physics_contact* contacts,size_t count,size_t* budget,bool initial_contact);
 
 static henka_result physics_ccd_move(henka_physics_world* w,double remaining,size_t* triangle_budget)
 {
@@ -3749,7 +3749,11 @@ static henka_result physics_ccd_move(henka_physics_world* w,double remaining,siz
         if (!count) return HENKA_SUCCESS;
         for (size_t i=0;i<count;++i)
             if (!physics_ccd_observe(w,earliest[i])) return HENKA_ERROR_OUT_OF_MEMORY;
-        const henka_result solved=physics_solve_impact_batch(w,dt,earliest,count,triangle_budget);
+        const bool initial_contact=impact==0U && travel==0;
+        /* Only the first zero-time impact batch may seed the next tick.
+         * Later impacts can change its support load or geometry. */
+        if (!initial_contact) physics_warm_clear(w);
+        const henka_result solved=physics_solve_impact_batch(w,dt,earliest,count,triangle_budget,initial_contact);
         if (solved!=HENKA_SUCCESS) return solved;
         remaining-=travel;
     }
