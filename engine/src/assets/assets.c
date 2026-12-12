@@ -11,6 +11,7 @@
 
 #include <henka/log.h>
 #include <henka/memory.h>
+#include <henka/time.h>
 
 #include <stb_image.h>
 
@@ -3358,6 +3359,63 @@ henka_result henka_assets_enforce_texture_residency_budget(
         manager->texture_residency_budget_bytes,
         max_evictions,
         out_evicted_textures);
+}
+
+henka_result henka_assets_service_texture_residency(
+    henka_asset_manager* manager,
+    double work_budget_milliseconds,
+    size_t* out_processed_requests,
+    size_t* out_evicted_textures)
+{
+    henka_time_state timer;
+    size_t processed_total = 0U;
+    size_t evicted_total = 0U;
+    henka_result result = HENKA_SUCCESS;
+    bool requests_ready = true;
+    bool trims_ready = true;
+
+    if (out_processed_requests != NULL) *out_processed_requests = 0U;
+    if (out_evicted_textures != NULL) *out_evicted_textures = 0U;
+    if (manager == NULL || !isfinite(work_budget_milliseconds) ||
+        work_budget_milliseconds <= 0.0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    henka_time_reset(&timer);
+    while (requests_ready || trims_ready)
+    {
+        size_t processed = 0U;
+        size_t evicted = 0U;
+
+        if (requests_ready)
+        {
+            result = henka_assets_process_texture_residency_requests(
+                manager, 1U, &processed);
+            if (result != HENKA_SUCCESS) break;
+            processed_total += processed;
+            requests_ready = processed != 0U;
+        }
+        if (trims_ready)
+        {
+            result = henka_assets_enforce_texture_residency_budget(
+                manager, 1U, &evicted);
+            evicted_total += evicted;
+            if (result != HENKA_SUCCESS && result != HENKA_ERROR_LIMIT) break;
+            trims_ready = evicted != 0U && result == HENKA_ERROR_LIMIT;
+            result = HENKA_SUCCESS;
+        }
+
+        /* No busy waiting for an asynchronous completion or an unavailable
+         * clock. A coarse or stalled timer conservatively yields this frame. */
+        henka_time_tick(&timer);
+        if ((processed == 0U && evicted == 0U) ||
+            !isfinite(timer.total_seconds) || timer.delta_seconds <= 0.0 ||
+            timer.total_seconds * 1000.0 >= work_budget_milliseconds)
+            break;
+    }
+
+    if (out_processed_requests != NULL) *out_processed_requests = processed_total;
+    if (out_evicted_textures != NULL) *out_evicted_textures = evicted_total;
+    return result;
 }
 
 static henka_result henka_assets_build_mesh_candidate(
