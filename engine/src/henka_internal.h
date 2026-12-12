@@ -329,6 +329,14 @@ struct henka_gltf_scene_asset
     uint64_t revision;
 };
 
+typedef struct henka_texture_residency_request
+{
+    henka_texture* texture;
+    uint32_t mips;
+    uint32_t priority;
+    uint64_t revision;
+} henka_texture_residency_request;
+
 struct henka_asset_manager
 {
     struct henka_engine* engine;
@@ -371,11 +379,9 @@ struct henka_asset_manager
     uint64_t texture_unknown_failed_request_count;
     uint64_t texture_unknown_source_failure_count;
     uint32_t texture_budget_rejection_count;
-    henka_texture* texture_residency_request_textures[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint32_t texture_residency_request_mips[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint32_t texture_residency_request_priorities[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint64_t texture_residency_request_revisions[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
+    henka_texture_residency_request* texture_residency_requests;
     size_t texture_residency_request_count;
+    size_t texture_residency_request_capacity;
     uint64_t texture_residency_completed_requests;
     uint64_t texture_residency_failed_requests;
     uint64_t texture_residency_cancelled_requests;
