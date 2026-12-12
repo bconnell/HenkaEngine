@@ -1,4 +1,5 @@
 #include <henka/skeletal_player.h>
+#include "skeletal_animation_internal.h"
 
 static bool player_mode_valid(henka_skeletal_playback mode)
 {
@@ -38,8 +39,7 @@ static bool player_valid(const henka_skeletal_player* player)
         return !player->incoming_phase && !player->fade_duration && !player->fade_elapsed;
     return player_clock_valid(player->incoming,player->incoming_mode,player->incoming_phase) &&
         player->fade_duration>0U && player->fade_elapsed<player->fade_duration &&
-        henka_skeletal_rigs_match(henka_skeletal_clip_get_skeleton(player->active),
-            henka_skeletal_clip_get_skeleton(player->incoming));
+        henka_skeletal_clips_match_owned(player->active,player->incoming);
 }
 
 static void player_pause_at_end(henka_skeletal_player* player)
@@ -52,29 +52,12 @@ static void player_pause_at_end(henka_skeletal_player* player)
 henka_result henka_skeletal_player_sample(const henka_skeletal_player* player,henka_skeleton_pose* out)
 {
     if (!out || !player_valid(player)) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_skeleton_pose candidate={0};
-    henka_result r=henka_skeletal_clip_sample(player->active,player->active_phase,
-        player->active_mode,&candidate);
-    if (r==HENKA_SUCCESS && player->incoming)
-    {
-        henka_skeleton_pose incoming={0};
-        r=henka_skeletal_clip_sample(player->incoming,player->incoming_phase,
-            player->incoming_mode,&incoming);
-        if (r==HENKA_SUCCESS)
-        {
-            const float weight=(float)((double)player->fade_elapsed/(double)player->fade_duration);
-            r=henka_skeletal_pose_blend(henka_skeletal_clip_get_skeleton(player->active),
-                &candidate,&incoming,weight,NULL,0U,&candidate);
-        }
-        henka_skeleton_pose_destroy(&incoming);
-    }
-    if (r==HENKA_SUCCESS)
-    {
-        henka_skeleton_pose_destroy(out);
-        *out=candidate;
-    }
-    else henka_skeleton_pose_destroy(&candidate);
-    return r;
+    if (!player->incoming)
+        return henka_skeletal_clip_sample(player->active,player->active_phase,
+            player->active_mode,out);
+    const float weight=(float)((double)player->fade_elapsed/(double)player->fade_duration);
+    return henka_skeletal_sample_pair_owned(player->active,player->active_phase,player->active_mode,
+        player->incoming,player->incoming_phase,player->incoming_mode,weight,out);
 }
 
 static henka_result player_publish(henka_skeletal_player* player,
@@ -122,8 +105,7 @@ henka_result henka_skeletal_player_transition(henka_skeletal_player* player,
 {
     if (!out || !player_valid(player) || !incoming ||
         !henka_skeletal_clip_get_duration(incoming) || !player_mode_valid(mode) || !fade_duration ||
-        !henka_skeletal_rigs_match(henka_skeletal_clip_get_skeleton(player->active),
-            henka_skeletal_clip_get_skeleton(incoming))) return HENKA_ERROR_INVALID_ARGUMENT;
+        !henka_skeletal_clips_match_owned(player->active,incoming)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (player->incoming) return HENKA_ERROR_INVALID_STATE;
     henka_skeletal_player candidate=*player;
     candidate.incoming=incoming;candidate.incoming_mode=mode;

@@ -77,12 +77,16 @@ static bool test_transitions(void)
     CHECK(henka_skeletal_player_transition(&p,second,HENKA_SKELETAL_CLAMP,0U,1000U,&pose)==HENKA_SUCCESS);
     CHECK(p.incoming==second && p.fade_elapsed==0U && pose.local[0].position.x==0.0f);
     const henka_transform* before_pose=pose.local;
+    henka_skeleton_pose empty={0};
     henka_memory_test_fail_after(0U);
-    const henka_result denied=henka_skeletal_player_advance(&p,500U,&pose);
+    const henka_result denied=henka_skeletal_player_advance(&p,500U,&empty);
     henka_memory_test_disable_failures();
-    CHECK(denied==HENKA_ERROR_OUT_OF_MEMORY && p.fade_elapsed==0U &&
+    CHECK(denied==HENKA_ERROR_OUT_OF_MEMORY && !empty.local && p.fade_elapsed==0U &&
         p.incoming==second && pose.local==before_pose && pose.local[0].position.x==0.0f);
-    CHECK(henka_skeletal_player_advance(&p,500U,&pose)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    const henka_result reused=henka_skeletal_player_advance(&p,500U,&pose);
+    henka_memory_test_disable_failures();
+    CHECK(reused==HENKA_SUCCESS && pose.local==before_pose);
     CHECK(close_to(pose.local[0].position.x,55.0f) && p.fade_elapsed==500U);
     CHECK(henka_skeletal_player_seek(&p,0U,&pose)==HENKA_ERROR_INVALID_STATE);
     CHECK(henka_skeletal_player_transition(&p,first,HENKA_SKELETAL_LOOP,0U,1U,&pose)==HENKA_ERROR_INVALID_STATE);
@@ -105,9 +109,63 @@ static bool test_transitions(void)
     return true;
 }
 
+static bool test_large_fused_sampling(void)
+{
+    henka_skeleton rig={0};
+    for (uint32_t i=0U;i<300U;++i)
+    {
+        henka_skeleton_bone bone={0};
+        (void)snprintf(bone.name,sizeof(bone.name),"joint%u",(unsigned)i);
+        bone.parent=i?i-1U:HENKA_SKELETON_NO_PARENT;
+        bone.rest=henka_transform_identity();
+        bone.rest.position.y=(float)i;
+        bone.length=1.0f;
+        uint32_t index;
+        CHECK(henka_skeleton_append(&rig,&bone,&index)==HENKA_SUCCESS && index==i);
+    }
+    henka_skeletal_clip* a=NULL,*b=NULL;
+    CHECK(henka_skeletal_clip_create(&rig,1000U,&a)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_create(&rig,2000U,&b)==HENKA_SUCCESS);
+    henka_skeletal_key key={0};
+    key.local=henka_transform_identity();key.interpolation=HENKA_SKELETAL_LINEAR;
+    key.bone=299U;key.tick=1000U;key.local.position.x=8.0f;
+    CHECK(henka_skeletal_clip_set_key(a,&key)==HENKA_SUCCESS);
+    key.bone=128U;key.tick=0U;key.local.position.x=2.0f;
+    CHECK(henka_skeletal_clip_set_key(b,&key)==HENKA_SUCCESS);
+    key.tick=2000U;key.local.position.x=18.0f;
+    CHECK(henka_skeletal_clip_set_key(b,&key)==HENKA_SUCCESS);
+    henka_skeleton_pose pose={0},first={0},second={0},expected={0};
+    henka_skeletal_player player={0};
+    CHECK(henka_skeletal_player_start(&player,a,HENKA_SKELETAL_CLAMP,0U,true,&pose)==HENKA_SUCCESS);
+    henka_transform* storage=pose.local;
+    CHECK(henka_skeletal_player_transition(&player,b,HENKA_SKELETAL_LOOP,0U,1000U,&pose)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_sample(a,500U,HENKA_SKELETAL_CLAMP,&first)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_sample(b,500U,HENKA_SKELETAL_LOOP,&second)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_pose_blend(&rig,&first,&second,0.5f,NULL,0U,&expected)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    const henka_result reused=henka_skeletal_player_advance(&player,500U,&pose);
+    henka_memory_test_disable_failures();
+    CHECK(reused==HENKA_SUCCESS && pose.local==storage && pose.count==300U);
+    for (size_t i=0U;i<pose.count;++i)
+    {
+        CHECK(close_to(pose.local[i].position.x,expected.local[i].position.x));
+        CHECK(close_to(pose.local[i].position.y,expected.local[i].position.y));
+        CHECK(close_to(pose.local[i].position.z,expected.local[i].position.z));
+        CHECK(close_to(pose.local[i].rotation.w,expected.local[i].rotation.w));
+    }
+    henka_memory_test_fail_after(0U);
+    const henka_result completed=henka_skeletal_player_advance(&player,500U,&pose);
+    henka_memory_test_disable_failures();
+    CHECK(completed==HENKA_SUCCESS && pose.local==storage && player.active==b && !player.incoming);
+    henka_skeleton_pose_destroy(&pose);henka_skeleton_pose_destroy(&first);
+    henka_skeleton_pose_destroy(&second);henka_skeleton_pose_destroy(&expected);
+    henka_skeletal_clip_destroy(a);henka_skeletal_clip_destroy(b);henka_skeleton_destroy(&rig);
+    return true;
+}
+
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
-    return test_clocks() && test_transitions() &&
+    return test_clocks() && test_transitions() && test_large_fused_sampling() &&
         henka_memory_get_allocation_count()==before?EXIT_SUCCESS:EXIT_FAILURE;
 }
