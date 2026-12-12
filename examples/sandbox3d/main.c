@@ -566,6 +566,7 @@ typedef struct sandbox3d_state
     char native_rig_name[HENKA_SKELETON_NAME_BYTES];
     char native_rig_parent[24];
     char native_rig_length[24];
+    char native_rig_influences[24];
     char native_rig_position[64];
     char native_rig_rotation[96];
     char native_rig_radius[24];
@@ -9371,7 +9372,7 @@ static void sandbox3d_draw_skin_weight_viewport(sandbox3d_state* state,henka_vie
             !isfinite(p.x) || !isfinite(p.y)) continue;
         float weight=0.0f;
         for (size_t j=0U;j<weights.count;++j)
-            if (weights.bone[j]==state->native_rig_joint) {weight=weights.weight[j];break;}
+            if (weights.influences[j].bone==state->native_rig_joint) {weight=weights.influences[j].weight;break;}
         const henka_vec4 color={weight,0.22f+0.5f*(1.0f-fabsf(2.0f*weight-1.0f)),1.0f-weight,0.95f};
         (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,
             (henka_vec2){p.x-2.0f,p.y},(henka_vec2){p.x+2.0f,p.y},3.0f,color);
