@@ -583,7 +583,7 @@ static void henka_test_gltf_expandable_hierarchy(void)
 static void henka_test_gltf_many_scene_primitives(void)
 {
     enum { count = 300 };
-    char source[16384];
+    char source[32768];
     size_t offset = 0U;
     size_t index;
     size_t baseline = henka_memory_get_allocation_count();
@@ -595,20 +595,30 @@ static void henka_test_gltf_many_scene_primitives(void)
         "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
         "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
         "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
-        "\"meshes\":[{\"primitives\":["));
+        "\"materials\":["));
     for (index = 0U; index < count; ++index)
         HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
-            index == 0U ? "{\"attributes\":{\"POSITION\":0}}" :
-                ",{\"attributes\":{\"POSITION\":0}}"));
+            index == 0U ? "{}" : ",{}"));
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
+        "],\"meshes\":[{\"primitives\":["));
+    for (index = 0U; index < count; ++index)
+    {
+        char entry[96];
+        const int written = snprintf(entry, sizeof(entry),
+            "%s{\"attributes\":{\"POSITION\":0},\"material\":%zu}", index == 0U ? "" : ",", index);
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(entry));
+        HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, entry));
+    }
     HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset,
         "]}],\"nodes\":[{\"mesh\":0}]}"));
     HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
         source, offset, "many-primitives.gltf", &scene) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(scene.primitive_count == count);
+    HENKA_TEST_ASSERT(scene.primitive_count == count && scene.material_count == count);
     if (scene.primitive_count == count)
         for (index = 0U; index < count; ++index)
             HENKA_TEST_ASSERT(scene.primitives[index].mesh_index == 0U &&
-                scene.primitives[index].index_count == 3U);
+                scene.primitives[index].index_count == 3U &&
+                scene.primitives[index].material_index == (int)index && scene.material_present[index]);
     previous = scene.primitives;
     HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
         source, offset - 1U, "truncated-primitives.gltf", &scene) != HENKA_SUCCESS);
