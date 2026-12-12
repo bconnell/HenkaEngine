@@ -530,6 +530,20 @@ typedef struct sandbox3d_state
     char native_authoring_loop_cut_cuts[16];
     char native_authoring_edge_slide_factor[16];
     bool native_modifier_expanded;
+    bool native_rig_initialized;
+    bool native_rig_expanded;
+    bool native_rig_confirm_unbind;
+    henka_entity native_rig_owner;
+    uint64_t native_rig_revision;
+    uint32_t native_rig_joint;
+    char native_rig_name[HENKA_SKELETON_NAME_BYTES];
+    char native_rig_parent[24];
+    char native_rig_length[24];
+    char native_rig_position[64];
+    char native_rig_rotation[96];
+    char native_rig_radius[24];
+    char native_rig_strength[24];
+    char native_rig_target[24];
     bool native_uv_atlas_expanded;
     unsigned int native_uv_component_mode;
     bool native_uv_component_split;
@@ -33893,6 +33907,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
 
 #include "native_modifier_panel.inc"
 #include "native_uv_atlas_panel.inc"
+#include "native_rig_panel.inc"
 
 static void sandbox3d_draw_object_details_panel(
     henka_engine* engine,
@@ -36014,6 +36029,7 @@ details_group_authoring:
                 "%s (%zu selected)",
                 selection_label,
                 selected_component_count);
+            sandbox3d_draw_native_rig(state,entity,flow_desc.bounds);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
             if (selection_mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
                 sandbox3d_draw_native_uv_atlas(state,flow_desc.bounds);
@@ -38003,6 +38019,7 @@ details_group_authoring:
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_skin_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)
             {
@@ -39364,6 +39381,7 @@ details_group_authoring:
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_skin_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)
             {
