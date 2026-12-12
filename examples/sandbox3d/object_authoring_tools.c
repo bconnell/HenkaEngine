@@ -46,6 +46,7 @@ struct sandbox3d_authoring_object
     henka_bounds previous_bounds;
     bool preview_active;
     bool preview_is_modifier;
+    henka_authoring_modifier_recipe modifier_recipe;
     henka_authoring_mesh* preview_mesh;
     henka_mesh* preview_render_mesh;
     bool preview_had_bounds;
@@ -2649,6 +2650,24 @@ henka_result sandbox3d_authoring_object_preview_modifiers(
         if (out_report) *out_report=report;
     }
     return r;
+}
+
+henka_result sandbox3d_authoring_object_set_modifier_recipe(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier_recipe* recipe)
+{
+    if (!object || !henka_authoring_modifier_recipe_validate(recipe))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active) return HENKA_ERROR_INVALID_STATE;
+    object->modifier_recipe=*recipe;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_get_modifier_recipe(
+    const sandbox3d_authoring_object* object,henka_authoring_modifier_recipe* out_recipe)
+{
+    if (!object || !out_recipe) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_recipe=object->modifier_recipe;
+    return HENKA_SUCCESS;
 }
 
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object)
