@@ -105,3 +105,21 @@ cancel restores rest. The slot list, target slot, fade duration and transition
 progress are exposed in the native panel. This is a bounded session library
 with individual clip files, not a persisted transition graph or full character
 package. Native build, runtime and graphical acceptance remain pending.
+
+### Bounded inverse kinematics
+
+The native rigid skeleton exposes an allocation-free cyclic coordinate
+descent solver targeting the selected effector's model-space bone tip.
+An ancestor root bounds the chain; optional per-bone shortest-arc angular
+limits constrain rotations relative to rest (zero locks, pi unrestricted).
+Only chain-local rotations change. Up to 32 passes, deterministic opposite
+direction handling, rollback of worsening steps, and final palette/segment
+validation bound the solver. It returns the measured residual and whether
+the tolerance was reached, including for unreachable targets. It does not
+promise a global optimum. Invalid inputs leave both pose and report intact.
+The Rig & Skin editor exposes the selected tip, root index, model-space
+target and uniform angular limit; the resulting pose goes through the
+existing scene preview and key recording authority. Per-joint limit editing,
+hinge/swing-twist axes, persistent IK targets, interactive manipulation and
+native acceptance remain outstanding. Regression source covers reachable,
+locked, antiparallel, unreachable and invalid-chain cases.
