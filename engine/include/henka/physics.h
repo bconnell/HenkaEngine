@@ -389,6 +389,7 @@ typedef struct henka_physics_contact_solver_stats
     size_t impact_batches;
     size_t impact_pairs;
     size_t impact_rows;
+    size_t impact_warm_started_rows;
 } henka_physics_contact_solver_stats;
 
 henka_physics_contact_solver_stats henka_physics_world_get_contact_solver_stats(

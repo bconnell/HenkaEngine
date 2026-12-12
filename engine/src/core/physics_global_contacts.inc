@@ -163,11 +163,11 @@ static size_t physics_warm_find(const henka_physics_world* world,
     return match;
 }
 
-static bool physics_warm_start(henka_physics_world* world,physics_global_contact* pairs,size_t count)
+static bool physics_warm_start(henka_physics_world* world,physics_global_contact* pairs,size_t count,bool impact)
 {
-    /* The final-pose cache excludes CCD because impulses applied earlier
-     * in its time-resolved impact loop are not represented by these rows. */
-    if (world->continuous_collision) return true;
+    /* A cached impulse is a guess for one solve, not an additional
+     * force. Never warm start the final CCD solve after an impact. */
+    if (world->continuous_collision!=impact) return true;
     if (world->warm_source_count>PHYSICS_GLOBAL_MAX_GROUPS) return false;
     bool used_groups[PHYSICS_GLOBAL_MAX_GROUPS]={0};
     for (size_t i=0;i<count;++i)
@@ -221,9 +221,9 @@ static bool physics_warm_start(henka_physics_world* world,physics_global_contact
 }
 
 static henka_result physics_warm_store(henka_physics_world* world,
-    const physics_global_contact* pairs,size_t count)
+    const physics_global_contact* pairs,size_t count,bool impact)
 {
-    if (world->continuous_collision || !count) return HENKA_SUCCESS;
+    if (world->continuous_collision!=impact || !count) return HENKA_SUCCESS;
     physics_warm_pair* next=henka_calloc(count,sizeof(*next));
     if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
     size_t used=0;
@@ -240,6 +240,7 @@ static henka_result physics_warm_store(henka_physics_world* world,
             const double speed=physics_contact_dot(physics_patch_relative(
                 &pair->first->state,&pair->second->state,row),pair->axes[0]);
             if (!isfinite(speed) || fabs(speed)>0.05 ||
+                row->initial_speed< -PHYSICS_WARM_SPEED_LIMIT ||
                 row->bounce>PHYSICS_WARM_BOUNCE_LIMIT || row->lambda[0]<=1e-8) continue;
             physics_warm_point point;
             if (!physics_warm_anchors(pair,row,&point.anchor_a,&point.anchor_b)) continue;
@@ -252,6 +253,7 @@ static henka_result physics_warm_store(henka_physics_world* world,
         if (saved->count) ++used;
     }
     if (!used) {henka_free(next);return HENKA_SUCCESS;}
+    physics_warm_clear(world);
     world->warm_cache=next;world->warm_count=used;
     return HENKA_SUCCESS;
 }
@@ -338,10 +340,10 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
         world->solver_stats.manifold_groups=used;
         world->solver_stats.iterations=HENKA_PHYSICS_JOINT_ITERATIONS;
         for (size_t i=0;i<used;++i) world->solver_stats.contact_rows+=pairs[i].count;
-        if (!physics_warm_start(world,pairs,used)) result=HENKA_ERROR_NUMERIC_RANGE;
+        if (!physics_warm_start(world,pairs,used,false)) result=HENKA_ERROR_NUMERIC_RANGE;
     }
     if (result==HENKA_SUCCESS) result=physics_global_iterate(world,dt,pairs,used);
-    if (result==HENKA_SUCCESS) result=physics_warm_store(world,pairs,used);
+    if (result==HENKA_SUCCESS) result=physics_warm_store(world,pairs,used,false);
     henka_free(pairs);
     return result;
 }
@@ -350,7 +352,7 @@ static henka_result physics_global_contacts_solve(henka_physics_world* world,dou
  * before velocity updates so restitution cannot depend on pair order.
  * A single primitive non-mesh pair retains its legacy impulse path. */
 static henka_result physics_solve_impact_batch(henka_physics_world* world,double dt,
-    const henka_physics_contact* contacts,size_t count,size_t* budget)
+    const henka_physics_contact* contacts,size_t count,size_t* budget,bool initial_contact)
 {
     if (!count || count>PHYSICS_CCD_MAX_SIMULTANEOUS_PAIRS) return HENKA_ERROR_INVALID_STATE;
     henka_physics_body_record* first=henka_physics_find_body(world,contacts[0].body_a);
@@ -384,7 +386,15 @@ static henka_result physics_solve_impact_batch(henka_physics_world* world,double
         if (!a || !b || c->is_trigger) {result=HENKA_ERROR_INVALID_STATE;break;}
         result=physics_global_collect_pair(world,&a->state,&b->state,c,budget,false,&pairs,&capacity,&used);
     }
+    if (result==HENKA_SUCCESS && initial_contact)
+    {
+        const size_t before=world->solver_stats.warm_started_rows;
+        if (!physics_warm_start(world,pairs,used,true)) result=HENKA_ERROR_NUMERIC_RANGE;
+        world->solver_stats.impact_warm_started_rows+=world->solver_stats.warm_started_rows-before;
+    }
     if (result==HENKA_SUCCESS) result=physics_global_iterate(world,dt,pairs,used);
+    if (result==HENKA_SUCCESS && initial_contact)
+        result=physics_warm_store(world,pairs,used,true);
     if (result==HENKA_SUCCESS)
     {
         ++world->solver_stats.impact_batches;
