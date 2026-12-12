@@ -9656,10 +9656,6 @@ static void sandbox3d_draw_selection_highlight(sandbox3d_state* state, henka_vie
     henka_entity selected_entity;
     henka_vec4 outer_color;
     henka_vec4 inner_color;
-    static sandbox3d_authoring_cage_edge
-        authoring_cage_edges[HENKA_AUTHORING_MESH_HARD_MAX_EDGES];
-    static sandbox3d_authoring_vertex_point
-        authoring_vertex_points[HENKA_AUTHORING_MESH_HARD_MAX_VERTICES];
     bool component_selection_active;
     henka_entity authoring_entity = HENKA_INVALID_ENTITY;
     float overlay_scale;
@@ -9763,9 +9759,6 @@ static void sandbox3d_draw_selection_highlight(sandbox3d_state* state, henka_vie
                 sandbox3d_authoring_object_get_entity(state->authoring_object),
                 &transform) == HENKA_SUCCESS)
         {
-            size_t authoring_cage_edge_count = 0U;
-            size_t authoring_cage_edge_index;
-
             if (!state->native_authoring_base_cage_reported ||
                 state->native_authoring_base_cage_reported_mode !=
                     (int)selection_mode)
@@ -9787,120 +9780,66 @@ static void sandbox3d_draw_selection_highlight(sandbox3d_state* state, henka_vie
              * marker field are explicit topology diagnostics. Ordinary Edit
              * mode keeps only the selected-component cues over the evaluated
              * surface so selection cannot obscure the modeled asset. */
-            if (state->authoring_topology_overlay_enabled &&
-                sandbox3d_build_authoring_cage(
-                    mesh,
-                    authoring_cage_edges,
-                    sizeof(authoring_cage_edges) /
-                        sizeof(authoring_cage_edges[0]),
-                    &authoring_cage_edge_count) == HENKA_SUCCESS)
+            if (state->authoring_topology_overlay_enabled)
             {
-                for (authoring_cage_edge_index = 0U;
-                     authoring_cage_edge_index <
-                         authoring_cage_edge_count;
-                     ++authoring_cage_edge_index)
+                const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
+                const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
+                const size_t words=desc.max_vertices/64U+(desc.max_vertices%64U!=0U?1U:0U);
+                /* Optional derived incidence bits. Failure uses exact
+                 * per-vertex queries; it never drops authored markers. */
+                uint64_t* connected=counts.edges?henka_calloc(words,sizeof(*connected)):NULL;
+                size_t visited=0U;
+                for (size_t slot=0U;slot<desc.max_edges && visited<counts.edges;++slot)
                 {
-                    const sandbox3d_authoring_cage_edge*
-                        cage_edge =
-                            &authoring_cage_edges[
-                                authoring_cage_edge_index];
-
-                    const henka_authoring_vertex* first =
-                        henka_authoring_mesh_get_vertex(
-                            mesh,
-                            cage_edge->vertices[0]);
-
-                    const henka_authoring_vertex* second =
-                            henka_authoring_mesh_get_vertex(
-                            mesh,
-                            cage_edge->vertices[1]);
-                    const size_t face_count =
-                        henka_authoring_mesh_get_edge_face_count(
-                            mesh,
-                            cage_edge->id);
-                    const henka_vec4 cage_color = face_count == 0U
-                        ? (henka_vec4){1.0f, 0.30f, 0.76f, 0.95f}
-                        : face_count == 1U
-                            ? (henka_vec4){0.24f, 0.96f, 0.72f, 0.90f}
-                            : (henka_vec4){0.40f, 0.70f, 0.86f, 0.74f};
-
-                    henka_vec2 start;
-                    henka_vec2 end;
-
-                    if (first == NULL ||
-                        second == NULL ||
-                        !sandbox3d_project_handle_point(
-                            state,
-                            viewport,
-                            sandbox3d_transform_authoring_point(
-                                transform,
-                                first->position),
-                            &start) ||
-                        !sandbox3d_project_handle_point(
-                            state,
-                            viewport,
-                            sandbox3d_transform_authoring_point(
-                                transform,
-                                second->position),
-                            &end))
+                    henka_authoring_edge_id id;
+                    if (henka_authoring_mesh_get_edge_id_at(mesh,slot,&id)!=HENKA_SUCCESS) continue;
+                    ++visited;
+                    const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(mesh,id);
+                    if (!edge) continue;
+                    if (connected)
                     {
-                        continue;
-                    }
-
-                        (void)
-                        sandbox3d_draw_viewport_clipped_overlay_line(
-                            state,
-                            viewport,
-                            start,
-                            end,
-                            1.25f * overlay_scale,
-                            cage_color);
-                }
-
-                {
-                    size_t authoring_vertex_point_count = 0U;
-                    size_t authoring_vertex_point_index;
-
-                    if (state->authoring_topology_overlay_enabled &&
-                        sandbox3d_build_authoring_vertex_points(
-                            mesh,
-                            authoring_vertex_points,
-                            sizeof(authoring_vertex_points) /
-                                sizeof(authoring_vertex_points[0]),
-                            &authoring_vertex_point_count) == HENKA_SUCCESS)
-                    {
-                        for (authoring_vertex_point_index = 0U;
-                             authoring_vertex_point_index <
-                                 authoring_vertex_point_count;
-                             ++authoring_vertex_point_index)
+                        for (size_t k=0U;k<2U;++k)
                         {
-                            const sandbox3d_authoring_vertex_point* point =
-                                &authoring_vertex_points[
-                                    authoring_vertex_point_index];
-                            const henka_authoring_vertex* vertex =
-                                henka_authoring_mesh_get_vertex(mesh, point->id);
-                            henka_vec2 center;
-
-                            if (vertex == NULL ||
-                                !sandbox3d_project_handle_point(
-                                    state,
-                                    viewport,
-                                    sandbox3d_transform_authoring_point(
-                                        transform,
-                                        vertex->position),
-                                    &center))
-                            {
-                                continue;
-                            }
-
-                            sandbox3d_draw_authoring_vertex_marker(
-                                state,
-                                viewport,
-                                center,
-                                point->loose);
+                            size_t vertex_slot;
+                            if (henka_authoring_mesh_get_vertex_slot(mesh,edge->vertices[k],&vertex_slot)==HENKA_SUCCESS &&
+                                vertex_slot<desc.max_vertices)
+                                connected[vertex_slot/64U]|=UINT64_C(1)<<(vertex_slot%64U);
                         }
                     }
+                    const henka_authoring_vertex* first=henka_authoring_mesh_get_vertex(mesh,edge->vertices[0]);
+                    const henka_authoring_vertex* second=henka_authoring_mesh_get_vertex(mesh,edge->vertices[1]);
+                    const henka_vec4 cage_color=edge->face_count==0U
+                        ? (henka_vec4){1.0f,0.30f,0.76f,0.95f}
+                        : edge->face_count==1U
+                            ? (henka_vec4){0.24f,0.96f,0.72f,0.90f}
+                            : (henka_vec4){0.40f,0.70f,0.86f,0.74f};
+                    henka_vec2 start,end;
+                    if (!first || !second ||
+                        !sandbox3d_project_handle_point(state,viewport,
+                            sandbox3d_transform_authoring_point(transform,first->position),&start) ||
+                        !sandbox3d_project_handle_point(state,viewport,
+                            sandbox3d_transform_authoring_point(transform,second->position),&end))
+                        continue;
+                    (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,start,end,
+                        1.25f*overlay_scale,cage_color);
                 }
+                visited=0U;
+                for (size_t slot=0U;slot<desc.max_vertices && visited<counts.vertices;++slot)
+                {
+                    henka_authoring_vertex_id id;
+                    if (henka_authoring_mesh_get_vertex_id_at(mesh,slot,&id)!=HENKA_SUCCESS) continue;
+                    ++visited;
+                    const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(mesh,id);
+                    henka_vec2 center;
+                    if (!vertex || !sandbox3d_project_handle_point(state,viewport,
+                        sandbox3d_transform_authoring_point(transform,vertex->position),&center))
+                        continue;
+                    const bool loose=!counts.edges || (connected?
+                        (connected[slot/64U]&(UINT64_C(1)<<(slot%64U)))==0U:
+                        henka_authoring_mesh_get_vertex_edge_count(mesh,id)==0U);
+                    sandbox3d_draw_authoring_vertex_marker(state,viewport,center,loose);
+                }
+                henka_free(connected);
             }
 
             sandbox3d_draw_authoring_component_hover(

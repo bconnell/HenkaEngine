@@ -9,16 +9,17 @@
 #include <henka/memory.h>
 
 static size_t sandbox3d_modeling_operator_selection_limit(
-    sandbox3d_authoring_selection_mode mode)
+    const henka_authoring_mesh* mesh,sandbox3d_authoring_selection_mode mode)
 {
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
     switch (mode)
     {
         case SANDBOX3D_AUTHORING_SELECTION_VERTEX:
-            return HENKA_AUTHORING_MESH_HARD_MAX_VERTICES;
+            return desc.max_vertices;
         case SANDBOX3D_AUTHORING_SELECTION_EDGE:
-            return HENKA_AUTHORING_MESH_HARD_MAX_EDGES;
+            return desc.max_edges;
         case SANDBOX3D_AUTHORING_SELECTION_FACE:
-            return HENKA_AUTHORING_MESH_HARD_MAX_FACES;
+            return desc.max_faces;
         default:
             return 0U;
     }
@@ -296,7 +297,7 @@ static henka_result sandbox3d_modeling_operator_apply_face_normals(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(source).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -565,7 +566,7 @@ henka_result sandbox3d_modeling_operator_begin(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     selection_mode = sandbox3d_authoring_object_get_selection_mode(object);
-    selection_limit = sandbox3d_modeling_operator_selection_limit(selection_mode);
+    selection_limit = sandbox3d_modeling_operator_selection_limit(source,selection_mode);
     selected_count = sandbox3d_authoring_object_get_selected_component_count(object);
     if (kind == SANDBOX3D_MODELING_OPERATOR_ADD_LOOSE_VERTEX ||
         kind == SANDBOX3D_MODELING_OPERATOR_ADD_LOOSE_EDGE)
