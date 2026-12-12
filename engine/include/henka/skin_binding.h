@@ -51,9 +51,9 @@ henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
  * without another bone to absorb the released weight. Entire dab is atomic. */
 henka_result henka_skin_binding_paint(henka_skin_binding* binding,
     const henka_skin_brush* brush,size_t* out_changed_vertices);
-/* Explicit weight transaction. Begin reserves the before-state and the
- * history slot. Commit optionally compresses to changed vertices and falls
- * back to the reserved full snapshot if compression cannot allocate.
+/* Explicit weight transaction. Begin reserves the history slot.
+ * Each mutation reserves first-touch journal storage before publication.
+ * Commit, cancel, undo and redo transfer owned rows without allocation.
  * No fixed step/byte ceiling or automatic eviction. A no-op retains redo;
  * direct mutation outside a transaction invalidates old history.
  * History is session-owned, never serialized. */
@@ -61,9 +61,10 @@ typedef struct henka_skin_weight_history_info
 {
     size_t undo_steps;
     size_t redo_steps;
-    /* Pointer/delta storage; shared influence blocks are counted separately. */
+    /* Actual allocated delta storage; influence blocks are counted separately. */
     size_t payload_bytes;
     size_t metadata_bytes;
+    /* Legacy field name: allocated first-touch journal bytes. */
     size_t pending_snapshot_bytes;
     /* Actual owned influence-block allocation bytes, including live,
      * committed history and pending snapshots, counted once per block. */
