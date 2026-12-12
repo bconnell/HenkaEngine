@@ -162,6 +162,13 @@ henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* e
     henka_scene* scene,henka_entity entity,const char* path,size_t history_steps,
     sandbox3d_authoring_object** out_object);
 henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object);
+/* Explicit stroke transaction; individual numeric weight commands also
+ * acquire an edit automatically when no stroke is open. */
+bool sandbox3d_authoring_object_has_weight_edit(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_begin_weight_edit(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_finish_weight_edit(sandbox3d_authoring_object* object,bool cancel);
+henka_result sandbox3d_authoring_object_undo_weights(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed);
 /* A world-space ray locates the nearest exact triangle hit on the committed
