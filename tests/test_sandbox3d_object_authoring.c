@@ -5901,54 +5901,96 @@ static void henka_test_sandbox3d_clip_playback(void)
 
 static void henka_test_sandbox3d_weight_stroke_samples(void)
 {
-    henka_vec2 points[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES] = {{0}};
-    size_t count = SIZE_MAX;
-    const henka_vec2 start = {10.0f, 20.0f};
-
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        (henka_vec2){0.0f, 0.0f}, start, true, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == 1U && points[0].x == start.x && points[0].y == start.y);
-
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        start, (henka_vec2){12.0f, 21.0f}, false, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == 0U);
-
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        start, (henka_vec2){22.0f, 20.0f}, false, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == 3U);
-    HENKA_TEST_ASSERT(points[0].x == 14.0f && points[1].x == 18.0f && points[2].x == 22.0f);
-    HENKA_TEST_ASSERT(points[0].y == 20.0f && points[2].y == 20.0f);
-
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        (henka_vec2){22.0f, 20.0f}, start, false, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == 3U && points[0].x == 18.0f && points[2].x == 10.0f);
-
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        (henka_vec2){0.0f, 0.0f}, (henka_vec2){300.0f, 400.0f},
-        false, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES);
-    HENKA_TEST_ASSERT(points[count - 1U].x == 300.0f && points[count - 1U].y == 400.0f);
-    for (size_t i = 1U; i < count; ++i)
+    sandbox3d_weight_stroke_queue queue={0};
+    sandbox3d_weight_stroke_sample sample;
+    henka_camera camera=henka_camera_create_perspective(1.0f,1.0f,0.1f,1000.0f);
+    henka_skin_brush brush={{0,0,0},1.0f,0.5f,1.0f,0U};
+    const henka_vec2 start={10.0f,20.0f};
+    bool added=false;
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,(henka_vec2){0,0},start,true,
+        &camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && added);
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_peek(&queue,&sample));
+    HENKA_TEST_ASSERT(sample.point.x==start.x && sample.point.y==start.y);
+    sandbox3d_weight_stroke_consume(&queue);
+    HENKA_TEST_ASSERT(!sandbox3d_weight_stroke_peek(&queue,&sample));
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){12,21},false,
+        &camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && !added);
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){22,20},false,
+        &camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && added);
+    for (size_t i=1U;i<=3U;++i)
     {
-        HENKA_TEST_ASSERT(points[i].x > points[i - 1U].x && points[i].y > points[i - 1U].y);
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_peek(&queue,&sample));
+        HENKA_TEST_ASSERT(sample.point.x==10.0f+4.0f*(float)i && sample.point.y==20.0f);
+        sandbox3d_weight_stroke_consume(&queue);
     }
+    HENKA_TEST_ASSERT(!sandbox3d_weight_stroke_peek(&queue,&sample));
 
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        (henka_vec2){-FLT_MAX, 0.0f}, (henka_vec2){FLT_MAX, 0.0f},
-        false, points, &count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(count == SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES);
-    for (size_t i = 0U; i < count; ++i)
-        HENKA_TEST_ASSERT(isfinite(points[i].x) && points[i].y == 0.0f);
-    HENKA_TEST_ASSERT(points[count - 1U].x == FLT_MAX);
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,(henka_vec2){0,0},
+        (henka_vec2){300,400},false,&camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && added);
+    henka_vec2 previous={0};
+    size_t count=0U;
+    while (sandbox3d_weight_stroke_peek(&queue,&sample))
+    {
+        const float dx=sample.point.x-previous.x,dy=sample.point.y-previous.y;
+        HENKA_TEST_ASSERT(dx>0.0f && dy>0.0f && sqrtf(dx*dx+dy*dy)<=4.0001f);
+        previous=sample.point;
+        sandbox3d_weight_stroke_consume(&queue);
+        ++count;
+    }
+    HENKA_TEST_ASSERT(count==125U && previous.x==300.0f && previous.y==400.0f);
 
-    points[0] = start;
-    count = 99U;
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        start, (henka_vec2){NAN, 0.0f}, false, points, &count) == HENKA_ERROR_INVALID_ARGUMENT);
-    HENKA_TEST_ASSERT(count == 99U && points[0].x == start.x && points[0].y == start.y);
-    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_samples(
-        start, start, false, NULL, &count) == HENKA_ERROR_INVALID_ARGUMENT);
-    HENKA_TEST_ASSERT(count == 99U);
+    /* A finer authored spacing is independent of the scheduling budget. */
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,(henka_vec2){2,0},
+        (henka_vec2){0,0},false,&camera,800,600,&brush,0.25f,&added)==HENKA_SUCCESS && added);
+    for (size_t i=1U;i<=8U;++i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_peek(&queue,&sample));
+        HENKA_TEST_ASSERT(sample.point.x==2.0f-0.25f*(float)i);
+        sandbox3d_weight_stroke_consume(&queue);
+    }
+    HENKA_TEST_ASSERT(!queue.count);
+
+    /* Preserve FIFO ownership and captured camera/brush state across wrap,
+     * growth and allocator failure; no input samples may be discarded. */
+    for (size_t i=0U;i<8U;++i)
+    {
+        camera.position.x=(float)i;
+        brush.bone=(uint32_t)i;
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){(float)i,20},
+            true,&camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && added);
+    }
+    henka_memory_test_fail_after(0U);
+    const henka_result failed=sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){8,20},
+        true,&camera,800,600,&brush,4.0f,&added);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed==HENKA_ERROR_OUT_OF_MEMORY && queue.count==8U);
+    for (size_t i=0U;i<5U;++i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_peek(&queue,&sample));
+        HENKA_TEST_ASSERT(sample.point.x==(float)i && sample.camera.position.x==(float)i && sample.brush.bone==i);
+        sandbox3d_weight_stroke_consume(&queue);
+    }
+    for (size_t i=8U;i<33U;++i)
+    {
+        camera.position.x=(float)i;brush.bone=(uint32_t)i;
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){(float)i,20},
+            true,&camera,800,600,&brush,4.0f,&added)==HENKA_SUCCESS && added);
+    }
+    for (size_t i=5U;i<33U;++i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_weight_stroke_peek(&queue,&sample));
+        HENKA_TEST_ASSERT(sample.point.x==(float)i && sample.camera.position.x==(float)i &&
+            sample.brush.bone==i && sample.width==800 && sample.height==600);
+        sandbox3d_weight_stroke_consume(&queue);
+    }
+    HENKA_TEST_ASSERT(!queue.count);
+    added=true;
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,start,(henka_vec2){NAN,0},false,
+        &camera,800,600,&brush,4.0f,&added)==HENKA_ERROR_INVALID_ARGUMENT && added && !queue.count);
+    HENKA_TEST_ASSERT(sandbox3d_weight_stroke_enqueue(&queue,(henka_vec2){-FLT_MAX,0},
+        (henka_vec2){FLT_MAX,0},false,&camera,800,600,&brush,4.0f,&added)==HENKA_ERROR_LIMIT && !queue.count);
+    sandbox3d_weight_stroke_clear(&queue);
+    HENKA_TEST_ASSERT(!queue.segments && !queue.count && !queue.capacity);
 }
 
 static void henka_test_sandbox3d_skin_preview(void)
