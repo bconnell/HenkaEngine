@@ -534,6 +534,7 @@ typedef struct sandbox3d_state
     bool native_rig_expanded;
     bool native_rig_confirm_unbind;
     henka_entity native_rig_owner;
+    const sandbox3d_authoring_object* native_rig_object;
     uint64_t native_rig_revision;
     uint32_t native_rig_joint;
     char native_rig_name[HENKA_SKELETON_NAME_BYTES];
@@ -6085,6 +6086,8 @@ static henka_result sandbox3d_replace_scene_document(
         0,
         sizeof(state->imported_source_bindings));
     state->imported_source_binding_count = 0U;
+    state->native_rig_initialized=false;
+    state->native_rig_object=NULL;
     state->authoring_object = NULL;
     state->selected_entity = HENKA_INVALID_ENTITY;
     state->audio_authoring_form_entity = HENKA_INVALID_ENTITY;
@@ -19118,6 +19121,11 @@ static void sandbox3d_unregister_authoring_object(
         if (state->authoring_objects[index] == object)
         {
             state->authoring_objects[index] = NULL;
+            if (state->native_rig_object==object)
+            {
+                state->native_rig_initialized=false;
+                state->native_rig_object=NULL;
+            }
             return;
         }
     }
@@ -19176,6 +19184,8 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
     state->authoring_object = sandbox3d_find_authoring_object(state, state->selected_entity);
     if (previous_entity != state->selected_entity)
     {
+        state->native_rig_initialized=false;
+        state->native_rig_object=NULL;
         state->native_authoring_component_pick_pending = false;
         state->native_authoring_component_pick_frame = 0U;
     }
