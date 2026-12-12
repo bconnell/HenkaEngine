@@ -164,6 +164,33 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Remove Last") &&
             editable && state->native_modifier_count) --state->native_modifier_count;
     }
+    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+    {
+        const float half=(row.width-6.0f)*0.5f;
+        if (henka_ui_button(state->ui,"native_modifier_store_recipe",
+            (henka_ui_rect){row.x,row.y,half,24.0f},"Store Recipe") && editable)
+        {
+            henka_authoring_modifier_recipe recipe={0};
+            recipe.count=state->native_modifier_count;
+            for (size_t i=0;i<recipe.count;++i) recipe.items[i]=state->native_modifiers[i];
+            const henka_result r=sandbox3d_authoring_object_set_modifier_recipe(object,&recipe);
+            sandbox3d_set_status(state,r!=HENKA_SUCCESS,r==HENKA_SUCCESS?
+                "Recipe stored on object. Save Asset to persist it.":"Recipe rejected.");
+        }
+        if (henka_ui_button(state->ui,"native_modifier_load_recipe",
+            (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Load Recipe") && editable)
+        {
+            henka_authoring_modifier_recipe recipe;
+            const henka_result r=sandbox3d_authoring_object_get_modifier_recipe(object,&recipe);
+            if (r==HENKA_SUCCESS)
+            {
+                state->native_modifier_count=recipe.count;
+                for (size_t i=0;i<recipe.count;++i) state->native_modifiers[i]=recipe.items[i];
+            }
+            sandbox3d_set_status(state,r!=HENKA_SUCCESS,r==HENKA_SUCCESS?
+                "Stored recipe loaded without changing geometry.":"Recipe unavailable.");
+        }
+    }
     for (size_t i=0;i<state->native_modifier_count;++i)
     {
         if (!sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row)) continue;
