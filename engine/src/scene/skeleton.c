@@ -192,3 +192,27 @@ henka_result henka_skeleton_evaluate(const henka_skeleton* s,
     *out=candidate;
     return HENKA_SUCCESS;
 }
+
+henka_result henka_skeleton_evaluate_segments(const henka_skeleton* s,
+    const henka_skeleton_pose* p,henka_skeleton_segments* out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_palette palette;
+    const henka_result r=henka_skeleton_evaluate(s,p,&palette);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_skeleton_segments candidate={0};
+    candidate.count=palette.count;
+    for (size_t i=0U;i<palette.count;++i)
+    {
+        const henka_mat4* m=&palette.pose_global[i];
+        const double length=(double)s->bones[i].length;
+        henka_skeleton_segment* b=&candidate.bones[i];
+        b->origin=(henka_vec3){m->m[12],m->m[13],m->m[14]};
+        if (!skeleton_float((double)m->m[12]+length*m->m[4],&b->tip.x) ||
+            !skeleton_float((double)m->m[13]+length*m->m[5],&b->tip.y) ||
+            !skeleton_float((double)m->m[14]+length*m->m[6],&b->tip.z))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    *out=candidate;
+    return HENKA_SUCCESS;
+}
