@@ -1,5 +1,6 @@
 #include <henka/skeletal_animation.h>
 #include <henka/memory.h>
+#include "../core/checked.h"
 
 #include <math.h>
 #include <string.h>
@@ -90,6 +91,25 @@ static size_t skeletal_lower_bound(const henka_skeletal_clip* clip,uint32_t bone
     return lo;
 }
 
+henka_result henka_skeletal_clip_get_track_range(const henka_skeletal_clip* clip,
+    uint32_t bone,size_t* first,size_t* end)
+{
+    if (!clip || bone>=clip->skeleton.count || !first || !end || first==end)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *first=skeletal_lower_bound(clip,bone,0U);
+    *end=skeletal_lower_bound(clip,bone+1U,0U);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_clip_lower_bound(const henka_skeletal_clip* clip,
+    uint32_t bone,uint32_t tick,size_t* index)
+{
+    if (!clip || bone>=clip->skeleton.count || !index)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *index=skeletal_lower_bound(clip,bone,tick);
+    return HENKA_SUCCESS;
+}
+
 static bool skeletal_key_at(const henka_skeletal_clip* clip,size_t at,uint32_t bone,uint32_t tick)
 {
     return at<clip->count && clip->keys[at].bone==bone && clip->keys[at].tick==tick;
@@ -121,11 +141,15 @@ henka_result henka_skeletal_clip_set_key(henka_skeletal_clip* clip,const henka_s
         clip->keys[at]=candidate;
         return HENKA_SUCCESS;
     }
-    if (clip->count==HENKA_SKELETAL_CLIP_MAX_KEYS) return HENKA_ERROR_LIMIT;
     if (clip->count==clip->capacity)
     {
-        const size_t capacity=clip->capacity?clip->capacity*2U:16U;
-        henka_skeletal_key* next=henka_realloc(clip->keys,capacity*sizeof(*next));
+        size_t required,capacity,bytes;
+        if (!henka_checked_size_add(clip->count,1U,&required) ||
+            !henka_checked_capacity(clip->capacity,required,16U,
+                SIZE_MAX/sizeof(*clip->keys),&capacity) ||
+            !henka_checked_size_multiply(capacity,sizeof(*clip->keys),&bytes))
+            return HENKA_ERROR_LIMIT;
+        henka_skeletal_key* next=henka_realloc(clip->keys,bytes);
         if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
         clip->keys=next;
         clip->capacity=capacity;
@@ -221,13 +245,11 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
     henka_skeleton_pose candidate;
     const henka_result r=henka_skeleton_rest_pose(&clip->skeleton,&candidate);
     if (r!=HENKA_SUCCESS) return r;
-    size_t i=0U;
-    while (i<clip->count)
+    size_t start=0U;
+    while (start<clip->count)
     {
-        const uint32_t bone=clip->keys[i].bone;
-        const size_t start=i;
-        while (i<clip->count && clip->keys[i].bone==bone) ++i;
-        const size_t end=i;
+        const uint32_t bone=clip->keys[start].bone;
+        const size_t end=skeletal_lower_bound(clip,bone+1U,0U);
         const size_t right=skeletal_lower_bound(clip,bone,(uint32_t)local);
         if (right==start) candidate.local[bone]=clip->keys[start].local;
         else if (right==end) candidate.local[bone]=clip->keys[end-1U].local;
@@ -239,6 +261,7 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
             candidate.local[bone]=a->interpolation==HENKA_SKELETAL_STEP?a->local:
                 skeletal_mix(a->local,b->local,(double)(local-a->tick)/(double)(b->tick-a->tick));
         }
+        start=end;
     }
     *out=candidate;
     return HENKA_SUCCESS;
