@@ -2638,16 +2638,25 @@ const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sa
     return object ? (object->preview_active ? object->preview_mesh : object->mesh) : NULL;
 }
 
-henka_result sandbox3d_authoring_object_preview_modifiers(
+static henka_result sandbox3d_authoring_preview_modifier_stack(
     sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
-    size_t count,henka_authoring_modifier_report* out_report)
+    size_t count,bool refresh,henka_authoring_modifier_report* out_report)
 {
     if (out_report) *out_report=(henka_authoring_modifier_report){0};
-    if (!object || object->preview_active || !count) return HENKA_ERROR_INVALID_STATE;
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (refresh ? (!object->preview_active || !object->preview_is_modifier) :
+        (object->preview_active || !count)) return HENKA_ERROR_INVALID_STATE;
+    if (count>HENKA_AUTHORING_MAX_MODIFIERS || (count && !modifiers))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_modifier_recipe recipe={0};
+    recipe.count=count;
+    for (size_t k=0U;k<count;++k) recipe.items[k]=modifiers[k];
+    if (!henka_authoring_modifier_recipe_validate(&recipe))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     henka_authoring_mesh* candidate=NULL;
     henka_authoring_modifier_report report;
     henka_result r=henka_authoring_modifier_stack_evaluate(object->mesh,
-        modifiers,count,&candidate,&report);
+        recipe.items,recipe.count,&candidate,&report);
     if (r!=HENKA_SUCCESS) return r;
     r=sandbox3d_authoring_object_preview_candidate(object,candidate);
     if (r!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
@@ -2657,6 +2666,20 @@ henka_result sandbox3d_authoring_object_preview_modifiers(
         if (out_report) *out_report=report;
     }
     return r;
+}
+
+henka_result sandbox3d_authoring_object_preview_modifiers(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report)
+{
+    return sandbox3d_authoring_preview_modifier_stack(object,modifiers,count,false,out_report);
+}
+
+henka_result sandbox3d_authoring_object_refresh_modifier_preview(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report)
+{
+    return sandbox3d_authoring_preview_modifier_stack(object,modifiers,count,true,out_report);
 }
 
 henka_result sandbox3d_authoring_object_set_modifier_recipe(
@@ -2725,30 +2748,33 @@ henka_result sandbox3d_authoring_object_preview_candidate(
 {
     henka_mesh* candidate_render = NULL;
     henka_bounds candidate_bounds = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
-    henka_physics_collider_desc previous_collider = {0};
-    henka_mesh* previous_scene_mesh = NULL;
+    henka_bounds visible_bounds = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    henka_physics_collider_desc visible_collider = {0};
+    henka_mesh* visible_render = NULL;
     bool had_bounds;
     bool had_collider;
     henka_result result;
 
-    if (object == NULL || candidate == NULL ||
+    if (object == NULL || candidate == NULL || candidate == object->mesh ||
+        candidate == object->preview_mesh ||
         !henka_scene_is_entity_valid(object->scene, object->entity) ||
         !henka_authoring_mesh_validate(candidate))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    const bool replacing=object->preview_active;
+    /* Preflight the forward and rollback pairs, retaining the existing
+     * replacement budget. Do not cancel a valid preview before evaluation. */
     if (!henka_scene_has_render_revision_capacity(
-            object->scene, object->preview_active ? 6U : 4U))
+            object->scene, replacing ? 6U : 4U))
     {
         return HENKA_ERROR_LIMIT;
     }
-    if (object->preview_active)
+    if (henka_scene_get_entity_mesh(object->scene, object->entity, &visible_render) != HENKA_SUCCESS ||
+        (replacing && (object->preview_mesh == NULL || object->preview_render_mesh == NULL ||
+            visible_render != object->preview_render_mesh)))
     {
-        result = sandbox3d_authoring_cancel_preview_internal(object);
-        if (result != HENKA_SUCCESS)
-        {
-            return result;
-        }
+        return HENKA_ERROR_INVALID_STATE;
     }
     result = sandbox3d_authoring_evaluate_render(
         object, candidate, &candidate_render, &candidate_bounds);
@@ -2756,22 +2782,14 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     {
         return result;
     }
-    if (henka_scene_get_entity_mesh(
-            object->scene, object->entity, &previous_scene_mesh) != HENKA_SUCCESS)
-    {
-        henka_mesh_destroy(candidate_render);
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
     had_bounds = henka_scene_get_entity_local_bounds(
-        object->scene, object->entity, &object->preview_previous_bounds) == HENKA_SUCCESS;
-    had_collider = sandbox3d_authoring_get_physics_collider(object, &previous_collider) == HENKA_SUCCESS &&
+        object->scene, object->entity, &visible_bounds) == HENKA_SUCCESS;
+    had_collider = sandbox3d_authoring_get_physics_collider(object, &visible_collider) == HENKA_SUCCESS &&
         object->physics_world != NULL && object->physics_body != HENKA_INVALID_PHYSICS_BODY_ID;
-    result = henka_scene_set_entity_mesh(
-        object->scene, object->entity, candidate_render);
+    result = henka_scene_set_entity_mesh(object->scene, object->entity, candidate_render);
     if (result == HENKA_SUCCESS)
     {
-        result = henka_scene_set_entity_local_bounds(
-            object->scene, object->entity, candidate_bounds);
+        result = henka_scene_set_entity_local_bounds(object->scene, object->entity, candidate_bounds);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -2779,32 +2797,33 @@ henka_result sandbox3d_authoring_object_preview_candidate(
     }
     if (result != HENKA_SUCCESS)
     {
-        (void)henka_scene_set_entity_mesh(
-            object->scene, object->entity, previous_scene_mesh);
+        (void)henka_scene_set_entity_mesh(object->scene, object->entity, visible_render);
         if (had_bounds)
-        {
-            (void)henka_scene_set_entity_local_bounds(
-                object->scene, object->entity, object->preview_previous_bounds);
-        }
+            (void)henka_scene_set_entity_local_bounds(object->scene, object->entity, visible_bounds);
         else
-        {
             (void)henka_scene_clear_entity_local_bounds(object->scene, object->entity);
-        }
         if (had_collider)
-        {
-            sandbox3d_authoring_restore_physics_collider(object, &previous_collider);
-        }
+            sandbox3d_authoring_restore_physics_collider(object, &visible_collider);
         henka_mesh_destroy(candidate_render);
         return result;
+    }
+    if (replacing)
+    {
+        henka_authoring_mesh_destroy(object->preview_mesh);
+        henka_mesh_destroy(object->preview_render_mesh);
+    }
+    else
+    {
+        object->preview_had_bounds = had_bounds;
+        object->preview_previous_bounds = visible_bounds;
+        object->preview_had_collider = had_collider;
+        object->preview_previous_collider = visible_collider;
     }
     object->preview_active = true;
     object->preview_is_modifier = false;
     object->preview_is_sculpt = false;
     object->preview_mesh = candidate;
     object->preview_render_mesh = candidate_render;
-    object->preview_had_bounds = had_bounds;
-    object->preview_had_collider = had_collider;
-    object->preview_previous_collider = previous_collider;
     object->preview_selected_face = HENKA_AUTHORING_INVALID_ID;
     return HENKA_SUCCESS;
 }
