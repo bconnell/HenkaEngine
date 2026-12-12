@@ -50105,8 +50105,10 @@ static void sandbox3d_drain_native_skin_stroke(sandbox3d_state* state,
             sample.width,sample.height,sample.point,&ray);
         if (r==HENKA_SUCCESS)
         {
+            /* Ray picking uses a world-space distance, not the camera's
+             * axial far-plane distance or an arbitrary fixed scene radius. */
             r=sandbox3d_authoring_object_paint_skin_ray(object,ray,
-                sample.camera.far_plane,&sample.brush,&changed);
+                FLT_MAX,&sample.brush,&changed);
             if (r==HENKA_ERROR_UNKNOWN) r=HENKA_SUCCESS;
         }
         if (r!=HENKA_SUCCESS)
@@ -51296,6 +51298,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             !right_pan_held && !state->gizmo.drag.dragging && !state->modeling_selection.active &&
             sandbox3d_evaluate_select_reject_reason(&gate)==SANDBOX3D_INTERACTION_REJECT_NONE;
         if (state->native_skin_stroke_active && (!skin_paint_allowed ||
+            state->native_skin_stroke_owner!=state->authoring_object ||
             state->native_skin_stroke_width!=state->frame_layout.scene_viewport.width ||
             state->native_skin_stroke_height!=state->frame_layout.scene_viewport.height ||
             !sandbox3d_skin_same_camera(&state->native_skin_stroke_camera,&state->camera)))
@@ -51308,8 +51311,9 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         if (skin_paint_allowed && left_pressed)
         {
             navigation_active=true;
-            if (state->native_skin_stroke_active)
+            if (state->native_skin_stroke_owner)
             {
+                state->native_skin_stroke_closing=true;
                 sandbox3d_set_status(state,false,"Previous weight stroke is still processing; release and press again.");
             }
             else
@@ -51339,6 +51343,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             }
         }
         if (skin_paint_allowed && state->native_skin_stroke_active &&
+            state->native_skin_stroke_owner==state->authoring_object &&
             !state->native_skin_stroke_closing && (left_down || left_released))
         {
             navigation_active=true;
