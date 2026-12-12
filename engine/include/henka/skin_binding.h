@@ -45,6 +45,23 @@ henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
  * without another bone to absorb the released weight. Entire dab is atomic. */
 henka_result henka_skin_binding_paint(henka_skin_binding* binding,
     const henka_skin_brush* brush,size_t* out_changed_vertices);
+/* Explicit weight transaction. Begin reserves a complete before-state;
+ * commit and cancel require no further allocation. Each committed edit
+ * forms one undo step, regardless of dab count. A no-op retains redo.
+ * History retains at most 16 snapshots and 8 MiB per binding (plus one
+ * in-progress snapshot). A direct mutation outside an edit invalidates
+ * old history. History is session-owned, never serialized. */
+#define HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS 16U
+#define HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES (8U*1024U*1024U)
+bool henka_skin_binding_weight_edit_active(const henka_skin_binding* binding);
+bool henka_skin_binding_can_undo_weights(const henka_skin_binding* binding);
+bool henka_skin_binding_can_redo_weights(const henka_skin_binding* binding);
+henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding);
+henka_result henka_skin_binding_commit_weight_edit(henka_skin_binding* binding);
+henka_result henka_skin_binding_cancel_weight_edit(henka_skin_binding* binding);
+henka_result henka_skin_binding_undo_weights(henka_skin_binding* binding);
+henka_result henka_skin_binding_redo_weights(henka_skin_binding* binding);
+
 /* CPU linear blend skinning from the immutable rest source, never from the
  * preceding pose. Topology, IDs, material regions and UVs are preserved;
  * normals/tangents are derived by the existing authoring evaluator.
