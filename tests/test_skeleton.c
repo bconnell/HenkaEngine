@@ -51,7 +51,15 @@ static bool test_hierarchy(void)
     CHECK(closef(palette.pose_global[1].m[13],0.0f));
     CHECK(closef(palette.skin[1].m[12],3.0f));
     CHECK(closef(palette.skin[1].m[1],1.0f));
+    henka_skeleton_segments segments;
+    CHECK(henka_skeleton_evaluate_segments(&s,NULL,&segments)==HENKA_SUCCESS && segments.count==2U);
+    CHECK(closef(segments.bones[1].origin.y,2.0f) && closef(segments.bones[1].tip.y,3.0f));
+    CHECK(henka_skeleton_evaluate_segments(&s,&p,&segments)==HENKA_SUCCESS);
+    CHECK(closef(segments.bones[0].origin.x,3.0f) && closef(segments.bones[0].tip.x,2.0f));
+    CHECK(closef(segments.bones[1].origin.x,1.0f) && closef(segments.bones[1].tip.x,0.0f));
     p.local[1].rotation=(henka_quat){0};
+    CHECK(henka_skeleton_evaluate_segments(&s,&p,&segments)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(closef(segments.bones[0].origin.x,3.0f));
     CHECK(henka_skeleton_evaluate(&s,&p,&palette)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(closef(palette.skin[1].m[12],3.0f));
     CHECK(henka_skeleton_remove_last(&s)==HENKA_SUCCESS && s.count==1U);
