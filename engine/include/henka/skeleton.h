@@ -105,4 +105,11 @@ henka_result henka_skeleton_solve_ik(const henka_skeleton* skeleton,
     const henka_skeleton_pose* input,const henka_skeleton_ik_desc* desc,
     henka_skeleton_pose* out,henka_skeleton_ik_report* report);
 
+/* Absolute model-space position and/or model-space rotation delta on
+ * one joint, converted through the actual posed parent. All other local
+ * transforms are preserved. Output may alias input; failure preserves it. */
+henka_result henka_skeleton_pose_transform_joint(const henka_skeleton* skeleton,
+    const henka_skeleton_pose* input,uint32_t bone,const henka_vec3* model_position,
+    const henka_quat* model_rotation_delta,henka_skeleton_pose* out);
+
 #endif
