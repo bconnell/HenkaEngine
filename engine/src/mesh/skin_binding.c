@@ -13,7 +13,24 @@ struct henka_skin_binding
     henka_skeleton skeleton;
     henka_skin_weights* weights;
     size_t capacity;
+    henka_skin_weights* edit_before;
+    henka_skin_weights* history[HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS];
+    size_t history_count;
+    size_t history_cursor;
 };
+
+static bool skin_weights_equal(const henka_skin_weights* a,const henka_skin_weights* b);
+
+static void skin_history_trim(henka_skin_binding* binding,size_t keep)
+{
+    while (binding->history_count>keep)
+    {
+        --binding->history_count;
+        henka_free(binding->history[binding->history_count]);
+        binding->history[binding->history_count]=NULL;
+    }
+    if (binding->history_cursor>keep) binding->history_cursor=keep;
+}
 
 static bool skin_float(double v,float* out)
 {
@@ -145,6 +162,8 @@ void henka_skin_binding_destroy(henka_skin_binding* binding)
     if (!binding) return;
     henka_authoring_mesh_destroy(binding->rest);
     henka_free(binding->weights);
+    henka_free(binding->edit_before);
+    skin_history_trim(binding,0U);
     henka_free(binding);
 }
 
@@ -169,7 +188,14 @@ henka_result henka_skin_binding_set_weights(henka_skin_binding* binding,
     size_t slot;
     henka_result r=skin_slot(binding,vertex,&slot);
     if (r!=HENKA_SUCCESS) return r;
-    return skin_normalize(weights,binding->skeleton.count,&binding->weights[slot]);
+    henka_skin_weights candidate;
+    r=skin_normalize(weights,binding->skeleton.count,&candidate);
+    if (r==HENKA_SUCCESS && !skin_weights_equal(&candidate,&binding->weights[slot]))
+    {
+        if (!binding->edit_before) skin_history_trim(binding,0U);
+        binding->weights[slot]=candidate;
+    }
+    return r;
 }
 
 henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
@@ -273,6 +299,7 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
     }
     if (r==HENKA_SUCCESS && changed)
     {
+        if (!binding->edit_before) skin_history_trim(binding,0U);
         henka_free(binding->weights);
         binding->weights=candidate;
         candidate=NULL;
@@ -280,6 +307,92 @@ henka_result henka_skin_binding_paint(henka_skin_binding* binding,const henka_sk
     henka_free(candidate);
     if (r==HENKA_SUCCESS && out_changed) *out_changed=changed;
     return r;
+}
+
+bool henka_skin_binding_weight_edit_active(const henka_skin_binding* binding)
+{return binding && binding->edit_before;}
+
+bool henka_skin_binding_can_undo_weights(const henka_skin_binding* binding)
+{return binding && !binding->edit_before && binding->history_cursor>0U;}
+
+bool henka_skin_binding_can_redo_weights(const henka_skin_binding* binding)
+{return binding && !binding->edit_before && binding->history_cursor<binding->history_count;}
+
+henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (binding->edit_before) return HENKA_ERROR_INVALID_STATE;
+    if (!binding->capacity || binding->capacity>HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES/sizeof(*binding->weights))
+        return HENKA_ERROR_LIMIT;
+    const size_t bytes=binding->capacity*sizeof(*binding->weights);
+    henka_skin_weights* before=henka_malloc(bytes);
+    if (!before) return HENKA_ERROR_OUT_OF_MEMORY;
+    memcpy(before,binding->weights,bytes);
+    binding->edit_before=before;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skin_binding_commit_weight_edit(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!binding->edit_before) return HENKA_ERROR_INVALID_STATE;
+    bool changed=false;
+    for (size_t i=0U;i<binding->capacity;++i)
+        if (!skin_weights_equal(&binding->weights[i],&binding->edit_before[i]))
+        {changed=true;break;}
+    if (!changed)
+    {
+        henka_free(binding->edit_before);
+        binding->edit_before=NULL;
+        return HENKA_SUCCESS;
+    }
+    size_t maximum=HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES/(binding->capacity*sizeof(*binding->weights));
+    if (maximum>HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS) maximum=HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS;
+    skin_history_trim(binding,binding->history_cursor);
+    if (binding->history_count==maximum)
+    {
+        henka_free(binding->history[0]);
+        --binding->history_count;
+        memmove(binding->history,binding->history+1U,binding->history_count*sizeof(binding->history[0]));
+        binding->history[binding->history_count]=NULL;
+    }
+    binding->history[binding->history_count++]=binding->edit_before;
+    binding->history_cursor=binding->history_count;
+    binding->edit_before=NULL;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skin_binding_cancel_weight_edit(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!binding->edit_before) return HENKA_ERROR_INVALID_STATE;
+    henka_free(binding->weights);
+    binding->weights=binding->edit_before;
+    binding->edit_before=NULL;
+    return HENKA_SUCCESS;
+}
+
+static void skin_history_swap(henka_skin_binding* binding,size_t index)
+{
+    henka_skin_weights* previous=binding->weights;
+    binding->weights=binding->history[index];
+    binding->history[index]=previous;
+}
+
+henka_result henka_skin_binding_undo_weights(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!henka_skin_binding_can_undo_weights(binding)) return HENKA_ERROR_INVALID_STATE;
+    skin_history_swap(binding,--binding->history_cursor);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skin_binding_redo_weights(henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!henka_skin_binding_can_redo_weights(binding)) return HENKA_ERROR_INVALID_STATE;
+    skin_history_swap(binding,binding->history_cursor++);
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
@@ -443,6 +556,7 @@ henka_result henka_skin_binding_save_file(const henka_skin_binding* binding,cons
     if (!binding || !skin_asset_platform() || !henka_skeleton_validate(&binding->skeleton) ||
         !binding->skeleton.count || !henka_authoring_mesh_validate(binding->rest))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (binding->edit_before) return HENKA_ERROR_INVALID_STATE;
     return henka_persistence_write_atomic_stream(path,skin_write_asset,binding);
 }
 
