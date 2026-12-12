@@ -161,7 +161,101 @@ static bool test_affine_uv(void)
     return true;
 }
 
+static bool clear_chart_edges(henka_authoring_mesh* mesh)
+{
+    const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
+    for (size_t i=0U;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        CHECK(henka_authoring_mesh_set_edge_hard(mesh,id,false)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_set_edge_seam(mesh,id,false)==HENKA_SUCCESS);
+    }
+    return true;
+}
+
+static bool test_harmonic_curved_disk(void)
+{
+    const henka_authoring_mesh_desc d={32U,64U,32U,8U};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 points[6]={{0,0,0.4f},{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},{0,-2,0}};
+    henka_authoring_vertex_id ids[6];
+    for (size_t i=0U;i<6U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,points[i],(henka_vec2){0.25f,0.5f},0U,&ids[i])==HENKA_SUCCESS);
+    henka_authoring_face_id faces[5];
+    for (size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_vertex_id tri[3]={ids[0],ids[i+1U],ids[1U+(i+1U)%4U]};
+        CHECK(henka_authoring_mesh_add_face(mesh,tri,3U,0U,true,&faces[i])==HENKA_SUCCESS);
+    }
+    const henka_authoring_vertex_id outside[3]={ids[2],ids[1],ids[5]};
+    CHECK(henka_authoring_mesh_add_face(mesh,outside,3U,0U,true,&faces[4])==HENKA_SUCCESS);
+    CHECK(clear_chart_edges(mesh));
+    const henka_authoring_edge_id seam=henka_authoring_mesh_get_face(mesh,faces[0])->edges[1];
+    CHECK(henka_authoring_mesh_set_edge_seam(mesh,seam,true)==HENKA_SUCCESS);
+    henka_authoring_uv_harmonic_report report;
+    CHECK(henka_authoring_mesh_unwrap_harmonic(mesh,faces[0],0.02f,&report)==HENKA_SUCCESS);
+    CHECK(report.faces==4U && report.chart_vertices==5U && report.boundary_vertices==4U);
+    CHECK(report.iterations>0U && report.iterations<=4096U);
+    henka_vec2 prior[4][3];
+    for (size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,faces[i]);
+        CHECK(fabsf(f->uvs[0].x-0.5f)<1e-6f && fabsf(f->uvs[0].y-0.5f)<1e-6f);
+        CHECK(fabs(hypot((double)f->uvs[1].x-0.5,(double)f->uvs[1].y-0.5)-0.48)<1e-6);
+        const henka_authoring_face* next=henka_authoring_mesh_get_face(mesh,faces[(i+1U)%4U]);
+        CHECK(f->uvs[2].x==next->uvs[1].x && f->uvs[2].y==next->uvs[1].y);
+        for (size_t j=0U;j<3U;++j) prior[i][j]=f->uvs[j];
+    }
+    CHECK(henka_authoring_mesh_edge_is_seam(mesh,seam));
+    CHECK(henka_authoring_mesh_get_face(mesh,faces[4])->uvs[0].x==0.25f);
+    CHECK(henka_authoring_mesh_get_vertex(mesh,ids[0])->position.z==0.4f);
+    CHECK(henka_authoring_mesh_unwrap_harmonic(mesh,faces[0],0.02f,NULL)==HENKA_SUCCESS);
+    for (size_t i=0U;i<4U;++i)
+        for (size_t j=0U;j<3U;++j)
+        {
+            const henka_vec2 uv=henka_authoring_mesh_get_face(mesh,faces[i])->uvs[j];
+            CHECK(uv.x==prior[i][j].x && uv.y==prior[i][j].y);
+        }
+    CHECK(henka_authoring_mesh_unwrap_harmonic(mesh,faces[0],0.5f,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(report.faces==0U);
+    CHECK(henka_authoring_mesh_get_face(mesh,faces[0])->uvs[1].x==prior[0][1].x);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
+static bool test_harmonic_closed_and_seam_cut(void)
+{
+    const henka_authoring_mesh_desc d={16U,32U,16U,8U};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 p[4]={{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+    const size_t triangles[4][3]={{0,2,1},{0,1,3},{1,2,3},{2,0,3}};
+    henka_authoring_vertex_id ids[4];
+    henka_authoring_face_id faces[4];
+    for (size_t i=0U;i<4U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){0.25f,0.5f},0U,&ids[i])==HENKA_SUCCESS);
+    for (size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_vertex_id tri[3]={ids[triangles[i][0]],ids[triangles[i][1]],ids[triangles[i][2]]};
+        CHECK(henka_authoring_mesh_add_face(mesh,tri,3U,0U,true,&faces[i])==HENKA_SUCCESS);
+    }
+    CHECK(clear_chart_edges(mesh));
+    henka_authoring_uv_harmonic_report report;
+    CHECK(henka_authoring_mesh_unwrap_harmonic(mesh,faces[0],0.02f,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(report.faces==0U && henka_authoring_mesh_get_face(mesh,faces[0])->uvs[0].x==0.25f);
+    for (size_t i=0U;i<3U;++i)
+        CHECK(henka_authoring_mesh_set_edge_seam(mesh,henka_authoring_mesh_get_face(mesh,faces[0])->edges[i],true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_unwrap_harmonic(mesh,faces[0],0.02f,&report)==HENKA_SUCCESS);
+    CHECK(report.faces==1U && report.chart_vertices==3U && report.boundary_vertices==3U);
+    CHECK(henka_authoring_mesh_get_face(mesh,faces[1])->uvs[0].x==0.25f);
+    CHECK(henka_authoring_mesh_get_face(mesh,faces[0])->uvs[0].x!=0.25f);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv() && test_harmonic_curved_disk() && test_harmonic_closed_and_seam_cut()?EXIT_SUCCESS:EXIT_FAILURE;
 }
