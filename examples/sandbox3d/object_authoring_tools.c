@@ -2631,6 +2631,11 @@ const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_
     return object == NULL ? NULL : object->mesh;
 }
 
+const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sandbox3d_authoring_object* object)
+{
+    return object ? (object->preview_active ? object->preview_mesh : object->mesh) : NULL;
+}
+
 henka_result sandbox3d_authoring_object_preview_modifiers(
     sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_modifier_report* out_report)
