@@ -9,6 +9,7 @@
 #include <henka/authoring_modifiers.h>
 #include <henka/authoring_topology.h>
 #include <henka/authoring_uv.h>
+#include <henka/authoring_sculpt.h>
 #include <henka/engine.h>
 #include <henka/model.h>
 #include <henka/physics.h>
@@ -150,6 +151,12 @@ henka_result sandbox3d_authoring_object_set_modifier_recipe(
     sandbox3d_authoring_object* object,const henka_authoring_modifier_recipe* recipe);
 henka_result sandbox3d_authoring_object_get_modifier_recipe(
     const sandbox3d_authoring_object* object,henka_authoring_modifier_recipe* out_recipe);
+/* Evaluate an ordered sculpt stroke on the committed source; no-op strokes
+ * report success without installing a preview. */
+henka_result sandbox3d_authoring_object_preview_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count, henka_authoring_sculpt_report* out_report);
+bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(
     const sandbox3d_authoring_object* object);
