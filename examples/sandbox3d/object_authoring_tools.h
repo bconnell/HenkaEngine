@@ -142,6 +142,7 @@ henka_result sandbox3d_authoring_object_preview_candidate(
 henka_result sandbox3d_authoring_object_preview_modifiers(
     sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_modifier_report* out_report);
+bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(
     const sandbox3d_authoring_object* object);
 /* Publishes the active preview candidate as one source/render/history/
