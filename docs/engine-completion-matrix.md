@@ -270,3 +270,5 @@ Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly 
 - Character weights: explicit stroke transactions, whole-stroke cancellation and undo/redo, bounded snapshot history, native history controls and regression source. Rig/animation history, dense visualization, stroke interpolation and native acceptance remain outstanding.
 
 - Character viewport: shared native Move/Rotate gizmos target selected joints in explicit rig mode, with parent-frame conversion, rest/pose routing, fixed baseline cancellation and mathematical regression source. Native interactive acceptance and rig/pose history remain outstanding.
+
+- Character weight stroke continuity: deterministic screen-space subdivision, up to 16 actual surface ray dabs per frame, endpoint retention, misses skipped and transaction rollback on invalid projection or viewport resize. No new weight authority or history system. Native source regression authored; interactive acceptance and frame-time measurements remain pending. Dense surface heatmaps remain outstanding.
