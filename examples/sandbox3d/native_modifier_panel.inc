@@ -1,5 +1,26 @@
 /* A transient ordered stack, scoped to the selected source revision.
  * Preview and bake use the existing scene/render/history transaction. */
+static bool sandbox3d_parse_modifier_vector(const char* text,henka_vec3* out)
+{
+    float values[3];
+    const char* cursor=text;
+    for (size_t i=0;i<3U;++i)
+    {
+        char* end=NULL;
+        errno=0;
+        values[i]=strtof(cursor,&end);
+        if (end==cursor || !end || errno==ERANGE || !isfinite(values[i])) return false;
+        if (i<2U)
+        {
+            if (*end!=',') return false;
+            cursor=end+1;
+        }
+        else if (*end!='\0') return false;
+    }
+    *out=(henka_vec3){values[0],values[1],values[2]};
+    return true;
+}
+
 static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     henka_entity entity,henka_ui_rect viewport)
 {
@@ -16,6 +37,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         state->native_modifier_weld=false;
         (void)snprintf(state->native_modifier_amount,sizeof(state->native_modifier_amount),"0");
         (void)snprintf(state->native_modifier_copies,sizeof(state->native_modifier_copies),"3");
+        (void)snprintf(state->native_boolean_center,sizeof(state->native_boolean_center),"0,0,0");
+        (void)snprintf(state->native_boolean_extents,sizeof(state->native_boolean_extents),"0.25,0.25,1");
     }
     const bool preview=sandbox3d_authoring_object_has_modifier_preview(object);
     const bool busy=state->modeling_operator.active ||
@@ -51,7 +74,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             state->native_modifier_axis=(henka_authoring_modifier_axis)
                 (((unsigned)state->native_modifier_axis+1U)%3U);
     }
-    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+    if (state->native_modifier_type<HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION &&
+        sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const char* label=state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR?"Plane":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":
@@ -63,6 +87,21 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         (void)henka_ui_text_field(state->ui,"native_modifier_amount",
             (henka_ui_rect){row.x+70.0f,row.y,row.width-70.0f,24.0f},
             state->native_modifier_amount,sizeof(state->native_modifier_amount),&changed);
+    }
+    if (state->native_modifier_type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
+    {
+        const char* labels[]={"Center XYZ","Half XYZ"};
+        const char* ids[]={"native_boolean_center","native_boolean_extents"};
+        char* values[]={state->native_boolean_center,state->native_boolean_extents};
+        for (size_t i=0;i<2U;++i)
+        {
+            if (!sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) || row.width<180.0f) continue;
+            bool changed=false;
+            (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,labels[i]);
+            (void)henka_ui_text_field(state->ui,ids[i],
+                (henka_ui_rect){row.x+85.0f,row.y,row.width-85.0f,24.0f},
+                values[i],sizeof(state->native_boolean_center),&changed);
+        }
     }
     if (state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY &&
         sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
@@ -109,10 +148,10 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             if (m.type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) valid=valid && value>0;
             if (m.type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
             {
-                /* Initial compact editor workflow: centered cube cutter.
-                 * Rectangular cutters and arbitrary centers are public API. */
-                valid=valid && value>0;
-                m.offset=(henka_vec3){value,value,value};
+                valid=sandbox3d_parse_modifier_vector(state->native_boolean_center,&m.origin) &&
+                    sandbox3d_parse_modifier_vector(state->native_boolean_extents,&m.offset) &&
+                    m.offset.x>0 && m.offset.y>0 && m.offset.z>0;
+                m.amount=0;
             }
             if (valid && state->native_modifier_count<HENKA_AUTHORING_MAX_MODIFIERS)
             {
@@ -133,6 +172,9 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         if (m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
             (void)snprintf(label,sizeof(label),"%zu. Array %s %.3g (%zu)",i+1U,
                 axes[m->axis],(double)m->amount,m->copies);
+        else if (m->type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
+            (void)snprintf(label,sizeof(label),"%zu. %s (%.2g,%.2g,%.2g)",i+1U,types[m->type],
+                (double)m->offset.x,(double)m->offset.y,(double)m->offset.z);
         else
             (void)snprintf(label,sizeof(label),"%zu. %s %s %.3g%s",i+1U,types[m->type],
                 axes[m->axis],(double)m->amount,m->type==HENKA_AUTHORING_MODIFIER_MIRROR && m->weld?" Weld":"");
