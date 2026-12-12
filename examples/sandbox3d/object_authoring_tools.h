@@ -171,6 +171,15 @@ henka_result sandbox3d_authoring_object_undo_weights(sandbox3d_authoring_object*
 henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
     const henka_skin_brush* brush,size_t* changed);
+/* Screen-space stroke sampling is independent of mesh authority. Initial press
+ * produces exactly one point; subsequent movement below four pixels produces
+ * none. At most sixteen evenly spaced dabs include the current endpoint.
+ * Oversized pointer jumps coarsen spacing rather than issuing unbounded work.
+ * Invalid input leaves the caller's output points and count unchanged. */
+#define SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES 16U
+henka_result sandbox3d_weight_stroke_samples(
+    henka_vec2 previous, henka_vec2 current, bool initial,
+    henka_vec2 points[SANDBOX3D_WEIGHT_STROKE_MAX_SAMPLES], size_t* count);
 /* A world-space ray locates the nearest exact triangle hit on the committed
  * rest mesh (same triangle fan as native face picking). Brush center is
  * replaced by the model-space hit. A miss never changes the weights. */
