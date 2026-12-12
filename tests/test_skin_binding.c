@@ -152,7 +152,80 @@ static bool test_numeric_range(void)
     return true;
 }
 
+static FILE* skin_test_open(const char* path,const char* mode)
+{
+#ifdef _WIN32
+    FILE* file=NULL;
+    return fopen_s(&file,path,mode)==0?file:NULL;
+#else
+    return fopen(path,mode);
+#endif
+}
+
+static bool test_asset_roundtrip(void)
+{
+    const char* path="henka_skin_binding_roundtrip.hskn";
+    FILE* file=skin_test_open(path,"wbx");
+    CHECK(file);
+    bool ok=fclose(file)==0;
+    henka_skeleton rig={0};
+    henka_authoring_mesh* source=NULL,*posed=NULL;
+    henka_skin_binding* binding=NULL,*loaded=NULL;
+    henka_authoring_vertex_id ids[3],hole,tail;
+    if (ok) ok=make_skeleton(&rig,2U) && make_source(&source,ids);
+    if (ok) ok=henka_authoring_mesh_add_vertex(source,(henka_vec3){9,0,0},(henka_vec2){0,0},0U,&hole)==HENKA_SUCCESS &&
+        henka_authoring_mesh_add_vertex(source,(henka_vec3){4,2,0},(henka_vec2){0,0},0U,&tail)==HENKA_SUCCESS &&
+        henka_authoring_mesh_remove_vertex(source,hole)==HENKA_SUCCESS;
+    if (ok) ok=henka_skin_binding_create(source,&rig,2U,&binding)==HENKA_SUCCESS;
+    const henka_skin_weights custom={2U,{0U,1U},{0.13f,0.87f}};
+    henka_skin_weights expected={0},actual={0};
+    if (ok) ok=henka_skin_binding_set_weights(binding,tail,&custom)==HENKA_SUCCESS &&
+        henka_skin_binding_get_weights(binding,tail,&expected)==HENKA_SUCCESS &&
+        henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS;
+    if (ok) ok=henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS;
+    if (ok) ok=henka_skin_binding_get_weights(loaded,tail,&actual)==HENKA_SUCCESS &&
+        actual.count==expected.count && actual.bone[0]==expected.bone[0] &&
+        actual.bone[1]==expected.bone[1] && actual.weight[0]==expected.weight[0] &&
+        actual.weight[1]==expected.weight[1] &&
+        henka_authoring_mesh_get_counts(henka_skin_binding_get_rest_mesh(loaded)).faces==1U &&
+        henka_authoring_mesh_get_vertex(henka_skin_binding_get_rest_mesh(loaded),hole)==NULL;
+    henka_skeleton_pose pose;
+    if (ok) ok=henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS;
+    if (ok)
+    {
+        pose.local[1].position.y=2.0f;
+        ok=henka_skin_binding_evaluate(loaded,&pose,&posed)==HENKA_SUCCESS &&
+            closef(henka_authoring_mesh_get_vertex(posed,tail)->position.y,2.0f+2.0f*expected.weight[1]);
+    }
+    if (ok)
+    {
+        henka_skin_binding* retained=loaded;
+        ok=henka_skin_binding_load_file(path,&loaded)==HENKA_ERROR_INVALID_ARGUMENT && loaded==retained;
+    }
+    henka_skin_binding_destroy(loaded);loaded=NULL;
+    if (ok)
+    {
+        file=skin_test_open(path,"ab");
+        if (!file) ok=false;
+        else
+        {
+            if (fputc(1,file)==EOF) ok=false;
+            if (fclose(file)!=0) ok=false;
+        }
+    }
+    if (ok) ok=henka_skin_binding_load_file(path,&loaded)==HENKA_ERROR_ASSET_SOURCE && !loaded;
+    if (ok) ok=henka_skin_binding_save_file(binding,path)==HENKA_SUCCESS &&
+        henka_skin_binding_load_file(path,&loaded)==HENKA_SUCCESS;
+    henka_skin_binding_destroy(loaded);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(posed);
+    henka_authoring_mesh_destroy(source);
+    if (remove(path)!=0) ok=false;
+    CHECK(ok);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip()?EXIT_SUCCESS:EXIT_FAILURE;
 }
