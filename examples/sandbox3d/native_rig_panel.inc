@@ -195,6 +195,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
         (void)snprintf(state->native_skin_work_ms,sizeof(state->native_skin_work_ms),"4");
+        (void)snprintf(state->native_skin_spacing,sizeof(state->native_skin_spacing),"4");
         (void)snprintf(state->native_skin_asset_name,sizeof(state->native_skin_asset_name),"character");
         state->native_clip_confirm_discard=false;
         state->native_ik_expanded=false;
@@ -530,6 +531,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     sandbox3d_rig_field(state,viewport,"native_rig_radius","Brush radius",state->native_rig_radius,sizeof(state->native_rig_radius));
     sandbox3d_rig_field(state,viewport,"native_rig_strength","Strength 0-1",state->native_rig_strength,sizeof(state->native_rig_strength));
     sandbox3d_rig_field(state,viewport,"native_rig_target","Target 0-1",state->native_rig_target,sizeof(state->native_rig_target));
+    sandbox3d_rig_field(state,viewport,"native_skin_spacing","Spacing px",state->native_skin_spacing,sizeof(state->native_skin_spacing));
     sandbox3d_rig_field(state,viewport,"native_skin_work_ms","Work ms/frame",state->native_skin_work_ms,sizeof(state->native_skin_work_ms));
     sandbox3d_rig_label(state,viewport,"Time budget schedules work; it never drops captured samples.");
     if (sandbox3d_rig_button(state,viewport,"native_skin_paint_mode",
