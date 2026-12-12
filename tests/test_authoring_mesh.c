@@ -1303,21 +1303,20 @@ static int test_history_create_output_fail_closed(void)
     {
         goto cleanup;
     }
-    history = (henka_authoring_mesh_history*)sentinel;
-    if (henka_authoring_mesh_history_create(mesh, 0U, &history) !=
-            HENKA_ERROR_INVALID_ARGUMENT ||
-        history != NULL)
+    if (henka_authoring_mesh_history_create(mesh, 0U, &history) != HENKA_SUCCESS ||
+        history == NULL)
     {
         goto cleanup;
     }
-    history = (henka_authoring_mesh_history*)sentinel;
-    if (henka_authoring_mesh_history_create(
-            mesh, HENKA_AUTHORING_MESH_MAX_HISTORY_STEPS + 1U, &history) !=
-            HENKA_ERROR_INVALID_ARGUMENT ||
-        history != NULL)
+    henka_authoring_mesh_history_destroy(history);
+    history=NULL;
+    if (henka_authoring_mesh_history_create(mesh, 65U, &history) != HENKA_SUCCESS ||
+        history == NULL)
     {
         goto cleanup;
     }
+    henka_authoring_mesh_history_destroy(history);
+    history=NULL;
     if (henka_authoring_mesh_history_create(mesh, 1U, &history) != HENKA_SUCCESS ||
         history == NULL)
     {
@@ -1371,6 +1370,49 @@ static int test_rejection_and_tombstones(void)
 cleanup:
     henka_authoring_mesh_destroy(mesh);
     return result ? 1 : fail("rejection/tombstone");
+}
+
+static int test_expandable_mesh_history(void)
+{
+    const size_t allocations=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={4U,4U,1U,4U};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_mesh_history* history=NULL;
+    henka_authoring_vertex_id id;
+    int ok=0;
+    if (henka_authoring_mesh_create(&desc,&mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,0,0},(henka_vec2){0,0},0U,&id)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_history_create(mesh,0U,&history)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=1U;i<=96U;++i)
+    {
+        if (henka_authoring_mesh_set_vertex_position(mesh,id,(henka_vec3){(float)i,0,0})!=HENKA_SUCCESS ||
+            henka_authoring_mesh_history_checkpoint(history,mesh)!=HENKA_SUCCESS) goto cleanup;
+    }
+    /* First redo allocation must fail before any geometry/history publication. */
+    henka_memory_test_fail_after(0U);
+    const henka_result rejected=henka_authoring_mesh_history_undo(history,mesh);
+    henka_memory_test_disable_failures();
+    if (rejected!=HENKA_ERROR_OUT_OF_MEMORY ||
+        henka_authoring_mesh_get_vertex(mesh,id)->position.x!=96.0f ||
+        !henka_authoring_mesh_history_can_undo(history) ||
+        henka_authoring_mesh_history_can_redo(history)) goto cleanup;
+    for (size_t i=96U;i>0U;--i)
+        if (henka_authoring_mesh_history_undo(history,mesh)!=HENKA_SUCCESS ||
+            henka_authoring_mesh_get_vertex(mesh,id)->position.x!=(float)(i-1U)) goto cleanup;
+    if (henka_authoring_mesh_history_can_undo(history)) goto cleanup;
+    for (size_t i=1U;i<=96U;++i)
+        if (henka_authoring_mesh_history_redo(history,mesh)!=HENKA_SUCCESS ||
+            henka_authoring_mesh_get_vertex(mesh,id)->position.x!=(float)i) goto cleanup;
+    if (henka_authoring_mesh_history_can_redo(history)) goto cleanup;
+    if (henka_authoring_mesh_history_undo(history,mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_set_vertex_position(mesh,id,(henka_vec3){123,0,0})!=HENKA_SUCCESS ||
+        henka_authoring_mesh_history_checkpoint(history,mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_history_can_redo(history)) goto cleanup;
+    ok=1;
+cleanup:
+    henka_authoring_mesh_history_destroy(history);
+    henka_authoring_mesh_destroy(mesh);
+    return ok && henka_memory_get_allocation_count()==allocations?1:fail("expandable mesh history");
 }
 
 static int test_history_and_persistence(void)
@@ -17117,6 +17159,7 @@ int main(void)
         test_query_outputs_fail_closed() &&
         test_history_create_output_fail_closed() &&
         test_rejection_and_tombstones() &&
+        test_expandable_mesh_history() &&
         test_history_and_persistence() && test_modeling_operations() && test_face_flip_operation() &&
         test_face_flip_batch_operation() &&
         test_face_region_extrude_operation() &&
