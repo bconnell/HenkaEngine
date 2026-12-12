@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -871,6 +872,77 @@ static void henka_test_obj_file_rejects_embedded_nul(void)
 
 /* Cross the old source, line and record quotas with real valid geometry,
  * then reject a malformed tail without replacing the previously loaded model. */
+static void henka_test_obj_expandable_polygon(void)
+{
+    enum { corners = 192 };
+    char source[16384];
+    size_t offset = 0U;
+    size_t face_offset;
+    size_t index;
+    size_t allocations_before = henka_memory_get_allocation_count();
+    henka_model_data model = {0};
+    henka_model_vertex* previous_vertices;
+    uint32_t* previous_indices;
+    double area = 0.0;
+    const double pi = 3.14159265358979323846;
+
+    source[0] = '\0';
+    for (index = 0U; index < corners; ++index)
+    {
+        const double angle = 2.0 * pi * (double)index / (double)corners;
+        char line[128];
+        const int written = snprintf(line, sizeof(line), "v %.9f %.9f 0\n",
+            100.0 * cos(angle), 100.0 * sin(angle));
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(line));
+        HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, line));
+    }
+    face_offset = offset;
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, "f"));
+    for (index = 0U; index < corners; ++index)
+    {
+        char token[32];
+        const int written = snprintf(token, sizeof(token), " %zu", index + 1U);
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(token));
+        HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, token));
+    }
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, "\n"));
+    HENKA_TEST_ASSERT(henka_model_data_load_obj_from_memory(source, "large-polygon.obj", &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertex_count == 3U * (corners - 2U));
+    HENKA_TEST_ASSERT(model.index_count == model.vertex_count);
+    if (model.vertices != NULL)
+    {
+        for (index = 0U; index + 2U < model.vertex_count; index += 3U)
+        {
+            const henka_vec3 a = model.vertices[index].position;
+            const henka_vec3 b = model.vertices[index + 1U].position;
+            const henka_vec3 c = model.vertices[index + 2U].position;
+            const double cross = ((double)b.x - a.x) * ((double)c.y - a.y) -
+                ((double)b.y - a.y) * ((double)c.x - a.x);
+            HENKA_TEST_ASSERT(cross > 0.0);
+            area += 0.5 * cross;
+        }
+    }
+    HENKA_TEST_ASSERT(fabs(area - 0.5 * corners * 10000.0 * sin(2.0 * pi / corners)) < 0.1);
+    previous_vertices = model.vertices;
+    previous_indices = model.indices;
+    /* A repeated nonadjacent corner creates an invalid large boundary. */
+    offset = face_offset;
+    source[offset] = '\0';
+    HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, "f"));
+    for (index = 0U; index < corners; ++index)
+    {
+        char token[32];
+        const size_t corner = index == corners / 2U ? 1U : index + 1U;
+        const int written = snprintf(token, sizeof(token), " %zu", corner);
+        HENKA_TEST_ASSERT(written > 0 && (size_t)written < sizeof(token));
+        HENKA_TEST_ASSERT(henka_test_append_text(source, sizeof(source), &offset, token));
+    }
+    HENKA_TEST_ASSERT(henka_model_data_load_obj_from_memory(source, "large-invalid-polygon.obj", &model) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.vertices == previous_vertices && model.indices == previous_indices);
+    henka_model_data_destroy(&model);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
+}
+
 static void henka_test_obj_large_source_and_records(void)
 {
     static const char position[] = "v 0 0 0\n";
@@ -2812,6 +2884,7 @@ void henka_test_model(void)
     henka_test_obj_file_rejects_embedded_nul();
     henka_test_obj_utf8_bom_import();
     henka_test_obj_large_source_and_records();
+    henka_test_obj_expandable_polygon();
     henka_test_gltf_rejects_extra_material_vector_components();
     henka_test_gltf_rejects_material_values_outside_engine_range();
     henka_test_gltf_rejects_invalid_accessor_boolean();
