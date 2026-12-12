@@ -1363,6 +1363,11 @@ static void henka_test_gltf_scene_light_limit_is_transactional(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[6] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[6] = {0};
+    henka_model_scene_light lights[5] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1377,6 +1382,11 @@ static void henka_test_gltf_scene_light_limit_is_transactional(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
+    asset.data.lights = lights;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 6U;
@@ -1420,6 +1430,10 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[1] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_material invalid_material;
@@ -1431,6 +1445,10 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 1U;
@@ -1466,6 +1484,12 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[2] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[2] = {0};
+    henka_model_scene_light lights[2] = {0};
+    henka_model_scene_camera cameras[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1483,6 +1507,12 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
+    asset.data.lights = lights;
+    asset.data.cameras = cameras;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 2U;
@@ -1569,6 +1599,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[1] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1582,6 +1616,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 1U;
@@ -3285,6 +3323,10 @@ void henka_test_assets(void)
     size_t allocations_before_alias;
     henka_asset_manager owner_manager;
     henka_gltf_scene_asset owner_scene;
+    henka_model_scene_node owner_nodes[2] = {0};
+    size_t owner_root_offsets[1] = {0};
+    size_t owner_root_counts[1] = {0};
+    int owner_roots[1] = {0};
     henka_mesh owner_meshes[2];
     henka_scene* owner_target;
     henka_entity owner_entities[2];
@@ -3344,6 +3386,10 @@ void henka_test_assets(void)
     memset(&owner_scene, 0, sizeof(owner_scene));
     memset(owner_meshes, 0, sizeof(owner_meshes));
     owner_scene.shader = &managed_shader;
+    owner_scene.data.nodes = owner_nodes;
+    owner_scene.data.scene_root_offsets = owner_root_offsets;
+    owner_scene.data.scene_root_counts = owner_root_counts;
+    owner_scene.data.scene_root_nodes = owner_roots;
     owner_scene.data.scene_count = 1U;
     owner_scene.data.active_scene_index = 0U;
     owner_scene.data.scene_root_counts[0] = 1U;
