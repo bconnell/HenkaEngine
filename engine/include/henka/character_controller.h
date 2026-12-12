@@ -12,8 +12,12 @@ typedef struct henka_character_controller henka_character_controller;
  * body it creates, but not the physics world or linked scene. The body uses
  * an upright capsule collider; a zero half_height is sphere-equivalent.
  * Planar input is applied during prepare_step and the caller advances the
- * shared physics world exactly once before sync_after_step. A grounded
+ * shared physics world exactly once before sync_after_step. Opting that
+ * world into continuous collision also sweeps this owned upright capsule;
+ * the controller does not publish a separate movement transform. A grounded
  * controller inherits linear motion from a live kinematic support body.
+ * Angular CCD additionally stages finite yaw-chord inheritance on a
+ * certified upright oriented kinematic box, with tangential jump departure.
  * Its prepared vertical velocity follows the support once per grounded
  * step; a queued grounded jump adds jump speed relative to that support.
  * Destroyed or stale support identities are ignored until the next sync. When
@@ -87,6 +91,14 @@ henka_result henka_character_controller_set_air_control(
 henka_result henka_character_controller_set_slope_limit(
     henka_character_controller* controller,
     float slope_limit_degrees);
+/* Optional static and translating-kinematic surface step offsets,
+ * downward ground snap, and constant-speed tangent slope movement.
+ * Requires world CCD. Distances may not exceed scaled capsule height.
+ * Moving-surface correction follows ordinary CCD at the final poses.
+ * Dynamic or rotating matching bodies and incident joints retain
+ * ordinary rigid-body movement. Defaults are disabled. */
+henka_result henka_character_controller_set_traversal(
+    henka_character_controller* controller,float step_height,float ground_snap,bool tangent_slopes);
 /* Repositions the owned body through the physics transform contract. A failed
  * transform leaves the controller and its body unchanged. */
 henka_result henka_character_controller_teleport(

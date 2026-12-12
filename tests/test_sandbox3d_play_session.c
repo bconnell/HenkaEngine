@@ -46,7 +46,7 @@ static bool test_character_controller_input_query(
     return false;
 }
 
-static bool test_character_controller_play_integration(void)
+static bool test_character_controller_play_integration(bool advanced)
 {
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
@@ -110,8 +110,19 @@ static bool test_character_controller_play_integration(void)
         goto cleanup;
     }
 
+    if (advanced)
+    {
+        const sandbox3d_play_character_controller_config config={
+            .document_id=player_id,.radius=0.45f,.half_height=0.5f,.max_speed=2,.jump_speed=4,
+            .air_control=1,.slope_limit_degrees=45,.layer=1,.mask=HENKA_PHYSICS_ALL_LAYERS,
+            .step_height=0.3f,.ground_snap=0.3f,.tangent_slopes=true};
+        if (sandbox3d_play_session_set_physics_mode(session,SANDBOX3D_PLAY_PHYSICS_TRANSLATION)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_set_character_controller(session,&config)!=HENKA_SUCCESS ||
+            henka_physics_world_get_continuous_collision(physics_world)) goto cleanup;
+    }
     if (henka_scene_get_entity_transform(scene, player_entity, &initial_transform) != HENKA_SUCCESS ||
-        sandbox3d_play_session_start(session) != HENKA_SUCCESS)
+        sandbox3d_play_session_start(session) != HENKA_SUCCESS ||
+        henka_physics_world_get_continuous_collision(physics_world)!=advanced)
     {
         goto cleanup;
     }
@@ -142,6 +153,7 @@ static bool test_character_controller_play_integration(void)
     }
     input.jump = false;
     if (sandbox3d_play_session_stop(session) != HENKA_SUCCESS ||
+        henka_physics_world_get_continuous_collision(physics_world) ||
         henka_physics_world_get_body_count(physics_world) != 0U ||
         henka_scene_get_entity_transform(scene, player_entity, &jump_transform) != HENKA_SUCCESS ||
         jump_transform.position.x != initial_transform.position.x ||
@@ -156,6 +168,111 @@ cleanup:
     sandbox3d_play_session_destroy(session);
     sandbox3d_scene_document_bridge_destroy(bridge);
     henka_physics_world_destroy(physics_world);
+    henka_scene_destroy(scene);
+    henka_scene_document_destroy(document);
+    return success;
+}
+
+static bool test_advanced_physics_play_overrides(void)
+{
+    henka_scene_document* document=NULL;
+    henka_scene* scene=NULL;
+    henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;
+    sandbox3d_play_session* session=NULL;
+    henka_scene_document_id ids[2]={0};
+    henka_entity entities[2]={0};
+    bool success=false;
+    if (henka_scene_document_create(&document)!=HENKA_SUCCESS ||
+        henka_scene_create(&scene)!=HENKA_SUCCESS ||
+        henka_physics_world_create(&world)!=HENKA_SUCCESS ||
+        henka_physics_world_set_gravity(world,(henka_vec3){0,0,0})!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0;i<2;++i)
+    {
+        henka_scene_document_object object=henka_scene_document_object_default();
+        (void)snprintf(object.name,sizeof(object.name),"Advanced physics %zu",i);
+        object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+        object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+        object.source.primitive_dimensions=(henka_vec3){1,1,1};
+        object.transform.position.x=i?3:0;
+        object.physics.enabled=true;object.physics.body_type=i?HENKA_PHYSICS_BODY_DYNAMIC:HENKA_PHYSICS_BODY_STATIC;
+        object.physics.shape=HENKA_PHYSICS_SHAPE_BOX;
+        object.physics.box_half_extents=(henka_vec3){0.5f,0.5f,0.5f};
+        object.physics.mass=i?1:0;
+        object.physics.material=(henka_physics_material){0,0,0,0,0};
+        if (henka_scene_document_add_object(document,&object,&ids[i])!=HENKA_SUCCESS ||
+            (entities[i]=henka_scene_create_entity_named(scene,object.name))==HENKA_INVALID_ENTITY) goto cleanup;
+    }
+    if (sandbox3d_scene_document_bridge_create(document,scene,&bridge)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0;i<2;++i)
+        if (sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])!=HENKA_SUCCESS ||
+            sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])!=HENKA_SUCCESS) goto cleanup;
+    if (sandbox3d_play_session_create(bridge,world,&session)!=HENKA_SUCCESS) goto cleanup;
+    sandbox3d_play_collider_override values[2]={0};
+    values[0].document_id=ids[0];values[0].collider=henka_physics_collider_oriented_box((henka_vec3){0.3f,0.5f,0.5f});
+    values[1].document_id=ids[1];
+    henka_physics_compound_part parts[2]={0};
+    for (size_t i=0;i<2;++i)
+    {
+        parts[i].shape=HENKA_PHYSICS_SHAPE_SPHERE;parts[i].rotation=henka_quat_identity();
+        parts[i].position.x=i?0.5f:-0.5f;parts[i].radius=0.2f;
+    }
+    if (henka_physics_collider_compound(parts,2,&values[1].collider)!=HENKA_SUCCESS ||
+        sandbox3d_play_session_set_collider_overrides(session,values,2)!=HENKA_SUCCESS) goto cleanup;
+    sandbox3d_play_collider_override duplicate[2]={values[0],values[0]};
+    if (sandbox3d_play_session_set_collider_overrides(session,duplicate,2)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
+    sandbox3d_play_joint_config joint={0};
+    joint.document_a=ids[0];joint.document_b=ids[1];
+    joint.joint.type=HENKA_PHYSICS_JOINT_DISTANCE;joint.joint.rest_length=3;
+    if (sandbox3d_play_session_set_joints(session,&joint,1)!=HENKA_SUCCESS) goto cleanup;
+    joint.document_b=ids[0];
+    if (sandbox3d_play_session_set_joints(session,&joint,1)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
+    if (sandbox3d_play_session_set_physics_mode(session,SANDBOX3D_PLAY_PHYSICS_ANGULAR)!=HENKA_SUCCESS ||
+        sandbox3d_play_session_start(session)!=HENKA_SUCCESS ||
+        !henka_physics_world_get_angular_collision(world) ||
+        henka_physics_world_get_joint_count(world)!=1 ||
+        henka_physics_world_get_debug_shape_count(world)!=3 ||
+        henka_physics_world_get_body_count(world)!=2) goto cleanup;
+    if (sandbox3d_play_session_set_joints(session,NULL,0)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
+    henka_physics_body_id compound=0;
+    size_t sphere_count=0,box_count=0;
+    for (size_t i=0;i<3;++i)
+    {
+        henka_physics_debug_shape shape;
+        if (henka_physics_world_get_debug_shape(world,i,&shape)!=HENKA_SUCCESS) goto cleanup;
+        if (shape.collider.shape==HENKA_PHYSICS_SHAPE_SPHERE)
+        {
+            if (compound && compound!=shape.body) goto cleanup;
+            compound=shape.body;++sphere_count;
+        }
+        else if (shape.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX) ++box_count;
+    }
+    if (!compound || sphere_count!=2 || box_count!=1 ||
+        henka_physics_body_set_linear_velocity(world,compound,(henka_vec3){4,0,0})!=HENKA_SUCCESS ||
+        sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+    henka_physics_body_state body;
+    if (henka_physics_body_get_state(world,compound,&body)!=HENKA_SUCCESS ||
+        fabsf(body.transform.position.x-3)>0.0001f || fabsf(body.linear_velocity.x)>0.0001f) goto cleanup;
+    if (sandbox3d_play_session_stop(session)!=HENKA_SUCCESS ||
+        henka_physics_world_get_continuous_collision(world) ||
+        henka_physics_world_get_angular_collision(world) ||
+        henka_physics_world_get_joint_count(world)!=0 ||
+        henka_physics_world_get_body_count(world)!=0) goto cleanup;
+    for (size_t i=0;i<2;++i)
+    {
+        henka_scene_document_object object;
+        if (henka_scene_document_get_object(document,ids[i],&object)!=HENKA_SUCCESS ||
+            object.physics.shape!=HENKA_PHYSICS_SHAPE_BOX) goto cleanup;
+    }
+    /* Restart proves runtime body IDs are resolved anew, not persisted. */
+    if (sandbox3d_play_session_start(session)!=HENKA_SUCCESS ||
+        henka_physics_world_get_joint_count(world)!=1 ||
+        sandbox3d_play_session_stop(session)!=HENKA_SUCCESS) goto cleanup;
+    success=true;
+cleanup:
+    sandbox3d_play_session_destroy(session);
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);
     henka_scene_destroy(scene);
     henka_scene_document_destroy(document);
     return success;
@@ -458,9 +575,14 @@ int main(void)
         fprintf(stderr, "authored capsule persistence and Play integration test failed\n");
         return 1;
     }
-    if (!test_character_controller_play_integration())
+    if (!test_character_controller_play_integration(false) || !test_character_controller_play_integration(true))
     {
         fprintf(stderr, "character controller Play integration test failed\n");
+        return 1;
+    }
+    if (!test_advanced_physics_play_overrides())
+    {
+        fprintf(stderr,"advanced physics Play override test failed\n");
         return 1;
     }
     if (!test_play_session_stop_retry_after_body_failure())

@@ -12,6 +12,10 @@
 
 typedef struct henka_physics_world henka_physics_world;
 typedef uint32_t henka_physics_body_id;
+typedef uint32_t henka_physics_joint_id;
+#define HENKA_INVALID_PHYSICS_JOINT_ID ((henka_physics_joint_id)0)
+#define HENKA_PHYSICS_MAX_JOINTS 64U
+#define HENKA_PHYSICS_JOINT_ITERATIONS 16U
 
 #define HENKA_INVALID_PHYSICS_BODY_ID ((henka_physics_body_id)0)
 #define HENKA_PHYSICS_ALL_LAYERS UINT32_MAX
@@ -32,7 +36,9 @@ typedef enum henka_physics_shape_type
     HENKA_PHYSICS_SHAPE_PLANE,
     HENKA_PHYSICS_SHAPE_HEIGHTFIELD,
     HENKA_PHYSICS_SHAPE_CAPSULE,
-    HENKA_PHYSICS_SHAPE_TRIANGLE_MESH
+    HENKA_PHYSICS_SHAPE_TRIANGLE_MESH,
+    HENKA_PHYSICS_SHAPE_ORIENTED_BOX,
+    HENKA_PHYSICS_SHAPE_COMPOUND
 } henka_physics_shape_type;
 
 typedef enum henka_physics_event_type
@@ -53,6 +59,22 @@ typedef struct henka_physics_material
     float linear_damping;
     float angular_damping;
 } henka_physics_material;
+
+#define HENKA_PHYSICS_MAX_COMPOUND_PARTS 8U
+/* A compound is a union of spheres and oriented boxes. Child positions
+ * and rotations are local to the parent; the parent must have positive
+ * uniform scale. Child dimensions are unscaled local dimensions.
+ * All parts share the body's filters, trigger policy and material.
+ * The volume-weighted center must be the parent origin. Overlap is
+ * permitted geometrically; mass is distributed by additive part volume. */
+typedef struct henka_physics_compound_part
+{
+    henka_physics_shape_type shape;
+    henka_vec3 position;
+    henka_quat rotation;
+    henka_vec3 half_extents;
+    float radius;
+} henka_physics_compound_part;
 
 typedef struct henka_physics_collider_desc
 {
@@ -93,6 +115,11 @@ typedef struct henka_physics_collider_desc
             const uint32_t* indices;
             uint32_t index_count;
         } triangle_mesh;
+        struct
+        {
+            uint32_t count;
+            henka_physics_compound_part parts[HENKA_PHYSICS_MAX_COMPOUND_PARTS];
+        } compound;
     } data;
     bool is_trigger;
     uint32_t layer;
@@ -132,6 +159,52 @@ typedef struct henka_physics_body_state
     bool colliding;
     bool grounded;
 } henka_physics_body_state;
+
+typedef enum henka_physics_joint_type
+{
+    HENKA_PHYSICS_JOINT_DISTANCE=0,
+    HENKA_PHYSICS_JOINT_SPRING,
+    HENKA_PHYSICS_JOINT_FIXED,
+    HENKA_PHYSICS_JOINT_HINGE,
+    HENKA_PHYSICS_JOINT_SLIDER
+} henka_physics_joint_type;
+
+/* Anchors are unscaled body-local offsets from the body origin. The axis
+ * is a unit world-space direction at creation, captured in both local
+ * frames. Distance/spring use rest_length; spring additionally uses
+ * stiffness and damping. Slider limits are signed along the captured
+ * axis; a disabled limit leaves the axial degree of freedom unconstrained.
+ * Fixed and slider preserve the relative rotation at creation. */
+typedef struct henka_physics_joint_desc
+{
+    henka_physics_joint_type type;
+    henka_physics_body_id body_a,body_b;
+    henka_vec3 anchor_a,anchor_b,axis;
+    float rest_length,stiffness,damping;
+    bool limits_enabled;
+    float lower_limit,upper_limit;
+} henka_physics_joint_desc;
+
+typedef struct henka_physics_joint_state
+{
+    henka_physics_joint_id id;
+    henka_physics_joint_desc desc;
+    henka_vec3 axis_a,axis_b;
+    henka_quat relative_rotation;
+} henka_physics_joint_state;
+
+/* Runtime joints are world owned, ordered by stable never-reused IDs.
+ * Destroying either endpoint removes incident joints. Reset retains the
+ * authored runtime configuration. At least one endpoint must be dynamic.
+ * Joints do not change collision filters. */
+/* Pure parameter validation; endpoint lifetime/type checks occur at creation. */
+henka_result henka_physics_joint_validate_desc(const henka_physics_joint_desc* desc);
+henka_result henka_physics_joint_create(henka_physics_world* world,
+    const henka_physics_joint_desc* desc,henka_physics_joint_id* out_joint);
+henka_result henka_physics_joint_destroy(henka_physics_world* world,henka_physics_joint_id joint);
+henka_result henka_physics_joint_get_state(const henka_physics_world* world,
+    henka_physics_joint_id joint,henka_physics_joint_state* out_state);
+size_t henka_physics_world_get_joint_count(const henka_physics_world* world);
 
 typedef struct henka_physics_contact
 {
@@ -175,6 +248,15 @@ henka_physics_collider_desc henka_physics_collider_capsule(
     float radius,
     float half_height);
 henka_physics_collider_desc henka_physics_collider_box(henka_vec3 half_extents);
+/* Explicit rotated box. Dimensions are local half extents, scaled by the
+ * transform and rotated about the collider center. Existing BOX remains AABB. */
+henka_physics_collider_desc henka_physics_collider_oriented_box(henka_vec3 half_extents);
+/* Copies all parts into the descriptor. On failure, out is unchanged. */
+henka_result henka_physics_collider_compound(const henka_physics_compound_part* parts,size_t count,
+    henka_physics_collider_desc* out);
+/* Pure geometry preflight, using the same normalized transform and collider
+ * validity checks as body creation. Does not copy or retain any asset. */
+henka_result henka_physics_collider_validate(henka_physics_collider_desc collider,henka_transform transform);
 henka_physics_collider_desc henka_physics_collider_plane(henka_vec3 normal, float offset);
 /*
  * The input height array is borrowed for this call only. A body created or
@@ -243,10 +325,63 @@ henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka
  */
 henka_result henka_physics_world_step(henka_physics_world* world, float delta_seconds);
 henka_result henka_physics_world_step_fixed(henka_physics_world* world);
+/* Optional translational continuous collision detection for existing
+ * sphere, upright capsule, AABB, static plane, static triangle mesh
+ * and sampled heightfield pairs. Default false;
+ * rotating geometry is not swept. A bounded impact budget rejects an
+ * unconverged fixed step without publishing any candidate state.
+ * Swept contacts are observed by the existing event history; the contact
+ * array describes the final pose, including touching primitive pairs. */
+#define HENKA_PHYSICS_CCD_MAX_BODY_SLOTS 256U
+#define HENKA_PHYSICS_CCD_MAX_IMPACTS 32U
+#define HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS 262144U
+#define HENKA_PHYSICS_CCD_MAX_TRIANGLE_VISITS HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS
+henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled);
+bool henka_physics_world_get_continuous_collision(const henka_physics_world* world);
+/* Angular mode requires continuous collision. It advances actual poses
+ * during CCD segments and uses conservative interval enclosures for
+ * rotating OBBs/compounds. Near-contact uncertainty is bounded by the
+ * spatial tolerance. Unresolved grazing/initial contacts and unsupported
+ * rotating terrain contacts fail closed. Disabling CCD disables angular mode. */
+#define HENKA_PHYSICS_ANGULAR_MAX_INTERVALS 4096U
+#define HENKA_PHYSICS_ANGULAR_MAX_DEPTH 24U
+#define HENKA_PHYSICS_ANGULAR_SKIN 0.0001
+henka_result henka_physics_world_set_angular_collision(henka_physics_world* world,bool enabled);
+bool henka_physics_world_get_angular_collision(const henka_physics_world* world);
+typedef struct henka_physics_sweep_hit
+{
+    bool hit;
+    henka_physics_body_id body;
+    double fraction; /* [0,1] of requested displacement */
+    henka_vec3 point,normal; /* contact point; normal points out of obstacle */
+    float penetration; /* positive for initial penetration, zero at TOI */
+} henka_physics_sweep_hit;
+/* Query the existing body's collider at its current pose against one
+ * specified frozen obstacle. Both reciprocal collision filters apply.
+ * Touching solids that are not approached are not blocking; touching
+ * triggers remain inclusive. Unsupported geometry returns INVALID_STATE,
+ * never a fabricated clear result. Outputs remain unchanged on failure. */
+henka_result henka_physics_body_sweep_against(const henka_physics_world* world,
+    henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
+    bool include_triggers,henka_physics_sweep_hit* out_hit);
+/* Nearest supported blocking or trigger hit, with stable body-ID ties.
+ * If any eligible pair is unsupported the query fails closed. */
+henka_result henka_physics_world_sweep_body(const henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 displacement,bool include_triggers,
+    henka_physics_sweep_hit* out_hit);
+/* Read-only simultaneous translation and axis-angle rotation vector
+ * (radians, world axes) against a frozen obstacle. Angular casts report
+ * inclusive initial contacts and conservative near-contact witnesses,
+ * not an exact algebraic time of impact. No output changes on failure. */
+henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* world,
+    henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
+    henka_vec3 angular_displacement,bool include_triggers,henka_physics_sweep_hit* out_hit);
 henka_result henka_physics_world_reset(henka_physics_world* world);
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);
 henka_result henka_physics_world_raycast(const henka_physics_world* world, henka_ray ray, float max_distance, uint32_t layer_mask, henka_physics_raycast_hit* out_hit);
+/* Debug geometry enumerates actual child shapes for compounds, repeating
+ * the owning body ID. Other colliders still contribute one shape. */
 size_t henka_physics_world_get_debug_shape_count(const henka_physics_world* world);
 henka_result henka_physics_world_get_debug_shape(const henka_physics_world* world, size_t index, henka_physics_debug_shape* out_shape);
 

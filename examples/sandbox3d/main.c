@@ -8883,7 +8883,8 @@ static void sandbox3d_draw_physics_overlay(sandbox3d_state* state, henka_viewpor
             ? (henka_vec4){1.0f, 0.63f, 0.15f, 0.95f}
             : (shape.colliding ? (henka_vec4){0.25f, 1.0f, 0.48f, 0.95f} : (henka_vec4){0.22f, 0.88f, 1.0f, 0.85f});
         center = henka_vec3_add(shape.transform.position, shape.collider.offset);
-        if (shape.collider.shape == HENKA_PHYSICS_SHAPE_BOX)
+        if (shape.collider.shape == HENKA_PHYSICS_SHAPE_BOX ||
+            shape.collider.shape == HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
         {
             henka_vec3 extent = {
                 shape.collider.data.box.half_extents.x * fabsf(shape.transform.scale.x),
@@ -8894,12 +8895,13 @@ static void sandbox3d_draw_physics_overlay(sandbox3d_state* state, henka_viewpor
             int point;
             for (point = 0; point < 8; ++point)
             {
-                points[point] = henka_vec3_add(
-                    center,
-                    (henka_vec3){
-                        (point & 1) ? extent.x : -extent.x,
-                        (point & 2) ? extent.y : -extent.y,
-                        (point & 4) ? extent.z : -extent.z});
+                henka_vec3 corner={
+                    (point & 1) ? extent.x : -extent.x,
+                    (point & 2) ? extent.y : -extent.y,
+                    (point & 4) ? extent.z : -extent.z};
+                if (shape.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+                    corner=henka_quat_rotate_vec3(shape.transform.rotation,corner);
+                points[point]=henka_vec3_add(center,corner);
             }
             for (edge = 0; edge < 12; ++edge)
             {
