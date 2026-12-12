@@ -5962,22 +5962,18 @@ henka_result henka_assets_set_gltf_scene_active_scene(
 }
 
 static henka_result henka_assets_instantiate_gltf_scene_node(
-    henka_asset_manager* manager,
     const henka_gltf_scene_asset* asset,
     henka_scene* target_scene,
     int node_index,
     const char* name_prefix,
-    henka_entity* created,
     size_t* inout_count,
     henka_entity* inout_selection_owner)
 {
     const henka_model_scene_node* node;
     size_t primitive_index;
-    size_t child_index;
     char name[HENKA_MAX_SCENE_TEXT_BYTES];
     henka_result result;
 
-    (void)manager;
     if (asset == NULL || target_scene == NULL || inout_count == NULL || inout_selection_owner == NULL || node_index < 0 ||
         (size_t)node_index >= asset->data.node_count) return HENKA_ERROR_INVALID_ARGUMENT;
     node = &asset->data.nodes[node_index];
@@ -5990,10 +5986,10 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
             node->name == NULL ? "Node" : node->name,
             asset->data.primitive_count > 1U ? " Primitive" : "");
         if (asset->data.primitives[primitive_index].mesh_index != (uint32_t)node->mesh_index) continue;
-        if (*inout_count >= HENKA_MODEL_MAX_SCENE_ITEMS || written < 0 || (size_t)written >= sizeof(name)) return HENKA_ERROR_OUT_OF_MEMORY;
+        if (*inout_count == SIZE_MAX || written < 0 || (size_t)written >= sizeof(name)) return HENKA_ERROR_LIMIT;
         entity = henka_scene_create_entity_named(target_scene, name);
         if (entity == HENKA_INVALID_ENTITY) return HENKA_ERROR_OUT_OF_MEMORY;
-        created[(*inout_count)++] = entity;
+        ++*inout_count;
         if (*inout_selection_owner == HENKA_INVALID_ENTITY)
         {
             *inout_selection_owner = entity;
@@ -6032,14 +6028,104 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
         result = henka_scene_set_entity_transform(target_scene, entity, node->world_transform);
         if (result != HENKA_SUCCESS) return result;
     }
-    for (child_index = 0U; child_index < asset->data.node_count; ++child_index)
-        if (asset->data.nodes[child_index].parent_index == node_index)
-        {
-            henka_result child_result = henka_assets_instantiate_gltf_scene_node(manager, asset, target_scene,
-                (int)child_index, name_prefix, created, inout_count, inout_selection_owner);
-            if (child_result != HENKA_SUCCESS) return child_result;
-        }
     return HENKA_SUCCESS;
+}
+
+/* Build an index-ordered adjacency list once. Traverse each active root
+ * in the same preorder as the old recursive implementation. */
+static henka_result henka_assets_instantiate_gltf_hierarchy(
+    const henka_gltf_scene_asset* asset, henka_scene* scene, const char* name_prefix,
+    size_t* created_count)
+{
+    const size_t count = asset->data.node_count;
+    const size_t active = asset->data.active_scene_index;
+    size_t* first_child = NULL;
+    size_t* next_sibling = NULL;
+    size_t* stack = NULL;
+    unsigned char* visited = NULL;
+    size_t index;
+    size_t root_index;
+    henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
+
+    if (asset->data.scene_root_counts == NULL || asset->data.scene_root_offsets == NULL) return result;
+    if (count == 0U) return asset->data.scene_root_counts[active] == 0U ? HENKA_SUCCESS : result;
+    if (asset->data.nodes == NULL || count - 1U > (size_t)INT_MAX ||
+        count > SIZE_MAX / sizeof(*stack)) return HENKA_ERROR_LIMIT;
+    first_child = henka_malloc(count * sizeof(*first_child));
+    next_sibling = henka_malloc(count * sizeof(*next_sibling));
+    stack = henka_malloc(count * sizeof(*stack));
+    visited = henka_calloc(count, sizeof(*visited));
+    if (first_child == NULL || next_sibling == NULL || stack == NULL || visited == NULL)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    for (index = 0U; index < count; ++index)
+    {
+        first_child[index] = SIZE_MAX;
+        next_sibling[index] = SIZE_MAX;
+    }
+    for (index = count; index > 0U;)
+    {
+        const size_t child = --index;
+        const int parent = asset->data.nodes[child].parent_index;
+        if (parent < 0) continue;
+        if ((size_t)parent >= count) goto cleanup;
+        next_sibling[child] = first_child[parent];
+        first_child[parent] = child;
+    }
+    if (asset->data.scene_root_counts[active] != 0U && asset->data.scene_root_nodes == NULL) goto cleanup;
+    for (root_index = 0U; root_index < asset->data.scene_root_counts[active]; ++root_index)
+    {
+        const int root = asset->data.scene_root_nodes[asset->data.scene_root_offsets[active] + root_index];
+        henka_entity selection_owner = HENKA_INVALID_ENTITY;
+        size_t depth = 0U;
+        size_t current;
+        if (root < 0 || (size_t)root >= count || asset->data.nodes[root].parent_index >= 0)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        current = (size_t)root;
+        for (;;)
+        {
+            if (visited[current])
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                goto cleanup;
+            }
+            visited[current] = 1U;
+            result = henka_assets_instantiate_gltf_scene_node(asset, scene, (int)current,
+                name_prefix, created_count, &selection_owner);
+            if (result != HENKA_SUCCESS) goto cleanup;
+            if (first_child[current] != SIZE_MAX)
+            {
+                if (depth >= count)
+                {
+                    result = HENKA_ERROR_INVALID_ARGUMENT;
+                    goto cleanup;
+                }
+                stack[depth++] = next_sibling[current];
+                current = first_child[current];
+                continue;
+            }
+            if (next_sibling[current] != SIZE_MAX)
+            {
+                current = next_sibling[current];
+                continue;
+            }
+            while (depth > 0U && stack[depth - 1U] == SIZE_MAX) --depth;
+            if (depth == 0U) break;
+            current = stack[--depth];
+        }
+    }
+    result = HENKA_SUCCESS;
+cleanup:
+    henka_free(visited);
+    henka_free(stack);
+    henka_free(next_sibling);
+    henka_free(first_child);
+    return result;
 }
 
 static bool henka_assets_gltf_node_is_active(
@@ -6250,9 +6336,7 @@ henka_result henka_assets_instantiate_gltf_scene(
     const char* name_prefix,
     size_t* out_entity_count)
 {
-    henka_entity created[HENKA_MODEL_MAX_SCENE_ITEMS];
     size_t created_count = 0U;
-    size_t root_index;
     henka_scene* candidate_scene = NULL;
     henka_result result = HENKA_SUCCESS;
 
@@ -6266,15 +6350,7 @@ henka_result henka_assets_instantiate_gltf_scene(
     {
         return result;
     }
-    for (root_index = 0U; root_index < asset->data.scene_root_counts[asset->data.active_scene_index]; ++root_index)
-    {
-        int node_index = asset->data.scene_root_nodes[
-            asset->data.scene_root_offsets[asset->data.active_scene_index] + root_index];
-        henka_entity selection_owner = HENKA_INVALID_ENTITY;
-        result = henka_assets_instantiate_gltf_scene_node(manager, asset, candidate_scene, node_index,
-            name_prefix, created, &created_count, &selection_owner);
-        if (result != HENKA_SUCCESS) break;
-    }
+    result = henka_assets_instantiate_gltf_hierarchy(asset, candidate_scene, name_prefix, &created_count);
     if (result != HENKA_SUCCESS)
     {
         henka_scene_destroy(candidate_scene);
