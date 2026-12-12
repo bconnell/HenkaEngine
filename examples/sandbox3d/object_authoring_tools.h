@@ -184,9 +184,16 @@ henka_result sandbox3d_authoring_object_preview_player(sandbox3d_authoring_objec
     const henka_skeletal_player* player);
 henka_result sandbox3d_authoring_object_advance_player(sandbox3d_authoring_object* object,
     henka_skeletal_player* player,uint64_t elapsed);
-/* One owned clip draft per authoring object. Draft mutations are blocked
- * during playback, and a different rest rig cannot replace its rig while
- * the clip exists. Explicit discard is required before replacement. */
+/* Eight independent clip slots, allocated only when populated. Existing
+ * clip operations act on the selected slot. Slot selection restores rest
+ * geometry; playback and transitions pin all clip mutations. */
+#define SANDBOX3D_CHARACTER_CLIP_SLOTS 8U
+size_t sandbox3d_authoring_object_get_clip_slot(const sandbox3d_authoring_object* object);
+const henka_skeletal_clip* sandbox3d_authoring_object_get_clip_at(const sandbox3d_authoring_object* object,size_t slot);
+henka_result sandbox3d_authoring_object_select_clip_slot(sandbox3d_authoring_object* object,size_t slot);
+henka_result sandbox3d_authoring_object_crossfade_clip(sandbox3d_authoring_object* object,
+    size_t target,henka_skeletal_playback mode,uint64_t tick,uint64_t fade_duration);
+henka_result sandbox3d_authoring_object_resume_animation(sandbox3d_authoring_object* object);
 const henka_skeletal_clip* sandbox3d_authoring_object_get_clip(const sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* object,uint32_t duration);
 henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
