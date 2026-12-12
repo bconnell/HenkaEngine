@@ -81,6 +81,11 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+add_executable(henka_resource_tests test_resources.c)
+target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_resource_tests)
+add_test(NAME henka_resource_tests COMMAND henka_resource_tests)
+
 add_executable(henka_audio_tests
     test_audio.c
 )
