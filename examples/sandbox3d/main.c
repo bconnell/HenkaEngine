@@ -555,6 +555,9 @@ typedef struct sandbox3d_state
     bool native_clip_step;
     henka_skeletal_playback native_clip_mode;
     char native_clip_name[41];
+    size_t native_clip_slot_seen;
+    char native_clip_target[24];
+    char native_clip_fade[24];
     char native_clip_duration[24];
     char native_clip_tick[24];
     char native_clip_move[24];
