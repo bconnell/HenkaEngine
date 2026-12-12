@@ -5,6 +5,8 @@ add_library(henka_runtime STATIC
     src/scene/scene_animation2d.c
     src/scene/skeleton.c
     src/scene/skeleton_asset.c
+    src/scene/skeletal_animation.c
+    src/scene/skeletal_clip_asset.c
     src/scene/animation2d_asset.c
     src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
