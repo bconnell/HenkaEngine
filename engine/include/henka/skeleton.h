@@ -61,4 +61,19 @@ bool henka_skeleton_pose_validate(const henka_skeleton* skeleton,const henka_ske
 henka_result henka_skeleton_evaluate(const henka_skeleton* skeleton,
     const henka_skeleton_pose* pose,henka_skeleton_palette* out);
 
+/* Model-space joint origin and local +Y bone tip, evaluated from the
+ * same hierarchy as the skin palette. No output mutation on failure. */
+typedef struct henka_skeleton_segment
+{
+    henka_vec3 origin;
+    henka_vec3 tip;
+} henka_skeleton_segment;
+typedef struct henka_skeleton_segments
+{
+    size_t count;
+    henka_skeleton_segment bones[HENKA_SKELETON_MAX_BONES];
+} henka_skeleton_segments;
+henka_result henka_skeleton_evaluate_segments(const henka_skeleton* skeleton,
+    const henka_skeleton_pose* pose,henka_skeleton_segments* out);
+
 #endif
