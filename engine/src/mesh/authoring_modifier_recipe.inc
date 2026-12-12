@@ -27,6 +27,62 @@ bool henka_authoring_modifier_recipe_validate(const henka_authoring_modifier_rec
     return true;
 }
 
+henka_result henka_authoring_modifier_recipe_insert(
+    henka_authoring_modifier_recipe* recipe,size_t index,const henka_authoring_modifier* item)
+{
+    if (!henka_authoring_modifier_recipe_validate(recipe) || !item || index>recipe->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (recipe->count==HENKA_AUTHORING_MAX_MODIFIERS) return HENKA_ERROR_LIMIT;
+    henka_authoring_modifier_recipe candidate=*recipe;
+    for (size_t i=candidate.count;i>index;--i) candidate.items[i]=candidate.items[i-1U];
+    candidate.items[index]=*item;
+    ++candidate.count;
+    if (!henka_authoring_modifier_recipe_validate(&candidate)) return HENKA_ERROR_INVALID_ARGUMENT;
+    *recipe=candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_modifier_recipe_replace(
+    henka_authoring_modifier_recipe* recipe,size_t index,const henka_authoring_modifier* item)
+{
+    if (!henka_authoring_modifier_recipe_validate(recipe) || !item || index>=recipe->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_modifier_recipe candidate=*recipe;
+    candidate.items[index]=*item;
+    if (!henka_authoring_modifier_recipe_validate(&candidate)) return HENKA_ERROR_INVALID_ARGUMENT;
+    *recipe=candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_modifier_recipe_remove(
+    henka_authoring_modifier_recipe* recipe,size_t index)
+{
+    if (!henka_authoring_modifier_recipe_validate(recipe) || index>=recipe->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_modifier_recipe candidate=*recipe;
+    for (size_t i=index;i+1U<candidate.count;++i) candidate.items[i]=candidate.items[i+1U];
+    --candidate.count;
+    candidate.items[candidate.count]=(henka_authoring_modifier){0};
+    *recipe=candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_modifier_recipe_move(
+    henka_authoring_modifier_recipe* recipe,size_t from,size_t to)
+{
+    if (!henka_authoring_modifier_recipe_validate(recipe) || from>=recipe->count || to>=recipe->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_modifier_recipe candidate=*recipe;
+    const henka_authoring_modifier item=candidate.items[from];
+    if (from<to)
+        for (size_t i=from;i<to;++i) candidate.items[i]=candidate.items[i+1U];
+    else
+        for (size_t i=from;i>to;--i) candidate.items[i]=candidate.items[i-1U];
+    candidate.items[to]=item;
+    *recipe=candidate;
+    return HENKA_SUCCESS;
+}
+
 static uint32_t recipe_float_bits(float value)
 {
     uint32_t bits=0;
