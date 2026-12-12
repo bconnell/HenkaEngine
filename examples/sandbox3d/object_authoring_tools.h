@@ -145,6 +145,12 @@ henka_result sandbox3d_authoring_object_preview_candidate(
 henka_result sandbox3d_authoring_object_preview_modifiers(
     sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_modifier_report* out_report);
+/* Replace only an existing modifier preview. Failure retains the previous
+ * visible candidate and original cancellation baseline. An empty stack
+ * previews the source without committing it. */
+henka_result sandbox3d_authoring_object_refresh_modifier_preview(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report);
 /* The object owns its reusable recipe independently of baked geometry.
  * Setting a recipe does not change the source, scene or undo history. */
 henka_result sandbox3d_authoring_object_set_modifier_recipe(
