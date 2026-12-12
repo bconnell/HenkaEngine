@@ -45,14 +45,24 @@ henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
  * without another bone to absorb the released weight. Entire dab is atomic. */
 henka_result henka_skin_binding_paint(henka_skin_binding* binding,
     const henka_skin_brush* brush,size_t* out_changed_vertices);
-/* Explicit weight transaction. Begin reserves a complete before-state;
- * commit and cancel require no further allocation. Each committed edit
- * forms one undo step, regardless of dab count. A no-op retains redo.
- * History retains at most 16 snapshots and 8 MiB per binding (plus one
- * in-progress snapshot). A direct mutation outside an edit invalidates
- * old history. History is session-owned, never serialized. */
-#define HENKA_SKIN_WEIGHT_HISTORY_MAX_STEPS 16U
-#define HENKA_SKIN_WEIGHT_HISTORY_MAX_BYTES (8U*1024U*1024U)
+/* Explicit weight transaction. Begin reserves the before-state and the
+ * history slot. Commit optionally compresses to changed vertices and falls
+ * back to the reserved full snapshot if compression cannot allocate.
+ * No fixed step/byte ceiling or automatic eviction. A no-op retains redo;
+ * direct mutation outside a transaction invalidates old history.
+ * History is session-owned, never serialized. */
+typedef struct henka_skin_weight_history_info
+{
+    size_t undo_steps;
+    size_t redo_steps;
+    size_t payload_bytes;
+    size_t metadata_bytes;
+    size_t pending_snapshot_bytes;
+} henka_skin_weight_history_info;
+henka_skin_weight_history_info henka_skin_binding_get_weight_history_info(const henka_skin_binding* binding);
+/* Explicitly releases committed history, retaining current weights.
+ * Refused during an active transaction. */
+henka_result henka_skin_binding_clear_weight_history(henka_skin_binding* binding);
 bool henka_skin_binding_weight_edit_active(const henka_skin_binding* binding);
 bool henka_skin_binding_can_undo_weights(const henka_skin_binding* binding);
 bool henka_skin_binding_can_redo_weights(const henka_skin_binding* binding);
