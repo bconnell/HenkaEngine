@@ -550,6 +550,7 @@ henka_result sandbox3d_modeling_operator_begin(
          kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR &&
+         kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE))
@@ -738,6 +739,7 @@ henka_result sandbox3d_modeling_operator_begin(
           kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
         (selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE || selected_count != 1U))
@@ -1203,6 +1205,7 @@ henka_result sandbox3d_modeling_operator_preview(
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE) ||
@@ -1310,6 +1313,7 @@ henka_result sandbox3d_modeling_operator_preview(
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
             (session->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE ||
@@ -1355,6 +1359,7 @@ henka_result sandbox3d_modeling_operator_preview(
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
             (applied_amount < 0.0f || applied_amount >= 0.5f)) ||
@@ -2196,6 +2201,10 @@ henka_result sandbox3d_modeling_operator_preview(
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR)
     {
         result = henka_authoring_mesh_unwrap_planar_faces(candidate, applied_amount);
+    }
+    if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO)
+    {
+        result = henka_authoring_mesh_unwrap_auto(candidate, applied_amount, NULL);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL)
