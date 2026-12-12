@@ -216,3 +216,185 @@ henka_result henka_skeleton_evaluate_segments(const henka_skeleton* s,
     *out=candidate;
     return HENKA_SUCCESS;
 }
+
+#define SKELETON_IK_PI 3.14159265358979323846f
+
+static henka_quat skeleton_ik_conjugate(henka_quat q)
+{
+    return (henka_quat){-q.x,-q.y,-q.z,q.w};
+}
+
+static henka_quat skeleton_ik_limit(henka_quat rotation,henka_quat rest,float maximum)
+{
+    rest=henka_quat_normalize(rest);
+    if (maximum==0.0f) return rest;
+    rotation=henka_quat_normalize(rotation);
+    henka_quat relative=henka_quat_normalize(
+        henka_quat_multiply(skeleton_ik_conjugate(rest),rotation));
+    if (relative.w<0.0f)
+        relative=(henka_quat){-relative.x,-relative.y,-relative.z,-relative.w};
+    const double norm=sqrt((double)relative.x*relative.x+(double)relative.y*relative.y+
+        (double)relative.z*relative.z);
+    const double angle=2.0*atan2(norm,(double)relative.w);
+    if (angle<=maximum || norm==0.0) return rotation;
+    const double scale=sin((double)maximum*0.5)/norm;
+    const henka_quat bounded={(float)(relative.x*scale),(float)(relative.y*scale),
+        (float)(relative.z*scale),(float)cos((double)maximum*0.5)};
+    return henka_quat_normalize(henka_quat_multiply(rest,bounded));
+}
+
+static void skeleton_ik_update_global(const henka_skeleton* s,const henka_skeleton_pose* pose,
+    uint32_t index,skeleton_rigid* globals)
+{
+    globals[index]=skeleton_from_local(pose->local[index]);
+    const uint32_t parent=s->bones[index].parent;
+    if (parent!=HENKA_SKELETON_NO_PARENT)
+        globals[index]=skeleton_compose(&globals[parent],&globals[index]);
+}
+
+static void skeleton_ik_tip(const henka_skeleton* s,const skeleton_rigid* globals,
+    uint32_t effector,double tip[3])
+{
+    const skeleton_rigid* end=&globals[effector];
+    for (size_t k=0U;k<3U;++k)
+        tip[k]=end->t[k]+end->r[k][1]*(double)s->bones[effector].length;
+}
+
+static double skeleton_ik_residual(const henka_skeleton* s,const skeleton_rigid* globals,
+    const henka_skeleton_ik_desc* d)
+{
+    double tip[3];
+    skeleton_ik_tip(s,globals,d->effector,tip);
+    const double x=tip[0]-d->target.x,y=tip[1]-d->target.y,z=tip[2]-d->target.z;
+    return sqrt(x*x+y*y+z*z);
+}
+
+static bool skeleton_ik_direction(const double v[3],const skeleton_rigid* parent,henka_vec3* out)
+{
+    const double norm=sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+    if (!(norm>1e-30) || !isfinite(norm)) return false;
+    double local[3];
+    for (size_t k=0U;k<3U;++k)
+    {
+        local[k]=0.0;
+        if (parent)
+            for (size_t j=0U;j<3U;++j) local[k]+=parent->r[j][k]*(v[j]/norm);
+        else local[k]=v[k]/norm;
+    }
+    *out=(henka_vec3){(float)local[0],(float)local[1],(float)local[2]};
+    return true;
+}
+
+/* Both directions are in the joint's parent frame. Antiparallel vectors
+ * choose a deterministic perpendicular axis; no division by a vanishing
+ * cross product and no world/local rotation confusion. */
+static henka_quat skeleton_ik_delta(henka_vec3 a,henka_vec3 b)
+{
+    const float dot=fmaxf(-1.0f,fminf(1.0f,henka_vec3_dot(a,b)));
+    if (dot>=1.0f-1e-7f) return henka_quat_identity();
+    henka_vec3 cross=henka_vec3_cross(a,b);
+    if (dot<=-1.0f+1e-7f)
+    {
+        const float x=fabsf(a.x),y=fabsf(a.y),z=fabsf(a.z);
+        const henka_vec3 basis=x<=y && x<=z?(henka_vec3){1,0,0}:
+            y<=z?(henka_vec3){0,1,0}:(henka_vec3){0,0,1};
+        cross=henka_vec3_normalize(henka_vec3_cross(a,basis));
+        return (henka_quat){cross.x,cross.y,cross.z,0.0f};
+    }
+    return henka_quat_normalize((henka_quat){cross.x,cross.y,cross.z,1.0f+dot});
+}
+
+henka_result henka_skeleton_solve_ik(const henka_skeleton* s,const henka_skeleton_pose* input,
+    const henka_skeleton_ik_desc* d,henka_skeleton_pose* out,henka_skeleton_ik_report* report)
+{
+    if (!out || !report || !d || !henka_skeleton_validate(s) || !s->count ||
+        (input && !henka_skeleton_pose_validate(s,input)) ||
+        d->root>=s->count || d->effector>=s->count ||
+        !isfinite(d->target.x) || !isfinite(d->target.y) || !isfinite(d->target.z) ||
+        !isfinite(d->tolerance) || d->tolerance<=0.0f ||
+        !d->iterations || d->iterations>HENKA_SKELETON_IK_MAX_ITERATIONS ||
+        (d->max_rest_angle?d->limit_count!=s->count:d->limit_count!=0U))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (d->max_rest_angle)
+        for (size_t i=0U;i<s->count;++i)
+            if (!isfinite(d->max_rest_angle[i]) || d->max_rest_angle[i]<0.0f ||
+                d->max_rest_angle[i]>SKELETON_IK_PI) return HENKA_ERROR_INVALID_ARGUMENT;
+    uint32_t chain[HENKA_SKELETON_MAX_BONES];
+    size_t count=0U;
+    uint32_t joint=d->effector;
+    for (;;)
+    {
+        chain[count++]=joint;
+        if (joint==d->root) break;
+        joint=s->bones[joint].parent;
+        if (joint==HENKA_SKELETON_NO_PARENT) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    henka_skeleton_pose candidate;
+    if (input) candidate=*input;
+    else
+    {
+        const henka_result r=henka_skeleton_rest_pose(s,&candidate);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    if (d->max_rest_angle)
+        for (size_t i=0U;i<count;++i)
+        {
+            const uint32_t j=chain[i];
+            candidate.local[j].rotation=skeleton_ik_limit(candidate.local[j].rotation,
+                s->bones[j].rest.rotation,d->max_rest_angle[j]);
+        }
+    skeleton_rigid globals[HENKA_SKELETON_MAX_BONES];
+    for (size_t i=0U;i<s->count;++i) skeleton_ik_update_global(s,&candidate,(uint32_t)i,globals);
+    double residual=skeleton_ik_residual(s,globals,d);
+    if (!isfinite(residual)) return HENKA_ERROR_NUMERIC_RANGE;
+    uint32_t passes=0U;
+    while (passes<d->iterations && residual>(double)d->tolerance)
+    {
+        const double before=residual;
+        ++passes;
+        for (size_t i=0U;i<count && residual>(double)d->tolerance;++i)
+        {
+            const uint32_t j=chain[i],parent=s->bones[j].parent;
+            const skeleton_rigid* frame=parent==HENKA_SKELETON_NO_PARENT?NULL:&globals[parent];
+            double tip[3],from[3],to[3];
+            skeleton_ik_tip(s,globals,d->effector,tip);
+            const double target[3]={d->target.x,d->target.y,d->target.z};
+            for (size_t k=0U;k<3U;++k)
+            {
+                from[k]=tip[k]-globals[j].t[k];
+                to[k]=target[k]-globals[j].t[k];
+            }
+            henka_vec3 a,b;
+            if (!skeleton_ik_direction(from,frame,&a) || !skeleton_ik_direction(to,frame,&b)) continue;
+            const henka_quat previous=candidate.local[j].rotation;
+            henka_quat next=henka_quat_normalize(henka_quat_multiply(skeleton_ik_delta(a,b),previous));
+            if (d->max_rest_angle) next=skeleton_ik_limit(next,s->bones[j].rest.rotation,d->max_rest_angle[j]);
+            candidate.local[j].rotation=next;
+            /* Only descendants on this chain affect the effector. The
+             * ancestor frames are unchanged. Update rootward to tipward. */
+            for (size_t k=i+1U;k>0U;--k)
+                skeleton_ik_update_global(s,&candidate,chain[k-1U],globals);
+            const double distance=skeleton_ik_residual(s,globals,d);
+            if (!isfinite(distance)) return HENKA_ERROR_NUMERIC_RANGE;
+            if (distance>residual)
+            {
+                candidate.local[j].rotation=previous;
+                for (size_t k=i+1U;k>0U;--k)
+                    skeleton_ik_update_global(s,&candidate,chain[k-1U],globals);
+            }
+            else residual=distance;
+        }
+        if (residual>=before) break;
+    }
+    /* Validate the entire final pose, including off-chain descendants and
+     * renderable float palette, through the existing hierarchy authority. */
+    henka_skeleton_segments segments;
+    const henka_result r=henka_skeleton_evaluate_segments(s,&candidate,&segments);
+    if (r!=HENKA_SUCCESS) return r;
+    const henka_vec3 tip=segments.bones[d->effector].tip;
+    const double dx=(double)tip.x-d->target.x,dy=(double)tip.y-d->target.y,dz=(double)tip.z-d->target.z;
+    residual=sqrt(dx*dx+dy*dy+dz*dz);
+    *out=candidate;
+    *report=(henka_skeleton_ik_report){residual<=d->tolerance,passes,residual};
+    return HENKA_SUCCESS;
+}
