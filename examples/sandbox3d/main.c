@@ -545,6 +545,14 @@ typedef struct sandbox3d_state
     char native_rig_radius[24];
     char native_rig_strength[24];
     char native_rig_target[24];
+    bool native_clip_expanded;
+    bool native_clip_confirm_discard;
+    bool native_clip_step;
+    henka_skeletal_playback native_clip_mode;
+    char native_clip_name[41];
+    char native_clip_duration[24];
+    char native_clip_tick[24];
+    char native_clip_move[24];
     bool native_uv_atlas_expanded;
     unsigned int native_uv_component_mode;
     bool native_uv_component_split;
@@ -19151,6 +19159,8 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
     }
 
     previous_entity = state->selected_entity;
+    if (previous_entity!=entity && sandbox3d_authoring_object_animation_playing(state->authoring_object))
+        (void)sandbox3d_authoring_object_pause_animation(state->authoring_object);
     if (state->transform_session.active &&
         state->transform_session.entity != entity)
     {
@@ -33918,6 +33928,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
 #include "native_modifier_panel.inc"
 #include "native_uv_atlas_panel.inc"
 #include "native_rig_panel.inc"
+#include "native_clip_panel.inc"
 
 static void sandbox3d_draw_object_details_panel(
     henka_engine* engine,
@@ -36040,6 +36051,7 @@ details_group_authoring:
                 selection_label,
                 selected_component_count);
             sandbox3d_draw_native_rig(state,entity,flow_desc.bounds);
+            sandbox3d_draw_native_clip(engine,state,flow_desc.bounds);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
             if (selection_mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
                 sandbox3d_draw_native_uv_atlas(state,flow_desc.bounds);
@@ -51368,6 +51380,33 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         }
         state->physics_smoke_ran = true;
         henka_engine_request_exit(engine);
+    }
+    /* Only the selected authoring object advances. No hidden per-object
+     * animation workers or Play-session mutation. */
+    const bool clip_play_locked=state->game_authoring &&
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring);
+    for (size_t clip_index=0U;clip_index<SANDBOX3D_MAX_AUTHORING_OBJECTS;++clip_index)
+    {
+        sandbox3d_authoring_object* clip_object=state->authoring_objects[clip_index];
+        if ((clip_play_locked || clip_object!=state->authoring_object) &&
+            sandbox3d_authoring_object_animation_playing(clip_object))
+            (void)sandbox3d_authoring_object_pause_animation(clip_object);
+    }
+    if (sandbox3d_authoring_object_animation_playing(state->authoring_object))
+    {
+        if (clip_play_locked)
+            (void)sandbox3d_authoring_object_pause_animation(state->authoring_object);
+        else
+        {
+            const henka_result clip_result=sandbox3d_authoring_object_tick_animation(
+                state->authoring_object,delta_seconds);
+            if (clip_result!=HENKA_SUCCESS)
+            {
+                (void)sandbox3d_authoring_object_pause_animation(state->authoring_object);
+                sandbox3d_set_statusf(state,true,false,"Clip playback paused: %s.",
+                    henka_result_to_string(clip_result));
+            }
+        }
     }
     sandbox3d_update_physics(state, delta_seconds);
     henka_scene_set_camera(state->scene, &state->camera);
