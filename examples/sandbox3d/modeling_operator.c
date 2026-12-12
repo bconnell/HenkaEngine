@@ -945,6 +945,26 @@ henka_result sandbox3d_modeling_operator_set_transform(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_modeling_operator_set_uv_affine(
+    sandbox3d_modeling_operator_session* session,
+    henka_vec2 scale, float radians, henka_vec2 pivot, henka_vec2 translation)
+{
+    if (session == NULL || !session->active ||
+        session->state != SANDBOX3D_MODELING_OPERATOR_STATE_BEGIN ||
+        (session->kind != SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_TRANSFORM) ||
+        !isfinite(scale.x) || !isfinite(scale.y) || scale.x == 0 || scale.y == 0 ||
+        !isfinite(radians) || !isfinite(pivot.x) || !isfinite(pivot.y) ||
+        !isfinite(translation.x) || !isfinite(translation.y))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    session->uv_affine_scale = scale;
+    session->uv_affine_pivot = pivot;
+    session->uv_affine_translation = translation;
+    session->uv_affine_radians = radians;
+    session->uv_affine_configured = true;
+    return HENKA_SUCCESS;
+}
+
 static bool sandbox3d_modeling_operator_numeric_character_valid(char character)
 {
     return (character >= '0' && character <= '9') ||
@@ -2168,21 +2188,33 @@ henka_result sandbox3d_modeling_operator_preview(
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM)
     {
         const float uniform_scale = 1.0f + applied_amount;
-        result = henka_authoring_mesh_transform_face_uv(
-            candidate,
-            (henka_authoring_face_id)session->selection_ids[0U],
-            (henka_vec2){uniform_scale, uniform_scale},
-            (henka_vec2){0.0f, 0.0f});
+        if (session->uv_affine_configured)
+            result = henka_authoring_mesh_affine_uv(candidate,
+                (henka_authoring_face_id)session->selection_ids[0U], false,
+                session->uv_affine_scale, session->uv_affine_radians,
+                session->uv_affine_pivot, session->uv_affine_translation);
+        else
+            result = henka_authoring_mesh_transform_face_uv(
+                candidate,
+                (henka_authoring_face_id)session->selection_ids[0U],
+                (henka_vec2){uniform_scale, uniform_scale},
+                (henka_vec2){0.0f, 0.0f});
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_TRANSFORM)
     {
         const float uniform_scale = 1.0f + applied_amount;
-        result = henka_authoring_mesh_transform_uv_island(
-            candidate,
-            (henka_authoring_face_id)session->selection_ids[0U],
-            (henka_vec2){uniform_scale, uniform_scale},
-            (henka_vec2){0.0f, 0.0f});
+        if (session->uv_affine_configured)
+            result = henka_authoring_mesh_affine_uv(candidate,
+                (henka_authoring_face_id)session->selection_ids[0U], true,
+                session->uv_affine_scale, session->uv_affine_radians,
+                session->uv_affine_pivot, session->uv_affine_translation);
+        else
+            result = henka_authoring_mesh_transform_uv_island(
+                candidate,
+                (henka_authoring_face_id)session->selection_ids[0U],
+                (henka_vec2){uniform_scale, uniform_scale},
+                (henka_vec2){0.0f, 0.0f});
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK)
