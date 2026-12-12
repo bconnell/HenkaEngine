@@ -545,6 +545,7 @@ typedef struct sandbox3d_state
     char native_rig_radius[24];
     char native_rig_strength[24];
     char native_rig_target[24];
+    char native_skin_asset_name[41];
     bool native_clip_expanded;
     bool native_clip_confirm_discard;
     bool native_clip_step;
@@ -36050,7 +36051,7 @@ details_group_authoring:
                 "%s (%zu selected)",
                 selection_label,
                 selected_component_count);
-            sandbox3d_draw_native_rig(state,entity,flow_desc.bounds);
+            sandbox3d_draw_native_rig(engine,state,entity,flow_desc.bounds);
             sandbox3d_draw_native_clip(engine,state,flow_desc.bounds);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
             if (selection_mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
