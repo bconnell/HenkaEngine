@@ -45,6 +45,7 @@ struct sandbox3d_authoring_object
     bool had_previous_bounds;
     henka_bounds previous_bounds;
     bool preview_active;
+    bool preview_is_modifier;
     henka_authoring_mesh* preview_mesh;
     henka_mesh* preview_render_mesh;
     bool preview_had_bounds;
@@ -1872,6 +1873,7 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     henka_authoring_mesh_destroy(object->preview_mesh);
     henka_mesh_destroy(object->preview_render_mesh);
     object->preview_active = false;
+    object->preview_is_modifier = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
@@ -2641,8 +2643,17 @@ henka_result sandbox3d_authoring_object_preview_modifiers(
     if (r!=HENKA_SUCCESS) return r;
     r=sandbox3d_authoring_object_preview_candidate(object,candidate);
     if (r!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
-    else if (out_report) *out_report=report;
+    else
+    {
+        object->preview_is_modifier=true;
+        if (out_report) *out_report=report;
+    }
     return r;
+}
+
+bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object)
+{
+    return object && object->preview_active && object->preview_is_modifier;
 }
 
 bool sandbox3d_authoring_object_has_preview(
@@ -2730,6 +2741,7 @@ henka_result sandbox3d_authoring_object_preview_candidate(
         return result;
     }
     object->preview_active = true;
+    object->preview_is_modifier = false;
     object->preview_mesh = candidate;
     object->preview_render_mesh = candidate_render;
     object->preview_had_bounds = had_bounds;
@@ -2803,6 +2815,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->render_mesh = object->preview_render_mesh;
     object->geometry_revision = next_geometry_revision;
     object->preview_active = false;
+    object->preview_is_modifier = false;
     object->preview_mesh = NULL;
     object->preview_render_mesh = NULL;
     object->preview_had_bounds = false;
