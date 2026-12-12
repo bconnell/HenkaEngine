@@ -1,5 +1,6 @@
 #include <henka/persistence.h>
 #include "persistence_stream.h"
+#include "checked.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -42,6 +43,8 @@ struct henka_settings
     henka_settings_entry* entries;
     size_t count;
     size_t capacity;
+    size_t* index;
+    size_t index_capacity;
 };
 
 struct henka_save_data
@@ -148,7 +151,6 @@ static bool henka_path_is_absolute(const char* path)
     return henka_path_is_separator(path[0]);
 }
 
-#define HENKA_SETTINGS_MAX_ENTRIES 4096U
 #define HENKA_SETTINGS_MAX_KEY_LENGTH 127U
 #define HENKA_SETTINGS_MAX_VALUE_LENGTH 767U
 #define HENKA_SAVE_SLOT_MAX_LENGTH 64U
@@ -472,20 +474,15 @@ static void henka_settings_clear(henka_settings* settings)
     }
 
     henka_free(settings->entries);
-    settings->entries = NULL;
-    settings->count = 0U;
-    settings->capacity = 0U;
+    henka_free(settings->index);
+    *settings = (henka_settings){0};
 }
 
 static void henka_settings_move_assign(henka_settings* destination, henka_settings* source)
 {
     henka_settings_clear(destination);
-    destination->entries = source->entries;
-    destination->count = source->count;
-    destination->capacity = source->capacity;
-    source->entries = NULL;
-    source->count = 0U;
-    source->capacity = 0U;
+    *destination = *source;
+    *source = (henka_settings){0};
 }
 
 static void henka_save_data_swap(henka_save_data* left, henka_save_data* right)
@@ -756,72 +753,74 @@ static char* henka_trimmed_copy(const char* value)
     return henka_duplicate_range(start, (size_t)(end - start));
 }
 
-static henka_settings_entry* henka_settings_find_entry(const henka_settings* settings, const char* key)
+/* Entries retain insertion order for deterministic serialization. The
+ * auxiliary open-addressed index stores entry offsets plus one, so an
+ * entries realloc never invalidates the index. Load factor stays <= 1/2. */
+static size_t henka_settings_hash(const char* key)
 {
-    size_t index;
-
-    if (settings == NULL || key == NULL)
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for (const unsigned char* p=(const unsigned char*)key;*p;++p)
     {
-        return NULL;
+        hash^=*p;
+        hash*=UINT64_C(1099511628211);
     }
+    return (size_t)(hash^(hash>>32U));
+}
 
-    for (index = 0U; index < settings->count; ++index)
-    {
-        if (strcmp(settings->entries[index].key, key) == 0)
-        {
-            return &settings->entries[index];
-        }
-    }
+static size_t henka_settings_index_slot(const henka_settings* settings,const char* key)
+{
+    size_t slot=henka_settings_hash(key)%settings->index_capacity;
+    while (settings->index[slot] &&
+        strcmp(settings->entries[settings->index[slot]-1U].key,key)!=0)
+        slot=slot+1U==settings->index_capacity?0U:slot+1U;
+    return slot;
+}
 
-    return NULL;
+static void henka_settings_reindex(henka_settings* settings)
+{
+    memset(settings->index,0,settings->index_capacity*sizeof(*settings->index));
+    for (size_t i=0U;i<settings->count;++i)
+        settings->index[henka_settings_index_slot(settings,settings->entries[i].key)]=i+1U;
+}
+
+static henka_settings_entry* henka_settings_find_entry(const henka_settings* settings,const char* key)
+{
+    if (!settings || !key || !settings->index_capacity) return NULL;
+    const size_t value=settings->index[henka_settings_index_slot(settings,key)];
+    return value?&settings->entries[value-1U]:NULL;
 }
 
 static henka_result henka_settings_ensure_capacity(henka_settings* settings)
 {
-    henka_settings_entry* entries;
-    size_t new_capacity;
-
-    if (settings == NULL)
+    size_t required;
+    if (!henka_checked_size_add(settings->count,1U,&required))
+        return HENKA_ERROR_LIMIT;
+    if (required>settings->capacity)
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        size_t capacity,bytes;
+        if (!henka_checked_capacity(settings->capacity,required,8U,
+                SIZE_MAX/sizeof(*settings->entries),&capacity) ||
+            !henka_checked_size_multiply(capacity,sizeof(*settings->entries),&bytes))
+            return HENKA_ERROR_LIMIT;
+        henka_settings_entry* entries=henka_realloc(settings->entries,bytes);
+        if (!entries) return HENKA_ERROR_OUT_OF_MEMORY;
+        settings->entries=entries;
+        settings->capacity=capacity;
     }
-
-    if (settings->count < settings->capacity)
+    if (required>settings->index_capacity/2U)
     {
-        return HENKA_SUCCESS;
+        size_t slots,capacity;
+        if (!henka_checked_size_multiply(required,2U,&slots) ||
+            !henka_checked_capacity(settings->index_capacity,slots,16U,
+                SIZE_MAX/sizeof(*settings->index),&capacity))
+            return HENKA_ERROR_LIMIT;
+        size_t* index=henka_calloc(capacity,sizeof(*index));
+        if (!index) return HENKA_ERROR_OUT_OF_MEMORY;
+        henka_free(settings->index);
+        settings->index=index;
+        settings->index_capacity=capacity;
+        henka_settings_reindex(settings);
     }
-
-    if (settings->capacity >= HENKA_SETTINGS_MAX_ENTRIES)
-    {
-        return HENKA_ERROR_UNKNOWN;
-    }
-
-    if (settings->capacity == 0U)
-    {
-        new_capacity = 8U;
-    }
-    else if (settings->capacity > HENKA_SETTINGS_MAX_ENTRIES / 2U)
-    {
-        new_capacity = HENKA_SETTINGS_MAX_ENTRIES;
-    }
-    else
-    {
-        new_capacity = settings->capacity * 2U;
-    }
-
-    if (new_capacity > SIZE_MAX / sizeof(*entries))
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-
-    entries = henka_realloc(settings->entries, new_capacity * sizeof(*entries));
-    if (entries == NULL)
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-
-    settings->entries = entries;
-    settings->capacity = new_capacity;
     return HENKA_SUCCESS;
 }
 
@@ -1012,20 +1011,8 @@ henka_result henka_settings_create(henka_settings** out_settings)
 
 void henka_settings_destroy(henka_settings* settings)
 {
-    size_t index;
-
-    if (settings == NULL)
-    {
-        return;
-    }
-
-    for (index = 0U; index < settings->count; ++index)
-    {
-        henka_free(settings->entries[index].key);
-        henka_free(settings->entries[index].value);
-    }
-
-    henka_free(settings->entries);
+    if (!settings) return;
+    henka_settings_clear(settings);
     henka_free(settings);
 }
 
@@ -1377,11 +1364,12 @@ henka_result henka_settings_update_ints_and_save_file(
     size_t update_count)
 {
     henka_settings* candidate = NULL;
+    henka_settings* seen = NULL;
     henka_result result;
     size_t index;
 
     if (settings == NULL || path == NULL || path[0] == '\0' || updates == NULL ||
-        update_count == 0U || update_count > HENKA_SETTINGS_MAX_ATOMIC_INT_UPDATES)
+        update_count == 0U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1400,29 +1388,20 @@ henka_result henka_settings_update_ints_and_save_file(
             settings->entries[index].value);
     }
 
+    if (result==HENKA_SUCCESS) result=henka_settings_create(&seen);
     for (index = 0U; index < update_count && result == HENKA_SUCCESS; ++index)
     {
-        size_t prior_index;
-
-        if (updates[index].key == NULL)
+        const char* key=updates[index].key;
+        if (!key || henka_settings_has_key(seen,key))
         {
-            result = HENKA_ERROR_INVALID_ARGUMENT;
+            result=HENKA_ERROR_INVALID_ARGUMENT;
             break;
         }
-        for (prior_index = 0U; prior_index < index; ++prior_index)
-        {
-            if (strcmp(updates[index].key, updates[prior_index].key) == 0)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-                break;
-            }
-        }
-        if (result == HENKA_SUCCESS)
-        {
-            result = henka_settings_set_int(
-                candidate, updates[index].key, updates[index].value);
-        }
+        result=henka_settings_set_bool(seen,key,true);
+        if (result==HENKA_SUCCESS)
+            result=henka_settings_set_int(candidate,key,updates[index].value);
     }
+    henka_settings_destroy(seen);
 
     if (result == HENKA_SUCCESS)
     {
@@ -1548,6 +1527,7 @@ henka_result henka_settings_set_string(henka_settings* settings, const char* key
 
     settings->entries[settings->count].key = key_copy;
     settings->entries[settings->count].value = value_copy;
+    settings->index[henka_settings_index_slot(settings,key_copy)]=settings->count+1U;
     ++settings->count;
     return HENKA_SUCCESS;
 }
@@ -1588,32 +1568,17 @@ henka_result henka_settings_set_bool(henka_settings* settings, const char* key, 
     return henka_settings_set_string(settings, key, value ? "true" : "false");
 }
 
-henka_result henka_settings_remove(henka_settings* settings, const char* key)
+henka_result henka_settings_remove(henka_settings* settings,const char* key)
 {
-    size_t index;
-
-    if (settings == NULL || key == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    for (index = 0U; index < settings->count; ++index)
-    {
-        if (strcmp(settings->entries[index].key, key) == 0)
-        {
-            henka_free(settings->entries[index].key);
-            henka_free(settings->entries[index].value);
-
-            if (index + 1U < settings->count)
-            {
-                memmove(&settings->entries[index], &settings->entries[index + 1U], (settings->count - index - 1U) * sizeof(*settings->entries));
-            }
-
-            settings->count -= 1U;
-            return HENKA_SUCCESS;
-        }
-    }
-
+    if (!settings || !key) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings_entry* entry=henka_settings_find_entry(settings,key);
+    if (!entry) return HENKA_SUCCESS;
+    const size_t at=(size_t)(entry-settings->entries);
+    henka_free(entry->key);
+    henka_free(entry->value);
+    memmove(entry,entry+1U,(settings->count-at-1U)*sizeof(*entry));
+    --settings->count;
+    henka_settings_reindex(settings);
     return HENKA_SUCCESS;
 }
 
