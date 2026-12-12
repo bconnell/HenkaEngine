@@ -212,6 +212,13 @@ typedef struct skin_nearest
     uint32_t bone;
 } skin_nearest;
 
+/* Max heap: the worst retained candidate is at the root. Distance and
+ * stable bone index define a total order, including coincident segments. */
+static bool skin_nearest_worse(skin_nearest a,skin_nearest b)
+{
+    return a.distance>b.distance || (a.distance==b.distance && a.bone>b.bone);
+}
+
 static henka_result skin_auto_weights(henka_skin_binding* binding,henka_vec3 point,
     const henka_skeleton_palette* palette,size_t maximum,skin_nearest* nearest,
     skin_weight_block** out)
@@ -222,18 +229,43 @@ static henka_result skin_auto_weights(henka_skin_binding* binding,henka_vec3 poi
     {
         const double d=skin_segment_distance(point,&palette->rest_global[i],s->bones[i].length);
         if (!isfinite(d) || d<0.0) return HENKA_ERROR_NUMERIC_RANGE;
-        size_t at=count;
-        while (at>0U && d<nearest[at-1U].distance) --at;
-        if (at>=maximum) continue;
-        if (count<maximum) ++count;
-        for (size_t j=count-1U;j>at;--j) nearest[j]=nearest[j-1U];
-        nearest[at]=(skin_nearest){d,(uint32_t)i};
+        const skin_nearest candidate={d,(uint32_t)i};
+        if (count<maximum)
+        {
+            size_t at=count++;
+            while (at>0U)
+            {
+                const size_t parent=(at-1U)/2U;
+                if (!skin_nearest_worse(candidate,nearest[parent])) break;
+                nearest[at]=nearest[parent];
+                at=parent;
+            }
+            nearest[at]=candidate;
+        }
+        else if (skin_nearest_worse(nearest[0],candidate))
+        {
+            size_t at=0U;
+            while (at<count/2U)
+            {
+                size_t child=at*2U+1U;
+                if (child+1U<count && skin_nearest_worse(nearest[child+1U],nearest[child]))
+                    ++child;
+                if (!skin_nearest_worse(nearest[child],candidate)) break;
+                nearest[at]=nearest[child];
+                at=child;
+            }
+            nearest[at]=candidate;
+        }
     }
     if (!count) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (nearest[0].distance==0.0)
+    double minimum=nearest[0].distance;
+    for (size_t i=1U;i<count;++i)
+        if (nearest[i].distance<minimum) minimum=nearest[i].distance;
+    if (minimum==0.0)
     {
-        size_t tied=1U;
-        while (tied<count && nearest[tied].distance==0.0) ++tied;
+        size_t tied=0U;
+        for (size_t i=0U;i<count;++i)
+            if (nearest[i].distance==0.0) nearest[tied++]=nearest[i];
         count=tied;
     }
     skin_weight_block* block=NULL;
@@ -241,7 +273,7 @@ static henka_result skin_auto_weights(henka_skin_binding* binding,henka_vec3 poi
     if (r!=HENKA_SUCCESS) return r;
     for (size_t i=0U;i<count;++i)
     {
-        const double relative=nearest[0].distance==0.0?1.0:nearest[0].distance/nearest[i].distance;
+        const double relative=minimum==0.0?1.0:minimum/nearest[i].distance;
         block->values[i]=(henka_skin_influence){nearest[i].bone,(float)relative};
         if (!(block->values[i].weight>0.0f))
         {
