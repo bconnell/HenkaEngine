@@ -550,6 +550,10 @@ typedef struct sandbox3d_state
     char native_rig_strength[24];
     char native_rig_target[24];
     char native_skin_asset_name[41];
+    bool native_ik_expanded;
+    char native_ik_root[24];
+    char native_ik_target[64];
+    char native_ik_limit[24];
     bool native_clip_expanded;
     bool native_clip_confirm_discard;
     bool native_clip_step;
