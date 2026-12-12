@@ -288,8 +288,38 @@ static bool test_boolean(void)
     return true;
 }
 
+static bool test_recipe(void)
+{
+    henka_settings* settings=NULL;
+    CHECK(henka_settings_create(&settings)==HENKA_SUCCESS);
+    henka_authoring_modifier_recipe recipe={0},loaded={0};
+    recipe.count=3;
+    recipe.items[0].type=HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE;
+    recipe.items[0].enabled=true;recipe.items[0].origin=(henka_vec3){-0.125f,0.33333334f,0};
+    recipe.items[0].offset=(henka_vec3){0.5f,0.25f,2};
+    recipe.items[0].cut_material_region=UINT32_MAX;
+    recipe.items[1].type=HENKA_AUTHORING_MODIFIER_SUBDIVISION;
+    recipe.items[1].enabled=true;recipe.items[1].amount=0.25f;
+    recipe.items[2].type=HENKA_AUTHORING_MODIFIER_ARRAY;
+    recipe.items[2].copies=3;recipe.items[2].offset.x=4;
+    CHECK(henka_authoring_modifier_recipe_validate(&recipe));
+    CHECK(henka_authoring_modifier_recipe_write_settings(&recipe,settings,"part.0.modifiers")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"part.0.modifiers",&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.count==3 && loaded.items[0].cut_material_region==UINT32_MAX &&
+        loaded.items[0].origin.y==recipe.items[0].origin.y && !loaded.items[2].enabled &&
+        loaded.items[2].copies==3 && loaded.items[1].amount==0.25f);
+    CHECK(henka_settings_set_string(settings,"part.0.modifiers.1","bad")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"part.0.modifiers",&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(loaded.count==3 && loaded.items[1].amount==0.25f);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"missing",&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    recipe.items[0].offset.x=0;
+    CHECK(!henka_authoring_modifier_recipe_validate(&recipe));
+    henka_settings_destroy(settings);
+    return true;
+}
+
 int main(void)
 {
     return test_duplicate() && test_weld() && test_deformation() &&
-        test_subdivision() && test_solidify() && test_boolean()?EXIT_SUCCESS:EXIT_FAILURE;
+        test_subdivision() && test_solidify() && test_boolean() && test_recipe()?EXIT_SUCCESS:EXIT_FAILURE;
 }
