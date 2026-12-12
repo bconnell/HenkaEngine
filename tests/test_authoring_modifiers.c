@@ -318,8 +318,43 @@ static bool test_recipe(void)
     return true;
 }
 
+static bool test_recipe_edits(void)
+{
+    henka_authoring_modifier_recipe recipe={0};
+    henka_authoring_modifier array={0},shear={0},bad={0};
+    array.type=HENKA_AUTHORING_MODIFIER_ARRAY;
+    array.enabled=true;array.copies=3U;array.offset.x=3.0f;
+    shear.type=HENKA_AUTHORING_MODIFIER_SHEAR;
+    shear.enabled=true;shear.amount=0.25f;
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&array)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&shear)==HENKA_SUCCESS);
+    CHECK(recipe.count==2U && recipe.items[0].type==shear.type && recipe.items[1].type==array.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,1U,0U)==HENKA_SUCCESS);
+    CHECK(recipe.items[0].type==array.type && recipe.items[1].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,0U,1U)==HENKA_SUCCESS);
+    CHECK(recipe.items[0].type==shear.type && recipe.items[1].type==array.type);
+    bad=array;bad.copies=0U;
+    CHECK(henka_authoring_modifier_recipe_replace(&recipe,1U,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(recipe.items[1].copies==3U && recipe.items[1].enabled);
+    array.enabled=false;
+    CHECK(henka_authoring_modifier_recipe_replace(&recipe,1U,&array)==HENKA_SUCCESS);
+    CHECK(!recipe.items[1].enabled);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,1U,&recipe.items[0])==HENKA_SUCCESS);
+    CHECK(recipe.count==3U && recipe.items[1].type==shear.type && !recipe.items[2].enabled);
+    CHECK(henka_authoring_modifier_recipe_remove(&recipe,0U)==HENKA_SUCCESS);
+    CHECK(recipe.count==2U && recipe.items[0].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,0U,recipe.count)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_authoring_modifier_recipe_remove(&recipe,recipe.count)==HENKA_ERROR_INVALID_ARGUMENT);
+    while (recipe.count<HENKA_AUTHORING_MAX_MODIFIERS)
+        CHECK(henka_authoring_modifier_recipe_insert(&recipe,recipe.count,&shear)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&array)==HENKA_ERROR_LIMIT);
+    CHECK(recipe.count==HENKA_AUTHORING_MAX_MODIFIERS && recipe.items[0].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_validate(&recipe));
+    return true;
+}
+
 int main(void)
 {
     return test_duplicate() && test_weld() && test_deformation() &&
-        test_subdivision() && test_solidify() && test_boolean() && test_recipe()?EXIT_SUCCESS:EXIT_FAILURE;
+        test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }
