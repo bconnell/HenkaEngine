@@ -10,6 +10,7 @@
 #include <henka/authoring_topology.h>
 #include <henka/authoring_uv.h>
 #include <henka/authoring_sculpt.h>
+#include <henka/skin_binding.h>
 #include <henka/engine.h>
 #include <henka/model.h>
 #include <henka/physics.h>
@@ -140,6 +141,25 @@ henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(
 henka_result sandbox3d_authoring_object_preview_candidate(
     sandbox3d_authoring_object* object,
     henka_authoring_mesh* candidate);
+/* Rig draft and binding are owned by this authoring session. Binding locks
+ * rest hierarchy edits. Geometry publications invalidate the binding by
+ * revision without discarding weights; explicit unbind is required. */
+const henka_skeleton* sandbox3d_authoring_object_get_rig(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_set_rig(sandbox3d_authoring_object* object,
+    const henka_skeleton* skeleton);
+const henka_skin_binding* sandbox3d_authoring_object_get_skin_binding(const sandbox3d_authoring_object* object);
+bool sandbox3d_authoring_object_skin_binding_is_current(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_bind_skin(sandbox3d_authoring_object* object,size_t influences);
+henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
+    const henka_skin_brush* brush,size_t* changed);
+henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
+    henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
+bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
+    henka_skeleton_pose* out);
+henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* pose);
 /* Evaluate a modifier stack from the committed source and publish only
  * its preview. An unrelated active modeling preview is never replaced. */
 henka_result sandbox3d_authoring_object_preview_modifiers(
