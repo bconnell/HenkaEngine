@@ -1,4 +1,5 @@
 #include <henka/skeleton.h>
+#include <henka/skeleton_asset.h>
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -84,7 +85,40 @@ static bool test_capacity_and_range(void)
     return true;
 }
 
+static bool test_asset(void)
+{
+    henka_skeleton s={0},loaded={0};
+    uint32_t index;
+    henka_skeleton_bone root=bone("root",HENKA_SKELETON_NO_PARENT,0.33333334f);
+    henka_skeleton_bone child=bone("arm.L",0U,1.25f);
+    child.rest.rotation=henka_quat_from_axis_angle((henka_vec3){0,0,1},0.75f);
+    child.length=0.625f;
+    CHECK(henka_skeleton_append(&s,&root,&index)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_append(&s,&child,&index)==HENKA_SUCCESS);
+    henka_settings* settings=NULL;
+    CHECK(henka_settings_create(&settings)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_write_settings(&s,settings)==HENKA_SUCCESS);
+    CHECK(henka_skeleton_read_settings(settings,&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.count==2U && strcmp(loaded.bones[1].name,"arm.L")==0);
+    CHECK(loaded.bones[0].rest.position.y==root.rest.position.y);
+    CHECK(loaded.bones[1].rest.rotation.z==child.rest.rotation.z);
+    CHECK(loaded.bones[1].length==child.length && loaded.bones[1].parent==0U);
+    CHECK(henka_settings_set_string(settings,"skeleton.bone.1.name","root")==HENKA_SUCCESS);
+    CHECK(henka_skeleton_read_settings(settings,&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(strcmp(loaded.bones[1].name,"arm.L")==0);
+    CHECK(henka_settings_set_string(settings,"skeleton.bone.1.name","arm.L")==HENKA_SUCCESS);
+    CHECK(henka_settings_set_string(settings,"skeleton.bone.1.rest","invalid")==HENKA_SUCCESS);
+    CHECK(henka_skeleton_read_settings(settings,&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(loaded.bones[1].length==child.length);
+    CHECK(henka_skeleton_write_settings(&s,settings)==HENKA_SUCCESS);
+    CHECK(henka_settings_set_string(settings,"skeleton.count","ffffffff")==HENKA_SUCCESS);
+    CHECK(henka_skeleton_read_settings(settings,&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(loaded.count==2U);
+    henka_settings_destroy(settings);
+    return true;
+}
+
 int main(void)
 {
-    return test_hierarchy() && test_capacity_and_range()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_hierarchy() && test_capacity_and_range() && test_asset()?EXIT_SUCCESS:EXIT_FAILURE;
 }
