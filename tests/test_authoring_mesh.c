@@ -16998,6 +16998,63 @@ static FILE* test_owned_mesh_stream(void)
 #endif
 }
 
+static bool test_geometry_representation_capacity(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    const uint32_t count=65538U;
+    const henka_authoring_mesh_desc desc={count,131073U,65537U,65537U};
+    size_t bytes=0U;
+    bool ok=henka_authoring_mesh_desc_storage_bytes(&desc,&bytes)==HENKA_SUCCESS &&
+        bytes>count*sizeof(henka_authoring_vertex);
+    henka_authoring_mesh_desc impossible=desc;
+    impossible.max_vertices=SIZE_MAX;
+    if (ok) ok=henka_authoring_mesh_desc_storage_bytes(&impossible,&bytes)==HENKA_ERROR_LIMIT;
+    FILE* file=ok?test_owned_mesh_stream():NULL;
+    henka_authoring_mesh* mesh=NULL,*loaded=NULL;
+    if (ok) ok=file && fwrite("HAMS",4U,1U,file)==1U && test_write_u32(file,8U) &&
+        test_write_u32(file,count) && test_write_u32(file,(uint32_t)desc.max_edges) &&
+        test_write_u32(file,(uint32_t)desc.max_faces) &&
+        test_write_u32(file,(uint32_t)desc.max_face_corners) &&
+        test_write_u32(file,count) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
+        test_write_u32(file,count+1U) && test_write_u32(file,1U) && test_write_u32(file,1U);
+    for (uint32_t id=1U;ok && id<=count;++id)
+        ok=test_write_u32(file,id) && test_write_vec3(file,(henka_vec3){(float)id,0,0}) &&
+            test_write_vec2(file,(henka_vec2){0,0}) && test_write_u32(file,0U);
+    if (ok) ok=test_write_u32(file,1U) && test_write_u32(file,0U) &&
+        test_write_u32(file,1U) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
+        fflush(file)==0 && fseek(file,0L,SEEK_SET)==0 &&
+        henka_authoring_mesh_read_stream_new(file,true,&mesh)==HENKA_SUCCESS;
+    if (file && fclose(file)!=0) ok=false;
+    file=NULL;
+    if (ok)
+    {
+        const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(mesh,count);
+        const henka_authoring_mesh_desc actual=henka_authoring_mesh_get_desc(mesh);
+        ok=vertex && vertex->position.x==(float)count &&
+            henka_authoring_mesh_get_counts(mesh).vertices==count &&
+            actual.max_edges==desc.max_edges && actual.max_faces==desc.max_faces &&
+            actual.max_face_corners==desc.max_face_corners;
+    }
+    if (ok)
+    {
+        const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+        henka_authoring_topology_report report={0};
+        ok=henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS &&
+            report.vertex_count==count && report.isolated_vertex_count==count;
+    }
+    if (ok) {file=test_owned_mesh_stream();ok=file!=NULL;}
+    if (ok) ok=henka_authoring_mesh_write_stream(mesh,file)==HENKA_SUCCESS &&
+        fflush(file)==0 && fseek(file,0L,SEEK_SET)==0;
+    henka_authoring_mesh_destroy(mesh);mesh=NULL;
+    if (ok) ok=henka_authoring_mesh_read_stream_new(file,true,&loaded)==HENKA_SUCCESS &&
+        henka_authoring_mesh_get_counts(loaded).vertices==count &&
+        henka_authoring_mesh_get_vertex(loaded,count)!=NULL;
+    if (file && fclose(file)!=0) ok=false;
+    henka_authoring_mesh_destroy(loaded);
+    return (ok && henka_memory_get_allocation_count()==baseline) ||
+        fail("geometry representation capacity and expanded vertex persistence");
+}
+
 static bool test_hams_single_reserve_and_preflight(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -17404,6 +17461,7 @@ int main(void)
         test_loose_component_representation_and_persistence() &&
         test_hams_loose_topology_versioning() &&
         test_material_region_bindings_roundtrip_and_history() &&
+        test_geometry_representation_capacity() &&
         test_hams_single_reserve_and_preflight() &&
         test_expandable_material_tables() &&
         test_hams_v7_loads_with_implicit_default_material_slot() &&

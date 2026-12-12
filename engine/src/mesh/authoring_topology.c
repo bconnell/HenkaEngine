@@ -1337,16 +1337,6 @@ henka_result henka_authoring_topology_analyze(
     counts =
         henka_authoring_mesh_get_counts(mesh);
 
-    if (counts.vertices >
-            HENKA_AUTHORING_MESH_HARD_MAX_VERTICES ||
-        counts.edges >
-            HENKA_AUTHORING_MESH_HARD_MAX_EDGES ||
-        counts.faces >
-            HENKA_AUTHORING_MESH_HARD_MAX_FACES)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-
     out_report->vertex_count =
         counts.vertices;
 
