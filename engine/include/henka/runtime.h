@@ -11,6 +11,8 @@
 #include <henka/physics.h>
 #include <henka/result.h>
 #include <henka/scene.h>
+#include <henka/skeleton.h>
+#include <henka/skeleton_asset.h>
 #include <henka/terrain.h>
 #include <henka/terrain_edit.h>
 #include <henka/terrain_authority.h>
