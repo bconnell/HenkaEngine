@@ -15,7 +15,6 @@
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_EDGES 8192U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACES 2048U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACE_CORNERS 8U
-#define HENKA_AUTHORING_MESH_MAX_HISTORY_STEPS 64U
 #define HENKA_AUTHORING_MESH_HARD_MAX_VERTICES 65536U
 #define HENKA_AUTHORING_MESH_HARD_MAX_EDGES 131072U
 #define HENKA_AUTHORING_MESH_HARD_MAX_FACES 65536U
@@ -257,7 +256,10 @@ henka_result henka_authoring_mesh_recover_quads(
  * Counts are cleared before validation and remain zero on failure. */
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data);
 
-/* History stores bounded topology snapshots for the mesh lineage passed at
+/* History grows with successful allocation. Zero max_steps retains every
+ * checkpoint until explicitly destroyed; a positive max_steps is a caller
+ * selected retention policy (including the initial checkpoint).
+ * History stores topology snapshots for the mesh lineage passed at
  * creation. Checkpoint after a successful edit; the initial mesh is captured
  * at history creation. Meshes from another lineage are rejected even when
  * their descriptors match, while transactional clones from the owner lineage
