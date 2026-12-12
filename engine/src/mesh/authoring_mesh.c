@@ -4114,6 +4114,8 @@ struct henka_authoring_mesh_history
     size_t max_steps;
     size_t undo_count;
     size_t redo_count;
+    size_t undo_capacity;
+    size_t redo_capacity;
     uint64_t owner_lineage_id;
     henka_authoring_mesh** undo;
     henka_authoring_mesh** redo;
@@ -4131,6 +4133,29 @@ static void authoring_history_discard_oldest(henka_authoring_mesh** snapshots, s
         memmove(&snapshots[0], &snapshots[1], (*count - 1U) * sizeof(*snapshots));
     }
     --*count;
+    snapshots[*count]=NULL;
+}
+
+/* Reserve before modifying either the mesh or the logical history. A zero
+ * policy means no eviction; nonzero limits are explicitly caller-selected. */
+static henka_result authoring_history_reserve(
+    henka_authoring_mesh*** snapshots,size_t* capacity,size_t count,size_t max_steps)
+{
+    if (max_steps && count>=max_steps) return HENKA_SUCCESS;
+    size_t required, next, bytes;
+    if (!henka_checked_size_add(count,1U,&required)) return HENKA_ERROR_LIMIT;
+    if (required<=*capacity) return HENKA_SUCCESS;
+    const size_t representable=SIZE_MAX/sizeof(**snapshots);
+    const size_t maximum=max_steps && max_steps<representable?max_steps:representable;
+    const size_t initial=maximum<8U?maximum:8U;
+    if (!henka_checked_capacity(*capacity,required,initial,maximum,&next) ||
+        !henka_checked_size_multiply(next,sizeof(**snapshots),&bytes))
+        return HENKA_ERROR_LIMIT;
+    henka_authoring_mesh** grown=henka_realloc(*snapshots,bytes);
+    if (!grown) return HENKA_ERROR_OUT_OF_MEMORY;
+    *snapshots=grown;
+    *capacity=next;
+    return HENKA_SUCCESS;
 }
 
 static henka_result authoring_history_append(
@@ -4139,7 +4164,7 @@ static henka_result authoring_history_append(
     size_t max_steps,
     henka_authoring_mesh* snapshot)
 {
-    if (*count >= max_steps)
+    if (max_steps && *count >= max_steps)
     {
         authoring_history_discard_oldest(snapshots, count);
     }
@@ -4166,8 +4191,7 @@ henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* ini
     {
         *out_history = NULL;
     }
-    if (out_history == NULL || initial_mesh == NULL || max_steps == 0U ||
-        max_steps > HENKA_AUTHORING_MESH_MAX_HISTORY_STEPS)
+    if (out_history == NULL || initial_mesh == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4177,23 +4201,19 @@ henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* ini
         return result;
     }
     history = henka_calloc(1U, sizeof(*history));
-    if (history != NULL)
-    {
-        history->undo = henka_calloc(max_steps, sizeof(*history->undo));
-        history->redo = henka_calloc(max_steps, sizeof(*history->redo));
-    }
-    if (history == NULL || history->undo == NULL || history->redo == NULL)
+    if (!history)
     {
         henka_authoring_mesh_destroy(initial);
-        if (history != NULL)
-        {
-            henka_free(history->undo);
-            henka_free(history->redo);
-            henka_free(history);
-        }
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    history->max_steps = max_steps;
+    history->max_steps=max_steps;
+    result=authoring_history_reserve(&history->undo,&history->undo_capacity,0U,max_steps);
+    if (result!=HENKA_SUCCESS)
+    {
+        henka_authoring_mesh_destroy(initial);
+        henka_authoring_mesh_history_destroy(history);
+        return result;
+    }
     history->owner_lineage_id = initial_mesh->lineage_id;
     history->undo[0] = initial;
     history->undo_count = 1U;
@@ -4229,6 +4249,9 @@ henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_histor
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    result=authoring_history_reserve(&history->undo,&history->undo_capacity,
+        history->undo_count,history->max_steps);
+    if (result!=HENKA_SUCCESS) return result;
     result = authoring_mesh_clone_internal(mesh, &snapshot);
     if (result != HENKA_SUCCESS)
     {
@@ -4318,6 +4341,9 @@ henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* his
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    const henka_result reserve=authoring_history_reserve(&history->redo,&history->redo_capacity,
+        history->redo_count,history->max_steps);
+    if (reserve!=HENKA_SUCCESS) return reserve;
     return authoring_history_restore(history, mesh, history->undo, history->undo_count - 2U,
         history->redo, &history->undo_count, &history->redo_count);
 }
@@ -4328,6 +4354,9 @@ henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* his
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    const henka_result reserve=authoring_history_reserve(&history->undo,&history->undo_capacity,
+        history->undo_count,history->max_steps);
+    if (reserve!=HENKA_SUCCESS) return reserve;
     return authoring_history_restore(history, mesh, history->redo, history->redo_count - 1U,
         history->undo, &history->redo_count, &history->undo_count);
 }
