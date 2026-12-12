@@ -127,7 +127,52 @@ static void sandbox3d_rig_result(sandbox3d_state* state,const char* action,henka
     sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,"%s: %s.",action,henka_result_to_string(result));
 }
 
-static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity,henka_ui_rect viewport)
+static henka_result sandbox3d_skin_asset_path(henka_engine* engine,const char* name,char** out)
+{
+    if (!engine || !name || !out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    const size_t n=strlen(name);
+    if (!n || n>40U) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<n;++i)
+    {
+        const char c=name[i];
+        if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_'))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    char relative[80];
+    const int written=snprintf(relative,sizeof(relative),"characters/%s.hskn",name);
+    if (written<0 || (size_t)written>=sizeof(relative)) return HENKA_ERROR_LIMIT;
+    return henka_path_resolve_confined(henka_engine_get_user_data_base_path(engine),relative,out);
+}
+
+static henka_result sandbox3d_import_skin_asset(henka_engine* engine,sandbox3d_state* state,const char* path)
+{
+    if (!engine || !state || !state->scene || !path) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_game_authoring_is_play_locked(state->game_authoring))
+        return HENKA_ERROR_INVALID_STATE;
+    const henka_entity entity=henka_scene_create_entity_named(state->scene,state->native_skin_asset_name);
+    if (entity==HENKA_INVALID_ENTITY) return HENKA_ERROR_LIMIT;
+    sandbox3d_authoring_object* object=NULL;
+    henka_result r=sandbox3d_authoring_object_create_from_binding_file(
+        engine,state->scene,entity,path,32U,&object);
+    if (r==HENKA_SUCCESS && !sandbox3d_register_authoring_object(state,object))
+        r=HENKA_ERROR_LIMIT;
+    if (r==HENKA_SUCCESS && state->physics.world)
+        r=sandbox3d_bind_authoring_physics(state,object,HENKA_INVALID_ENTITY);
+    if (r!=HENKA_SUCCESS)
+    {
+        sandbox3d_release_authoring_physics(state,object);
+        sandbox3d_unregister_authoring_object(state,object);
+        sandbox3d_authoring_object_destroy(object);
+        henka_scene_destroy_entity(state->scene,entity);
+    }
+    /* Keep selection unchanged during Details traversal. The imported
+     * independent entity is available in the scene hierarchy next frame. */
+    return r;
+}
+
+static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* state,
+    henka_entity entity,henka_ui_rect viewport)
 {
     sandbox3d_authoring_object* object=state->authoring_object;
     if (!object) return;
@@ -145,6 +190,7 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
+        (void)snprintf(state->native_skin_asset_name,sizeof(state->native_skin_asset_name),"character");
         state->native_clip_confirm_discard=false;
         state->native_clip_step=false;
         state->native_clip_mode=HENKA_SKELETAL_CLAMP;
@@ -187,6 +233,32 @@ static void sandbox3d_draw_native_rig(sandbox3d_state* state,henka_entity entity
     sandbox3d_rig_label(state,viewport,binding?
         (current?"Bound rig; rest hierarchy locked":"Stale binding; unbind before rebinding"):
         "Session rig; not yet part of Save Asset");
+
+    if (!sandbox3d_game_authoring_is_play_locked(state->game_authoring))
+    {
+        sandbox3d_rig_field(state,viewport,"native_skin_asset_name","Character file",
+            state->native_skin_asset_name,sizeof(state->native_skin_asset_name));
+        sandbox3d_rig_label(state,viewport,"Files: user data / characters / name.hskn");
+        if (binding && sandbox3d_rig_button(state,viewport,"native_skin_save",
+            current?"Save / Replace Rest Binding":"Save / Replace Last Bound Rest"))
+        {
+            char* path=NULL;
+            henka_result r=sandbox3d_skin_asset_path(engine,state->native_skin_asset_name,&path);
+            if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_save_binding(object,path);
+            henka_free(path);
+            sandbox3d_rig_result(state,"Save character binding",r);
+        }
+        if (!preview && sandbox3d_rig_button(state,viewport,"native_skin_import","Import as New Scene Character"))
+        {
+            char* path=NULL;
+            henka_result r=sandbox3d_skin_asset_path(engine,state->native_skin_asset_name,&path);
+            if (r==HENKA_SUCCESS) r=sandbox3d_import_skin_asset(engine,state,path);
+            henka_free(path);
+            sandbox3d_rig_result(state,r==HENKA_SUCCESS?
+                "Character imported; select it in the hierarchy":"Import character binding",r);
+            return;
+        }
+    }
     if (binding && !preview)
     {
         if (sandbox3d_rig_button(state,viewport,"native_rig_unbind",
