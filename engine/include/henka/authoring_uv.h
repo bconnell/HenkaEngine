@@ -94,6 +94,20 @@ henka_result henka_authoring_mesh_affine_uv(
     float radians,
     henka_vec2 pivot,
     henka_vec2 translation);
+typedef struct henka_authoring_uv_harmonic_report
+{
+    size_t faces;
+    size_t chart_vertices;
+    size_t boundary_vertices;
+    size_t iterations;
+} henka_authoring_uv_harmonic_report;
+/* Unwrap the seam/hard/material-bounded triangular disk containing seed.
+ * Arclength boundary circle and uniform positive graph weights. Requires
+ * one boundary loop and converged, nonoverlapping positive-winding UVs.
+ * Other charts are untouched; subsequent packing is explicit. */
+henka_result henka_authoring_mesh_unwrap_harmonic(
+    henka_authoring_mesh* mesh,henka_authoring_face_id seed,float padding,
+    henka_authoring_uv_harmonic_report* out_report);
 bool henka_authoring_mesh_face_uvs_are_finite(
     const henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);
