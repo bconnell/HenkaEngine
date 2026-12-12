@@ -235,3 +235,18 @@ system resource-pressure monitoring, native acceptance and profiling are
 separate outstanding work. Regression sources exercise 65 retained edits,
 exact undo/redo, sparse storage, metadata and snapshot allocation failure,
 full-record fallback, and explicit release.
+
+### User-selected IK effort and precision
+
+The former fixed maximum of 32 solver passes is removed. The caller requests
+positive effort in the existing unsigned iteration representation; the solver
+stops early at the tolerance or when a whole pass no longer improves the
+residual. The editor exposes pass count and target tolerance and can refine
+from its last visible pose. The report distinguishes target attainment,
+stagnation, requested effort exhaustion, and final output precision loss.
+The initial 32-pass field value is an editable starting choice, not a limit.
+The current solve is synchronous; cancellation and hardware/time-sliced
+scheduling for very expensive solves remain outstanding. The existing
+rigid hierarchy and rotation constraints are unchanged. Native regression
+source exercises high effort, one-pass exhaustion, continued refinement,
+convergence, and invalid-request preservation.
