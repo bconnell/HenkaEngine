@@ -531,6 +531,10 @@ typedef struct sandbox3d_state
     char native_authoring_edge_slide_factor[16];
     bool native_modifier_expanded;
     bool native_uv_atlas_expanded;
+    bool native_sculpt_expanded;
+    bool native_sculpt_allow_features;
+    char native_sculpt_radius[24];
+    char native_sculpt_strength[24];
     bool native_modifier_weld;
     henka_entity native_modifier_owner;
     uint64_t native_modifier_revision;

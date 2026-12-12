@@ -5322,6 +5322,64 @@ static void henka_test_sandbox3d_modeling_operator_face_region_extrude(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_sculpt_preview(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka sculpt brush regression";
+    config.window_width=320;
+    config.window_height=240;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Sculpt source");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create(
+        &(henka_authoring_mesh_desc){16U,32U,16U,8U},&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id ids[3];
+    const henka_vec3 positions[3]={{0,0,0},{1,0,0},{0,1,0}};
+    const henka_vec2 uvs[3]={{0,0},{1,0},{0,1}};
+    for (size_t i=0U;i<3U;++i)
+        HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(source,positions[i],uvs[i],
+            0U,&ids[i])==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_face(source,ids,3U,0U,true,&face)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
+        engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_INFLATE,
+        {0,0,0},0.5f,0.1f,{0,0,0},true};
+    henka_authoring_sculpt_report report;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==0U && !sandbox3d_authoring_object_has_preview(object));
+    dab.preserve_features=false;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==1U && sandbox3d_authoring_object_has_sculpt_preview(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,NULL)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z==0.0f);
+    HENKA_TEST_ASSERT(fabsf(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(object),ids[0])->position.z-0.1f)<1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_has_sculpt_preview(object));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_has_sculpt_preview(object));
+    HENKA_TEST_ASSERT(fabsf(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z-0.1f)<1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z==0.0f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(fabsf(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z-0.1f)<1e-6f);
+    sandbox3d_authoring_object_destroy(object);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_auto_uv_preview(void)
 {
     henka_engine_config config={0};
@@ -13607,6 +13665,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modeling_operator_face_region_preview();
     henka_test_sandbox3d_modifier_stack_preview();
     henka_test_sandbox3d_auto_uv_preview();
+    henka_test_sandbox3d_sculpt_preview();
     henka_test_sandbox3d_modeling_operator_uv_face_workflow();
     henka_test_sandbox3d_modeling_operator_uv_island_workflow();
     henka_test_sandbox3d_modeling_operator_uv_global_workflow();
