@@ -3407,6 +3407,55 @@ static void henka_test_physics_mesh_face_groups(void)
         }
 }
 
+/* Two symmetric sphere children straddle an indexed diagonal.
+ * A complete coplanar floor must not add an artificial edge normal;
+ * removing the neighboring triangle exposes a genuine boundary. */
+static void henka_test_physics_mesh_sphere_seam(void)
+{
+    const henka_vec3 vertices[]={{-3,0,-3},{3,0,-3},{3,0,3},{-3,0,3}};
+    const uint32_t indices[]={0,1,2,0,2,3};
+    for (unsigned complete=0;complete<2U;++complete)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id mesh,body;
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_gravity(w,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_set_fixed_timestep(w,0.01f)==HENKA_SUCCESS);
+        henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_triangle_mesh(vertices,4U,indices,complete?6U:3U),
+            (henka_vec3){0,0,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&mesh)==HENKA_SUCCESS);
+        henka_physics_compound_part parts[2]={0};
+        for (size_t i=0;i<2U;++i)
+        {
+            const float sign=i?1.0f:-1.0f;
+            parts[i].shape=HENKA_PHYSICS_SHAPE_SPHERE;
+            parts[i].radius=0.25f;parts[i].rotation=henka_quat_identity();
+            parts[i].position=(henka_vec3){0.6f*sign,0,0.5f*sign};
+        }
+        henka_physics_collider_desc compound;
+        HENKA_TEST_ASSERT(henka_physics_collider_compound(parts,2,&compound)==HENKA_SUCCESS);
+        desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,compound,(henka_vec3){0,0.23f,0});
+        desc.material=(henka_physics_material){0,0,0,0,0};
+        desc.linear_velocity.y=-1;
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&body)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w)==HENKA_SUCCESS);
+        const henka_physics_contact_solver_stats stats=henka_physics_world_get_contact_solver_stats(w);
+        HENKA_TEST_ASSERT(stats.solid_pairs==1U && stats.manifold_groups==(complete?1U:2U));
+        HENKA_TEST_ASSERT(stats.contact_rows==2U);
+        if (complete)
+        {
+            henka_physics_body_state state;
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,body,&state)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(fabsf(state.linear_velocity.x)<0.001f && fabsf(state.linear_velocity.z)<0.001f);
+            HENKA_TEST_ASSERT(fabsf(state.linear_velocity.y)<0.05f);
+        }
+        HENKA_TEST_ASSERT(henka_test_count_pair_events(w,HENKA_PHYSICS_EVENT_COLLISION_ENTER,mesh,body)==1U);
+        henka_physics_world_destroy(w);
+    }
+}
+
 static void henka_test_physics_mesh_manifold_gap(void)
 {
     /* The two strips leave an actual two-unit open gap. */
@@ -3837,6 +3886,7 @@ void henka_test_physics(void)
     henka_test_physics_compound_normal_groups();
     henka_test_physics_mesh_face_groups();
     henka_test_physics_mesh_manifold_gap();
+    henka_test_physics_mesh_sphere_seam();
     henka_test_physics_continuous_heightfield();
     henka_test_physics_runtime_joints();
     henka_test_physics_coupled_ground_joint();
