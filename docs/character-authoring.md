@@ -140,3 +140,21 @@ weight edit. Native Undo/Redo Weight Edit controls are scoped to the current
 rest binding. History is session-only; persistent history and unified rig/clip
 history remain outstanding. Native regressions are authored for grouped edits,
 exact undo/redo, no-op, cancel, redo truncation and eviction; execution pending.
+
+### Direct joint translation and rotation
+
+With X-ray Bone Select active, Select picks a joint and the existing Move
+and Rotate tools reuse the native gizmo model, hit testing, snapping and
+drag solver at the selected joint origin. World results are converted into
+model space and through the actual posed parent. Current bound rigs publish
+real skin previews; unbound rigs without clip references edit the rest
+joint. Rigid joint scaling is unsupported; world rotation requires positive
+uniform entity scale. Numeric controls remain available otherwise. Every
+drag evaluates against one fixed baseline, never the previous frame.
+Normal release retains the last valid edit; Escape or scope loss attempts
+to restore the exact prior rest/pose through native publication. A failed
+restoration retains the last valid state and logs the failure. Rig and
+timeline panels lock while dragging. Gizmo misses cannot fall through to
+entity or component editing. Mathematical regressions cover parent-rotated
+translation, noncommuting rotation and failure preservation. Interactive
+native validation and unified rig/pose history remain pending.
