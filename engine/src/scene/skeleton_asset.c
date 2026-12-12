@@ -1,0 +1,156 @@
+#include <henka/skeleton_asset.h>
+
+#include <float.h>
+#include <stdio.h>
+#include <string.h>
+
+#define SKELETON_RECORD_WORDS 9U
+#define SKELETON_RECORD_BYTES (8U*SKELETON_RECORD_WORDS+1U)
+
+static bool skeleton_asset_platform(void)
+{
+    return sizeof(float)==sizeof(uint32_t) && FLT_RADIX==2 && FLT_MANT_DIG==24 && FLT_MAX_EXP==128;
+}
+
+static uint32_t skeleton_asset_bits(float v)
+{
+    uint32_t bits=0U;
+    memcpy(&bits,&v,sizeof(bits));
+    return bits;
+}
+
+static float skeleton_asset_float(uint32_t bits)
+{
+    float v=0.0f;
+    memcpy(&v,&bits,sizeof(bits));
+    return v;
+}
+
+static void skeleton_asset_hex(char* out,uint32_t v)
+{
+    const char digits[]="0123456789abcdef";
+    for (size_t i=0U;i<8U;++i) out[i]=digits[(v>>((7U-i)*4U))&15U];
+}
+
+static bool skeleton_asset_unhex(const char* p,uint32_t* out)
+{
+    uint32_t v=0U;
+    for (size_t i=0U;i<8U;++i)
+    {
+        uint32_t n;
+        if (p[i]>='0' && p[i]<='9') n=(uint32_t)(p[i]-'0');
+        else if (p[i]>='a' && p[i]<='f') n=(uint32_t)(p[i]-'a'+10);
+        else return false;
+        v=(v<<4U)|n;
+    }
+    *out=v;
+    return true;
+}
+
+static void skeleton_asset_record(const henka_skeleton_bone* b,char* text)
+{
+    const uint32_t words[SKELETON_RECORD_WORDS]={b->parent,
+        skeleton_asset_bits(b->rest.position.x),skeleton_asset_bits(b->rest.position.y),
+        skeleton_asset_bits(b->rest.position.z),skeleton_asset_bits(b->rest.rotation.x),
+        skeleton_asset_bits(b->rest.rotation.y),skeleton_asset_bits(b->rest.rotation.z),
+        skeleton_asset_bits(b->rest.rotation.w),skeleton_asset_bits(b->length)};
+    for (size_t i=0U;i<SKELETON_RECORD_WORDS;++i) skeleton_asset_hex(text+i*8U,words[i]);
+    text[SKELETON_RECORD_BYTES-1U]='\0';
+}
+
+static bool skeleton_asset_parse(const char* text,henka_skeleton_bone* b)
+{
+    if (!text || strlen(text)!=SKELETON_RECORD_BYTES-1U) return false;
+    uint32_t words[SKELETON_RECORD_WORDS];
+    for (size_t i=0U;i<SKELETON_RECORD_WORDS;++i)
+        if (!skeleton_asset_unhex(text+i*8U,&words[i])) return false;
+    b->parent=words[0];
+    b->rest=henka_transform_identity();
+    b->rest.position=(henka_vec3){skeleton_asset_float(words[1]),
+        skeleton_asset_float(words[2]),skeleton_asset_float(words[3])};
+    b->rest.rotation=(henka_quat){skeleton_asset_float(words[4]),
+        skeleton_asset_float(words[5]),skeleton_asset_float(words[6]),skeleton_asset_float(words[7])};
+    b->length=skeleton_asset_float(words[8]);
+    return true;
+}
+
+static bool skeleton_asset_key(char* out,size_t capacity,size_t i,const char* suffix)
+{
+    const int n=snprintf(out,capacity,"skeleton.bone.%zu.%s",i,suffix);
+    return n>0 && (size_t)n<capacity;
+}
+
+henka_result henka_skeleton_write_settings(const henka_skeleton* s,henka_settings* settings)
+{
+    if (!settings || !skeleton_asset_platform() || !henka_skeleton_validate(s) || !s->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_skeleton_palette palette;
+    henka_result r=henka_skeleton_evaluate(s,NULL,&palette);
+    if (r!=HENKA_SUCCESS) return r;
+    char count[9];
+    skeleton_asset_hex(count,(uint32_t)s->count);count[8]='\0';
+    r=henka_settings_set_string(settings,"skeleton.version","1");
+    if (r==HENKA_SUCCESS) r=henka_settings_set_string(settings,"skeleton.count",count);
+    for (size_t i=0U;i<s->count && r==HENKA_SUCCESS;++i)
+    {
+        char key[64],record[SKELETON_RECORD_BYTES];
+        if (!skeleton_asset_key(key,sizeof(key),i,"name")) return HENKA_ERROR_LIMIT;
+        r=henka_settings_set_string(settings,key,s->bones[i].name);
+        if (r!=HENKA_SUCCESS) break;
+        if (!skeleton_asset_key(key,sizeof(key),i,"rest")) return HENKA_ERROR_LIMIT;
+        skeleton_asset_record(&s->bones[i],record);
+        r=henka_settings_set_string(settings,key,record);
+    }
+    return r;
+}
+
+henka_result henka_skeleton_read_settings(const henka_settings* settings,henka_skeleton* out)
+{
+    if (!settings || !out || !skeleton_asset_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    const char* version=henka_settings_get_string(settings,"skeleton.version",NULL);
+    const char* count=henka_settings_get_string(settings,"skeleton.count",NULL);
+    uint32_t n;
+    if (!version || strcmp(version,"1")!=0 || !count || strlen(count)!=8U ||
+        !skeleton_asset_unhex(count,&n) || !n || n>HENKA_SKELETON_MAX_BONES)
+        return HENKA_ERROR_ASSET_SOURCE;
+    henka_skeleton candidate={0};
+    candidate.count=n;
+    for (size_t i=0U;i<candidate.count;++i)
+    {
+        char key[64];
+        if (!skeleton_asset_key(key,sizeof(key),i,"name")) return HENKA_ERROR_LIMIT;
+        const char* name=henka_settings_get_string(settings,key,NULL);
+        if (!name || strlen(name)>=HENKA_SKELETON_NAME_BYTES) return HENKA_ERROR_ASSET_SOURCE;
+        memcpy(candidate.bones[i].name,name,strlen(name)+1U);
+        if (!skeleton_asset_key(key,sizeof(key),i,"rest")) return HENKA_ERROR_LIMIT;
+        if (!skeleton_asset_parse(henka_settings_get_string(settings,key,NULL),&candidate.bones[i]))
+            return HENKA_ERROR_ASSET_SOURCE;
+    }
+    henka_skeleton_palette palette;
+    if (henka_skeleton_evaluate(&candidate,NULL,&palette)!=HENKA_SUCCESS)
+        return HENKA_ERROR_ASSET_SOURCE;
+    *out=candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeleton_save_file(const henka_skeleton* s,const char* path)
+{
+    if (!path || !path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result r=henka_settings_create(&settings);
+    if (r==HENKA_SUCCESS) r=henka_skeleton_write_settings(s,settings);
+    if (r==HENKA_SUCCESS) r=henka_settings_save_file(settings,path);
+    henka_settings_destroy(settings);
+    return r;
+}
+
+henka_result henka_skeleton_load_file(const char* path,henka_skeleton* out)
+{
+    if (!path || !path[0] || !out) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result r=henka_settings_create(&settings);
+    if (r==HENKA_SUCCESS) r=henka_settings_load_file(settings,path);
+    if (r==HENKA_SUCCESS) r=henka_skeleton_read_settings(settings,out);
+    henka_settings_destroy(settings);
+    return r;
+}
