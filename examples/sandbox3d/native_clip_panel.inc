@@ -45,6 +45,7 @@ static void sandbox3d_clip_seek(sandbox3d_state* state,sandbox3d_authoring_objec
 static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* state,
     henka_ui_rect viewport)
 {
+    if (state->native_rig_drag_active) return;
     sandbox3d_authoring_object* object=state->authoring_object;
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
     if (!rig || !rig->count) return;
