@@ -170,6 +170,62 @@ static void henka_test_scene_revision_exhaustion(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_scene_deep_hierarchy(void)
+{
+    henka_scene* scene;
+    henka_scene* clone;
+    henka_entity root;
+    henka_entity leaf;
+    henka_transform transform = henka_transform_identity();
+    henka_transform observed;
+    uint64_t revision;
+    size_t index;
+    const size_t depth = 600U;
+
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    root = henka_scene_create_entity_named(scene, "Deep root");
+    HENKA_TEST_ASSERT(root != HENKA_INVALID_ENTITY);
+    leaf = root;
+    transform.position.x = 1.0f;
+    for (index = 1U; index < depth; ++index)
+    {
+        const henka_entity child = henka_scene_create_entity_named(scene, "Deep child");
+        HENKA_TEST_ASSERT(child != HENKA_INVALID_ENTITY);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_local_transform(
+            scene, child, transform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_parent(
+            scene, child, leaf, HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+        leaf = child;
+    }
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, leaf, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(observed.position.x, 599.0f, 0.0001f);
+    revision = henka_scene_get_render_revision(scene);
+    transform.position.x = 2.0f;
+    henka_memory_test_fail_after(0U);
+    {
+        const henka_result result = henka_scene_set_entity_transform(scene, root, transform);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(result == HENKA_ERROR_OUT_OF_MEMORY);
+    }
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, leaf, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(observed.position.x, 599.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, root, transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, leaf, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(observed.position.x, 601.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(
+        scene, root, leaf, HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_scene_clone(scene, &clone) == HENKA_SUCCESS);
+    transform.position.x = 3.0f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(clone, root, transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(clone, leaf, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(observed.position.x, 602.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, leaf, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(observed.position.x, 601.0f, 0.0001f);
+    henka_scene_destroy(clone);
+    henka_scene_destroy(scene);
+}
+
 static void henka_test_scene_hierarchy(void)
 {
     henka_scene* scene;
@@ -3170,6 +3226,7 @@ void henka_test_scene(void)
     henka_test_scene_capacity_growth();
     henka_test_scene_revision_exhaustion();
     henka_test_scene_hierarchy();
+    henka_test_scene_deep_hierarchy();
     henka_test_scene_child_enumeration();
     henka_test_prefab_snapshot_and_transaction();
     henka_test_presentation_update_compatibility();
