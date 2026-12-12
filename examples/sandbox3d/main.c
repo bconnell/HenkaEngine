@@ -529,6 +529,16 @@ typedef struct sandbox3d_state
     char native_authoring_loop_cut_factor[16];
     char native_authoring_loop_cut_cuts[16];
     char native_authoring_edge_slide_factor[16];
+    bool native_modifier_expanded;
+    bool native_modifier_weld;
+    henka_entity native_modifier_owner;
+    uint64_t native_modifier_revision;
+    henka_authoring_modifier_type native_modifier_type;
+    henka_authoring_modifier_axis native_modifier_axis;
+    char native_modifier_amount[24];
+    char native_modifier_copies[16];
+    henka_authoring_modifier native_modifiers[HENKA_AUTHORING_MAX_MODIFIERS];
+    size_t native_modifier_count;
     char native_authoring_edge_split_factor[16];
     char native_authoring_vertex_smooth_factor[16];
     char native_authoring_extrude_amount[16];
@@ -33857,6 +33867,8 @@ static void sandbox3d_draw_game_authoring_scene_controls(
     }
 }
 
+#include "native_modifier_panel.inc"
+
 static void sandbox3d_draw_object_details_panel(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -35977,6 +35989,7 @@ details_group_authoring:
                 "%s (%zu selected)",
                 selection_label,
                 selected_component_count);
+            sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
             if (sandbox3d_details_flow_reserve_row(
                     state,
                     flow_desc.bounds,
@@ -37962,6 +37975,7 @@ details_group_authoring:
             }
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)
             {
@@ -39322,6 +39336,7 @@ details_group_authoring:
             }
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)
             {
