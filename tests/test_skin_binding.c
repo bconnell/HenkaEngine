@@ -448,7 +448,59 @@ static bool test_nearest_selection_order(void)
     return true;
 }
 
+static bool test_sparse_dab_atomicity(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_skin_binding* binding=NULL;
+    henka_authoring_vertex_id ids[3];
+    henka_skin_weights before[3],actual;
+    CHECK(make_skeleton(&rig,3U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,3U,&binding)==HENKA_SUCCESS);
+    for (size_t i=0U;i<3U;++i)
+        CHECK(henka_skin_binding_get_weights(binding,ids[i],&before[i])==HENKA_SUCCESS);
+    const size_t block_bytes=henka_skin_binding_get_weight_history_info(binding).influence_block_bytes;
+    const size_t allocations=henka_memory_get_allocation_count();
+    size_t changed=0U;
+    henka_skin_brush brush={{100,0,0},0.5f,1.0f,1.0f,2U};
+    /* No affected vertex means no temporary row or transaction allocation. */
+    henka_memory_test_fail_after(0U);
+    henka_result r=henka_skin_binding_paint(binding,&brush,&changed);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_SUCCESS && changed==0U);
+    brush.center=(henka_vec3){0,0,0};brush.radius=10.0f;
+    /* First changed row and its metadata succeed; the second row fails. */
+    henka_memory_test_fail_after(2U);
+    r=henka_skin_binding_paint(binding,&brush,&changed);
+    henka_memory_test_disable_failures();
+    CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && changed==0U);
+    CHECK(henka_memory_get_allocation_count()==allocations);
+    CHECK(henka_skin_binding_get_weight_history_info(binding).influence_block_bytes==block_bytes);
+    for (size_t i=0U;i<3U;++i)
+    {
+        CHECK(henka_skin_binding_get_weights(binding,ids[i],&actual)==HENKA_SUCCESS);
+        CHECK(actual.count==before[i].count && actual.influences==before[i].influences);
+    }
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_paint(binding,&brush,&changed)==HENKA_SUCCESS && changed==3U);
+    CHECK(henka_skin_binding_commit_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_undo_weights(binding)==HENKA_SUCCESS);
+    for (size_t i=0U;i<3U;++i)
+    {
+        CHECK(henka_skin_binding_get_weights(binding,ids[i],&actual)==HENKA_SUCCESS);
+        CHECK(actual.count==before[i].count && actual.influences==before[i].influences);
+    }
+    CHECK(henka_skin_binding_redo_weights(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_get_weights(binding,ids[0],&actual)==HENKA_SUCCESS);
+    CHECK(actual.count==1U && actual.influences[0].bone==2U && actual.influences[0].weight==1.0f);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
-    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_nearest_selection_order() && test_sparse_dab_atomicity()?EXIT_SUCCESS:EXIT_FAILURE;
 }
