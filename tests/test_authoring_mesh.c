@@ -20,6 +20,7 @@
 #include <henka/persistence.h>
 
 #include "../engine/src/core/memory_internal.h"
+#include "../engine/src/mesh/authoring_mesh_stream.h"
 
 /* Red-test seam for the next bounded modeling operation.  The public
  * declaration is added only after this test proves the current API is
@@ -16986,6 +16987,69 @@ cleanup:
     return ok ? 1 : fail(stage);
 }
 
+static bool test_expandable_material_tables(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={3U,3U,1U,3U};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_mesh* loaded=NULL;
+    FILE* file=NULL;
+    bool ok=henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS;
+    /* Workload exceeds both former product quotas. Regions need not
+     * correspond to currently authored faces. */
+    const uint32_t workload=65538U;
+    for (uint32_t i=1U;ok && i<=workload;++i)
+    {
+        henka_authoring_material_slot_id slot=HENKA_AUTHORING_INVALID_ID;
+        ok=henka_authoring_mesh_add_material_slot(mesh,"materials/example.material",&slot)==HENKA_SUCCESS &&
+            slot==i && henka_authoring_mesh_set_region_material_slot(mesh,i,slot)==HENKA_SUCCESS;
+    }
+    if (ok) ok=henka_authoring_mesh_validate(mesh) &&
+        henka_authoring_mesh_get_material_slot_count(mesh)==(size_t)workload+1U;
+    if (ok)
+    {
+        henka_authoring_material_slot_id denied=HENKA_AUTHORING_INVALID_ID;
+        henka_memory_test_fail_after(0U);
+        const henka_result result=henka_authoring_mesh_add_material_slot(mesh,"materials/denied.material",&denied);
+        henka_memory_test_disable_failures();
+        ok=result==HENKA_ERROR_OUT_OF_MEMORY && denied==HENKA_AUTHORING_INVALID_ID &&
+            henka_authoring_mesh_get_material_slot_count(mesh)==(size_t)workload+1U;
+    }
+    if (ok) {file=tmpfile();ok=file!=NULL;}
+    if (ok) ok=henka_authoring_mesh_write_stream(mesh,file)==HENKA_SUCCESS &&
+        fflush(file)==0 && fseek(file,0L,SEEK_SET)==0 &&
+        henka_authoring_mesh_read_stream_new(file,true,&loaded)==HENKA_SUCCESS;
+    henka_authoring_material_slot_id actual=HENKA_AUTHORING_INVALID_ID;
+    if (ok) ok=henka_authoring_mesh_validate(loaded) &&
+        henka_authoring_mesh_get_material_slot_count(loaded)==(size_t)workload+1U &&
+        henka_authoring_mesh_get_region_material_slot(loaded,workload,&actual)==HENKA_SUCCESS &&
+        actual==workload;
+    if (file && fclose(file)!=0) ok=false;
+    file=NULL;
+    henka_authoring_mesh_destroy(loaded);loaded=NULL;
+    /* A hostile declaration must not cause a huge table allocation. */
+    if (ok) {file=tmpfile();ok=file!=NULL;}
+    if (ok) ok=fwrite("HAMS",4U,1U,file)==1U && test_write_u32(file,8U) &&
+        test_write_u32(file,3U) && test_write_u32(file,3U) &&
+        test_write_u32(file,1U) && test_write_u32(file,3U) &&
+        test_write_u32(file,0U) && test_write_u32(file,0U) && test_write_u32(file,0U) &&
+        test_write_u32(file,1U) && test_write_u32(file,1U) && test_write_u32(file,1U) &&
+        test_write_u32(file,UINT32_MAX) && test_write_u32(file,UINT32_MAX) &&
+        test_write_u32(file,UINT32_MAX) && fflush(file)==0 && fseek(file,0L,SEEK_SET)==0;
+    if (ok)
+    {
+        henka_memory_test_fail_larger_than(4096U);
+        const henka_result result=henka_authoring_mesh_read_stream_new(file,true,&loaded);
+        henka_memory_test_disable_failures();
+        ok=result==HENKA_ERROR_INVALID_ARGUMENT && loaded==NULL;
+    }
+    if (file && fclose(file)!=0) ok=false;
+    henka_authoring_mesh_destroy(loaded);
+    henka_authoring_mesh_destroy(mesh);
+    return (ok && henka_memory_get_allocation_count()==baseline) ||
+        fail("expandable material tables and hostile declarations");
+}
+
 static bool test_hams_v7_loads_with_implicit_default_material_slot(void)
 {
     const char* path = "build/test_tmp/material_region_bindings_legacy_v7.hams";
@@ -17273,6 +17337,7 @@ int main(void)
         test_loose_component_representation_and_persistence() &&
         test_hams_loose_topology_versioning() &&
         test_material_region_bindings_roundtrip_and_history() &&
+        test_expandable_material_tables() &&
         test_hams_v7_loads_with_implicit_default_material_slot() &&
         test_render_sections_follow_material_slot_bindings() ? 0 : 1;
 }

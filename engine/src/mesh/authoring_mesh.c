@@ -29,7 +29,6 @@
 #define HENKA_AUTHORING_MESH_LEGACY_FILE_VERSION_V7 7U
 #define HENKA_AUTHORING_MESH_LEGACY_MAX_FACE_CORNERS 32U
 #define HENKA_AUTHORING_TEMP_BASENAME_CAPACITY 32U
-#define HENKA_AUTHORING_MESH_HARD_MAX_MATERIAL_SLOTS 65537U
 
 #ifdef _WIN32
 static volatile LONG g_authoring_save_sequence = 0L;
@@ -258,17 +257,9 @@ static bool authoring_material_reserve(
     {
         return true;
     }
-    new_capacity = *inout_capacity == 0U ? 4U : *inout_capacity;
-    while (new_capacity < required_count)
-    {
-        if (new_capacity > SIZE_MAX / 2U)
-        {
-            new_capacity = required_count;
-            break;
-        }
-        new_capacity *= 2U;
-    }
-    if (!henka_checked_size_multiply(new_capacity, element_size, &allocation_size))
+    if (!henka_checked_array_capacity(*inout_capacity, required_count, 4U,
+            element_size, UINT32_MAX, &new_capacity) ||
+        !henka_checked_size_multiply(new_capacity, element_size, &allocation_size))
     {
         return false;
     }
@@ -1471,14 +1462,15 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         mesh->face_lookup_capacity == 0U || mesh->next_vertex_id == 0U ||
         mesh->next_edge_id == 0U || mesh->next_face_id == 0U ||
         mesh->material_slots == NULL || mesh->material_slot_count == 0U ||
-        mesh->material_slot_count > (size_t)UINT32_MAX ||
-        mesh->material_slot_count > HENKA_AUTHORING_MESH_HARD_MAX_MATERIAL_SLOTS ||
+        mesh->material_slot_count > henka_checked_array_maximum(
+            sizeof(*mesh->material_slots), UINT32_MAX) ||
         mesh->material_slot_capacity < mesh->material_slot_count ||
         mesh->material_slots[0].id != HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID ||
         (mesh->material_slots[0].asset_path != NULL &&
             mesh->material_slots[0].asset_path[0] != '\0') ||
         mesh->next_material_slot_id == 0U ||
-        mesh->region_material_binding_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES ||
+        mesh->region_material_binding_count > henka_checked_array_maximum(
+            sizeof(*mesh->region_material_bindings), UINT32_MAX) ||
         (mesh->region_material_binding_count > 0U &&
             (mesh->region_material_bindings == NULL ||
                 mesh->region_material_binding_capacity <
@@ -2595,15 +2587,19 @@ henka_result henka_authoring_mesh_add_material_slot(
     {
         *out_slot_id = HENKA_AUTHORING_INVALID_ID;
     }
+    /* This opaque owner is validated at construction/import. Appending one
+     * material preserves existing mesh topology and table invariants. */
     if (mesh == NULL || out_slot_id == NULL ||
         !authoring_material_path_valid(material_asset_path) ||
-        !henka_authoring_mesh_validate(mesh))
+        !mesh->material_slots || !mesh->material_slot_count ||
+        mesh->material_slot_count > mesh->material_slot_capacity ||
+        mesh->next_material_slot_id != (uint32_t)mesh->material_slot_count)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     if (mesh->next_material_slot_id == HENKA_AUTHORING_INVALID_ID ||
-        mesh->material_slot_count >= HENKA_AUTHORING_MESH_HARD_MAX_MATERIAL_SLOTS ||
-        mesh->material_slot_count >= (size_t)UINT32_MAX)
+        mesh->material_slot_count >= henka_checked_array_maximum(
+            sizeof(*mesh->material_slots), UINT32_MAX))
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -2695,7 +2691,8 @@ henka_result henka_authoring_mesh_set_region_material_slot(
     size_t binding_index;
     if (mesh == NULL || material_region == HENKA_AUTHORING_INVALID_ID ||
         authoring_material_slot_index(mesh, slot_id) == SIZE_MAX ||
-        !henka_authoring_mesh_validate(mesh))
+        mesh->region_material_binding_count > mesh->region_material_binding_capacity ||
+        (mesh->region_material_binding_count && !mesh->region_material_bindings))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -2719,8 +2716,8 @@ henka_result henka_authoring_mesh_set_region_material_slot(
         mesh->region_material_bindings[binding_index].slot_id = slot_id;
         return HENKA_SUCCESS;
     }
-    if (mesh->region_material_binding_count >=
-        HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (mesh->region_material_binding_count >= henka_checked_array_maximum(
+        sizeof(*mesh->region_material_bindings), UINT32_MAX))
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -5073,23 +5070,17 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
             !authoring_read_u32(file, &region_binding_count) ||
             !authoring_read_u32(file, &next_material_slot_id) ||
             material_slot_count == 0U ||
-            material_slot_count > HENKA_AUTHORING_MESH_HARD_MAX_MATERIAL_SLOTS ||
-            region_binding_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES ||
+            (size_t)material_slot_count > henka_checked_array_maximum(
+                sizeof(*candidate->material_slots), UINT32_MAX) ||
+            (size_t)region_binding_count > henka_checked_array_maximum(
+                sizeof(*candidate->region_material_bindings), UINT32_MAX) ||
             next_material_slot_id != material_slot_count)
         {
             goto cleanup;
         }
         candidate->material_slot_count = 0U;
-        if (!authoring_material_reserve(
-                (void**)&candidate->material_slots,
-                &candidate->material_slot_capacity,
-                candidate->material_slot_count,
-                material_slot_count,
-                sizeof(*candidate->material_slots)))
-        {
-            result = HENKA_ERROR_OUT_OF_MEMORY;
-            goto cleanup;
-        }
+        /* Never reserve from the declared table count. Each complete
+         * validated record earns its own checked storage. */
         for (index = 0U; index < material_slot_count; ++index)
         {
             uint32_t slot_id;
@@ -5125,21 +5116,22 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
                     goto cleanup;
                 }
             }
+            if (!authoring_material_reserve(
+                    (void**)&candidate->material_slots,
+                    &candidate->material_slot_capacity,
+                    candidate->material_slot_count,
+                    index + 1U,
+                    sizeof(*candidate->material_slots)))
+            {
+                henka_free(asset_path);
+                result = HENKA_ERROR_OUT_OF_MEMORY;
+                goto cleanup;
+            }
             candidate->material_slots[index] =
                 (authoring_material_slot_entry){slot_id, asset_path};
             candidate->material_slot_count += 1U;
         }
         candidate->next_material_slot_id = next_material_slot_id;
-        if (!authoring_material_reserve(
-                (void**)&candidate->region_material_bindings,
-                &candidate->region_material_binding_capacity,
-                candidate->region_material_binding_count,
-                region_binding_count,
-                sizeof(*candidate->region_material_bindings)))
-        {
-            result = HENKA_ERROR_OUT_OF_MEMORY;
-            goto cleanup;
-        }
         for (index = 0U; index < region_binding_count; ++index)
         {
             uint32_t region_id;
@@ -5152,6 +5144,16 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
                     candidate->region_material_bindings[index - 1U].region_id >=
                         region_id))
             {
+                goto cleanup;
+            }
+            if (!authoring_material_reserve(
+                    (void**)&candidate->region_material_bindings,
+                    &candidate->region_material_binding_capacity,
+                    candidate->region_material_binding_count,
+                    index + 1U,
+                    sizeof(*candidate->region_material_bindings)))
+            {
+                result = HENKA_ERROR_OUT_OF_MEMORY;
                 goto cleanup;
             }
             candidate->region_material_bindings[index] =
