@@ -6,6 +6,7 @@
 #include <henka/audio.h>
 #include <henka/math.h>
 #include <henka/memory.h>
+#include <henka/resources.h>
 #include <henka/network.h>
 #include <henka/persistence.h>
 #include <henka/physics.h>
