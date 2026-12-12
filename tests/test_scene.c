@@ -2060,6 +2060,64 @@ static void henka_test_prefab_asset_persistence(void)
     henka_scene_destroy(target);
 }
 
+static void henka_test_scene_indexed_hierarchy(void)
+{
+    enum { count = 1025 };
+    henka_scene* scene = NULL;
+    henka_scene* clone = NULL;
+    henka_entity root;
+    henka_entity children[count];
+    henka_entity observed;
+    henka_entity reused;
+    henka_transform transform = henka_transform_identity();
+    size_t index;
+    size_t actual;
+    const size_t baseline = henka_memory_get_allocation_count();
+
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    root = henka_scene_create_entity(scene);
+    for (index = 0U; index < count; ++index)
+    {
+        children[index] = henka_scene_create_entity(scene);
+        HENKA_TEST_ASSERT(children[index] != HENKA_INVALID_ENTITY);
+    }
+    /* Deliberately reparent in reverse order. Enumeration stays slot ordered. */
+    for (index = count; index != 0U; --index)
+        HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene, children[index - 1U],
+            root, HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_child_count(scene, root, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == count);
+    for (index = 0U; index < count; ++index)
+    {
+        HENKA_TEST_ASSERT(henka_scene_get_entity_child_at_index(scene, root, index, &observed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(observed == children[index]);
+    }
+    henka_scene_destroy_entity(scene, children[10]);
+    reused = henka_scene_create_entity(scene);
+    HENKA_TEST_ASSERT(reused != HENKA_INVALID_ENTITY && reused != children[10]);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene, reused, root,
+        HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_child_at_index(scene, root, 10U, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(observed == reused);
+    HENKA_TEST_ASSERT(henka_scene_clone(scene, &clone) == HENKA_SUCCESS);
+    transform.position.x = 7.0f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(clone, root, transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(clone, reused, &transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.x, 7.0f, 0.0001f);
+    henka_scene_destroy_entity(clone, root);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_child_count(clone, HENKA_INVALID_ENTITY, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == count);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_child_at_index(clone, HENKA_INVALID_ENTITY, 10U, &observed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(observed == reused);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(clone, reused, &transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.x, 7.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_child_count(scene, root, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == count);
+    henka_scene_destroy(clone);
+    henka_scene_destroy(scene);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
 static void henka_test_scene_child_enumeration(void)
 {
     henka_scene* scene;
@@ -3228,6 +3286,7 @@ void henka_test_scene(void)
     henka_test_scene_hierarchy();
     henka_test_scene_deep_hierarchy();
     henka_test_scene_child_enumeration();
+    henka_test_scene_indexed_hierarchy();
     henka_test_prefab_snapshot_and_transaction();
     henka_test_presentation_update_compatibility();
     henka_test_prefab_instance_mapping();
