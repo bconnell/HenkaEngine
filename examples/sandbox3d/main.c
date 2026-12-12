@@ -530,6 +530,7 @@ typedef struct sandbox3d_state
     char native_authoring_loop_cut_cuts[16];
     char native_authoring_edge_slide_factor[16];
     bool native_modifier_expanded;
+    bool native_uv_atlas_expanded;
     bool native_modifier_weld;
     henka_entity native_modifier_owner;
     uint64_t native_modifier_revision;
@@ -33872,6 +33873,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
 }
 
 #include "native_modifier_panel.inc"
+#include "native_uv_atlas_panel.inc"
 
 static void sandbox3d_draw_object_details_panel(
     henka_engine* engine,
@@ -35994,6 +35996,8 @@ details_group_authoring:
                 selection_label,
                 selected_component_count);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
+            if (selection_mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
+                sandbox3d_draw_native_uv_atlas(state,flow_desc.bounds);
             if (sandbox3d_details_flow_reserve_row(
                     state,
                     flow_desc.bounds,
