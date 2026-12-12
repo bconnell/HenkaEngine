@@ -5322,6 +5322,59 @@ static void henka_test_sandbox3d_modeling_operator_face_region_extrude(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_auto_uv_preview(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka automatic UV atlas regression";
+    config.window_width=320;config.window_height=240;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    sandbox3d_modeling_operator_session session={0};
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Auto UV source");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create_box(
+        &(henka_authoring_mesh_desc){32U,64U,32U,8U},2,2,2,&source)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
+        engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    henka_authoring_face_id face;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_id_at(source,0,&face)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,face,false)==HENKA_SUCCESS);
+    const henka_vec2 original=henka_authoring_mesh_get_face(source,face)->uvs[0];
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_begin(
+        &session,object,SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_preview(&session,0.01f,false,false)==HENKA_SUCCESS);
+    const henka_authoring_mesh* visible=sandbox3d_authoring_object_get_display_mesh(object);
+    const henka_authoring_mesh* committed=sandbox3d_authoring_object_get_mesh(object);
+    HENKA_TEST_ASSERT(visible!=committed);
+    const henka_vec2 preview=henka_authoring_mesh_get_face(visible,face)->uvs[0];
+    HENKA_TEST_ASSERT(preview.x>0 && preview.x<1 && preview.y>0 && preview.y<1);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(committed,face)->uvs[0].x==original.x);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_cancel(&session)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_display_mesh(object)==
+        sandbox3d_authoring_object_get_mesh(object));
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_begin(
+        &session,object,SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_preview(&session,0.01f,false,false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_commit(&session)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==preview.x);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==original.x);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object),face)->uvs[0].x==preview.x);
+    sandbox3d_authoring_object_destroy(object);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_modifier_stack_preview(void)
 {
     henka_engine_config config={0};
@@ -13534,6 +13587,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modeling_operator_face_region_extrude();
     henka_test_sandbox3d_modeling_operator_face_region_preview();
     henka_test_sandbox3d_modifier_stack_preview();
+    henka_test_sandbox3d_auto_uv_preview();
     henka_test_sandbox3d_modeling_operator_uv_face_workflow();
     henka_test_sandbox3d_modeling_operator_uv_island_workflow();
     henka_test_sandbox3d_modeling_operator_uv_global_workflow();
