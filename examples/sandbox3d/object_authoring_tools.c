@@ -53,7 +53,9 @@ struct sandbox3d_authoring_object
     henka_skin_binding* skin_binding;
     uint64_t skin_bind_revision;
     henka_skeleton_pose skin_preview_pose;
-    henka_skeletal_clip* animation_clips[SANDBOX3D_CHARACTER_CLIP_SLOTS];
+    henka_skeletal_clip** animation_clips;
+    size_t animation_slot_count;
+    size_t animation_slot_capacity;
     size_t animation_slot;
     henka_skeletal_player animation_player;
     double animation_fraction_ms;
@@ -2216,6 +2218,15 @@ static henka_result sandbox3d_authoring_object_create_from_owned_mesh(
     object->mesh = mesh;
     object->geometry_revision = 1U;
     object->history_steps = history_steps;
+    /* Initial convenience slots are not a capacity limit. */
+    object->animation_clips = henka_calloc(8U, sizeof(*object->animation_clips));
+    if (object->animation_clips == NULL)
+    {
+        sandbox3d_authoring_object_destroy(object);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    object->animation_slot_count = 8U;
+    object->animation_slot_capacity = 8U;
     /* New authoring objects enter object-selection state. Component overlays
      * are opt-in after the user picks a vertex, edge, or face; seeding face 1
      * here hid the real logical-object silhouette immediately after import. */
@@ -2572,8 +2583,9 @@ void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object)
             }
         }
     }
-    for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+    for (size_t i=0U;i<object->animation_slot_count;++i)
         henka_skeletal_clip_destroy(object->animation_clips[i]);
+    henka_free(object->animation_clips);
     henka_skin_binding_destroy(object->skin_binding);
     henka_mesh_destroy(object->render_mesh);
     henka_authoring_mesh_history_destroy(object->history);
@@ -2880,7 +2892,7 @@ henka_result sandbox3d_authoring_object_set_rig(sandbox3d_authoring_object* obje
 {
     if (!object || !henka_skeleton_validate(skeleton)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (object->preview_active || object->skin_binding) return HENKA_ERROR_INVALID_STATE;
-    for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+    for (size_t i=0U;i<object->animation_slot_count;++i)
         if (object->animation_clips[i] && !henka_skeletal_rigs_match(skeleton,
             henka_skeletal_clip_get_skeleton(object->animation_clips[i]))) return HENKA_ERROR_INVALID_STATE;
     if (skeleton->count)
@@ -3143,15 +3155,43 @@ static void sandbox3d_animation_reset_player(sandbox3d_authoring_object* object)
     object->animation_fraction_ms=0.0;
 }
 
+size_t sandbox3d_authoring_object_get_clip_slot_count(const sandbox3d_authoring_object* object)
+{
+    return object ? object->animation_slot_count : 0U;
+}
+
+henka_result sandbox3d_authoring_object_append_clip_slot(sandbox3d_authoring_object* object)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_animation_editable(object)) return HENKA_ERROR_INVALID_STATE;
+    const size_t maximum = SIZE_MAX / sizeof(*object->animation_clips);
+    if (object->animation_slot_count >= maximum) return HENKA_ERROR_LIMIT;
+    if (object->animation_slot_count == object->animation_slot_capacity)
+    {
+        const size_t old = object->animation_slot_capacity;
+        const size_t capacity = old > maximum / 2U ? maximum : old * 2U;
+        size_t bytes;
+        if (capacity <= old || !henka_checked_size_multiply(
+                capacity, sizeof(*object->animation_clips), &bytes))
+            return HENKA_ERROR_LIMIT;
+        henka_skeletal_clip** next = henka_realloc(object->animation_clips, bytes);
+        if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+        object->animation_clips = next;
+        object->animation_slot_capacity = capacity;
+    }
+    object->animation_clips[object->animation_slot_count++] = NULL;
+    return HENKA_SUCCESS;
+}
+
 size_t sandbox3d_authoring_object_get_clip_slot(const sandbox3d_authoring_object* object)
 {return object?object->animation_slot:0U;}
 
 const henka_skeletal_clip* sandbox3d_authoring_object_get_clip_at(const sandbox3d_authoring_object* object,size_t slot)
-{return object && slot<SANDBOX3D_CHARACTER_CLIP_SLOTS?object->animation_clips[slot]:NULL;}
+{return object && slot<object->animation_slot_count?object->animation_clips[slot]:NULL;}
 
 henka_result sandbox3d_authoring_object_select_clip_slot(sandbox3d_authoring_object* object,size_t slot)
 {
-    if (!object || slot>=SANDBOX3D_CHARACTER_CLIP_SLOTS) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!object || slot>=object->animation_slot_count) return HENKA_ERROR_INVALID_ARGUMENT;
     if (slot==object->animation_slot) return HENKA_SUCCESS;
     if (!sandbox3d_animation_editable(object)) return HENKA_ERROR_INVALID_STATE;
     if (object->preview_is_skin)
@@ -3283,7 +3323,7 @@ henka_result sandbox3d_authoring_object_start_animation(sandbox3d_authoring_obje
 henka_result sandbox3d_authoring_object_crossfade_clip(sandbox3d_authoring_object* object,
     size_t target,henka_skeletal_playback mode,uint64_t tick,uint64_t fade_duration)
 {
-    if (!object || target>=SANDBOX3D_CHARACTER_CLIP_SLOTS || !fade_duration)
+    if (!object || target>=object->animation_slot_count || !fade_duration)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (!object->preview_is_skin || !object->animation_player.active ||
         object->animation_player.incoming || !sandbox3d_authoring_object_skin_binding_is_current(object))
@@ -3335,7 +3375,7 @@ henka_result sandbox3d_authoring_object_tick_animation(sandbox3d_authoring_objec
     {
         object->animation_player=candidate;
         object->animation_fraction_ms=total-(double)elapsed;
-        for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+        for (size_t i=0U;i<object->animation_slot_count;++i)
             if (object->animation_clips[i]==candidate.active)
             {object->animation_slot=i;break;}
     }
