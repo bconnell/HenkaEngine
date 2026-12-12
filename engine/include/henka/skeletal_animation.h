@@ -3,7 +3,6 @@
 
 #include <henka/skeleton.h>
 
-#define HENKA_SKELETAL_CLIP_MAX_KEYS 2048U
 #define HENKA_SKELETAL_TICKS_PER_SECOND 1000U
 
 typedef struct henka_skeletal_clip henka_skeletal_clip;
@@ -40,6 +39,12 @@ void henka_skeletal_clip_destroy(henka_skeletal_clip* clip);
 const henka_skeleton* henka_skeletal_clip_get_skeleton(const henka_skeletal_clip* clip);
 uint32_t henka_skeletal_clip_get_duration(const henka_skeletal_clip* clip);
 size_t henka_skeletal_clip_get_key_count(const henka_skeletal_clip* clip);
+/* Sorted half-open track interval and lower-bound search, independent of the
+ * number of keys on the track. Empty tracks return equal endpoints. */
+henka_result henka_skeletal_clip_get_track_range(const henka_skeletal_clip* clip,
+    uint32_t bone,size_t* first,size_t* end);
+henka_result henka_skeletal_clip_lower_bound(const henka_skeletal_clip* clip,
+    uint32_t bone,uint32_t tick,size_t* index);
 henka_result henka_skeletal_clip_get_key(const henka_skeletal_clip* clip,size_t index,henka_skeletal_key* out);
 henka_result henka_skeletal_clip_set_duration(henka_skeletal_clip* clip,uint32_t duration);
 /* Insert or replace one bone/tick key atomically. */
