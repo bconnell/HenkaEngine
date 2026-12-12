@@ -14,6 +14,7 @@
 #include <henka/skeleton.h>
 #include <henka/skeleton_asset.h>
 #include <henka/skeletal_animation.h>
+#include <henka/skeletal_player.h>
 #include <henka/skeletal_clip_asset.h>
 #include <henka/skin_binding.h>
 #include <henka/terrain.h>
