@@ -5605,6 +5605,17 @@ static void henka_test_sandbox3d_rig_weight_authoring(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_ray(object,miss,10.0f,&brush,&changed)==HENKA_ERROR_UNKNOWN && changed==0U);
     HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(weights.count==1U && weights.bone[0]==1U && weights.weight[0]==1.0f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo_weights(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS &&
+        weights.count==1U && weights.bone[0]==0U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo_weights(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_begin_weight_edit(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_skin_weights(object,selected,&root_weight)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_unbind_skin(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_finish_weight_edit(object,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS &&
+        weights.count==1U && weights.bone[0]==1U);
     henka_skeleton_pose pose;
     HENKA_TEST_ASSERT(henka_skeleton_rest_pose(&rig,&pose)==HENKA_SUCCESS);
     pose.local[1].position.y+=0.5f;
