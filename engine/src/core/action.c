@@ -158,11 +158,12 @@ static henka_result henka_action_ensure_default_transform_capacity(henka_action_
     }
 
     if (!henka_checked_size_add(context->default_transform_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             context->default_transform_capacity,
             required,
             8U,
-            HENKA_MAX_SCENE_ENTITIES,
+            sizeof(*records),
+            SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*records), &allocation_size))
     {
