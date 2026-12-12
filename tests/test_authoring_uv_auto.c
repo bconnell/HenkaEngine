@@ -272,6 +272,11 @@ static bool test_uv_component_moves(void)
     CHECK(henka_authoring_mesh_add_face(mesh,b,3U,0U,true,&second)==HENKA_SUCCESS);
     CHECK(clear_chart_edges(mesh));
     size_t moved=0U;
+    /* Nearly equal UVs belong to the same welded fan. Their final target
+     * must be bit-identical, not independently rounded. */
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,second,0U,
+        (henka_vec2){0.00005f,0})==HENKA_SUCCESS);
+    CHECK(!henka_authoring_mesh_faces_share_uv_seam(mesh,first,second));
     CHECK(henka_authoring_mesh_move_uv_component(mesh,first,0U,false,false,
         (henka_vec2){0.125f,0.25f},&moved)==HENKA_SUCCESS && moved==2U);
     CHECK(henka_authoring_mesh_get_face(mesh,first)->uvs[0].x==0.125f);
