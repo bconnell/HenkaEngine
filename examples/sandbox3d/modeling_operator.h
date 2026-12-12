@@ -168,6 +168,11 @@ typedef struct sandbox3d_modeling_operator_session
     sandbox3d_authoring_pivot_mode transform_pivot_mode;
     sandbox3d_authoring_orientation_mode transform_orientation_mode;
     bool transform_configured;
+    bool uv_affine_configured;
+    henka_vec2 uv_affine_scale;
+    henka_vec2 uv_affine_pivot;
+    henka_vec2 uv_affine_translation;
+    float uv_affine_radians;
     size_t proportional_ring_count;
     henka_vec3 loose_vertex_position;
     henka_vec2 loose_vertex_uv;
@@ -230,6 +235,10 @@ henka_result sandbox3d_modeling_operator_set_transform(
     float radians,
     sandbox3d_authoring_pivot_mode pivot_mode,
     sandbox3d_authoring_orientation_mode orientation_mode);
+/* Configure an exact affine preview before the first preview build. */
+henka_result sandbox3d_modeling_operator_set_uv_affine(
+    sandbox3d_modeling_operator_session* session,
+    henka_vec2 scale, float radians, henka_vec2 pivot, henka_vec2 translation);
 henka_result sandbox3d_modeling_operator_numeric_begin(
     sandbox3d_modeling_operator_session* session);
 henka_result sandbox3d_modeling_operator_numeric_append(
