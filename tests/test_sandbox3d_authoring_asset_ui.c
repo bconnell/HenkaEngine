@@ -280,19 +280,23 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRID,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TUBE,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TORUS,
-            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE};
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS};
         const sandbox3d_authoring_primitive_kind kinds[] = {
             SANDBOX3D_AUTHORING_PRIMITIVE_GRID,
             SANDBOX3D_AUTHORING_PRIMITIVE_TUBE,
             SANDBOX3D_AUTHORING_PRIMITIVE_TORUS,
-            SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE};
-        const char* names[] = {"grid","tube","torus","capsule"};
+            SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
+            SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
+            SANDBOX3D_AUTHORING_PRIMITIVE_GRASS};
+        const char* names[] = {"grid","tube","torus","capsule","tree","grass"};
         sandbox3d_authoring_asset_controller* controller=NULL;
-        henka_authoring_mesh_counts before[4];
+        henka_authoring_mesh_counts before[6];
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_create(&controller)==HENKA_SUCCESS);
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_new_asset(
             controller,engine,scene,"production_primitives")==HENKA_SUCCESS);
-        for (size_t i=0;i<4U;++i)
+        for (size_t i=0;i<6U;++i)
         {
             size_t index=SIZE_MAX;
             HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_add_primitive(controller,engine,scene,
@@ -323,8 +327,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_load(controller,engine,scene,
             "production_primitives",NULL)==HENKA_SUCCESS);
         const sandbox3d_authoring_asset_document* loaded=sandbox3d_authoring_asset_controller_get_document(controller);
-        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(loaded)==4U);
-        for (size_t i=0;i<4U;++i)
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(loaded)==6U);
+        for (size_t i=0;i<6U;++i)
         {
             sandbox3d_authoring_object* part=sandbox3d_authoring_asset_document_get_part(
                 (sandbox3d_authoring_asset_document*)loaded,i);
