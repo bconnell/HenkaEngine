@@ -6044,6 +6044,9 @@ static henka_result sandbox3d_replace_scene_document(
         else
         {
             memcpy(candidate_gizmo_state, state, sizeof(*candidate_gizmo_state));
+            /* Temporary rendering state does not own the live drag pose. */
+            candidate_gizmo_state->native_rig_drag_baseline=(henka_skeleton_pose){0};
+            candidate_gizmo_state->native_rig_drag_active=false;
             candidate_gizmo_state->scene = candidate_scene;
             candidate_gizmo_state->camera = candidate_camera;
             candidate_gizmo_state->gizmo_render.axis_mesh = NULL;
@@ -6158,6 +6161,7 @@ static henka_result sandbox3d_replace_scene_document(
     state->hierarchy_parent_picker_open = false;
     state->hierarchy_parent_picker_child = HENKA_INVALID_ENTITY;
     state->native_rig_drag_active=false;
+    henka_skeleton_pose_destroy(&state->native_rig_drag_baseline);
     state->native_rig_drag_scene=NULL;
     state->gizmo.drag.dragging = false;
     state->gizmo.drag.target_entity = HENKA_INVALID_ENTITY;
@@ -9265,40 +9269,41 @@ typedef struct sandbox3d_projected_bone
     bool visible;
 } sandbox3d_projected_bone;
 
-static size_t sandbox3d_project_rig(const sandbox3d_state* state,henka_viewport viewport,
-    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES])
+static bool sandbox3d_prepare_rig_projection(const sandbox3d_state* state,henka_viewport viewport,
+    henka_skeleton_segments* segments,henka_transform* world)
 {
-    if (!sandbox3d_rig_viewport_active(state) || !henka_viewport_is_valid(viewport)) return 0U;
+    if (!sandbox3d_rig_viewport_active(state) || !henka_viewport_is_valid(viewport)) return false;
     const sandbox3d_authoring_object* object=state->authoring_object;
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
-    henka_skeleton_pose pose;
-    const bool posed=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS;
-    henka_skeleton_segments segments;
-    henka_transform world;
-    if (henka_skeleton_evaluate_segments(rig,posed?&pose:NULL,&segments)!=HENKA_SUCCESS ||
-        henka_scene_get_entity_world_transform(state->scene,
-            sandbox3d_authoring_object_get_entity(object),&world)!=HENKA_SUCCESS)
-        return 0U;
-    for (size_t i=0U;i<segments.count;++i)
-    {
-        projected[i]=(sandbox3d_projected_bone){0};
-        projected[i].visible=sandbox3d_project_handle_point(state,viewport,
-            sandbox3d_transform_authoring_point(world,segments.bones[i].origin),&projected[i].start) &&
-            sandbox3d_project_handle_point(state,viewport,
-            sandbox3d_transform_authoring_point(world,segments.bones[i].tip),&projected[i].end) &&
-            isfinite(projected[i].start.x) && isfinite(projected[i].start.y) &&
-            isfinite(projected[i].end.x) && isfinite(projected[i].end.y);
-    }
-    return segments.count;
+    const henka_skeleton_pose* pose=sandbox3d_authoring_object_borrow_skin_preview_pose(object);
+    if (henka_scene_get_entity_world_transform(state->scene,
+            sandbox3d_authoring_object_get_entity(object),world)!=HENKA_SUCCESS)
+        return false;
+    return henka_skeleton_evaluate_segments(rig,pose,segments)==HENKA_SUCCESS;
+}
+
+static sandbox3d_projected_bone sandbox3d_project_rig_bone(const sandbox3d_state* state,
+    henka_viewport viewport,henka_transform world,henka_skeleton_segment segment)
+{
+    sandbox3d_projected_bone projected={0};
+    projected.visible=sandbox3d_project_handle_point(state,viewport,
+        sandbox3d_transform_authoring_point(world,segment.origin),&projected.start) &&
+        sandbox3d_project_handle_point(state,viewport,
+        sandbox3d_transform_authoring_point(world,segment.tip),&projected.end) &&
+        isfinite(projected.start.x) && isfinite(projected.start.y) &&
+        isfinite(projected.end.x) && isfinite(projected.end.y);
+    return projected;
 }
 
 static void sandbox3d_draw_rig_viewport(sandbox3d_state* state,henka_viewport viewport)
 {
-    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES];
-    const size_t count=sandbox3d_project_rig(state,viewport,projected);
-    for (size_t i=0U;i<count;++i)
+    henka_skeleton_segments segments={0};
+    henka_transform world;
+    if (!sandbox3d_prepare_rig_projection(state,viewport,&segments,&world)) return;
+    for (size_t i=0U;i<segments.count;++i)
     {
-        const sandbox3d_projected_bone* b=&projected[i];
+        const sandbox3d_projected_bone projected=sandbox3d_project_rig_bone(state,viewport,world,segments.bones[i]);
+        const sandbox3d_projected_bone* b=&projected;
         if (!b->visible) continue;
         const bool selected=i==state->native_rig_joint;
         const henka_vec4 color=selected?(henka_vec4){1.0f,0.76f,0.15f,1.0f}:
@@ -9311,6 +9316,7 @@ static void sandbox3d_draw_rig_viewport(sandbox3d_state* state,henka_viewport vi
         (void)sandbox3d_draw_viewport_clipped_overlay_line(state,viewport,
             (henka_vec2){b->start.x,b->start.y-radius},(henka_vec2){b->start.x,b->start.y+radius},2.0f,color);
     }
+    henka_skeleton_segments_destroy(&segments);
 }
 
 static bool sandbox3d_pick_rig_viewport(sandbox3d_state* state,henka_viewport viewport,henka_vec2 mouse)
@@ -9319,14 +9325,17 @@ static bool sandbox3d_pick_rig_viewport(sandbox3d_state* state,henka_viewport vi
     /* Consume the click in this explicit mode even when it misses. Do not
      * let a miss edit mesh components or select an unrelated scene object. */
     if (sandbox3d_authoring_object_animation_playing(state->authoring_object)) return true;
-    sandbox3d_projected_bone projected[HENKA_SKELETON_MAX_BONES];
-    const size_t count=sandbox3d_project_rig(state,viewport,projected);
+    henka_skeleton_segments segments={0};
+    henka_transform world;
+    if (!sandbox3d_prepare_rig_projection(state,viewport,&segments,&world)) return true;
+    const size_t count=segments.count;
     size_t best=count;
     double best_distance=64.0;
     for (size_t i=0U;i<count;++i)
     {
-        if (!projected[i].visible) continue;
-        henka_vec2 a=projected[i].start,b=projected[i].end;
+        const sandbox3d_projected_bone projected=sandbox3d_project_rig_bone(state,viewport,world,segments.bones[i]);
+        if (!projected.visible) continue;
+        henka_vec2 a=projected.start,b=projected.end;
         if (!sandbox3d_clip_line_to_rect(&a,&b,(henka_ui_rect){0,0,(float)viewport.width,(float)viewport.height})) continue;
         const double dx=(double)b.x-a.x,dy=(double)b.y-a.y;
         const double length2=dx*dx+dy*dy;
@@ -9338,6 +9347,7 @@ static bool sandbox3d_pick_rig_viewport(sandbox3d_state* state,henka_viewport vi
         if (distance<best_distance || (best==count && distance==best_distance))
         {best=i;best_distance=distance;}
     }
+    henka_skeleton_segments_destroy(&segments);
     if (best<count)
     {
         state->native_rig_joint=(uint32_t)best;
@@ -16364,6 +16374,8 @@ static void sandbox3d_release_owned_resources(sandbox3d_state* state)
         return;
     }
 
+    henka_skeleton_pose_destroy(&state->native_rig_drag_baseline);
+    state->native_rig_drag_active=false;
     sandbox3d_weight_stroke_clear(&state->native_skin_stroke_queue);
     state->native_skin_stroke_owner=NULL;
     state->native_skin_stroke_active=false;

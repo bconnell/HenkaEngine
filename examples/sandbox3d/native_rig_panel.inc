@@ -64,9 +64,8 @@ static void sandbox3d_rig_load_form(sandbox3d_state* state,sandbox3d_authoring_o
     else
         (void)snprintf(state->native_rig_parent,sizeof(state->native_rig_parent),"%u",(unsigned)bone->parent);
     (void)snprintf(state->native_rig_length,sizeof(state->native_rig_length),"%.9g",(double)bone->length);
-    henka_skeleton_pose pose;
-    const bool posed=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose)==HENKA_SUCCESS;
-    sandbox3d_rig_load_transform(state,posed?pose.local[state->native_rig_joint]:bone->rest);
+    const henka_skeleton_pose* pose=sandbox3d_authoring_object_borrow_skin_preview_pose(object);
+    sandbox3d_rig_load_transform(state,pose?pose->local[state->native_rig_joint]:bone->rest);
 }
 
 static bool sandbox3d_rig_read_transform(const sandbox3d_state* state,henka_transform* out)
@@ -369,12 +368,15 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     {
         if (sandbox3d_rig_button(state,viewport,"native_rig_add","Append Bone"))
         {
-            henka_skeleton candidate=*rig;
+            henka_skeleton candidate={0};
             henka_skeleton_bone bone;
             uint32_t selected=0U;
-            henka_result r=sandbox3d_rig_read_bone(state,&bone)?
-                henka_skeleton_append(&candidate,&bone,&selected):HENKA_ERROR_INVALID_ARGUMENT;
+            henka_result r=henka_skeleton_clone(rig,&candidate);
+            if (r==HENKA_SUCCESS)
+                r=sandbox3d_rig_read_bone(state,&bone)?
+                    henka_skeleton_append(&candidate,&bone,&selected):HENKA_ERROR_INVALID_ARGUMENT;
             if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+            henka_skeleton_destroy(&candidate);
             if (r==HENKA_SUCCESS) {state->native_rig_joint=selected;sandbox3d_rig_load_form(state,object);}
             sandbox3d_rig_result(state,"Append bone",r);
             return;
@@ -383,20 +385,25 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         {
             if (sandbox3d_rig_button(state,viewport,"native_rig_replace","Update Selected Bone"))
             {
-                henka_skeleton candidate=*rig;
+                henka_skeleton candidate={0};
                 henka_skeleton_bone bone;
-                henka_result r=sandbox3d_rig_read_bone(state,&bone)?
-                    henka_skeleton_replace(&candidate,state->native_rig_joint,&bone):HENKA_ERROR_INVALID_ARGUMENT;
+                henka_result r=henka_skeleton_clone(rig,&candidate);
+                if (r==HENKA_SUCCESS)
+                    r=sandbox3d_rig_read_bone(state,&bone)?
+                        henka_skeleton_replace(&candidate,state->native_rig_joint,&bone):HENKA_ERROR_INVALID_ARGUMENT;
                 if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+                henka_skeleton_destroy(&candidate);
                 if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
                 sandbox3d_rig_result(state,"Update bone",r);
                 return;
             }
             if (sandbox3d_rig_button(state,viewport,"native_rig_remove","Remove Last Bone"))
             {
-                henka_skeleton candidate=*rig;
-                henka_result r=henka_skeleton_remove_last(&candidate);
+                henka_skeleton candidate={0};
+                henka_result r=henka_skeleton_clone(rig,&candidate);
+                if (r==HENKA_SUCCESS) r=henka_skeleton_remove_last(&candidate);
                 if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&candidate);
+                henka_skeleton_destroy(&candidate);
                 if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
                 sandbox3d_rig_result(state,"Remove bone",r);
                 return;
@@ -442,9 +449,9 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
             d.effector=state->native_rig_joint;
             float degrees;
             henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
-            henka_skeleton_pose pose;
+            henka_skeleton_pose pose={0};
             henka_skeleton_ik_report report;
-            float limits[HENKA_SKELETON_MAX_BONES];
+            float* limits=NULL;
             if (sandbox3d_rig_uint(state->native_ik_root,&d.root) &&
                 sandbox3d_rig_uint(state->native_ik_iterations,&d.iterations) && d.iterations>0U &&
                 sandbox3d_sculpt_parse(state->native_ik_tolerance,&d.tolerance) && d.tolerance>0.0f &&
@@ -452,13 +459,24 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
                 sandbox3d_sculpt_parse(state->native_ik_limit,&degrees) &&
                 degrees>=0.0f && degrees<=180.0f)
             {
-                for (size_t i=0U;i<rig->count;++i) limits[i]=degrees*(HENKA_PI/180.0f);
-                d.max_rest_angle=limits;d.limit_count=rig->count;
-                r=preview?sandbox3d_authoring_object_get_skin_preview_pose(object,&pose):
-                    henka_skeleton_rest_pose(rig,&pose);
-                if (r==HENKA_SUCCESS) r=henka_skeleton_solve_ik(rig,&pose,&d,&pose,&report);
-                if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_preview_skin(object,&pose);
+                if (rig->count>SIZE_MAX/sizeof(*limits)) r=HENKA_ERROR_LIMIT;
+                else
+                {
+                    limits=henka_malloc(rig->count*sizeof(*limits));
+                    if (!limits) r=HENKA_ERROR_OUT_OF_MEMORY;
+                    else
+                    {
+                        for (size_t i=0U;i<rig->count;++i) limits[i]=degrees*(HENKA_PI/180.0f);
+                        d.max_rest_angle=limits;d.limit_count=rig->count;
+                        r=preview?sandbox3d_authoring_object_get_skin_preview_pose(object,&pose):
+                            henka_skeleton_rest_pose(rig,&pose);
+                        if (r==HENKA_SUCCESS) r=henka_skeleton_solve_ik(rig,&pose,&d,&pose,&report);
+                        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_preview_skin(object,&pose);
+                    }
+                }
             }
+            henka_free(limits);
+            henka_skeleton_pose_destroy(&pose);
             if (r==HENKA_SUCCESS)
             {
                 sandbox3d_rig_load_form(state,object);
@@ -475,12 +493,13 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     }
     if (sandbox3d_rig_button(state,viewport,"native_rig_preview","Preview Joint Pose"))
     {
-        henka_skeleton_pose pose;
+        henka_skeleton_pose pose={0};
         henka_result r=preview?sandbox3d_authoring_object_get_skin_preview_pose(object,&pose):
             henka_skeleton_rest_pose(rig,&pose);
         if (r==HENKA_SUCCESS &&
             !sandbox3d_rig_read_transform(state,&pose.local[state->native_rig_joint])) r=HENKA_ERROR_INVALID_ARGUMENT;
         if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_preview_skin(object,&pose);
+        henka_skeleton_pose_destroy(&pose);
         sandbox3d_rig_result(state,"Pose preview",r);
         return;
     }
@@ -488,13 +507,14 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     {
         if (sandbox3d_rig_button(state,viewport,"native_rig_reset_joint","Reset Selected Joint to Rest"))
         {
-            henka_skeleton_pose pose;
+            henka_skeleton_pose pose={0};
             henka_result r=sandbox3d_authoring_object_get_skin_preview_pose(object,&pose);
             if (r==HENKA_SUCCESS)
             {
                 pose.local[state->native_rig_joint]=rig->bones[state->native_rig_joint].rest;
                 r=sandbox3d_authoring_object_preview_skin(object,&pose);
             }
+            henka_skeleton_pose_destroy(&pose);
             if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
             sandbox3d_rig_result(state,"Reset joint",r);
         }

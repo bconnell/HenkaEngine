@@ -210,6 +210,10 @@ henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_objec
 henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
     henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
 bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);
+/* Borrowed read-only pose, valid until object mutation or destruction. */
+const henka_skeleton_pose* sandbox3d_authoring_object_borrow_skin_preview_pose(
+    const sandbox3d_authoring_object* object);
+/* Deep copy into an initialized owning pose; failure preserves output. */
 henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
     henka_skeleton_pose* out);
 henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,

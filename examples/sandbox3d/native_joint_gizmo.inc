@@ -39,7 +39,7 @@ static bool sandbox3d_rig_gizmo_pose(const sandbox3d_state* state,henka_skeleton
     }
     else
     {
-        for (size_t i=0U;i<SANDBOX3D_CHARACTER_CLIP_SLOTS;++i)
+        for (size_t i=0U;i<sandbox3d_authoring_object_get_clip_slot_count(object);++i)
             if (sandbox3d_authoring_object_get_clip_at(object,i)) return false;
     }
     if (sandbox3d_authoring_object_has_skin_preview(object))
@@ -49,24 +49,35 @@ static bool sandbox3d_rig_gizmo_pose(const sandbox3d_state* state,henka_skeleton
 
 static bool sandbox3d_rig_gizmo_target(const sandbox3d_state* state,henka_transform* out)
 {
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     henka_transform world;
-    henka_skeleton_segments segments;
-    if (!sandbox3d_rig_gizmo_pose(state,&pose) || !sandbox3d_rig_world_frame(state,&world) ||
+    henka_skeleton_segments segments={0};
+    bool valid=sandbox3d_rig_world_frame(state,&world) &&
+        sandbox3d_rig_gizmo_pose(state,&pose) &&
         henka_skeleton_evaluate_segments(sandbox3d_authoring_object_get_rig(state->authoring_object),
-            &pose,&segments)!=HENKA_SUCCESS) return false;
-    henka_transform target=henka_transform_identity();
-    target.position=sandbox3d_transform_authoring_point(world,segments.bones[state->native_rig_joint].origin);
-    if (!henka_skeleton_transform_valid(target)) return false;
-    *out=target;
-    return true;
+            &pose,&segments)==HENKA_SUCCESS;
+    if (valid)
+    {
+        henka_transform target=henka_transform_identity();
+        target.position=sandbox3d_transform_authoring_point(world,segments.bones[state->native_rig_joint].origin);
+        valid=henka_skeleton_transform_valid(target);
+        if (valid) *out=target;
+    }
+    henka_skeleton_segments_destroy(&segments);
+    henka_skeleton_pose_destroy(&pose);
+    return valid;
 }
 
 static bool sandbox3d_begin_rig_drag(sandbox3d_state* state)
 {
-    henka_skeleton_pose baseline;
+    henka_skeleton_pose baseline={0};
     henka_transform world;
-    if (!sandbox3d_rig_gizmo_pose(state,&baseline) || !sandbox3d_rig_world_frame(state,&world)) return false;
+    if (!sandbox3d_rig_gizmo_pose(state,&baseline) || !sandbox3d_rig_world_frame(state,&world))
+    {
+        henka_skeleton_pose_destroy(&baseline);
+        return false;
+    }
+    henka_skeleton_pose_destroy(&state->native_rig_drag_baseline);
     state->native_rig_drag_baseline=baseline;
     state->native_rig_drag_world=world;
     state->native_rig_drag_scene=state->scene;
@@ -85,11 +96,14 @@ static henka_result sandbox3d_publish_rig_drag_pose(sandbox3d_authoring_object* 
     if (bound) return sandbox3d_authoring_object_preview_skin(object,pose);
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
     if (!rig || bone>=rig->count || pose->count!=rig->count) return HENKA_ERROR_INVALID_STATE;
-    henka_skeleton next=*rig;
+    henka_skeleton next={0};
+    henka_result r=henka_skeleton_clone(rig,&next);
+    if (r!=HENKA_SUCCESS) return r;
     henka_skeleton_bone b=next.bones[bone];
     b.rest=pose->local[bone];
-    henka_result r=henka_skeleton_replace(&next,bone,&b);
+    r=henka_skeleton_replace(&next,bone,&b);
     if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_set_rig(object,&next);
+    henka_skeleton_destroy(&next);
     return r;
 }
 
@@ -128,12 +142,13 @@ static henka_result sandbox3d_apply_rig_drag(sandbox3d_state* state,henka_transf
         d=&delta;
     }
     else return HENKA_ERROR_INVALID_STATE;
-    henka_skeleton_pose pose;
+    henka_skeleton_pose pose={0};
     henka_result r=henka_skeleton_pose_transform_joint(rig,&state->native_rig_drag_baseline,
         state->native_rig_drag_joint,p,d,&pose);
     if (r==HENKA_SUCCESS)
         r=sandbox3d_publish_rig_drag_pose(state->authoring_object,state->native_rig_drag_joint,
             state->native_rig_drag_bound,&pose);
+    henka_skeleton_pose_destroy(&pose);
     if (r==HENKA_SUCCESS)
     {
         state->native_rig_drag_published=true;
@@ -146,18 +161,21 @@ static void sandbox3d_finish_rig_drag(sandbox3d_state* state,bool cancel)
 {
     if (!state->native_rig_drag_active) return;
     state->native_rig_drag_active=false;
-    if (!cancel || !state->native_rig_drag_published || state->native_rig_drag_scene!=state->scene)
-        return;
-    sandbox3d_authoring_object* object=sandbox3d_find_authoring_object(state,state->gizmo.drag.target_entity);
-    if (!object || sandbox3d_authoring_object_get_geometry_revision(object)!=state->native_rig_drag_revision)
-        return;
-    henka_result r;
-    if (state->native_rig_drag_bound && !state->native_rig_drag_had_preview)
-        r=sandbox3d_authoring_object_cancel_preview(object);
-    else r=sandbox3d_publish_rig_drag_pose(object,state->native_rig_drag_joint,
-        state->native_rig_drag_bound,&state->native_rig_drag_baseline);
-    if (r==HENKA_SUCCESS && object==state->authoring_object) sandbox3d_rig_load_form(state,object);
-    if (r!=HENKA_SUCCESS)
-        HENKA_LOG_ERROR("Joint drag cancellation could not restore baseline (%s). Last valid state retained.",
-            henka_result_to_string(r));
+    if (cancel && state->native_rig_drag_published && state->native_rig_drag_scene==state->scene)
+    {
+        sandbox3d_authoring_object* object=sandbox3d_find_authoring_object(state,state->gizmo.drag.target_entity);
+        if (object && sandbox3d_authoring_object_get_geometry_revision(object)==state->native_rig_drag_revision)
+        {
+            henka_result r;
+            if (state->native_rig_drag_bound && !state->native_rig_drag_had_preview)
+                r=sandbox3d_authoring_object_cancel_preview(object);
+            else r=sandbox3d_publish_rig_drag_pose(object,state->native_rig_drag_joint,
+                state->native_rig_drag_bound,&state->native_rig_drag_baseline);
+            if (r==HENKA_SUCCESS && object==state->authoring_object) sandbox3d_rig_load_form(state,object);
+            if (r!=HENKA_SUCCESS)
+                HENKA_LOG_ERROR("Joint drag cancellation could not restore baseline (%s). Last valid state retained.",
+                    henka_result_to_string(r));
+        }
+    }
+    henka_skeleton_pose_destroy(&state->native_rig_drag_baseline);
 }
