@@ -2222,7 +2222,9 @@ static henka_result sandbox3d_authoring_object_create_from_owned_mesh(
     object->animation_clips = henka_calloc(8U, sizeof(*object->animation_clips));
     if (object->animation_clips == NULL)
     {
-        sandbox3d_authoring_object_destroy(object);
+        /* No scene publication or other owned allocation has occurred. */
+        henka_authoring_mesh_destroy(mesh);
+        henka_free(object);
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
     object->animation_slot_count = 8U;
