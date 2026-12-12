@@ -1,6 +1,7 @@
 #include "test_suite.h"
 
 #include <errno.h>
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -3910,6 +3911,34 @@ void henka_test_assets(void)
     HENKA_TEST_ASSERT(cancelled_residency_requests == stress_request_count - 1U);
     HENKA_TEST_ASSERT(manager.texture_residency_requests == NULL &&
         manager.texture_residency_request_capacity == 0U);
+    /* Use stale revisions to test measured service without native GPU work. */
+    for (size_t stress_index = 2U; stress_index < stress_request_count; ++stress_index)
+    {
+        HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
+            &manager, texture_entries[stress_index].texture, 2U,
+            (uint32_t)stress_index) == HENKA_SUCCESS);
+        ++stress_textures[stress_index].content_revision;
+    }
+    HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+        &manager, 0.0, &processed_residency_requests, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(processed_residency_requests == 0U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 2U);
+    HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+        &manager, DBL_MIN, &processed_residency_requests, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(processed_residency_requests == 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 3U);
+    while (manager.texture_residency_request_count != 0U)
+    {
+        const size_t before = manager.texture_residency_request_count;
+        HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+            &manager, 1000.0, &processed_residency_requests, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(processed_residency_requests > 0U);
+        HENKA_TEST_ASSERT(before - manager.texture_residency_request_count ==
+            processed_residency_requests);
+    }
+    HENKA_TEST_ASSERT(henka_assets_cancel_texture_residency_requests(
+        &manager, &cancelled_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(cancelled_residency_requests == 0U);
     manager.texture_count = 2U;
     texture_entries[0].metadata.fallback = true;
     texture_entries[0].owns_texture = false;
