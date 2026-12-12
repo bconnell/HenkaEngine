@@ -302,6 +302,15 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
                 sandbox3d_authoring_asset_controller_get_document(controller),index);
             HENKA_TEST_ASSERT(part!=NULL);
             before[i]=henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(part));
+            henka_authoring_modifier_recipe recipe={0};
+            recipe.count=2;
+            recipe.items[0].type=HENKA_AUTHORING_MODIFIER_ARRAY;
+            recipe.items[0].enabled=true;recipe.items[0].copies=2U;
+            recipe.items[0].offset.x=3.0f+(float)i;
+            recipe.items[1].type=HENKA_AUTHORING_MODIFIER_SHEAR;
+            recipe.items[1].axis=HENKA_AUTHORING_MODIFIER_Y;
+            recipe.items[1].amount=0.25f;
+            HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_modifier_recipe(part,&recipe)==HENKA_SUCCESS);
             henka_material material=henka_material_default();
             material.name="Production Primitive";
             material.type=HENKA_MATERIAL_TYPE_LIT;
@@ -323,6 +332,11 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             sandbox3d_authoring_primitive_kind kind=SANDBOX3D_AUTHORING_PRIMITIVE_BOX;
             HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_kind(loaded,part,&kind)==HENKA_SUCCESS);
             HENKA_TEST_ASSERT(kind==kinds[i]);
+            henka_authoring_modifier_recipe recipe;
+            HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_modifier_recipe(part,&recipe)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(recipe.count==2U && recipe.items[0].enabled &&
+                recipe.items[0].copies==2U && recipe.items[0].offset.x==3.0f+(float)i &&
+                !recipe.items[1].enabled && recipe.items[1].amount==0.25f);
             const henka_authoring_mesh_counts after=henka_authoring_mesh_get_counts(
                 sandbox3d_authoring_object_get_mesh(part));
             HENKA_TEST_ASSERT(after.vertices==before[i].vertices && after.edges==before[i].edges &&
