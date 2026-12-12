@@ -3819,7 +3819,8 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     henka_ray ray,
     henka_transform transform,
     float maximum_distance,
-    uint32_t* out_component_id)
+    uint32_t* out_component_id,
+    float* out_surface_distance)
 {
     const henka_authoring_mesh_desc desc = henka_authoring_mesh_get_desc(object->mesh);
     henka_authoring_face_id nearest_face = HENKA_AUTHORING_INVALID_ID;
@@ -3863,6 +3864,13 @@ static henka_result sandbox3d_authoring_object_find_face_component(
         }
     }
 
+    if (out_surface_distance)
+    {
+        if (nearest_face == HENKA_AUTHORING_INVALID_ID) return HENKA_ERROR_UNKNOWN;
+        *out_surface_distance=nearest_distance;
+        *out_component_id=nearest_face;
+        return HENKA_SUCCESS;
+    }
     if (nearest_face == HENKA_AUTHORING_INVALID_ID)
     {
         float nearest_edge_distance = maximum_distance;
@@ -3909,6 +3917,38 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
+    henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed)
+{
+    if (changed) *changed=0U;
+    if (!object || !brush || !isfinite(maximum_distance) || maximum_distance<=0.0f ||
+        !sandbox3d_authoring_finite_vec3(ray.origin) || !sandbox3d_authoring_finite_vec3(ray.direction))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || !sandbox3d_authoring_object_skin_binding_is_current(object))
+        return HENKA_ERROR_INVALID_STATE;
+    const float length=henka_vec3_length(ray.direction);
+    if (!isfinite(length) || length<=0.000001f) return HENKA_ERROR_INVALID_ARGUMENT;
+    ray.direction=henka_vec3_scale(ray.direction,1.0f/length);
+    henka_transform transform;
+    if (henka_scene_get_entity_world_transform(object->scene,object->entity,&transform)!=HENKA_SUCCESS ||
+        !sandbox3d_authoring_finite_vec3(transform.scale) ||
+        fabsf(transform.scale.x)<0.000001f || fabsf(transform.scale.y)<0.000001f ||
+        fabsf(transform.scale.z)<0.000001f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    uint32_t face;
+    float distance;
+    const henka_result r=sandbox3d_authoring_object_find_face_component(
+        object,ray,transform,maximum_distance,&face,&distance);
+    if (r!=HENKA_SUCCESS) return r;
+    const henka_vec3 world=henka_vec3_add(ray.origin,henka_vec3_scale(ray.direction,distance));
+    const henka_quat q=transform.rotation;
+    const henka_quat inverse={-q.x,-q.y,-q.z,q.w};
+    const henka_vec3 local=henka_quat_rotate_vec3(inverse,henka_vec3_subtract(world,transform.position));
+    henka_skin_brush dab=*brush;
+    dab.center=(henka_vec3){local.x/transform.scale.x,local.y/transform.scale.y,local.z/transform.scale.z};
+    return sandbox3d_authoring_object_paint_skin(object,&dab,changed);
+}
+
 henka_result sandbox3d_authoring_object_find_component(
     const sandbox3d_authoring_object* object,
     henka_ray ray,
@@ -3939,7 +3979,7 @@ henka_result sandbox3d_authoring_object_find_component(
     if (object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
     {
         return sandbox3d_authoring_object_find_face_component(
-            object, ray, transform, maximum_distance, out_component_id);
+            object, ray, transform, maximum_distance, out_component_id, NULL);
     }
     for (slot = 0U; slot < desc.max_vertices &&
         object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX; ++slot)
