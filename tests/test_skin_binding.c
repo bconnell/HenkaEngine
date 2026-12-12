@@ -619,6 +619,8 @@ static bool test_spatial_brush_equivalence(void)
             (henka_vec2){0,0},0U,&off_axis[i])==HENKA_SUCCESS);
     const size_t before=henka_memory_get_allocation_count();
     CHECK(henka_skin_binding_create(mesh,&rig,3U,&indexed)==HENKA_SUCCESS);
+    const size_t full=henka_skin_binding_set_spatial_budget(indexed,SIZE_MAX);
+    CHECK(full>0U && full%3U==0U);
     const size_t indexed_allocations=henka_memory_get_allocation_count()-before;
     /* For this small fixture, locate the first successful creation under
      * injected allocation pressure. The optional final index allocation
@@ -636,6 +638,17 @@ static bool test_spatial_brush_equivalence(void)
         }
     }
     CHECK(fallback && henka_memory_get_allocation_count()-with_index+1U==indexed_allocations);
+    CHECK(henka_skin_binding_get_spatial_index_bytes(fallback)==0U);
+    CHECK(henka_skin_binding_set_spatial_budget(indexed,full/3U)==full/3U);
+    henka_memory_test_fail_after(0U);
+    const size_t denied=henka_skin_binding_set_spatial_budget(indexed,SIZE_MAX);
+    henka_memory_test_disable_failures();
+    CHECK(denied==full/3U);
+    CHECK(henka_skin_binding_set_spatial_budget(indexed,SIZE_MAX)==full);
+    CHECK(henka_skin_binding_set_spatial_budget(indexed,0U)==0U);
+    CHECK(henka_skin_binding_set_spatial_budget(indexed,full/3U)==full/3U);
+    CHECK(henka_skin_binding_set_spatial_budget(fallback,SIZE_MAX)==full);
+    CHECK(henka_skin_binding_set_spatial_budget(fallback,0U)==0U);
     const henka_skin_brush brush={{0,49,0},1.0f,1.0f,1.0f,2U};
     size_t a=0U,b=0U;
     CHECK(henka_skin_binding_paint(indexed,&brush,&a)==HENKA_SUCCESS && a==1U);

@@ -244,7 +244,7 @@ static int skin_spatial_compare(const void* left,const void* right)
     return a->slot<b->slot?-1:a->slot>b->slot?1:0;
 }
 
-static void skin_spatial_build(henka_skin_binding* binding)
+static void skin_spatial_build(henka_skin_binding* binding,unsigned axes)
 {
     const size_t count=henka_authoring_mesh_get_counts(binding->rest).vertices;
     if (!count || count>SIZE_MAX/sizeof(skin_spatial_entry)) return;
@@ -267,24 +267,11 @@ static void skin_spatial_build(henka_skin_binding* binding)
     unsigned axis=0U;
     for (unsigned i=1U;i<3U;++i)
         if (high[i]-low[i]>high[axis]-low[axis]) axis=i;
-    /* Additional axes are optional acceleration, never an asset limit.
-     * Unknown pressure or failed allocation retains the cheaper path. */
-    unsigned axes=1U;
-    skin_spatial_entry* index=NULL;
     size_t entries,bytes;
-    henka_system_resources resources={0};
-    uint64_t available=0U;
-    if (henka_checked_size_multiply(count,3U,&entries) &&
-        henka_checked_size_multiply(entries,sizeof(*index),&bytes) &&
-        henka_system_resources_query(&resources)==HENKA_SUCCESS &&
-        henka_system_resources_working_bytes(&resources,0U,&available) &&
-        (uint64_t)bytes<=available)
-    {
-        index=henka_malloc(bytes);
-        if (index) axes=3U;
-    }
-    if (!index) index=henka_malloc(count*sizeof(*index));
-    if (!index) return; /* Preserve exact low-memory scan path. */
+    if (!henka_checked_size_multiply(count,axes,&entries) ||
+        !henka_checked_size_multiply(entries,sizeof(skin_spatial_entry),&bytes)) return;
+    skin_spatial_entry* index=henka_malloc(bytes);
+    if (!index) return; /* Preserve the prior index or exact scan path. */
     size_t written=0U;
     for (size_t i=0U;i<binding->capacity;++i)
     {
@@ -300,10 +287,70 @@ static void skin_spatial_build(henka_skin_binding* binding)
     if (written!=count) {henka_free(index);return;}
     for (unsigned a=0U;a<axes;++a)
         qsort(index+(size_t)a*count,count,sizeof(*index),skin_spatial_compare);
+    henka_free(binding->spatial);
     binding->spatial=index;
     binding->spatial_count=count;
     binding->spatial_axis=axis;
     binding->spatial_axes=axes;
+}
+
+/* Derived storage has no effect on the rest mesh, weights or history. */
+static void skin_spatial_release(henka_skin_binding* binding)
+{
+    henka_free(binding->spatial);
+    binding->spatial=NULL;
+    binding->spatial_count=0U;
+    binding->spatial_axes=0U;
+    binding->spatial_axis=0U;
+}
+
+size_t henka_skin_binding_get_spatial_index_bytes(const henka_skin_binding* binding)
+{
+    if (!binding) return 0U;
+    return binding->spatial_count*binding->spatial_axes*sizeof(skin_spatial_entry);
+}
+
+size_t henka_skin_binding_set_spatial_budget(henka_skin_binding* binding,size_t budget)
+{
+    if (!binding) return 0U;
+    const size_t count=henka_authoring_mesh_get_counts(binding->rest).vertices;
+    size_t one;
+    if (!count || !henka_checked_size_multiply(count,sizeof(skin_spatial_entry),&one) || one>budget)
+    {
+        skin_spatial_release(binding);
+        return 0U;
+    }
+    const unsigned desired=one<=budget/3U?3U:1U;
+    if (binding->spatial_axes>desired) skin_spatial_release(binding);
+    if (binding->spatial_axes<desired) skin_spatial_build(binding,desired);
+    if (!binding->spatial_axes && desired==3U) skin_spatial_build(binding,1U);
+    return henka_skin_binding_get_spatial_index_bytes(binding);
+}
+
+static bool skin_spatial_available(size_t* out)
+{
+    henka_system_resources resources={0};
+    uint64_t available=0U;
+    if (henka_system_resources_query(&resources)!=HENKA_SUCCESS ||
+        !henka_system_resources_working_bytes(&resources,0U,&available)) return false;
+    *out=available>SIZE_MAX?SIZE_MAX:(size_t)available;
+    return true;
+}
+
+static void skin_spatial_initialize(henka_skin_binding* binding)
+{
+    size_t available;
+    if (skin_spatial_available(&available))
+        (void)henka_skin_binding_set_spatial_budget(binding,available);
+    else skin_spatial_build(binding,1U);
+}
+
+static void skin_spatial_trim_pressure(henka_skin_binding* binding)
+{
+    size_t available;
+    if (binding->spatial_axes && skin_spatial_available(&available) &&
+        henka_skin_binding_get_spatial_index_bytes(binding)>available)
+        (void)henka_skin_binding_set_spatial_budget(binding,available);
 }
 
 static size_t skin_spatial_bound(const skin_spatial_entry* index,size_t count,
@@ -509,7 +556,7 @@ henka_result henka_skin_binding_create(const henka_authoring_mesh* source,
     henka_free(nearest);
     henka_skeleton_palette_destroy(&palette);
     if (r!=HENKA_SUCCESS) {henka_skin_binding_destroy(binding);return r;}
-    skin_spatial_build(binding);
+    skin_spatial_initialize(binding);
     *out=binding;
     return HENKA_SUCCESS;
 }
@@ -763,6 +810,8 @@ henka_result henka_skin_binding_begin_weight_edit(henka_skin_binding* binding)
         binding->history=next;
         binding->history_capacity=capacity;
     }
+    /* Query once at stroke entry; never rebuild on individual dabs. */
+    skin_spatial_trim_pressure(binding);
     binding->edit_active=true;
     return HENKA_SUCCESS;
 }
@@ -1076,7 +1125,7 @@ static henka_result skin_read_asset(FILE* f,henka_skin_binding** out)
     }
     if (r==HENKA_SUCCESS && (fgetc(f)!=EOF || ferror(f))) r=HENKA_ERROR_ASSET_SOURCE;
     if (r!=HENKA_SUCCESS) {henka_skin_binding_destroy(candidate);return r;}
-    skin_spatial_build(candidate);
+    skin_spatial_initialize(candidate);
     *out=candidate;
     return HENKA_SUCCESS;
 }

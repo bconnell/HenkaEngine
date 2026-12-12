@@ -44,6 +44,13 @@ henka_result henka_skin_binding_set_weights(henka_skin_binding* binding,
     henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
 henka_result henka_skin_binding_get_weights(const henka_skin_binding* binding,
     henka_authoring_vertex_id vertex,henka_skin_weights* out);
+/* Optional derived brush index. Budget is a caller-selected retained-byte
+ * allowance, not an asset or painting limit. Zero releases the index.
+ * The function returns actual retained bytes; allocation failure retains
+ * a smaller index or exact direct scan. No authoritative state changes.
+ * An upgrade can temporarily retain the previous index during allocation. */
+size_t henka_skin_binding_get_spatial_index_bytes(const henka_skin_binding* binding);
+size_t henka_skin_binding_set_spatial_budget(henka_skin_binding* binding,size_t budget);
 /* Rest-space radial brush. Smoothstep falloff blends the selected bone
  * toward target [0,1] with strength [0,1]. Positive influences are retained
  * up to the actual rig membership; there is no fixed pruning quota.
