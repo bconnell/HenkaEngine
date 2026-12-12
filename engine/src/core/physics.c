@@ -811,7 +811,7 @@ static bool henka_physics_reserve(void** values, size_t element_size, size_t* ca
     void* resized;
 
     if (values == NULL || capacity == NULL || element_size == 0U ||
-        !henka_checked_capacity(*capacity, required, 8U, HENKA_MAX_PHYSICS_ITEMS, &next_capacity) ||
+        !henka_checked_array_capacity(*capacity, required, 8U, element_size, SIZE_MAX, &next_capacity) ||
         !henka_checked_size_multiply(element_size, next_capacity, &allocation_size))
     {
         return false;
