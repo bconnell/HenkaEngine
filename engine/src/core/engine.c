@@ -2263,6 +2263,15 @@ const char* henka_engine_get_package_mode_label(henka_package_mode package_mode)
     }
 }
 
+henka_result henka_engine_get_graphics_limits(const henka_engine* engine, henka_graphics_limits* out_limits)
+{
+    if (engine == NULL || out_limits == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (engine->renderer == NULL || engine->renderer->backend_state == NULL ||
+        !engine->renderer->graphics_limits_known) return HENKA_ERROR_INVALID_STATE;
+    *out_limits = engine->renderer->graphics_limits;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_engine_get_diagnostics(
     const henka_engine* engine,
     henka_engine_diagnostics* out_diagnostics)
