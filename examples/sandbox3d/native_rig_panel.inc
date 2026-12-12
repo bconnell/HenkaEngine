@@ -212,6 +212,11 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         (void)snprintf(state->native_clip_move,sizeof(state->native_clip_move),"0");
     }
     const bool preview=sandbox3d_authoring_object_has_skin_preview(object);
+    if (state->native_rig_drag_active)
+    {
+        sandbox3d_rig_label(state,viewport,"Joint drag active. Release to finish; Escape cancels.");
+        return;
+    }
     if (sandbox3d_rig_button(state,viewport,"native_rig_expand",
         preview?"Rig & Skin (pose preview)":
         state->native_rig_expanded?"Rig & Skin (collapse)":"Rig & Skin (expand)") && !preview)
@@ -242,7 +247,10 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         state->native_skin_stroke_active=false;
     }
     if (state->native_rig_viewport_select)
-        sandbox3d_rig_label(state,viewport,"Select tool: click a bone to load its local controls.");
+    {
+        sandbox3d_rig_label(state,viewport,"Select: click a bone; Move / Rotate: drag its gizmo.");
+        sandbox3d_rig_label(state,viewport,"Bound rigs preview pose; unbound rigs edit rest.");
+    }
     if (sandbox3d_authoring_object_animation_playing(object))
     {
         sandbox3d_rig_label(state,viewport,"Pause Animation Clip before editing joints.");
