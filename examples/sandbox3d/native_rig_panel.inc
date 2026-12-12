@@ -191,6 +191,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         state->native_skin_viewport_paint=false;
         state->native_skin_stroke_active=false;
         sandbox3d_rig_load_form(state,object);
+        (void)snprintf(state->native_rig_influences,sizeof(state->native_rig_influences),"4");
         (void)snprintf(state->native_rig_radius,sizeof(state->native_rig_radius),"1");
         (void)snprintf(state->native_rig_strength,sizeof(state->native_rig_strength),"0.5");
         (void)snprintf(state->native_rig_target,sizeof(state->native_rig_target),"1");
@@ -400,9 +401,17 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
                 sandbox3d_rig_result(state,"Remove bone",r);
                 return;
             }
-            if (sandbox3d_rig_button(state,viewport,"native_rig_bind","Auto Bind Skin (up to 4 influences)"))
+            sandbox3d_rig_field(state,viewport,"native_rig_influences","Influences",
+                state->native_rig_influences,sizeof(state->native_rig_influences));
+            sandbox3d_rig_label(state,viewport,"Positive count or all; painting retains positive weights.");
+            if (sandbox3d_rig_button(state,viewport,"native_rig_bind","Auto Bind Skin"))
             {
-                const henka_result r=sandbox3d_authoring_object_bind_skin(object,4U);
+                uint32_t influences=0U;
+                const bool valid=strcmp(state->native_rig_influences,"all")==0?
+                    (influences=(uint32_t)rig->count,true):
+                    sandbox3d_rig_uint(state->native_rig_influences,&influences);
+                const henka_result r=valid && influences?
+                    sandbox3d_authoring_object_bind_skin(object,influences):HENKA_ERROR_INVALID_ARGUMENT;
                 if (r==HENKA_SUCCESS) sandbox3d_rig_load_form(state,object);
                 sandbox3d_rig_result(state,"Auto bind",r);
                 return;
@@ -492,9 +501,12 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     (void)snprintf(history_label,sizeof(history_label),"Weights: %zu undo / %zu redo",
         history.undo_steps,history.redo_steps);
     sandbox3d_rig_label(state,viewport,history_label);
-    (void)snprintf(history_label,sizeof(history_label),"History %.2f MiB; active edit %.2f MiB",
+    (void)snprintf(history_label,sizeof(history_label),"History indices %.2f MiB; active edit %.2f MiB",
         ((double)history.payload_bytes+(double)history.metadata_bytes)/(1024.0*1024.0),
         (double)history.pending_snapshot_bytes/(1024.0*1024.0));
+    sandbox3d_rig_label(state,viewport,history_label);
+    (void)snprintf(history_label,sizeof(history_label),"All owned influence data %.2f MiB",
+        (double)history.influence_block_bytes/(1024.0*1024.0));
     sandbox3d_rig_label(state,viewport,history_label);
     if (!henka_skin_binding_weight_edit_active(binding) &&
         (history.undo_steps || history.redo_steps || history.metadata_bytes))
@@ -563,7 +575,7 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
     for (size_t i=0U;i<weights.count;++i)
     {
         char label[128];
-        (void)snprintf(label,sizeof(label),"%s: %.3f",rig->bones[weights.bone[i]].name,(double)weights.weight[i]);
+        (void)snprintf(label,sizeof(label),"%s: %.3f",rig->bones[weights.influences[i].bone].name,(double)weights.influences[i].weight);
         sandbox3d_rig_label(state,viewport,label);
     }
     if (sandbox3d_rig_button(state,viewport,"native_rig_paint","Paint Selected Bone Weight"))
