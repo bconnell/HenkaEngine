@@ -169,6 +169,28 @@ henka_result sandbox3d_authoring_object_preview_player(sandbox3d_authoring_objec
     const henka_skeletal_player* player);
 henka_result sandbox3d_authoring_object_advance_player(sandbox3d_authoring_object* object,
     henka_skeletal_player* player,uint64_t elapsed);
+/* One owned clip draft per authoring object. Draft mutations are blocked
+ * during playback, and a different rest rig cannot replace its rig while
+ * the clip exists. Explicit discard is required before replacement. */
+const henka_skeletal_clip* sandbox3d_authoring_object_get_clip(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* object,uint32_t duration);
+henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_load_clip(sandbox3d_authoring_object* object,const char* path);
+henka_result sandbox3d_authoring_object_save_clip(const sandbox3d_authoring_object* object,const char* path);
+henka_result sandbox3d_authoring_object_set_clip_duration(sandbox3d_authoring_object* object,uint32_t duration);
+henka_result sandbox3d_authoring_object_record_clip_key(sandbox3d_authoring_object* object,
+    uint32_t bone,uint32_t tick,henka_skeletal_interpolation interpolation);
+henka_result sandbox3d_authoring_object_remove_clip_key(sandbox3d_authoring_object* object,uint32_t bone,uint32_t tick);
+henka_result sandbox3d_authoring_object_move_clip_key(sandbox3d_authoring_object* object,uint32_t bone,uint32_t from,uint32_t to);
+bool sandbox3d_authoring_object_animation_playing(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_get_animation_player(const sandbox3d_authoring_object* object,
+    henka_skeletal_player* out);
+henka_result sandbox3d_authoring_object_start_animation(sandbox3d_authoring_object* object,
+    uint64_t tick,henka_skeletal_playback mode,bool playing);
+henka_result sandbox3d_authoring_object_pause_animation(sandbox3d_authoring_object* object);
+/* Bounded frame interval in [0,60] seconds; preserves fractional ms and
+ * commits the clock only after the actual scene preview succeeds. */
+henka_result sandbox3d_authoring_object_tick_animation(sandbox3d_authoring_object* object,double seconds);
 /* Evaluate a modifier stack from the committed source and publish only
  * its preview. An unrelated active modeling preview is never replaced. */
 henka_result sandbox3d_authoring_object_preview_modifiers(
