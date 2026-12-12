@@ -1346,6 +1346,7 @@ static void henka_test_gltf_scene_dependency_failure_is_transactional(void)
         {
             henka_mesh_destroy_owned(reload_scene_entries[0]->primitive_meshes[index]);
         }
+        henka_free(reload_scene_entries[0]->primitive_meshes);
         henka_model_scene_data_destroy(&reload_scene_entries[0]->data);
         henka_free(reload_scene_entries[0]->key);
         henka_free(reload_scene_entries[0]->source_path);
@@ -1394,6 +1395,10 @@ static void henka_test_gltf_scene_light_limit_is_transactional(void)
     asset.data.scene_root_node_count = 6U;
     asset.data.node_count = 6U;
     asset.data.light_count = 5U;
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.primitive_meshes[0] = &mesh;
@@ -1460,6 +1465,10 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
     asset.data.nodes[0].camera_index = -1;
     asset.data.nodes[0].light_index = -1;
     asset.data.nodes[0].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = 0;
@@ -1532,6 +1541,10 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
     asset.data.nodes[1].light_index = 1;
     asset.data.nodes[1].world_matrix = henka_mat4_identity();
     asset.data.nodes[1].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = -1;
@@ -1632,6 +1645,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
     asset.data.nodes[0].light_index = -1;
     asset.data.nodes[0].world_matrix = henka_mat4_identity();
     asset.data.nodes[0].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = -1;
@@ -1769,6 +1786,76 @@ cleanup:
     if (!passed) fprintf(stderr, "glTF material partition reimport test failed at: %s\n", stage);
     HENKA_TEST_ASSERT(passed);
 }
+static void henka_test_gltf_many_primitives_reload(void)
+{
+    enum { count = 300 };
+    static const char prefix[] =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[";
+    static const char primitive[] = "{\"attributes\":{\"POSITION\":0}}";
+    static const char suffix[] = "]}],\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}]}";
+    const char* path = "build/test_tmp/gltf-many-primitives.gltf";
+    char json[16384];
+    size_t length = sizeof(prefix) - 1U;
+    size_t index;
+    size_t entities = 0U;
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_asset_manager* manager;
+    henka_shader* shader = NULL;
+    henka_gltf_scene_asset* asset = NULL;
+    henka_gltf_scene_asset* original = NULL;
+    henka_scene* runtime = NULL;
+    henka_mesh* old_mesh = NULL;
+    henka_mesh* observed = NULL;
+    bool fixture_owned = false;
+    bool passed = false;
+
+    memcpy(json, prefix, length);
+    for (index = 0U; index < count; ++index)
+    {
+        if (index != 0U) json[length++] = ',';
+        memcpy(json + length, primitive, sizeof(primitive) - 1U);
+        length += sizeof(primitive) - 1U;
+    }
+    memcpy(json + length, suffix, sizeof(suffix));
+    length += sizeof(suffix) - 1U;
+    config.application_name = "Henka expandable glTF primitives";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.window_start_hidden = true;
+    config.asset_base_path = ".";
+    if (!henka_test_file_is_absent(path)) goto cleanup;
+    fixture_owned = true;
+    if (!henka_test_write_file(path, json, length) ||
+        henka_engine_create(&config, &engine) != HENKA_SUCCESS) goto cleanup;
+    manager = henka_engine_get_asset_manager(engine);
+    if (henka_assets_load_shader(manager, "assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS ||
+        henka_assets_load_gltf_scene_asset(manager, path, shader, &asset) != HENKA_SUCCESS ||
+        asset->data.primitive_count != count ||
+        henka_scene_create(&runtime) != HENKA_SUCCESS ||
+        henka_assets_instantiate_gltf_scene(manager, asset, runtime, "Many ", &entities) != HENKA_SUCCESS ||
+        entities != count) goto cleanup;
+    original = asset;
+    old_mesh = asset->primitive_meshes[count - 1U];
+    if (henka_assets_reload_gltf_scene_asset(manager, path, &asset) != HENKA_SUCCESS ||
+        asset != original || asset->retired_primitive_mesh_count != count ||
+        asset->primitive_meshes[count - 1U] == old_mesh ||
+        henka_scene_get_entity_mesh(runtime, henka_scene_get_entity_at_index(runtime, count - 1U),
+            &observed) != HENKA_SUCCESS || observed != old_mesh) goto cleanup;
+    passed = true;
+cleanup:
+    henka_scene_destroy(runtime);
+    henka_engine_destroy(engine);
+    if (fixture_owned && remove(path) != 0 && !henka_test_file_is_absent(path))
+        passed = false;
+    HENKA_TEST_ASSERT(passed);
+}
+
 static void henka_test_real_gltf_scene_asset_production_path(void)
 {
     henka_engine_config config = {0};
@@ -2966,6 +3053,7 @@ void henka_test_assets(void)
     henka_test_gltf_scene_instantiation_revision_limit_is_transactional();
     henka_test_gltf_scene_material_partitions_survive_reimport();
     henka_test_real_gltf_scene_asset_production_path();
+    henka_test_gltf_many_primitives_reload();
     henka_test_mesh_loader_preserves_nonempty_output();
     henka_test_mesh_source_failure_requires_fallback();
     henka_test_mesh_reimport_preserves_identity_and_transactionality();
@@ -3405,6 +3493,10 @@ void henka_test_assets(void)
     owner_scene.data.nodes[1].parent_index = 0;
     owner_scene.data.nodes[1].mesh_index = 1;
     owner_scene.data.nodes[1].world_transform = henka_transform_identity();
+    henka_model_scene_primitive owner_primitives[2] = {0};
+    henka_mesh* owner_primitive_meshes[2] = {NULL};
+    owner_scene.data.primitives = owner_primitives;
+    owner_scene.primitive_meshes = owner_primitive_meshes;
     owner_scene.data.primitive_count = 2U;
     owner_scene.data.primitives[0].mesh_index = 0U;
     owner_scene.data.primitives[1].mesh_index = 1U;
