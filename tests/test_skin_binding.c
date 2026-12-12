@@ -667,6 +667,28 @@ static bool test_spatial_brush_equivalence(void)
         if (live[i]==inside)
             CHECK(wa.count==1U && wa.influences[0].bone==2U && wa.influences[0].weight==1.0f);
     }
+    /* Rebuild the three-axis cache, and compare another actual mutation
+     * with the exact scan after a failed downgrade allocation. */
+    CHECK(henka_skin_binding_set_spatial_budget(indexed,SIZE_MAX)==full);
+    CHECK(henka_skin_binding_set_spatial_budget(fallback,SIZE_MAX)==full);
+    henka_memory_test_fail_after(0U);
+    const size_t trimmed=henka_skin_binding_set_spatial_budget(fallback,full/3U);
+    henka_memory_test_disable_failures();
+    CHECK(trimmed==0U);
+    henka_skin_brush next=brush;
+    next.bone=0U;
+    CHECK(henka_skin_binding_paint(indexed,&next,&a)==HENKA_SUCCESS && a==1U);
+    CHECK(henka_skin_binding_paint(fallback,&next,&b)==HENKA_SUCCESS && b==a);
+    for (size_t i=0U;i<sizeof(live)/sizeof(live[0]);++i)
+    {
+        henka_skin_weights wa,wb;
+        CHECK(henka_skin_binding_get_weights(indexed,live[i],&wa)==HENKA_SUCCESS);
+        CHECK(henka_skin_binding_get_weights(fallback,live[i],&wb)==HENKA_SUCCESS);
+        CHECK(wa.count==wb.count);
+        for (size_t j=0U;j<wa.count;++j)
+            CHECK(wa.influences[j].bone==wb.influences[j].bone &&
+                wa.influences[j].weight==wb.influences[j].weight);
+    }
     henka_skin_binding_destroy(fallback);
     henka_skin_binding_destroy(indexed);
     henka_authoring_mesh_destroy(mesh);
