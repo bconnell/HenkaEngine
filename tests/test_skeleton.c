@@ -141,7 +141,7 @@ static bool test_inverse_kinematics(void)
     henka_skeleton_ik_desc d={0U,1U,{1,1,0},0.002f,32U,NULL,0U};
     henka_skeleton_ik_report report;
     CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
-    CHECK(report.reached && report.residual<=d.tolerance);
+    CHECK(report.reached && report.residual<=d.tolerance && report.stop_reason==HENKA_SKELETON_IK_REACHED);
     CHECK(p.local[1].position.y==1.0f && p.local[2].position.y==5.0f &&
         p.local[2].rotation.w==1.0f);
     henka_skeleton_segments segments;
@@ -151,7 +151,7 @@ static bool test_inverse_kinematics(void)
     float limits[3]={0,0,0};
     d.max_rest_angle=limits;d.limit_count=3U;
     CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
-    CHECK(!report.reached && fabs(report.residual-sqrt(2.0))<1e-5);
+    CHECK(!report.reached && fabs(report.residual-sqrt(2.0))<1e-5 && report.stop_reason==HENKA_SKELETON_IK_STAGNATED);
     CHECK(p.local[0].rotation.w==1.0f && p.local[1].rotation.w==1.0f);
     d.max_rest_angle=NULL;d.limit_count=0U;
     d.root=1U;d.target=(henka_vec3){0,0,0};
@@ -160,8 +160,22 @@ static bool test_inverse_kinematics(void)
     d.target=(henka_vec3){0,-100,0};
     CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
     CHECK(!report.reached && report.residual>90.0);
+    CHECK(henka_skeleton_rest_pose(&rig,&p)==HENKA_SUCCESS);
+    d.root=0U;
+    d.target=(henka_vec3){1.2f,1.2f,0.0f};
+    d.iterations=1U;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(!report.reached && report.iterations==1U && report.stop_reason==HENKA_SKELETON_IK_EFFORT_EXHAUSTED);
+    const double coarse_residual=report.residual;
+    d.iterations=4096U;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_SUCCESS);
+    CHECK(report.residual<coarse_residual && report.reached && report.iterations<d.iterations);
     const henka_skeleton_pose saved=p;
     const henka_skeleton_ik_report saved_report=report;
+    d.iterations=0U;
+    CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&saved,&p,sizeof(p))==0 && report.residual==saved_report.residual);
+    d.iterations=4096U;
     d.root=2U;
     CHECK(henka_skeleton_solve_ik(&rig,&p,&d,&p,&report)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&saved,&p,sizeof(p))==0 && report.residual==saved_report.residual);
