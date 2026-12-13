@@ -93,6 +93,9 @@ struct henka_physics_world
     size_t contact_group_scratch_capacity;
     bool* warm_match_scratch;
     size_t warm_match_scratch_capacity;
+    /* Optional derived index; exclusively owned by the live world. */
+    void* broadphase_scratch;
+    size_t broadphase_scratch_capacity;
 };
 
 static void physics_warm_clear(henka_physics_world* world)
@@ -3734,6 +3737,178 @@ static henka_result physics_coupled_impact_solve(henka_physics_world* world,doub
 static henka_result physics_solve_impact_batch(henka_physics_world* world,henka_physics_world* scratch_owner,double dt,
     const henka_physics_contact* contacts,size_t count,size_t* budget,bool initial_contact);
 
+/* The interval index accelerates only certified sphere bounds. Every
+ * other shape has an unbounded interval and always reaches its existing
+ * narrowphase. The index changes enumeration cost, never collision policy. */
+typedef struct physics_broadphase_entry
+{
+    double lower[3],upper[3],subtree_max_x;
+    size_t slot;
+} physics_broadphase_entry;
+
+typedef struct physics_broadphase
+{
+    physics_broadphase_entry* entries;
+    size_t* slots;
+    size_t count;
+    double duration;
+} physics_broadphase;
+
+typedef struct physics_pair_cursor
+{
+    const size_t* slots;
+    size_t count,position,next_slot,capacity;
+} physics_pair_cursor;
+
+static physics_broadphase_entry physics_broadphase_bounds(
+    const henka_physics_body_state* body,size_t slot,double duration)
+{
+    physics_broadphase_entry entry={
+        {-DBL_MAX,-DBL_MAX,-DBL_MAX},{DBL_MAX,DBL_MAX,DBL_MAX},DBL_MAX,slot};
+    if (body->collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE)
+        return entry;
+
+    const henka_vec3 center=henka_physics_collider_center(body);
+    const henka_vec3 velocity=body->type==HENKA_PHYSICS_BODY_STATIC?
+        (henka_vec3){0,0,0}:body->linear_velocity;
+    const double radius=henka_physics_sphere_radius(body);
+    if (!henka_physics_is_finite_vec3(center) ||
+        !henka_physics_is_finite_vec3(velocity) ||
+        !isfinite(radius) || radius<=0.0 ||
+        !isfinite(duration) || duration<0.0)
+        return entry;
+
+    const double origin[3]={center.x,center.y,center.z};
+    const double speed[3]={velocity.x,velocity.y,velocity.z};
+    physics_broadphase_entry bounded=entry;
+    for (size_t axis=0U;axis<3U;++axis)
+    {
+        const double motion=speed[axis]*duration;
+        const double end=origin[axis]+motion;
+        /* Include the existing final-contact skin even for swept bounds.
+         * Absolute-magnitude padding covers independent endpoint rounding
+         * versus the narrowphase's relative displacement arithmetic. */
+        const double pad=radius+1e-5+32.0*DBL_EPSILON*
+            (fabs(origin[axis])+fabs(motion)+radius+1e-5)+DBL_MIN;
+        const double lo=fmin(origin[axis],end)-pad;
+        const double hi=fmax(origin[axis],end)+pad;
+        if (!isfinite(lo) || !isfinite(hi) || lo>hi)
+            return entry;
+        bounded.lower[axis]=lo;
+        bounded.upper[axis]=hi;
+    }
+    bounded.subtree_max_x=bounded.upper[0];
+    return bounded;
+}
+
+static int physics_broadphase_compare(const void* lhs,const void* rhs)
+{
+    const physics_broadphase_entry* a=lhs;
+    const physics_broadphase_entry* b=rhs;
+    if (a->lower[0]<b->lower[0]) return -1;
+    if (a->lower[0]>b->lower[0]) return 1;
+    return a->slot<b->slot?-1:a->slot>b->slot?1:0;
+}
+
+static int physics_broadphase_slot_compare(const void* lhs,const void* rhs)
+{
+    const size_t a=*(const size_t*)lhs,b=*(const size_t*)rhs;
+    return a<b?-1:a>b?1:0;
+}
+
+/* A balanced implicit interval tree over the sorted array. Recursion
+ * depth is logarithmic in the actual representable active body count. */
+static double physics_broadphase_build_max(
+    physics_broadphase_entry* entries,size_t start,size_t count)
+{
+    if (!count) return -DBL_MAX;
+    const size_t left=count/2U,mid=start+left;
+    const double lo=physics_broadphase_build_max(entries,start,left);
+    const double hi=physics_broadphase_build_max(entries,mid+1U,count-left-1U);
+    entries[mid].subtree_max_x=fmax(entries[mid].upper[0],fmax(lo,hi));
+    return entries[mid].subtree_max_x;
+}
+
+static physics_broadphase physics_broadphase_prepare(
+    const henka_physics_world* world,henka_physics_world* owner,double duration)
+{
+    physics_broadphase result={0};
+    result.duration=duration;
+    /* Use direct traversal for small worlds to avoid sort/setup overhead.
+     * 64 is the first measured benchmark workload, not a capacity limit. */
+    if (!owner || world->body_count<64U) return result;
+    size_t spheres=0U,active=0U;
+    for (size_t i=0U;i<world->body_capacity;++i)
+        if (world->bodies[i].active)
+        {
+            ++active;
+            if (world->bodies[i].state.collider.shape==HENKA_PHYSICS_SHAPE_SPHERE)
+                ++spheres;
+        }
+    if (active!=world->body_count || spheres<2U) return result;
+
+    /* One checked reusable allocation, linear in actual active bodies.
+     * Entry alignment includes size_t, so the trailing slot array is
+     * correctly aligned. Allocation failure simply retains direct traversal. */
+    if (!henka_physics_reserve(&owner->broadphase_scratch,
+        sizeof(physics_broadphase_entry)+sizeof(size_t),
+        &owner->broadphase_scratch_capacity,active))
+        return result;
+    result.entries=owner->broadphase_scratch;
+    result.slots=(size_t*)(result.entries+owner->broadphase_scratch_capacity);
+    for (size_t i=0U;i<world->body_capacity;++i)
+        if (world->bodies[i].active)
+            result.entries[result.count++]=physics_broadphase_bounds(
+                &world->bodies[i].state,i,duration);
+    qsort(result.entries,result.count,sizeof(*result.entries),physics_broadphase_compare);
+    (void)physics_broadphase_build_max(result.entries,0U,result.count);
+    return result;
+}
+
+static void physics_broadphase_query(const physics_broadphase* index,
+    const physics_broadphase_entry* query,size_t start,size_t count,size_t* found)
+{
+    if (!count) return;
+    const size_t left=count/2U,mid=start+left;
+    const physics_broadphase_entry* node=&index->entries[mid];
+    if (index->entries[start].lower[0]>query->upper[0] ||
+        node->subtree_max_x<query->lower[0])
+        return;
+    physics_broadphase_query(index,query,start,left,found);
+    if (node->slot>query->slot &&
+        node->lower[0]<=query->upper[0] && node->upper[0]>=query->lower[0] &&
+        node->lower[1]<=query->upper[1] && node->upper[1]>=query->lower[1] &&
+        node->lower[2]<=query->upper[2] && node->upper[2]>=query->lower[2])
+        index->slots[(*found)++]=node->slot;
+    physics_broadphase_query(index,query,mid+1U,count-left-1U,found);
+}
+
+static physics_pair_cursor physics_pair_cursor_begin(
+    const henka_physics_world* world,const physics_broadphase* broadphase,size_t slot)
+{
+    physics_pair_cursor cursor={NULL,0U,0U,slot+1U,world->body_capacity};
+    if (broadphase->entries)
+    {
+        const physics_broadphase_entry query=physics_broadphase_bounds(
+            &world->bodies[slot].state,slot,broadphase->duration);
+        physics_broadphase_query(broadphase,&query,0U,broadphase->count,&cursor.count);
+        /* Restore canonical slot order for exact tie, event and solver
+         * ordering. Never allocate an all-pairs list in dense worlds. */
+        if (cursor.count>1U)
+            qsort(broadphase->slots,cursor.count,sizeof(size_t),physics_broadphase_slot_compare);
+        cursor.slots=broadphase->slots;
+    }
+    return cursor;
+}
+
+static size_t physics_pair_cursor_next(physics_pair_cursor* cursor)
+{
+    if (cursor->slots)
+        return cursor->position<cursor->count?
+            cursor->slots[cursor->position++]:cursor->capacity;
+    return cursor->next_slot<cursor->capacity?cursor->next_slot++:cursor->capacity;
+}
+
 static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world* scratch_owner,double remaining,size_t* triangle_budget)
 {
     const double dt=remaining;
@@ -3759,8 +3934,15 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
         double travel=remaining;
         henka_physics_contact* earliest=scratch_owner->ccd_impact_scratch;
         size_t count=0;
+        /* Rebuild after every resolved impact, since velocities and poses
+         * can change. The shorter observation segment is a subset. */
+        const physics_broadphase broadphase=physics_broadphase_prepare(w,scratch_owner,remaining);
         for (size_t i=0;i<w->body_capacity;++i)
-            for (size_t j=i+1;j<w->body_capacity;++j)
+        {
+            if (!w->bodies[i].active) continue;
+            physics_pair_cursor cursor=physics_pair_cursor_begin(w,&broadphase,i);
+            for (size_t j=physics_pair_cursor_next(&cursor);j<w->body_capacity;
+                 j=physics_pair_cursor_next(&cursor))
             {
                 const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
                 if (!physics_ccd_pair(a,b) || a->state.collider.is_trigger || b->state.collider.is_trigger ||
@@ -3806,12 +3988,17 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
                     earliest[count++]=contact;
                 }
             }
+        }
         /* Observe nonblocking swept contacts only along the segment that
          * will actually be traversed, not through the eventual blocker. */
         if (observe_nonblocking)
         {
             for (size_t i=0;i<w->body_capacity;++i)
-                for (size_t j=i+1;j<w->body_capacity;++j)
+            {
+                if (!w->bodies[i].active) continue;
+                physics_pair_cursor cursor=physics_pair_cursor_begin(w,&broadphase,i);
+                for (size_t j=physics_pair_cursor_next(&cursor);j<w->body_capacity;
+                     j=physics_pair_cursor_next(&cursor))
                 {
                     const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
                     if (!physics_ccd_pair(a,b) ||
@@ -3827,6 +4014,7 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
                     if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
                     if (supported && hit && !physics_ccd_observe(w,contact)) return HENKA_ERROR_OUT_OF_MEMORY;
                 }
+            }
         }
         for (size_t i=0;i<w->body_capacity;++i)
         {
@@ -3981,6 +4169,8 @@ static henka_result henka_physics_prepare_candidate(
     candidate->contact_group_scratch_capacity = 0U;
     candidate->warm_match_scratch = NULL;
     candidate->warm_match_scratch_capacity = 0U;
+    candidate->broadphase_scratch = NULL;
+    candidate->broadphase_scratch_capacity = 0U;
 
     if (world->body_capacity > 0U)
     {
@@ -4381,6 +4571,7 @@ static henka_result henka_physics_simulate_candidate(
         result=physics_traversal_end(world,&triangle_budget,traversal);
         if (result!=HENKA_SUCCESS) return result;
     }
+    physics_broadphase broadphase=physics_broadphase_prepare(world,scratch_owner,0.0);
     for (index = 0U; index < world->body_capacity; ++index)
     {
         henka_physics_body_record* a = &world->bodies[index];
@@ -4388,7 +4579,9 @@ static henka_result henka_physics_simulate_candidate(
         {
             continue;
         }
-        for (other_index = index + 1U; other_index < world->body_capacity; ++other_index)
+        physics_pair_cursor cursor=physics_pair_cursor_begin(world,&broadphase,index);
+        for (other_index=physics_pair_cursor_next(&cursor);other_index<world->body_capacity;
+             other_index=physics_pair_cursor_next(&cursor))
         {
             henka_physics_body_record* b = &world->bodies[other_index];
             henka_physics_contact contact={0};
@@ -4457,6 +4650,12 @@ static henka_result henka_physics_simulate_candidate(
                             physics_ccd_resolve(a,b,&contact,&triangle_budget):
                             (henka_physics_resolve_contact(a,b,&contact)?HENKA_SUCCESS:HENKA_ERROR_NUMERIC_RANGE);
                         if (resolved!=HENKA_SUCCESS) return resolved;
+                        /* Legacy response can change a pose and create a
+                         * later contact not present in the initial index.
+                         * Resume exact direct traversal after this pair. */
+                        broadphase.entries=NULL;
+                        cursor.slots=NULL;
+                        cursor.next_slot=other_index+1U;
                     }
                     if (!henka_physics_body_candidate_valid(a) ||
                         !henka_physics_body_candidate_valid(b))
@@ -4749,6 +4948,7 @@ void henka_physics_world_destroy(henka_physics_world* world)
     henka_free(world->ccd_impact_scratch);
     henka_free(world->contact_group_scratch);
     henka_free(world->warm_match_scratch);
+    henka_free(world->broadphase_scratch);
     henka_free(world);
 }
 

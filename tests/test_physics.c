@@ -2854,6 +2854,7 @@ static void henka_test_physics_stationary_axis_rejection(void)
             henka_physics_collider_sphere(0.25f),
             (henka_vec3){continuous?-5.0f:0.0f,0,0});
         desc.transform.scale=(henka_vec3){2,1,1};
+        desc.material=(henka_physics_material){0};
         desc.collider.offset=(henka_vec3){0,0.25f,0};
         desc.linear_velocity=(henka_vec3){continuous?100.0f:0.0f,0,0};
         HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
@@ -2888,6 +2889,88 @@ static void henka_test_physics_stationary_axis_rejection(void)
 cleanup:
     henka_physics_world_destroy(world);
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocations_before);
+}
+
+static void henka_test_physics_broadphase_order_and_motion(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_physics_world* world=NULL;
+    /* Compare the direct and indexed path with the same authoritative
+     * first three slots. The discrete response creates a later contact
+     * that was not present in the original interval index. */
+    for (unsigned mode=0U;mode<2U;++mode)
+    {
+        for (unsigned indexed=0U;indexed<2U;++indexed)
+        {
+            henka_physics_body_id moving=0U,first=0U,second=0U,ignored=0U;
+            henka_physics_body_state state={0};
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_world_create(&world)==HENKA_SUCCESS);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_world_set_gravity(world,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_world_set_fixed_timestep(world,0.1f)==HENKA_SUCCESS);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_world_set_continuous_collision(world,mode!=0U)==HENKA_SUCCESS);
+            henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+                henka_physics_collider_sphere(0.5f),(henka_vec3){mode?-5.0f:0.0f,0,0});
+            desc.material=(henka_physics_material){0};
+            desc.linear_velocity.x=mode?100.0f:0.0f;
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_body_create(world,&desc,&moving)==HENKA_SUCCESS);
+
+            desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                henka_physics_collider_sphere(0.5f),(henka_vec3){mode?-2.0f:0.25f,0,0});
+            desc.material=(henka_physics_material){0};
+            desc.collider.is_trigger=mode!=0U;
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_body_create(world,&desc,&first)==HENKA_SUCCESS);
+            desc.transform.position.x=mode?2.0f:-1.25f;
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_body_create(world,&desc,&second)==HENKA_SUCCESS);
+
+            if (indexed)
+            {
+                for (size_t i=0U;i<70U;++i)
+                {
+                    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                        henka_physics_collider_sphere(0.25f),
+                        (henka_vec3){(float)i*3.0f,20,0});
+                    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                        henka_physics_body_create(world,&desc,&ignored)==HENKA_SUCCESS);
+                }
+                /* Non-sphere entries must retain the original narrowphase. */
+                desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+                    henka_physics_collider_box((henka_vec3){0.5f,0.5f,0.5f}),
+                    (henka_vec3){0,100,0});
+                HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                    henka_physics_body_create(world,&desc,&ignored)==HENKA_SUCCESS);
+            }
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_world_step_fixed(world)==HENKA_SUCCESS);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                henka_physics_body_get_state(world,moving,&state)==HENKA_SUCCESS);
+            if (mode)
+                HENKA_TEST_PHYSICS_ASSERT_CLEANUP(fabsf(state.transform.position.x-5.0f)<0.0001f);
+            const henka_physics_event_type type=mode?
+                HENKA_PHYSICS_EVENT_TRIGGER_ENTER:HENKA_PHYSICS_EVENT_COLLISION_ENTER;
+            size_t count=0U;
+            const henka_physics_event* events=henka_physics_world_get_events(world,&count);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(count==2U && events!=NULL);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                events[0].type==type && events[0].contact.body_a==moving &&
+                events[0].contact.body_b==first);
+            HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+                events[1].type==type && events[1].contact.body_a==moving &&
+                events[1].contact.body_b==second);
+            henka_physics_world_destroy(world);
+            world=NULL;
+        }
+    }
+
+cleanup:
+    henka_physics_world_destroy(world);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
 }
 
 #undef HENKA_TEST_PHYSICS_ASSERT_CLEANUP
@@ -4376,6 +4459,7 @@ void henka_test_physics(void)
     henka_test_physics_continuous_primitives();
     henka_test_physics_continuous_relative_motion();
     henka_test_physics_stationary_axis_rejection();
+    henka_test_physics_broadphase_order_and_motion();
     henka_test_physics_traversal_snap_publishes_support_contact();
     henka_test_physics_traversal_support_does_not_rebound();
     henka_test_physics_non_traversal_contact_keeps_restitution();
