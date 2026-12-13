@@ -81,6 +81,11 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+add_executable(henka_resource_tests test_resources.c)
+target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_resource_tests)
+add_test(NAME henka_resource_tests COMMAND henka_resource_tests)
+
 add_executable(henka_audio_tests
     test_audio.c
 )
@@ -898,6 +903,29 @@ target_link_libraries(henka_authoring_mesh_tests
 henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
+
+add_executable(henka_authoring_production_primitives_tests
+    test_authoring_production_primitives.c
+)
+target_link_libraries(henka_authoring_production_primitives_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_production_primitives_tests)
+add_test(NAME henka_authoring_production_primitives_tests
+    COMMAND henka_authoring_production_primitives_tests)
+
+add_executable(henka_authoring_modifiers_tests test_authoring_modifiers.c)
+target_link_libraries(henka_authoring_modifiers_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_modifiers_tests)
+add_test(NAME henka_authoring_modifiers_tests COMMAND henka_authoring_modifiers_tests)
+
+add_executable(henka_authoring_sculpt_tests test_authoring_sculpt.c)
+target_link_libraries(henka_authoring_sculpt_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_sculpt_tests)
+add_test(NAME henka_authoring_sculpt_tests COMMAND henka_authoring_sculpt_tests)
+
+add_executable(henka_authoring_uv_auto_tests test_authoring_uv_auto.c)
+target_link_libraries(henka_authoring_uv_auto_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_uv_auto_tests)
+add_test(NAME henka_authoring_uv_auto_tests COMMAND henka_authoring_uv_auto_tests)
 
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
@@ -1801,6 +1829,44 @@ if(TARGET henka_player2d_tool)
         "-DROOT=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/test_player2d_tool.cmake")
 endif()
+
+add_executable(henka_skeleton_tests test_skeleton.c)
+target_link_libraries(henka_skeleton_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeleton_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeleton_tests)
+add_test(NAME henka_skeleton_tests COMMAND henka_skeleton_tests)
+
+add_executable(henka_skin_binding_tests test_skin_binding.c)
+target_link_libraries(henka_skin_binding_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skin_binding_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skin_binding_tests)
+add_test(NAME henka_skin_binding_tests COMMAND henka_skin_binding_tests)
+
+add_executable(henka_skeletal_animation_tests test_skeletal_animation.c)
+target_link_libraries(henka_skeletal_animation_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeletal_animation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeletal_animation_tests)
+add_test(NAME henka_skeletal_animation_tests COMMAND henka_skeletal_animation_tests)
+
+add_executable(henka_skeletal_player_tests test_skeletal_player.c)
+target_link_libraries(henka_skeletal_player_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeletal_player_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeletal_player_tests)
+add_test(NAME henka_skeletal_player_tests COMMAND henka_skeletal_player_tests)
+
+
+add_executable(henka_authoring_vegetation_tests test_authoring_vegetation.c)
+target_link_libraries(henka_authoring_vegetation_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_vegetation_tests)
+add_test(NAME henka_authoring_vegetation_tests COMMAND henka_authoring_vegetation_tests)
 
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.

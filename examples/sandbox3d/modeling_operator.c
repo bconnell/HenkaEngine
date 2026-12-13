@@ -550,6 +550,9 @@ henka_result sandbox3d_modeling_operator_begin(
          kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR &&
+         kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO &&
+         kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC &&
+         kind != SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL &&
          kind != SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE))
@@ -738,6 +741,9 @@ henka_result sandbox3d_modeling_operator_begin(
           kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
+         kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC ||
+         kind == SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
          kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
         (selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE || selected_count != 1U))
@@ -940,6 +946,46 @@ henka_result sandbox3d_modeling_operator_set_transform(
     session->transform_pivot_mode = pivot_mode;
     session->transform_orientation_mode = orientation_mode;
     session->transform_configured = true;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_modeling_operator_set_uv_affine(
+    sandbox3d_modeling_operator_session* session,
+    henka_vec2 scale, float radians, henka_vec2 pivot, henka_vec2 translation)
+{
+    if (session == NULL || !session->active ||
+        session->state != SANDBOX3D_MODELING_OPERATOR_STATE_BEGIN ||
+        (session->kind != SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_TRANSFORM) ||
+        !isfinite(scale.x) || !isfinite(scale.y) || scale.x == 0 || scale.y == 0 ||
+        !isfinite(radians) || !isfinite(pivot.x) || !isfinite(pivot.y) ||
+        !isfinite(translation.x) || !isfinite(translation.y))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    session->uv_affine_scale = scale;
+    session->uv_affine_pivot = pivot;
+    session->uv_affine_translation = translation;
+    session->uv_affine_radians = radians;
+    session->uv_affine_configured = true;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_modeling_operator_set_uv_component(
+    sandbox3d_modeling_operator_session* session,size_t corner,
+    bool edge,bool split,henka_vec2 offset)
+{
+    if (!session || !session->active || session->kind!=SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE ||
+        session->state!=SANDBOX3D_MODELING_OPERATOR_STATE_BEGIN || !session->source_snapshot ||
+        session->selection_count!=1U || !session->selection_ids ||
+        !isfinite(offset.x) || !isfinite(offset.y) || (offset.x==0.0f && offset.y==0.0f))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_face* face=henka_authoring_mesh_get_face(session->source_snapshot,
+        (henka_authoring_face_id)session->selection_ids[0]);
+    if (!face || corner>=face->corner_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    session->uv_component_configured=true;
+    session->uv_component_corner=corner;
+    session->uv_component_edge=edge;
+    session->uv_component_split=split;
+    session->uv_component_offset=offset;
     return HENKA_SUCCESS;
 }
 
@@ -1203,6 +1249,9 @@ henka_result sandbox3d_modeling_operator_preview(
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC &&
+         session->kind != SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL &&
          session->kind != SANDBOX3D_MODELING_OPERATOR_UV_SEAM_TOGGLE) ||
@@ -1310,6 +1359,9 @@ henka_result sandbox3d_modeling_operator_preview(
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
             (session->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE ||
@@ -1355,6 +1407,8 @@ henka_result sandbox3d_modeling_operator_preview(
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_PACK_ALL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO ||
+          session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL ||
           session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_SPHERICAL) &&
             (applied_amount < 0.0f || applied_amount >= 0.5f)) ||
@@ -2163,21 +2217,33 @@ henka_result sandbox3d_modeling_operator_preview(
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM)
     {
         const float uniform_scale = 1.0f + applied_amount;
-        result = henka_authoring_mesh_transform_face_uv(
-            candidate,
-            (henka_authoring_face_id)session->selection_ids[0U],
-            (henka_vec2){uniform_scale, uniform_scale},
-            (henka_vec2){0.0f, 0.0f});
+        if (session->uv_affine_configured)
+            result = henka_authoring_mesh_affine_uv(candidate,
+                (henka_authoring_face_id)session->selection_ids[0U], false,
+                session->uv_affine_scale, session->uv_affine_radians,
+                session->uv_affine_pivot, session->uv_affine_translation);
+        else
+            result = henka_authoring_mesh_transform_face_uv(
+                candidate,
+                (henka_authoring_face_id)session->selection_ids[0U],
+                (henka_vec2){uniform_scale, uniform_scale},
+                (henka_vec2){0.0f, 0.0f});
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_TRANSFORM)
     {
         const float uniform_scale = 1.0f + applied_amount;
-        result = henka_authoring_mesh_transform_uv_island(
-            candidate,
-            (henka_authoring_face_id)session->selection_ids[0U],
-            (henka_vec2){uniform_scale, uniform_scale},
-            (henka_vec2){0.0f, 0.0f});
+        if (session->uv_affine_configured)
+            result = henka_authoring_mesh_affine_uv(candidate,
+                (henka_authoring_face_id)session->selection_ids[0U], true,
+                session->uv_affine_scale, session->uv_affine_radians,
+                session->uv_affine_pivot, session->uv_affine_translation);
+        else
+            result = henka_authoring_mesh_transform_uv_island(
+                candidate,
+                (henka_authoring_face_id)session->selection_ids[0U],
+                (henka_vec2){uniform_scale, uniform_scale},
+                (henka_vec2){0.0f, 0.0f});
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_ISLAND_PACK)
@@ -2196,6 +2262,25 @@ henka_result sandbox3d_modeling_operator_preview(
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_PLANAR)
     {
         result = henka_authoring_mesh_unwrap_planar_faces(candidate, applied_amount);
+    }
+    if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO)
+    {
+        result = henka_authoring_mesh_unwrap_auto(candidate, applied_amount, NULL);
+    }
+    if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_UV_COMPONENT_MOVE)
+    {
+        size_t moved=0U;
+        result=session->uv_component_configured?
+            henka_authoring_mesh_move_uv_component(candidate,
+                (henka_authoring_face_id)session->selection_ids[0U],session->uv_component_corner,
+                session->uv_component_edge,session->uv_component_split,
+                session->uv_component_offset,&moved):HENKA_ERROR_INVALID_ARGUMENT;
+        if (result==HENKA_SUCCESS && !moved) result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_HARMONIC)
+    {
+        result = henka_authoring_mesh_unwrap_harmonic(candidate,
+            (henka_authoring_face_id)session->selection_ids[0U], applied_amount, NULL);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_CYLINDRICAL)

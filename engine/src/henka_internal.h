@@ -316,18 +316,30 @@ struct henka_gltf_scene_asset
     char* display_name;
     henka_shader* shader;
     henka_model_scene_data data;
-    henka_mesh* primitive_meshes[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_mesh** primitive_meshes;
     /* Instantiated scene entities borrow primitive mesh wrappers. Retain
      * replaced wrappers until the owning asset is destroyed so reload cannot
      * leave those entities dangling. */
-    henka_mesh* retired_primitive_meshes[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_mesh** retired_primitive_meshes;
     size_t retired_primitive_mesh_count;
-    henka_material materials[HENKA_MODEL_MAX_SCENE_ITEMS];
-    henka_material_asset material_assets[HENKA_MODEL_MAX_SCENE_ITEMS];
-    bool material_ready[HENKA_MODEL_MAX_SCENE_ITEMS];
+    size_t retired_primitive_mesh_capacity;
+    henka_material* materials;
+    /* Individually owned wrappers keep their addresses across reload.
+     * Removed slots retain wrappers but are no longer active. */
+    henka_material_asset** material_assets;
+    bool* material_ready;
+    size_t material_slot_count;
     henka_asset_metadata metadata;
     uint64_t revision;
 };
+
+typedef struct henka_texture_residency_request
+{
+    henka_texture* texture;
+    uint32_t mips;
+    uint32_t priority;
+    uint64_t revision;
+} henka_texture_residency_request;
 
 struct henka_asset_manager
 {
@@ -371,11 +383,9 @@ struct henka_asset_manager
     uint64_t texture_unknown_failed_request_count;
     uint64_t texture_unknown_source_failure_count;
     uint32_t texture_budget_rejection_count;
-    henka_texture* texture_residency_request_textures[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint32_t texture_residency_request_mips[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint32_t texture_residency_request_priorities[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
-    uint64_t texture_residency_request_revisions[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS];
+    henka_texture_residency_request* texture_residency_requests;
     size_t texture_residency_request_count;
+    size_t texture_residency_request_capacity;
     uint64_t texture_residency_completed_requests;
     uint64_t texture_residency_failed_requests;
     uint64_t texture_residency_cancelled_requests;
@@ -426,6 +436,8 @@ struct henka_renderer
     struct henka_platform* platform;
     void* backend_state;
     bool vsync_enabled;
+    henka_graphics_limits graphics_limits;
+    bool graphics_limits_known;
     bool mouse_captured;
     bool frame_active;
     bool scene_viewport_custom;

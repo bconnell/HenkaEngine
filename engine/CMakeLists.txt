@@ -5,6 +5,11 @@ add_library(henka_runtime STATIC
     src/scene/scene2d_runtime.c
     src/scene/particle2d.c
     src/scene/scene_animation2d.c
+    src/scene/skeleton.c
+    src/scene/skeleton_asset.c
+    src/scene/skeletal_animation.c
+    src/scene/skeletal_player.c
+    src/scene/skeletal_clip_asset.c
     src/scene/animation2d_asset.c
     src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
@@ -14,6 +19,7 @@ add_library(henka_runtime STATIC
     src/scene/tileset2d_asset_file.c
     src/core/log.c
     src/core/memory.c
+    src/core/resources.c
     src/core/persistence.c
     src/core/file_publish_new.c
     src/core/weather_track.c
@@ -56,7 +62,12 @@ add_library(henka_runtime STATIC
     src/mesh/authoring_mesh.c
     src/mesh/authoring_topology.c
     src/mesh/authoring_modeling.c
+    src/mesh/authoring_primitives.c
+    src/mesh/authoring_modifiers.c
     src/mesh/authoring_uv.c
+    src/mesh/authoring_sculpt.c
+    src/mesh/authoring_vegetation.c
+    src/mesh/skin_binding.c
     src/terrain/terrain.c
     src/terrain/terrain_edit.c
     src/terrain/terrain_edit_history.c
@@ -166,6 +177,11 @@ if(HENKA_BUILD_CLIENT)
 
     if(HENKA_ENABLE_KTX2_TRANSCODER)
         target_compile_definitions(henka PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
+        get_target_property(henka_ktx_library_type ktx TYPE)
+        if(henka_ktx_library_type STREQUAL "STATIC_LIBRARY")
+            set_property(SOURCE src/renderer/ktx_boundary.c APPEND
+                PROPERTY COMPILE_DEFINITIONS KHRONOS_STATIC)
+        endif()
         target_link_libraries(henka PRIVATE ktx)
     endif()
 

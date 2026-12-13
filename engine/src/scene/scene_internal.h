@@ -11,6 +11,15 @@
  * headless runtime build.  Keeping the scene layout here prevents those
  * translation paths from silently drifting apart.
  */
+/* Intrusive, slot-ordered adjacency: no separate allocations or borrowed
+ * addresses into the reallocatable entity table. */
+typedef struct henka_scene_children
+{
+    henka_entity first;
+    henka_entity last;
+    size_t count;
+} henka_scene_children;
+
 typedef struct henka_scene_entity_record
 {
     bool active;
@@ -19,6 +28,9 @@ typedef struct henka_scene_entity_record
     uint32_t flags;
     henka_entity selection_owner;
     henka_entity parent;
+    henka_entity previous_sibling;
+    henka_entity next_sibling;
+    henka_scene_children children;
     char* name;
     char* tag;
     henka_transform local_transform;
@@ -41,11 +53,24 @@ typedef struct henka_scene_entity_record
     henka_scene_sprite2d sprite2d;
 } henka_scene_entity_record;
 
+typedef struct henka_scene_hierarchy_frame
+{
+    henka_entity entity;
+    henka_transform world;
+    henka_entity next_child;
+    bool entered;
+} henka_scene_hierarchy_frame;
+
 struct henka_scene
 {
     henka_scene_entity_record* entities;
+    /* Sorted live slot indices; stable handles still use the entity records. */
+    uint32_t* active_slots;
     size_t entity_capacity;
     size_t entity_count;
+    henka_scene_children roots;
+    henka_scene_hierarchy_frame* hierarchy_frames;
+    size_t hierarchy_frame_capacity;
     bool destroyed;
     size_t linked_physics_ref_count;
     const void* linked_physics2d_owner;
@@ -98,6 +123,11 @@ henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_enti
  * is committed in the same frame, never as an independent transform writer. */
 henka_result henka_scene_apply_player2d_frame(henka_scene* scene,henka_entity entity,
     const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera);
+
+/* Collect an owned, canonical slot-ordered subtree snapshot. The caller
+ * releases the returned array with henka_free. Outputs are empty on failure. */
+henka_result henka_scene_collect_subtree(
+    const henka_scene* scene, henka_entity root, henka_entity** out_entities, size_t* out_count);
 
 /* A borrowed cross-scene transform update used by runtime transactions. The
  * scene module validates every update and every per-scene revision budget

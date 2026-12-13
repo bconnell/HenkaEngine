@@ -16,9 +16,8 @@ typedef uint64_t henka_prefab_source_id;
 
 #define HENKA_INVALID_PREFAB_SOURCE_ID ((henka_prefab_source_id)0)
 
-/* Prefab capture and persisted prefab assets are bounded by the same source
- * membership limit. */
-#define HENKA_MAX_PREFAB_ENTITIES ((size_t)4096U)
+/* Prefab membership follows the current scene identity, file representation,
+ * and allocation constraints rather than a fixed product quota. */
 #define HENKA_PREFAB_ASSET_FORMAT_VERSION 1U
 #define HENKA_PREFAB_MAX_ASSET_PATH_BYTES ((size_t)4096U)
 

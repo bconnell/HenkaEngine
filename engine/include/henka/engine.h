@@ -8,6 +8,7 @@
 #include <henka/assets.h>
 #include <henka/math.h>
 #include <henka/result.h>
+#include <henka/resources.h>
 #include <henka/ui_font.h>
 
 typedef struct henka_engine henka_engine;
@@ -298,6 +299,9 @@ typedef struct henka_engine_config
     /* Appended for positional-initializer compatibility. NULL preserves
      * immediate native close behavior; programmatic request_exit is unchanged. */
     henka_engine_close_requested_fn on_close_requested;
+    /* Positive elapsed-time allowance for residency service per frame.
+     * Zero selects the default 2 ms policy. Not an asset capacity limit. */
+    double texture_residency_work_budget_milliseconds;
 } henka_engine_config;
 
 /*
@@ -391,6 +395,8 @@ float henka_engine_get_viewport_exposure(const henka_engine* engine);
 henka_package_mode henka_engine_get_package_mode(const henka_engine* engine);
 const char* henka_engine_get_package_mode_label(henka_package_mode package_mode);
 henka_result henka_engine_get_diagnostics(const henka_engine* engine, henka_engine_diagnostics* out_diagnostics);
+/* Reports limits from the successfully initialized graphics context. */
+henka_result henka_engine_get_graphics_limits(const henka_engine* engine, henka_graphics_limits* out_limits);
 /*
  * Requests one application-owned capture of the next completed main-window
  * framebuffer. The path is copied before this function returns and the

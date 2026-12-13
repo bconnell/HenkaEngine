@@ -7,6 +7,7 @@
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <henka/memory.h>
@@ -557,10 +558,9 @@ henka_result henka_material_describe(const henka_material* material, char* buffe
     return HENKA_SUCCESS;
 }
 
-#define HENKA_ENTITY_SLOT_BITS 21U
 #define HENKA_ENTITY_SLOT_MASK \
-    ((((henka_entity)1U) << HENKA_ENTITY_SLOT_BITS) - (henka_entity)1U)
-#define HENKA_ENTITY_GENERATION_SHIFT HENKA_ENTITY_SLOT_BITS
+    ((((henka_entity)1U) << HENKA_SCENE_ENTITY_SLOT_BITS) - (henka_entity)1U)
+#define HENKA_ENTITY_GENERATION_SHIFT HENKA_SCENE_ENTITY_SLOT_BITS
 #define HENKA_ENTITY_GENERATION_MASK \
     (UINT64_MAX >> HENKA_ENTITY_GENERATION_SHIFT)
 
@@ -570,7 +570,7 @@ static henka_entity henka_scene_make_entity(
 {
     const henka_entity slot = (henka_entity)index + (henka_entity)1U;
 
-    if (index >= HENKA_MAX_SCENE_ENTITIES ||
+    if (index >= HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         slot == HENKA_INVALID_ENTITY ||
         slot > HENKA_ENTITY_SLOT_MASK ||
         generation == 0U ||
@@ -962,8 +962,6 @@ static const henka_scene_entity_record* henka_scene_get_entity_record_const(cons
     return henka_scene_get_entity_record((henka_scene*)scene, entity);
 }
 
-#define HENKA_SCENE_MAX_HIERARCHY_DEPTH 256U
-
 static bool henka_scene_transform_scale_is_uniform(henka_transform transform)
 {
     const float tolerance = 0.00001f;
@@ -1044,24 +1042,157 @@ static bool henka_scene_try_world_to_local_transform(
     return true;
 }
 
-static bool henka_scene_entity_has_child(
-    const henka_scene* scene,
-    henka_entity parent)
+static henka_scene_children* henka_scene_child_list(henka_scene* scene, henka_entity parent)
 {
-    size_t index;
+    if (parent == HENKA_INVALID_ENTITY) return &scene->roots;
+    return &henka_scene_get_entity_record(scene, parent)->children;
+}
 
-    if (scene == NULL || parent == HENKA_INVALID_ENTITY)
+static const henka_scene_children* henka_scene_child_list_const(
+    const henka_scene* scene, henka_entity parent)
+{
+    const henka_scene_entity_record* record;
+    if (scene == NULL || scene->destroyed) return NULL;
+    if (parent == HENKA_INVALID_ENTITY) return &scene->roots;
+    record = henka_scene_get_entity_record_const(scene, parent);
+    return record == NULL ? NULL : &record->children;
+}
+
+/* These helpers are called only for validated live handles, during the
+ * non-fallible publication phase of creation, reparenting or destruction. */
+static void henka_scene_unlink_child(henka_scene* scene, henka_scene_entity_record* record)
+{
+    henka_scene_children* list = henka_scene_child_list(scene, record->parent);
+    if (record->previous_sibling == HENKA_INVALID_ENTITY)
+        list->first = record->next_sibling;
+    else
+        henka_scene_get_entity_record(scene, record->previous_sibling)->next_sibling = record->next_sibling;
+    if (record->next_sibling == HENKA_INVALID_ENTITY)
+        list->last = record->previous_sibling;
+    else
+        henka_scene_get_entity_record(scene, record->next_sibling)->previous_sibling = record->previous_sibling;
+    --list->count;
+    record->previous_sibling = HENKA_INVALID_ENTITY;
+    record->next_sibling = HENKA_INVALID_ENTITY;
+}
+
+static void henka_scene_link_child(
+    henka_scene* scene, henka_entity entity, henka_scene_entity_record* record, henka_entity parent)
+{
+    henka_scene_children* list = henka_scene_child_list(scene, parent);
+    henka_entity previous = list->last;
+    henka_entity next = HENKA_INVALID_ENTITY;
+
+    /* New high slots append immediately. A reused lower slot is inserted
+     * in canonical slot order, preserving the existing public enumeration. */
+    while (previous != HENKA_INVALID_ENTITY &&
+        (previous & HENKA_ENTITY_SLOT_MASK) > (entity & HENKA_ENTITY_SLOT_MASK))
     {
-        return false;
+        next = previous;
+        previous = henka_scene_get_entity_record(scene, previous)->previous_sibling;
     }
-    for (index = 0U; index < scene->entity_capacity; ++index)
+    record->parent = parent;
+    record->previous_sibling = previous;
+    record->next_sibling = next;
+    if (previous == HENKA_INVALID_ENTITY) list->first = entity;
+    else henka_scene_get_entity_record(scene, previous)->next_sibling = entity;
+    if (next == HENKA_INVALID_ENTITY) list->last = entity;
+    else henka_scene_get_entity_record(scene, next)->previous_sibling = entity;
+    ++list->count;
+}
+
+static int henka_scene_compare_entity_slots(const void* left, const void* right)
+{
+    const henka_entity a = *(const henka_entity*)left & HENKA_ENTITY_SLOT_MASK;
+    const henka_entity b = *(const henka_entity*)right & HENKA_ENTITY_SLOT_MASK;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+henka_result henka_scene_collect_subtree(
+    const henka_scene* scene, henka_entity root, henka_entity** out_entities, size_t* out_count)
+{
+    henka_entity* entities = NULL;
+    size_t capacity = 0U;
+    size_t count = 0U;
+    size_t index;
+    henka_result result = HENKA_SUCCESS;
+
+    if (out_entities == NULL || out_count == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_entities = NULL;
+    *out_count = 0U;
+    if (henka_scene_get_entity_record_const(scene, root) == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    capacity = scene->entity_count < 8U ? scene->entity_count : 8U;
+    if (capacity == 0U || capacity > SIZE_MAX / sizeof(*entities))
+        return HENKA_ERROR_LIMIT;
+    entities = henka_malloc(capacity * sizeof(*entities));
+    if (entities == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    entities[count++] = root;
+    /* Breadth-first collection visits each member and adjacency edge once.
+     * The same vector is the queue; no separate traversal allocation. */
+    for (index = 0U; index < count; ++index)
     {
-        if (scene->entities[index].active && scene->entities[index].parent == parent)
+        const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene, entities[index]);
+        henka_entity child;
+        size_t seen = 0U;
+        if (record == NULL)
         {
-            return true;
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
+        }
+        child = record->children.first;
+        while (child != HENKA_INVALID_ENTITY)
+        {
+            const henka_scene_entity_record* member = henka_scene_get_entity_record_const(scene, child);
+            if (member == NULL || member->parent != entities[index] ||
+                seen >= record->children.count || count >= scene->entity_count)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                goto failed;
+            }
+            if (count == capacity)
+            {
+                size_t next;
+                henka_entity* grown;
+                if (!henka_checked_array_capacity(capacity, count + 1U, capacity,
+                    sizeof(*entities), scene->entity_count, &next))
+                {
+                    result = HENKA_ERROR_LIMIT;
+                    goto failed;
+                }
+                grown = henka_realloc(entities, next * sizeof(*entities));
+                if (grown == NULL)
+                {
+                    result = HENKA_ERROR_OUT_OF_MEMORY;
+                    goto failed;
+                }
+                entities = grown;
+                capacity = next;
+            }
+            entities[count++] = child;
+            ++seen;
+            child = member->next_sibling;
+        }
+        if (seen != record->children.count)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
         }
     }
-    return false;
+    qsort(entities, count, sizeof(*entities), henka_scene_compare_entity_slots);
+    for (index = 1U; index < count; ++index)
+        if (henka_scene_compare_entity_slots(&entities[index - 1U], &entities[index]) == 0)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto failed;
+        }
+    *out_entities = entities;
+    *out_count = count;
+    return HENKA_SUCCESS;
+
+failed:
+    henka_free(entities);
+    return result;
 }
 
 static bool henka_scene_parent_chain_allows(
@@ -1072,8 +1203,9 @@ static bool henka_scene_parent_chain_allows(
     size_t depth;
     henka_entity cursor;
 
+    if (scene == NULL) return false;
     cursor = parent;
-    for (depth = 0U; depth < HENKA_SCENE_MAX_HIERARCHY_DEPTH; ++depth)
+    for (depth = 0U; depth < scene->entity_count; ++depth)
     {
         const henka_scene_entity_record* record;
 
@@ -1092,92 +1224,137 @@ static bool henka_scene_parent_chain_allows(
         }
         cursor = record->parent;
     }
-    return false;
+    return cursor == HENKA_INVALID_ENTITY;
 }
 
-static bool henka_scene_validate_hierarchy_subtree(
-    const henka_scene* scene,
+/* Validation grows scratch only as needed. Commit traverses the same topology
+ * using already reserved storage and therefore cannot allocate. The inline
+ * array is an optimization for shallow hierarchies, not a depth quota. */
+static henka_result henka_scene_walk_hierarchy_subtree(
+    henka_scene* scene,
     henka_entity entity,
     henka_transform world,
-    size_t depth)
+    bool apply)
 {
-    size_t index;
-    henka_bounds world_bounds;
+    henka_scene_hierarchy_frame inline_frames[16];
+    henka_scene_hierarchy_frame* frames;
+    size_t capacity;
+    size_t depth = 1U;
+    size_t visited = 0U;
 
-    if (scene == NULL || depth >= HENKA_SCENE_MAX_HIERARCHY_DEPTH ||
-        !henka_transform_is_valid(world) ||
-        (henka_scene_entity_has_child(scene, entity) &&
-            !henka_scene_transform_scale_is_uniform(world)) ||
-        (henka_scene_get_entity_record_const(scene, entity) == NULL))
+    if (scene == NULL || scene->entity_count == 0U)
     {
-        return false;
+        return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    frames = scene->hierarchy_frames != NULL
+        ? scene->hierarchy_frames : inline_frames;
+    capacity = scene->hierarchy_frames != NULL
+        ? scene->hierarchy_frame_capacity
+        : sizeof(inline_frames) / sizeof(inline_frames[0]);
+    frames[0] = (henka_scene_hierarchy_frame){entity, world, 0U, false};
 
-    if (henka_scene_get_entity_record_const(scene, entity)->has_local_bounds &&
-        !henka_scene_try_transform_bounds(
-            henka_scene_get_entity_record_const(scene, entity)->local_bounds,
-            world,
-            &world_bounds))
+    while (depth != 0U)
     {
-        return false;
-    }
+        henka_scene_hierarchy_frame* frame = &frames[depth - 1U];
+        bool pushed = false;
 
-    for (index = 0U; index < scene->entity_capacity; ++index)
-    {
-        const henka_scene_entity_record* child = &scene->entities[index];
-        henka_entity child_entity;
-        henka_transform child_world;
-
-        if (!child->active || child->parent != entity)
+        if (!frame->entered)
         {
-            continue;
+            henka_scene_entity_record* record =
+                henka_scene_get_entity_record(scene, frame->entity);
+            if (record == NULL || visited >= scene->entity_count)
+            {
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+            ++visited;
+            if (apply)
+            {
+                record->transform = frame->world;
+            }
+            else
+            {
+                henka_bounds world_bounds;
+                if (!henka_transform_is_valid(frame->world) ||
+                    (record->has_local_bounds &&
+                        !henka_scene_try_transform_bounds(
+                            record->local_bounds, frame->world, &world_bounds)))
+                {
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                }
+            }
+            frame->next_child = record->children.first;
+            frame->entered = true;
         }
-        child_entity = henka_scene_make_entity(index, child->generation);
-        child_world = henka_scene_compose_hierarchy_transform(world, child->local_transform);
-        if (!henka_scene_validate_hierarchy_subtree(
-                scene,
+
+        if (frame->next_child != HENKA_INVALID_ENTITY)
+        {
+            const henka_entity child_entity = frame->next_child;
+            const henka_scene_entity_record* child = henka_scene_get_entity_record_const(scene, child_entity);
+            henka_scene_hierarchy_frame next;
+            if (child == NULL || child->parent != frame->entity)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            frame->next_child = child->next_sibling;
+            if (depth >= scene->entity_count ||
+                (!apply && !henka_scene_transform_scale_is_uniform(frame->world)))
+            {
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+            next = (henka_scene_hierarchy_frame){
                 child_entity,
-                child_world,
-                depth + 1U))
+                henka_scene_compose_hierarchy_transform(frame->world, child->local_transform),
+                0U, false};
+            if (depth == capacity)
+            {
+                size_t next_capacity;
+                size_t bytes;
+                henka_scene_hierarchy_frame* grown;
+                const bool using_inline = frames == inline_frames;
+                if (apply ||
+                    !henka_checked_array_capacity(capacity, depth + 1U, capacity,
+                        sizeof(*frames), SIZE_MAX, &next_capacity) ||
+                    !henka_checked_size_multiply(next_capacity, sizeof(*frames), &bytes))
+                {
+                    return HENKA_ERROR_LIMIT;
+                }
+                grown = henka_realloc(scene->hierarchy_frames, bytes);
+                if (grown == NULL)
+                {
+                    return HENKA_ERROR_OUT_OF_MEMORY;
+                }
+                if (using_inline)
+                {
+                    memcpy(grown, inline_frames, depth * sizeof(*frames));
+                }
+                scene->hierarchy_frames = grown;
+                scene->hierarchy_frame_capacity = next_capacity;
+                frames = grown;
+                capacity = next_capacity;
+            }
+            frames[depth++] = next;
+            pushed = true;
+        }
+        if (!pushed)
         {
-            return false;
+            --depth;
         }
     }
-    return true;
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_scene_validate_hierarchy_subtree(
+    henka_scene* scene,
+    henka_entity entity,
+    henka_transform world)
+{
+    return henka_scene_walk_hierarchy_subtree(scene, entity, world, false);
 }
 
 static void henka_scene_apply_hierarchy_subtree(
     henka_scene* scene,
     henka_entity entity,
-    henka_transform world,
-    size_t depth)
+    henka_transform world)
 {
-    size_t index;
-
-    if (scene == NULL || depth >= HENKA_SCENE_MAX_HIERARCHY_DEPTH)
-    {
-        return;
-    }
-    {
-        henka_scene_entity_record* record = henka_scene_get_entity_record(scene, entity);
-        if (record == NULL)
-        {
-            return;
-        }
-        record->transform = world;
-    }
-    for (index = 0U; index < scene->entity_capacity; ++index)
-    {
-        henka_scene_entity_record* child = &scene->entities[index];
-        if (child->active && child->parent == entity)
-        {
-            henka_scene_apply_hierarchy_subtree(
-                scene,
-                henka_scene_make_entity(index, child->generation),
-                henka_scene_compose_hierarchy_transform(world, child->local_transform),
-                depth + 1U);
-        }
-    }
+    (void)henka_scene_walk_hierarchy_subtree(scene, entity, world, true);
 }
 
 static bool henka_scene_presentation_text_equal(
@@ -1271,13 +1448,13 @@ henka_result henka_scene_apply_entity_presentation(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        if (!henka_scene_validate_hierarchy_subtree(
-                scene,
-                entity,
-                sanitized_transform,
-                0U))
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            const henka_result hierarchy_result =
+                henka_scene_validate_hierarchy_subtree(scene, entity, sanitized_transform);
+            if (hierarchy_result != HENKA_SUCCESS)
+            {
+                return hierarchy_result;
+            }
         }
     }
 
@@ -1339,8 +1516,7 @@ henka_result henka_scene_apply_entity_presentation(
         henka_scene_apply_hierarchy_subtree(
             scene,
             entity,
-            sanitized_transform,
-            0U);
+            sanitized_transform);
         (void)henka_scene_bump_render_revision(scene);
     }
     if (visible_changed)
@@ -1557,13 +1733,10 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto prepare_failed;
             }
-            if (!henka_scene_validate_hierarchy_subtree(
-                    scene,
-                    entities[index],
-                    prepared[index].sanitized_transform,
-                    0U))
+            result = henka_scene_validate_hierarchy_subtree(
+                scene, entities[index], prepared[index].sanitized_transform);
+            if (result != HENKA_SUCCESS)
             {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto prepare_failed;
             }
         }
@@ -1643,8 +1816,7 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
             henka_scene_apply_hierarchy_subtree(
                 scene,
                 item->entity,
-                item->sanitized_transform,
-                0U);
+                item->sanitized_transform);
             (void)henka_scene_bump_render_revision(scene);
         }
         if (item->visible_changed)
@@ -1880,10 +2052,7 @@ static bool henka_scene_prepare_entity_transform_update(
     }
 
     return henka_scene_validate_hierarchy_subtree(
-        update->scene,
-        update->entity,
-        *out_sanitized_transform,
-        0U);
+        update->scene, update->entity, *out_sanitized_transform) == HENKA_SUCCESS;
 }
 
 henka_result henka_scene_apply_entity_transform_updates(
@@ -2007,8 +2176,7 @@ henka_result henka_scene_apply_entity_transform_updates(
             henka_scene_apply_hierarchy_subtree(
                 updates[index].scene,
                 updates[index].entity,
-                sanitized_transform,
-                0U);
+                sanitized_transform);
             (void)henka_scene_bump_render_revision(updates[index].scene);
         }
     }
@@ -2022,24 +2190,36 @@ static henka_result henka_scene_grow(henka_scene* scene)
     size_t index;
     size_t new_capacity;
     henka_scene_entity_record* new_entities;
+    uint32_t* new_active_slots;
+    size_t slot_bytes;
     size_t required;
 
     if (scene == NULL ||
         !henka_checked_size_add(scene->entity_capacity, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             scene->entity_capacity,
             required,
             8U,
-            HENKA_MAX_SCENE_ENTITIES,
+            sizeof(*new_entities),
+            HENKA_SCENE_ENTITY_SLOT_CAPACITY,
             &new_capacity) ||
-        !henka_checked_size_multiply(new_capacity, sizeof(*new_entities), &allocation_size))
+        !henka_checked_size_multiply(new_capacity, sizeof(*new_entities), &allocation_size) ||
+        !henka_checked_size_multiply(new_capacity, sizeof(*new_active_slots), &slot_bytes))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
 
+    /* Reserve the index first. A failed record realloc leaves both old
+     * allocations and all logical state intact. */
+    new_active_slots = henka_malloc(slot_bytes);
+    if (new_active_slots == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (scene->entity_count != 0U)
+        memcpy(new_active_slots, scene->active_slots,
+            scene->entity_count * sizeof(*new_active_slots));
     new_entities = henka_realloc(scene->entities, allocation_size);
     if (new_entities == NULL)
     {
+        henka_free(new_active_slots);
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
 
@@ -2071,6 +2251,8 @@ static henka_result henka_scene_grow(henka_scene* scene)
         new_entities[index].interaction_prompt = NULL;
     }
 
+    henka_free(scene->active_slots);
+    scene->active_slots = new_active_slots;
     scene->entities = new_entities;
     scene->entity_capacity = new_capacity;
     return HENKA_SUCCESS;
@@ -2122,9 +2304,9 @@ henka_result henka_scene_clone(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     *out_clone = NULL;
-    if (source == NULL || source->destroyed || source->entity_count > HENKA_MAX_SCENE_ENTITIES ||
+    if (source == NULL || source->destroyed || source->entity_count > HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         source->entity_count > source->entity_capacity ||
-        source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
+        source->entity_capacity > henka_checked_array_maximum(sizeof(*source->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
         !henka_checked_size_multiply(
             source->entity_capacity,
             sizeof(*source->entities),
@@ -2169,7 +2351,17 @@ henka_result henka_scene_clone(
     }
     memset(clone->entities, 0, allocation_size);
     clone->entity_capacity = source->entity_capacity;
+    clone->active_slots = henka_malloc(source->entity_capacity * sizeof(*clone->active_slots));
+    if (clone->active_slots == NULL)
+    {
+        henka_scene_destroy(clone);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    if (source->entity_count != 0U)
+        memcpy(clone->active_slots, source->active_slots,
+            source->entity_count * sizeof(*clone->active_slots));
     clone->entity_count = source->entity_count;
+    clone->roots = source->roots;
 
     for (index = 0U; index < source->entity_capacity; ++index)
     {
@@ -2278,8 +2470,8 @@ henka_result henka_scene_replace_contents_structural(
         prepared_source->linked_physics_ref_count != 0U ||
         prepared_source->linked_physics2d_owner != NULL ||
         prepared_source->linked_audio_ref_count != 0U ||
-        destination->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
-        prepared_source->entity_capacity > HENKA_MAX_SCENE_ENTITIES ||
+        destination->entity_capacity > henka_checked_array_maximum(sizeof(*destination->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
+        prepared_source->entity_capacity > henka_checked_array_maximum(sizeof(*prepared_source->entities), HENKA_SCENE_ENTITY_SLOT_CAPACITY) ||
         destination->entity_count > destination->entity_capacity ||
         prepared_source->entity_count > prepared_source->entity_capacity)
     {
@@ -2377,9 +2569,15 @@ void henka_scene_destroy(henka_scene* scene)
     }
 
     henka_free(scene->entities);
+    henka_free(scene->active_slots);
+    henka_free(scene->hierarchy_frames);
     scene->entities = NULL;
+    scene->active_slots = NULL;
+    scene->hierarchy_frames = NULL;
+    scene->hierarchy_frame_capacity = 0U;
     scene->entity_capacity = 0U;
     scene->entity_count = 0U;
+    scene->roots = (henka_scene_children){0};
     henka_scene_release_if_destroyed(scene);
 }
 
@@ -2405,112 +2603,98 @@ henka_entity henka_scene_create_entity(henka_scene* scene)
     return henka_scene_create_entity_named(scene, NULL);
 }
 
+/* The sorted index has slot[i] >= i. Before the first free slot,
+ * slot[i] == i; after it, slot[i] > i. Binary search finds that gap
+ * without walking all occupied entities. */
+static size_t henka_scene_first_free_slot(const henka_scene* scene)
+{
+    size_t first = 0U;
+    size_t end = scene->entity_count;
+    while (first < end)
+    {
+        const size_t middle = first + (end - first) / 2U;
+        if ((size_t)scene->active_slots[middle] == middle) first = middle + 1U;
+        else end = middle;
+    }
+    return first;
+}
+
+static size_t henka_scene_active_slot_lower_bound(const henka_scene* scene, uint32_t slot)
+{
+    size_t first = 0U;
+    size_t end = scene->entity_count;
+    while (first < end)
+    {
+        const size_t middle = first + (end - first) / 2U;
+        if (scene->active_slots[middle] < slot) first = middle + 1U;
+        else end = middle;
+    }
+    return first;
+}
+
 henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* name)
 {
     size_t index;
-    char* copy;
-    henka_result copy_result;
+    uint64_t generation;
+    henka_entity entity;
+    henka_scene_entity_record* record;
+    char* copy = NULL;
 
     if (scene == NULL ||
-        scene->entity_count >= HENKA_MAX_SCENE_ENTITIES ||
+        scene->entity_count >= HENKA_SCENE_ENTITY_SLOT_CAPACITY ||
         !henka_scene_render_revision_available(scene))
+        return HENKA_INVALID_ENTITY;
+
+    index = henka_scene_first_free_slot(scene);
+    if (henka_scene_duplicate_text(name, &copy) != HENKA_SUCCESS)
+        return HENKA_INVALID_ENTITY;
+    if (index == scene->entity_capacity && henka_scene_grow(scene) != HENKA_SUCCESS)
     {
+        henka_free(copy);
         return HENKA_INVALID_ENTITY;
     }
-
-    for (index = 0U; index < scene->entity_capacity; ++index)
+    record = &scene->entities[index];
+    generation = record->generation;
+    entity = henka_scene_make_entity(index, generation);
+    if (record->active || entity == HENKA_INVALID_ENTITY)
     {
-        if (!scene->entities[index].active)
-        {
-            scene->entities[index].active = true;
-            scene->entities[index].visible = true;
-            scene->entities[index].renderer_enabled = true;
-            scene->entities[index].has_sprite2d = false;
-            scene->entities[index].sprite2d = (henka_scene_sprite2d){0};
-            scene->entities[index].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
-            scene->entities[index].parent = HENKA_INVALID_ENTITY;
-            scene->entities[index].transform = henka_transform_identity();
-            scene->entities[index].local_transform = henka_transform_identity();
-            scene->entities[index].previous_transform = henka_transform_identity();
-            scene->entities[index].previous_transform_valid = false;
-            scene->entities[index].mesh = NULL;
-            scene->entities[index].lod = (henka_scene_lod_desc){0};
-            scene->entities[index].material = henka_material_default();
-            scene->entities[index].material_asset = NULL;
-            henka_free(scene->entities[index].name);
-            henka_free(scene->entities[index].tag);
-            henka_free(scene->entities[index].material_name);
-            henka_free(scene->entities[index].interaction_prompt);
-            scene->entities[index].name = NULL;
-            scene->entities[index].tag = NULL;
-            scene->entities[index].material_name = NULL;
-            scene->entities[index].interaction_prompt = NULL;
-            scene->entities[index].has_local_bounds = false;
-            scene->entities[index].local_bounds = (henka_bounds){{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}};
-            scene->entities[index].interaction = (henka_interaction_desc){false, 2.0f, NULL};
-            scene->entities[index].selection_owner = henka_scene_make_entity(
-                index,
-                scene->entities[index].generation);
-
-            copy_result = henka_scene_duplicate_text(name, &copy);
-            if (copy_result != HENKA_SUCCESS)
-            {
-                scene->entities[index].active = false;
-                return HENKA_INVALID_ENTITY;
-            }
-
-            scene->entities[index].name = copy;
-            scene->entity_count += 1U;
-            henka_scene_bump_render_revision(scene);
-            return henka_scene_make_entity(
-                index,
-                scene->entities[index].generation);
-        }
-    }
-
-    if (henka_scene_grow(scene) != HENKA_SUCCESS)
-    {
+        henka_free(copy);
         return HENKA_INVALID_ENTITY;
     }
+    henka_free(record->name);
+    henka_free(record->tag);
+    henka_free(record->material_name);
+    henka_free(record->interaction_prompt);
+    *record = (henka_scene_entity_record){0};
+    record->generation = generation;
+    record->active = true;
+    record->visible = true;
+    record->renderer_enabled = true;
+    record->transform = henka_transform_identity();
+    record->local_transform = henka_transform_identity();
+    record->previous_transform = henka_transform_identity();
+    record->material = henka_material_default();
+    record->local_bounds = (henka_bounds){{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}};
+    record->interaction = (henka_interaction_desc){false, 2.0f, NULL};
+    record->selection_owner = entity;
+    record->name = copy;
 
-    scene->entities[scene->entity_count].active = true;
-    scene->entities[scene->entity_count].visible = true;
-    scene->entities[scene->entity_count].renderer_enabled = true;
-    scene->entities[scene->entity_count].has_sprite2d = false;
-    scene->entities[scene->entity_count].sprite2d = (henka_scene_sprite2d){0};
-    scene->entities[scene->entity_count].flags = HENKA_SCENE_ENTITY_FLAG_NONE;
-    scene->entities[scene->entity_count].parent = HENKA_INVALID_ENTITY;
-    scene->entities[scene->entity_count].transform = henka_transform_identity();
-    scene->entities[scene->entity_count].local_transform = henka_transform_identity();
-    scene->entities[scene->entity_count].previous_transform = henka_transform_identity();
-    scene->entities[scene->entity_count].previous_transform_valid = false;
-    scene->entities[scene->entity_count].lod = (henka_scene_lod_desc){0};
-    scene->entities[scene->entity_count].material = henka_material_default();
-    scene->entities[scene->entity_count].has_local_bounds = false;
-    scene->entities[scene->entity_count].local_bounds = (henka_bounds){{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}};
-    scene->entities[scene->entity_count].interaction = (henka_interaction_desc){false, 2.0f, NULL};
-    scene->entities[scene->entity_count].selection_owner = henka_scene_make_entity(
-        scene->entity_count,
-        scene->entities[scene->entity_count].generation);
-    copy_result = henka_scene_duplicate_text(name, &copy);
-    if (copy_result != HENKA_SUCCESS)
-    {
-        scene->entities[scene->entity_count].active = false;
-        return HENKA_INVALID_ENTITY;
-    }
-
-    scene->entities[scene->entity_count].name = copy;
-    scene->entity_count += 1U;
+    henka_scene_link_child(scene, entity, record, HENKA_INVALID_ENTITY);
+    if (index < scene->entity_count)
+        memmove(&scene->active_slots[index + 1U], &scene->active_slots[index],
+            (scene->entity_count - index) * sizeof(*scene->active_slots));
+    scene->active_slots[index] = (uint32_t)index;
+    ++scene->entity_count;
     henka_scene_bump_render_revision(scene);
-    return henka_scene_make_entity(
-        scene->entity_count - 1U,
-        scene->entities[scene->entity_count - 1U].generation);
+    return entity;
 }
 
 void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
 {
     henka_scene_entity_record* record;
     size_t index;
+    size_t ordinal;
+    uint32_t slot;
 
     record = henka_scene_get_entity_record(scene, entity);
     if (record == NULL)
@@ -2522,23 +2706,32 @@ void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
         return;
     }
 
+    slot = (uint32_t)(record - scene->entities);
+    ordinal = henka_scene_active_slot_lower_bound(scene, slot);
+    if (ordinal >= scene->entity_count || scene->active_slots[ordinal] != slot)
+        return;
+
     /* A logical owner is a presentation relationship, not an ownership
      * lifetime. Promote its children to independent roots before retiring the
      * owner so stale selection handles cannot survive a destroy/reuse cycle. */
-    for (index = 0U; index < scene->entity_capacity; ++index)
+    for (index = 0U; index < scene->entity_count; ++index)
     {
-        henka_scene_entity_record* child = &scene->entities[index];
-        if (child->active && child->selection_owner == entity)
-        {
-            child->selection_owner = henka_scene_make_entity(index, child->generation);
-        }
-        if (child->active && child->parent == entity)
-        {
-            child->parent = HENKA_INVALID_ENTITY;
-            child->local_transform = child->transform;
-        }
+        const size_t child_slot = scene->active_slots[index];
+        henka_scene_entity_record* child = &scene->entities[child_slot];
+        if (child->selection_owner == entity)
+            child->selection_owner = henka_scene_make_entity(child_slot, child->generation);
     }
 
+    henka_scene_unlink_child(scene, record);
+    while (record->children.first != HENKA_INVALID_ENTITY)
+    {
+        const henka_entity child_entity = record->children.first;
+        henka_scene_entity_record* child = henka_scene_get_entity_record(scene, child_entity);
+        henka_scene_unlink_child(scene, child);
+        child->local_transform = child->transform;
+        henka_scene_link_child(scene, child_entity, child, HENKA_INVALID_ENTITY);
+    }
+    record->parent = HENKA_INVALID_ENTITY;
     record->active = false;
     record->has_sprite2d = false;
     record->sprite2d = (henka_scene_sprite2d){0};
@@ -2562,10 +2755,10 @@ void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
     record->interaction_prompt = NULL;
     record->has_local_bounds = false;
     record->interaction = (henka_interaction_desc){false, 2.0f, NULL};
-    if (scene->entity_count > 0U)
-    {
-        scene->entity_count -= 1U;
-    }
+    --scene->entity_count;
+    if (ordinal < scene->entity_count)
+        memmove(&scene->active_slots[ordinal], &scene->active_slots[ordinal + 1U],
+            (scene->entity_count - ordinal) * sizeof(*scene->active_slots));
     henka_scene_bump_render_revision(scene);
 }
 
@@ -2616,33 +2809,11 @@ henka_entity henka_scene_get_entity_at_storage_index(
 
 henka_entity henka_scene_get_entity_at_index(const henka_scene* scene, size_t index)
 {
-    size_t active_index;
-    size_t entity_index;
-
-    if (scene == NULL)
-    {
+    size_t slot;
+    if (scene == NULL || scene->destroyed || index >= scene->entity_count)
         return HENKA_INVALID_ENTITY;
-    }
-
-    active_index = 0U;
-    for (entity_index = 0U; entity_index < scene->entity_capacity; ++entity_index)
-    {
-        if (!scene->entities[entity_index].active)
-        {
-            continue;
-        }
-
-        if (active_index == index)
-        {
-            return henka_scene_make_entity(
-                entity_index,
-                scene->entities[entity_index].generation);
-        }
-
-        active_index += 1U;
-    }
-
-    return HENKA_INVALID_ENTITY;
+    slot = scene->active_slots[index];
+    return henka_scene_make_entity(slot, scene->entities[slot].generation);
 }
 
 const char* henka_scene_get_entity_name(const henka_scene* scene, henka_entity entity)
@@ -2825,32 +2996,12 @@ henka_result henka_scene_get_entity_child_count(
     henka_entity parent,
     size_t* out_count)
 {
-    size_t index;
-
-    if (out_count == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    const henka_scene_children* list;
+    if (out_count == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_count = 0U;
-    if (scene == NULL ||
-        (parent != HENKA_INVALID_ENTITY &&
-            henka_scene_get_entity_record_const(scene, parent) == NULL))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    for (index = 0U; index < scene->entity_capacity; ++index)
-    {
-        if (scene->entities[index].active && scene->entities[index].parent == parent)
-        {
-            if (*out_count == SIZE_MAX)
-            {
-                *out_count = 0U;
-                return HENKA_ERROR_LIMIT;
-            }
-            *out_count += 1U;
-        }
-    }
+    list = henka_scene_child_list_const(scene, parent);
+    if (list == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_count = list->count;
     return HENKA_SUCCESS;
 }
 
@@ -2860,39 +3011,28 @@ henka_result henka_scene_get_entity_child_at_index(
     size_t index,
     henka_entity* out_child)
 {
-    size_t child_index;
-    size_t active_index;
-
-    if (out_child == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    const henka_scene_children* list;
+    henka_entity cursor;
+    bool forward;
+    size_t steps;
+    if (out_child == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_child = HENKA_INVALID_ENTITY;
-    if (scene == NULL ||
-        (parent != HENKA_INVALID_ENTITY &&
-            henka_scene_get_entity_record_const(scene, parent) == NULL))
+    list = henka_scene_child_list_const(scene, parent);
+    if (list == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (index >= list->count) return HENKA_ERROR_UNKNOWN;
+    forward = index <= list->count - 1U - index;
+    steps = forward ? index : list->count - 1U - index;
+    cursor = forward ? list->first : list->last;
+    while (steps != 0U)
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene, cursor);
+        if (record == NULL) return HENKA_ERROR_INVALID_STATE;
+        cursor = forward ? record->next_sibling : record->previous_sibling;
+        --steps;
     }
-
-    active_index = 0U;
-    for (child_index = 0U; child_index < scene->entity_capacity; ++child_index)
-    {
-        const henka_scene_entity_record* record = &scene->entities[child_index];
-
-        if (!record->active || record->parent != parent)
-        {
-            continue;
-        }
-        if (active_index == index)
-        {
-            *out_child = henka_scene_make_entity(child_index, record->generation);
-            return HENKA_SUCCESS;
-        }
-        active_index += 1U;
-    }
-
-    return HENKA_ERROR_UNKNOWN;
+    if (henka_scene_get_entity_record_const(scene, cursor) == NULL) return HENKA_ERROR_INVALID_STATE;
+    *out_child = cursor;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_scene_get_entity_mesh(const henka_scene* scene, henka_entity entity, henka_mesh** out_mesh)
@@ -3141,12 +3281,14 @@ henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_enti
     {
         record=henka_scene_get_entity_record(scene,player);
         if (!record || !record->has_sprite2d) return HENKA_ERROR_INVALID_ARGUMENT;
-        if (record->parent!=HENKA_INVALID_ENTITY || henka_scene_entity_has_child(scene,player) ||
+        if (record->parent!=HENKA_INVALID_ENTITY || (record->children.count!=0U) ||
             scene->linked_physics_ref_count || scene->linked_physics2d_owner ||
             henka_scene_is_entity_transform_locked(scene,player)) return HENKA_ERROR_INVALID_STATE;
         if (!henka_transform_is_valid(*transform)) return HENKA_ERROR_INVALID_ARGUMENT;
         next=henka_transform_sanitize(*transform);
-        if (!henka_scene_validate_hierarchy_subtree(scene,player,next,0U)) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result hierarchy_result=
+            henka_scene_validate_hierarchy_subtree(scene,player,next);
+        if (hierarchy_result!=HENKA_SUCCESS) return hierarchy_result;
         henka_sprite2d_item item=henka_scene_sprite2d_item(record,player,sprite);
         item.world=next;
         const henka_result r=henka_sprite2d_validate_item(&item);
@@ -3181,11 +3323,12 @@ henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_enti
             if (poses[j].entity==entity) return HENKA_ERROR_INVALID_ARGUMENT;
         pose_records[i]=henka_scene_get_entity_record(scene,entity);
         if (!pose_records[i]) return HENKA_ERROR_INVALID_ARGUMENT;
-        if (pose_records[i]->parent!=HENKA_INVALID_ENTITY || henka_scene_entity_has_child(scene,entity) ||
+        if (pose_records[i]->parent!=HENKA_INVALID_ENTITY || (pose_records[i]->children.count!=0U) ||
             henka_scene_is_entity_transform_locked(scene,entity)) return HENKA_ERROR_INVALID_STATE;
         prepared[i]=henka_transform_sanitize(poses[i].transform);
-        if (!henka_scene_validate_hierarchy_subtree(scene,entity,prepared[i],0U))
-            return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result hierarchy_result=
+            henka_scene_validate_hierarchy_subtree(scene,entity,prepared[i]);
+        if (hierarchy_result!=HENKA_SUCCESS) return hierarchy_result;
         if (pose_records[i]->has_sprite2d)
         {
             const henka_scene_sprite2d* appearance=&pose_records[i]->sprite2d;
@@ -3206,7 +3349,7 @@ henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_enti
     if (pose_changed)
     {
         record->local_transform=next;
-        henka_scene_apply_hierarchy_subtree(scene,player,next,0U);
+        henka_scene_apply_hierarchy_subtree(scene,player,next);
     }
     if (moving)
         for (size_t i=0;i<pose_count;++i)
@@ -3214,7 +3357,7 @@ henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_enti
                 !henka_scene_transform_equal(pose_records[i]->transform,prepared[i]))
             {
                 pose_records[i]->local_transform=prepared[i];
-                henka_scene_apply_hierarchy_subtree(scene,poses[i].entity,prepared[i],0U);
+                henka_scene_apply_hierarchy_subtree(scene,poses[i].entity,prepared[i]);
             }
     if (sprite_changed) record->sprite2d=*sprite;
     if (other_changed)
@@ -3344,13 +3487,13 @@ henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity e
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (!henka_scene_validate_hierarchy_subtree(
-            scene,
-            entity,
-            sanitized_transform,
-            0U))
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, sanitized_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
+        }
     }
     if (henka_scene_transform_equal(record->transform, sanitized_transform) &&
         henka_scene_transform_equal(record->local_transform, local_transform))
@@ -3363,7 +3506,7 @@ henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity e
     }
 
     record->local_transform = local_transform;
-    henka_scene_apply_hierarchy_subtree(scene, entity, sanitized_transform, 0U);
+    henka_scene_apply_hierarchy_subtree(scene, entity, sanitized_transform);
     henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;
 }
@@ -3401,13 +3544,13 @@ henka_result henka_scene_set_entity_local_transform(
             parent_record->transform,
             sanitized_transform);
     }
-    if (!henka_scene_validate_hierarchy_subtree(
-            scene,
-            entity,
-            world_transform,
-            0U))
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
+        }
     }
     if (henka_scene_transform_equal(record->transform, world_transform) &&
         henka_scene_transform_equal(record->local_transform, sanitized_transform))
@@ -3420,7 +3563,7 @@ henka_result henka_scene_set_entity_local_transform(
     }
 
     record->local_transform = sanitized_transform;
-    henka_scene_apply_hierarchy_subtree(scene, entity, world_transform, 0U);
+    henka_scene_apply_hierarchy_subtree(scene, entity, world_transform);
     henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;
 }
@@ -3481,13 +3624,13 @@ henka_result henka_scene_set_entity_parent(
                 local_transform);
     }
 
-    if (!henka_scene_validate_hierarchy_subtree(
-            scene,
-            entity,
-            world_transform,
-            0U))
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result hierarchy_result =
+            henka_scene_validate_hierarchy_subtree(scene, entity, world_transform);
+        if (hierarchy_result != HENKA_SUCCESS)
+        {
+            return hierarchy_result;
+        }
     }
     if (record->parent == parent &&
         henka_scene_transform_equal(record->transform, world_transform) &&
@@ -3500,9 +3643,13 @@ henka_result henka_scene_set_entity_parent(
         return HENKA_ERROR_LIMIT;
     }
 
-    record->parent = parent;
+    if (record->parent != parent)
+    {
+        henka_scene_unlink_child(scene, record);
+        henka_scene_link_child(scene, entity, record, parent);
+    }
     record->local_transform = local_transform;
-    henka_scene_apply_hierarchy_subtree(scene, entity, world_transform, 0U);
+    henka_scene_apply_hierarchy_subtree(scene, entity, world_transform);
     henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;
 }

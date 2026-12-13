@@ -86,8 +86,6 @@ typedef struct henka_texture_residency_diagnostics
     bool budget_exceeded;
 } henka_texture_residency_diagnostics;
 
-#define HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS 64U
-
 #define HENKA_MATERIAL_MAX_TEXTURE_DEPENDENCIES 19U
 
 typedef enum henka_material_instance_parameter
@@ -302,7 +300,7 @@ henka_result henka_assets_end_texture_residency_frame(
 henka_result henka_assets_pin_texture_for_residency_frame(
     henka_asset_manager* manager,
     henka_texture* texture);
-/* Coalesces a bounded manager-owned KTX2 mip request. Repeated requests for
+/* Coalesces a manager-owned KTX2 mip request. Repeated requests for
  * one texture retain the strongest resident-mip target. Processing is
  * explicit; asynchronous mode performs only bounded source reads away from
  * the render thread and commits GPU work during process calls. */
@@ -310,10 +308,10 @@ henka_result henka_assets_queue_texture_residency_request(
     henka_asset_manager* manager,
     henka_texture* texture,
     uint32_t resident_mip_count);
-/* Queues a bounded request with a deterministic priority. Higher priorities
- * are serviced first; equal priorities use mip demand and then request order. Repeated
- * references coalesce to the strongest mip target and priority. A full queue
- * admits a strictly stronger request by replacing its deterministic weakest entry. */
+/* Queues a request with a deterministic priority. Higher priorities are
+ * serviced first; equal priorities use mip demand and then request order.
+ * Repeated references coalesce to the strongest mip target and priority.
+ * The queue grows with checked allocation; failure preserves pending work. */
 henka_result henka_assets_queue_texture_residency_request_with_priority(
     henka_asset_manager* manager,
     henka_texture* texture,
@@ -352,6 +350,17 @@ henka_result henka_assets_trim_texture_residency(
 henka_result henka_assets_enforce_texture_residency_budget(
     henka_asset_manager* manager,
     size_t max_evictions,
+    size_t* out_evicted_textures);
+/* Services requests and budget trims using elapsed wall time instead of a
+ * fixed request count. Each round attempts one request and one trim before
+ * checking the deadline; individual transactions are not preemptible.
+ * A positive finite budget is required. Unprocessed requests remain queued.
+ * Call on the renderer-owning thread during an active residency frame.
+ * Report counts are optional and reflect completed attempts, not GPU success. */
+henka_result henka_assets_service_texture_residency(
+    henka_asset_manager* manager,
+    double work_budget_milliseconds,
+    size_t* out_processed_requests,
     size_t* out_evicted_textures);
 /* Mesh loads require an initialized empty output slot. The returned mesh is
  * borrowed and manager-owned. A cached source failure uses a path-specific

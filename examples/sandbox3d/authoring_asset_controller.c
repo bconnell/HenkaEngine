@@ -169,7 +169,7 @@ henka_result sandbox3d_authoring_asset_controller_load(
         scene,
         henka_engine_get_user_data_base_path(engine),
         relative_manifest_path,
-        32U,
+        0U,
         material_template,
         &candidate);
     if (result != HENKA_SUCCESS)

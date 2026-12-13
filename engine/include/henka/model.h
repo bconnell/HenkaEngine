@@ -56,8 +56,6 @@ typedef struct henka_model_material_source
     size_t thickness_embedded_size;
 } henka_model_material_source;
 
-#define HENKA_MODEL_MAX_SCENE_ITEMS 256U
-
 typedef struct henka_model_scene_primitive
 {
     henka_model_vertex* vertices;
@@ -105,24 +103,27 @@ typedef struct henka_model_scene_light
     float outer_cone_cosine;
 } henka_model_scene_light;
 
+/* Owned arrays are allocated by the loaders and released by destroy.
+ * Zero-initialize before first load; do not shallow-copy ownership. */
 typedef struct henka_model_scene_data
 {
-    henka_model_scene_primitive primitives[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_scene_primitive* primitives;
     size_t primitive_count;
-    henka_model_material_source materials[HENKA_MODEL_MAX_SCENE_ITEMS];
-    bool material_present[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_material_source* materials;
+    bool* material_present;
     size_t material_count;
-    henka_model_scene_node nodes[HENKA_MODEL_MAX_SCENE_ITEMS];
+    size_t material_capacity;
+    henka_model_scene_node* nodes;
     size_t node_count;
-    henka_model_scene_camera cameras[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_scene_camera* cameras;
     size_t camera_count;
-    henka_model_scene_light lights[HENKA_MODEL_MAX_SCENE_ITEMS];
+    henka_model_scene_light* lights;
     size_t light_count;
     size_t scene_count;
     size_t active_scene_index;
-    size_t scene_root_offsets[HENKA_MODEL_MAX_SCENE_ITEMS];
-    size_t scene_root_counts[HENKA_MODEL_MAX_SCENE_ITEMS];
-    int scene_root_nodes[HENKA_MODEL_MAX_SCENE_ITEMS];
+    size_t* scene_root_offsets;
+    size_t* scene_root_counts;
+    int* scene_root_nodes;
     size_t scene_root_node_count;
 } henka_model_scene_data;
 

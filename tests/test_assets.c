@@ -1,6 +1,7 @@
 #include "test_suite.h"
 
 #include <errno.h>
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -1345,6 +1346,12 @@ static void henka_test_gltf_scene_dependency_failure_is_transactional(void)
         {
             henka_mesh_destroy_owned(reload_scene_entries[0]->primitive_meshes[index]);
         }
+        henka_free(reload_scene_entries[0]->primitive_meshes);
+        for (index = 0U; index < reload_scene_entries[0]->material_slot_count; ++index)
+            henka_free(reload_scene_entries[0]->material_assets[index]);
+        henka_free(reload_scene_entries[0]->material_assets);
+        henka_free(reload_scene_entries[0]->materials);
+        henka_free(reload_scene_entries[0]->material_ready);
         henka_model_scene_data_destroy(&reload_scene_entries[0]->data);
         henka_free(reload_scene_entries[0]->key);
         henka_free(reload_scene_entries[0]->source_path);
@@ -1363,6 +1370,11 @@ static void henka_test_gltf_scene_light_limit_is_transactional(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[6] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[6] = {0};
+    henka_model_scene_light lights[5] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1377,12 +1389,21 @@ static void henka_test_gltf_scene_light_limit_is_transactional(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
+    asset.data.lights = lights;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 6U;
     asset.data.scene_root_node_count = 6U;
     asset.data.node_count = 6U;
     asset.data.light_count = 5U;
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.primitive_meshes[0] = &mesh;
@@ -1420,6 +1441,10 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[1] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_material invalid_material;
@@ -1431,6 +1456,10 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 1U;
@@ -1441,18 +1470,29 @@ static void henka_test_gltf_scene_instantiation_preserves_mutator_errors(void)
     asset.data.nodes[0].camera_index = -1;
     asset.data.nodes[0].light_index = -1;
     asset.data.nodes[0].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = 0;
     asset.primitive_meshes[0] = &mesh;
+    henka_material materials[1] = {0};
+    henka_material_asset wrapper = {0};
+    henka_material_asset* wrappers[1] = {&wrapper};
+    bool ready[1] = {true};
+    asset.materials = materials;
+    asset.material_assets = wrappers;
+    asset.material_ready = ready;
+    asset.material_slot_count = 1U;
     asset.data.material_count = 1U;
-    asset.material_ready[0] = true;
     invalid_material = henka_material_default();
     invalid_material.shader = &shader;
     invalid_material.roughness = 0.0f;
     asset.materials[0] = invalid_material;
-    asset.material_assets[0].material = invalid_material;
-    asset.material_assets[0].revision = 1U;
+    asset.material_assets[0]->material = invalid_material;
+    asset.material_assets[0]->revision = 1U;
 
     HENKA_TEST_ASSERT(henka_scene_create(&target) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(
@@ -1466,6 +1506,12 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[2] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[2] = {0};
+    henka_model_scene_light lights[2] = {0};
+    henka_model_scene_camera cameras[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1483,6 +1529,12 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
+    asset.data.lights = lights;
+    asset.data.cameras = cameras;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 2U;
@@ -1501,6 +1553,10 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
     asset.data.nodes[1].light_index = 1;
     asset.data.nodes[1].world_matrix = henka_mat4_identity();
     asset.data.nodes[1].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = -1;
@@ -1569,6 +1625,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
 {
     henka_asset_manager manager;
     static henka_gltf_scene_asset asset;
+    henka_model_scene_node nodes[1] = {0};
+    size_t root_offsets[1] = {0};
+    size_t root_counts[1] = {0};
+    int roots[1] = {0};
     henka_mesh mesh;
     henka_shader shader;
     henka_scene* target = NULL;
@@ -1582,6 +1642,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
     memset(&mesh, 0, sizeof(mesh));
     memset(&shader, 0, sizeof(shader));
     asset.shader = &shader;
+    asset.data.nodes = nodes;
+    asset.data.scene_root_offsets = root_offsets;
+    asset.data.scene_root_counts = root_counts;
+    asset.data.scene_root_nodes = roots;
     asset.data.scene_count = 1U;
     asset.data.active_scene_index = 0U;
     asset.data.scene_root_counts[0] = 1U;
@@ -1593,6 +1657,10 @@ static void henka_test_gltf_scene_instantiation_revision_limit_is_transactional(
     asset.data.nodes[0].light_index = -1;
     asset.data.nodes[0].world_matrix = henka_mat4_identity();
     asset.data.nodes[0].world_transform = henka_transform_identity();
+    henka_model_scene_primitive primitive = {0};
+    henka_mesh* primitive_meshes[1] = {NULL};
+    asset.data.primitives = &primitive;
+    asset.primitive_meshes = primitive_meshes;
     asset.data.primitive_count = 1U;
     asset.data.primitives[0].mesh_index = 0U;
     asset.data.primitives[0].material_index = -1;
@@ -1688,7 +1756,7 @@ static void henka_test_gltf_scene_material_partitions_survive_reimport(void)
         const henka_material_asset* bound_asset = NULL;
         if (entity == HENKA_INVALID_ENTITY ||
             henka_scene_get_entity_material_asset(initial_runtime, entity, &bound_asset) != HENKA_SUCCESS ||
-            bound_asset != &asset->material_assets[material_index]) goto cleanup;
+            bound_asset != asset->material_assets[material_index]) goto cleanup;
     }
     stage = "rewrite source materials before reimport";
     if (!henka_test_write_file(path, reimported_scene, strlen(reimported_scene))) goto cleanup;
@@ -1711,7 +1779,7 @@ static void henka_test_gltf_scene_material_partitions_survive_reimport(void)
         henka_material material;
         if (entity == HENKA_INVALID_ENTITY ||
             henka_scene_get_entity_material_asset(reimported_runtime, entity, &bound_asset) != HENKA_SUCCESS ||
-            bound_asset != &asset->material_assets[material_index] ||
+            bound_asset != asset->material_assets[material_index] ||
             henka_scene_get_entity_material(reimported_runtime, entity, &material) != HENKA_SUCCESS ||
             (material_index == 0U && material.base_color.y < 0.79f) ||
             (material_index == 1U && material.base_color.z < 0.69f)) goto cleanup;
@@ -1730,6 +1798,93 @@ cleanup:
     if (!passed) fprintf(stderr, "glTF material partition reimport test failed at: %s\n", stage);
     HENKA_TEST_ASSERT(passed);
 }
+static void henka_test_gltf_many_primitives_reload(void)
+{
+    enum { count = 300 };
+    static const char prefix[] =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+        "\"materials\":[";
+    static const char material[] = "{}";
+    static const char meshes[] = "],\"meshes\":[{\"primitives\":[";
+    static const char suffix[] = "]}],\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}]}";
+    const char* path = "build/test_tmp/gltf-many-primitives.gltf";
+    char json[32768];
+    size_t length = sizeof(prefix) - 1U;
+    size_t index;
+    size_t entities = 0U;
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_asset_manager* manager;
+    henka_shader* shader = NULL;
+    henka_gltf_scene_asset* asset = NULL;
+    henka_gltf_scene_asset* original = NULL;
+    henka_scene* runtime = NULL;
+    henka_mesh* old_mesh = NULL;
+    henka_mesh* observed = NULL;
+    const henka_material_asset* old_material = NULL;
+    const henka_material_asset* observed_material = NULL;
+    bool fixture_owned = false;
+    bool passed = false;
+
+    memcpy(json, prefix, length);
+    for (index = 0U; index < count; ++index)
+    {
+        if (index != 0U) json[length++] = ',';
+        memcpy(json + length, material, sizeof(material) - 1U);
+        length += sizeof(material) - 1U;
+    }
+    memcpy(json + length, meshes, sizeof(meshes) - 1U);
+    length += sizeof(meshes) - 1U;
+    for (index = 0U; index < count; ++index)
+    {
+        int written = snprintf(json + length, sizeof(json) - length,
+            "%s{\"attributes\":{\"POSITION\":0},\"material\":%zu}",
+            index == 0U ? "" : ",", index);
+        if (written < 0 || (size_t)written >= sizeof(json) - length) goto cleanup;
+        length += (size_t)written;
+    }
+    memcpy(json + length, suffix, sizeof(suffix));
+    length += sizeof(suffix) - 1U;
+    config.application_name = "Henka expandable glTF primitives";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.window_start_hidden = true;
+    config.asset_base_path = ".";
+    if (!henka_test_file_is_absent(path)) goto cleanup;
+    fixture_owned = true;
+    if (!henka_test_write_file(path, json, length) ||
+        henka_engine_create(&config, &engine) != HENKA_SUCCESS) goto cleanup;
+    manager = henka_engine_get_asset_manager(engine);
+    if (henka_assets_load_shader(manager, "assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS ||
+        henka_assets_load_gltf_scene_asset(manager, path, shader, &asset) != HENKA_SUCCESS ||
+        asset->data.primitive_count != count || asset->data.material_count != count ||
+        henka_scene_create(&runtime) != HENKA_SUCCESS ||
+        henka_assets_instantiate_gltf_scene(manager, asset, runtime, "Many ", &entities) != HENKA_SUCCESS ||
+        entities != count) goto cleanup;
+    original = asset;
+    old_mesh = asset->primitive_meshes[count - 1U];
+    old_material = asset->material_assets[count - 1U];
+    if (henka_assets_reload_gltf_scene_asset(manager, path, &asset) != HENKA_SUCCESS ||
+        asset != original || asset->retired_primitive_mesh_count != count ||
+        asset->primitive_meshes[count - 1U] == old_mesh ||
+        asset->material_assets[count - 1U] != old_material || old_material->revision != 2U ||
+        henka_scene_get_entity_material_asset(runtime, henka_scene_get_entity_at_index(runtime, count - 1U),
+            &observed_material) != HENKA_SUCCESS || observed_material != old_material ||
+        henka_scene_get_entity_mesh(runtime, henka_scene_get_entity_at_index(runtime, count - 1U),
+            &observed) != HENKA_SUCCESS || observed != old_mesh) goto cleanup;
+    passed = true;
+cleanup:
+    henka_scene_destroy(runtime);
+    henka_engine_destroy(engine);
+    if (fixture_owned && remove(path) != 0 && !henka_test_file_is_absent(path))
+        passed = false;
+    HENKA_TEST_ASSERT(passed);
+}
+
 static void henka_test_real_gltf_scene_asset_production_path(void)
 {
     henka_engine_config config = {0};
@@ -1787,10 +1942,10 @@ static void henka_test_real_gltf_scene_asset_production_path(void)
     HENKA_TEST_ASSERT(mesh == asset->primitive_meshes[0]);
     HENKA_TEST_ASSERT(henka_scene_get_entity_material_asset(
         scene, entity, &material_asset) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(material_asset == &asset->material_assets[0]);
+    HENKA_TEST_ASSERT(material_asset == asset->material_assets[0]);
     HENKA_TEST_ASSERT(henka_scene_get_entity_material_asset_state(
         scene, entity, &material_revision, &material_overridden) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(material_revision == asset->material_assets[0].revision);
+    HENKA_TEST_ASSERT(material_revision == asset->material_assets[0]->revision);
     HENKA_TEST_ASSERT(!material_overridden);
     HENKA_TEST_ASSERT(henka_scene_get_camera(scene, &camera) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_scene_get_light(scene, 0U, &light) == HENKA_SUCCESS);
@@ -2927,6 +3082,7 @@ void henka_test_assets(void)
     henka_test_gltf_scene_instantiation_revision_limit_is_transactional();
     henka_test_gltf_scene_material_partitions_survive_reimport();
     henka_test_real_gltf_scene_asset_production_path();
+    henka_test_gltf_many_primitives_reload();
     henka_test_mesh_loader_preserves_nonempty_output();
     henka_test_mesh_source_failure_requires_fallback();
     henka_test_mesh_reimport_preserves_identity_and_transactionality();
@@ -3255,8 +3411,9 @@ void henka_test_assets(void)
     size_t processed_residency_requests;
     size_t cancelled_residency_requests;
     size_t refreshed_material_count;
-    henka_asset_texture_entry texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U];
-    henka_texture stress_textures[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U];
+    enum { stress_request_count = 129U };
+    henka_asset_texture_entry texture_entries[stress_request_count];
+    henka_texture stress_textures[stress_request_count];
     henka_mesh fallback_mesh;
     henka_mesh* mesh;
     char* resolved_path;
@@ -3285,6 +3442,10 @@ void henka_test_assets(void)
     size_t allocations_before_alias;
     henka_asset_manager owner_manager;
     henka_gltf_scene_asset owner_scene;
+    henka_model_scene_node owner_nodes[2] = {0};
+    size_t owner_root_offsets[1] = {0};
+    size_t owner_root_counts[1] = {0};
+    int owner_roots[1] = {0};
     henka_mesh owner_meshes[2];
     henka_scene* owner_target;
     henka_entity owner_entities[2];
@@ -3344,6 +3505,10 @@ void henka_test_assets(void)
     memset(&owner_scene, 0, sizeof(owner_scene));
     memset(owner_meshes, 0, sizeof(owner_meshes));
     owner_scene.shader = &managed_shader;
+    owner_scene.data.nodes = owner_nodes;
+    owner_scene.data.scene_root_offsets = owner_root_offsets;
+    owner_scene.data.scene_root_counts = owner_root_counts;
+    owner_scene.data.scene_root_nodes = owner_roots;
     owner_scene.data.scene_count = 1U;
     owner_scene.data.active_scene_index = 0U;
     owner_scene.data.scene_root_counts[0] = 1U;
@@ -3357,6 +3522,10 @@ void henka_test_assets(void)
     owner_scene.data.nodes[1].parent_index = 0;
     owner_scene.data.nodes[1].mesh_index = 1;
     owner_scene.data.nodes[1].world_transform = henka_transform_identity();
+    henka_model_scene_primitive owner_primitives[2] = {0};
+    henka_mesh* owner_primitive_meshes[2] = {NULL};
+    owner_scene.data.primitives = owner_primitives;
+    owner_scene.primitive_meshes = owner_primitive_meshes;
     owner_scene.data.primitive_count = 2U;
     owner_scene.data.primitives[0].mesh_index = 0U;
     owner_scene.data.primitives[1].mesh_index = 1U;
@@ -3752,10 +3921,10 @@ void henka_test_assets(void)
         &manager, &fallback_texture, 1U) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request(
         &manager, &fallback_texture, 2U) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_mips[0] == 2U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].mips == 2U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
         &manager, &fallback_texture, 2U, 7U) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_priorities[0] == 7U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].priority == 7U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request(
         &manager, &fallback_texture, 1U) == HENKA_SUCCESS);
     {
@@ -3799,7 +3968,7 @@ void henka_test_assets(void)
         &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(processed_residency_requests == 1U);
     HENKA_TEST_ASSERT(manager.texture_residency_request_count == 1U);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_textures[0] == &fallback_texture);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == &fallback_texture);
     HENKA_TEST_ASSERT(henka_assets_process_texture_residency_requests(
         &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(processed_residency_requests == 1U);
@@ -3820,50 +3989,77 @@ void henka_test_assets(void)
         HENKA_TEST_ASSERT(residency.queued_request_count == 0U);
         HENKA_TEST_ASSERT(residency.cancelled_request_count == 2U);
     }
-    manager.texture_residency_request_count = 0U;
-    manager.texture_count = HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U;
+    manager.texture_count = stress_request_count;
     memset(stress_textures, 0, sizeof(stress_textures));
-    for (size_t stress_index = 2U;
-         stress_index < HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS + 1U;
-         ++stress_index)
+    for (size_t stress_index = 2U; stress_index < stress_request_count; ++stress_index)
     {
         texture_entries[stress_index].texture = &stress_textures[stress_index];
         texture_entries[stress_index].owns_texture = true;
         texture_entries[stress_index].metadata.fallback = false;
     }
-    for (size_t stress_index = 0U;
-         stress_index < HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS;
-         ++stress_index)
+    for (size_t stress_index = 0U; stress_index < stress_request_count - 1U; ++stress_index)
     {
         HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-            &manager,
-            texture_entries[stress_index].texture,
-            2U,
+            &manager, texture_entries[stress_index].texture, 2U,
             (uint32_t)stress_index) == HENKA_SUCCESS);
     }
-    HENKA_TEST_ASSERT(manager.texture_residency_request_count ==
-        HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_capacity == stress_request_count - 1U);
+    henka_memory_test_fail_after(0U);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture,
-        1U,
-        0U) == HENKA_ERROR_LIMIT);
+        &manager, texture_entries[stress_request_count - 1U].texture, 1U, 0U) == HENKA_ERROR_OUT_OF_MEMORY);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture,
-        2U,
-        UINT32_MAX) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_textures[0] ==
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS].texture);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_priorities[0] == UINT32_MAX);
+        &manager, texture_entries[stress_request_count - 1U].texture, 1U, 0U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
     HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
-        &manager,
-        texture_entries[HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS - 1U].texture,
-        3U,
-        UINT32_MAX) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(manager.texture_residency_request_count ==
-        HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS);
-    manager.texture_residency_request_count = 0U;
+        &manager, texture_entries[stress_request_count - 1U].texture, 3U, UINT32_MAX) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[stress_request_count - 1U].priority == UINT32_MAX);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count);
+    /* Invalidate the highest-priority request to exercise actual queue order
+     * without requiring GPU work on this deliberately CPU-only fixture. */
+    ++stress_textures[stress_request_count - 1U].content_revision;
+    HENKA_TEST_ASSERT(henka_assets_process_texture_residency_requests(
+        &manager, 1U, &processed_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(processed_residency_requests == 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests[0].texture == texture_entries[0].texture);
+    HENKA_TEST_ASSERT(henka_assets_cancel_texture_residency_requests(
+        &manager, &cancelled_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(cancelled_residency_requests == stress_request_count - 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_requests == NULL &&
+        manager.texture_residency_request_capacity == 0U);
+    /* Use stale revisions to test measured service without native GPU work. */
+    for (size_t stress_index = 2U; stress_index < stress_request_count; ++stress_index)
+    {
+        HENKA_TEST_ASSERT(henka_assets_queue_texture_residency_request_with_priority(
+            &manager, texture_entries[stress_index].texture, 2U,
+            (uint32_t)stress_index) == HENKA_SUCCESS);
+        ++stress_textures[stress_index].content_revision;
+    }
+    HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+        &manager, 0.0, &processed_residency_requests, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(processed_residency_requests == 0U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 2U);
+    HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+        &manager, DBL_MIN, &processed_residency_requests, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(processed_residency_requests == 1U);
+    HENKA_TEST_ASSERT(manager.texture_residency_request_count == stress_request_count - 3U);
+    while (manager.texture_residency_request_count != 0U)
+    {
+        const size_t before = manager.texture_residency_request_count;
+        HENKA_TEST_ASSERT(henka_assets_service_texture_residency(
+            &manager, 1000.0, &processed_residency_requests, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(processed_residency_requests > 0U);
+        HENKA_TEST_ASSERT(before - manager.texture_residency_request_count ==
+            processed_residency_requests);
+    }
+    HENKA_TEST_ASSERT(henka_assets_cancel_texture_residency_requests(
+        &manager, &cancelled_residency_requests) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(cancelled_residency_requests == 0U);
     manager.texture_count = 2U;
     texture_entries[0].metadata.fallback = true;
     texture_entries[0].owns_texture = false;
@@ -4233,6 +4429,12 @@ void henka_test_assets(void)
     scene_entry->shader = &managed_shader;
     scene_entry->data.scene_count = 2U;
     scene_entry->data.active_scene_index = 0U;
+    henka_material_asset entry_wrapper = {0};
+    henka_material_asset* entry_wrappers[1] = {&entry_wrapper};
+    bool entry_ready[1] = {false};
+    scene_entry->material_assets = entry_wrappers;
+    scene_entry->material_ready = entry_ready;
+    scene_entry->material_slot_count = 1U;
     scene_entry->data.material_count = 1U;
     scene_entry->metadata.type = HENKA_ASSET_TYPE_GLTF_SCENE;
     scene_entry_array[0] = scene_entry;
@@ -4263,16 +4465,16 @@ void henka_test_assets(void)
     HENKA_TEST_ASSERT(scene_entry->revision == UINT64_MAX);
     scene_entry->revision = 1U;
     scene_entry->material_ready[0] = true;
-    scene_entry->material_assets[0].revision = UINT64_MAX;
+    scene_entry->material_assets[0]->revision = UINT64_MAX;
     material_asset = (henka_material_asset*)1;
     HENKA_TEST_ASSERT(henka_assets_reload_material_asset(
         &manager,
-        &scene_entry->material_assets[0],
+        scene_entry->material_assets[0],
         &material_asset) == HENKA_ERROR_LIMIT);
     HENKA_TEST_ASSERT(material_asset == NULL);
-    HENKA_TEST_ASSERT(scene_entry->material_assets[0].revision == UINT64_MAX);
+    HENKA_TEST_ASSERT(scene_entry->material_assets[0]->revision == UINT64_MAX);
     scene_entry->material_ready[0] = false;
-    scene_entry->material_assets[0].revision = 0U;
+    scene_entry->material_assets[0]->revision = 0U;
     HENKA_TEST_ASSERT(manager.gltf_scene_entries[0] == scene_entry);
     scene_asset = (henka_gltf_scene_asset*)1;
     HENKA_TEST_ASSERT(henka_assets_reload_gltf_scene_asset(

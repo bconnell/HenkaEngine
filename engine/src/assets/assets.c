@@ -12,10 +12,12 @@
 
 #include <henka/log.h>
 #include <henka/memory.h>
+#include <henka/time.h>
 
 #include <stb_image.h>
 
 #include "../core/checked.h"
+#include "../scene/scene_internal.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -687,11 +689,11 @@ static henka_result henka_asset_manager_grow_shaders(henka_asset_manager* manage
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->shader_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->shader_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -718,11 +720,11 @@ static henka_result henka_asset_manager_grow_textures(henka_asset_manager* manag
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->texture_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->texture_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -749,11 +751,11 @@ static henka_result henka_asset_manager_grow_meshes(henka_asset_manager* manager
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->mesh_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->mesh_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -780,11 +782,11 @@ static henka_result henka_asset_manager_grow_audio(henka_asset_manager* manager)
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->audio_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->audio_capacity,
             required,
             8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
@@ -811,8 +813,8 @@ static henka_result henka_asset_manager_grow_materials(henka_asset_manager* mana
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->material_count, 1U, &required) ||
-        !henka_checked_capacity(manager->material_capacity, required, 8U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES, &new_capacity) ||
+        !henka_checked_array_capacity(manager->material_capacity, required, 8U,
+            sizeof(*entries), SIZE_MAX, &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
@@ -833,8 +835,8 @@ static henka_result henka_asset_manager_grow_gltf_scenes(henka_asset_manager* ma
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->gltf_scene_count, 1U, &required) ||
-        !henka_checked_capacity(manager->gltf_scene_capacity, required, 4U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES, &new_capacity) ||
+        !henka_checked_array_capacity(manager->gltf_scene_capacity, required, 4U,
+            sizeof(*entries), SIZE_MAX, &new_capacity) ||
         !henka_checked_size_multiply(new_capacity, sizeof(*entries), &allocation_size))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
@@ -856,11 +858,11 @@ static henka_result henka_asset_manager_grow_prefabs(
 
     if (manager == NULL ||
         !henka_checked_size_add(manager->prefab_count, 1U, &required) ||
-        !henka_checked_capacity(
+        !henka_checked_array_capacity(
             manager->prefab_capacity,
             required,
             4U,
-            HENKA_MAX_ASSET_CACHE_ENTRIES,
+            sizeof(*entries), SIZE_MAX,
             &new_capacity) ||
         !henka_checked_size_multiply(
             new_capacity, sizeof(*entries), &allocation_size))
@@ -1166,23 +1168,33 @@ static void henka_assets_destroy_gltf_scene_payload(henka_gltf_scene_asset* asse
 {
     size_t index;
     if (asset == NULL) return;
-    for (index = 0U; index < asset->data.primitive_count; ++index)
-    {
-        if (asset->primitive_meshes[index] != NULL)
-            henka_mesh_destroy_owned(asset->primitive_meshes[index]);
-        asset->primitive_meshes[index] = NULL;
-    }
+    if (asset->primitive_meshes != NULL)
+        for (index = 0U; index < asset->data.primitive_count; ++index)
+            if (asset->primitive_meshes[index] != NULL)
+                henka_mesh_destroy_owned(asset->primitive_meshes[index]);
+    henka_free(asset->primitive_meshes);
+    asset->primitive_meshes = NULL;
     for (index = 0U; index < asset->retired_primitive_mesh_count; ++index)
     {
         if (asset->retired_primitive_meshes[index] != NULL)
             henka_mesh_destroy_owned(asset->retired_primitive_meshes[index]);
         asset->retired_primitive_meshes[index] = NULL;
     }
+    henka_free(asset->retired_primitive_meshes);
+    asset->retired_primitive_meshes = NULL;
     asset->retired_primitive_mesh_count = 0U;
+    asset->retired_primitive_mesh_capacity = 0U;
     henka_model_scene_data_destroy(&asset->data);
-    memset(asset->materials, 0, sizeof(asset->materials));
-    memset(asset->material_assets, 0, sizeof(asset->material_assets));
-    memset(asset->material_ready, 0, sizeof(asset->material_ready));
+    if (asset->material_assets != NULL)
+        for (index = 0U; index < asset->material_slot_count; ++index)
+            henka_free(asset->material_assets[index]);
+    henka_free(asset->materials);
+    henka_free(asset->material_assets);
+    henka_free(asset->material_ready);
+    asset->materials = NULL;
+    asset->material_assets = NULL;
+    asset->material_ready = NULL;
+    asset->material_slot_count = 0U;
 }
 
 /* Mesh cache lookups use entries so fallback metadata remains path-specific. */
@@ -2765,7 +2777,8 @@ henka_result henka_assets_queue_texture_residency_request_with_priority(
     uint32_t priority)
 {
     size_t index;
-    size_t weakest_index;
+    size_t required;
+    size_t capacity;
 
     if (manager == NULL || texture == NULL || resident_mip_count == 0U)
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2783,51 +2796,69 @@ henka_result henka_assets_queue_texture_residency_request_with_priority(
         return HENKA_ERROR_INVALID_ARGUMENT;
     for (index = 0U; index < manager->texture_residency_request_count; ++index)
     {
-        if (manager->texture_residency_request_textures[index] == texture)
+        henka_texture_residency_request* request = &manager->texture_residency_requests[index];
+        if (request->texture == texture)
         {
-            /* A texture can be referenced by several visible materials. Keep
-             * the strongest request so a later, farther reference cannot
-             * demote a nearer reference before the request is serviced. */
-            if (manager->texture_residency_request_mips[index] < resident_mip_count)
-                manager->texture_residency_request_mips[index] = resident_mip_count;
-            if (manager->texture_residency_request_priorities[index] < priority)
-                manager->texture_residency_request_priorities[index] = priority;
-            manager->texture_residency_request_revisions[index] = texture->content_revision;
+            if (request->revision != texture->content_revision)
+            {
+                *request = (henka_texture_residency_request){
+                    texture, resident_mip_count, priority, texture->content_revision};
+                if (manager->texture_residency_cancelled_requests < UINT64_MAX)
+                    ++manager->texture_residency_cancelled_requests;
+                return HENKA_SUCCESS;
+            }
+            /* Several visible materials may share this texture. Coalesce the
+             * strongest demand without displacing any other pending texture. */
+            if (request->mips < resident_mip_count) request->mips = resident_mip_count;
+            if (request->priority < priority) request->priority = priority;
             return HENKA_SUCCESS;
         }
     }
-    if (manager->texture_residency_request_count >= HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS)
+    if (!henka_checked_size_add(manager->texture_residency_request_count, 1U, &required) ||
+        !henka_checked_capacity(manager->texture_residency_request_capacity, required, 16U,
+            SIZE_MAX / sizeof(*manager->texture_residency_requests), &capacity))
+        return HENKA_ERROR_LIMIT;
+    if (capacity != manager->texture_residency_request_capacity)
     {
-        weakest_index = 0U;
-        for (index = 1U;
-             index < manager->texture_residency_request_count;
-             ++index)
-        {
-            if (manager->texture_residency_request_priorities[index] <
-                    manager->texture_residency_request_priorities[weakest_index] ||
-                (manager->texture_residency_request_priorities[index] ==
-                        manager->texture_residency_request_priorities[weakest_index] &&
-                    manager->texture_residency_request_mips[index] <
-                        manager->texture_residency_request_mips[weakest_index]))
-                weakest_index = index;
-        }
-        if (priority < manager->texture_residency_request_priorities[weakest_index] ||
-            (priority == manager->texture_residency_request_priorities[weakest_index] &&
-                resident_mip_count <=
-                    manager->texture_residency_request_mips[weakest_index]))
-            return HENKA_ERROR_LIMIT;
-        manager->texture_residency_request_textures[weakest_index] = texture;
-        manager->texture_residency_request_mips[weakest_index] = resident_mip_count;
-        manager->texture_residency_request_priorities[weakest_index] = priority;
-        manager->texture_residency_request_revisions[weakest_index] = texture->content_revision;
-        return HENKA_SUCCESS;
+        henka_texture_residency_request* resized = henka_realloc(manager->texture_residency_requests,
+            capacity * sizeof(*resized));
+        if (resized == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+        manager->texture_residency_requests = resized;
+        manager->texture_residency_request_capacity = capacity;
     }
     index = manager->texture_residency_request_count++;
-    manager->texture_residency_request_textures[index] = texture;
-    manager->texture_residency_request_mips[index] = resident_mip_count;
-    manager->texture_residency_request_priorities[index] = priority;
-    manager->texture_residency_request_revisions[index] = texture->content_revision;
+    manager->texture_residency_requests[index] = (henka_texture_residency_request){
+        texture, resident_mip_count, priority, texture->content_revision};
     return HENKA_SUCCESS;
+}
+
+/* Preserve FIFO ties while selecting the strongest pending record. */
+static size_t henka_assets_best_residency_request(const henka_asset_manager* manager)
+{
+    size_t best = 0U;
+    size_t index;
+    for (index = 1U; index < manager->texture_residency_request_count; ++index)
+    {
+        const henka_texture_residency_request* candidate = &manager->texture_residency_requests[index];
+        const henka_texture_residency_request* current = &manager->texture_residency_requests[best];
+        if (candidate->priority > current->priority ||
+            (candidate->priority == current->priority && candidate->mips > current->mips))
+            best = index;
+    }
+    return best;
+}
+
+static henka_texture_residency_request henka_assets_take_residency_request(
+    henka_asset_manager* manager, size_t index)
+{
+    const henka_texture_residency_request request = manager->texture_residency_requests[index];
+    const size_t trailing = manager->texture_residency_request_count - index - 1U;
+    if (trailing != 0U)
+        memmove(&manager->texture_residency_requests[index],
+            &manager->texture_residency_requests[index + 1U],
+            trailing * sizeof(*manager->texture_residency_requests));
+    --manager->texture_residency_request_count;
+    return request;
 }
 
 #if defined(_WIN32)
@@ -2942,26 +2973,23 @@ static henka_result henka_assets_process_texture_residency_requests_async(
             break;
         }
         {
-            size_t request_index = 0U;
+            const henka_texture_residency_request request = henka_assets_take_residency_request(
+                manager, henka_assets_best_residency_request(manager));
             size_t index;
-            henka_texture* texture;
-            uint32_t resident_mip_count;
+            henka_texture* texture = request.texture;
+            uint32_t resident_mip_count = request.mips;
             henka_asset_texture_entry* entry = NULL;
             char* resolved_path = NULL;
             henka_result result;
 
-            for (index = 1U; index < manager->texture_residency_request_count; ++index)
+            if (texture == NULL || texture->content_revision != request.revision)
             {
-                if (manager->texture_residency_request_priorities[index] >
-                        manager->texture_residency_request_priorities[request_index] ||
-                    (manager->texture_residency_request_priorities[index] ==
-                            manager->texture_residency_request_priorities[request_index] &&
-                        manager->texture_residency_request_mips[index] >
-                            manager->texture_residency_request_mips[request_index]))
-                    request_index = index;
+                if (manager->texture_residency_cancelled_requests < UINT64_MAX)
+                    ++manager->texture_residency_cancelled_requests;
+                LeaveCriticalSection((CRITICAL_SECTION*)manager->texture_residency_worker_lock);
+                ++processed;
+                continue;
             }
-            texture = manager->texture_residency_request_textures[request_index];
-            resident_mip_count = manager->texture_residency_request_mips[request_index];
             for (index = 0U; index < manager->texture_count; ++index)
             {
                 if (manager->texture_entries[index].texture == texture)
@@ -2970,22 +2998,6 @@ static henka_result henka_assets_process_texture_residency_requests_async(
                     break;
                 }
             }
-            if (request_index + 1U < manager->texture_residency_request_count)
-            {
-                memmove(&manager->texture_residency_request_textures[request_index],
-                    &manager->texture_residency_request_textures[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_textures[0]));
-                memmove(&manager->texture_residency_request_mips[request_index],
-                    &manager->texture_residency_request_mips[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_mips[0]));
-                memmove(&manager->texture_residency_request_priorities[request_index],
-                    &manager->texture_residency_request_priorities[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_priorities[0]));
-                memmove(&manager->texture_residency_request_revisions[request_index],
-                    &manager->texture_residency_request_revisions[request_index + 1U],
-                    (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_revisions[0]));
-            }
-            --manager->texture_residency_request_count;
             if (entry == NULL || texture == NULL || texture->content_revision == 0U)
                 result = HENKA_ERROR_ASSET_SOURCE;
             else
@@ -3041,51 +3053,15 @@ henka_result henka_assets_process_texture_residency_requests(
     while (manager->texture_residency_request_count > 0U &&
         (max_requests == 0U || processed < max_requests))
     {
-        size_t request_index = 0U;
-        size_t index;
-        henka_texture* texture;
-        uint32_t resident_mips;
-        uint64_t request_revision;
+        const henka_texture_residency_request request = henka_assets_take_residency_request(
+            manager, henka_assets_best_residency_request(manager));
+        henka_texture* texture = request.texture;
+        const uint32_t resident_mips = request.mips;
+        const uint64_t request_revision = request.revision;
         uint64_t failed_bytes_before;
         henka_texture_info info;
         henka_result result;
 
-        for (index = 1U; index < manager->texture_residency_request_count; ++index)
-        {
-            if (manager->texture_residency_request_priorities[index] >
-                    manager->texture_residency_request_priorities[request_index] ||
-                (manager->texture_residency_request_priorities[index] ==
-                        manager->texture_residency_request_priorities[request_index] &&
-                    manager->texture_residency_request_mips[index] >
-                        manager->texture_residency_request_mips[request_index]))
-            {
-                request_index = index;
-            }
-        }
-        texture = manager->texture_residency_request_textures[request_index];
-        resident_mips = manager->texture_residency_request_mips[request_index];
-        request_revision = manager->texture_residency_request_revisions[request_index];
-
-        if (request_index + 1U < manager->texture_residency_request_count)
-        {
-            memmove(
-                &manager->texture_residency_request_textures[request_index],
-                &manager->texture_residency_request_textures[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_textures[0]));
-            memmove(
-                &manager->texture_residency_request_mips[request_index],
-                &manager->texture_residency_request_mips[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_mips[0]));
-            memmove(
-                &manager->texture_residency_request_priorities[request_index],
-                &manager->texture_residency_request_priorities[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_priorities[0]));
-            memmove(
-                &manager->texture_residency_request_revisions[request_index],
-                &manager->texture_residency_request_revisions[request_index + 1U],
-                (manager->texture_residency_request_count - request_index - 1U) * sizeof(manager->texture_residency_request_revisions[0]));
-        }
-        --manager->texture_residency_request_count;
         if (texture == NULL || texture->content_revision != request_revision)
         {
             if (manager->texture_residency_cancelled_requests < UINT64_MAX)
@@ -3151,14 +3127,9 @@ henka_result henka_assets_cancel_texture_residency_requests(
     else
         manager->texture_residency_cancelled_requests += (uint64_t)cancelled;
     manager->texture_residency_request_count = 0U;
-    memset(manager->texture_residency_request_textures, 0,
-        sizeof(manager->texture_residency_request_textures));
-    memset(manager->texture_residency_request_mips, 0,
-        sizeof(manager->texture_residency_request_mips));
-    memset(manager->texture_residency_request_priorities, 0,
-        sizeof(manager->texture_residency_request_priorities));
-    memset(manager->texture_residency_request_revisions, 0,
-        sizeof(manager->texture_residency_request_revisions));
+    henka_free(manager->texture_residency_requests);
+    manager->texture_residency_requests = NULL;
+    manager->texture_residency_request_capacity = 0U;
     if (out_cancelled_requests != NULL)
         *out_cancelled_requests = cancelled;
     return HENKA_SUCCESS;
@@ -3441,6 +3412,63 @@ henka_result henka_assets_enforce_texture_residency_budget(
         manager->texture_residency_budget_bytes,
         max_evictions,
         out_evicted_textures);
+}
+
+henka_result henka_assets_service_texture_residency(
+    henka_asset_manager* manager,
+    double work_budget_milliseconds,
+    size_t* out_processed_requests,
+    size_t* out_evicted_textures)
+{
+    henka_time_state timer;
+    size_t processed_total = 0U;
+    size_t evicted_total = 0U;
+    henka_result result = HENKA_SUCCESS;
+    bool requests_ready = true;
+    bool trims_ready = true;
+
+    if (out_processed_requests != NULL) *out_processed_requests = 0U;
+    if (out_evicted_textures != NULL) *out_evicted_textures = 0U;
+    if (manager == NULL || !isfinite(work_budget_milliseconds) ||
+        work_budget_milliseconds <= 0.0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    henka_time_reset(&timer);
+    while (requests_ready || trims_ready)
+    {
+        size_t processed = 0U;
+        size_t evicted = 0U;
+
+        if (requests_ready)
+        {
+            result = henka_assets_process_texture_residency_requests(
+                manager, 1U, &processed);
+            if (result != HENKA_SUCCESS) break;
+            processed_total += processed;
+            requests_ready = processed != 0U;
+        }
+        if (trims_ready)
+        {
+            result = henka_assets_enforce_texture_residency_budget(
+                manager, 1U, &evicted);
+            evicted_total += evicted;
+            if (result != HENKA_SUCCESS && result != HENKA_ERROR_LIMIT) break;
+            trims_ready = evicted != 0U && result == HENKA_ERROR_LIMIT;
+            result = HENKA_SUCCESS;
+        }
+
+        /* No busy waiting for an asynchronous completion or an unavailable
+         * clock. A coarse or stalled timer conservatively yields this frame. */
+        henka_time_tick(&timer);
+        if ((processed == 0U && evicted == 0U) ||
+            !isfinite(timer.total_seconds) || timer.delta_seconds <= 0.0 ||
+            timer.total_seconds * 1000.0 >= work_budget_milliseconds)
+            break;
+    }
+
+    if (out_processed_requests != NULL) *out_processed_requests = processed_total;
+    if (out_evicted_textures != NULL) *out_evicted_textures = evicted_total;
+    return result;
 }
 
 static henka_result henka_assets_build_mesh_candidate(
@@ -4954,10 +4982,10 @@ static bool henka_assets_find_material_asset_state(
         for (material_index = 0U; material_index < scene->data.material_count; ++material_index)
         {
             if (scene->material_ready[material_index] &&
-                &scene->material_assets[material_index] == target)
+                scene->material_assets[material_index] == target)
             {
-                *out_material = scene->material_assets[material_index].material;
-                *out_revision = scene->material_assets[material_index].revision;
+                *out_material = scene->material_assets[material_index]->material;
+                *out_revision = scene->material_assets[material_index]->revision;
                 return true;
             }
         }
@@ -5453,7 +5481,7 @@ henka_result henka_assets_reload_material_asset(
              material_index < scene->data.material_count;
              ++material_index)
         {
-            if (&scene->material_assets[material_index] != asset)
+            if (!scene->material_ready[material_index] || scene->material_assets[material_index] != asset)
             {
                 continue;
             }
@@ -5466,7 +5494,9 @@ henka_result henka_assets_reload_material_asset(
                     manager, scene->source_path, &scene);
                 if (result == HENKA_SUCCESS)
                 {
-                    *out_asset = &scene->material_assets[material_index];
+                    if (material_index >= scene->data.material_count ||
+                        !scene->material_ready[material_index]) return HENKA_ERROR_ASSET_SOURCE;
+                    *out_asset = scene->material_assets[material_index];
                 }
                 return result;
             }
@@ -5525,10 +5555,60 @@ static henka_result henka_assets_build_gltf_scene_payload(
         return result;
     }
     out_asset->shader = shader;
+    if (out_asset->data.primitive_count != 0U)
+    {
+        if (out_asset->data.primitive_count > SIZE_MAX / sizeof(*out_asset->primitive_meshes))
+            result = HENKA_ERROR_LIMIT;
+        else
+        {
+            out_asset->primitive_meshes = henka_calloc(out_asset->data.primitive_count,
+                sizeof(*out_asset->primitive_meshes));
+            if (out_asset->primitive_meshes == NULL) result = HENKA_ERROR_OUT_OF_MEMORY;
+        }
+        if (result != HENKA_SUCCESS)
+        {
+            henka_assets_destroy_gltf_scene_payload(out_asset);
+            henka_assets_rollback_texture_transaction(
+                manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
+            return result;
+        }
+    }
 
+    if (out_asset->data.material_count != 0U)
+    {
+        const size_t count = out_asset->data.material_count;
+        if (count > SIZE_MAX / sizeof(*out_asset->materials) ||
+            count > SIZE_MAX / sizeof(*out_asset->material_assets) ||
+            count > SIZE_MAX / sizeof(*out_asset->material_ready))
+            result = HENKA_ERROR_LIMIT;
+        else
+        {
+            out_asset->materials = henka_calloc(count, sizeof(*out_asset->materials));
+            out_asset->material_assets = henka_calloc(count, sizeof(*out_asset->material_assets));
+            out_asset->material_ready = henka_calloc(count, sizeof(*out_asset->material_ready));
+            out_asset->material_slot_count = count;
+            if (out_asset->materials == NULL || out_asset->material_assets == NULL ||
+                out_asset->material_ready == NULL) result = HENKA_ERROR_OUT_OF_MEMORY;
+        }
+        if (result != HENKA_SUCCESS)
+        {
+            henka_assets_destroy_gltf_scene_payload(out_asset);
+            henka_assets_rollback_texture_transaction(
+                manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
+            return result;
+        }
+    }
     for (index = 0U; index < out_asset->data.material_count; ++index)
     {
         if (!out_asset->data.material_present[index]) continue;
+        out_asset->material_assets[index] = henka_calloc(1U, sizeof(*out_asset->material_assets[index]));
+        if (out_asset->material_assets[index] == NULL)
+        {
+            henka_assets_destroy_gltf_scene_payload(out_asset);
+            henka_assets_rollback_texture_transaction(
+                manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        }
         result = henka_assets_resolve_gltf_material_source(
             manager, source_path, shader, &out_asset->data.materials[index], &out_asset->materials[index]);
         if (result != HENKA_SUCCESS)
@@ -5538,8 +5618,8 @@ static henka_result henka_assets_build_gltf_scene_payload(
                 manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
             return result;
         }
-        out_asset->material_assets[index].material = out_asset->materials[index];
-        out_asset->material_assets[index].revision = 1U;
+        out_asset->material_assets[index]->material = out_asset->materials[index];
+        out_asset->material_assets[index]->revision = 1U;
         out_asset->material_ready[index] = true;
     }
     for (index = 0U; index < out_asset->data.primitive_count; ++index)
@@ -5833,17 +5913,16 @@ henka_result henka_assets_reload_gltf_scene_asset(
 {
     char* key = NULL;
     henka_gltf_scene_asset* asset;
-    henka_gltf_scene_asset* candidate = NULL;
-    henka_model_scene_data* old_data = NULL;
-    henka_mesh** old_meshes = NULL;
-    henka_material* old_materials = NULL;
-    henka_material_asset* old_material_assets = NULL;
-    bool* old_material_ready = NULL;
+    henka_gltf_scene_asset* candidate;
+    henka_material_asset** merged = NULL;
+    size_t slots;
+    size_t index;
+    size_t retired_required;
+    size_t retired_capacity;
     uint64_t next_revision;
     size_t initial_texture_count;
     uint64_t initial_resident_bytes;
     uint64_t initial_uploaded_bytes;
-    size_t material_index;
     henka_result result;
 
     if (out_asset != NULL) *out_asset = NULL;
@@ -5858,141 +5937,110 @@ henka_result henka_assets_reload_gltf_scene_asset(
     initial_uploaded_bytes = manager->texture_uploaded_bytes;
     result = henka_assets_advance_revision(asset->revision, &next_revision);
     if (result != HENKA_SUCCESS) return result;
-    for (material_index = 0U;
-         material_index < asset->data.material_count;
-         ++material_index)
+    for (index = 0U; index < asset->data.material_count; ++index)
     {
         uint64_t next_material_revision;
-
-        if (!asset->material_ready[material_index])
-        {
-            continue;
-        }
-        result = henka_assets_advance_revision(
-            asset->material_assets[material_index].revision,
+        if (!asset->material_ready[index]) continue;
+        result = henka_assets_advance_revision(asset->material_assets[index]->revision,
             &next_material_revision);
-        if (result != HENKA_SUCCESS)
-        {
-            return result;
-        }
+        if (result != HENKA_SUCCESS) return result;
     }
     candidate = henka_calloc(1U, sizeof(*candidate));
-    old_data = henka_calloc(1U, sizeof(*old_data));
-    old_meshes = henka_calloc(HENKA_MODEL_MAX_SCENE_ITEMS, sizeof(*old_meshes));
-    old_materials = henka_calloc(HENKA_MODEL_MAX_SCENE_ITEMS, sizeof(*old_materials));
-    old_material_assets = henka_calloc(HENKA_MODEL_MAX_SCENE_ITEMS, sizeof(*old_material_assets));
-    old_material_ready = henka_calloc(HENKA_MODEL_MAX_SCENE_ITEMS, sizeof(*old_material_ready));
-    if (candidate == NULL || old_data == NULL || old_meshes == NULL ||
-        old_materials == NULL || old_material_assets == NULL || old_material_ready == NULL)
-    {
-        henka_free(candidate);
-        henka_free(old_data);
-        henka_free(old_meshes);
-        henka_free(old_materials);
-        henka_free(old_material_assets);
-        henka_free(old_material_ready);
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
+    if (candidate == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
     result = henka_assets_build_gltf_scene_payload(manager, asset->source_path, asset->shader, candidate);
-    if (result != HENKA_SUCCESS)
+    if (result != HENKA_SUCCESS) goto failure;
+
+    slots = asset->material_slot_count > candidate->material_slot_count ?
+        asset->material_slot_count : candidate->material_slot_count;
+    if (slots != 0U)
     {
-        henka_assets_rollback_texture_transaction(
-            manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
-        henka_free(candidate);
-        henka_free(old_data);
-        henka_free(old_meshes);
-        henka_free(old_materials);
-        henka_free(old_material_assets);
-        henka_free(old_material_ready);
-        return result;
+        if (slots > SIZE_MAX / sizeof(*merged))
+        {
+            result = HENKA_ERROR_LIMIT;
+            goto failure;
+        }
+        merged = henka_calloc(slots, sizeof(*merged));
+        if (merged == NULL)
+        {
+            result = HENKA_ERROR_OUT_OF_MEMORY;
+            goto failure;
+        }
+        if (asset->material_slot_count != 0U)
+            memcpy(merged, asset->material_assets, asset->material_slot_count * sizeof(*merged));
+    }
+    for (index = 0U; index < candidate->material_slot_count; ++index)
+    {
+        const uint64_t previous_revision = merged[index] != NULL ? merged[index]->revision : 0U;
+        if (!candidate->material_ready[index]) continue;
+        result = henka_assets_advance_revision(previous_revision,
+            &candidate->material_assets[index]->revision);
+        if (result != HENKA_SUCCESS) goto failure;
+    }
+    if (!henka_checked_size_add(asset->retired_primitive_mesh_count,
+            asset->data.primitive_count, &retired_required) ||
+        !henka_checked_capacity(asset->retired_primitive_mesh_capacity, retired_required, 8U,
+            SIZE_MAX / sizeof(*asset->retired_primitive_meshes), &retired_capacity))
+    {
+        result = HENKA_ERROR_LIMIT;
+        goto failure;
+    }
+    if (retired_capacity != asset->retired_primitive_mesh_capacity)
+    {
+        henka_mesh** resized = henka_realloc(asset->retired_primitive_meshes,
+            retired_capacity * sizeof(*resized));
+        if (resized == NULL)
+        {
+            result = HENKA_ERROR_OUT_OF_MEMORY;
+            goto failure;
+        }
+        asset->retired_primitive_meshes = resized;
+        asset->retired_primitive_mesh_capacity = retired_capacity;
     }
 
-    for (material_index = 0U;
-         material_index < candidate->data.material_count;
-         ++material_index)
+    /* No fallible operations after preflight. Removed source slots retain
+     * their borrowed wrappers; only active slots participate in lookup. */
+    for (index = 0U; index < candidate->material_slot_count; ++index)
     {
-        uint64_t previous_revision = 0U;
-
-        if (!candidate->material_ready[material_index])
+        henka_material_asset* replacement = candidate->material_assets[index];
+        if (replacement == NULL) continue;
+        if (merged[index] != NULL)
         {
-            continue;
+            *merged[index] = *replacement;
+            henka_free(replacement);
         }
-        if (material_index < asset->data.material_count &&
-            asset->material_ready[material_index])
-        {
-            previous_revision = asset->material_assets[material_index].revision;
-        }
-        result = henka_assets_advance_revision(
-            previous_revision,
-            &candidate->material_assets[material_index].revision);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_assets_destroy_gltf_scene_payload(candidate);
-            henka_assets_rollback_texture_transaction(
-                manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
-            henka_free(candidate);
-            henka_free(old_data);
-            henka_free(old_meshes);
-            henka_free(old_materials);
-            henka_free(old_material_assets);
-            henka_free(old_material_ready);
-            return result;
-        }
+        else merged[index] = replacement;
+        candidate->material_assets[index] = NULL;
     }
-
-    if (asset->retired_primitive_mesh_count > HENKA_MODEL_MAX_SCENE_ITEMS -
-            asset->data.primitive_count)
-    {
-        henka_assets_destroy_gltf_scene_payload(candidate);
-        henka_assets_rollback_texture_transaction(
-            manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
-        henka_free(candidate);
-        henka_free(old_data);
-        henka_free(old_meshes);
-        henka_free(old_materials);
-        henka_free(old_material_assets);
-        henka_free(old_material_ready);
-        return HENKA_ERROR_LIMIT;
-    }
-
-    *old_data = asset->data;
-    memcpy(old_meshes, asset->primitive_meshes, sizeof(asset->primitive_meshes));
-    memcpy(old_materials, asset->materials, sizeof(asset->materials));
-    memcpy(old_material_assets, asset->material_assets, sizeof(asset->material_assets));
-    memcpy(old_material_ready, asset->material_ready, sizeof(asset->material_ready));
+    for (index = 0U; index < asset->data.primitive_count; ++index)
+        if (asset->primitive_meshes[index] != NULL)
+            asset->retired_primitive_meshes[asset->retired_primitive_mesh_count++] =
+                asset->primitive_meshes[index];
+    henka_model_scene_data_destroy(&asset->data);
+    henka_free(asset->primitive_meshes);
+    henka_free(asset->materials);
+    henka_free(asset->material_assets);
+    henka_free(asset->material_ready);
     asset->data = candidate->data;
-    memcpy(asset->primitive_meshes, candidate->primitive_meshes, sizeof(asset->primitive_meshes));
-    memcpy(asset->materials, candidate->materials, sizeof(asset->materials));
-    memcpy(asset->material_assets, candidate->material_assets, sizeof(asset->material_assets));
-    memcpy(asset->material_ready, candidate->material_ready, sizeof(asset->material_ready));
-    {
-        size_t mesh_index;
-        for (mesh_index = 0U; mesh_index < old_data->primitive_count; ++mesh_index)
-        {
-            if (old_meshes[mesh_index] != NULL)
-            {
-                asset->retired_primitive_meshes[
-                    asset->retired_primitive_mesh_count++] = old_meshes[mesh_index];
-            }
-        }
-    }
-    candidate->data = *old_data;
-    memset(candidate->primitive_meshes, 0, sizeof(candidate->primitive_meshes));
-    memcpy(candidate->materials, old_materials, sizeof(candidate->materials));
-    memcpy(candidate->material_assets, old_material_assets, sizeof(candidate->material_assets));
-    memcpy(candidate->material_ready, old_material_ready, sizeof(candidate->material_ready));
-    henka_assets_destroy_gltf_scene_payload(candidate);
+    asset->primitive_meshes = candidate->primitive_meshes;
+    asset->materials = candidate->materials;
+    asset->material_ready = candidate->material_ready;
+    asset->material_assets = merged;
+    asset->material_slot_count = slots;
+    henka_free(candidate->material_assets);
     henka_free(candidate);
-    henka_free(old_data);
-    henka_free(old_meshes);
-    henka_free(old_materials);
-    henka_free(old_material_assets);
-    henka_free(old_material_ready);
     asset->revision = next_revision;
     henka_asset_set_summary(&asset->metadata,
         "glTF scene reloaded transactionally while preserving stable scene identity.", "");
     *out_asset = asset;
     return HENKA_SUCCESS;
+
+failure:
+    henka_free(merged);
+    henka_assets_destroy_gltf_scene_payload(candidate);
+    henka_assets_rollback_texture_transaction(
+        manager, initial_texture_count, initial_resident_bytes, initial_uploaded_bytes);
+    henka_free(candidate);
+    return result;
 }
 
 henka_result henka_assets_set_gltf_scene_active_scene(
@@ -6004,22 +6052,18 @@ henka_result henka_assets_set_gltf_scene_active_scene(
 }
 
 static henka_result henka_assets_instantiate_gltf_scene_node(
-    henka_asset_manager* manager,
     const henka_gltf_scene_asset* asset,
     henka_scene* target_scene,
     int node_index,
     const char* name_prefix,
-    henka_entity* created,
     size_t* inout_count,
     henka_entity* inout_selection_owner)
 {
     const henka_model_scene_node* node;
     size_t primitive_index;
-    size_t child_index;
     char name[HENKA_MAX_SCENE_TEXT_BYTES];
     henka_result result;
 
-    (void)manager;
     if (asset == NULL || target_scene == NULL || inout_count == NULL || inout_selection_owner == NULL || node_index < 0 ||
         (size_t)node_index >= asset->data.node_count) return HENKA_ERROR_INVALID_ARGUMENT;
     node = &asset->data.nodes[node_index];
@@ -6032,10 +6076,10 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
             node->name == NULL ? "Node" : node->name,
             asset->data.primitive_count > 1U ? " Primitive" : "");
         if (asset->data.primitives[primitive_index].mesh_index != (uint32_t)node->mesh_index) continue;
-        if (*inout_count >= HENKA_MODEL_MAX_SCENE_ITEMS || written < 0 || (size_t)written >= sizeof(name)) return HENKA_ERROR_OUT_OF_MEMORY;
+        if (*inout_count == SIZE_MAX || written < 0 || (size_t)written >= sizeof(name)) return HENKA_ERROR_LIMIT;
         entity = henka_scene_create_entity_named(target_scene, name);
         if (entity == HENKA_INVALID_ENTITY) return HENKA_ERROR_OUT_OF_MEMORY;
-        created[(*inout_count)++] = entity;
+        ++*inout_count;
         if (*inout_selection_owner == HENKA_INVALID_ENTITY)
         {
             *inout_selection_owner = entity;
@@ -6055,7 +6099,7 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
             asset->material_ready[asset->data.primitives[primitive_index].material_index])
         {
             material = asset->materials[asset->data.primitives[primitive_index].material_index];
-            material_asset = &asset->material_assets[asset->data.primitives[primitive_index].material_index];
+            material_asset = asset->material_assets[asset->data.primitives[primitive_index].material_index];
         }
         if (material_asset != NULL)
         {
@@ -6074,14 +6118,104 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
         result = henka_scene_set_entity_transform(target_scene, entity, node->world_transform);
         if (result != HENKA_SUCCESS) return result;
     }
-    for (child_index = 0U; child_index < asset->data.node_count; ++child_index)
-        if (asset->data.nodes[child_index].parent_index == node_index)
-        {
-            henka_result child_result = henka_assets_instantiate_gltf_scene_node(manager, asset, target_scene,
-                (int)child_index, name_prefix, created, inout_count, inout_selection_owner);
-            if (child_result != HENKA_SUCCESS) return child_result;
-        }
     return HENKA_SUCCESS;
+}
+
+/* Build an index-ordered adjacency list once. Traverse each active root
+ * in the same preorder as the old recursive implementation. */
+static henka_result henka_assets_instantiate_gltf_hierarchy(
+    const henka_gltf_scene_asset* asset, henka_scene* scene, const char* name_prefix,
+    size_t* created_count)
+{
+    const size_t count = asset->data.node_count;
+    const size_t active = asset->data.active_scene_index;
+    size_t* first_child = NULL;
+    size_t* next_sibling = NULL;
+    size_t* stack = NULL;
+    unsigned char* visited = NULL;
+    size_t index;
+    size_t root_index;
+    henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
+
+    if (asset->data.scene_root_counts == NULL || asset->data.scene_root_offsets == NULL) return result;
+    if (count == 0U) return asset->data.scene_root_counts[active] == 0U ? HENKA_SUCCESS : result;
+    if (asset->data.nodes == NULL || count - 1U > (size_t)INT_MAX ||
+        count > SIZE_MAX / sizeof(*stack)) return HENKA_ERROR_LIMIT;
+    first_child = henka_malloc(count * sizeof(*first_child));
+    next_sibling = henka_malloc(count * sizeof(*next_sibling));
+    stack = henka_malloc(count * sizeof(*stack));
+    visited = henka_calloc(count, sizeof(*visited));
+    if (first_child == NULL || next_sibling == NULL || stack == NULL || visited == NULL)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    for (index = 0U; index < count; ++index)
+    {
+        first_child[index] = SIZE_MAX;
+        next_sibling[index] = SIZE_MAX;
+    }
+    for (index = count; index > 0U;)
+    {
+        const size_t child = --index;
+        const int parent = asset->data.nodes[child].parent_index;
+        if (parent < 0) continue;
+        if ((size_t)parent >= count) goto cleanup;
+        next_sibling[child] = first_child[parent];
+        first_child[parent] = child;
+    }
+    if (asset->data.scene_root_counts[active] != 0U && asset->data.scene_root_nodes == NULL) goto cleanup;
+    for (root_index = 0U; root_index < asset->data.scene_root_counts[active]; ++root_index)
+    {
+        const int root = asset->data.scene_root_nodes[asset->data.scene_root_offsets[active] + root_index];
+        henka_entity selection_owner = HENKA_INVALID_ENTITY;
+        size_t depth = 0U;
+        size_t current;
+        if (root < 0 || (size_t)root >= count || asset->data.nodes[root].parent_index >= 0)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        current = (size_t)root;
+        for (;;)
+        {
+            if (visited[current])
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                goto cleanup;
+            }
+            visited[current] = 1U;
+            result = henka_assets_instantiate_gltf_scene_node(asset, scene, (int)current,
+                name_prefix, created_count, &selection_owner);
+            if (result != HENKA_SUCCESS) goto cleanup;
+            if (first_child[current] != SIZE_MAX)
+            {
+                if (depth >= count)
+                {
+                    result = HENKA_ERROR_INVALID_ARGUMENT;
+                    goto cleanup;
+                }
+                stack[depth++] = next_sibling[current];
+                current = first_child[current];
+                continue;
+            }
+            if (next_sibling[current] != SIZE_MAX)
+            {
+                current = next_sibling[current];
+                continue;
+            }
+            while (depth > 0U && stack[depth - 1U] == SIZE_MAX) --depth;
+            if (depth == 0U) break;
+            current = stack[--depth];
+        }
+    }
+    result = HENKA_SUCCESS;
+cleanup:
+    henka_free(visited);
+    henka_free(stack);
+    henka_free(next_sibling);
+    henka_free(first_child);
+    return result;
 }
 
 static bool henka_assets_gltf_node_is_active(
@@ -6230,61 +6364,6 @@ static henka_result henka_assets_apply_gltf_scene_bindings(
     return HENKA_SUCCESS;
 }
 
-static void henka_assets_release_scene_entity_storage(
-    henka_scene_entity_record* entities,
-    size_t entity_capacity)
-{
-    size_t index;
-
-    for (index = 0U; index < entity_capacity; ++index)
-    {
-        henka_free(entities[index].name);
-        henka_free(entities[index].tag);
-        henka_free(entities[index].material_name);
-        henka_free(entities[index].interaction_prompt);
-    }
-    henka_free(entities);
-}
-
-static void henka_assets_commit_gltf_scene_candidate(
-    henka_scene* target_scene,
-    henka_scene* candidate_scene)
-{
-    henka_scene_entity_record* old_entities = target_scene->entities;
-    size_t old_entity_capacity = target_scene->entity_capacity;
-
-    target_scene->entities = candidate_scene->entities;
-    target_scene->entity_capacity = candidate_scene->entity_capacity;
-    target_scene->entity_count = candidate_scene->entity_count;
-    target_scene->camera = candidate_scene->camera;
-    target_scene->has_camera = candidate_scene->has_camera;
-    target_scene->light_direction = candidate_scene->light_direction;
-    target_scene->light_color = candidate_scene->light_color;
-    target_scene->light_intensity = candidate_scene->light_intensity;
-    target_scene->ambient_color = candidate_scene->ambient_color;
-    target_scene->environment = candidate_scene->environment;
-    memcpy(target_scene->reflection_probes,
-        candidate_scene->reflection_probes,
-        sizeof(target_scene->reflection_probes));
-    memcpy(target_scene->reflection_probe_active,
-        candidate_scene->reflection_probe_active,
-        sizeof(target_scene->reflection_probe_active));
-    target_scene->render_revision = candidate_scene->render_revision;
-    target_scene->content_revision = candidate_scene->content_revision;
-    memcpy(target_scene->local_lights,
-        candidate_scene->local_lights,
-        sizeof(target_scene->local_lights));
-    memcpy(target_scene->local_light_active,
-        candidate_scene->local_light_active,
-        sizeof(target_scene->local_light_active));
-    target_scene->fog = candidate_scene->fog;
-
-    candidate_scene->entities = NULL;
-    candidate_scene->entity_capacity = 0U;
-    candidate_scene->entity_count = 0U;
-    henka_assets_release_scene_entity_storage(old_entities, old_entity_capacity);
-}
-
 henka_result henka_assets_instantiate_gltf_scene(
     henka_asset_manager* manager,
     const henka_gltf_scene_asset* asset,
@@ -6292,9 +6371,7 @@ henka_result henka_assets_instantiate_gltf_scene(
     const char* name_prefix,
     size_t* out_entity_count)
 {
-    henka_entity created[HENKA_MODEL_MAX_SCENE_ITEMS];
     size_t created_count = 0U;
-    size_t root_index;
     henka_scene* candidate_scene = NULL;
     henka_result result = HENKA_SUCCESS;
 
@@ -6308,15 +6385,7 @@ henka_result henka_assets_instantiate_gltf_scene(
     {
         return result;
     }
-    for (root_index = 0U; root_index < asset->data.scene_root_counts[asset->data.active_scene_index]; ++root_index)
-    {
-        int node_index = asset->data.scene_root_nodes[
-            asset->data.scene_root_offsets[asset->data.active_scene_index] + root_index];
-        henka_entity selection_owner = HENKA_INVALID_ENTITY;
-        result = henka_assets_instantiate_gltf_scene_node(manager, asset, candidate_scene, node_index,
-            name_prefix, created, &created_count, &selection_owner);
-        if (result != HENKA_SUCCESS) break;
-    }
+    result = henka_assets_instantiate_gltf_hierarchy(asset, candidate_scene, name_prefix, &created_count);
     if (result != HENKA_SUCCESS)
     {
         henka_scene_destroy(candidate_scene);
@@ -6328,8 +6397,12 @@ henka_result henka_assets_instantiate_gltf_scene(
         henka_scene_destroy(candidate_scene);
         return result;
     }
-    henka_assets_commit_gltf_scene_candidate(target_scene, candidate_scene);
+    result = henka_scene_replace_contents_structural(target_scene, candidate_scene);
     henka_scene_destroy(candidate_scene);
+    if (result != HENKA_SUCCESS)
+    {
+        return result;
+    }
     *out_entity_count = created_count;
     return HENKA_SUCCESS;
 }

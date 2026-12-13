@@ -935,17 +935,11 @@ static const henka_physics_body_record* henka_physics_find_body_const(const henk
 static bool henka_physics_reserve(void** values, size_t element_size, size_t* capacity, size_t required)
 {
     size_t allocation_size;
-    size_t maximum_capacity;
     size_t next_capacity;
     void* resized;
 
-    if (values == NULL || capacity == NULL || element_size == 0U)
-    {
-        return false;
-    }
-
-    maximum_capacity = SIZE_MAX / element_size;
-    if (!henka_checked_capacity(*capacity, required, 8U, maximum_capacity, &next_capacity) ||
+    if (values == NULL || capacity == NULL || element_size == 0U ||
+        !henka_checked_array_capacity(*capacity, required, 8U, element_size, SIZE_MAX, &next_capacity) ||
         !henka_checked_size_multiply(element_size, next_capacity, &allocation_size))
     {
         return false;

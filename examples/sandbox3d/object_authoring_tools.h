@@ -6,9 +6,14 @@
 
 #include <henka/authoring_mesh.h>
 #include <henka/authoring_modeling.h>
+#include <henka/authoring_modifiers.h>
 #include <henka/authoring_topology.h>
 #include <henka/authoring_uv.h>
+#include <henka/authoring_sculpt.h>
+#include <henka/skin_binding.h>
+#include <henka/skeletal_player.h>
 #include <henka/engine.h>
+#include <henka/camera.h>
 #include <henka/model.h>
 #include <henka/physics.h>
 #include <henka/scene.h>
@@ -85,8 +90,10 @@ henka_result sandbox3d_object_authoring_duplicate_entity(
     const char* duplicate_name,
     henka_entity* out_duplicate);
 
-/* A bounded scene-connected authoring source of truth for one editable entity.
- * The bridge owns its authoring mesh, history, and evaluated render mesh. */
+/* A scene-connected authoring source of truth for one editable entity.
+ * The bridge owns its mesh, history, and evaluated render mesh. A zero
+ * history_steps policy retains all checkpoints; positive values explicitly
+ * select retention, including the initial checkpoint. */
 henka_result sandbox3d_authoring_object_create_box(
     henka_engine* engine,
     henka_scene* scene,
@@ -120,6 +127,8 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
 henka_entity sandbox3d_authoring_object_get_entity(const sandbox3d_authoring_object* object);
 const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_authoring_object* object);
+/* Borrowed visible geometry, including an active preview. Never use as committed source. */
+const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sandbox3d_authoring_object* object);
 /* Identifies the published source/evaluated-render pair.  It advances only
  * after a successful transactional authoring publication or reload. */
 uint64_t sandbox3d_authoring_object_get_geometry_revision(
@@ -136,6 +145,145 @@ henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(
 henka_result sandbox3d_authoring_object_preview_candidate(
     sandbox3d_authoring_object* object,
     henka_authoring_mesh* candidate);
+/* Rig draft and binding are owned by this authoring session. Binding locks
+ * rest hierarchy edits. Geometry publications invalidate the binding by
+ * revision without discarding weights; explicit unbind is required. */
+const henka_skeleton* sandbox3d_authoring_object_get_rig(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_set_rig(sandbox3d_authoring_object* object,
+    const henka_skeleton* skeleton);
+const henka_skin_binding* sandbox3d_authoring_object_get_skin_binding(const sandbox3d_authoring_object* object);
+bool sandbox3d_authoring_object_skin_binding_is_current(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_bind_skin(sandbox3d_authoring_object* object,size_t influences);
+/* Saves the immutable bound rest source, even if the object's current
+ * geometry revision is stale. Never saves posed display geometry. */
+henka_result sandbox3d_authoring_object_save_binding(const sandbox3d_authoring_object* object,
+    const char* path);
+/* Creates an independent scene-connected authoring object from an HSKN
+ * asset. The supplied scene entity must be new/unowned by another bridge;
+ * output must be empty. Failure preserves the previous scene state. */
+henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* engine,
+    henka_scene* scene,henka_entity entity,const char* path,size_t history_steps,
+    sandbox3d_authoring_object** out_object);
+henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object);
+/* Explicit stroke transaction; individual numeric weight commands also
+ * acquire an edit automatically when no stroke is open. */
+bool sandbox3d_authoring_object_has_weight_edit(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_begin_weight_edit(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_finish_weight_edit(sandbox3d_authoring_object* object,bool cancel);
+henka_result sandbox3d_authoring_object_undo_weights(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_redo_weights(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_clear_weight_history(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_paint_skin(sandbox3d_authoring_object* object,
+    const henka_skin_brush* brush,size_t* changed);
+/* Captured screen segments retain every sample at intervals no larger
+ * than the caller's positive spacing. Work can be consumed incrementally
+ * without changing spacing.
+ * Queue owns segment storage; zero initialize and clear at stroke end. */
+typedef struct sandbox3d_weight_stroke_segment sandbox3d_weight_stroke_segment;
+typedef struct sandbox3d_weight_stroke_queue
+{
+    sandbox3d_weight_stroke_segment* segments;
+    size_t head;
+    size_t count;
+    size_t capacity;
+} sandbox3d_weight_stroke_queue;
+typedef struct sandbox3d_weight_stroke_sample
+{
+    henka_vec2 point;
+    henka_camera camera;
+    henka_skin_brush brush;
+    int width;
+    int height;
+} sandbox3d_weight_stroke_sample;
+henka_result sandbox3d_weight_stroke_enqueue(sandbox3d_weight_stroke_queue* queue,
+    henka_vec2 previous,henka_vec2 current,bool initial,const henka_camera* camera,
+    int width,int height,const henka_skin_brush* brush,float spacing,bool* added);
+bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
+    sandbox3d_weight_stroke_sample* sample);
+void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue);
+void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue);
+/* A world-space ray locates the nearest exact triangle hit on the committed
+ * rest mesh (same triangle fan as native face picking). Brush center is
+ * replaced by the model-space hit. A miss never changes the weights. */
+henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
+    henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed);
+henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
+    henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
+bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);
+/* Borrowed read-only pose, valid until object mutation or destruction. */
+const henka_skeleton_pose* sandbox3d_authoring_object_borrow_skin_preview_pose(
+    const sandbox3d_authoring_object* object);
+/* Deep copy into an initialized owning pose; failure preserves output. */
+henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
+    henka_skeleton_pose* out);
+henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* pose);
+/* Exact rig compatibility is mandatory for clip previews. Playback cursor
+ * advancement is committed only after the visible render preview succeeds. */
+henka_result sandbox3d_authoring_object_preview_clip(sandbox3d_authoring_object* object,
+    const henka_skeletal_clip* clip,uint64_t tick,henka_skeletal_playback mode);
+henka_result sandbox3d_authoring_object_preview_player(sandbox3d_authoring_object* object,
+    const henka_skeletal_player* player);
+henka_result sandbox3d_authoring_object_advance_player(sandbox3d_authoring_object* object,
+    henka_skeletal_player* player,uint64_t elapsed);
+/* Expandable clip slots. Eight initially empty slots are a convenience,
+ * not a maximum. Slot selection restores rest geometry; playback and
+ * transitions pin mutations. Appending retains all existing clip identities. */
+size_t sandbox3d_authoring_object_get_clip_slot_count(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_append_clip_slot(sandbox3d_authoring_object* object);
+size_t sandbox3d_authoring_object_get_clip_slot(const sandbox3d_authoring_object* object);
+const henka_skeletal_clip* sandbox3d_authoring_object_get_clip_at(const sandbox3d_authoring_object* object,size_t slot);
+henka_result sandbox3d_authoring_object_select_clip_slot(sandbox3d_authoring_object* object,size_t slot);
+henka_result sandbox3d_authoring_object_crossfade_clip(sandbox3d_authoring_object* object,
+    size_t target,henka_skeletal_playback mode,uint64_t tick,uint64_t fade_duration);
+henka_result sandbox3d_authoring_object_resume_animation(sandbox3d_authoring_object* object);
+const henka_skeletal_clip* sandbox3d_authoring_object_get_clip(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* object,uint32_t duration);
+henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_load_clip(sandbox3d_authoring_object* object,const char* path);
+henka_result sandbox3d_authoring_object_save_clip(const sandbox3d_authoring_object* object,const char* path);
+henka_result sandbox3d_authoring_object_set_clip_duration(sandbox3d_authoring_object* object,uint32_t duration);
+henka_result sandbox3d_authoring_object_record_clip_key(sandbox3d_authoring_object* object,
+    uint32_t bone,uint32_t tick,henka_skeletal_interpolation interpolation);
+henka_result sandbox3d_authoring_object_remove_clip_key(sandbox3d_authoring_object* object,uint32_t bone,uint32_t tick);
+henka_result sandbox3d_authoring_object_move_clip_key(sandbox3d_authoring_object* object,uint32_t bone,uint32_t from,uint32_t to);
+bool sandbox3d_authoring_object_animation_playing(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_get_animation_player(const sandbox3d_authoring_object* object,
+    henka_skeletal_player* out);
+henka_result sandbox3d_authoring_object_start_animation(sandbox3d_authoring_object* object,
+    uint64_t tick,henka_skeletal_playback mode,bool playing);
+henka_result sandbox3d_authoring_object_pause_animation(sandbox3d_authoring_object* object);
+/* Bounded frame interval in [0,60] seconds; preserves fractional ms and
+ * commits the clock only after the actual scene preview succeeds. */
+henka_result sandbox3d_authoring_object_tick_animation(sandbox3d_authoring_object* object,double seconds);
+/* Evaluate a modifier stack from the committed source and publish only
+ * its preview. An unrelated active modeling preview is never replaced. */
+henka_result sandbox3d_authoring_object_preview_modifiers(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report);
+/* Replace only an existing modifier preview. Failure retains the previous
+ * visible candidate and original cancellation baseline. An empty stack
+ * previews the source without committing it. */
+henka_result sandbox3d_authoring_object_refresh_modifier_preview(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_modifier_report* out_report);
+/* Snapshot the exact ordered descriptors associated with the visible modifier
+ * candidate. Unrelated previews do not expose a modifier recipe. */
+henka_result sandbox3d_authoring_object_get_preview_modifier_recipe(
+    const sandbox3d_authoring_object* object,henka_authoring_modifier_recipe* out_recipe);
+/* The object owns its reusable recipe independently of baked geometry.
+ * Setting a recipe does not change the source, scene or undo history. */
+henka_result sandbox3d_authoring_object_set_modifier_recipe(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier_recipe* recipe);
+henka_result sandbox3d_authoring_object_get_modifier_recipe(
+    const sandbox3d_authoring_object* object,henka_authoring_modifier_recipe* out_recipe);
+/* Evaluate an ordered sculpt stroke on the committed source; no-op strokes
+ * report success without installing a preview. */
+henka_result sandbox3d_authoring_object_preview_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count, henka_authoring_sculpt_report* out_report);
+bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
+bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(
     const sandbox3d_authoring_object* object);
 /* Publishes the active preview candidate as one source/render/history/

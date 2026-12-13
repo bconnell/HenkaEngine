@@ -12,9 +12,9 @@
 #include <henka/core.h>
 
 #include "../core/checked.h"
+#include "asset_file_read.h"
+#include "model_gltf_internal.h"
 
-#define HENKA_MAX_GLTF_SOURCE_BYTES ((size_t)67108864U)
-#define HENKA_MAX_GLTF_ARRAY_ITEMS 256U
 #define HENKA_MAX_GLTF_JSON_DEPTH 32U
 
 typedef struct henka_gltf_buffer
@@ -49,11 +49,11 @@ typedef struct henka_gltf_context
     const unsigned char* glb_binary;
     size_t glb_binary_size;
     char* base_directory;
-    henka_gltf_buffer buffers[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_buffer* buffers;
     size_t buffer_count;
-    henka_gltf_buffer_view views[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_buffer_view* views;
     size_t view_count;
-    henka_gltf_accessor accessors[HENKA_MAX_GLTF_ARRAY_ITEMS];
+    henka_gltf_accessor* accessors;
     size_t accessor_count;
 } henka_gltf_context;
 
@@ -323,6 +323,89 @@ static bool henka_gltf_array_item(
     }
 }
 
+/* The large metadata tables use a forward iterator instead of rescanning
+ * from the beginning for every record. End of array is a successful NULL
+ * item; malformed input is a distinct failure. */
+static bool henka_gltf_array_begin(
+    const char* array,
+    const char* array_end,
+    const char** out_cursor)
+{
+    const char* cursor;
+    if (array == NULL || array_end == NULL || out_cursor == NULL || array >= array_end)
+        return false;
+    cursor = henka_gltf_skip_space(array, array_end);
+    if (cursor >= array_end || *cursor != '[') return false;
+    *out_cursor = cursor + 1;
+    return true;
+}
+
+static bool henka_gltf_array_next(
+    const char** cursor,
+    const char* array_end,
+    const char** out_item,
+    const char** out_item_end)
+{
+    const char* item;
+    const char* item_end;
+    const char* next;
+    if (cursor == NULL || *cursor == NULL || array_end == NULL ||
+        out_item == NULL || out_item_end == NULL || *cursor >= array_end) return false;
+    *out_item = NULL;
+    *out_item_end = NULL;
+    item = henka_gltf_skip_space(*cursor, array_end);
+    if (item >= array_end) return false;
+    if (*item == ']')
+    {
+        if (item + 1 != array_end) return false;
+        *cursor = array_end;
+        return true;
+    }
+    if (!henka_gltf_value_end(item, array_end, &item_end) || item_end <= item)
+        return false;
+    next = henka_gltf_skip_space(item_end, array_end);
+    if (next >= array_end) return false;
+    if (*next == ',')
+    {
+        next = henka_gltf_skip_space(next + 1, array_end);
+        if (next >= array_end || *next == ']') return false;
+    }
+    else if (*next != ']') return false;
+    *cursor = next;
+    *out_item = item;
+    *out_item_end = item_end;
+    return true;
+}
+
+static bool henka_gltf_array_count(
+    const char* array,
+    const char* array_end,
+    size_t* out_count)
+{
+    const char* cursor;
+    const char* item;
+    const char* item_end;
+    size_t count = 0U;
+    if (out_count == NULL || !henka_gltf_array_begin(array, array_end, &cursor))
+        return false;
+    for (;;)
+    {
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end)) return false;
+        if (item == NULL) break;
+        if (!henka_checked_size_add(count, 1U, &count)) return false;
+    }
+    *out_count = count;
+    return true;
+}
+
+/* Table references use nonnegative signed int indices; allocations must
+ * additionally fit size_t. This is not an asset-count policy quota. */
+static bool henka_gltf_table_count_is_valid(size_t count, size_t element_size)
+{
+    return count > 0U && count - 1U <= (size_t)INT_MAX &&
+        element_size > 0U && count <= SIZE_MAX / element_size;
+}
+
 static bool henka_gltf_number(const char* value, const char* value_end, double* out_number)
 {
     char buffer[96];
@@ -357,7 +440,7 @@ static bool henka_gltf_size_number(const char* value, const char* value_end, siz
 {
     double number;
     if (out_size != NULL) *out_size = 0U;
-    if (!henka_gltf_number(value, value_end, &number) || number < 0.0 || number > (double)SIZE_MAX ||
+    if (!henka_gltf_number(value, value_end, &number) || number < 0.0 || number >= ldexp(1.0, (int)(sizeof(size_t) * CHAR_BIT)) ||
         floor(number) != number || out_size == NULL)
     {
         return false;
@@ -549,42 +632,62 @@ static bool henka_gltf_decode_base64(const char* source, size_t source_length, u
     return true;
 }
 
-static char* henka_gltf_read_file(const char* path, size_t* out_size)
-{
-    FILE* file = NULL;
-    long length;
-    char* data;
-    size_t size;
-    if (out_size != NULL) *out_size = 0U;
-    if (path == NULL || out_size == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL) return NULL;
-    if (fseek(file, 0, SEEK_END) != 0 || (length = ftell(file)) < 0 ||
-        (unsigned long long)length > HENKA_MAX_GLTF_SOURCE_BYTES || fseek(file, 0, SEEK_SET) != 0)
-    {
-        fclose(file);
-        return NULL;
-    }
-    size = (size_t)length;
-    data = henka_malloc(size + 1U);
-    if (data == NULL || fread(data, 1U, size, file) != size)
-    {
-        henka_free(data);
-        fclose(file);
-        return NULL;
-    }
-    fclose(file);
-    data[size] = '\0';
-    *out_size = size;
-    return data;
-}
-
 static void henka_gltf_context_destroy(henka_gltf_context* context)
 {
     size_t index;
     if (context == NULL) return;
     for (index = 0U; index < context->buffer_count; ++index) henka_free(context->buffers[index].owned_data);
+    henka_free(context->buffers);
+    henka_free(context->views);
+    henka_free(context->accessors);
     henka_free(context->json);
     henka_free(context->base_directory);
     memset(context, 0, sizeof(*context));
+}
+
+/* A data URI is asset content, not a filesystem path. Preserve the
+ * existing path confinement and string rules while sizing embedded content
+ * storage from the actual JSON string. */
+static bool henka_gltf_load_buffer_uri(
+    const henka_gltf_context* context,
+    const char* value,
+    const char* value_end,
+    henka_gltf_buffer* buffer)
+{
+    const char* start = henka_gltf_skip_space(value, value_end);
+    size_t span;
+    if (start >= value_end || *start != '"' || value_end[-1] != '"') return false;
+    span = (size_t)(value_end - start);
+    if (span >= 7U && memcmp(start + 1, "data:", 5U) == 0)
+    {
+        char* uri = henka_malloc(span);
+        bool success = false;
+        if (uri == NULL) return false;
+        if (henka_gltf_read_string(start, value_end, uri, span, NULL))
+        {
+            const char* separator = strstr(uri, ";base64,");
+            if (separator != NULL)
+            {
+                const size_t encoded_offset = (size_t)(separator - uri) + 8U;
+                success = henka_gltf_decode_base64(uri + encoded_offset,
+                    strlen(uri) - encoded_offset, &buffer->owned_data, &buffer->size);
+            }
+        }
+        henka_free(uri);
+        return success;
+    }
+    else
+    {
+        char uri[HENKA_MAX_ASSET_PATH_BYTES];
+        char* resolved = NULL;
+        if (!henka_gltf_read_string(start, value_end, uri, sizeof(uri), NULL) ||
+            context->base_directory == NULL ||
+            henka_path_resolve_confined(context->base_directory, uri, &resolved) != HENKA_SUCCESS)
+            return false;
+        buffer->owned_data = (unsigned char*)henka_asset_read_file(resolved, false, &buffer->size);
+        henka_free(resolved);
+        return buffer->owned_data != NULL;
+    }
 }
 
 static bool henka_gltf_parse_buffers(henka_gltf_context* context)
@@ -593,40 +696,30 @@ static bool henka_gltf_parse_buffers(henka_gltf_context* context)
     const char* array_end;
     const char* item;
     const char* item_end;
+    const char* cursor;
+    size_t count;
     size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "buffers", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "buffers", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->buffers)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->buffers = henka_calloc(count, sizeof(*context->buffers));
+    if (context->buffers == NULL) return false;
+    context->buffer_count = count;
+    for (index = 0U; index < count; ++index)
     {
         size_t expected_size;
-        char uri[HENKA_MAX_ASSET_PATH_BYTES];
+        const char* uri_value;
         const char* uri_end;
-        size_t uri_length;
-        context->buffer_count = index + 1U;
-        if (!henka_gltf_member_size(item, item_end, "byteLength", &expected_size) || expected_size > HENKA_MAX_GLTF_SOURCE_BYTES) return false;
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL ||
+            !henka_gltf_member_size(item, item_end, "byteLength", &expected_size)) return false;
         context->buffers[index].data = NULL;
         context->buffers[index].size = 0U;
         context->buffers[index].owned_data = NULL;
-        if (henka_gltf_find_member(item, item_end, "uri", &item, &uri_end))
+        if (henka_gltf_find_member(item, item_end, "uri", &uri_value, &uri_end))
         {
-            if (!henka_gltf_read_string(item, uri_end, uri, sizeof(uri), &uri_end)) return false;
-            uri_length = strlen(uri);
-            if (strncmp(uri, "data:", 5U) == 0)
-            {
-                const char* separator = strstr(uri, ";base64,");
-                size_t encoded_offset;
-                if (separator == NULL) return false;
-                encoded_offset = (size_t)(separator - uri) + 8U;
-                if (!henka_gltf_decode_base64(uri + encoded_offset, uri_length - encoded_offset, &context->buffers[index].owned_data, &context->buffers[index].size)) return false;
-            }
-            else
-            {
-                char* resolved = NULL;
-                size_t external_size = 0U;
-                if (context->base_directory == NULL || henka_path_resolve_confined(context->base_directory, uri, &resolved) != HENKA_SUCCESS) return false;
-                context->buffers[index].owned_data = (unsigned char*)henka_gltf_read_file(resolved, &external_size);
-                henka_free(resolved);
-                context->buffers[index].size = external_size;
-            }
+            if (!henka_gltf_load_buffer_uri(context, uri_value, uri_end, &context->buffers[index]))
+                return false;
             context->buffers[index].data = context->buffers[index].owned_data;
         }
         else if (context->glb_binary != NULL && index == 0U)
@@ -637,18 +730,26 @@ static bool henka_gltf_parse_buffers(henka_gltf_context* context)
         else return false;
         if (context->buffers[index].data == NULL || context->buffers[index].size < expected_size) return false;
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->buffer_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_parse_views(henka_gltf_context* context)
 {
-    const char* array; const char* array_end; const char* item; const char* item_end; size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "bufferViews", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    const char* array; const char* array_end; const char* item; const char* item_end;
+    const char* cursor;
+    size_t count;
+    size_t index;
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "bufferViews", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->views)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->views = henka_calloc(count, sizeof(*context->views));
+    if (context->views == NULL) return false;
+    context->view_count = count;
+    for (index = 0U; index < count; ++index)
     {
         henka_gltf_buffer_view* view = &context->views[index];
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL) return false;
         view->buffer = -1; view->byte_offset = 0U; view->byte_stride = 0U;
         if (!henka_gltf_member_int(item, item_end, "buffer", &view->buffer) ||
             !henka_gltf_member_size(item, item_end, "byteLength", &view->byte_length) ||
@@ -659,9 +760,7 @@ static bool henka_gltf_parse_views(henka_gltf_context* context)
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "byteStride", &value, &value_end) && !henka_gltf_size_number(value, value_end, &view->byte_stride)) return false; }
         if (view->byte_stride > 0U && (view->byte_stride < 1U || view->byte_stride > 256U)) return false;
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->view_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_accessor_span_is_valid(
@@ -695,13 +794,23 @@ static bool henka_gltf_accessor_span_is_valid(
 
 static bool henka_gltf_parse_accessors(henka_gltf_context* context)
 {
-    const char* array; const char* array_end; const char* item; const char* item_end; size_t index;
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "accessors", &array, &array_end)) return false;
-    for (index = 0U; index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(array, array_end, index, &item, &item_end); ++index)
+    const char* array; const char* array_end; const char* item; const char* item_end;
+    const char* cursor;
+    size_t count;
+    size_t index;
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "accessors", &array, &array_end) ||
+        !henka_gltf_array_count(array, array_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*context->accessors)) ||
+        !henka_gltf_array_begin(array, array_end, &cursor)) return false;
+    context->accessors = henka_calloc(count, sizeof(*context->accessors));
+    if (context->accessors == NULL) return false;
+    context->accessor_count = count;
+    for (index = 0U; index < count; ++index)
     {
         henka_gltf_accessor* accessor = &context->accessors[index];
         size_t accessor_count;
         char type[16]; const char* type_value; const char* type_end;
+        if (!henka_gltf_array_next(&cursor, array_end, &item, &item_end) || item == NULL) return false;
         accessor->buffer_view = -1; accessor->byte_offset = 0U; accessor->normalized = false;
         /* Sparse accessors require applying index/value patches before any
          * attribute is read. Rejecting them is safer than rendering a valid
@@ -712,7 +821,7 @@ static bool henka_gltf_parse_accessors(henka_gltf_context* context)
             !henka_gltf_find_member(item, item_end, "type", &type_value, &type_end) ||
             !henka_gltf_read_string(type_value, type_end, type, sizeof(type), NULL)) return false;
         accessor->count = accessor_count;
-        if (accessor->count > HENKA_MAX_MESH_ELEMENTS || (accessor->component_count = henka_gltf_component_count(type, type + strlen(type))) == 0 || henka_gltf_component_size(accessor->component_type) == 0) return false;
+        if ((accessor->component_count = henka_gltf_component_count(type, type + strlen(type))) == 0 || henka_gltf_component_size(accessor->component_type) == 0) return false;
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "bufferView", &value, &value_end) && !henka_gltf_member_int(item, item_end, "bufferView", &accessor->buffer_view)) return false; }
         { const char* value; const char* value_end; if (henka_gltf_find_member(item, item_end, "byteOffset", &value, &value_end) && !henka_gltf_size_number(value, value_end, &accessor->byte_offset)) return false; }
         if (henka_gltf_find_member(item, item_end, "normalized", &type_value, &type_end) &&
@@ -732,9 +841,7 @@ static bool henka_gltf_parse_accessors(henka_gltf_context* context)
                     view, accessor->byte_offset, accessor->count, element_size)) return false;
         }
     }
-    if (henka_gltf_array_item(array, array_end, HENKA_MAX_GLTF_ARRAY_ITEMS, &item, &item_end)) return false;
-    context->accessor_count = index;
-    return index > 0U && index <= HENKA_MAX_GLTF_ARRAY_ITEMS;
+    return henka_gltf_array_next(&cursor, array_end, &item, &item_end) && item == NULL;
 }
 
 static bool henka_gltf_accessor_address(
@@ -818,7 +925,9 @@ static bool henka_gltf_read_component(const henka_gltf_context* context, int acc
 static bool henka_gltf_builder_push(henka_gltf_builder* builder, const henka_model_vertex* vertex)
 {
     size_t capacity; henka_model_vertex* vertices;
-    if (builder == NULL || vertex == NULL || builder->count >= HENKA_MAX_MESH_ELEMENTS || !henka_checked_capacity(builder->capacity, builder->count + 1U, 128U, HENKA_MAX_MESH_ELEMENTS, &capacity)) return false;
+    const size_t maximum = henka_checked_u32_element_capacity(sizeof(*vertices));
+    if (builder == NULL || vertex == NULL || builder->count >= maximum ||
+        !henka_checked_capacity(builder->capacity, builder->count + 1U, 128U, maximum, &capacity)) return false;
     if (capacity != builder->capacity)
     {
         vertices = henka_realloc(builder->vertices, capacity * sizeof(*vertices));
@@ -884,11 +993,15 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
     else
     {
         if (index_count < 3U ||
-            !henka_checked_size_multiply(index_count - 2U, 3U, &output_count) ||
-            output_count > HENKA_MAX_MESH_ELEMENTS)
+            !henka_checked_size_multiply(index_count - 2U, 3U, &output_count))
         {
             return false;
         }
+    }
+    if (builder->count > henka_checked_u32_element_capacity(sizeof(*builder->vertices)) ||
+        output_count > henka_checked_u32_element_capacity(sizeof(*builder->vertices)) - builder->count)
+    {
+        return false;
     }
     base_vertex_count = builder->count;
     for (index = 0U; index < output_count; ++index)
@@ -896,7 +1009,6 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
         size_t sequence_index = index;
         size_t source_index;
         henka_model_vertex vertex;
-        float component;
 
         if (mode == 5)
         {
@@ -926,8 +1038,11 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
         source_index = sequence_index;
         if (index_accessor >= 0)
         {
-            if (!henka_gltf_read_component(context, index_accessor, sequence_index, 0U, &component) || component < 0.0f || floor(component) != component || component >= (float)context->accessors[position_accessor].count) return false;
-            source_index = (size_t)component;
+            const unsigned char* index_bytes;
+            const int index_type = context->accessors[index_accessor].component_type;
+            if (!henka_gltf_accessor_address(context, index_accessor, sequence_index, 0U, &index_bytes) ||
+                !henka_gltf_decode_index(index_bytes, henka_gltf_component_size(index_type), index_type,
+                    context->accessors[position_accessor].count, &source_index)) return false;
         }
         memset(&vertex, 0, sizeof(vertex));
         vertex.color = (henka_vec4){1.0f, 1.0f, 1.0f, 1.0f};
@@ -1221,6 +1336,7 @@ static bool henka_gltf_parse_material(
 static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_model_data* out_model)
 {
     const char* meshes; const char* meshes_end; const char* mesh; const char* mesh_end; const char* primitives; const char* primitives_end; size_t primitive_index; henka_gltf_builder builder;
+    const char* primitive_cursor;
     bool first_has_material; int first_material_index;
     memset(&builder, 0, sizeof(builder));
     if (!henka_gltf_validate_extensions(context) || !henka_gltf_parse_buffers(context) ||
@@ -1245,9 +1361,21 @@ static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_
         }
         out_model->has_material = true;
     }
-    for (primitive_index = 0U; primitive_index < HENKA_MAX_GLTF_ARRAY_ITEMS && henka_gltf_array_item(primitives, primitives_end, primitive_index, &mesh, &mesh_end); ++primitive_index)
+    if (!henka_gltf_array_begin(primitives, primitives_end, &primitive_cursor))
+    {
+        henka_model_data_destroy(out_model);
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (;;)
     {
         bool has_material; int material_index;
+        if (!henka_gltf_array_next(&primitive_cursor, primitives_end, &mesh, &mesh_end))
+        {
+            henka_free(builder.vertices);
+            henka_model_data_destroy(out_model);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (mesh == NULL) break;
         if (!henka_gltf_primitive_material_index(mesh, mesh_end, &has_material, &material_index) ||
             has_material != first_has_material || (has_material && material_index != first_material_index))
         {
@@ -1262,7 +1390,8 @@ static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
-    if (builder.count == 0U || builder.count > HENKA_MAX_MESH_ELEMENTS || builder.count % 3U != 0U)
+    if (builder.count == 0U || builder.count > henka_checked_u32_element_capacity(sizeof(*out_model->vertices)) ||
+        builder.count > henka_checked_u32_element_capacity(sizeof(*out_model->indices)) || builder.count % 3U != 0U)
     {
         henka_free(builder.vertices);
         henka_model_data_destroy(out_model);
@@ -1379,10 +1508,26 @@ static bool henka_gltf_parse_scene_materials(
     int material_index)
 {
     if (material_index < 0) return true;
-    if ((size_t)material_index >= HENKA_MODEL_MAX_SCENE_ITEMS) return false;
+    if (scene->materials == NULL)
+    {
+        const char* materials;
+        const char* materials_end;
+        size_t count;
+        if (!henka_gltf_find_member(context->json, context->json + context->json_size,
+                "materials", &materials, &materials_end) ||
+            !henka_gltf_array_count(materials, materials_end, &count) ||
+            !henka_gltf_table_count_is_valid(count, sizeof(*scene->materials)) ||
+            (size_t)material_index >= count) return false;
+        scene->materials = henka_calloc(count, sizeof(*scene->materials));
+        scene->material_present = henka_calloc(count, sizeof(*scene->material_present));
+        if (scene->materials == NULL || scene->material_present == NULL) return false;
+        scene->material_capacity = count;
+    }
+    if ((size_t)material_index >= scene->material_capacity) return false;
     if (scene->material_present[material_index]) return true;
     scene->material_present[material_index] = true;
-    if ((size_t)(material_index + 1) > scene->material_count) scene->material_count = (size_t)material_index + 1U;
+    if ((size_t)material_index + 1U > scene->material_count)
+        scene->material_count = (size_t)material_index + 1U;
     if (!henka_gltf_parse_material(context, primitive, primitive_end, &scene->materials[material_index])) return false;
     return true;
 }
@@ -1395,63 +1540,83 @@ static bool henka_gltf_parse_scene_meshes(
     const char* meshes_end;
     const char* mesh;
     const char* mesh_end;
-    const char* primitives;
-    const char* primitives_end;
+    const char* mesh_cursor;
+    size_t mesh_count;
     size_t mesh_index;
+    size_t total = 0U;
 
-    /* A valid glTF scene may contain only cameras, lights, or empty node
-     * structure. Geometry is optional at the scene level; when meshes are
-     * present, every mesh still must contain at least one bounded primitive. */
-    if (!henka_gltf_find_member(context->json, context->json + context->json_size, "meshes", &meshes, &meshes_end)) return true;
-    if (henka_gltf_skip_space(meshes, meshes_end) >= meshes_end ||
-        *henka_gltf_skip_space(meshes, meshes_end) != '[') return false;
-    if (!henka_gltf_array_item(meshes, meshes_end, 0U, &mesh, &mesh_end)) return true;
-    for (mesh_index = 0U; mesh_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(meshes, meshes_end, mesh_index, &mesh, &mesh_end); ++mesh_index)
+    if (!henka_gltf_find_member(context->json, context->json + context->json_size,
+        "meshes", &meshes, &meshes_end)) return true;
+    if (!henka_gltf_array_count(meshes, meshes_end, &mesh_count)) return false;
+    if (mesh_count == 0U) return true;
+    if (!henka_gltf_table_count_is_valid(mesh_count, sizeof(*scene->primitives)) ||
+        !henka_gltf_array_begin(meshes, meshes_end, &mesh_cursor)) return false;
+
+    /* Preflight the entire flattened primitive table before decoding any
+     * geometry. Mesh indices are signed at the node-reference boundary. */
+    for (mesh_index = 0U; mesh_index < mesh_count; ++mesh_index)
     {
-        size_t primitive_index;
-        if (!henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end)) return false;
-        for (primitive_index = 0U; primitive_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-            henka_gltf_array_item(primitives, primitives_end, primitive_index, &mesh, &mesh_end); ++primitive_index)
+        const char* primitives;
+        const char* primitives_end;
+        size_t count;
+        if (!henka_gltf_array_next(&mesh_cursor, meshes_end, &mesh, &mesh_end) ||
+            mesh == NULL ||
+            !henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end) ||
+            !henka_gltf_array_count(primitives, primitives_end, &count) || count == 0U ||
+            !henka_checked_size_add(total, count, &total) ||
+            total > SIZE_MAX / sizeof(*scene->primitives)) return false;
+    }
+    scene->primitives = henka_calloc(total, sizeof(*scene->primitives));
+    if (scene->primitives == NULL ||
+        !henka_gltf_array_begin(meshes, meshes_end, &mesh_cursor)) return false;
+    for (mesh_index = 0U; mesh_index < mesh_count; ++mesh_index)
+    {
+        const char* primitives;
+        const char* primitives_end;
+        const char* primitive_cursor;
+        const char* primitive;
+        const char* primitive_end;
+        if (!henka_gltf_array_next(&mesh_cursor, meshes_end, &mesh, &mesh_end) ||
+            mesh == NULL ||
+            !henka_gltf_find_member(mesh, mesh_end, "primitives", &primitives, &primitives_end) ||
+            !henka_gltf_array_begin(primitives, primitives_end, &primitive_cursor)) return false;
+        for (;;)
         {
-            henka_gltf_builder builder;
+            henka_gltf_builder builder = {0};
             henka_model_scene_primitive* output;
             bool has_material;
             int material_index;
             size_t vertex_index;
-
-            if (scene->primitive_count >= HENKA_MODEL_MAX_SCENE_ITEMS ||
-                !henka_gltf_primitive_material_index(mesh, mesh_end, &has_material, &material_index))
-            {
+            if (!henka_gltf_array_next(&primitive_cursor, primitives_end, &primitive, &primitive_end))
                 return false;
-            }
-            memset(&builder, 0, sizeof(builder));
-            if (!henka_gltf_parse_primitive(context, mesh, mesh_end, &builder))
+            if (primitive == NULL) break;
+            if (scene->primitive_count >= total ||
+                !henka_gltf_primitive_material_index(primitive, primitive_end, &has_material, &material_index))
+                return false;
+            if (!henka_gltf_parse_primitive(context, primitive, primitive_end, &builder) ||
+                builder.count == 0U || builder.count > UINT32_MAX ||
+                builder.count > SIZE_MAX / sizeof(uint32_t))
             {
                 henka_free(builder.vertices);
                 return false;
             }
-            output = &scene->primitives[scene->primitive_count];
+            /* Publish ownership to the candidate immediately so every
+             * subsequent allocation or material failure unwinds exactly once. */
+            output = &scene->primitives[scene->primitive_count++];
             output->vertices = builder.vertices;
             output->vertex_count = (uint32_t)builder.count;
             output->indices = henka_malloc(builder.count * sizeof(*output->indices));
-            if (output->indices == NULL)
-            {
-                henka_free(builder.vertices);
-                return false;
-            }
+            if (output->indices == NULL) return false;
             for (vertex_index = 0U; vertex_index < builder.count; ++vertex_index)
                 output->indices[vertex_index] = (uint32_t)vertex_index;
             output->index_count = (uint32_t)builder.count;
             output->mesh_index = (uint32_t)mesh_index;
             output->material_index = has_material ? material_index : -1;
-            scene->primitive_count += 1U;
-            if (!henka_gltf_parse_scene_materials(context, scene, mesh, mesh_end, output->material_index)) return false;
+            if (!henka_gltf_parse_scene_materials(context, scene, primitive, primitive_end,
+                output->material_index)) return false;
         }
-        if (primitive_index == 0U) return false;
-        if (henka_gltf_array_item(primitives, primitives_end, HENKA_MODEL_MAX_SCENE_ITEMS, &mesh, &mesh_end)) return false;
     }
-    return mesh_index > 0U && !henka_gltf_array_item(meshes, meshes_end, HENKA_MODEL_MAX_SCENE_ITEMS, &mesh, &mesh_end);
+    return scene->primitive_count == total;
 }
 
 static bool henka_gltf_parse_scene_cameras(
@@ -1463,10 +1628,17 @@ static bool henka_gltf_parse_scene_cameras(
     const char* camera;
     const char* camera_end;
     size_t index;
+    size_t count;
+    const char* cursor;
 
     if (!henka_gltf_find_member(context->json, context->json + context->json_size, "cameras", &cameras, &cameras_end)) return true;
-    for (index = 0U; index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(cameras, cameras_end, index, &camera, &camera_end); ++index)
+    if (!henka_gltf_array_count(cameras, cameras_end, &count)) return false;
+    if (count == 0U) return true;
+    if (!henka_gltf_table_count_is_valid(count, sizeof(*scene->cameras)) ||
+        !henka_gltf_array_begin(cameras, cameras_end, &cursor)) return false;
+    scene->cameras = henka_calloc(count, sizeof(*scene->cameras));
+    if (scene->cameras == NULL) return false;
+    for (index = 0U; index < count; ++index)
     {
         const char* type_value;
         const char* type_end;
@@ -1482,7 +1654,8 @@ static bool henka_gltf_parse_scene_cameras(
         double orthographic_height;
         double orthographic_aspect;
 
-        if (scene->camera_count != index) return false;
+        if (!henka_gltf_array_next(&cursor, cameras_end, &camera, &camera_end) ||
+            camera == NULL) return false;
         scene->camera_count = index + 1U;
         if (!henka_gltf_copy_optional_name(camera, camera_end, &scene->cameras[index].name) ||
             !henka_gltf_find_member(camera, camera_end, "type", &type_value, &type_end) ||
@@ -1521,7 +1694,7 @@ static bool henka_gltf_parse_scene_cameras(
         }
         else return false;
     }
-    return !henka_gltf_array_item(cameras, cameras_end, HENKA_MODEL_MAX_SCENE_ITEMS, &camera, &camera_end);
+    return henka_gltf_array_next(&cursor, cameras_end, &camera, &camera_end) && camera == NULL;
 }
 
 static bool henka_gltf_parse_scene_lights(
@@ -1537,12 +1710,19 @@ static bool henka_gltf_parse_scene_lights(
     const char* light;
     const char* light_end;
     size_t index;
+    size_t count;
+    const char* cursor;
 
     if (!henka_gltf_find_member(context->json, context->json + context->json_size, "extensions", &root_extensions, &root_extensions_end) ||
         !henka_gltf_find_member(root_extensions, root_extensions_end, "KHR_lights_punctual", &punctual, &punctual_end) ||
         !henka_gltf_find_member(punctual, punctual_end, "lights", &lights, &lights_end)) return true;
-    for (index = 0U; index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(lights, lights_end, index, &light, &light_end); ++index)
+    if (!henka_gltf_array_count(lights, lights_end, &count)) return false;
+    if (count == 0U) return true;
+    if (!henka_gltf_table_count_is_valid(count, sizeof(*scene->lights)) ||
+        !henka_gltf_array_begin(lights, lights_end, &cursor)) return false;
+    scene->lights = henka_calloc(count, sizeof(*scene->lights));
+    if (scene->lights == NULL) return false;
+    for (index = 0U; index < count; ++index)
     {
         const char* value;
         const char* value_end;
@@ -1557,7 +1737,8 @@ static bool henka_gltf_parse_scene_lights(
         const char* spot;
         const char* spot_end;
 
-        if (scene->light_count != index) return false;
+        if (!henka_gltf_array_next(&cursor, lights_end, &light, &light_end) ||
+            light == NULL) return false;
         scene->light_count = index + 1U;
         if (!henka_gltf_copy_optional_name(light, light_end, &output->name) ||
             !henka_gltf_find_member(light, light_end, "type", &value, &value_end) ||
@@ -1589,7 +1770,7 @@ static bool henka_gltf_parse_scene_lights(
         output->inner_cone_cosine = cosf(inner);
         output->outer_cone_cosine = cosf(outer);
     }
-    return !henka_gltf_array_item(lights, lights_end, HENKA_MODEL_MAX_SCENE_ITEMS, &light, &light_end);
+    return henka_gltf_array_next(&cursor, lights_end, &light, &light_end) && light == NULL;
 }
 
 static bool henka_gltf_matrix_to_transform(
@@ -1678,23 +1859,54 @@ static bool henka_gltf_matrix_to_transform(
     return true;
 }
 
-static bool henka_gltf_compute_scene_world_matrix(
-    henka_model_scene_data* scene,
-    size_t node_index,
-    unsigned char* state)
+/* Each node enters the parent chain at most once. An explicit allocation
+ * replaces recursion so a deep valid hierarchy cannot exhaust the C stack. */
+static bool henka_gltf_compute_scene_world_matrices(henka_model_scene_data* scene)
 {
-    henka_model_scene_node* node;
-    if (node_index >= scene->node_count || state[node_index] == 1U) return false;
-    if (state[node_index] == 2U) return true;
-    state[node_index] = 1U;
-    node = &scene->nodes[node_index];
-    if (node->parent_index < 0) node->world_matrix = node->local_matrix;
-    else if ((size_t)node->parent_index >= scene->node_count ||
-        !henka_gltf_compute_scene_world_matrix(scene, (size_t)node->parent_index, state)) return false;
-    else node->world_matrix = henka_mat4_multiply(scene->nodes[node->parent_index].world_matrix, node->local_matrix);
-    if (!henka_gltf_matrix_to_transform(&node->world_matrix, &node->world_transform)) return false;
-    state[node_index] = 2U;
-    return true;
+    unsigned char* state;
+    size_t* chain;
+    size_t index;
+    bool success = false;
+
+    if (scene->node_count == 0U) return true;
+    if (scene->node_count > SIZE_MAX / sizeof(*chain)) return false;
+    state = henka_calloc(scene->node_count, sizeof(*state));
+    chain = henka_malloc(scene->node_count * sizeof(*chain));
+    if (state == NULL || chain == NULL) goto cleanup;
+    for (index = 0U; index < scene->node_count; ++index)
+    {
+        size_t count = 0U;
+        size_t current = index;
+        while (state[current] != 2U)
+        {
+            const int parent = scene->nodes[current].parent_index;
+            if (state[current] == 1U || count >= scene->node_count) goto cleanup;
+            state[current] = 1U;
+            chain[count++] = current;
+            if (parent < 0) break;
+            if ((size_t)parent >= scene->node_count) goto cleanup;
+            current = (size_t)parent;
+        }
+        while (count > 0U)
+        {
+            const size_t slot = chain[--count];
+            henka_model_scene_node* node = &scene->nodes[slot];
+            if (node->parent_index < 0) node->world_matrix = node->local_matrix;
+            else
+            {
+                const size_t parent = (size_t)node->parent_index;
+                if (state[parent] != 2U) goto cleanup;
+                node->world_matrix = henka_mat4_multiply(scene->nodes[parent].world_matrix, node->local_matrix);
+            }
+            if (!henka_gltf_matrix_to_transform(&node->world_matrix, &node->world_transform)) goto cleanup;
+            state[slot] = 2U;
+        }
+    }
+    success = true;
+cleanup:
+    henka_free(chain);
+    henka_free(state);
+    return success;
 }
 
 static bool henka_gltf_parse_scene_nodes(
@@ -1711,17 +1923,21 @@ static bool henka_gltf_parse_scene_nodes(
     const char* value_end;
     size_t index;
     size_t mesh_count = 0U;
-    unsigned char state[HENKA_MODEL_MAX_SCENE_ITEMS];
+    size_t count;
+    const char* cursor;
 
     if (!henka_gltf_find_member(context->json, context->json + context->json_size, "nodes", &nodes, &nodes_end)) return true;
     if (henka_gltf_find_member(context->json, context->json + context->json_size, "meshes", &meshes, &meshes_end))
     {
-        while (mesh_count < HENKA_MODEL_MAX_SCENE_ITEMS &&
-            henka_gltf_array_item(meshes, meshes_end, mesh_count, &value, &value_end)) ++mesh_count;
-        if (henka_gltf_array_item(meshes, meshes_end, HENKA_MODEL_MAX_SCENE_ITEMS, &value, &value_end)) return false;
+        if (!henka_gltf_array_count(meshes, meshes_end, &mesh_count)) return false;
     }
-    for (index = 0U; index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(nodes, nodes_end, index, &node, &node_end); ++index)
+    if (!henka_gltf_array_count(nodes, nodes_end, &count)) return false;
+    if (count == 0U) return true;
+    if (!henka_gltf_table_count_is_valid(count, sizeof(*scene->nodes)) ||
+        !henka_gltf_array_begin(nodes, nodes_end, &cursor)) return false;
+    scene->nodes = henka_calloc(count, sizeof(*scene->nodes));
+    if (scene->nodes == NULL) return false;
+    for (index = 0U; index < count; ++index)
     {
         henka_model_scene_node* output = &scene->nodes[index];
         const char* matrix;
@@ -1733,6 +1949,7 @@ static bool henka_gltf_parse_scene_nodes(
         henka_quat rotation;
         float rotation_length;
 
+        if (!henka_gltf_array_next(&cursor, nodes_end, &node, &node_end) || node == NULL) return false;
         memset(output, 0, sizeof(*output));
         output->parent_index = -1;
         output->mesh_index = -1;
@@ -1788,27 +2005,42 @@ static bool henka_gltf_parse_scene_nodes(
             }
         }
     }
-    if (henka_gltf_array_item(nodes, nodes_end, HENKA_MODEL_MAX_SCENE_ITEMS, &node, &node_end)) return false;
+    if (!henka_gltf_array_next(&cursor, nodes_end, &node, &node_end) || node != NULL ||
+        !henka_gltf_array_begin(nodes, nodes_end, &cursor)) return false;
     for (index = 0U; index < scene->node_count; ++index)
     {
         const char* children;
         const char* children_end;
-        size_t child_index;
-        if (!henka_gltf_array_item(nodes, nodes_end, index, &node, &node_end)) return false;
+        const char* child_cursor;
+        if (!henka_gltf_array_next(&cursor, nodes_end, &node, &node_end) || node == NULL) return false;
         if (!henka_gltf_find_member(node, node_end, "children", &children, &children_end)) continue;
-        for (child_index = 0U; child_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-            henka_gltf_array_item(children, children_end, child_index, &value, &value_end); ++child_index)
+        if (!henka_gltf_array_begin(children, children_end, &child_cursor)) return false;
+        for (;;)
         {
             int child;
+            if (!henka_gltf_array_next(&child_cursor, children_end, &value, &value_end)) return false;
+            if (value == NULL) break;
             if (!henka_gltf_integer(value, value_end, &child) || child < 0 || (size_t)child >= scene->node_count ||
                 scene->nodes[child].parent_index >= 0) return false;
             scene->nodes[child].parent_index = (int)index;
         }
-        if (henka_gltf_array_item(children, children_end, HENKA_MODEL_MAX_SCENE_ITEMS, &value, &value_end)) return false;
     }
-    memset(state, 0, sizeof(state));
-    for (index = 0U; index < scene->node_count; ++index)
-        if (!henka_gltf_compute_scene_world_matrix(scene, index, state)) return false;
+    return henka_gltf_compute_scene_world_matrices(scene);
+}
+
+static bool henka_gltf_allocate_scene_roots(
+    henka_model_scene_data* scene, size_t scene_count, size_t root_count)
+{
+    if (!henka_gltf_table_count_is_valid(scene_count, sizeof(*scene->scene_root_counts)) ||
+        root_count > SIZE_MAX / sizeof(*scene->scene_root_nodes)) return false;
+    scene->scene_root_offsets = henka_calloc(scene_count, sizeof(*scene->scene_root_offsets));
+    scene->scene_root_counts = henka_calloc(scene_count, sizeof(*scene->scene_root_counts));
+    if (scene->scene_root_offsets == NULL || scene->scene_root_counts == NULL) return false;
+    if (root_count != 0U)
+    {
+        scene->scene_root_nodes = henka_malloc(root_count * sizeof(*scene->scene_root_nodes));
+        if (scene->scene_root_nodes == NULL) return false;
+    }
     return true;
 }
 
@@ -1822,59 +2054,88 @@ static bool henka_gltf_parse_scene_selections(
     const char* scene_end;
     const char* value;
     const char* value_end;
+    const char* cursor;
     size_t index;
+    size_t count;
+    size_t root_total = 0U;
+    size_t* seen = NULL;
     int default_scene = 0;
+    bool success = false;
 
     if (henka_gltf_find_member(context->json, context->json + context->json_size, "scene", &value, &value_end) &&
         !henka_gltf_integer(value, value_end, &default_scene)) return false;
     if (!henka_gltf_find_member(context->json, context->json + context->json_size, "scenes", &scenes, &scenes_end))
     {
-        if (default_scene != 0) return false;
+        if (default_scene != 0 ||
+            !henka_gltf_allocate_scene_roots(scene, 1U, scene->node_count)) return false;
         scene->scene_count = 1U;
-        scene->active_scene_index = 0U;
-        scene->scene_root_offsets[0] = 0U;
         for (index = 0U; index < scene->node_count; ++index)
             if (scene->nodes[index].parent_index < 0)
-            {
-                if (scene->scene_root_node_count >= HENKA_MODEL_MAX_SCENE_ITEMS) return false;
                 scene->scene_root_nodes[scene->scene_root_node_count++] = (int)index;
-            }
         scene->scene_root_counts[0] = scene->scene_root_node_count;
         return true;
     }
-    for (index = 0U; index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-        henka_gltf_array_item(scenes, scenes_end, index, &scene_object, &scene_end); ++index)
+
+    /* Count actual records, including roots repeated across different scenes.
+     * A generation marker rejects duplicate roots within one scene in O(1). */
+    if (!henka_gltf_array_count(scenes, scenes_end, &count) ||
+        !henka_gltf_table_count_is_valid(count, sizeof(*scene->scene_root_counts)) ||
+        default_scene < 0 || (size_t)default_scene >= count ||
+        !henka_gltf_array_begin(scenes, scenes_end, &cursor)) return false;
+    for (index = 0U; index < count; ++index)
     {
         const char* roots;
         const char* roots_end;
-        size_t root_index;
+        size_t root_count;
+        if (!henka_gltf_array_next(&cursor, scenes_end, &scene_object, &scene_end) ||
+            scene_object == NULL) return false;
+        if (henka_gltf_find_member(scene_object, scene_end, "nodes", &roots, &roots_end))
+        {
+            if (!henka_gltf_array_count(roots, roots_end, &root_count) ||
+                root_count > scene->node_count ||
+                !henka_checked_size_add(root_total, root_count, &root_total)) return false;
+        }
+    }
+    if (!henka_gltf_allocate_scene_roots(scene, count, root_total) ||
+        !henka_gltf_array_begin(scenes, scenes_end, &cursor)) return false;
+    if (scene->node_count != 0U)
+    {
+        if (scene->node_count > SIZE_MAX / sizeof(*seen)) return false;
+        seen = henka_calloc(scene->node_count, sizeof(*seen));
+        if (seen == NULL) return false;
+    }
+    for (index = 0U; index < count; ++index)
+    {
+        const char* roots;
+        const char* roots_end;
+        const char* root_cursor;
+        if (!henka_gltf_array_next(&cursor, scenes_end, &scene_object, &scene_end) ||
+            scene_object == NULL) goto cleanup;
         scene->scene_root_offsets[index] = scene->scene_root_node_count;
         if (henka_gltf_find_member(scene_object, scene_end, "nodes", &roots, &roots_end))
         {
-            for (root_index = 0U; root_index < HENKA_MODEL_MAX_SCENE_ITEMS &&
-                henka_gltf_array_item(roots, roots_end, root_index, &value, &value_end); ++root_index)
+            if (!henka_gltf_array_begin(roots, roots_end, &root_cursor)) goto cleanup;
+            for (;;)
             {
                 int root;
-                if (scene->scene_root_node_count >= HENKA_MODEL_MAX_SCENE_ITEMS ||
-                    !henka_gltf_integer(value, value_end, &root) || root < 0 || (size_t)root >= scene->node_count ||
-                    scene->nodes[root].parent_index >= 0) return false;
-                {
-                    size_t previous_root;
-                    for (previous_root = scene->scene_root_offsets[index];
-                        previous_root < scene->scene_root_node_count; ++previous_root)
-                        if (scene->scene_root_nodes[previous_root] == root) return false;
-                }
+                if (!henka_gltf_array_next(&root_cursor, roots_end, &value, &value_end)) goto cleanup;
+                if (value == NULL) break;
+                if (!henka_gltf_integer(value, value_end, &root) || root < 0 ||
+                    (size_t)root >= scene->node_count || scene->nodes[root].parent_index >= 0 ||
+                    seen[root] == index + 1U || scene->scene_root_node_count >= root_total) goto cleanup;
+                seen[root] = index + 1U;
                 scene->scene_root_nodes[scene->scene_root_node_count++] = root;
             }
-            if (henka_gltf_array_item(roots, roots_end, HENKA_MODEL_MAX_SCENE_ITEMS, &value, &value_end)) return false;
         }
         scene->scene_root_counts[index] = scene->scene_root_node_count - scene->scene_root_offsets[index];
-        scene->scene_count += 1U;
+        ++scene->scene_count;
     }
-    if (henka_gltf_array_item(scenes, scenes_end, HENKA_MODEL_MAX_SCENE_ITEMS, &scene_object, &scene_end) ||
-        scene->scene_count == 0U || default_scene < 0 || (size_t)default_scene >= scene->scene_count) return false;
+    if (scene->scene_root_node_count != root_total) goto cleanup;
     scene->active_scene_index = (size_t)default_scene;
-    return true;
+    success = true;
+cleanup:
+    henka_free(seen);
+    return success;
 }
 
 static henka_result henka_gltf_parse_scene_context(
@@ -1904,9 +2165,10 @@ static bool henka_gltf_prepare_json(
 {
     size_t offset = 0U;
     size_t json_size = 0U;
+    size_t json_allocation_size;
     const unsigned char* json_data = NULL;
     const char* parsed_end;
-    if (data == NULL || data_size == 0U || data_size > HENKA_MAX_GLTF_SOURCE_BYTES || context == NULL) return false;
+    if (data == NULL || data_size == 0U || data_size > (size_t)PTRDIFF_MAX || context == NULL) return false;
     if (data_size >= 12U && memcmp(data, "glTF", 4U) == 0)
     {
         uint32_t version; uint32_t total_length;
@@ -1948,7 +2210,8 @@ static bool henka_gltf_prepare_json(
         json_size = data_size;
     }
     while (json_size > 0U && isspace(json_data[json_size - 1U])) json_size -= 1U;
-    context->json = henka_malloc(json_size + 1U);
+    if (!henka_checked_size_add(json_size, 1U, &json_allocation_size)) return false;
+    context->json = henka_malloc(json_allocation_size);
     if (context->json == NULL) return false;
     memcpy(context->json, json_data, json_size);
     context->json[json_size] = '\0';
@@ -1999,7 +2262,7 @@ henka_result henka_model_data_load_gltf(const char* path, henka_model_data* out_
     char* data; size_t data_size; henka_gltf_context context; henka_result result; const char* separator; size_t directory_length; henka_model_data candidate;
     if (path == NULL || out_model == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     memset(&candidate, 0, sizeof(candidate));
-    data = henka_gltf_read_file(path, &data_size);
+    data = henka_asset_read_file(path, false, &data_size);
     if (data == NULL) return HENKA_ERROR_PLATFORM;
     memset(&context, 0, sizeof(context));
     separator = strrchr(path, '/');
@@ -2054,6 +2317,15 @@ void henka_model_scene_data_destroy(henka_model_scene_data* scene)
     for (index = 0U; index < scene->node_count; ++index) henka_free(scene->nodes[index].name);
     for (index = 0U; index < scene->camera_count; ++index) henka_free(scene->cameras[index].name);
     for (index = 0U; index < scene->light_count; ++index) henka_free(scene->lights[index].name);
+    henka_free(scene->materials);
+    henka_free(scene->material_present);
+    henka_free(scene->primitives);
+    henka_free(scene->nodes);
+    henka_free(scene->cameras);
+    henka_free(scene->lights);
+    henka_free(scene->scene_root_offsets);
+    henka_free(scene->scene_root_counts);
+    henka_free(scene->scene_root_nodes);
     memset(scene, 0, sizeof(*scene));
 }
 
@@ -2115,7 +2387,7 @@ henka_result henka_model_scene_data_load_gltf(
     if (path == NULL || out_scene == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     candidate = henka_calloc(1U, sizeof(*candidate));
     if (candidate == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
-    data = henka_gltf_read_file(path, &data_size);
+    data = henka_asset_read_file(path, false, &data_size);
     if (data == NULL)
     {
         henka_free(candidate);

@@ -7,7 +7,7 @@ static bool sandbox3d_authoring_asset_commands_is_primitive_action(
     sandbox3d_authoring_asset_ui_action action)
 {
     return action >= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_BOX &&
-        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_QUAD_SPHERE;
+        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS;
 }
 
 henka_result sandbox3d_authoring_asset_commands_get_manifest_path(
@@ -127,11 +127,12 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
     memset(&request, 0, sizeof(request));
     request.action = action;
     request.name = part_name;
-    request.history_steps = 32U;
+    request.history_steps = 0U;
     request.primitive.width = 1.0f;
     request.primitive.height = 1.0f;
     request.primitive.depth = 1.0f;
     request.primitive.radius = 0.5f;
+    request.primitive.minor_radius = 0.2f;
     /* New native assets should begin with a smooth, authorable surface while
      * keeping the default lightweight. Higher segment counts remain available
      * through the configured authoring primitive request. */
@@ -142,6 +143,22 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
         action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CONE)
     {
         request.primitive.height = 2.0f;
+    }
+
+    if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE)
+    {
+        request.primitive.height = 4.0f;
+        request.primitive.radius = 0.22f;
+        request.primitive.width = 3.2f;
+        request.primitive.segments = 8U;
+        request.primitive.subdivisions = 7U;
+    }
+    else if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS)
+    {
+        request.primitive.height = 0.65f;
+        request.primitive.radius = 0.32f;
+        request.primitive.minor_radius = 0.07f;
+        request.primitive.subdivisions = 16U;
     }
 
     result = sandbox3d_authoring_asset_ui_execute(ui, engine, scene, &request);

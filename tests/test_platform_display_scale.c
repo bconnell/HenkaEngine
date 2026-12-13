@@ -1,6 +1,7 @@
 #include "test_suite.h"
 
 #include <henka/engine.h>
+#include <henka/memory.h>
 #include <henka/ui.h>
 #include <henka/ui_font.h>
 #include <SDL3/SDL.h>
@@ -662,5 +663,14 @@ cleanup:
 
 void henka_test_platform_display_scale(void)
 {
-    HENKA_TEST_ASSERT(henka_test_platform_display_scale_contract());
+    const size_t before = henka_memory_get_allocation_count();
+    const bool passed = henka_test_platform_display_scale_contract();
+    const size_t after = henka_memory_get_allocation_count();
+
+    fprintf(stderr,
+        "Display scale complete lifecycle: before=%zu after=%zu\n",
+        before, after);
+
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(after == before);
 }

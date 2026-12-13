@@ -10,11 +10,12 @@
 
 #include <henka/memory.h>
 #include <henka/persistence.h>
+#include <henka/authoring_vegetation.h>
 
 enum
 {
     SANDBOX3D_AUTHORING_ASSET_NAME_CAPACITY = 64U,
-    SANDBOX3D_AUTHORING_ASSET_VERSION = 5
+    SANDBOX3D_AUTHORING_ASSET_VERSION = 6
 };
 
 #define SANDBOX3D_AUTHORING_ASSET_PATH_CAPACITY 512U
@@ -166,7 +167,7 @@ static bool sandbox3d_authoring_primitive_desc_is_finite(
     const sandbox3d_authoring_primitive_desc* desc)
 {
     return desc != NULL && isfinite(desc->width) && isfinite(desc->height) &&
-        isfinite(desc->depth) && isfinite(desc->radius);
+        isfinite(desc->depth) && isfinite(desc->radius) && isfinite(desc->minor_radius);
 }
 
 static bool sandbox3d_authoring_asset_vec3_is_finite(henka_vec3 value)
@@ -343,6 +344,17 @@ static henka_result sandbox3d_authoring_asset_stage_part(
     return HENKA_ERROR_LIMIT;
 }
 
+static uint32_t sandbox3d_authoring_vegetation_seed(const char* name)
+{
+    uint32_t seed = UINT32_C(2166136261);
+    while (*name != '\0')
+    {
+        seed ^= (uint32_t)(unsigned char)*name++;
+        seed *= UINT32_C(16777619);
+    }
+    return seed;
+}
+
 henka_result sandbox3d_authoring_asset_document_add_primitive(
     sandbox3d_authoring_asset_document* document,
     const char* part_name,
@@ -365,7 +377,7 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
     *out_part_index = SIZE_MAX;
 
     if (document == NULL || document->engine == NULL || document->scene == NULL ||
-        history_steps == 0U || !sandbox3d_authoring_asset_name_is_valid(part_name, &part_name_length) ||
+        !sandbox3d_authoring_asset_name_is_valid(part_name, &part_name_length) ||
         !sandbox3d_authoring_primitive_desc_is_finite(desc))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -411,6 +423,39 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
             result = henka_authoring_mesh_create_quad_sphere(
                 &mesh_desc, desc->radius, desc->subdivisions, &mesh);
             break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_GRID:
+            result = henka_authoring_mesh_create_grid(&mesh_desc,desc->width,desc->depth,
+                desc->subdivisions,desc->subdivisions,&mesh);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_TUBE:
+            result = henka_authoring_mesh_create_tube(&mesh_desc,desc->radius,desc->minor_radius,
+                desc->height,desc->segments,&mesh);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_TORUS:
+            result = henka_authoring_mesh_create_torus(&mesh_desc,desc->radius,desc->minor_radius,
+                desc->segments,desc->latitude_segments,&mesh);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE:
+            result = henka_authoring_mesh_create_capsule(&mesh_desc,desc->radius,desc->height,
+                desc->segments,desc->subdivisions,&mesh);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_TREE:
+        {
+            const henka_authoring_tree_desc tree = {
+                desc->height, desc->radius, desc->width * 0.5f,
+                desc->subdivisions, desc->segments,
+                sandbox3d_authoring_vegetation_seed(part_name)};
+            result = henka_authoring_mesh_create_tree(&mesh_desc, &tree, &mesh);
+            break;
+        }
+        case SANDBOX3D_AUTHORING_PRIMITIVE_GRASS:
+        {
+            const henka_authoring_grass_desc grass = {
+                desc->height, desc->minor_radius, desc->radius,
+                desc->subdivisions, sandbox3d_authoring_vegetation_seed(part_name)};
+            result = henka_authoring_mesh_create_grass(&mesh_desc, &grass, &mesh);
+            break;
+        }
         default:
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -530,7 +575,7 @@ henka_result sandbox3d_authoring_asset_document_adopt_part(
         return document != NULL && document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY
             ? HENKA_ERROR_LIMIT : HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE ||
+    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
         sandbox3d_authoring_asset_document_find_part(document, part, &existing_index))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1028,6 +1073,17 @@ henka_result sandbox3d_authoring_asset_document_save(
         if (result == HENKA_SUCCESS && sandbox3d_authoring_asset_key(key, sizeof(key), part_index, "source_path")) result = henka_settings_set_string(settings, key, relative_source);
         if (result == HENKA_SUCCESS && sandbox3d_authoring_asset_key(key, sizeof(key), part_index, "material_path")) result = henka_settings_set_string(settings, key, relative_material);
         if (result == HENKA_SUCCESS && sandbox3d_authoring_asset_key(key, sizeof(key), part_index, "primitive")) result = henka_settings_set_int(settings, key, (int)part->kind);
+        if (result == HENKA_SUCCESS)
+        {
+            henka_authoring_modifier_recipe recipe;
+            result=sandbox3d_authoring_object_get_modifier_recipe(part->object,&recipe);
+            if (result==HENKA_SUCCESS)
+            {
+                if (!sandbox3d_authoring_asset_key(key,sizeof(key),part_index,"modifiers"))
+                    result=HENKA_ERROR_LIMIT;
+                else result=henka_authoring_modifier_recipe_write_settings(&recipe,settings,key);
+            }
+        }
 #define ASSET_VALUE(field, value) do { if (result == HENKA_SUCCESS) result = sandbox3d_authoring_asset_set_part_value(settings, part_index, field, value); } while (0)
         ASSET_VALUE("position.x", transform.position.x); ASSET_VALUE("position.y", transform.position.y); ASSET_VALUE("position.z", transform.position.z);
         ASSET_VALUE("rotation.x", transform.rotation.x); ASSET_VALUE("rotation.y", transform.rotation.y); ASSET_VALUE("rotation.z", transform.rotation.z); ASSET_VALUE("rotation.w", transform.rotation.w);
@@ -1074,7 +1130,7 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
     size_t name_length;
     if (document == NULL || document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY ||
         !sandbox3d_authoring_asset_name_is_valid(name, &name_length) ||
-        kind > SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE || history_steps == 0U ||
+        kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
         source_path == NULL || !sandbox3d_authoring_asset_vec3_is_finite(transform.position) ||
         !sandbox3d_authoring_asset_vec3_is_finite(transform.scale) || transform.scale.x <= 0.0f ||
         transform.scale.y <= 0.0f || transform.scale.z <= 0.0f || !isfinite(transform.rotation.x) ||
@@ -1116,12 +1172,13 @@ henka_result sandbox3d_authoring_asset_document_load(
     const char* asset_provenance;
     int part_count;
     int asset_revision;
+    int asset_version;
     henka_result result;
     size_t index;
     if (out_document == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_document = NULL;
     if (engine == NULL || scene == NULL || project_root == NULL || project_root[0] == '\0' ||
-        relative_manifest_path == NULL || relative_manifest_path[0] == '\0' || history_steps == 0U) return HENKA_ERROR_INVALID_ARGUMENT;
+        relative_manifest_path == NULL || relative_manifest_path[0] == '\0') return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_path_resolve_confined(project_root, relative_manifest_path, &manifest_path);
     if (result == HENKA_SUCCESS) result = henka_settings_create(&settings);
     if (result == HENKA_SUCCESS) result = henka_settings_load_file(settings, manifest_path);
@@ -1129,8 +1186,9 @@ henka_result sandbox3d_authoring_asset_document_load(
     asset_provenance = result == HENKA_SUCCESS ? henka_settings_get_string(settings, "asset.provenance", NULL) : NULL;
     part_count = result == HENKA_SUCCESS ? henka_settings_get_int(settings, "asset.part_count", -1) : -1;
     asset_revision = result == HENKA_SUCCESS ? henka_settings_get_int(settings, "asset.revision", 0) : 0;
+    asset_version=result==HENKA_SUCCESS?henka_settings_get_int(settings,"asset.version",0):0;
     if (result == HENKA_SUCCESS && (!henka_settings_has_key(settings, "asset.version") ||
-        henka_settings_get_int(settings, "asset.version", 0) != SANDBOX3D_AUTHORING_ASSET_VERSION || asset_name == NULL ||
+        (asset_version!=5 && asset_version!=SANDBOX3D_AUTHORING_ASSET_VERSION) || asset_name == NULL ||
         asset_provenance == NULL || strcmp(asset_provenance, SANDBOX3D_AUTHORING_PROVENANCE_LABEL) != 0 ||
         asset_revision <= 0 ||
         part_count < 0 || (size_t)part_count > SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY)) result = HENKA_ERROR_ASSET_SOURCE;
@@ -1148,6 +1206,7 @@ henka_result sandbox3d_authoring_asset_document_load(
         henka_material_asset* material_asset = NULL;
         henka_asset_manager* assets = henka_engine_get_asset_manager(engine);
         bool apply_material = false;
+        henka_authoring_modifier_recipe recipe={0};
         int primitive;
         bool visible;
         henka_transform transform = henka_transform_identity();
@@ -1160,7 +1219,7 @@ henka_result sandbox3d_authoring_asset_document_load(
         relative_material = henka_settings_get_string(settings, key, NULL);
         if (!sandbox3d_authoring_asset_key(key, sizeof(key), index, "primitive") || !henka_settings_has_key(settings, key)) { result = HENKA_ERROR_ASSET_SOURCE; break; }
         primitive = henka_settings_get_int(settings, key, -1);
-        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE ||
+        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
             sandbox3d_authoring_asset_source_relative(asset_name, name, (uint32_t)asset_revision, expected_relative, sizeof(expected_relative)) != HENKA_SUCCESS ||
             sandbox3d_authoring_asset_material_relative(asset_name, name, (uint32_t)asset_revision, expected_material_relative, sizeof(expected_material_relative)) != HENKA_SUCCESS ||
             relative_source == NULL || strcmp(relative_source, expected_relative) != 0 ||
@@ -1174,6 +1233,13 @@ henka_result sandbox3d_authoring_asset_document_load(
         {
             if (result == HENKA_SUCCESS) result = HENKA_ERROR_ASSET_SOURCE;
             break;
+        }
+        if (asset_version>=6)
+        {
+            if (!sandbox3d_authoring_asset_key(key,sizeof(key),index,"modifiers"))
+            {result=HENKA_ERROR_LIMIT;break;}
+            result=henka_authoring_modifier_recipe_read_settings(settings,key,&recipe);
+            if (result!=HENKA_SUCCESS) break;
         }
         result = assets == NULL
             ? HENKA_ERROR_INVALID_ARGUMENT
@@ -1189,6 +1255,9 @@ henka_result sandbox3d_authoring_asset_document_load(
         result = henka_path_resolve_confined(project_root, expected_relative, &source_path);
         if (result == HENKA_SUCCESS) result = sandbox3d_authoring_asset_document_add_loaded_part(candidate, name, (sandbox3d_authoring_primitive_kind)primitive, source_path, transform, visible, material, apply_material, history_steps);
         henka_free(source_path);
+        if (result==HENKA_SUCCESS)
+            result=sandbox3d_authoring_object_set_modifier_recipe(
+                candidate->parts[candidate->part_count-1U].object,&recipe);
         if (result == HENKA_SUCCESS && material_asset != NULL)
         {
             const sandbox3d_authoring_asset_part* loaded_part =
