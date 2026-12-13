@@ -1378,6 +1378,11 @@ target_compile_definitions(henka_tests
 if(HENKA_ENABLE_KTX2_TRANSCODER)
     target_compile_definitions(henka_tests PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
     target_include_directories(henka_tests PRIVATE ${ktxsoftware_SOURCE_DIR}/include)
+    get_target_property(henka_test_ktx_library_type ktx TYPE)
+    if(henka_test_ktx_library_type STREQUAL "STATIC_LIBRARY")
+        set_property(SOURCE test_assets.c APPEND
+            PROPERTY COMPILE_DEFINITIONS KHRONOS_STATIC)
+    endif()
 endif()
 
 henka_enable_project_warnings(henka_tests)

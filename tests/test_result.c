@@ -8,7 +8,7 @@
 void henka_test_result(void)
 {
     henka_engine* engine;
-    henka_engine_config invalid_config;
+    henka_engine_config invalid_config = {0};
     volatile henka_result success = HENKA_SUCCESS;
 
     HENKA_TEST_ASSERT(success == 0);
@@ -41,4 +41,21 @@ void henka_test_result(void)
     HENKA_TEST_ASSERT(henka_engine_create(NULL, &engine) == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(henka_engine_create(&invalid_config, &engine) == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(henka_engine_create(&invalid_config, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
+
+    /* Use otherwise valid configuration so the residency work-budget
+     * validator, rather than an unrelated field, rejects these inputs. */
+    invalid_config.application_name = "Invalid residency budget regression";
+    invalid_config.texture_residency_work_budget_milliseconds = -1.0;
+
+    engine = NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&invalid_config, &engine) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(engine == NULL);
+
+    invalid_config.texture_residency_work_budget_milliseconds = NAN;
+    HENKA_TEST_ASSERT(henka_engine_create(&invalid_config, &engine) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(engine == NULL);
+
+    invalid_config.texture_residency_work_budget_milliseconds = INFINITY;
+    HENKA_TEST_ASSERT(henka_engine_create(&invalid_config, &engine) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(engine == NULL);
 }

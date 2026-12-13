@@ -64,6 +64,11 @@ endif()
 if(HENKA_ENABLE_KTX2_TRANSCODER)
     target_compile_definitions(henka_sandbox3d PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
     target_include_directories(henka_sandbox3d PRIVATE ${ktxsoftware_SOURCE_DIR}/include)
+    get_target_property(henka_sandbox_ktx_library_type ktx TYPE)
+    if(henka_sandbox_ktx_library_type STREQUAL "STATIC_LIBRARY")
+        set_property(SOURCE main.c APPEND
+            PROPERTY COMPILE_DEFINITIONS KHRONOS_STATIC)
+    endif()
     target_link_libraries(henka_sandbox3d PRIVATE ktx)
 endif()
 
