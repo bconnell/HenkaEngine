@@ -40,7 +40,7 @@ void henka_test_limits(void)
     HENKA_TEST_ASSERT(henka_checked_array_capacity(
         1048576U, 1048577U, 8U, 1U, HENKA_SCENE_ENTITY_SLOT_CAPACITY, &capacity));
     HENKA_TEST_ASSERT(capacity == HENKA_SCENE_ENTITY_SLOT_CAPACITY);
-    HENKA_TEST_ASSERT(HENKA_SCENE_ENTITY_SLOT_CAPACITY == 2097151U);
+    _Static_assert(HENKA_SCENE_ENTITY_SLOT_CAPACITY == 2097151U, "Scene entity slot representation");
     HENKA_TEST_ASSERT(!henka_checked_array_capacity(
         HENKA_SCENE_ENTITY_SLOT_CAPACITY, HENKA_SCENE_ENTITY_SLOT_CAPACITY + 1U,
         8U, 1U, HENKA_SCENE_ENTITY_SLOT_CAPACITY, &capacity));

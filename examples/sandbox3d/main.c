@@ -41609,10 +41609,10 @@ details_group_authoring:
                     henka_ui_button(state->ui,"authoring_unwrap_uv_auto",
                         (henka_ui_rect){row.x,row.y,176.0f,24.0f},"Preview Auto Unwrap"))
                 {
-                    const henka_result result=sandbox3d_preview_authoring_uv(state,
+                    const henka_result unwrap_result=sandbox3d_preview_authoring_uv(state,
                         SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO,
                         SANDBOX3D_MODELING_OPERATOR_AXIS_NONE,0.002f);
-                    sandbox3d_set_status(state,result!=HENKA_SUCCESS,result==HENKA_SUCCESS?
+                    sandbox3d_set_status(state,unwrap_result!=HENKA_SUCCESS,unwrap_result==HENKA_SUCCESS?
                         "Automatic UV chart preview ready; Apply or Cancel.":
                         "Automatic UV unwrap rejected; inspect polygon topology or atlas capacity.");
                 }
@@ -49254,6 +49254,8 @@ static henka_result sandbox3d_run_residency_stress(
     henka_texture_info compressed_after_demote;
     henka_texture_info compressed_after_promotion;
     henka_texture_residency_diagnostics before_trim;
+    henka_texture_residency_diagnostics queue_before;
+    henka_texture_residency_diagnostics queue_ready;
     size_t processed;
     size_t ktx_processed;
     size_t trimmed;
@@ -49557,6 +49559,11 @@ compressed_fixture_complete:
     if (result != HENKA_SUCCESS)
         return result;
 
+    result = henka_assets_get_texture_residency_diagnostics(
+        assets, &queue_before);
+    if (result != HENKA_SUCCESS || queue_before.queued_request_count != 0U)
+        return result == HENKA_SUCCESS ? HENKA_ERROR_UNKNOWN : result;
+
     result = henka_assets_queue_texture_residency_request_with_priority(
         assets,
         state->residency_stress_textures[0],
@@ -49581,6 +49588,14 @@ compressed_fixture_complete:
         if (result != HENKA_SUCCESS)
             return result;
     }
+    /* Every distinct fixture texture must have one pending request.
+     * Repeated demand for the first texture must have coalesced. */
+    result = henka_assets_get_texture_residency_diagnostics(
+        assets, &queue_ready);
+    if (result != HENKA_SUCCESS ||
+        queue_ready.queued_request_count != SANDBOX3D_RESIDENCY_STRESS_TEXTURE_COUNT)
+        return result == HENKA_SUCCESS ? HENKA_ERROR_UNKNOWN : result;
+
     result = henka_assets_process_texture_residency_requests(
         assets,
         0U,
@@ -49626,8 +49641,10 @@ compressed_fixture_complete:
         (unsigned long long)after.unknown_source_failure_count);
     if (after.managed_texture_count < SANDBOX3D_RESIDENCY_STRESS_TEXTURE_COUNT ||
         after.budget_rejection_count == 0U ||
-        processed != HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS ||
-        after.failed_request_count < HENKA_MAX_TEXTURE_RESIDENCY_REQUESTS ||
+        processed != queue_ready.queued_request_count ||
+        after.failed_request_count < queue_before.failed_request_count ||
+        after.failed_request_count - queue_before.failed_request_count !=
+            (uint64_t)processed ||
         cancelled != 2U || after.queued_request_count != 0U || after.pinned_texture_count != 2U)
         return HENKA_ERROR_UNKNOWN;
     return henka_assets_end_texture_residency_frame(assets);
@@ -51335,8 +51352,8 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             }
             else
             {
-                float work_ms,spacing;
-                henka_transform transform;
+                float work_ms=0.0f,spacing=0.0f;
+                henka_transform transform={0};
                 henka_result begin=HENKA_ERROR_INVALID_ARGUMENT;
                 if (sandbox3d_sculpt_parse(state->native_skin_work_ms,&work_ms) && work_ms>0.0f &&
                     sandbox3d_sculpt_parse(state->native_skin_spacing,&spacing) && spacing>0.0f &&
@@ -52546,7 +52563,7 @@ cleanup:
 int main(int argc, char** argv)
 {
     henka_engine* engine;
-    henka_engine_config config;
+    henka_engine_config config = {0};
     henka_result result;
     sandbox3d_state state;
     size_t index;

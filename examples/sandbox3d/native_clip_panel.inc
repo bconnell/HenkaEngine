@@ -285,8 +285,8 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
             }
         if (has_cursor || tick_valid)
         {
-            const uint32_t cursor=has_cursor?shown:tick;
-            const float x=bar.x+(bar.width-2.0f)*(float)((double)cursor/duration);
+            const uint32_t ruler_cursor=has_cursor?shown:tick;
+            const float x=bar.x+(bar.width-2.0f)*(float)((double)ruler_cursor/duration);
             (void)henka_ui_overlay_rect(state->ui,(henka_ui_rect){x,bar.y,2.0f,bar.height},
                 (henka_vec4){0.25f,0.78f,1.0f,1});
         }
@@ -338,7 +338,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
         return;
     }
     sandbox3d_rig_field(state,viewport,"native_clip_tick","Key / seek ms",state->native_clip_tick,sizeof(state->native_clip_tick));
-    uint32_t requested;
+    uint32_t requested=0U;
     const bool valid=sandbox3d_rig_uint(state->native_clip_tick,&requested) && requested<=duration;
     if (current)
     {
@@ -391,10 +391,13 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
         sandbox3d_rig_field(state,viewport,"native_clip_move","Move to ms",state->native_clip_move,sizeof(state->native_clip_move));
         if (sandbox3d_rig_button(state,viewport,"native_clip_move_key","Retime Selected Key"))
         {
-            uint32_t target;
-            const henka_result r=valid && sandbox3d_rig_uint(state->native_clip_move,&target)?
-                sandbox3d_authoring_object_move_clip_key(object,selected,requested,target):HENKA_ERROR_INVALID_ARGUMENT;
-            if (r==HENKA_SUCCESS) sandbox3d_clip_set_tick(state,target);
+            uint32_t target=0U;
+            henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
+            if (valid && sandbox3d_rig_uint(state->native_clip_move,&target))
+            {
+                r=sandbox3d_authoring_object_move_clip_key(object,selected,requested,target);
+                if (r==HENKA_SUCCESS) sandbox3d_clip_set_tick(state,target);
+            }
             sandbox3d_rig_result(state,"Retime key",r);
         }
     }

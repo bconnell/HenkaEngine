@@ -447,10 +447,10 @@ static void sandbox3d_draw_native_rig(henka_engine* engine,sandbox3d_state* stat
         {
             henka_skeleton_ik_desc d={0};
             d.effector=state->native_rig_joint;
-            float degrees;
+            float degrees=0.0f;
             henka_result r=HENKA_ERROR_INVALID_ARGUMENT;
             henka_skeleton_pose pose={0};
-            henka_skeleton_ik_report report;
+            henka_skeleton_ik_report report={0};
             float* limits=NULL;
             if (sandbox3d_rig_uint(state->native_ik_root,&d.root) &&
                 sandbox3d_rig_uint(state->native_ik_iterations,&d.iterations) && d.iterations>0U &&

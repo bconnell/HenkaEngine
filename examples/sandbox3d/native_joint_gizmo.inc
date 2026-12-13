@@ -50,7 +50,7 @@ static bool sandbox3d_rig_gizmo_pose(const sandbox3d_state* state,henka_skeleton
 static bool sandbox3d_rig_gizmo_target(const sandbox3d_state* state,henka_transform* out)
 {
     henka_skeleton_pose pose={0};
-    henka_transform world;
+    henka_transform world={0};
     henka_skeleton_segments segments={0};
     bool valid=sandbox3d_rig_gizmo_pose(state,&pose) &&
         sandbox3d_rig_world_frame(state,&world) &&
@@ -71,7 +71,7 @@ static bool sandbox3d_rig_gizmo_target(const sandbox3d_state* state,henka_transf
 static bool sandbox3d_begin_rig_drag(sandbox3d_state* state)
 {
     henka_skeleton_pose baseline={0};
-    henka_transform world;
+    henka_transform world={0};
     if (!sandbox3d_rig_gizmo_pose(state,&baseline) || !sandbox3d_rig_world_frame(state,&world))
     {
         henka_skeleton_pose_destroy(&baseline);
@@ -116,7 +116,7 @@ static bool sandbox3d_rig_same_world(henka_transform a,henka_transform b)
 
 static henka_result sandbox3d_apply_rig_drag(sandbox3d_state* state,henka_transform target)
 {
-    henka_transform world;
+    henka_transform world={0};
     if (!state->native_rig_drag_active || state->native_rig_drag_scene!=state->scene ||
         !sandbox3d_rig_viewport_active(state) || state->native_rig_drag_joint!=state->native_rig_joint ||
         sandbox3d_authoring_object_get_entity(state->authoring_object)!=state->gizmo.drag.target_entity ||
