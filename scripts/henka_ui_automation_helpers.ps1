@@ -2099,9 +2099,16 @@ function Get-HenkaFreshVisibleControlMatch {
         [Parameter(Mandatory = $true)][double]$PanelX,
         [Parameter(Mandatory = $true)][double]$PanelY,
         [Parameter(Mandatory = $true)][double]$PanelWidth,
-        [Parameter(Mandatory = $true)][double]$PanelHeight
+        [Parameter(Mandatory = $true)][double]$PanelHeight,
+        [double]$ControlWidth = 0.0,
+        [double]$ControlHeight = 0.0
     )
 
+    if ([double]::IsNaN($ControlWidth) -or [double]::IsInfinity($ControlWidth) -or
+        [double]::IsNaN($ControlHeight) -or [double]::IsInfinity($ControlHeight) -or
+        $ControlWidth -lt 0.0 -or $ControlHeight -lt 0.0) {
+        throw "The visible-control rectangle dimensions were invalid."
+    }
     if ([double]::IsNaN($PanelX) -or [double]::IsInfinity($PanelX) -or
         [double]::IsNaN($PanelY) -or [double]::IsInfinity($PanelY) -or
         [double]::IsNaN($PanelWidth) -or [double]::IsInfinity($PanelWidth) -or
@@ -2156,8 +2163,8 @@ function Get-HenkaFreshVisibleControlMatch {
         [Globalization.CultureInfo]::InvariantCulture)
     if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or
         [double]::IsNaN($y) -or [double]::IsInfinity($y) -or
-        $x -lt $PanelX -or $x -gt ($PanelX + $PanelWidth) -or
-        $y -lt $PanelY -or $y -gt ($PanelY + $PanelHeight)) {
+        $x -lt $PanelX -or ($x + $ControlWidth) -gt ($PanelX + $PanelWidth) -or
+        $y -lt $PanelY -or ($y + $ControlHeight) -gt ($PanelY + $PanelHeight)) {
         return $null
     }
 

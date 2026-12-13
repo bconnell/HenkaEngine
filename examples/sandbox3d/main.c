@@ -28251,6 +28251,13 @@ static void sandbox3d_handle_panel_scroll(
                 delta_pixels);
             char diagnostics_value[8];
 
+            if (scroll_handled &&
+                fabsf(state->editor_ui.details_scroll_offset - offset_before) > 0.001f)
+            {
+                state->native_authoring_face_controls_reported = false;
+                state->native_authoring_face_controls_reported_y = -FLT_MAX;
+            }
+
             if (sandbox3d_copy_environment_value(
                     "HENKA_AUTOMATION_DIAGNOSTICS",
                     diagnostics_value,
@@ -36586,7 +36593,7 @@ details_group_authoring:
                         28.0f,
                         1U,
                         &context_move_row) &&
-                    context_move_row.width >= 192.0f)
+                    context_move_row.width >= 280.0f)
                 {
                     if (!state->native_authoring_face_controls_reported ||
                         fabsf(context_move_row.y - state->native_authoring_face_controls_reported_y) > 0.5f)
@@ -40822,6 +40829,12 @@ details_group_authoring:
                         display_name,
                         row.x + 192.0f,
                         row.y);
+                    printf(
+                        "Native authoring Edge selection control: name=%s x=%.1f y=%.1f width=88.0 height=24.0.\n",
+                        display_name, row.x + 96.0f, row.y);
+                    printf(
+                        "Native authoring Vertex selection control: name=%s x=%.1f y=%.1f width=88.0 height=24.0.\n",
+                        display_name, row.x, row.y);
                     fflush(stdout);
                     state->native_authoring_face_controls_reported = true;
                     state->native_authoring_face_controls_reported_y = row.y;

@@ -64,4 +64,28 @@ $outsidePanelControl = $control -replace 'increase_x=1145\.0', 'increase_x=1300.
 $null = Assert-ControlMatch -LogText $outsidePanelControl -ExpectedMatch $false `
     -Reason "A control centered outside the visible panel was accepted."
 
+$topologyPattern = 'Native authoring Edge selection control: name=Test x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=88.0 height=24.0\.'
+$edgeBefore = 'Native authoring Edge selection control: name=Test x=1100.0 y=100.0 width=88.0 height=24.0.'
+$edgeAfter = 'Native authoring Edge selection control: name=Test x=1100.0 y=148.0 width=88.0 height=24.0.'
+$edgeClipped = 'Native authoring Edge selection control: name=Test x=1250.0 y=490.0 width=88.0 height=24.0.'
+$topologyArgs = @{
+    Pattern = $topologyPattern
+    PanelX = $panel.PanelX
+    PanelY = $panel.PanelY
+    PanelWidth = $panel.PanelWidth
+    PanelHeight = $panel.PanelHeight
+    ControlWidth = 88.0
+    ControlHeight = 24.0
+}
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @topologyArgs -LogText "$edgeBefore`n$scrollMoved")) {
+    throw "An Edge mode coordinate from before Smooth Vertices scrolling was accepted."
+}
+$edgeMatch = Get-HenkaFreshVisibleControlMatch @topologyArgs -LogText "$edgeBefore`n$scrollMoved`n$edgeAfter"
+if ($null -eq $edgeMatch -or $edgeMatch.Groups['y'].Value -ne '148.0') {
+    throw "The current Edge mode geometry was not recovered after scrolling."
+}
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @topologyArgs -LogText $edgeClipped)) {
+    throw "A partially clipped topology mode rectangle was accepted."
+}
 Write-Output "[pass] UI control telemetry rejects stale geometry after real scrolling, preserves current geometry at a no-op boundary, rejects hidden-state geometry and enforces visible panel bounds."
+Write-Output "[pass] Topology mode navigation rejects pre-scroll coordinates and clipped rectangles and accepts current geometry."

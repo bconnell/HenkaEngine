@@ -467,6 +467,8 @@ function Find-VisibleDetailsControl {
         [Parameter(Mandatory = $true)][double]$PanelY,
         [Parameter(Mandatory = $true)][double]$PanelWidth,
         [Parameter(Mandatory = $true)][double]$PanelHeight,
+        [double]$ControlWidth = 0.0,
+        [double]$ControlHeight = 0.0,
         [int]$AttemptsPerDirection = 48
     )
 
@@ -477,7 +479,8 @@ function Find-VisibleDetailsControl {
             $match = Get-HenkaFreshVisibleControlMatch `
                 -LogText $logText -Pattern $Pattern `
                 -PanelX $PanelX -PanelY $PanelY `
-                -PanelWidth $PanelWidth -PanelHeight $PanelHeight
+                -PanelWidth $PanelWidth -PanelHeight $PanelHeight `
+                -ControlWidth $ControlWidth -ControlHeight $ControlHeight
             if ($null -ne $match) {
                 return $match
             }
@@ -486,6 +489,7 @@ function Find-VisibleDetailsControl {
             # scroll record is the acknowledgement; do not queue additional
             # navigation based on geometry that may still be in flight.
             $scrollCount = [Regex]::Matches($logText, $scrollProgressPattern).Count
+            $targetCount = [Regex]::Matches($logText, $Pattern).Count
             Send-HenkaAutomationScroll `
                 -EventPath $EventPath `
                 -X ($PanelX + $PanelWidth * 0.5) `
@@ -497,7 +501,23 @@ function Find-VisibleDetailsControl {
                 throw ("The Sandbox did not acknowledge Object Details scrolling " +
                     "(direction={0}, attempt={1})." -f $wheelDelta, ($attempt + 1))
             }
+            $scroll = Get-LastMatch -Path $LogPath -Pattern $scrollProgressPattern
+            $before = [double]::Parse($scroll.Groups['before'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            $after = [double]::Parse($scroll.Groups['after'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            if ([Math]::Abs($after - $before) -le 0.001) {
+                break
+            }
+            # The acknowledgement is emitted before the new Details geometry.
+            # Give that render a bounded chance to advertise the target before
+            # issuing another wheel event. The next query still checks freshness.
+            $null = Wait-LogMatchCountIncrease -Path $LogPath -InitialCount $targetCount `
+                -Pattern $Pattern -TimeoutMilliseconds 1000
         }
+        $match = Get-HenkaFreshVisibleControlMatch `
+            -LogText (Read-SharedLogText -Path $LogPath) -Pattern $Pattern `
+            -PanelX $PanelX -PanelY $PanelY -PanelWidth $PanelWidth -PanelHeight $PanelHeight `
+            -ControlWidth $ControlWidth -ControlHeight $ControlHeight
+        if ($null -ne $match) { return $match }
     }
     return $null
 }
@@ -1393,25 +1413,36 @@ try {
         @{ Name = "face"; Label = "Face"; Code = 2; Pattern = ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') }
     )
     foreach ($mode in $modeEvidence) {
-        Click-LoggedControl `
-            -LogPath $stdoutPath `
-            -EventPath $automationInputPath `
-            -Pattern $mode.Pattern `
-            -XGroup "x" `
-            -YGroup "y" `
-            -XOffset 44.0 `
-            -YOffset 12.0
-        if (-not (Wait-FileContains `
-                -Path $stdoutPath `
-                -Pattern ("Native authoring topology mode: name=" + [Regex]::Escape($authoringName) + ' mode=' + $mode.Label + ' ') `
-                -TimeoutMilliseconds 5000)) {
-            throw ("The visible editor did not enter " + $mode.Label + " edit mode.")
+        # Smooth/preview workflows can scroll the topology row out of view.
+        # Never click a historical coordinate, even if its old log still exists.
+        $details = Get-LastMatch -Path $stdoutPath -Pattern `
+            'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
+        $modeTarget = Find-VisibleDetailsControl `
+            -LogPath $stdoutPath -EventPath $automationInputPath -Pattern $mode.Pattern `
+            -PanelX ([double]::Parse($details.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelY ([double]::Parse($details.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelWidth ([double]::Parse($details.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelHeight ([double]::Parse($details.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -ControlWidth 88.0 -ControlHeight 24.0
+        if ($null -eq $modeTarget) {
+            throw ("The visible " + $mode.Label + " topology control was not reachable in Object Details.")
         }
-        if (-not (Wait-FileContains `
-                -Path $stdoutPath `
-                -Pattern ("Native authoring edit presentation: entity=\d+ mode=" + $mode.Code + ' overlay=0 cage=hidden markers=selected\.') `
-                -TimeoutMilliseconds 5000)) {
-                throw ("The visible " + $mode.Label + " edit mode did not report clean selected-component presentation.")
+        $transitionPattern = "Native authoring topology mode: name=" +
+            [Regex]::Escape($authoringName) + ' mode=' + $mode.Label + ' '
+        $presentationPattern = "Native authoring edit presentation: entity=\d+ mode=" +
+            $mode.Code + ' overlay=0 cage=hidden markers=selected\.'
+        $transitionCount = Get-LogMatchCount -Path $stdoutPath -Pattern $transitionPattern
+        $presentationCount = Get-LogMatchCount -Path $stdoutPath -Pattern $presentationPattern
+        Send-HenkaAutomationClick -EventPath $automationInputPath `
+            -X ([double]::Parse($modeTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + 44.0) `
+            -Y ([double]::Parse($modeTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
+        if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $transitionCount `
+                -Pattern $transitionPattern -TimeoutMilliseconds 5000)) {
+            throw ("The visible editor did not enter " + $mode.Label + " edit mode through its current control.")
+        }
+        if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $presentationCount `
+                -Pattern $presentationPattern -TimeoutMilliseconds 5000)) {
+            throw ("The visible " + $mode.Label + " edit mode did not report a new clean selected-component presentation.")
         }
         Start-Sleep -Milliseconds 300
         Save-ProbeWindowScreenshot `
