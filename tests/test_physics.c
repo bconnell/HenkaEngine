@@ -2973,6 +2973,72 @@ cleanup:
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
 }
 
+static void henka_test_physics_broadphase_allocation_fallback(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_physics_world* world=NULL;
+    henka_physics_body_id moving=0U;
+    henka_physics_body_state state={0};
+    size_t count=0U;
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_world_create(&world)==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_world_set_gravity(world,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_world_set_fixed_timestep(world,0.1f)==HENKA_SUCCESS);
+    for (size_t i=0U;i<65U;++i)
+    {
+        henka_physics_body_id id=0U;
+        henka_physics_body_desc desc=henka_test_physics_body(
+            HENKA_PHYSICS_BODY_DYNAMIC,henka_physics_collider_sphere(0.25f),
+            (henka_vec3){(float)i*3.0f,0,0});
+        desc.material=(henka_physics_material){0};
+        desc.linear_velocity.x=1.0f;
+        HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+            henka_physics_body_create(world,&desc,&id)==HENKA_SUCCESS);
+        if (!i) moving=id;
+    }
+
+    /* On a new unlinked discrete world, allow the candidate body copy
+     * and deny the optional index. Direct traversal must still succeed. */
+    const size_t before=henka_memory_get_allocation_count();
+    henka_memory_test_fail_after(1U);
+    const henka_result fallback=henka_physics_world_step_fixed(world);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(fallback==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_memory_get_allocation_count()==before);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_body_get_state(world,moving,&state)==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        fabsf(state.transform.position.x-0.1f)<0.00001f);
+    (void)henka_physics_world_get_contacts(world,&count);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(count==0U);
+    (void)henka_physics_world_get_events(world,&count);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(count==0U);
+
+    /* Establish workspace, then deny any further allocations beyond
+     * the candidate body copy. Reuse must preserve the simulation. */
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_world_step_fixed(world)==HENKA_SUCCESS);
+    const size_t indexed_allocations=henka_memory_get_allocation_count();
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(indexed_allocations==before+1U);
+    henka_memory_test_fail_after(1U);
+    const henka_result reused=henka_physics_world_step_fixed(world);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(reused==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_memory_get_allocation_count()==indexed_allocations);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        henka_physics_body_get_state(world,moving,&state)==HENKA_SUCCESS);
+    HENKA_TEST_PHYSICS_ASSERT_CLEANUP(
+        fabsf(state.transform.position.x-0.3f)<0.00001f);
+
+cleanup:
+    henka_physics_world_destroy(world);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
+}
+
 #undef HENKA_TEST_PHYSICS_ASSERT_CLEANUP
 
 static void henka_test_physics_continuous_plane(void)
@@ -4460,6 +4526,7 @@ void henka_test_physics(void)
     henka_test_physics_continuous_relative_motion();
     henka_test_physics_stationary_axis_rejection();
     henka_test_physics_broadphase_order_and_motion();
+    henka_test_physics_broadphase_allocation_fallback();
     henka_test_physics_traversal_snap_publishes_support_contact();
     henka_test_physics_traversal_support_does_not_rebound();
     henka_test_physics_non_traversal_contact_keeps_restitution();
