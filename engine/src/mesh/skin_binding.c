@@ -16,8 +16,13 @@ typedef struct skin_weight_block
 {
     size_t references;
     size_t count;
-    henka_skin_influence values[];
+    henka_skin_influence* values;
 } skin_weight_block;
+
+/* The influence payload follows the header in the same allocation. */
+_Static_assert(
+    sizeof(skin_weight_block) % _Alignof(henka_skin_influence) == 0U,
+    "Skin weight payload alignment");
 
 typedef struct skin_weight_delta
 {
@@ -79,6 +84,7 @@ static henka_result skin_block_allocate(henka_skin_binding* binding,size_t count
     if (!block) return HENKA_ERROR_OUT_OF_MEMORY;
     block->references=1U;
     block->count=count;
+    block->values=(henka_skin_influence*)(void*)(block+1);
     binding->influence_block_bytes=total;
     *out=block;
     return HENKA_SUCCESS;
