@@ -3317,13 +3317,57 @@ static henka_result physics_ccd_mesh(const henka_physics_body_state* body,
 #include "physics_oriented_box.inc"
 #include "physics_compound.inc"
 
+/* This inexpensive rejection uses exactly the sphere centers and radii
+ * used by the narrowphase. Only a stationary relative axis can certify
+ * separation here; all other pairs retain the existing cast authority. */
+static bool physics_sphere_pair_axis_clear(
+    const henka_physics_body_state* a,
+    const henka_physics_body_state* b,
+    double duration,
+    double skin)
+{
+    if (a->collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE ||
+        b->collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE ||
+        !isfinite(duration) || duration<0.0)
+        return false;
+
+    const henka_vec3 ca=henka_physics_collider_center(a);
+    const henka_vec3 cb=henka_physics_collider_center(b);
+    const double radius=(double)henka_physics_sphere_radius(a)+
+        (double)henka_physics_sphere_radius(b);
+    if (!henka_physics_is_finite_vec3(ca) ||
+        !henka_physics_is_finite_vec3(cb) ||
+        !isfinite(radius) || radius<=0.0)
+        return false;
+
+    /* Include the existing contact skin and a conservative roundoff
+     * allowance. An uncertain pair is never rejected. */
+    const double extent=(radius+skin)*(1.0+8.0*DBL_EPSILON);
+    const henka_vec3 va=duration==0.0 || a->type==HENKA_PHYSICS_BODY_STATIC?
+        (henka_vec3){0,0,0}:a->linear_velocity;
+    const henka_vec3 vb=duration==0.0 || b->type==HENKA_PHYSICS_BODY_STATIC?
+        (henka_vec3){0,0,0}:b->linear_velocity;
+    if (!henka_physics_is_finite_vec3(va) ||
+        !henka_physics_is_finite_vec3(vb))
+        return false;
+
+    return (va.x==vb.x && fabs((double)cb.x-ca.x)>extent) ||
+        (va.y==vb.y && fabs((double)cb.y-ca.y)>extent) ||
+        (va.z==vb.z && fabs((double)cb.z-ca.z)>extent);
+}
+
 static henka_result physics_ccd_cast_single(const henka_physics_body_state* a,const henka_physics_body_state* b,
     double duration,physics_ccd_mesh_policy policy,size_t* triangle_budget,
     bool* supported,bool* hit,double* fraction,henka_physics_contact* contact)
 {
     physics_ccd_shape x,y;
-    const bool px=physics_ccd_primitive(a,&x),py=physics_ccd_primitive(b,&y);
     *hit=false;*supported=false;*fraction=0;
+    if (physics_sphere_pair_axis_clear(a,b,duration,duration==0.0?1e-5:0.0))
+    {
+        *supported=true;
+        return HENKA_SUCCESS;
+    }
+    const bool px=physics_ccd_primitive(a,&x),py=physics_ccd_primitive(b,&y);
     if (a->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX || b->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
         return physics_obb_cast(a,b,duration,policy,triangle_budget,supported,hit,fraction,contact);
     if (px && b->collider.shape==HENKA_PHYSICS_SHAPE_PLANE)
@@ -3694,6 +3738,21 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
 {
     const double dt=remaining;
     size_t angular_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
+    bool observe_nonblocking=false;
+
+    /* Body types and trigger flags are invariant during this candidate.
+     * Without either a trigger or a kinematic body, every eligible pair
+     * has a dynamic endpoint and belongs to the blocking traversal. */
+    for (size_t index=0U;index<w->body_capacity;++index)
+    {
+        const henka_physics_body_record* body=&w->bodies[index];
+        if (body->active && (body->state.collider.is_trigger ||
+            body->state.type==HENKA_PHYSICS_BODY_KINEMATIC))
+        {
+            observe_nonblocking=true;
+            break;
+        }
+    }
     for (unsigned impact=0;remaining>0;++impact)
     {
         if (impact>=HENKA_PHYSICS_CCD_MAX_IMPACTS) return HENKA_ERROR_LIMIT;
@@ -3749,23 +3808,26 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
             }
         /* Observe nonblocking swept contacts only along the segment that
          * will actually be traversed, not through the eventual blocker. */
-        for (size_t i=0;i<w->body_capacity;++i)
-            for (size_t j=i+1;j<w->body_capacity;++j)
-            {
-                const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
-                if (!physics_ccd_pair(a,b) ||
-                    (!a->state.collider.is_trigger && !b->state.collider.is_trigger &&
-                     (a->state.type==HENKA_PHYSICS_BODY_DYNAMIC || b->state.type==HENKA_PHYSICS_BODY_DYNAMIC))) continue;
-                bool supported,hit;double f;henka_physics_contact contact;
-                const bool angular=w->angular_collision &&
-                    (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
-                const henka_result r=angular?
-                    physics_angular_cast(&a->state,&b->state,travel,false,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
-                    physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
-                if (r!=HENKA_SUCCESS) return r;
-                if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
-                if (supported && hit && !physics_ccd_observe(w,contact)) return HENKA_ERROR_OUT_OF_MEMORY;
-            }
+        if (observe_nonblocking)
+        {
+            for (size_t i=0;i<w->body_capacity;++i)
+                for (size_t j=i+1;j<w->body_capacity;++j)
+                {
+                    const henka_physics_body_record* a=&w->bodies[i],*b=&w->bodies[j];
+                    if (!physics_ccd_pair(a,b) ||
+                        (!a->state.collider.is_trigger && !b->state.collider.is_trigger &&
+                         (a->state.type==HENKA_PHYSICS_BODY_DYNAMIC || b->state.type==HENKA_PHYSICS_BODY_DYNAMIC))) continue;
+                    bool supported,hit;double f;henka_physics_contact contact;
+                    const bool angular=w->angular_collision &&
+                        (physics_angular_changes_geometry(&a->state) || physics_angular_changes_geometry(&b->state));
+                    const henka_result r=angular?
+                        physics_angular_cast(&a->state,&b->state,travel,false,triangle_budget,&angular_budget,&supported,&hit,&f,&contact):
+                        physics_ccd_cast(&a->state,&b->state,travel,PHYSICS_CCD_MESH_OBSERVE,triangle_budget,&supported,&hit,&f,&contact);
+                    if (r!=HENKA_SUCCESS) return r;
+                    if (angular && !supported) return HENKA_ERROR_INVALID_STATE;
+                    if (supported && hit && !physics_ccd_observe(w,contact)) return HENKA_ERROR_OUT_OF_MEMORY;
+                }
+        }
         for (size_t i=0;i<w->body_capacity;++i)
         {
             henka_physics_body_record* body=&w->bodies[i];
@@ -4337,6 +4399,11 @@ static henka_result henka_physics_simulate_candidate(
             {
                 continue;
             }
+            /* Read current poses: a previous legacy contact response
+             * can change either body's position during this traversal. */
+            if (physics_sphere_pair_axis_clear(&a->state,&b->state,0.0,1e-5))
+                continue;
+
             /* In continuous mode the heightfield cast is also the final
              * support authority, so CCD and resting contacts agree at
              * bilinear cell boundaries and on individual box probes. */
