@@ -1685,6 +1685,14 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_physics2d_benchmark)
 
+# Opt-in 3D runtime benchmark, excluded from ordinary builds and CTest.
+add_executable(henka_physics3d_benchmark EXCLUDE_FROM_ALL bench_physics3d.c)
+target_link_libraries(henka_physics3d_benchmark PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_physics3d_benchmark PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_physics3d_benchmark)
+
 add_executable(henka_controller2d_scene_tests test_controller2d_scene.c)
 target_link_libraries(henka_controller2d_scene_tests PRIVATE henka_runtime)
 if(NOT MSVC)
