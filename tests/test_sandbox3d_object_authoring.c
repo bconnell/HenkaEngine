@@ -5376,6 +5376,81 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(fabsf(henka_authoring_mesh_get_vertex(
         sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z-0.1f)<1e-6f);
+    /* Continue through a real mixed-operation lifecycle on this same
+     * sculpted mesh. Array must consume the committed sculpt result;
+     * material and UV edits must survive independent history and HAMS I/O. */
+    henka_authoring_modifier array = {0};
+    array.type = HENKA_AUTHORING_MODIFIER_ARRAY;
+    array.enabled = true;
+    array.copies = 2U;
+    array.offset.x = 3.0f;
+    henka_authoring_modifier_report modifier_report;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(
+        object, &array, 1U, &modifier_report) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(modifier_report.evaluated.faces == 2U);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(
+        sandbox3d_authoring_object_get_mesh(object)).faces == 1U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object) == HENKA_SUCCESS);
+    const henka_authoring_mesh* committed = sandbox3d_authoring_object_get_mesh(object);
+    henka_authoring_vertex_id first;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_id_at(committed, 0U, &first) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(committed, first)->position.z, 0.1f, 0.000001f);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_id_at(committed, 0U, &face) == HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(object, SANDBOX3D_AUTHORING_SELECTION_FACE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object, face, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_selected_face_material_region(object, 17U) == HENKA_SUCCESS);
+    committed = sandbox3d_authoring_object_get_mesh(object);
+    const henka_vec2 before_uv = henka_authoring_mesh_get_face(committed, face)->uvs[0];
+    sandbox3d_modeling_operator_session session = {0};
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_begin(
+        &session, object, SANDBOX3D_MODELING_OPERATOR_UV_UNWRAP_AUTO) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_preview(&session, 0.01f, false, false) == HENKA_SUCCESS);
+    const henka_authoring_mesh* visible = sandbox3d_authoring_object_get_display_mesh(object);
+    const henka_vec2 packed_uv = henka_authoring_mesh_get_face(visible, face)->uvs[0];
+    HENKA_TEST_ASSERT(packed_uv.x > 0.0f && packed_uv.x < 1.0f &&
+        packed_uv.y > 0.0f && packed_uv.y < 1.0f);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face(visible, face)->material_region == 17U);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_operator_commit(&session) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+    const henka_authoring_face* restored = henka_authoring_mesh_get_face(
+        sandbox3d_authoring_object_get_mesh(object), face);
+    HENKA_TEST_ASSERT(restored != NULL && restored->material_region == 17U);
+    HENKA_TEST_ASSERT(restored->uvs[0].x == before_uv.x && restored->uvs[0].y == before_uv.y);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+    restored = henka_authoring_mesh_get_face(sandbox3d_authoring_object_get_mesh(object), face);
+    HENKA_TEST_ASSERT(restored != NULL && restored->material_region == 0U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+    committed = sandbox3d_authoring_object_get_mesh(object);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(committed).faces == 1U);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(committed, ids[0])->position.z, 0.1f, 0.000001f);
+    for (size_t i = 0U; i < 3U; ++i)
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object) == HENKA_SUCCESS);
+    committed = sandbox3d_authoring_object_get_mesh(object);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(committed).faces == 2U);
+    restored = henka_authoring_mesh_get_face(committed, face);
+    HENKA_TEST_ASSERT(restored != NULL && restored->material_region == 17U);
+    HENKA_TEST_ASSERT(restored->uvs[0].x == packed_uv.x && restored->uvs[0].y == packed_uv.y);
+
+    const char* path = "henka_sandbox3d_sculpt_modifier_uv.hams";
+    FILE* reservation = NULL;
+#ifdef _WIN32
+    HENKA_TEST_ASSERT(fopen_s(&reservation, path, "wbx") == 0);
+#else
+    reservation = fopen(path, "wbx");
+#endif
+    HENKA_TEST_ASSERT(reservation != NULL);
+    HENKA_TEST_ASSERT(fclose(reservation) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_source(object, path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_reload_source(object, path) == HENKA_SUCCESS);
+    committed = sandbox3d_authoring_object_get_mesh(object);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(committed).faces == 2U);
+    restored = henka_authoring_mesh_get_face(committed, face);
+    HENKA_TEST_ASSERT(restored != NULL && restored->material_region == 17U);
+    HENKA_TEST_ASSERT(restored->uvs[0].x == packed_uv.x && restored->uvs[0].y == packed_uv.y);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(committed, first)->position.z, 0.1f, 0.000001f);
+    HENKA_TEST_ASSERT(remove(path) == 0);
+
     sandbox3d_authoring_object_destroy(object);
     henka_authoring_mesh_destroy(source);
     henka_scene_destroy(scene);
