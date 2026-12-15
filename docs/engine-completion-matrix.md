@@ -73,7 +73,38 @@ These are material open items that prevent full product completion:
 | MCP and semantic automation | Current Sandbox MCP/stdio and application-local semantic action scope used for deterministic QA and inspection | `examples/sandbox3d/mcp_server.c`, MCP headers/tests, MCP scripts | Current scope is executable and testable; no new MCP surface is implied by this matrix | **Foundation (frozen)** | Freeze remains in force until the 3D completion audit identifies a necessary product gap. |
 | 2.5D | Camera presets, orthographic framing/zoom, stable vertical basis, and Sandbox persistence | Camera APIs/tests and Sandbox camera tools | Current camera foundation is usable in the 3D editor | **Foundation** | First-class 2.5D remains deferred until the current general 3D and first-class 2D completion boundaries have closed. |
 | 2D | Bounded XY transforms/camera, scene-owned sprite rendering, sparse tile layers and tileset metadata, terrain variants, cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, convex physics/joints, and HSCN v27 planar authoring fields | Public 2D runtime/persistence APIs, sprite renderer, tilemap/navigation/animation/controller/physics targets and registered regression tests | HSCN v27 supports sprite/group/tile/player/controller/camera/parallax/lighting/particle/animation/2D-physics bindings; H2PW v4; preview, workbench, and Play executables remain opt-in | **Foundation** | Integrated standard-editor 2D authoring and normal Game Authoring Play, generalized 2D/3D composition, authored navigation agents and dynamic avoidance, broader production physics/behavior/audio orchestration, and complete visual/external-package acceptance remain open. |
-| Animation and character production | No complete rigging, skinning, animation authoring, or runtime production workflow | Public headers and roadmap references are foundation hooks, not completion evidence | No complete persistence/editor/package chain exists | **Planned** | Requires a deliberate production asset and runtime animation campaign. |
+| Animation and character production | Expandable skeletal hierarchy, rest pose and skin binding, transactional weight editing, sparse clips, player sampling and crossfades, numeric and viewport authoring foundations | `skeleton.h`, `skin_binding.h`, `skeletal_animation.h`, `skeletal_player.h`; `tests/test_skeleton.c`, `test_skin_binding.c`, `test_skeletal_animation.c`, `test_skeletal_player.c`, and scene-connected object authoring tests | HSKN binding and separate clip files support explicit save/import; native authoring previews publish through the scene mesh/bounds authority without baking rest geometry | **Foundation** | Complete graphical character authoring, integrated asset-library/Scene Document persistence, general Game Authoring Play and packaged character production acceptance remain open. |
+
+## Engine feature verification within the completion campaign
+
+The registered regression suites establish their exercised boundaries, not
+unqualified production completion. Existing tests must be extended when
+implemented features meet at a new production boundary. Missing implementation
+is a feature-closure requirement, not an assertion that can be satisfied by
+a test fixture alone. Developer tooling expansion is outside this section.
+
+The following verification work stays with the owning subsystem in the
+existing completion campaign. Source additions in this candidate require
+exact native execution before they become passing evidence.
+
+| Feature boundary | Existing executable coverage | Remaining integration or acceptance |
+| --- | --- | --- |
+| Native modeling and material editing | `tests/test_authoring_mesh.c`, `test_authoring_modifiers.c`, `test_authoring_sculpt.c`, `test_authoring_uv_auto.c`, `test_sandbox3d_object_authoring.c`, visible modeling script; mixed sculpt/array/region/UV/history/HAMS regression added | Repeated visible operations, current-frame topology selection after a transaction, real authored geometry and visual result; broader unsupported topology remains a feature gap |
+| Character creation and animation | Skeleton, skin, skeletal clip/player tests; existing scene-connected painting and preview tests; persisted high-index binding with two separately loaded clips, crossfade, rest-mesh preservation and cancellation regression added | Complete graphical rig/weight/clip editing and standard project/Play/package acceptance |
+| 3D physics and controllers | `tests/test_physics.c`, `test_character_controller.c`, terrain collision and scene-linked tests; coupled support/joint regression checks every tick after settlement in discrete and CCD modes | Representative mixed-shape and controller scene, sustained larger contact sets, visual Play and profiling |
+| 2D gameplay | Controller/scene, sprite, animation, tile and physics world/checkpoint tests; one fixed-tick scene now exercises controller wall contact, motion-driven animation, follow camera, canonical sprite picking and reversal | Integrated ordinary editor and Play/package workflow with tile collisions, animation, lighting, scene save/reopen and behavior |
+| Scene, hierarchy, prefabs and persistence | Scene Document, Game Authoring, hierarchy, prefab, project manifest and Play tests; native package startup and saved-scene/prefab smoke workflows | Save/reopen and Play/Stop equivalence across supported authored component owners, including newly integrated owners; interrupted publication and recovery |
+| Rendering, lighting, sky, weather and terrain | Renderer state/failure, physically based shading reference, celestial/weather, terrain render/streaming/workflow and physics tests | Moving-camera environment and time/weather transitions with terrain residency and combined visual effects; human visual review where perceptual quality is claimed |
+| Assets, audio, scripting and networking | Model/asset import and reload, audio asset/output, script host/backend/state, network codec, dedicated server and terrain process tests | Mixed dependency reload, sustained moving audio sources, behavior interactions and multiplayer reconnection under loss/latency for supported runtime paths |
+| Resource ownership and scalability | Allocation denial, revision exhaustion, rollback, large-capacity fixtures, runtime sanitizer and physics benchmarks | Measured combined workloads and equivalence across adaptive acceleration/fallback paths; no production capacity quota introduced by a finite test fixture |
+
+Native API regressions do not replace visible editor acceptance; successful
+editor telemetry does not replace observed geometry, framebuffer or
+persistence assertions. Keep the completion status bounded to the actual
+implemented and validated path. The visible topology navigation regression
+must consume completed Details-layout records, reject hidden or stale rows,
+and still require the product's real selection-mode and presentation
+transition. It must not bypass the product's controls.
 
 The Native modeling row's bounded boundary-fill scope includes one or more
 independent simple closed boundary loops. Shared, branched, mixed, duplicate,
