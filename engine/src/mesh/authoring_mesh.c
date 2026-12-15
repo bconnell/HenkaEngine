@@ -107,6 +107,8 @@ struct henka_authoring_mesh
     size_t active_vertices;
     size_t active_edges;
     size_t active_faces;
+    /* All slots below this derived cursor are active. */
+    size_t next_free_vertex_slot;
     size_t next_unused_edge_slot;
     size_t next_inactive_edge_slot;
     size_t next_free_face_slot;
@@ -824,6 +826,7 @@ static bool authoring_mesh_rebuild_maps(henka_authoring_mesh* mesh)
     {
         return false;
     }
+    mesh->next_free_vertex_slot = mesh->desc.max_vertices;
     mesh->next_unused_edge_slot = mesh->desc.max_edges;
     mesh->next_inactive_edge_slot = mesh->desc.max_edges;
     mesh->next_free_face_slot = mesh->desc.max_faces;
@@ -843,6 +846,10 @@ static bool authoring_mesh_rebuild_maps(henka_authoring_mesh* mesh)
                 return false;
             }
             ++active_vertices;
+        }
+        else if (mesh->next_free_vertex_slot == mesh->desc.max_vertices)
+        {
+            mesh->next_free_vertex_slot = index;
         }
     }
     for (index = 0U; index < mesh->desc.max_edges; ++index)
@@ -1029,7 +1036,7 @@ static size_t authoring_find_free_vertex_slot(const henka_authoring_mesh* mesh)
 {
     size_t index;
     if (mesh == NULL) return SIZE_MAX;
-    for (index = 0U; index < mesh->desc.max_vertices; ++index)
+    for (index = mesh->next_free_vertex_slot; index < mesh->desc.max_vertices; ++index)
     {
         if (!mesh->vertices[index].active) return index;
     }
@@ -1501,6 +1508,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
     size_t active_faces = 0U;
     if (mesh == NULL || mesh->instance_id == 0U || mesh->lineage_id == 0U ||
         !authoring_desc_valid(&mesh->desc) ||
+        mesh->next_free_vertex_slot > mesh->desc.max_vertices ||
         mesh->vertex_lookup == NULL || mesh->edge_id_lookup == NULL || mesh->face_lookup == NULL ||
         mesh->vertex_lookup_capacity == 0U || mesh->edge_id_lookup_capacity == 0U ||
         mesh->face_lookup_capacity == 0U || mesh->next_vertex_id == 0U ||
@@ -1558,7 +1566,8 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         const henka_authoring_vertex* vertex = &mesh->vertices[index];
         if (!vertex->active)
         {
-            if (vertex->id != 0U || authoring_vertex_slot(mesh, vertex->id) != SIZE_MAX)
+            if (index < mesh->next_free_vertex_slot || vertex->id != 0U ||
+                authoring_vertex_slot(mesh, vertex->id) != SIZE_MAX)
             {
                 return false;
             }
@@ -1774,6 +1783,7 @@ henka_result henka_authoring_mesh_add_vertex(henka_authoring_mesh* mesh, henka_v
         *out_id = HENKA_AUTHORING_INVALID_ID;
         return HENKA_ERROR_LIMIT;
     }
+    mesh->next_free_vertex_slot = slot + 1U;
     ++mesh->active_vertices;
     return HENKA_SUCCESS;
 }
@@ -1811,8 +1821,13 @@ henka_result henka_authoring_mesh_remove_vertex(henka_authoring_mesh* mesh, henk
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
+    const size_t slot = (size_t)(vertex - mesh->vertices);
     (void)authoring_id_lookup_remove(mesh->vertex_lookup, mesh->vertex_lookup_capacity, id);
     memset(vertex, 0, sizeof(*vertex));
+    if (slot < mesh->next_free_vertex_slot)
+    {
+        mesh->next_free_vertex_slot = slot;
+    }
     --mesh->active_vertices;
     return HENKA_SUCCESS;
 }
