@@ -895,8 +895,21 @@ try {
     if ($sandboxSourceText -notmatch '&state->authoring_topology_overlay_enabled') {
         throw "The topology overlay control is not bound to editor session state."
     }
-    if ($sandboxSourceText -notmatch '(?s)if\s*\(\s*state->authoring_topology_overlay_enabled\s*&&\s*sandbox3d_build_authoring_cage') {
-        throw "The full authored cage must be gated by the explicit topology overlay."
+    # The scalable renderer enumerates the live edge and vertex slots directly.
+    # Both complete passes must remain inside the explicit overlay guard.
+    $cageGuardPattern = '(?ms)^ {12}if\s*\(\s*state->authoring_topology_overlay_enabled\s*\)\s*\{(?<body>.*?)^ {12}\}'
+    $cageGuard = [regex]::Match($sandboxSourceText, $cageGuardPattern)
+    $cageBody = $cageGuard.Groups['body'].Value
+    if (-not $cageGuard.Success -or
+        $cageBody -notmatch '(?s)for\s*\([^\r\n]*slot<desc\.max_edges[^\r\n]*\).*?sandbox3d_draw_viewport_clipped_overlay_line\s*\(' -or
+        $cageBody -notmatch '(?s)for\s*\([^\r\n]*slot<desc\.max_vertices[^\r\n]*\).*?sandbox3d_draw_authoring_vertex_marker\s*\(') {
+        throw "The full authored edge cage and vertex marker field must be gated by the explicit topology overlay."
+    }
+    $unguardedCage = $cageGuard.Value.Replace(
+        'if (state->authoring_topology_overlay_enabled)', 'if (true)')
+    if ($unguardedCage -ceq $cageGuard.Value -or
+        [regex]::IsMatch($unguardedCage, $cageGuardPattern)) {
+        throw "The scalable topology overlay guard regression failed its negative control."
     }
     if ($sandboxSourceText -match 'selection_mode\s*==\s*SANDBOX3D_AUTHORING_SELECTION_VERTEX\s*\|\|\s*point->loose\s*\|\|\s*state->authoring_topology_overlay_enabled') {
         throw "Default Edit mode must not expose every vertex marker."
