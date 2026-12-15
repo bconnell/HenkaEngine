@@ -2236,3 +2236,57 @@ function Find-HenkaMaterialOwnershipControl {
     }
     throw "Own Material was not reachable within the current Object Details layout for '$ObjectName'."
 }
+
+function Assert-HenkaNativeAssetManifestText {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$ManifestText,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$PartCount,
+        [string[]]$AdditionalRequiredFields = @()
+    )
+
+    # This is the independent acceptance contract for newly written assets,
+    # not the range of versions that the compatibility reader accepts.
+    $fields = [System.Collections.Generic.Dictionary[string,string]]::new(
+        [StringComparer]::Ordinal)
+    foreach ($line in ($ManifestText -split '\r?\n')) {
+        if ($line.Length -eq 0) { continue }
+        $separator = $line.IndexOf('=')
+        if ($separator -le 0) {
+            throw "Malformed native asset manifest line: $line"
+        }
+        $key = $line.Substring(0, $separator)
+        if ($fields.ContainsKey($key)) {
+            throw "Duplicate native asset manifest key: $key"
+        }
+        $fields.Add($key, $line.Substring($separator + 1))
+    }
+
+    $required = @(
+        'asset.version=6',
+        "asset.name=$Name",
+        "asset.part_count=$PartCount",
+        'asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED'
+    ) + $AdditionalRequiredFields
+    foreach ($field in $required) {
+        $separator = $field.IndexOf('=')
+        if ($separator -le 0) { throw "Invalid required manifest field: $field" }
+        $key = $field.Substring(0, $separator)
+        $value = $field.Substring($separator + 1)
+        if (-not $fields.ContainsKey($key) -or $fields[$key] -cne $value) {
+            throw "The persisted native asset manifest was missing exact field: $field"
+        }
+    }
+
+    # Version 6 adds per-part modifier recipe metadata, even for an empty
+    # recipe. Require its actual version and encoded count, not just a v6 tag.
+    for ($index = 0; $index -lt $PartCount; ++$index) {
+        $prefix = "part.$index.modifiers"
+        if (-not $fields.ContainsKey("$prefix.version") -or
+            $fields["$prefix.version"] -cne '1' -or
+            -not $fields.ContainsKey("$prefix.count") -or
+            $fields["$prefix.count"] -cnotmatch '\A[0-9a-fA-F]{8}\z') {
+            throw "The version 6 native asset manifest was missing valid modifier recipe metadata for part $index."
+        }
+    }
+}

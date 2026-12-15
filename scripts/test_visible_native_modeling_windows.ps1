@@ -878,6 +878,7 @@ try {
     Write-Output "[pass] Progress-aware UI waits accept consumed input progress, reject unrelated frame heartbeats, detect stalls, and enforce the hard limit."
     Write-Output "[pass] Startup readiness requires the actual first completed product render; UI setup and unrelated later frames do not satisfy it."
     & (Join-Path $PSScriptRoot "test_henka_ui_control_freshness_windows.ps1")
+    & (Join-Path $PSScriptRoot "test_henka_native_asset_manifest_windows.ps1")
 
     $interactionToolsPath = Join-Path $repoRoot "examples\sandbox3d\interaction_tools.h"
     $sandboxSourcePath = Join-Path $repoRoot "examples\sandbox3d\main.c"
@@ -2740,16 +2741,8 @@ try {
         throw "The visible authoring workflow did not leave a persisted manifest."
     }
     $manifestText = [System.IO.File]::ReadAllText($manifest)
-    foreach ($requiredLine in @(
-        "asset.version=5",
-        "asset.name=$assetName",
-        "asset.part_count=1",
-        "part.0.primitive=5",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $manifestText.Contains($requiredLine)) {
-            throw "The persisted native asset manifest was missing: $requiredLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $manifestText -Name $assetName -PartCount 1 `
+        -AdditionalRequiredFields @('part.0.primitive=5')
 
     $validationPassed = $true
 }

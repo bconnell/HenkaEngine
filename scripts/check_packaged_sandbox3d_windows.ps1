@@ -7290,15 +7290,7 @@ try {
         throw "The generic authored asset manifest was not persisted in the packaged runtime workspace."
     }
     $genericManifest = [System.IO.File]::ReadAllText($genericAssetManifestPath)
-    foreach ($requiredManifestLine in @(
-        "asset.version=5",
-        "asset.name=$genericAssetName",
-        "asset.part_count=4",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $genericManifest.Contains($requiredManifestLine)) {
-            throw "The generic authored asset manifest was missing: $requiredManifestLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $genericManifest -Name $genericAssetName -PartCount 4
     $genericCloseAssetTarget = Get-GenericSceneObjectsControlTarget -Id 'close_asset' -ExpectedAssetOpen $true
     Click-AuthoringWindowPoint -Handle $mainWindowHandle -X $genericCloseAssetTarget.X -Y $genericCloseAssetTarget.Y
     if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Native asset document: name=$genericAssetNamePattern action=closed parts=4\." -TimeoutMilliseconds 5000)) {

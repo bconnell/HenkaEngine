@@ -425,15 +425,7 @@ try {
         throw "The authored showcase manifest was not persisted."
     }
     $manifestText = [System.IO.File]::ReadAllText($manifest)
-    foreach ($requiredLine in @(
-        "asset.version=5",
-        "asset.name=$assetName",
-        "asset.part_count=1",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $manifestText.Contains($requiredLine)) {
-            throw "The authored showcase manifest was missing: $requiredLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $manifestText -Name $assetName -PartCount 1
 
     if ($Publish) {
         if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
