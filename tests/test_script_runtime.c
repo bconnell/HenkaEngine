@@ -40,7 +40,7 @@ static henka_script_behavior_desc default_desc(callback_fixture* fixture)
         true,
         0U,
         callback_record,
-        fixture};
+        fixture, NULL, 0U};
 }
 
 static void test_lifecycle_transitions_and_reports(void)
@@ -269,11 +269,11 @@ static void test_fixed_signal_targeting_and_destroy_order(void)
     assert(henka_script_behavior_runtime_add(
                runtime, &(henka_script_behavior_desc){
                    42U, HENKA_SCRIPT_LANGUAGE_HENKASCRIPT, true, 0U,
-                   callback_record, &second_fixture}, &ignored) == HENKA_SUCCESS);
+                   callback_record, &second_fixture, NULL, 0U}, &ignored) == HENKA_SUCCESS);
     assert(henka_script_behavior_runtime_add(
                runtime, &(henka_script_behavior_desc){
                    99U, HENKA_SCRIPT_LANGUAGE_HENKASCRIPT, true, 0U,
-                   callback_record, &unrelated_fixture}, &ignored) == HENKA_SUCCESS);
+                   callback_record, &unrelated_fixture, NULL, 0U}, &ignored) == HENKA_SUCCESS);
     assert(henka_script_behavior_runtime_dispatch_all(
                runtime, HENKA_SCRIPT_LIFECYCLE_CREATE, 0.0f, 1U, &report) == HENKA_SUCCESS);
     assert(henka_script_behavior_runtime_dispatch_all(

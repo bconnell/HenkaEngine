@@ -252,7 +252,7 @@ henka_result henka_terrain_mesh_build_chunk_with_edge_mask(
     uint32_t index_index = 0U;
     uint32_t local_x;
     uint32_t local_z;
-    henka_terrain_mesh_region_view region_views[3][3] = {{{0}}};
+    henka_terrain_mesh_region_view region_views[3][3] = {0};
 
     if (world == NULL || io_mesh == NULL ||
         (edge_transition_mask & ~HENKA_TERRAIN_MESH_EDGE_ALL) != 0U ||
@@ -345,15 +345,15 @@ henka_result henka_terrain_mesh_build_chunk_with_edge_mask(
                 float tangent_handedness;
                 const henka_terrain_sample* source;
                 const henka_terrain_sample* left_sample = henka_terrain_mesh_find_world_sample(
-                    region_views, region_id, samples, region_sample_span, left_x, source_z);
+                    (const henka_terrain_mesh_region_view (*)[3])region_views, region_id, samples, region_sample_span, left_x, source_z);
                 const henka_terrain_sample* right_sample = henka_terrain_mesh_find_world_sample(
-                    region_views, region_id, samples, region_sample_span, right_x, source_z);
+                    (const henka_terrain_mesh_region_view (*)[3])region_views, region_id, samples, region_sample_span, right_x, source_z);
                 const henka_terrain_sample* down_sample = henka_terrain_mesh_find_world_sample(
-                    region_views, region_id, samples, region_sample_span, source_x, down_z);
+                    (const henka_terrain_mesh_region_view (*)[3])region_views, region_id, samples, region_sample_span, source_x, down_z);
                 const henka_terrain_sample* up_sample = henka_terrain_mesh_find_world_sample(
-                    region_views, region_id, samples, region_sample_span, source_x, up_z);
+                    (const henka_terrain_mesh_region_view (*)[3])region_views, region_id, samples, region_sample_span, source_x, up_z);
                 source = henka_terrain_mesh_find_world_sample(
-                    region_views, region_id, samples, region_sample_span, source_x, source_z);
+                    (const henka_terrain_mesh_region_view (*)[3])region_views, region_id, samples, region_sample_span, source_x, source_z);
                 if (source == NULL || left_sample == NULL || right_sample == NULL ||
                     down_sample == NULL || up_sample == NULL ||
                     !isfinite((height = henka_terrain_mesh_height_meters(source))) ||

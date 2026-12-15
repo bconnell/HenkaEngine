@@ -482,6 +482,7 @@ static void henka_script_asset_set_hks_diagnostic(
     }
 }
 
+#if HENKA_ENABLE_LUA
 static void henka_script_asset_set_lua_diagnostic(
     henka_script_source_diagnostic* destination,
     henka_result result,
@@ -498,6 +499,8 @@ static void henka_script_asset_set_lua_diagnostic(
             source->message);
     }
 }
+
+#endif
 
 henka_result henka_script_behavior_asset_create_with_diagnostic(
     const char* project_root,

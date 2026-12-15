@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -6,6 +10,7 @@
 #include <string.h>
 #include <float.h>
 #include <stdlib.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -58,6 +63,18 @@
 #include "view_compass.h"
 #include "scene_hierarchy_projection.h"
 #include "transform_inspector.h"
+
+static void sandbox3d_idle_wait(void)
+{
+#if defined(_WIN32)
+    Sleep(1U);
+#else
+    struct timespec remaining = {0, 1000000L};
+    while (nanosleep(&remaining, &remaining) == -1 && errno == EINTR)
+    {
+    }
+#endif
+}
 
 static bool g_sandbox3d_mcp_stdio = false;
 
@@ -242,6 +259,12 @@ typedef enum sandbox3d_gizmo_axis
     SANDBOX3D_GIZMO_AXIS_UNIFORM
 } sandbox3d_gizmo_axis;
 
+_Static_assert((int)SANDBOX3D_GIZMO_AXIS_NONE == (int)HENKA_GIZMO_AXIS_NONE, "Gizmo axis mapping");
+_Static_assert((int)SANDBOX3D_GIZMO_AXIS_X == (int)HENKA_GIZMO_AXIS_X, "Gizmo axis mapping");
+_Static_assert((int)SANDBOX3D_GIZMO_AXIS_Y == (int)HENKA_GIZMO_AXIS_Y, "Gizmo axis mapping");
+_Static_assert((int)SANDBOX3D_GIZMO_AXIS_Z == (int)HENKA_GIZMO_AXIS_Z, "Gizmo axis mapping");
+_Static_assert((int)SANDBOX3D_GIZMO_AXIS_UNIFORM == (int)HENKA_GIZMO_AXIS_UNIFORM, "Gizmo axis mapping");
+
 typedef struct sandbox3d_gizmo_drag_state
 {
     bool dragging;
@@ -356,7 +379,7 @@ typedef struct sandbox3d_interaction_diagnostics
     sandbox3d_interaction_reject_reason last_reject_reason;
     char last_drag_result[160];
     char last_action_command[64];
-    char last_action_result[160];
+    char last_action_result[256];
     char last_success_result[160];
     char last_workspace_action[128];
     char last_selection_action[128];
@@ -2696,20 +2719,6 @@ static bool sandbox3d_apply_authoring_face_delete(
     return true;
 }
 
-static void sandbox3d_mark_asset_specific_preset_applied(
-    sandbox3d_state* state,
-    henka_entity entity)
-{
-    if (sandbox3d_is_showcase_giraffe_entity(state, entity))
-    {
-        state->giraffe_asset_specific_preset_applied = true;
-    }
-    else if (sandbox3d_is_showcase_rocket_entity(state, entity))
-    {
-        state->rocket_asset_specific_preset_applied = true;
-    }
-}
-
 static const char* sandbox3d_showcase_provenance(
     const sandbox3d_state* state,
     henka_entity entity)
@@ -2722,12 +2731,7 @@ static const char* sandbox3d_showcase_provenance(
     return "GENERATED_TEST_FIXTURE";
 }
 
-static const float g_ui_panel_margin = 20.0f;
 static const float g_ui_panel_gap = 12.0f;
-static const float g_ui_controls_width = 320.0f;
-static const float g_ui_scene_width = 260.0f;
-static const float g_ui_details_width = 352.0f;
-static const float g_ui_panel_height = 360.0f;
 static const float g_ui_debug_strip_height = 58.0f;
 
 static const char* g_setting_key_grid_visible = "grid_visible";
@@ -2968,8 +2972,6 @@ static bool sandbox3d_execute_action(
     henka_action_result* out_result);
 static henka_vec2 sandbox3d_vec2_subtract(henka_vec2 left, henka_vec2 right);
 static float sandbox3d_vec2_length(henka_vec2 value);
-static float sandbox3d_vec2_dot(henka_vec2 left, henka_vec2 right);
-static henka_vec2 sandbox3d_vec2_normalize(henka_vec2 value);
 static bool sandbox3d_try_get_mouse_framebuffer_position(henka_engine* engine, henka_vec2* out_mouse_framebuffer);
 static bool sandbox3d_try_get_mouse_viewport_local(
     henka_engine* engine,
@@ -7908,30 +7910,6 @@ static henka_result sandbox3d_apply_transform_inspector(
     return result;
 }
 
-static void sandbox3d_gizmo_set_mode(sandbox3d_state* state, sandbox3d_gizmo_mode mode)
-{
-    sandbox3d_viewport_tool_mode tool_mode;
-
-    switch (mode)
-    {
-        case SANDBOX3D_GIZMO_MODE_MOVE:
-            tool_mode = SANDBOX3D_VIEWPORT_TOOL_MOVE;
-            break;
-        case SANDBOX3D_GIZMO_MODE_ROTATE:
-            tool_mode = SANDBOX3D_VIEWPORT_TOOL_ROTATE;
-            break;
-        case SANDBOX3D_GIZMO_MODE_SCALE:
-            tool_mode = SANDBOX3D_VIEWPORT_TOOL_SCALE;
-            break;
-        case SANDBOX3D_GIZMO_MODE_SELECT:
-        default:
-            tool_mode = SANDBOX3D_VIEWPORT_TOOL_SELECT;
-            break;
-    }
-
-    sandbox3d_set_viewport_tool_mode(state, tool_mode, true);
-}
-
 static void sandbox3d_set_viewport_tool_mode(
     sandbox3d_state* state,
     sandbox3d_viewport_tool_mode tool_mode,
@@ -7984,26 +7962,6 @@ static void sandbox3d_gizmo_toggle_snap(sandbox3d_state* state)
     sandbox3d_set_statusf(state, false, false, "Snapping %s", state->gizmo.snap.enabled ? "enabled" : "disabled");
 }
 
-static henka_result sandbox3d_gizmo_apply_snap_move(float value, float snap_increment, float* out_value)
-{
-    return henka_gizmo_snap_move(value, snap_increment, out_value);
-}
-
-static henka_result sandbox3d_gizmo_apply_snap_rotate(float angle_radians, float snap_increment, float* out_angle)
-{
-    return henka_gizmo_snap_rotate(angle_radians, snap_increment, out_angle);
-}
-
-static henka_result sandbox3d_gizmo_apply_snap_scale(float value, float snap_increment, float* out_value)
-{
-    return henka_gizmo_snap_scale(value, snap_increment, 0.01f, out_value);
-}
-
-static henka_result sandbox3d_gizmo_get_axis_direction(sandbox3d_gizmo_axis axis, henka_vec3* out_direction)
-{
-    return henka_gizmo_get_axis_direction((henka_gizmo_axis)axis, out_direction);
-}
-
 static henka_result sandbox3d_gizmo_get_axis_color(sandbox3d_gizmo_axis axis, henka_vec3* out_color)
 {
     if (out_color == NULL)
@@ -8051,42 +8009,7 @@ static float sandbox3d_vec2_length(henka_vec2 value)
     return sqrtf(value.x * value.x + value.y * value.y);
 }
 
-static float sandbox3d_vec2_dot(henka_vec2 left, henka_vec2 right)
-{
-    return left.x * right.x + left.y * right.y;
-}
 
-static henka_vec2 sandbox3d_vec2_normalize(henka_vec2 value)
-{
-    const float length = sandbox3d_vec2_length(value);
-
-    if (length <= 0.0001f)
-    {
-        return (henka_vec2){0.0f, 0.0f};
-    }
-
-    return (henka_vec2){value.x / length, value.y / length};
-}
-
-static henka_result sandbox3d_entity_set_transform(henka_scene* scene, henka_entity entity, const henka_transform* transform)
-{
-    if (scene == NULL || entity == HENKA_INVALID_ENTITY || transform == NULL || !sandbox3d_transform_is_finite(*transform))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    return henka_scene_set_entity_transform(scene, entity, *transform);
-}
-
-static henka_result sandbox3d_entity_reset_transform(henka_scene* scene, henka_entity entity, const henka_transform* default_transform)
-{
-    if (scene == NULL || entity == HENKA_INVALID_ENTITY || default_transform == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    return sandbox3d_entity_set_transform(scene, entity, default_transform);
-}
 
 static float sandbox3d_get_gizmo_size(const sandbox3d_state* state, henka_vec3 gizmo_position)
 {
@@ -8316,45 +8239,6 @@ static void sandbox3d_draw_modeling_box_selection(
         (henka_vec4){0.38f, 0.92f, 1.0f, 0.98f});
 }
 
-static bool sandbox3d_project_handle_box(
-    const sandbox3d_state* state,
-    henka_viewport viewport,
-    henka_vec3 world_center,
-    float world_half_size,
-    henka_vec2* out_screen_center,
-    henka_vec2* out_half_extents)
-{
-    henka_vec3 camera_forward;
-    henka_vec3 camera_right;
-    henka_vec3 camera_up;
-    henka_vec2 center;
-    henka_vec2 x_point;
-    henka_vec2 y_point;
-
-    if (state == NULL ||
-        out_screen_center == NULL ||
-        out_half_extents == NULL ||
-        world_half_size <= 0.0f)
-    {
-        return false;
-    }
-
-    camera_forward = henka_camera_get_forward(&state->camera);
-    camera_right = henka_camera_get_right(&state->camera);
-    camera_up = henka_vec3_normalize(henka_vec3_cross(camera_right, camera_forward));
-    if (!sandbox3d_project_handle_point(state, viewport, world_center, &center) ||
-        !sandbox3d_project_handle_point(state, viewport, henka_vec3_add(world_center, henka_vec3_scale(camera_right, world_half_size)), &x_point) ||
-        !sandbox3d_project_handle_point(state, viewport, henka_vec3_add(world_center, henka_vec3_scale(camera_up, world_half_size)), &y_point))
-    {
-        return false;
-    }
-
-    *out_screen_center = center;
-    out_half_extents->x = fmaxf(6.0f, fabsf(x_point.x - center.x));
-    out_half_extents->y = fmaxf(6.0f, fabsf(y_point.y - center.y));
-    return true;
-}
-
 static void sandbox3d_draw_authoring_face_fill(
     sandbox3d_state* state,
     henka_viewport viewport,
@@ -8413,68 +8297,6 @@ static void sandbox3d_draw_authoring_face_fill(
             sandbox3d_viewport_local_to_framebuffer_point(viewport, points[corner_index + 1U]),
             color);
     }
-}
-
-static void sandbox3d_draw_authoring_surface_overlay(
-    sandbox3d_state* state,
-    henka_viewport viewport,
-    henka_transform transform,
-    const sandbox3d_authoring_object* authoring)
-{
-    const henka_authoring_mesh* mesh;
-    henka_authoring_mesh_desc desc;
-    /* The topology overlay must remain legible over gray showcase materials
-     * and the gray editor floor. These are authored-face region tints, not
-     * renderer-material replacements. Use a deliberate, high-contrast wash so
-     * a selected authored object reads as filled geometry before the cage is
-     * drawn; translucent low-contrast color made dense imported fixtures look
-     * like wire-only meshes in the editor. */
-    const henka_vec4 surface_colors[3] = {
-        {0.04f, 0.60f, 0.96f, 0.96f},
-        {0.02f, 0.88f, 0.54f, 0.94f},
-        {0.72f, 0.28f, 0.98f, 0.94f}};
-    size_t face_slot;
-
-    if (state == NULL || authoring == NULL)
-    {
-        return;
-    }
-    mesh = sandbox3d_authoring_object_get_mesh(authoring);
-    if (mesh == NULL)
-    {
-        return;
-    }
-    desc = henka_authoring_mesh_get_desc(mesh);
-    for (face_slot = 0U; face_slot < desc.max_faces; ++face_slot)
-    {
-        henka_authoring_face_id face_id;
-        const henka_authoring_face* face;
-
-        if (henka_authoring_mesh_get_face_id_at(mesh, face_slot, &face_id) != HENKA_SUCCESS ||
-            (face = henka_authoring_mesh_get_face(mesh, face_id)) == NULL)
-        {
-            continue;
-        }
-        sandbox3d_draw_authoring_face_fill(
-            state,
-            viewport,
-            transform,
-            authoring,
-            face_id,
-            surface_colors[face->material_region % 3U]);
-    }
-}
-
-static void sandbox3d_append_gizmo_handle(
-    sandbox3d_gizmo_model* model,
-    sandbox3d_gizmo_handle_model handle)
-{
-    if (model == NULL || model->handle_count >= SANDBOX3D_GIZMO_MAX_HANDLES)
-    {
-        return;
-    }
-
-    model->handles[model->handle_count++] = handle;
 }
 
 static bool sandbox3d_try_build_gizmo_model(henka_engine* engine, const sandbox3d_state* state, henka_gizmo_model* out_model)
@@ -8619,34 +8441,6 @@ static bool sandbox3d_draw_viewport_clipped_overlay_line(
                framebuffer_end,
                thickness,
                color) == HENKA_SUCCESS;
-}
-
-static henka_quat sandbox3d_get_axis_rotation(sandbox3d_gizmo_axis axis)
-{
-    switch (axis)
-    {
-        case SANDBOX3D_GIZMO_AXIS_Y:
-            return henka_quat_from_axis_angle((henka_vec3){0.0f, 0.0f, 1.0f}, HENKA_PI * 0.5f);
-        case SANDBOX3D_GIZMO_AXIS_Z:
-            return henka_quat_from_axis_angle((henka_vec3){0.0f, 1.0f, 0.0f}, -HENKA_PI * 0.5f);
-        case SANDBOX3D_GIZMO_AXIS_X:
-        default:
-            return henka_quat_identity();
-    }
-}
-
-static henka_quat sandbox3d_get_ring_rotation(sandbox3d_gizmo_axis axis)
-{
-    switch (axis)
-    {
-        case SANDBOX3D_GIZMO_AXIS_X:
-            return henka_quat_from_axis_angle((henka_vec3){0.0f, 1.0f, 0.0f}, HENKA_PI * 0.5f);
-        case SANDBOX3D_GIZMO_AXIS_Y:
-            return henka_quat_from_axis_angle((henka_vec3){1.0f, 0.0f, 0.0f}, HENKA_PI * 0.5f);
-        case SANDBOX3D_GIZMO_AXIS_Z:
-        default:
-            return henka_quat_identity();
-    }
 }
 
 static henka_vec4 sandbox3d_get_gizmo_color(
@@ -10451,71 +10245,6 @@ static bool sandbox3d_get_scene_framing_bounds(
     return false;
 }
 
-static bool sandbox3d_get_named_showcase_framing_bounds(
-    const sandbox3d_state* state,
-    const char* name_prefix,
-    henka_bounds* out_bounds)
-{
-    size_t entity_index;
-    size_t prefix_length;
-
-    if (state == NULL || state->scene == NULL || name_prefix == NULL || out_bounds == NULL)
-    {
-        return false;
-    }
-    prefix_length = strlen(name_prefix);
-    if (prefix_length == 0U)
-    {
-        return false;
-    }
-
-    for (entity_index = 0U;
-         entity_index < henka_scene_get_entity_count(state->scene);
-         ++entity_index)
-    {
-        henka_entity entity;
-        const char* name;
-        henka_transform transform;
-        henka_bounds bounds;
-
-        entity = henka_scene_get_entity_at_index(state->scene, entity_index);
-        if (entity == HENKA_INVALID_ENTITY ||
-            !henka_scene_is_entity_visible(state->scene, entity) ||
-            henka_scene_is_entity_helper(state->scene, entity))
-        {
-            continue;
-        }
-        name = henka_scene_get_entity_name(state->scene, entity);
-        if (name == NULL || strncmp(name, name_prefix, prefix_length) != 0)
-        {
-            continue;
-        }
-        if (henka_scene_get_entity_world_bounds(state->scene, entity, &bounds) != HENKA_SUCCESS)
-        {
-            if (henka_scene_get_entity_transform(state->scene, entity, &transform) != HENKA_SUCCESS ||
-                !sandbox3d_vec3_is_finite(transform.position) ||
-                !sandbox3d_vec3_is_finite(transform.scale))
-            {
-                return false;
-            }
-            bounds.center = transform.position;
-            bounds.extents = (henka_vec3){
-                fmaxf(0.25f, fminf(100.0f, fabsf(transform.scale.x) * 0.75f)),
-                fmaxf(0.25f, fminf(100.0f, fabsf(transform.scale.y) * 0.75f)),
-                fmaxf(0.25f, fminf(100.0f, fabsf(transform.scale.z) * 0.75f))};
-        }
-        if (!sandbox3d_vec3_is_finite(bounds.center) ||
-            !sandbox3d_vec3_is_finite(bounds.extents) ||
-            bounds.extents.x < 0.0f || bounds.extents.y < 0.0f || bounds.extents.z < 0.0f)
-        {
-            return false;
-        }
-        *out_bounds = bounds;
-        return true;
-    }
-    return false;
-}
-
 static bool sandbox3d_collect_named_showcase_capture_bounds(
     const sandbox3d_state* state,
     const char* name_prefix,
@@ -11288,12 +11017,12 @@ static void sandbox3d_report_realism_reference_capture_ready(
     const char* capture_probe_blend_prefix;
     const char* capture_probe_blend_active;
     char capture_temporal_details[256];
-    char capture_ibl_ordinary_details[512];
+    char capture_ibl_ordinary_details[1152];
     const char* capture_normal_map_details;
     const char* capture_color_space_details;
     const char* capture_energy_details;
     const char* capture_ibl_control;
-    char capture_ibl_details[1024];
+    char capture_ibl_details[2304];
     const char* capture_shadow_details;
     float capture_exposure_stops;
     float ordinary_lod;
@@ -13174,27 +12903,6 @@ static bool sandbox3d_is_drag_target_valid(const sandbox3d_state* state, henka_e
         !henka_scene_is_entity_transform_locked(state->scene, entity);
 }
 
-static henka_entity sandbox3d_get_first_selectable_entity(const sandbox3d_state* state)
-{
-    size_t index;
-
-    if (state == NULL || state->scene == NULL)
-    {
-        return HENKA_INVALID_ENTITY;
-    }
-
-    for (index = 0U; index < henka_scene_get_entity_count(state->scene); ++index)
-    {
-        henka_entity entity = henka_scene_get_entity_at_index(state->scene, index);
-        if (sandbox3d_is_selectable_entity(state, entity))
-        {
-            return entity;
-        }
-    }
-
-    return HENKA_INVALID_ENTITY;
-}
-
 static bool sandbox3d_is_selectable_entity(const sandbox3d_state* state, henka_entity entity)
 {
     return state != NULL &&
@@ -13228,34 +12936,6 @@ static bool sandbox3d_scene_hierarchy_includes_entity(
     return state != NULL && state->scene == scene &&
         sandbox3d_is_selectable_entity(state, entity) &&
         sandbox3d_is_logical_scene_object(state, entity);
-}
-
-static const char* sandbox3d_get_descriptor_role_label(const sandbox3d_object_descriptor* descriptor)
-{
-    if (descriptor == NULL)
-    {
-        return "Object";
-    }
-
-    switch (descriptor->kind)
-    {
-        case SANDBOX3D_OBJECT_GROUND:
-            return "Ground";
-        case SANDBOX3D_OBJECT_TEXTURED_CUBE:
-            return "Textured";
-        case SANDBOX3D_OBJECT_COLORED_CUBE:
-            return "Colored";
-        case SANDBOX3D_OBJECT_OBJ_MARKER:
-            return "OBJ";
-        case SANDBOX3D_OBJECT_MISSING_TEXTURE:
-            return "Fallback";
-        case SANDBOX3D_OBJECT_MISSING_MODEL:
-            return "Fallback";
-        case SANDBOX3D_OBJECT_DEBUG_GRID:
-            return "Grid";
-        default:
-            return "Object";
-    }
 }
 
 static const char* sandbox3d_safe_entity_name(const sandbox3d_state* state, henka_entity entity, const char* fallback_name)
@@ -24651,7 +24331,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
                 state,
                 "started",
                 selected_entity,
-                state->gizmo.drag.active_axis,
+                (sandbox3d_gizmo_axis)state->gizmo.drag.active_axis,
                 state->gizmo.active_handle_type,
                 state->gizmo.drag.drag_start_transform.scale,
                 true);
@@ -25043,7 +24723,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                 sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
                 sandbox3d_record_drag_result(state, "Move drag updated object");
                 sandbox3d_record_success_result(state, "Move drag updated %s", entity_name);
-                sandbox3d_set_statusf(state, false, false, "Moving %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
+                sandbox3d_set_statusf(state, false, false, "Moving %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
             }
             else
             {
@@ -25063,7 +24743,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                 sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
                 sandbox3d_record_drag_result(state, "Rotate drag updated object");
                 sandbox3d_record_success_result(state, "Rotate drag updated %s", entity_name);
-                sandbox3d_set_statusf(state, false, false, "Rotating %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
+                sandbox3d_set_statusf(state, false, false, "Rotating %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
             }
             else
             {
@@ -25089,7 +24769,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                     false,
                     "Scaling %s on %s.",
                     entity_name,
-                    sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
+                    sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
             }
             else
             {
@@ -25104,68 +24784,6 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
         default:
             break;
     }
-}
-
-static void sandbox3d_print_selected_object_info(const sandbox3d_state* state)
-{
-    char material_summary[128];
-    bool visible;
-    const sandbox3d_object_descriptor* descriptor;
-    henka_entity entity;
-    henka_interaction_desc interaction;
-    henka_material material;
-    henka_transform transform;
-
-    if (state == NULL || state->scene == NULL)
-    {
-        return;
-    }
-
-    entity = sandbox3d_get_real_selected_entity(state);
-    descriptor = sandbox3d_get_selected_descriptor(state);
-    if (entity == HENKA_INVALID_ENTITY)
-    {
-        printf("No sandbox object is currently selected.\n");
-        fflush(stdout);
-        return;
-    }
-
-    if (henka_scene_get_entity_transform(state->scene, entity, &transform) != HENKA_SUCCESS)
-    {
-        printf("Selected object info could not be read.\n");
-        fflush(stdout);
-        return;
-    }
-
-    visible = henka_scene_is_entity_visible(state->scene, entity);
-    if (henka_scene_get_entity_material(state->scene, entity, &material) != HENKA_SUCCESS)
-    {
-        material = henka_material_default();
-    }
-    if (henka_material_describe(&material, material_summary, sizeof(material_summary)) != HENKA_SUCCESS)
-    {
-        snprintf(material_summary, sizeof(material_summary), "%s", descriptor != NULL ? descriptor->material_summary : "(unavailable)");
-    }
-    if (henka_scene_get_entity_interaction(state->scene, entity, &interaction) != HENKA_SUCCESS)
-    {
-        interaction = (henka_interaction_desc){false, 0.0f, NULL};
-    }
-
-    printf("Object Info\n");
-    printf("  Name: %s\n", sandbox3d_safe_entity_name(state, entity, "Object"));
-    printf("  Entity: %u\n", (unsigned int)entity);
-    printf("  Tag: %s\n", henka_scene_get_entity_tag(state->scene, entity) != NULL ? henka_scene_get_entity_tag(state->scene, entity) : "(none)");
-    printf("  Visible: %s\n", visible ? "Yes" : "No");
-    printf("  Position: %.2f %.2f %.2f\n", transform.position.x, transform.position.y, transform.position.z);
-    printf("  Rotation: %.2f %.2f %.2f %.2f\n", transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w);
-    printf("  Scale: %.2f %.2f %.2f\n", transform.scale.x, transform.scale.y, transform.scale.z);
-    printf("  Demonstrates: %s\n", descriptor != NULL ? descriptor->short_explanation : "General scene entity authoring");
-    printf("  Detail: %s\n", descriptor != NULL ? descriptor->developer_detail : "Scene-owned entity");
-    printf("  Mesh: %s\n", descriptor != NULL ? descriptor->mesh_summary : "Scene mesh reference");
-    printf("  Material: %s\n", material_summary);
-    printf("  Texture: %s\n", descriptor != NULL ? descriptor->texture_summary : "Material texture state");
-    printf("  Interaction: %s\n", interaction.enabled ? (interaction.prompt != NULL ? interaction.prompt : "Available") : "Disabled");
-    fflush(stdout);
 }
 
 static henka_ui_rect* sandbox3d_get_panel_rect_slot(
@@ -26751,7 +26369,6 @@ static void sandbox3d_draw_status_block(
     bool compact)
 {
     char layout_row[48];
-    const sandbox3d_object_descriptor* descriptor;
     const char* status_text;
 
     if (state == NULL || state->ui == NULL)
@@ -26760,7 +26377,6 @@ static void sandbox3d_draw_status_block(
     }
 
     status_text = state->status_message[0] != '\0' ? state->status_message : "Ready.";
-    descriptor = sandbox3d_get_selected_descriptor(state);
 
     henka_ui_status_chip(
         state->ui,
@@ -28320,16 +27936,10 @@ static void sandbox3d_draw_controls_panel(
     bool grid_visible;
     bool inspect_mode;
     sandbox3d_layout_mode layout_mode;
-    float button_width;
-    float camera_button_width;
-    float half_button_width;
     int controls_page;
     bool scene_panel_visible;
-    float third_button_width;
 
     float x_left;
-    float x_middle;
-    float x_right;
     float y;
     henka_ui_rect panel_bounds;
 
@@ -28348,12 +27958,6 @@ static void sandbox3d_draw_controls_panel(
         state->paging.controls_page);
     state->paging.controls_page = controls_page;
     x_left = panel_bounds.x + 14.0f;
-    half_button_width = (panel_bounds.width - 38.0f) * 0.5f;
-    x_middle = x_left + half_button_width + 10.0f;
-    third_button_width = (panel_bounds.width - 36.0f) / 3.0f;
-    x_right = x_left + third_button_width * 2.0f + 8.0f;
-    button_width = (panel_bounds.width - 36.0f) / 3.0f;
-    camera_button_width = (panel_bounds.width - 40.0f) / 4.0f;
     scene_panel_visible = state->workspace.scene_objects_panel_visible;
     details_panel_visible = state->workspace.object_details_panel_visible;
     grid_visible = henka_scene_is_entity_visible(state->scene, state->grid_entity);
@@ -34148,7 +33752,7 @@ static void sandbox3d_draw_object_details_panel(
     char description_wrapped[512];
     char detail_wrapped[512];
     char focus_action_id[64];
-    char interaction_text[64];
+    char interaction_text[128];
     char lock_action_id[64];
     char lock_action_label[32];
     char prefab_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
@@ -34179,7 +33783,6 @@ static void sandbox3d_draw_object_details_panel(
     henka_ui_flow_desc flow_desc;
     henka_ui_rect panel_bounds;
     henka_ui_rect row;
-    henka_ui_rect scene_action_row;
     sandbox3d_editor_details_scene_actions_layout scene_actions_layout = {0};
     bool scene_document_controls_visible;
     unsigned char details_display_order[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
@@ -34242,7 +33845,6 @@ static void sandbox3d_draw_object_details_panel(
             layout,
             &scene_actions_layout) == HENKA_SUCCESS &&
         scene_actions_layout.visible;
-    scene_action_row = scene_actions_layout.action_row;
     if (state->game_authoring != NULL)
     {
         sandbox3d_draw_game_authoring_scene_controls(
@@ -35789,7 +35391,7 @@ details_group_materials:
                      ++texture_slot_index)
                 {
                     sandbox3d_texture_slot_display slot_display;
-                    char slot_value[160];
+                    char slot_value[192];
                     char choose_id[64];
                     char clear_id[64];
                     char restore_id[64];
@@ -36246,7 +35848,6 @@ details_group_authoring:
             const sandbox3d_authoring_selection_mode selection_mode =
                 sandbox3d_authoring_object_get_selection_mode(state->authoring_object);
             bool topology_controls_prioritized = false;
-            bool connected_selection_prioritized = false;
             bool selection_tools_prioritized = false;
             bool move_controls_prioritized = false;
             bool native_optical_controls_drawn = false;
@@ -38604,7 +38205,6 @@ details_group_authoring:
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 290.0f)
             {
-                connected_selection_prioritized = true;
                 if (sandbox3d_ui_geometry_report_changed(
                         &state->native_authoring_connected_selection_reports[0],
                         entity,
@@ -39853,7 +39453,6 @@ details_group_authoring:
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 290.0f)
             {
-                connected_selection_prioritized = true;
                 if (sandbox3d_ui_geometry_report_changed(
                         &state->native_authoring_connected_selection_reports[1],
                         entity,
@@ -43213,7 +42812,7 @@ static void sandbox3d_draw_utility_panel(
     int framebuffer_height)
 {
     char package_text[48];
-    char row_value[96];
+    char row_value[384];
     char binding_text[96];
     char binding_text_secondary[96];
     char binding_text_tertiary[96];
@@ -48623,8 +48222,13 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
         result = sandbox3d_get_settings_path(engine, &settings_path);
         if (result == HENKA_SUCCESS)
         {
+#if defined(_MSC_VER)
             settings_file = NULL;
             if (fopen_s(&settings_file, settings_path, "r") == 0 && settings_file != NULL)
+#else
+            settings_file = fopen(settings_path, "r");
+            if (settings_file != NULL)
+#endif
             {
                 state->settings_file_found = true;
                 fclose(settings_file);
@@ -49444,7 +49048,7 @@ static henka_result sandbox3d_run_residency_stress(
             return result;
         ktx_processed += processed_now;
         if (ktx_processed == 0U)
-            Sleep(1U);
+            sandbox3d_idle_wait();
     }
     if (ktx_processed != 1U)
         return HENKA_ERROR_UNKNOWN;
@@ -49743,7 +49347,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             break;
         }
 #if defined(_WIN32)
-        Sleep(1U);
+        sandbox3d_idle_wait();
 #endif
     }
     if (!camera_window_ready)
@@ -49784,7 +49388,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             break;
         }
 #if defined(_WIN32)
-        Sleep(1U);
+        sandbox3d_idle_wait();
 #endif
     }
     if (!crossed)
@@ -49889,7 +49493,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             break;
         }
 #if defined(_WIN32)
-        Sleep(1U);
+        sandbox3d_idle_wait();
 #endif
     }
     if (!diagonal_crossed || region_state.revision != 1U || region_state.generation != 1U)
@@ -49963,7 +49567,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             break;
         }
 #if defined(_WIN32)
-        Sleep(1U);
+        sandbox3d_idle_wait();
 #endif
     }
     if (!return_region_ready)
@@ -50015,7 +49619,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
 #if defined(_WIN32)
         if (!collision_returned)
         {
-            Sleep(1U);
+            sandbox3d_idle_wait();
         }
 #endif
     }
@@ -50049,7 +49653,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             stream_stats.completion_count == 0U)
         {
 #if defined(_WIN32)
-            Sleep(1U);
+            sandbox3d_idle_wait();
 #endif
             continue;
         }
@@ -50058,7 +49662,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             return HENKA_ERROR_UNKNOWN;
         }
 #if defined(_WIN32)
-        Sleep(1U);
+        sandbox3d_idle_wait();
 #endif
     }
     henka_terrain_streamer_get_stats(state->terrain_streamer, &stream_stats);
@@ -51855,7 +51459,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                 false,
                 false,
                 "Gizmo drag completed on %s axis.",
-                sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
+                sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
             sandbox3d_clear_gizmo_drag(state, false);
         }
 

@@ -613,8 +613,10 @@ henka_result henka_terrain_world_get_stats(
         }
     }
     cpu_bytes = (uint64_t)sizeof(*world);
-    if (world->desc.max_resident_regions > UINT64_MAX / sizeof(*world->regions) ||
-        world->desc.max_resident_chunks > UINT64_MAX / sizeof(*world->chunks) ||
+    if ((world->desc.max_resident_regions != 0U &&
+         sizeof(*world->regions) > UINT64_MAX / world->desc.max_resident_regions) ||
+        (world->desc.max_resident_chunks != 0U &&
+         sizeof(*world->chunks) > UINT64_MAX / world->desc.max_resident_chunks) ||
         cpu_bytes > UINT64_MAX -
             (uint64_t)world->desc.max_resident_regions * sizeof(*world->regions) ||
         cpu_bytes + (uint64_t)world->desc.max_resident_regions * sizeof(*world->regions) >

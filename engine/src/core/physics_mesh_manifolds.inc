@@ -70,12 +70,12 @@ static henka_result physics_mesh_box_group(const henka_physics_body_state* body,
         for (size_t j=0;j<3U;++j) p[j]=world_triangle[i][j]-box->center[j];
         physics_obb_local(box,p,triangle[i]);
     }
-    if (!physics_mesh_local_overlap(triangle,box->half)) return HENKA_SUCCESS;
+    if (!physics_mesh_local_overlap((const double (*)[3])triangle,box->half)) return HENKA_SUCCESS;
     const physics_ccd_shape shape={{0,0,0},{box->half[0],box->half[1],box->half[2]},0,{0,0,0}};
     const double delta[3]={0,0,0};
     bool hit;
     double fraction,normal[3],point[3],penetration;
-    const henka_result cast=physics_ccd_box_triangle(&shape,triangle,delta,
+    const henka_result cast=physics_ccd_box_triangle(&shape,(const double (*)[3])triangle,delta,
         PHYSICS_MESH_CONTACT_SKIN,&hit,&fraction,normal,point,&penetration);
     if (cast!=HENKA_SUCCESS || !hit) return cast;
     double world_normal[3],world_point[3];
@@ -92,7 +92,7 @@ static henka_result physics_mesh_box_group(const henka_physics_body_state* body,
     if (built!=HENKA_SUCCESS) return built;
     /* Edge-edge SAT axes retain the exact existing witness. A triangle
      * face-normal contact can use its whole clipped region. */
-    if (physics_mesh_face_aligned(triangle,normal))
+    if (physics_mesh_face_aligned((const double (*)[3])triangle,normal))
     {
         double polygon[PHYSICS_MESH_CLIP_VERTICES][3];
         memcpy(polygon,triangle,sizeof(triangle));
@@ -196,7 +196,7 @@ static henka_result physics_mesh_redundant_sphere_edge(const henka_physics_body_
     const double delta[3]={0,0,0};
     bool hit;
     double fraction,n[3],p[3],penetration;
-    const henka_result cast=physics_ccd_round_triangle(shape,other,delta,
+    const henka_result cast=physics_ccd_round_triangle(shape,(const double (*)[3])other,delta,
         PHYSICS_MESH_CONTACT_SKIN,&hit,&fraction,n,p,&penetration);
     if (cast!=HENKA_SUCCESS || !hit) return cast;
     if (fabs(physics_ccd_dot(face,n))<1-1e-12) return HENKA_SUCCESS;
@@ -286,8 +286,8 @@ static henka_result physics_mesh_contact_groups(const henka_physics_body_state* 
             if (!henka_physics_triangle_mesh_world_triangle(mesh,t,triangle))
                 return HENKA_ERROR_NUMERIC_RANGE;
             const henka_result r=is_box?
-                physics_mesh_box_group(&child,mesh,&box,triangle,reverse,groups):
-                physics_mesh_round_group(&child,mesh,&round,triangle,reverse,t,budget,suppress_seams,groups);
+                physics_mesh_box_group(&child,mesh,&box,(const double (*)[3])triangle,reverse,groups):
+                physics_mesh_round_group(&child,mesh,&round,(const double (*)[3])triangle,reverse,t,budget,suppress_seams,groups);
             if (r!=HENKA_SUCCESS) return r;
         }
     }

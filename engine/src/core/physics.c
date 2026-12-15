@@ -258,19 +258,6 @@ static bool henka_physics_try_add_vec3(henka_vec3 left, henka_vec3 right, henka_
     return true;
 }
 
-static float henka_physics_clamp(float value, float minimum, float maximum)
-{
-    if (value < minimum)
-    {
-        return minimum;
-    }
-    if (value > maximum)
-    {
-        return maximum;
-    }
-    return value;
-}
-
 static float henka_physics_abs(float value)
 {
     return value < 0.0f ? -value : value;
@@ -2091,7 +2078,7 @@ static henka_physics_contact_status henka_physics_box_triangle_mesh(
         {
             return HENKA_PHYSICS_CONTACT_NUMERIC_FAILURE;
         }
-        status = henka_physics_box_triangle(center, extents, triangle, &candidate);
+        status = henka_physics_box_triangle(center, extents, (const double (*)[3])triangle, &candidate);
         if (status == HENKA_PHYSICS_CONTACT_NUMERIC_FAILURE)
         {
             return status;
@@ -2430,7 +2417,7 @@ static henka_physics_contact_status henka_physics_capsule_triangle_mesh(
             !henka_physics_closest_segment_triangle(
                 segment_start,
                 segment_end,
-                triangle,
+                (const double (*)[3])triangle,
                 &segment_x,
                 &segment_y,
                 &segment_z,
@@ -3295,8 +3282,8 @@ static henka_result physics_ccd_mesh(const henka_physics_body_state* body,
                 return HENKA_ERROR_NUMERIC_RANGE;
         bool found;double f,normal[3],point[3],penetration;
         const henka_result r=shape->radius>0?
-            physics_ccd_round_triangle(shape,triangle,delta,skin,&found,&f,normal,point,&penetration):
-            physics_ccd_box_triangle(shape,triangle,delta,skin,&found,&f,normal,point,&penetration);
+            physics_ccd_round_triangle(shape,(const double (*)[3])triangle,delta,skin,&found,&f,normal,point,&penetration):
+            physics_ccd_box_triangle(shape,(const double (*)[3])triangle,delta,skin,&found,&f,normal,point,&penetration);
         if (r!=HENKA_SUCCESS) return r;
         if (!found) continue;
         const double inward=physics_ccd_dot(normal,shape->velocity);

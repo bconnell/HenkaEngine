@@ -286,7 +286,7 @@ static henka_result physics_obb_mesh_cast(const henka_physics_body_state* body,c
             physics_obb_local(box,p,triangle[j]);
         }
         bool found;double f,n[3],p[3],penetration;
-        const henka_result r=physics_ccd_box_triangle(&local,triangle,delta,duration==0?1e-5:0,
+        const henka_result r=physics_ccd_box_triangle(&local,(const double (*)[3])triangle,delta,duration==0?1e-5:0,
             &found,&f,n,p,&penetration);
         if (r!=HENKA_SUCCESS) return r;
         if (!found) continue;

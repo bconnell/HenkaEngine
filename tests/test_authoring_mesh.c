@@ -504,7 +504,7 @@ static int test_topology_and_evaluation(void)
     henka_authoring_mesh_counts counts;
     henka_authoring_render_vertex render_vertices[8];
     uint32_t indices[12];
-    henka_authoring_render_data render = {render_vertices, 8U, 0U, indices, 12U, 0U};
+    henka_authoring_render_data render = {render_vertices, 8U, 0U, indices, 12U, 0U, NULL, 0U, 0U};
     henka_authoring_face_id first_face_id;
     henka_authoring_face_id second_face_id;
     henka_authoring_edge_id shared_edge = HENKA_AUTHORING_INVALID_ID;
@@ -670,7 +670,7 @@ static int test_face_move_rejects_adjacent_face_collapse(void)
     henka_authoring_mesh_desc desc;
     henka_authoring_render_vertex* render_vertices = NULL;
     uint32_t* render_indices = NULL;
-    henka_authoring_render_data render = {NULL, 0U, 0U, NULL, 0U, 0U};
+    henka_authoring_render_data render = {NULL, 0U, 0U, NULL, 0U, 0U, NULL, 0U, 0U};
     henka_authoring_vertex_id* selected_vertices = NULL;
     henka_authoring_vertex_id fixture_vertices[8];
     henka_authoring_face_id fixture_faces[3];
@@ -972,9 +972,9 @@ static int test_evaluation_failure_clears_output_counts(void)
     henka_authoring_render_vertex vertices[4];
     uint32_t indices[6];
     henka_authoring_render_data render = {
-        vertices, 4U, 91U, indices, 6U, 73U};
+        vertices, 4U, 91U, indices, 6U, 73U, NULL, 0U, 0U};
     henka_authoring_render_data undersized = {
-        vertices, 1U, 17U, indices, 1U, 29U};
+        vertices, 1U, 17U, indices, 1U, 29U, NULL, 0U, 0U};
     int result = 0;
 
     if (henka_authoring_mesh_create_plane(&desc, 2.0f, 2.0f, &mesh) != HENKA_SUCCESS)
@@ -1520,11 +1520,7 @@ static int test_history_and_persistence(void)
     {
         goto cleanup;
     }
-    corrupt = NULL;
-    if (fopen_s(&corrupt, path, "wb") != 0)
-    {
-        corrupt = NULL;
-    }
+    corrupt = test_open_file(path, "wb");
     corrupt_ok = corrupt != NULL && fwrite("bad", 3U, 1U, corrupt) == 1U;
     if (corrupt != NULL && fclose(corrupt) != 0)
     {
@@ -1532,10 +1528,6 @@ static int test_history_and_persistence(void)
     }
     if (!corrupt_ok)
     {
-        if (corrupt != NULL)
-        {
-            fclose(corrupt);
-        }
         goto cleanup;
     }
     if (henka_authoring_mesh_set_vertex_uv(mesh, ids[0], (henka_vec2){8.0f, 8.0f}) != HENKA_SUCCESS ||
@@ -3845,7 +3837,7 @@ static int test_authoring_operations_above_32_corners(void)
         0U,
         rendered_indices,
         (CORNER_COUNT - 2) * 3,
-        0U};
+        0U, NULL, 0U, 0U};
     unsigned char header[8] = {0U};
     FILE* file = NULL;
     henka_result operation_result;
@@ -8619,7 +8611,7 @@ static int test_modeling_material_region_and_uv_continuity(void)
     henka_authoring_render_vertex render_vertices[24];
     uint32_t render_indices[36];
     henka_authoring_render_data render =
-        {render_vertices, 24U, 0U, render_indices, 36U, 0U};
+        {render_vertices, 24U, 0U, render_indices, 36U, 0U, NULL, 0U, 0U};
     henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
     size_t index;
     int result = 0;
@@ -17510,6 +17502,7 @@ int main(void)
         test_interior_vertex_batch_extrude_operation() &&
         test_connected_interior_vertex_region_extrude_operation() &&
         test_loose_vertex_extrude_operation() &&
+        test_loose_vertex_batch_extrude_operation() &&
         test_boundary_vertex_batch_extrude_operation() &&
         test_vertex_extrude_boundary_fan_operation() &&
         test_vertex_extrude_supports_configured_large_face() &&

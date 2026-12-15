@@ -176,6 +176,21 @@ void henka_test_persistence(void)
     HENKA_TEST_ASSERT(henka_settings_get_int(settings, "missing_int", 7) == 7);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_settings_get_float(settings, "missing_float", 1.5f), 1.5f, 0.0001f);
     HENKA_TEST_ASSERT(henka_settings_get_bool(settings, "missing_bool", true) == true);
+    {
+        static const char* const accepted[] = {"TrUe", "YES", "oN", "1", "FaLsE", "NO", "oFf", "0"};
+        size_t index;
+        for (index = 0U; index < sizeof(accepted) / sizeof(accepted[0]); ++index)
+        {
+            const bool expected = index < 4U;
+            HENKA_TEST_ASSERT(henka_settings_set_string(settings, "bool_alias", accepted[index]) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_settings_get_bool(settings, "bool_alias", !expected) == expected);
+        }
+        HENKA_TEST_ASSERT(henka_settings_set_string(settings, "bool_alias", "invalid") == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_get_bool(settings, "bool_alias", true));
+        HENKA_TEST_ASSERT(!henka_settings_get_bool(settings, "bool_alias", false));
+        HENKA_TEST_ASSERT(henka_settings_remove(settings, "bool_alias") == HENKA_SUCCESS);
+    }
+
 
     HENKA_TEST_ASSERT(henka_settings_set_string(settings, "grid_visible", "true") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_set_int(settings, "window_width", 1280) == HENKA_SUCCESS);
@@ -266,7 +281,7 @@ void henka_test_persistence(void)
         0.0001f);
 
     file = NULL;
-    HENKA_TEST_ASSERT(fopen_s(&file, "build/test_tmp/persistence_roundtrip.settings.henka-tmp", "rb") != 0);
+    HENKA_TEST_ASSERT(henka_test_file_is_absent("build/test_tmp/persistence_roundtrip.settings.henka-tmp"));
     HENKA_TEST_ASSERT(file == NULL);
 
     HENKA_TEST_ASSERT(henka_settings_create(&reloaded) == HENKA_SUCCESS);

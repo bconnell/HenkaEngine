@@ -1477,12 +1477,16 @@ static bool henka_prefab_load_entry(
          * authority.  A cold load still fails closed unless the caller supplies
          * the shader required to construct the source material. */
         if (henka_assets_get_material_asset_for_path(
-                asset_manager, path, &asset) != HENKA_SUCCESS &&
-            (inline_material_shader == NULL ||
-             henka_assets_load_gltf_material_asset(
-                 asset_manager, path, inline_material_shader, &asset) != HENKA_SUCCESS))
+                asset_manager, path, &asset) != HENKA_SUCCESS)
         {
-            return false;
+            henka_material_asset* loaded = NULL;
+            if (inline_material_shader == NULL ||
+                henka_assets_load_gltf_material_asset(
+                    asset_manager, path, inline_material_shader, &loaded) != HENKA_SUCCESS)
+            {
+                return false;
+            }
+            asset = loaded;
         }
         if (asset == NULL ||
             henka_assets_get_material_asset_material(asset, &entry->material) != HENKA_SUCCESS ||

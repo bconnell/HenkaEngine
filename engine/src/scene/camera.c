@@ -1,6 +1,7 @@
 #include <henka/camera.h>
 
 #include <math.h>
+#include <stddef.h>
 
 #include <henka/core.h>
 #if !defined(HENKA_RUNTIME_HEADLESS)

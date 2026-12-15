@@ -2163,7 +2163,7 @@ static henka_result henka_hks_parse_statement(henka_hks_parser* parser)
             return result;
         }
         loop = &parser->loops[parser->loop_depth++];
-        *loop = (henka_hks_loop_context){condition_start, condition_start, 0U, {{0}}};
+        *loop = (henka_hks_loop_context){condition_start, condition_start, 0U, {0}};
         result = henka_hks_parse_statement(parser);
         if (result != HENKA_SUCCESS)
         {
@@ -2292,7 +2292,7 @@ static henka_result henka_hks_parse_statement(henka_hks_parser* parser)
         }
         body_start = parser->program->bytecode_count;
         loop = &parser->loops[parser->loop_depth++];
-        *loop = (henka_hks_loop_context){condition_start, increment_start, 0U, {{0}}};
+        *loop = (henka_hks_loop_context){condition_start, increment_start, 0U, {0}};
         result = henka_hks_parse_statement(parser);
         if (result != HENKA_SUCCESS)
         {
@@ -2781,20 +2781,11 @@ henka_result henka_hks_compile(
         return result;
     }
     parser = (henka_hks_parser){
-        source,
-        tokens,
-        token_count,
-        0U,
-        0U,
-        0U,
-        {{0}},
-        program,
-        out_diagnostic,
-        false,
-        0U,
-        0U,
-        0U,
-        {{0}}};
+        .source = source,
+        .tokens = tokens,
+        .token_count = token_count,
+        .program = program,
+        .diagnostic = out_diagnostic};
     result = henka_hks_parse_program(&parser);
     henka_free(tokens);
     if (result != HENKA_SUCCESS)
@@ -3330,10 +3321,10 @@ henka_hks_execution_result henka_hks_execute_with_context(
                     }
                     arguments[0] = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_EVENT_ID,
-                        {.event_id = (uint32_t)value.as.i32}};
+                        {.event_id = (uint32_t)value.as.i32}, false};
                     arguments[1] = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = context->entity_id}};
+                        {.entity = context->entity_id}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_EVENTS_EMIT,
@@ -3391,7 +3382,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                     state_key = (uint32_t)value.as.i32;
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_STATE_KEY,
-                        {.state_key = state_key}};
+                        {.state_key = state_key}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         get_i32
@@ -3465,14 +3456,14 @@ henka_hks_execution_result henka_hks_execute_with_context(
                     }
                     arguments[0] = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_STATE_KEY,
-                        {.state_key = (uint32_t)right.as.i32}};
+                        {.state_key = (uint32_t)right.as.i32}, false};
                     arguments[1] = set_i32
                         ? (henka_script_api_value){
                             HENKA_SCRIPT_API_VALUE_I32,
-                            {.i32 = value.as.i32}}
+                            {.i32 = value.as.i32}, false}
                         : (henka_script_api_value){
                             HENKA_SCRIPT_API_VALUE_BOOL,
-                            {.boolean = value.as.boolean}};
+                            {.boolean = value.as.boolean}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         set_i32
@@ -3528,7 +3519,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                     }
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = value.as.entity}};
+                        {.entity = value.as.entity}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_ENTITY_IS_VALID,
@@ -3609,7 +3600,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                         }
                         arguments[0] = (henka_script_api_value){
                             HENKA_SCRIPT_API_VALUE_ENTITY,
-                            {.entity = value.as.entity}};
+                            {.entity = value.as.entity}, false};
                     }
                     else
                     {
@@ -3637,7 +3628,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                         }
                         arguments[0] = (henka_script_api_value){
                             HENKA_SCRIPT_API_VALUE_ENTITY,
-                            {.entity = entity_value.as.entity}};
+                            {.entity = entity_value.as.entity}, false};
                         switch (instruction->opcode)
                         {
                             case HENKA_HKS_OPCODE_AUDIO_SET_GAIN:
@@ -3648,7 +3639,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                                 }
                                 arguments[1] = (henka_script_api_value){
                                     HENKA_SCRIPT_API_VALUE_FLOAT32,
-                                    {.f32 = value.as.f32}};
+                                    {.f32 = value.as.f32}, false};
                                 break;
                             case HENKA_HKS_OPCODE_AUDIO_SET_LOOPING:
                             case HENKA_HKS_OPCODE_AUDIO_SET_SPATIAL:
@@ -3658,7 +3649,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                                 }
                                 arguments[1] = (henka_script_api_value){
                                     HENKA_SCRIPT_API_VALUE_BOOL,
-                                    {.boolean = value.as.boolean}};
+                                    {.boolean = value.as.boolean}, false};
                                 break;
                             case HENKA_HKS_OPCODE_AUDIO_SET_BUS:
                             case HENKA_HKS_OPCODE_AUDIO_SEEK:
@@ -3668,7 +3659,7 @@ henka_hks_execution_result henka_hks_execute_with_context(
                                 }
                                 arguments[1] = (henka_script_api_value){
                                     HENKA_SCRIPT_API_VALUE_I32,
-                                    {.i32 = value.as.i32}};
+                                    {.i32 = value.as.i32}, false};
                                 break;
                             default:
                                 goto audio_host_argument_error;
@@ -3757,7 +3748,7 @@ audio_host_argument_error:
                     }
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = value.as.entity}};
+                        {.entity = value.as.entity}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_AUDIO_IS_PLAYING,
@@ -3853,7 +3844,7 @@ audio_host_argument_error:
                     }
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ACTION_ID,
-                        {.action_id = action_id}};
+                        {.action_id = action_id}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_INPUT_IS_ACTION_DOWN,
@@ -3917,7 +3908,7 @@ audio_host_argument_error:
                     }
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = value.as.entity}};
+                        {.entity = value.as.entity}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_INTERACTION_TRY,
@@ -3982,7 +3973,7 @@ audio_host_argument_error:
                     }
                     argument = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = value.as.entity}};
+                        {.entity = value.as.entity}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         HENKA_SCRIPT_API_TRANSFORM_GET_POSITION,
@@ -4054,10 +4045,10 @@ audio_host_argument_error:
                     }
                     arguments[0] = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_ENTITY,
-                        {.entity = left.as.entity}};
+                        {.entity = left.as.entity}, false};
                     arguments[1] = (henka_script_api_value){
                         HENKA_SCRIPT_API_VALUE_VEC3,
-                        {.vec3 = right.as.vec3}};
+                        {.vec3 = right.as.vec3}, false};
                     host_result = henka_script_host_invoke(
                         context->host,
                         api_id,

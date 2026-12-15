@@ -1319,19 +1319,6 @@ static bool henka_scene_document_id_is_used(
     return false;
 }
 
-static henka_result henka_scene_document_allocate_id(
-    henka_scene_document_storage* storage,
-    henka_scene_document_id* out_id)
-{
-    if (storage == NULL || out_id == NULL || storage->next_id == 0U)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-    *out_id = storage->next_id;
-    storage->next_id = storage->next_id == UINT64_MAX ? 0U : storage->next_id + 1U;
-    return HENKA_SUCCESS;
-}
-
 henka_result henka_scene_document_create(henka_scene_document** out_document)
 {
     henka_scene_document* document;

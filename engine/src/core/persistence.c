@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <henka/persistence.h>
 #include "persistence_stream.h"
 #include "checked.h"
@@ -1469,25 +1473,10 @@ float henka_settings_get_float(const henka_settings* settings, const char* key, 
 
 bool henka_settings_get_bool(const henka_settings* settings, const char* key, bool default_value)
 {
-    const char* value;
+    bool parsed;
+    const char* value = henka_settings_get_string(settings, key, NULL);
 
-    value = henka_settings_get_string(settings, key, NULL);
-    if (value == NULL)
-    {
-        return default_value;
-    }
-
-    if (_stricmp(value, "true") == 0 || strcmp(value, "1") == 0 || _stricmp(value, "yes") == 0 || _stricmp(value, "on") == 0)
-    {
-        return true;
-    }
-
-    if (_stricmp(value, "false") == 0 || strcmp(value, "0") == 0 || _stricmp(value, "no") == 0 || _stricmp(value, "off") == 0)
-    {
-        return false;
-    }
-
-    return default_value;
+    return henka_parse_bool_value(value, &parsed) ? parsed : default_value;
 }
 
 henka_result henka_settings_set_string(henka_settings* settings, const char* key, const char* value)
@@ -1543,7 +1532,8 @@ henka_result henka_settings_set_int(henka_settings* settings, const char* key, i
 {
     char buffer[32];
 
-    if (sprintf_s(buffer, sizeof(buffer), "%d", value) < 0)
+    const int written = snprintf(buffer, sizeof(buffer), "%d", value);
+    if (written < 0 || (size_t)written >= sizeof(buffer))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -1560,7 +1550,8 @@ henka_result henka_settings_set_float(henka_settings* settings, const char* key,
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (sprintf_s(buffer, sizeof(buffer), "%.6f", value) < 0)
+    const int written = snprintf(buffer, sizeof(buffer), "%.6f", value);
+    if (written < 0 || (size_t)written >= sizeof(buffer))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -1603,7 +1594,8 @@ henka_result henka_save_data_build_slot_path(const char* user_data_base_path, co
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (sprintf_s(relative_path, sizeof(relative_path), "saves/%s.save", slot_name) < 0)
+    const int written = snprintf(relative_path, sizeof(relative_path), "saves/%s.save", slot_name);
+    if (written < 0 || (size_t)written >= sizeof(relative_path))
     {
         return HENKA_ERROR_UNKNOWN;
     }
@@ -1925,12 +1917,17 @@ henka_result henka_save_data_save_file(const henka_save_data* save_data, const c
         for (index = 0U; index < save_data->flags->count; ++index)
         {
             char prefixed_key[HENKA_SETTINGS_MAX_KEY_LENGTH + 1U];
-            if (!henka_save_flag_key_is_valid(save_data->flags->entries[index].key) ||
-                sprintf_s(
-                    prefixed_key,
-                    sizeof(prefixed_key),
-                    HENKA_SAVE_FLAG_PREFIX "%s",
-                    save_data->flags->entries[index].key) < 0)
+            if (!henka_save_flag_key_is_valid(save_data->flags->entries[index].key))
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            const int written = snprintf(
+                prefixed_key,
+                sizeof(prefixed_key),
+                HENKA_SAVE_FLAG_PREFIX "%s",
+                save_data->flags->entries[index].key);
+            if (written < 0 || (size_t)written >= sizeof(prefixed_key))
             {
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 break;
