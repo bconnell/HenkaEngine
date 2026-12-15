@@ -16532,6 +16532,7 @@ static int test_obj_export_round_trip(void)
 {
     const henka_authoring_mesh_desc desc = {32U, 32U, 32U, 8U};
     const char* path = "henka_authoring_export.obj";
+    const size_t baseline = henka_memory_get_allocation_count();
     henka_authoring_vertex_id face_vertices[3] = {0U, 0U, 0U};
     henka_authoring_vertex_id tombstone_id = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_vertex_id vertex_ids[5] = {0U};
@@ -16540,6 +16541,7 @@ static int test_obj_export_round_trip(void)
     henka_authoring_edge_id loose_edge_id = HENKA_AUTHORING_INVALID_ID;
     FILE* file = NULL;
     char contents[4096] = {0};
+    char fallback_contents[4096] = {0};
     size_t read_count;
     int result = 0;
 
@@ -16558,11 +16560,18 @@ static int test_obj_export_round_trip(void)
             mesh, (henka_vec3){0.0f, 1.0f, 0.0f}, (henka_vec2){0.0f, 1.0f},
             0U, &vertex_ids[2]) != HENKA_SUCCESS ||
         henka_authoring_mesh_add_vertex(
+            mesh, (henka_vec3){-2.0f, -2.0f, 0.0f}, (henka_vec2){0.0f, 0.0f},
+            0U, &tombstone_id) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_vertex(
             mesh, (henka_vec3){2.0f, 0.0f, 0.0f}, (henka_vec2){0.0f, 0.0f},
             0U, &vertex_ids[3]) != HENKA_SUCCESS ||
         henka_authoring_mesh_add_vertex(
             mesh, (henka_vec3){3.0f, 0.0f, 0.0f}, (henka_vec2){0.0f, 0.0f},
             0U, &vertex_ids[4]) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    if (henka_authoring_mesh_remove_vertex(mesh, tombstone_id) != HENKA_SUCCESS)
     {
         goto cleanup;
     }
@@ -16586,18 +16595,12 @@ static int test_obj_export_round_trip(void)
         goto cleanup;
     }
     file = test_open_file(path, "rb");
-    if (file == NULL ||
-        (read_count = fread(contents, 1U, sizeof(contents) - 1U, file)) == 0U ||
-        fclose(file) != 0)
-    {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
-        file = NULL;
-        goto cleanup;
-    }
+    if (file == NULL) goto cleanup;
+    read_count = fread(contents, 1U, sizeof(contents) - 1U, file);
+    const bool first_read_ok = read_count > 0U && feof(file) && !ferror(file);
+    const int first_close = fclose(file);
     file = NULL;
+    if (!first_read_ok || first_close != 0) goto cleanup;
     contents[read_count] = '\0';
     if (strstr(contents, "v 0 0 0\n") == NULL ||
         strstr(contents, "vt 0.125 0.25\n") == NULL ||
@@ -16606,6 +16609,20 @@ static int test_obj_export_round_trip(void)
     {
         goto cleanup;
     }
+    /* Only the mandatory temporary-path allocation may succeed. Optional
+     * OBJ acceleration must not turn an otherwise valid export into failure. */
+    henka_memory_test_fail_after(1U);
+    const henka_result fallback = henka_authoring_mesh_save_obj(mesh, path);
+    henka_memory_test_disable_failures();
+    if (fallback != HENKA_SUCCESS) goto cleanup;
+    file = test_open_file(path, "rb");
+    if (file == NULL) goto cleanup;
+    const size_t fallback_count = fread(fallback_contents, 1U, sizeof(fallback_contents) - 1U, file);
+    const bool fallback_read_ok = feof(file) && !ferror(file);
+    const int fallback_close = fclose(file);
+    file = NULL;
+    if (!fallback_read_ok || fallback_close != 0 || fallback_count != read_count ||
+        memcmp(contents, fallback_contents, read_count) != 0) goto cleanup;
     result = 1;
 
 cleanup:
@@ -16615,7 +16632,8 @@ cleanup:
     }
     remove(path);
     henka_authoring_mesh_destroy(mesh);
-    return result ? 1 : fail("OBJ export round trip");
+    return result && henka_memory_get_allocation_count() == baseline
+        ? 1 : fail("OBJ export round trip and allocation-denied exact fallback");
 }
 
 static int test_vertex_face_rip_operation(void)
