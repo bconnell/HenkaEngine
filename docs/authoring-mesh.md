@@ -861,7 +861,9 @@ write/flush/close result combinations 10,000 times through service doubles,
 plus null-stream rejection and successful real stdio finalization. It is
 registered with CTest. Full native HAMS/OBJ export, collision ownership,
 load publication and Windows acceptance remain pending; no hosted CI
-requested.
+requested. The consolidated successor also flushes after a failed write,
+then closes unconditionally; the revised helper and regression require fresh
+native acceptance.
 
 HAMS v5 is the first version whose validity contract includes loose vertices and zero-face wire edges.
 

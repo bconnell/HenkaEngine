@@ -47,7 +47,7 @@ int main(void)
             close_result = (bits & 4U) != 0U ? EOF : 0;
             flush_calls = close_calls = 0U;
             CHECK(authoring_output_finish(file, written) == (written && !flush_result && !close_result));
-            CHECK(flush_calls == (written ? 1U : 0U));
+            CHECK(flush_calls == 1U);
             CHECK(close_calls == 1U && stream_match);
         }
     }

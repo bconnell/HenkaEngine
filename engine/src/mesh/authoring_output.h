@@ -9,9 +9,9 @@
 static inline bool authoring_output_finish(FILE* file, bool written)
 {
     if (file == NULL) return false;
-    const bool flushed = written && fflush(file) == 0;
+    const bool flushed = fflush(file) == 0;
     const bool closed = fclose(file) == 0;
-    return flushed && closed;
+    return written && flushed && closed;
 }
 
 #endif
