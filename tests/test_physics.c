@@ -3278,6 +3278,22 @@ static void henka_test_physics_coupled_ground_joint(void)
                 mode,(double)a.transform.position.y,(double)a.linear_velocity.y,
                 (double)b.transform.position.y,(double)b.linear_velocity.y);
         HENKA_TEST_ASSERT(settled);
+
+        /* An isolated impact and a final sample do not prove sustained
+         * joint/support stability. Keep the same physical fixture for
+         * another eight simulated seconds and check every accepted tick,
+         * in both discrete and continuous modes. */
+        for (size_t tick = 0U; tick < 480U; ++tick)
+        {
+            HENKA_TEST_ASSERT(henka_physics_world_step_fixed(w) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w, lower, &a) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w, upper, &b) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(a.transform.position.y, 0.5f, 0.015f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(b.transform.position.y - a.transform.position.y, 1.0f, 0.015f);
+            HENKA_TEST_ASSERT(fabsf(a.linear_velocity.y) < 0.03f && fabsf(b.linear_velocity.y) < 0.03f);
+            HENKA_TEST_ASSERT(isfinite(a.transform.position.x) && isfinite(b.transform.position.x));
+            HENKA_TEST_ASSERT(isfinite(a.transform.position.z) && isfinite(b.transform.position.z));
+        }
         henka_physics_world_destroy(w);
     }
 }
