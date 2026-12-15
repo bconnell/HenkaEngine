@@ -8,13 +8,15 @@
 #include <henka/math.h>
 #include <henka/result.h>
 
-/* Bounded polygonal authoring data. Logical IDs are opaque, monotonic handles
- * for the mesh lifetime; physical vertex, edge, and face storage is bounded
- * and reusable after deletion. */
+/* Polygonal authoring data. Logical IDs are opaque, monotonic handles
+ * for the mesh lifetime. Physical storage follows the caller's explicit
+ * descriptor and is reusable after deletion. Defaults are reserve choices,
+ * not engine-wide capacity limits. */
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_VERTICES 4096U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_EDGES 8192U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACES 2048U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACE_CORNERS 8U
+/* Historical source compatibility constants. These are NOT engine limits. */
 #define HENKA_AUTHORING_MESH_HARD_MAX_VERTICES 65536U
 #define HENKA_AUTHORING_MESH_HARD_MAX_EDGES 131072U
 #define HENKA_AUTHORING_MESH_HARD_MAX_FACES 65536U
@@ -124,6 +126,11 @@ typedef struct henka_authoring_render_data
 } henka_authoring_render_data;
 
 henka_authoring_mesh_desc henka_authoring_mesh_desc_default(void);
+/* Checked byte count of the initial mesh owner, component arrays, lookup
+ * tables and default material reserve. Excludes future face payloads,
+ * additional materials and allocator overhead. No allocation is performed. */
+henka_result henka_authoring_mesh_desc_storage_bytes(
+    const henka_authoring_mesh_desc* desc,size_t* out_bytes);
 henka_result henka_authoring_mesh_create(const henka_authoring_mesh_desc* desc, henka_authoring_mesh** out_mesh);
 void henka_authoring_mesh_destroy(henka_authoring_mesh* mesh);
 henka_result henka_authoring_mesh_clone(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh);

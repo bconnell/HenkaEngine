@@ -83,25 +83,36 @@ henka_result henka_authoring_mesh_create_grid(const henka_authoring_mesh_desc* d
     return primitive_finish(mesh,r,out);
 }
 
+static henka_result primitive_revolve_requirements(const henka_authoring_mesh_desc* desc,
+    size_t rings,size_t segments,bool closed,size_t* out_ring_vertices)
+{
+    if (!desc || !out_ring_vertices) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t vertices,faces,edges,ring_vertices;
+    if (!henka_checked_size_multiply(rings,segments,&ring_vertices) ||
+        !henka_checked_size_add(ring_vertices,closed?0U:2U,&vertices) ||
+        !henka_checked_size_add(ring_vertices,closed?0U:segments,&faces) ||
+        !henka_checked_size_multiply(ring_vertices,2U,&edges) ||
+        !henka_checked_size_add(edges,closed?0U:segments,&edges) ||
+        vertices>desc->max_vertices || faces>desc->max_faces ||
+        edges>desc->max_edges || desc->max_face_corners<4U)
+        return HENKA_ERROR_LIMIT;
+    *out_ring_vertices=ring_vertices;
+    return HENKA_SUCCESS;
+}
+
 /* A closed profile creates a genus-one surface. An open profile
  * closes with two actual shared poles, not degenerate collapsed quads. */
 static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
     const primitive_profile_point* profile,size_t rings,size_t segments,
     bool closed,bool tube,float bottom,float top,henka_authoring_mesh** out)
 {
-    size_t ring_vertices,vertices,faces,edges;
-    if (!henka_checked_size_multiply(rings,segments,&ring_vertices) ||
-        !henka_checked_size_add(ring_vertices,closed?0U:2U,&vertices) ||
-        !henka_checked_size_add(ring_vertices,closed?0U:segments,&faces) ||
-        !henka_checked_size_multiply(ring_vertices,2U,&edges) ||
-        !henka_checked_size_add(edges,closed?0U:segments,&edges))
-        return HENKA_ERROR_LIMIT;
+    size_t ring_vertices;
+    henka_result r=primitive_revolve_requirements(desc,rings,segments,closed,&ring_vertices);
+    if (r!=HENKA_SUCCESS) return r;
     henka_authoring_mesh* mesh=NULL;
-    henka_result r=henka_authoring_mesh_create(desc,&mesh);
+    r=henka_authoring_mesh_create(desc,&mesh);
     if (r!=HENKA_SUCCESS) return r;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
-    if (vertices>d.max_vertices || faces>d.max_faces || edges>d.max_edges || d.max_face_corners<4U)
-        return primitive_finish(mesh,HENKA_ERROR_LIMIT,out);
     henka_authoring_vertex_id* ids=henka_calloc(ring_vertices,sizeof(*ids));
     if (!ids) return primitive_finish(mesh,HENKA_ERROR_OUT_OF_MEMORY,out);
     for (size_t j=0;j<rings && r==HENKA_SUCCESS;++j)
@@ -192,8 +203,12 @@ henka_result henka_authoring_mesh_create_torus(const henka_authoring_mesh_desc* 
     if (!primitive_positive(major_radius) || !primitive_positive(minor_radius) ||
         minor_radius>=major_radius || segments<3U || ring_segments<3U)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (ring_segments>HENKA_AUTHORING_MESH_HARD_MAX_FACES/segments) return HENKA_ERROR_LIMIT;
-    primitive_profile_point* profile=henka_calloc(ring_segments,sizeof(*profile));
+    size_t ring_vertices,bytes;
+    const henka_result preflight=primitive_revolve_requirements(desc,ring_segments,segments,true,&ring_vertices);
+    if (preflight!=HENKA_SUCCESS) return preflight;
+    if (!henka_checked_size_multiply(ring_segments,sizeof(primitive_profile_point),&bytes))
+        return HENKA_ERROR_LIMIT;
+    primitive_profile_point* profile=henka_malloc(bytes);
     if (!profile) return HENKA_ERROR_OUT_OF_MEMORY;
     for (size_t i=0;i<ring_segments;++i)
     {
@@ -212,10 +227,13 @@ henka_result henka_authoring_mesh_create_capsule(const henka_authoring_mesh_desc
     *out=NULL;
     if (!primitive_positive(radius) || !primitive_positive(cylinder_height) ||
         segments<3U || hemisphere_segments<2U) return HENKA_ERROR_INVALID_ARGUMENT;
-    size_t rings;
-    if (!henka_checked_size_multiply(hemisphere_segments,2U,&rings) ||
-        rings>=HENKA_AUTHORING_MESH_HARD_MAX_FACES/segments) return HENKA_ERROR_LIMIT;
-    primitive_profile_point* profile=henka_calloc(rings,sizeof(*profile));
+    size_t rings,ring_vertices,bytes;
+    if (!henka_checked_size_multiply(hemisphere_segments,2U,&rings)) return HENKA_ERROR_LIMIT;
+    const henka_result preflight=primitive_revolve_requirements(desc,rings,segments,false,&ring_vertices);
+    if (preflight!=HENKA_SUCCESS) return preflight;
+    if (!henka_checked_size_multiply(rings,sizeof(primitive_profile_point),&bytes))
+        return HENKA_ERROR_LIMIT;
+    primitive_profile_point* profile=henka_malloc(bytes);
     if (!profile) return HENKA_ERROR_OUT_OF_MEMORY;
     const float h=cylinder_height*0.5f,total=2.0f*(h+radius);
     if (!isfinite(total)) {henka_free(profile);return HENKA_ERROR_INVALID_ARGUMENT;}

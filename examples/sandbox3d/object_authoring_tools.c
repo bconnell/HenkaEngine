@@ -391,7 +391,6 @@ static bool sandbox3d_authoring_selection_word_count(
 {
     size_t rounded_count;
     if (out_word_count == NULL || slot_capacity == 0U ||
-        slot_capacity > HENKA_AUTHORING_MESH_HARD_MAX_EDGES ||
         !henka_checked_size_add(slot_capacity, 63U, &rounded_count))
     {
         return false;
@@ -2439,35 +2438,30 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
     if (out_object != NULL) *out_object = NULL;
     if (primitive == NULL || primitive->vertices == NULL || primitive->indices == NULL ||
         primitive->vertex_count < 3U || primitive->index_count < 3U ||
-        primitive->index_count % 3U != 0U ||
-        primitive->vertex_count > HENKA_AUTHORING_MESH_HARD_MAX_VERTICES)
+        primitive->index_count % 3U != 0U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     face_count = primitive->index_count / 3U;
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES ||
-        face_count > HENKA_AUTHORING_MESH_HARD_MAX_EDGES / 3U)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-    desc = (henka_authoring_mesh_desc){
-        primitive->vertex_count <=
-                HENKA_AUTHORING_MESH_HARD_MAX_VERTICES - SANDBOX3D_AUTHORING_IMPORT_VERTEX_RESERVE
-            ? primitive->vertex_count + SANDBOX3D_AUTHORING_IMPORT_VERTEX_RESERVE
-            : HENKA_AUTHORING_MESH_HARD_MAX_VERTICES,
-        face_count * 3U <=
-                HENKA_AUTHORING_MESH_HARD_MAX_EDGES - SANDBOX3D_AUTHORING_IMPORT_EDGE_RESERVE
-            ? face_count * 3U + SANDBOX3D_AUTHORING_IMPORT_EDGE_RESERVE
-            : HENKA_AUTHORING_MESH_HARD_MAX_EDGES,
-        face_count <= HENKA_AUTHORING_MESH_HARD_MAX_FACES - SANDBOX3D_AUTHORING_IMPORT_FACE_RESERVE
-            ? face_count + SANDBOX3D_AUTHORING_IMPORT_FACE_RESERVE
-            : HENKA_AUTHORING_MESH_HARD_MAX_FACES,
+    /* Imported draw indices are uint32. Reserve the worst-case distinct
+     * topology plus optional editing headroom, not a product-wide quota. */
+    const size_t maximum=UINT32_MAX-1U;
+    const size_t vertices=primitive->vertex_count<maximum?primitive->vertex_count:maximum;
+    const size_t edges=primitive->index_count<maximum?primitive->index_count:maximum;
+    const henka_authoring_mesh_desc exact={vertices,edges,face_count,
         HENKA_AUTHORING_MESH_DEFAULT_MAX_FACE_CORNERS};
-    result = henka_authoring_mesh_create(&desc, &mesh);
-    if (result != HENKA_SUCCESS)
-    {
-        return result;
-    }
+    desc=(henka_authoring_mesh_desc){
+        vertices<=maximum-SANDBOX3D_AUTHORING_IMPORT_VERTEX_RESERVE?
+            vertices+SANDBOX3D_AUTHORING_IMPORT_VERTEX_RESERVE:maximum,
+        edges<=maximum-SANDBOX3D_AUTHORING_IMPORT_EDGE_RESERVE?
+            edges+SANDBOX3D_AUTHORING_IMPORT_EDGE_RESERVE:maximum,
+        face_count<=maximum-SANDBOX3D_AUTHORING_IMPORT_FACE_RESERVE?
+            face_count+SANDBOX3D_AUTHORING_IMPORT_FACE_RESERVE:maximum,
+        HENKA_AUTHORING_MESH_DEFAULT_MAX_FACE_CORNERS};
+    result=henka_authoring_mesh_create(&desc,&mesh);
+    if (result==HENKA_ERROR_OUT_OF_MEMORY || result==HENKA_ERROR_LIMIT)
+        result=henka_authoring_mesh_create(&exact,&mesh);
+    if (result!=HENKA_SUCCESS) return result;
     vertex_ids = henka_calloc(primitive->vertex_count, sizeof(*vertex_ids));
     weld_hash_heads = henka_calloc(
         SANDBOX3D_AUTHORING_IMPORT_WELD_BUCKET_COUNT,

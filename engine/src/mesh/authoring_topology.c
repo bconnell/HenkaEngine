@@ -1337,16 +1337,6 @@ henka_result henka_authoring_topology_analyze(
     counts =
         henka_authoring_mesh_get_counts(mesh);
 
-    if (counts.vertices >
-            HENKA_AUTHORING_MESH_HARD_MAX_VERTICES ||
-        counts.edges >
-            HENKA_AUTHORING_MESH_HARD_MAX_EDGES ||
-        counts.faces >
-            HENKA_AUTHORING_MESH_HARD_MAX_FACES)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-
     out_report->vertex_count =
         counts.vertices;
 
@@ -1450,13 +1440,8 @@ henka_result henka_authoring_topology_analyze(
             goto cleanup;
         }
 
-        for (index = 0U;
-             index < counts.vertices;
-             ++index)
-        {
-            next_in_cell[index] =
-                (size_t)-1;
-        }
+        /* The zeroed cell-link scratch first holds incidence counts.
+         * It is reset to the cell sentinel before spatial analysis. */
     }
 
     for (index = 0U;
@@ -1566,6 +1551,8 @@ henka_result henka_authoring_topology_analyze(
                     vertex_index_capacity,
                     edge->vertices[1]);
 
+            if (first_index != SIZE_MAX) ++next_in_cell[first_index];
+            if (second_index != SIZE_MAX && second_index != first_index) ++next_in_cell[second_index];
             if (first_index != SIZE_MAX && second_index != SIZE_MAX)
             {
                 henka_topology_union(
@@ -1634,10 +1621,8 @@ henka_result henka_authoring_topology_analyze(
          index < counts.vertices;
          ++index)
     {
-        const size_t valence =
-            henka_authoring_mesh_get_vertex_edge_count(
-                mesh,
-                vertex_ids[index]);
+        const size_t valence=next_in_cell[index];
+        next_in_cell[index]=SIZE_MAX;
 
         if (valence == 0U)
         {
