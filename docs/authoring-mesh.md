@@ -845,6 +845,24 @@ Each save:
 
 A failed or concurrent save preserves the prior valid source.
 
+HAMS and OBJ saves create their same-directory temporary files exclusively.
+A collision is rejected without opening or removing the existing file.
+Both exporters consume their owned stream even after a failed write or
+flush; only successful write, flush and close permit atomic replacement.
+HAMS loading checks stream closure before swapping the validated candidate
+into the live mesh. The HAMS v8 and OBJ formats are unchanged.
+
+Focused output-finalization regression: exact helper blob
+`0922d6a3ad69e2d3e526a98fa0ff586b4dfb9b9f` and test blob
+`c51b6e2e6b4a6b6ddf34a966bb28ae19455a77b6` passed GCC C17 strict
+conversion/shadow warnings, optimized NDEBUG execution and AddressSanitizer
+and UndefinedBehaviorSanitizer. The regression exercises all eight
+write/flush/close result combinations 10,000 times through service doubles,
+plus null-stream rejection and successful real stdio finalization. It is
+registered with CTest. Full native HAMS/OBJ export, collision ownership,
+load publication and Windows acceptance remain pending; no hosted CI
+requested.
+
 HAMS v5 is the first version whose validity contract includes loose vertices and zero-face wire edges.
 
 HAMS v6 retains that loose-topology contract and adds one explicit seam byte to

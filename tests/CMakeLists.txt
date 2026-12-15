@@ -904,6 +904,12 @@ henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
 
+add_executable(henka_authoring_output_tests test_authoring_output.c)
+target_include_directories(henka_authoring_output_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/src/mesh)
+henka_enable_project_warnings(henka_authoring_output_tests)
+add_test(NAME henka_authoring_output_tests COMMAND henka_authoring_output_tests)
+
 add_executable(henka_authoring_production_primitives_tests
     test_authoring_production_primitives.c
 )
@@ -1389,6 +1395,7 @@ henka_enable_project_warnings(henka_tests)
 
 add_test(NAME henka_tests COMMAND henka_tests)
 add_test(NAME henka_character_controller_tests COMMAND henka_tests --group character_controller)
+add_test(NAME henka_sandbox3d_object_authoring_tests COMMAND henka_tests --group sandbox3d_object_authoring)
 add_test(NAME henka_gizmo_tests COMMAND henka_tests --group gizmo)
 add_test(NAME henka_ui_font_tests COMMAND henka_tests --group ui_font)
 add_test(NAME henka_sandbox3d_editor_font_bootstrap_tests COMMAND henka_tests --group sandbox3d_editor_font_bootstrap)

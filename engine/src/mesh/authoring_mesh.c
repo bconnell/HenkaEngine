@@ -27,6 +27,7 @@
 
 #include "../core/checked.h"
 #include "authoring_mesh_internal.h"
+#include "authoring_output.h"
 #include "authoring_mesh_stream.h"
 
 #define HENKA_AUTHORING_MESH_FILE_VERSION 8U
@@ -4726,15 +4727,14 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    file = authoring_open_file(temporary_path, "wb");
+    file = authoring_open_file(temporary_path, "wbx");
     if (file == NULL)
     {
         henka_free(temporary_path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
     ok = henka_authoring_mesh_write_stream(mesh, file) == HENKA_SUCCESS;
-    if (fflush(file) != 0) ok = false;
-    if (fclose(file) != 0) ok = false;
+    ok = authoring_output_finish(file, ok);
     file = NULL;
     if (ok)
     {
@@ -4746,10 +4746,6 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
     }
     if (!ok)
     {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
         remove(temporary_path);
     }
     henka_free(temporary_path);
@@ -4831,7 +4827,7 @@ henka_result henka_authoring_mesh_save_obj(
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    file = authoring_open_file(temporary_path, "wb");
+    file = authoring_open_file(temporary_path, "wbx");
     if (file == NULL)
     {
         henka_free(temporary_path);
@@ -4921,8 +4917,7 @@ henka_result henka_authoring_mesh_save_obj(
         }
     }
     henka_free(vertex_indices);
-    if (fflush(file) != 0) ok = false;
-    if (fclose(file) != 0) ok = false;
+    ok = authoring_output_finish(file, ok);
     file = NULL;
     if (ok)
     {
@@ -4937,10 +4932,6 @@ henka_result henka_authoring_mesh_save_obj(
     }
     if (!ok)
     {
-        if (file != NULL)
-        {
-            fclose(file);
-        }
         remove(temporary_path);
     }
     henka_free(temporary_path);
@@ -4983,7 +4974,7 @@ static bool authoring_stream_has_bytes(FILE* file,uint64_t end,uint64_t bytes)
         bytes<=end-position;
 }
 
-static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE* file,
+static henka_result authoring_mesh_read_stream(const henka_authoring_mesh* mesh, FILE* file,
     bool require_eof,henka_authoring_mesh** new_mesh)
 {
     henka_authoring_mesh* candidate = NULL;
@@ -4994,7 +4985,7 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
     uint32_t capacities[4];
     size_t index;
     henka_result result = HENKA_ERROR_ASSET_SOURCE;
-    if (!file || (mesh==NULL)==(new_mesh==NULL) || (new_mesh && *new_mesh))
+    if (!file || !new_mesh || *new_mesh)
         return HENKA_ERROR_INVALID_ARGUMENT;
     {
         char magic[4];
@@ -5044,7 +5035,7 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
         result=HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
     }
-    if (new_mesh)
+    if (!mesh)
     {
         /* File-authored reserves are untrusted. Reject a known impossible
          * working-set request before allocating. Explicitly sized existing
@@ -5371,13 +5362,9 @@ static henka_result authoring_mesh_read_stream(henka_authoring_mesh* mesh, FILE*
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto cleanup;
         }
-        authoring_mesh_swap(mesh, candidate);
     }
-    else
-    {
-        *new_mesh=candidate;
-        candidate=NULL;
-    }
+    *new_mesh = candidate;
+    candidate = NULL;
     result = HENKA_SUCCESS;
 
 cleanup:
@@ -5390,8 +5377,11 @@ henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const ch
     if (!mesh || !path || !path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
     FILE* file = authoring_open_file(path, "rb");
     if (!file) return HENKA_ERROR_ASSET_SOURCE;
-    const henka_result result = authoring_mesh_read_stream(mesh, file, true, NULL);
-    (void)fclose(file);
+    henka_authoring_mesh* candidate = NULL;
+    henka_result result = authoring_mesh_read_stream(mesh, file, true, &candidate);
+    if (fclose(file) != 0 && result == HENKA_SUCCESS) result = HENKA_ERROR_ASSET_SOURCE;
+    if (result == HENKA_SUCCESS) authoring_mesh_swap(mesh, candidate);
+    henka_authoring_mesh_destroy(candidate);
     return result;
 }
 
