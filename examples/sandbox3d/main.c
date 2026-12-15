@@ -1278,6 +1278,8 @@ static void sandbox3d_mark_generic_modeling_applied(
         state->native_authoring_project_controls_reported_entity = HENKA_INVALID_ENTITY;
         state->native_authoring_project_controls_reported_y = 0.0f;
         state->editor_ui.details_scroll_offset = 0.0f;
+        state->native_authoring_face_controls_reported = false;
+        state->native_authoring_face_controls_reported_y = -FLT_MAX;
         state->native_authoring_face_edit_tools_reported = false;
         state->native_authoring_face_edit_tools_reported_y = -FLT_MAX;
         state->native_authoring_face_normal_controls_reported = false;
@@ -34195,6 +34197,8 @@ static void sandbox3d_draw_object_details_panel(
     bool transform_apply_requested;
     bool transform_discard_requested;
     size_t transform_row_index;
+    henka_ui_rect topology_layout_row = {0};
+    bool topology_layout_row_drawn = false;
 
     if (engine == NULL ||
         state == NULL ||
@@ -34640,6 +34644,19 @@ static void sandbox3d_draw_object_details_panel(
     {
         return;
     }
+
+    /* Capture the source identity at layout entry. A mutation during this
+     * pass can reset scroll or alter the next pass's control flow. */
+    const sandbox3d_authoring_object* topology_layout_owner =
+        state->authoring_object;
+    const uint64_t topology_layout_revision = topology_layout_owner != NULL
+        ? sandbox3d_authoring_object_get_geometry_revision(topology_layout_owner) : 0U;
+    const sandbox3d_authoring_selection_mode topology_layout_mode =
+        topology_layout_owner != NULL
+            ? sandbox3d_authoring_object_get_selection_mode(topology_layout_owner)
+            : SANDBOX3D_AUTHORING_SELECTION_FACE;
+    const bool topology_layout_preview = topology_layout_owner != NULL &&
+        sandbox3d_authoring_object_has_preview(topology_layout_owner);
 
     if (sandbox3d_details_flow_next_row(
             state,
@@ -36534,6 +36551,8 @@ details_group_authoring:
                         &context_move_row) &&
                     context_move_row.width >= 280.0f)
                 {
+                    topology_layout_row = context_move_row;
+                    topology_layout_row_drawn = true;
                     if (!state->native_authoring_face_controls_reported ||
                         fabsf(context_move_row.y - state->native_authoring_face_controls_reported_y) > 0.5f)
                     {
@@ -37517,6 +37536,8 @@ details_group_authoring:
             if (sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 290.0f)
             {
+                topology_layout_row = row;
+                topology_layout_row_drawn = true;
                 if (!state->native_authoring_face_controls_reported ||
                     fabsf(row.y - state->native_authoring_face_controls_reported_y) > 0.5f)
                 {
@@ -40760,6 +40781,8 @@ details_group_authoring:
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 290.0f)
             {
+                topology_layout_row = row;
+                topology_layout_row_drawn = true;
                 if (!state->native_authoring_face_controls_reported ||
                     fabsf(row.y - state->native_authoring_face_controls_reported_y) > 0.5f)
                 {
@@ -43081,6 +43104,35 @@ details_groups_complete:
                 state->editor_ui.details_scroll_offset,
                 state->editor_ui.details_content_height,
                 flow_desc.bounds.height);
+    }
+
+    /* This report describes the completed Details layout, not a control
+     * advertised while an earlier flow pass was still being processed.
+     * A commit may reset scroll or change topology in that same pass.
+     * Report hidden until a subsequent pass really draws the current row.
+     * Normal editor sessions do not produce the per-pass diagnostic. */
+    if (state->automation_diagnostic_frame_sequence != 0U &&
+        topology_layout_owner != NULL)
+    {
+        const bool topology_layout_current =
+            topology_layout_row_drawn &&
+            state->authoring_object == topology_layout_owner &&
+            sandbox3d_authoring_object_get_entity(state->authoring_object) == entity &&
+            sandbox3d_authoring_object_get_geometry_revision(state->authoring_object) ==
+                topology_layout_revision &&
+            sandbox3d_authoring_object_get_selection_mode(state->authoring_object) ==
+                topology_layout_mode &&
+            sandbox3d_authoring_object_has_preview(state->authoring_object) ==
+                topology_layout_preview &&
+            fabsf(flow_desc.scroll_offset - state->editor_ui.details_scroll_offset) <= 0.001f;
+        printf(
+            "Native authoring topology layout: name=%s frame=%llu visible=%u x=%.1f y=%.1f width=280.0 height=24.0.\n",
+            display_name,
+            (unsigned long long)state->automation_diagnostic_frame_sequence,
+            topology_layout_current ? 1U : 0U,
+            topology_layout_current ? topology_layout_row.x : 0.0f,
+            topology_layout_current ? topology_layout_row.y : 0.0f);
+        fflush(stdout);
     }
 
     /* Project persistence is a sticky editor action, not part of the

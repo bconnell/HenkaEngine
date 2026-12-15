@@ -89,3 +89,34 @@ if ($null -ne (Get-HenkaFreshVisibleControlMatch @topologyArgs -LogText $edgeCli
 }
 Write-Output "[pass] UI control telemetry rejects stale geometry after real scrolling, preserves current geometry at a no-op boundary, rejects hidden-state geometry and enforces visible panel bounds."
 Write-Output "[pass] Topology mode navigation rejects pre-scroll coordinates and clipped rectangles and accepts current geometry."
+
+# Smooth Apply can reset scroll during a layout pass without a wheel event.
+# A completed hidden report must invalidate the old visible row even if its
+# old rectangle still lies inside the panel.
+$layoutPattern = 'Native authoring topology layout: name=Test frame=(?<frame>\d+) visible=(?<visible>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=280.0 height=24.0\.'
+$layoutArgs = @{
+    Pattern = $layoutPattern
+    PanelX = 1000.0
+    PanelY = 80.0
+    PanelWidth = 320.0
+    PanelHeight = 420.0
+    ControlWidth = 280.0
+    ControlHeight = 24.0
+}
+$layoutBefore = 'Native authoring topology layout: name=Test frame=21 visible=1 x=1010.0 y=148.0 width=280.0 height=24.0.'
+$layoutInvalid = 'Native authoring topology layout: name=Test frame=22 visible=0 x=0.0 y=0.0 width=280.0 height=24.0.'
+$layoutAfter = 'Native authoring topology layout: name=Test frame=23 visible=1 x=1010.0 y=100.0 width=280.0 height=24.0.'
+$apply = 'Native authoring smooth apply: name=Test result=success.'
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @layoutArgs -LogText "$layoutBefore`n$apply`n$layoutInvalid")) {
+    throw "A completed hidden topology layout did not invalidate pre-commit geometry."
+}
+$reflowed = Get-HenkaFreshVisibleControlMatch @layoutArgs -LogText "$layoutBefore`n$apply`n$layoutInvalid`n$layoutAfter"
+if ($null -eq $reflowed -or $reflowed.Groups['frame'].Value -ne '23' -or
+    $reflowed.Groups['y'].Value -ne '100.0') {
+    throw "A completed post-commit layout did not provide the current topology row."
+}
+$clippedLayout = $layoutAfter -replace 'x=1010.0', 'x=1050.0'
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @layoutArgs -LogText $clippedLayout)) {
+    throw "A topology row with a clipped Face button was accepted."
+}
+Write-Output "[pass] Completed layout reports reject pre-commit topology coordinates and clipped rows after programmatic reflow."

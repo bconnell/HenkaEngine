@@ -1420,10 +1420,15 @@ try {
     $initialPickX = [double]($viewportX + $viewportWidth * 0.5)
     $initialPickY = [double]($viewportY + $viewportHeight * 0.5)
 
+    # A completed product layout is the only authority for topology buttons.
+    # The row may move or disappear without a wheel event after Smooth Apply.
+    $topologyRowPattern = "Native authoring topology layout: name=" +
+        [Regex]::Escape($authoringName) +
+        ' frame=(?<frame>\d+) visible=(?<visible>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=280.0 height=24.0\.'
     $modeEvidence = @(
-        @{ Name = "vertex"; Label = "Vertex"; Code = 0; Pattern = ("Native authoring Vertex selection control: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') },
-        @{ Name = "edge"; Label = "Edge"; Code = 1; Pattern = ("Native authoring Edge selection control: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') },
-        @{ Name = "face"; Label = "Face"; Code = 2; Pattern = ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') }
+        @{ Name = "vertex"; Label = "Vertex"; Code = 0; Offset = 44.0 },
+        @{ Name = "edge"; Label = "Edge"; Code = 1; Offset = 140.0 },
+        @{ Name = "face"; Label = "Face"; Code = 2; Offset = 236.0 }
     )
     foreach ($mode in $modeEvidence) {
         # Smooth/preview workflows can scroll the topology row out of view.
@@ -1431,12 +1436,12 @@ try {
         $details = Get-LastMatch -Path $stdoutPath -Pattern `
             'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
         $modeTarget = Find-VisibleDetailsControl `
-            -LogPath $stdoutPath -EventPath $automationInputPath -Pattern $mode.Pattern `
+            -LogPath $stdoutPath -EventPath $automationInputPath -Pattern $topologyRowPattern `
             -PanelX ([double]::Parse($details.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
             -PanelY ([double]::Parse($details.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
             -PanelWidth ([double]::Parse($details.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
             -PanelHeight ([double]::Parse($details.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
-            -ControlWidth 88.0 -ControlHeight 24.0
+            -ControlWidth 280.0 -ControlHeight 24.0
         if ($null -eq $modeTarget) {
             throw ("The visible " + $mode.Label + " topology control was not reachable in Object Details.")
         }
@@ -1447,10 +1452,14 @@ try {
         $transitionCount = Get-LogMatchCount -Path $stdoutPath -Pattern $transitionPattern
         $presentationCount = Get-LogMatchCount -Path $stdoutPath -Pattern $presentationPattern
         Send-HenkaAutomationClick -EventPath $automationInputPath `
-            -X ([double]::Parse($modeTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + 44.0) `
+            -X ([double]::Parse($modeTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + $mode.Offset) `
             -Y ([double]::Parse($modeTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
         if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $transitionCount `
                 -Pattern $transitionPattern -TimeoutMilliseconds 5000)) {
+            $recentLayout = @(Select-String -LiteralPath $stdoutPath -Pattern $topologyRowPattern |
+                Select-Object -Last 4 | ForEach-Object { $_.Line })
+            Write-Host ("[diagnostic] Clicked topology layout: " + $modeTarget.Value)
+            $recentLayout | ForEach-Object { Write-Host ("[diagnostic] " + $_) }
             throw ("The visible editor did not enter " + $mode.Label + " edit mode through its current control.")
         }
         if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $presentationCount `
@@ -1547,6 +1556,14 @@ try {
                     -Pattern ("Native authoring smooth apply: name=" + [Regex]::Escape($authoringName) + ' result=success') `
                     -TimeoutMilliseconds 5000)) {
                 throw "The visible Smooth Vertices Apply did not commit successfully."
+            }
+            # Commit can reset Details scroll while the old flow is being
+            # drawn. Require a new completed layout after the success record,
+            # then let the visibility-aware navigator reveal the real row.
+            $layoutCount = Get-LogMatchCount -Path $stdoutPath -Pattern $topologyRowPattern
+            if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $layoutCount `
+                    -Pattern $topologyRowPattern -TimeoutMilliseconds 5000)) {
+                throw "The editor did not publish a completed topology layout after Smooth Apply."
             }
         }
     }
