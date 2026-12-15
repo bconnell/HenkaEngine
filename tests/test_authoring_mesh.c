@@ -16998,6 +16998,81 @@ static FILE* test_owned_mesh_stream(void)
 #endif
 }
 
+static bool test_large_native_vertex_slot_reuse(void)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    const uint32_t count = 65538U;
+    const henka_authoring_mesh_desc desc = {count + 2U, 8U, 4U, 4U};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_mesh* clone = NULL;
+    henka_authoring_mesh* loaded = NULL;
+    FILE* file = NULL;
+    henka_authoring_vertex_id id = HENKA_AUTHORING_INVALID_ID;
+    size_t slot = SIZE_MAX;
+    bool ok = henka_authoring_mesh_create(&desc, &mesh) == HENKA_SUCCESS;
+
+    for (uint32_t index = 0U; ok && index < count; ++index)
+    {
+        ok = henka_authoring_mesh_add_vertex(mesh, (henka_vec3){(float)index, 0, 0},
+            (henka_vec2){0, 0}, 0U, &id) == HENKA_SUCCESS &&
+            id == index + 1U &&
+            henka_authoring_mesh_get_vertex_slot(mesh, id, &slot) == HENKA_SUCCESS &&
+            slot == index;
+    }
+    if (ok)
+    {
+        ok = henka_authoring_mesh_remove_vertex(mesh, 3U) == HENKA_SUCCESS &&
+            henka_authoring_mesh_remove_vertex(mesh, count - 1U) == HENKA_SUCCESS &&
+            henka_authoring_mesh_validate(mesh) &&
+            henka_authoring_mesh_clone(mesh, &clone) == HENKA_SUCCESS;
+    }
+    if (ok)
+    {
+        ok = henka_authoring_mesh_add_vertex(clone, (henka_vec3){0, 0, 0},
+            (henka_vec2){0, 0}, 0U, &id) == HENKA_SUCCESS &&
+            id == count + 1U &&
+            henka_authoring_mesh_get_vertex_slot(clone, id, &slot) == HENKA_SUCCESS &&
+            slot == 2U &&
+            henka_authoring_mesh_add_vertex(clone, (henka_vec3){0, 0, 0},
+            (henka_vec2){0, 0}, 0U, &id) == HENKA_SUCCESS &&
+            id == count + 2U &&
+            henka_authoring_mesh_get_vertex_slot(clone, id, &slot) == HENKA_SUCCESS &&
+            slot == count - 2U &&
+            henka_authoring_mesh_validate(clone) &&
+            henka_authoring_mesh_get_counts(mesh).vertices == count - 2U;
+    }
+    if (ok)
+    {
+        file = test_owned_mesh_stream();
+        ok = file != NULL && henka_authoring_mesh_write_stream(clone, file) == HENKA_SUCCESS &&
+            fflush(file) == 0 && fseek(file, 0L, SEEK_SET) == 0 &&
+            henka_authoring_mesh_read_stream_new(file, true, &loaded) == HENKA_SUCCESS;
+    }
+    if (ok)
+    {
+        henka_memory_test_fail_after(0U);
+        const henka_result first = henka_authoring_mesh_add_vertex(loaded,
+            (henka_vec3){0, 0, 0}, (henka_vec2){0, 0}, 0U, &id);
+        henka_memory_test_disable_failures();
+        ok = first == HENKA_SUCCESS && id == count + 3U &&
+            henka_authoring_mesh_get_vertex_slot(loaded, id, &slot) == HENKA_SUCCESS &&
+            slot == count &&
+            henka_authoring_mesh_add_vertex(loaded, (henka_vec3){0, 0, 0},
+            (henka_vec2){0, 0}, 0U, &id) == HENKA_SUCCESS &&
+            id == count + 4U &&
+            henka_authoring_mesh_add_vertex(loaded, (henka_vec3){0, 0, 0},
+            (henka_vec2){0, 0}, 0U, &id) == HENKA_ERROR_LIMIT &&
+            id == HENKA_AUTHORING_INVALID_ID &&
+            henka_authoring_mesh_validate(loaded);
+    }
+    if (file && fclose(file) != 0) ok = false;
+    henka_authoring_mesh_destroy(loaded);
+    henka_authoring_mesh_destroy(clone);
+    henka_authoring_mesh_destroy(mesh);
+    return (ok && henka_memory_get_allocation_count() == baseline) ||
+        fail("large native vertex insertion, slot reuse and reconstructed cursor");
+}
+
 static bool test_geometry_representation_capacity(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -17468,6 +17543,7 @@ int main(void)
         test_loose_component_representation_and_persistence() &&
         test_hams_loose_topology_versioning() &&
         test_material_region_bindings_roundtrip_and_history() &&
+        test_large_native_vertex_slot_reuse() &&
         test_geometry_representation_capacity() &&
         test_hams_single_reserve_and_preflight() &&
         test_expandable_material_tables() &&
