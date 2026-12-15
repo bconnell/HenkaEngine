@@ -120,3 +120,38 @@ if ($null -ne (Get-HenkaFreshVisibleControlMatch @layoutArgs -LogText $clippedLa
     throw "A topology row with a clipped Face button was accepted."
 }
 Write-Output "[pass] Completed layout reports reject pre-commit topology coordinates and clipped rows after programmatic reflow."
+
+# Ownership uses completed layout, including explicit hidden state after
+# an edit reflows the Details panel, and verifies the full button rectangle.
+$ownershipArgs = @{
+    Pattern = Get-HenkaMaterialOwnershipLayoutPattern -ObjectName 'Test.1'
+    PanelX = 1000.0
+    PanelY = 80.0
+    PanelWidth = 320.0
+    PanelHeight = 420.0
+    ControlWidth = 100.0
+    ControlHeight = 24.0
+}
+$ownBefore = 'Native authoring material ownership layout: name=Test.1 entity=17 frame=25 visible=1 x=1150.0 y=148.0 width=100.0 height=24.0.'
+$ownHidden = 'Native authoring material ownership layout: name=Test.1 entity=17 frame=26 visible=0 x=0.0 y=0.0 width=100.0 height=24.0.'
+$ownAfter = 'Native authoring material ownership layout: name=Test.1 entity=17 frame=27 visible=1 x=1150.0 y=100.0 width=100.0 height=24.0.'
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @ownershipArgs -LogText "$ownBefore`n$ownHidden")) {
+    throw "A hidden post-edit ownership layout revived stale Own Material geometry."
+}
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @ownershipArgs -LogText "$ownBefore`n$scrollMoved")) {
+    throw "Own Material geometry was accepted after a later consumed scroll."
+}
+$ownership = Get-HenkaFreshVisibleControlMatch @ownershipArgs -LogText "$ownBefore`n$ownHidden`n$ownAfter"
+if ($null -eq $ownership -or $ownership.Groups['entity'].Value -ne '17' -or
+    $ownership.Groups['frame'].Value -ne '27' -or $ownership.Groups['y'].Value -ne '100.0') {
+    throw "The current completed ownership layout was not recovered for the intended entity."
+}
+$ownClipped = $ownAfter -replace 'x=1150.0', 'x=1250.0'
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @ownershipArgs -LogText $ownClipped)) {
+    throw "A partially clipped Own Material control was accepted."
+}
+$otherName = $ownAfter -replace 'Test\.1', 'TestX1'
+if ($null -ne (Get-HenkaFreshVisibleControlMatch @ownershipArgs -LogText $otherName)) {
+    throw "A different object was accepted by the ownership layout pattern."
+}
+Write-Output "[pass] Completed material ownership layout rejects hidden, stale, clipped and wrong-object geometry."

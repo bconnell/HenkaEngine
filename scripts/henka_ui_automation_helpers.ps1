@@ -2170,3 +2170,69 @@ function Get-HenkaFreshVisibleControlMatch {
 
     return $controlMatch
 }
+
+function Get-HenkaMaterialOwnershipLayoutPattern {
+    param([Parameter(Mandatory = $true)][string]$ObjectName)
+    return ('Native authoring material ownership layout: name=' +
+        [Regex]::Escape($ObjectName) +
+        ' entity=(?<entity>\d+) frame=(?<frame>\d+) visible=(?<visible>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=100\.0 height=24\.0\.')
+}
+
+function Find-HenkaMaterialOwnershipControl {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [Parameter(Mandatory = $true)][string]$ObjectName,
+        [Parameter(Mandatory = $true)][scriptblock]$ScrollAt,
+        [int]$TimeoutMilliseconds = 90000
+    )
+
+    $pattern = Get-HenkaMaterialOwnershipLayoutPattern -ObjectName $ObjectName
+    $panelPattern = 'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
+    $scrollPattern = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    # Require a completed layout after the preceding editing operation.
+    $layoutOffset = Get-FileLengthSafe -Path $LogPath
+    foreach ($direction in @(1, -1)) {
+        $atBoundary = $false
+        while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
+            if (-not (Wait-FileContainsAfterOffset -Path $LogPath -Pattern $pattern `
+                    -StartingOffset $layoutOffset -TimeoutMilliseconds 5000)) {
+                throw "No current completed material ownership layout was reported for '$ObjectName'."
+            }
+            $panel = Get-LastLogRegexMatch -Path $LogPath -Pattern $panelPattern
+            $layout = Get-LastLogRegexMatch -Path $LogPath -Pattern $pattern
+            if ($null -eq $panel -or $null -eq $layout) {
+                throw "The current Object Details or material ownership layout could not be parsed."
+            }
+            $culture = [Globalization.CultureInfo]::InvariantCulture
+            $panelX = [double]::Parse($panel.Groups['x'].Value, $culture)
+            $panelY = [double]::Parse($panel.Groups['y'].Value, $culture)
+            $panelWidth = [double]::Parse($panel.Groups['width'].Value, $culture)
+            $panelHeight = [double]::Parse($panel.Groups['height'].Value, $culture)
+            $target = Get-HenkaFreshVisibleControlMatch -LogText $layout.Value -Pattern $pattern `
+                -PanelX $panelX -PanelY $panelY -PanelWidth $panelWidth -PanelHeight $panelHeight `
+                -ControlWidth 100.0 -ControlHeight 24.0
+            if ($null -ne $target) {
+                return $target
+            }
+            if ($atBoundary) {
+                break
+            }
+
+            $scrollOffset = Get-FileLengthSafe -Path $LogPath
+            $null = & $ScrollAt ($panelX + $panelWidth * 0.5) ($panelY + $panelHeight * 0.5) $direction
+            if (-not (Wait-FileContainsAfterOffset -Path $LogPath -Pattern $scrollPattern `
+                    -StartingOffset $scrollOffset -TimeoutMilliseconds 5000)) {
+                throw "Object Details did not acknowledge scrolling toward Own Material for '$ObjectName'."
+            }
+            $scroll = Get-LastLogRegexMatch -Path $LogPath -Pattern $scrollPattern
+            $before = [double]::Parse($scroll.Groups['before'].Value, $culture)
+            $after = [double]::Parse($scroll.Groups['after'].Value, $culture)
+            $atBoundary = [Math]::Abs($after - $before) -le 0.001
+            # Require another completed layout after the acknowledged input,
+            # even at an unchanged scroll boundary.
+            $layoutOffset = Get-FileLengthSafe -Path $LogPath
+        }
+    }
+    throw "Own Material was not reachable within the current Object Details layout for '$ObjectName'."
+}

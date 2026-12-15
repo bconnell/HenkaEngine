@@ -4181,62 +4181,37 @@ try {
             Write-Output "[pass] Restored native material ownership remained editable without redundant Own Material"
         }
         else {
-            if (-not (Wait-FileContains `
-                    -Path $stdoutPath `
-                    -Pattern "Native authoring material control:" `
-                    -TimeoutMilliseconds 3000)) {
-
-                throw (
-                    "The showcase exposed neither restored editable material controls " +
-                    "nor the native material ownership control.")
-            }
-
-            $nativeMaterialOwnershipMatch = Get-LastLogRegexMatch `
-                -Path $stdoutPath `
-                -Pattern 'Native authoring material control: name=(.+) own_x=([-0-9.]+) own_y=([-0-9.]+) width=100.0 height=24.0 owned=0\.'
-
-            if ($null -eq $nativeMaterialOwnershipMatch) {
-                throw "The native material ownership control geometry could not be parsed."
-            }
-
-            $nativeMaterialOwnershipX =
-                [double]$nativeMaterialOwnershipMatch.Groups[2].Value
-
-            $nativeMaterialOwnershipY =
-                [double]$nativeMaterialOwnershipMatch.Groups[3].Value
-
-            Assert-FramebufferRect `
-                -Name "Native authoring material ownership control" `
-                -FramebufferWidth $framebufferWidth `
-                -FramebufferHeight $framebufferHeight `
-                -X $nativeMaterialOwnershipX `
-                -Y $nativeMaterialOwnershipY `
-                -Width 100.0 `
-                -Height 24.0
-
-            $nativeMaterialOwnershipObserved = $false
-
-            for ($materialOwnershipAttempt = 0;
-                 $materialOwnershipAttempt -lt 3 -and
-                 -not $nativeMaterialOwnershipObserved;
-                 ++$materialOwnershipAttempt) {
-
-                Click-FramebufferPoint `
-                    -Handle $mainWindowHandle `
-                    -FramebufferWidth $framebufferWidth `
-                    -FramebufferHeight $framebufferHeight `
-                    -FramebufferX ($nativeMaterialOwnershipX + 50.0) `
-                    -FramebufferY ($nativeMaterialOwnershipY + 12.0)
-
-                $nativeMaterialOwnershipObserved =
-                    Wait-FileContains `
-                        -Path $stdoutPath `
-                        -Pattern "Native authoring material: editable runtime definition adopted" `
-                        -TimeoutMilliseconds 2500
-            }
-
-            if (-not $nativeMaterialOwnershipObserved) {
+            $nativeMaterialTarget = Find-HenkaMaterialOwnershipControl `
+                -LogPath $stdoutPath -ObjectName $nativeDisclosureMatch.Groups[1].Value -ScrollAt {
+                    param($x, $y, $direction)
+                    Scroll-FramebufferPointAndWaitForConsumption -Handle $mainWindowHandle `
+                        -FramebufferWidth $framebufferWidth -FramebufferHeight $framebufferHeight `
+                        -FramebufferX $x -FramebufferY $y -WheelDelta $direction
+                }
+            $nativeMaterialOwnershipX = [double]::Parse(
+                $nativeMaterialTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            $nativeMaterialOwnershipY = [double]::Parse(
+                $nativeMaterialTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            Assert-FramebufferRect -Name "Native authoring material ownership control" `
+                -FramebufferWidth $framebufferWidth -FramebufferHeight $framebufferHeight `
+                -X $nativeMaterialOwnershipX -Y $nativeMaterialOwnershipY -Width 100.0 -Height 24.0
+            $nativeMaterialOffset = Get-FileLengthSafe -Path $stdoutPath
+            Click-FramebufferPoint -Handle $mainWindowHandle `
+                -FramebufferWidth $framebufferWidth -FramebufferHeight $framebufferHeight `
+                -FramebufferX ($nativeMaterialOwnershipX + 50.0) `
+                -FramebufferY ($nativeMaterialOwnershipY + 12.0)
+            $nativeMaterialPattern = 'Native authoring material: editable runtime definition adopted for entity=' +
+                [Regex]::Escape($nativeMaterialTarget.Groups['entity'].Value) + ' source_state=HENKA_NATIVE_EDITABLE_MATERIAL_INSTANCE\.'
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $nativeMaterialPattern `
+                    -StartingOffset $nativeMaterialOffset -TimeoutMilliseconds 5000)) {
+                Write-Host ("[diagnostic] Clicked completed Own Material layout: " + $nativeMaterialTarget.Value)
                 throw "The showcase material was not promoted to a manager-owned editable definition."
+            }
+            $ownershipBindingPattern = 'Native authoring material ownership action: entity=' +
+                [Regex]::Escape($nativeMaterialTarget.Groups['entity'].Value) + ' promoted=1 binding=success\.'
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipBindingPattern `
+                    -StartingOffset $nativeMaterialOffset -TimeoutMilliseconds 5000)) {
+                throw "Own Material did not establish the editable scene binding for the selected entity."
             }
 
             Write-Output "[pass] Fresh native material ownership promotion completed"

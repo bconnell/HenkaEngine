@@ -34199,6 +34199,8 @@ static void sandbox3d_draw_object_details_panel(
     size_t transform_row_index;
     henka_ui_rect topology_layout_row = {0};
     bool topology_layout_row_drawn = false;
+    henka_ui_rect material_ownership_layout_row = {0};
+    bool material_ownership_layout_row_drawn = false;
 
     if (engine == NULL ||
         state == NULL ||
@@ -36683,6 +36685,12 @@ details_group_authoring:
                 }
                 if (!native_material_owned)
                 {
+                    if (source_row_visible)
+                    {
+                        material_ownership_layout_row =
+                            (henka_ui_rect){material_action_x, row.y, 100.0f, 24.0f};
+                        material_ownership_layout_row_drawn = true;
+                    }
                     if (source_row_visible &&
                         (!state->native_authoring_material_control_reported ||
                         fabsf(
@@ -36719,6 +36727,15 @@ details_group_authoring:
                             promoted && binding_result == HENKA_SUCCESS
                                 ? "Native material instance adopted with manager-owned dependencies."
                                 : "Native material ownership could not establish an editable scene binding.");
+                        if (sandbox3d_automation_input_is_owned())
+                        {
+                            printf(
+                                "Native authoring material ownership action: entity=%llu promoted=%u binding=%s.\n",
+                                (unsigned long long)entity,
+                                promoted ? 1U : 0U,
+                                henka_result_to_string(binding_result));
+                            fflush(stdout);
+                        }
                     }
                 }
                 else if (material_view.editor_binding != NULL)
@@ -43114,8 +43131,7 @@ details_groups_complete:
     if (state->automation_diagnostic_frame_sequence != 0U &&
         topology_layout_owner != NULL)
     {
-        const bool topology_layout_current =
-            topology_layout_row_drawn &&
+        const bool authoring_layout_current =
             state->authoring_object == topology_layout_owner &&
             sandbox3d_authoring_object_get_entity(state->authoring_object) == entity &&
             sandbox3d_authoring_object_get_geometry_revision(state->authoring_object) ==
@@ -43125,6 +43141,20 @@ details_groups_complete:
             sandbox3d_authoring_object_has_preview(state->authoring_object) ==
                 topology_layout_preview &&
             fabsf(flow_desc.scroll_offset - state->editor_ui.details_scroll_offset) <= 0.001f;
+        const bool topology_layout_current =
+            topology_layout_row_drawn && authoring_layout_current;
+        const bool material_ownership_layout_current =
+            material_ownership_layout_row_drawn && authoring_layout_current &&
+            !(state->native_authoring_material_asset != NULL &&
+              state->native_authoring_material_entity == entity);
+        printf(
+            "Native authoring material ownership layout: name=%s entity=%llu frame=%llu visible=%u x=%.1f y=%.1f width=100.0 height=24.0.\n",
+            display_name,
+            (unsigned long long)entity,
+            (unsigned long long)state->automation_diagnostic_frame_sequence,
+            material_ownership_layout_current ? 1U : 0U,
+            material_ownership_layout_current ? material_ownership_layout_row.x : 0.0f,
+            material_ownership_layout_current ? material_ownership_layout_row.y : 0.0f);
         printf(
             "Native authoring topology layout: name=%s frame=%llu visible=%u x=%.1f y=%.1f width=280.0 height=24.0.\n",
             display_name,

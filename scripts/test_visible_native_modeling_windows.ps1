@@ -1709,15 +1709,28 @@ try {
         throw "The visible face inset did not commit successfully."
     }
 
-    Click-LoggedControl `
-        -LogPath $stdoutPath `
-        -EventPath $automationInputPath `
-        -Pattern ("Native authoring material control: name=" + [Regex]::Escape($authoringName) + ' own_x=(?<x>[-0-9.]+) own_y=(?<y>[-0-9.]+) width=100.0 height=24.0 owned=0\.') `
-        -XGroup "x" -YGroup "y"
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Native authoring material: editable runtime definition adopted" -TimeoutMilliseconds 5000)) {
+    $ownershipTarget = Find-HenkaMaterialOwnershipControl `
+        -LogPath $stdoutPath -ObjectName $authoringName -ScrollAt {
+            param($x, $y, $direction)
+            Send-HenkaAutomationScroll -EventPath $automationInputPath -X $x -Y $y -WheelDelta $direction
+        }
+    $ownershipOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaAutomationClick -EventPath $automationInputPath `
+        -X ([double]::Parse($ownershipTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + 50.0) `
+        -Y ([double]::Parse($ownershipTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
+    $ownershipPattern = 'Native authoring material: editable runtime definition adopted for entity=(?<entity>' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ') source_state=HENKA_NATIVE_EDITABLE_MATERIAL_INSTANCE\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipPattern -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        Write-Host ("[diagnostic] Clicked completed Own Material layout: " + $ownershipTarget.Value)
         throw "The visible material ownership action did not commit successfully."
     }
-    $adoptedMaterial = Get-LastMatch -Path $stdoutPath -Pattern 'Native authoring material: editable runtime definition adopted for entity=(?<entity>\d+)'
+    $ownershipBindingPattern = 'Native authoring material ownership action: entity=' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ' promoted=1 binding=success\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipBindingPattern `
+            -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        throw "Own Material did not establish the editable scene binding for the selected entity."
+    }
+    $adoptedMaterial = Get-LastMatch -Path $stdoutPath -Pattern $ownershipPattern
 
     # Exercise the real slot-targeted material picker immediately after Own
     # Material establishes the manager-backed editable instance. The existing
