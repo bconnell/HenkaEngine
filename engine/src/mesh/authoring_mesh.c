@@ -4737,13 +4737,20 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
 
 static size_t authoring_obj_vertex_index(
     const henka_authoring_mesh* mesh,
-    henka_authoring_vertex_id vertex_id)
+    henka_authoring_vertex_id vertex_id,
+    const size_t* vertex_indices)
 {
     size_t slot;
     size_t obj_index = 1U;
     if (mesh == NULL || vertex_id == HENKA_AUTHORING_INVALID_ID)
     {
         return 0U;
+    }
+    if (vertex_indices != NULL)
+    {
+        slot = authoring_vertex_slot(mesh, vertex_id);
+        return slot < mesh->desc.max_vertices && mesh->vertices[slot].active
+            ? vertex_indices[slot] : 0U;
     }
     for (slot = 0U; slot < mesh->desc.max_vertices; ++slot)
     {
@@ -4759,6 +4766,25 @@ static size_t authoring_obj_vertex_index(
     return 0U;
 }
 
+static size_t* authoring_obj_optional_indices(const henka_authoring_mesh* mesh)
+{
+    size_t bytes;
+    henka_system_resources resources = {0};
+    uint64_t available;
+    if ((mesh->active_faces == 0U && mesh->active_edges == 0U) ||
+        !henka_checked_size_multiply(mesh->desc.max_vertices, sizeof(size_t), &bytes))
+    {
+        return NULL;
+    }
+    if (henka_system_resources_query(&resources) == HENKA_SUCCESS &&
+        henka_system_resources_working_bytes(&resources, 0U, &available) &&
+        (uint64_t)bytes > available)
+    {
+        return NULL;
+    }
+    return henka_malloc(bytes);
+}
+
 henka_result henka_authoring_mesh_save_obj(
     const henka_authoring_mesh* mesh,
     const char* path)
@@ -4767,6 +4793,8 @@ henka_result henka_authoring_mesh_save_obj(
     char* temporary_path = NULL;
     size_t slot;
     size_t uv_index = 1U;
+    size_t emitted_vertices = 0U;
+    size_t* vertex_indices = NULL;
     bool ok = false;
 
     if (mesh == NULL || path == NULL || path[0] == '\0' ||
@@ -4788,12 +4816,17 @@ henka_result henka_authoring_mesh_save_obj(
         henka_free(temporary_path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
+    vertex_indices = authoring_obj_optional_indices(mesh);
     ok = fprintf(file, "# Henka authored OBJ export\n") >= 0;
     for (slot = 0U; ok && slot < mesh->desc.max_vertices; ++slot)
     {
         const henka_authoring_vertex* vertex = &mesh->vertices[slot];
         if (vertex->active)
         {
+            if (vertex_indices != NULL)
+            {
+                vertex_indices[slot] = ++emitted_vertices;
+            }
             ok = fprintf(
                 file,
                 "v %.9g %.9g %.9g\n",
@@ -4838,7 +4871,7 @@ henka_result henka_authoring_mesh_save_obj(
         for (corner = 0U; ok && corner < face->corner_count; ++corner)
         {
             const size_t vertex_index = authoring_obj_vertex_index(
-                mesh, face->vertices[corner]);
+                mesh, face->vertices[corner], vertex_indices);
             if (vertex_index == 0U || uv_index == SIZE_MAX)
             {
                 ok = false;
@@ -4856,9 +4889,9 @@ henka_result henka_authoring_mesh_save_obj(
     {
         const henka_authoring_edge* edge = &mesh->edges[slot];
         const size_t first_index = edge->active && edge->face_count == 0U
-            ? authoring_obj_vertex_index(mesh, edge->vertices[0]) : 0U;
+            ? authoring_obj_vertex_index(mesh, edge->vertices[0], vertex_indices) : 0U;
         const size_t second_index = edge->active && edge->face_count == 0U
-            ? authoring_obj_vertex_index(mesh, edge->vertices[1]) : 0U;
+            ? authoring_obj_vertex_index(mesh, edge->vertices[1], vertex_indices) : 0U;
         if (edge->active && edge->face_count == 0U &&
             (first_index == 0U || second_index == 0U ||
              fprintf(file, "l %zu %zu\n", first_index, second_index) < 0))
@@ -4866,7 +4899,9 @@ henka_result henka_authoring_mesh_save_obj(
             ok = false;
         }
     }
-    ok = ok && fflush(file) == 0 && fclose(file) == 0;
+    henka_free(vertex_indices);
+    if (fflush(file) != 0) ok = false;
+    if (fclose(file) != 0) ok = false;
     file = NULL;
     if (ok)
     {
