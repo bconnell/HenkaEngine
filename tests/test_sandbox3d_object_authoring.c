@@ -5641,15 +5641,21 @@ static void henka_test_sandbox3d_rig_weight_authoring(void)
 
 static void henka_test_sandbox3d_character_asset_import(void)
 {
-    const char* path="henka_sandbox3d_character_import.hskn";
-    FILE* reserved=NULL;
+    const char* path = "henka_sandbox3d_character_import.hskn";
+    const char* clip_a_path = "henka_sandbox3d_character_import_a.hcl";
+    const char* clip_b_path = "henka_sandbox3d_character_import_b.hcl";
+    const char* const paths[] = {path, clip_a_path, clip_b_path};
+    for (size_t i = 0U; i < sizeof(paths) / sizeof(paths[0]); ++i)
+    {
+        FILE* reserved = NULL;
 #ifdef _WIN32
-    HENKA_TEST_ASSERT(fopen_s(&reserved,path,"wbx")==0);
+        HENKA_TEST_ASSERT(fopen_s(&reserved, paths[i], "wbx") == 0);
 #else
-    reserved=fopen(path,"wbx");
+        reserved = fopen(paths[i], "wbx");
 #endif
-    HENKA_TEST_ASSERT(reserved!=NULL);
-    HENKA_TEST_ASSERT(fclose(reserved)==0);
+        HENKA_TEST_ASSERT(reserved != NULL);
+        HENKA_TEST_ASSERT(fclose(reserved) == 0);
+    }
     henka_engine_config config={0};
     config.application_name="Henka character asset regression";
     config.window_width=320;config.window_height=240;
@@ -5704,8 +5710,63 @@ static void henka_test_sandbox3d_character_asset_import(void)
         sandbox3d_authoring_object_get_display_mesh(imported),id)->position.y,y+1.0f,0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
         sandbox3d_authoring_object_get_display_mesh(original),id)->position.y,y+3.0f,0.0001f);
-    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(imported)==HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(original)==HENKA_SUCCESS);
+    /* Record separate clip files on the high-index weighted bone and load
+     * them into the independently imported binding. Playback must not bake
+     * deformation into the rest mesh or mutate the source character. */
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_clip(original, 1000U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(
+        original, 256U, 0U, HENKA_SKELETAL_STEP) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_clip(original, clip_a_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_clip_slot(original, 1U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_clip(original, 1000U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_skin(original, &pose) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_record_clip_key(
+        original, 256U, 0U, HENKA_SKELETAL_STEP) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_clip(original, clip_b_path) == HENKA_SUCCESS);
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(imported) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_clip(imported, clip_a_path) == HENKA_SUCCESS);
+    const henka_skeletal_clip* loaded_a = sandbox3d_authoring_object_get_clip(imported);
+    HENKA_TEST_ASSERT(loaded_a != NULL && loaded_a != sandbox3d_authoring_object_get_clip_at(original, 0U));
+    HENKA_TEST_ASSERT(henka_skeletal_clip_get_key_count(loaded_a) == 1U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_clip(imported, clip_b_path) == HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_clip(imported) == loaded_a);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_clip_slot(imported, 1U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_clip(imported, clip_b_path) == HENKA_SUCCESS);
+    const henka_skeletal_clip* loaded_b = sandbox3d_authoring_object_get_clip(imported);
+    HENKA_TEST_ASSERT(loaded_b != NULL && loaded_b != sandbox3d_authoring_object_get_clip_at(original, 1U));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_clip_slot(imported, 0U) == HENKA_SUCCESS);
+
+    const uint64_t imported_revision = sandbox3d_authoring_object_get_geometry_revision(imported);
+    henka_mesh* rest_render = NULL;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, second, &rest_render) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_start_animation(
+        imported, 0U, HENKA_SKELETAL_LOOP, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(imported), id)->position.y, y + 3.0f, 0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_crossfade_clip(
+        imported, 1U, HENKA_SKELETAL_LOOP, 0U, 100U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(imported, 0.05) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(imported), id)->position.y, y + 2.0f, 0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(imported, 0.05) == HENKA_SUCCESS);
+    henka_skeletal_player player;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(imported, &player) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active == loaded_b && !player.incoming);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(imported), id)->position.y, y + 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(imported), id)->position.y, y, 0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(imported) == imported_revision);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_skin_binding_is_current(imported));
+
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(imported) == HENKA_SUCCESS);
+    henka_mesh* restored_render = NULL;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, second, &restored_render) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(restored_render == rest_render);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_display_mesh(original), id)->position.y, y + 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(original) == HENKA_SUCCESS);
     sandbox3d_authoring_object_destroy(imported);
     sandbox3d_authoring_object_destroy(original);
     henka_authoring_mesh_destroy(mesh);
@@ -5713,7 +5774,10 @@ static void henka_test_sandbox3d_character_asset_import(void)
     henka_skeleton_pose_destroy(&pose);
     henka_skeleton_destroy(&rig);
     henka_engine_destroy(engine);
-    HENKA_TEST_ASSERT(remove(path)==0);
+    for (size_t i = 0U; i < sizeof(paths) / sizeof(paths[0]); ++i)
+    {
+        HENKA_TEST_ASSERT(remove(paths[i]) == 0);
+    }
 }
 
 static void henka_test_sandbox3d_owned_clip_timeline(void)
