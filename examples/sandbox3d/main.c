@@ -250,21 +250,6 @@ typedef enum sandbox3d_gizmo_mode
     SANDBOX3D_GIZMO_MODE_COUNT
 } sandbox3d_gizmo_mode;
 
-typedef enum sandbox3d_gizmo_axis
-{
-    SANDBOX3D_GIZMO_AXIS_NONE = 0,
-    SANDBOX3D_GIZMO_AXIS_X,
-    SANDBOX3D_GIZMO_AXIS_Y,
-    SANDBOX3D_GIZMO_AXIS_Z,
-    SANDBOX3D_GIZMO_AXIS_UNIFORM
-} sandbox3d_gizmo_axis;
-
-_Static_assert((int)SANDBOX3D_GIZMO_AXIS_NONE == (int)HENKA_GIZMO_AXIS_NONE, "Gizmo axis mapping");
-_Static_assert((int)SANDBOX3D_GIZMO_AXIS_X == (int)HENKA_GIZMO_AXIS_X, "Gizmo axis mapping");
-_Static_assert((int)SANDBOX3D_GIZMO_AXIS_Y == (int)HENKA_GIZMO_AXIS_Y, "Gizmo axis mapping");
-_Static_assert((int)SANDBOX3D_GIZMO_AXIS_Z == (int)HENKA_GIZMO_AXIS_Z, "Gizmo axis mapping");
-_Static_assert((int)SANDBOX3D_GIZMO_AXIS_UNIFORM == (int)HENKA_GIZMO_AXIS_UNIFORM, "Gizmo axis mapping");
-
 typedef struct sandbox3d_gizmo_drag_state
 {
     bool dragging;
@@ -278,7 +263,7 @@ typedef struct sandbox3d_gizmo_drag_state
     float drag_axis_screen_length;
     float drag_start_angle;
     float drag_start_projection;
-    sandbox3d_gizmo_axis active_axis;
+    henka_gizmo_axis active_axis;
     sandbox3d_gizmo_mode active_mode;
 } sandbox3d_gizmo_drag_state;
 
@@ -303,7 +288,7 @@ typedef enum sandbox3d_gizmo_handle_type
 typedef struct sandbox3d_gizmo_state
 {
     sandbox3d_gizmo_mode mode;
-    sandbox3d_gizmo_axis hover_axis;
+    henka_gizmo_axis hover_axis;
     sandbox3d_gizmo_handle_type hover_handle_type;
     sandbox3d_gizmo_handle_type active_handle_type;
     henka_gizmo_drag_state drag;
@@ -407,7 +392,7 @@ typedef struct sandbox3d_gizmo_handle_model
 {
     bool visible;
     sandbox3d_gizmo_mode mode;
-    sandbox3d_gizmo_axis axis;
+    henka_gizmo_axis axis;
     sandbox3d_gizmo_handle_type type;
     henka_vec3 world_start;
     henka_vec3 world_end;
@@ -3016,7 +3001,7 @@ static bool sandbox3d_collect_gizmo_overlay_state(
     sandbox3d_state* state,
     henka_gizmo_model* out_model,
     henka_gizmo_overlay_model* out_overlay,
-    sandbox3d_gizmo_axis* out_hover_axis,
+    henka_gizmo_axis* out_hover_axis,
     sandbox3d_gizmo_handle_type* out_hover_type,
     bool* out_in_dead_zone);
 static void sandbox3d_refresh_interaction_diagnostics(henka_engine* engine, sandbox3d_state* state);
@@ -6169,7 +6154,7 @@ static henka_result sandbox3d_replace_scene_document(
     state->native_rig_drag_scene=NULL;
     state->gizmo.drag.dragging = false;
     state->gizmo.drag.target_entity = HENKA_INVALID_ENTITY;
-    state->gizmo.hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+    state->gizmo.hover_axis = HENKA_GIZMO_AXIS_NONE;
     state->gizmo.hover_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     state->gizmo.active_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     state->marker_material_instance_valid = false;
@@ -7740,19 +7725,19 @@ static const char* sandbox3d_get_gizmo_mode_label(sandbox3d_gizmo_mode mode)
     }
 }
 
-static const char* sandbox3d_get_gizmo_axis_label(sandbox3d_gizmo_axis axis)
+static const char* sandbox3d_get_gizmo_axis_label(henka_gizmo_axis axis)
 {
     switch (axis)
     {
-        case SANDBOX3D_GIZMO_AXIS_X:
+        case HENKA_GIZMO_AXIS_X:
             return "X";
-        case SANDBOX3D_GIZMO_AXIS_Y:
+        case HENKA_GIZMO_AXIS_Y:
             return "Y";
-        case SANDBOX3D_GIZMO_AXIS_Z:
+        case HENKA_GIZMO_AXIS_Z:
             return "Z";
-        case SANDBOX3D_GIZMO_AXIS_UNIFORM:
+        case HENKA_GIZMO_AXIS_UNIFORM:
             return "Uniform";
-        case SANDBOX3D_GIZMO_AXIS_NONE:
+        case HENKA_GIZMO_AXIS_NONE:
         default:
             return "None";
     }
@@ -7786,13 +7771,13 @@ static void sandbox3d_gizmo_init_defaults(sandbox3d_gizmo_state* gizmo)
     }
 
     gizmo->mode = SANDBOX3D_GIZMO_MODE_SELECT;
-    gizmo->hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+    gizmo->hover_axis = HENKA_GIZMO_AXIS_NONE;
     gizmo->hover_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     gizmo->active_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     gizmo->drag.dragging = false;
     gizmo->drag.target_entity = HENKA_INVALID_ENTITY;
     gizmo->drag.drag_start_viewport = (henka_viewport){0, 0, 0, 0};
-    gizmo->drag.active_axis = (henka_gizmo_axis)SANDBOX3D_GIZMO_AXIS_NONE;
+    gizmo->drag.active_axis = HENKA_GIZMO_AXIS_NONE;
     gizmo->drag.active_mode = (henka_gizmo_mode)SANDBOX3D_GIZMO_MODE_SELECT;
     gizmo->drag.gizmo_size = 0.0f;
     gizmo->snap.enabled = true;
@@ -7962,7 +7947,7 @@ static void sandbox3d_gizmo_toggle_snap(sandbox3d_state* state)
     sandbox3d_set_statusf(state, false, false, "Snapping %s", state->gizmo.snap.enabled ? "enabled" : "disabled");
 }
 
-static henka_result sandbox3d_gizmo_get_axis_color(sandbox3d_gizmo_axis axis, henka_vec3* out_color)
+static henka_result sandbox3d_gizmo_get_axis_color(henka_gizmo_axis axis, henka_vec3* out_color)
 {
     if (out_color == NULL)
     {
@@ -7971,16 +7956,16 @@ static henka_result sandbox3d_gizmo_get_axis_color(sandbox3d_gizmo_axis axis, he
 
     switch (axis)
     {
-        case SANDBOX3D_GIZMO_AXIS_X:
+        case HENKA_GIZMO_AXIS_X:
             *out_color = (henka_vec3){1.0f, 0.0f, 0.0f};
             return HENKA_SUCCESS;
-        case SANDBOX3D_GIZMO_AXIS_Y:
+        case HENKA_GIZMO_AXIS_Y:
             *out_color = (henka_vec3){0.0f, 1.0f, 0.0f};
             return HENKA_SUCCESS;
-        case SANDBOX3D_GIZMO_AXIS_Z:
+        case HENKA_GIZMO_AXIS_Z:
             *out_color = (henka_vec3){0.0f, 0.0f, 1.0f};
             return HENKA_SUCCESS;
-        case SANDBOX3D_GIZMO_AXIS_UNIFORM:
+        case HENKA_GIZMO_AXIS_UNIFORM:
             *out_color = (henka_vec3){1.0f, 1.0f, 0.0f};
             return HENKA_SUCCESS;
         default:
@@ -8344,7 +8329,7 @@ static bool sandbox3d_try_build_gizmo_model(henka_engine* engine, const sandbox3
 
 static bool sandbox3d_gizmo_hit_test_model(
     const henka_gizmo_model* model,
-    sandbox3d_gizmo_axis* out_axis,
+    henka_gizmo_axis* out_axis,
     sandbox3d_gizmo_handle_type* out_type,
     bool* out_in_dead_zone)
 {
@@ -8355,7 +8340,7 @@ static bool sandbox3d_gizmo_hit_test_model(
         return false;
     }
 
-    *out_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+    *out_axis = HENKA_GIZMO_AXIS_NONE;
     *out_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     *out_in_dead_zone = false;
     if (model == NULL || !model->valid)
@@ -8375,7 +8360,7 @@ static bool sandbox3d_gizmo_hit_test_model(
         return false;
     }
 
-    *out_axis = (sandbox3d_gizmo_axis)hit.axis;
+    *out_axis = hit.axis;
     *out_type = (sandbox3d_gizmo_handle_type)hit.type;
     return true;
 }
@@ -8444,9 +8429,9 @@ static bool sandbox3d_draw_viewport_clipped_overlay_line(
 }
 
 static henka_vec4 sandbox3d_get_gizmo_color(
-    sandbox3d_gizmo_axis axis,
-    sandbox3d_gizmo_axis hover_axis,
-    sandbox3d_gizmo_axis active_axis)
+    henka_gizmo_axis axis,
+    henka_gizmo_axis hover_axis,
+    henka_gizmo_axis active_axis)
 {
     henka_vec3 axis_color;
     henka_vec4 color;
@@ -8580,9 +8565,9 @@ static void sandbox3d_draw_gizmo_overlay(henka_engine* engine, sandbox3d_state* 
             ? (henka_ui_rect){0.0f, 0.0f, 0.0f, 0.0f}
             : sandbox3d_get_modeling_toolbar_bounds(state, state->frame_layout.scene_frame);
     bool in_dead_zone;
-    sandbox3d_gizmo_axis active_axis;
-    sandbox3d_gizmo_axis hover_axis;
-    sandbox3d_gizmo_axis model_hover_axis;
+    henka_gizmo_axis active_axis;
+    henka_gizmo_axis hover_axis;
+    henka_gizmo_axis model_hover_axis;
     sandbox3d_gizmo_handle_type model_hover_type;
     size_t index;
 
@@ -8597,12 +8582,12 @@ static void sandbox3d_draw_gizmo_overlay(henka_engine* engine, sandbox3d_state* 
         return;
     }
 
-    active_axis = state->gizmo.drag.dragging ? (sandbox3d_gizmo_axis)state->gizmo.drag.active_axis : SANDBOX3D_GIZMO_AXIS_NONE;
-    hover_axis = state->gizmo.hover_axis != SANDBOX3D_GIZMO_AXIS_NONE ? state->gizmo.hover_axis : model_hover_axis;
+    active_axis = state->gizmo.drag.dragging ? state->gizmo.drag.active_axis : HENKA_GIZMO_AXIS_NONE;
+    hover_axis = state->gizmo.hover_axis != HENKA_GIZMO_AXIS_NONE ? state->gizmo.hover_axis : model_hover_axis;
     for (index = 0U; index < overlay.primitive_count; ++index)
     {
         const henka_gizmo_overlay_primitive* primitive = &overlay.primitives[index];
-        const sandbox3d_gizmo_axis primitive_axis = (sandbox3d_gizmo_axis)primitive->axis;
+        const henka_gizmo_axis primitive_axis = primitive->axis;
         const henka_vec4 color = sandbox3d_get_gizmo_color(primitive_axis, hover_axis, active_axis);
         const float thickness = primitive_axis == active_axis ? 5.0f : (primitive_axis == hover_axis ? 4.0f : 3.0f);
         const bool debug_overlay = state->diagnostics.show_handle_hit_boxes;
@@ -12877,7 +12862,7 @@ static void sandbox3d_clear_gizmo_drag(sandbox3d_state* state, bool clear_hover_
     state->gizmo.drag.target_entity = HENKA_INVALID_ENTITY;
     state->gizmo.drag.drag_start_mouse_framebuffer = (henka_vec2){0.0f, 0.0f};
     state->gizmo.drag.drag_start_mouse_local = (henka_vec2){0.0f, 0.0f};
-    state->gizmo.drag.active_axis = (henka_gizmo_axis)SANDBOX3D_GIZMO_AXIS_NONE;
+    state->gizmo.drag.active_axis = HENKA_GIZMO_AXIS_NONE;
     state->gizmo.drag.active_mode = (henka_gizmo_mode)SANDBOX3D_GIZMO_MODE_SELECT;
     state->gizmo.drag.drag_start_viewport = (henka_viewport){0, 0, 0, 0};
     state->gizmo.drag.drag_axis_screen_direction = (henka_vec2){0.0f, 0.0f};
@@ -12889,7 +12874,7 @@ static void sandbox3d_clear_gizmo_drag(sandbox3d_state* state, bool clear_hover_
     state->gizmo.active_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     if (clear_hover_axis)
     {
-        state->gizmo.hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+        state->gizmo.hover_axis = HENKA_GIZMO_AXIS_NONE;
         state->gizmo.hover_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     }
 }
@@ -21666,12 +21651,12 @@ static bool sandbox3d_collect_gizmo_overlay_state(
     sandbox3d_state* state,
     henka_gizmo_model* out_model,
     henka_gizmo_overlay_model* out_overlay,
-    sandbox3d_gizmo_axis* out_hover_axis,
+    henka_gizmo_axis* out_hover_axis,
     sandbox3d_gizmo_handle_type* out_hover_type,
     bool* out_in_dead_zone)
 {
     bool in_dead_zone;
-    sandbox3d_gizmo_axis hover_axis;
+    henka_gizmo_axis hover_axis;
     sandbox3d_gizmo_handle_type hover_type;
     henka_gizmo_overlay_model overlay;
     henka_gizmo_model model;
@@ -21683,7 +21668,7 @@ static bool sandbox3d_collect_gizmo_overlay_state(
 
     memset(&model, 0, sizeof(model));
     memset(&overlay, 0, sizeof(overlay));
-    hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+    hover_axis = HENKA_GIZMO_AXIS_NONE;
     hover_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     in_dead_zone = false;
     if (!sandbox3d_try_build_gizmo_model(engine, state, &model) ||
@@ -22669,7 +22654,7 @@ static void sandbox3d_report_scale_gizmo_drag_diagnostic(
     sandbox3d_state* state,
     const char* status,
     henka_entity entity,
-    sandbox3d_gizmo_axis axis,
+    henka_gizmo_axis axis,
     sandbox3d_gizmo_handle_type handle_type,
     henka_vec3 scale,
     bool dragging)
@@ -22677,7 +22662,7 @@ static void sandbox3d_report_scale_gizmo_drag_diagnostic(
     char diagnostics_value[8];
 
     if (state == NULL || status == NULL || entity == HENKA_INVALID_ENTITY ||
-        axis < SANDBOX3D_GIZMO_AXIS_X || axis > SANDBOX3D_GIZMO_AXIS_Z ||
+        axis < HENKA_GIZMO_AXIS_X || axis > HENKA_GIZMO_AXIS_Z ||
         handle_type != SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS ||
         state->automation_diagnostic_scale_gizmo_drag_report_count >= 24U ||
         !sandbox3d_automation_input_is_owned() ||
@@ -22713,7 +22698,7 @@ static void sandbox3d_refresh_interaction_diagnostics(henka_engine* engine, sand
     henka_vec2 viewport_local = {0.0f, 0.0f};
     henka_ui_rect hovered_panel_bounds;
     const sandbox3d_workspace_panel* hovered_panel;
-    sandbox3d_gizmo_axis hover_axis;
+    henka_gizmo_axis hover_axis;
     sandbox3d_gizmo_handle_type hover_type;
     bool in_dead_zone;
     henka_entity selected_entity;
@@ -24149,7 +24134,7 @@ static bool sandbox3d_workspace_layout_is_valid(
 
 static void sandbox3d_update_gizmo_hover(henka_engine* engine, sandbox3d_state* state)
 {
-    sandbox3d_gizmo_axis hit_axis;
+    henka_gizmo_axis hit_axis;
     sandbox3d_gizmo_handle_type hit_type;
     bool in_dead_zone;
 
@@ -24158,7 +24143,7 @@ static void sandbox3d_update_gizmo_hover(henka_engine* engine, sandbox3d_state* 
         return;
     }
 
-    state->gizmo.hover_axis = SANDBOX3D_GIZMO_AXIS_NONE;
+    state->gizmo.hover_axis = HENKA_GIZMO_AXIS_NONE;
     state->gizmo.hover_handle_type = SANDBOX3D_GIZMO_HANDLE_NONE;
     memset(&state->gizmo_model, 0, sizeof(state->gizmo_model));
     if (state->gizmo.mode == SANDBOX3D_GIZMO_MODE_SELECT ||
@@ -24236,7 +24221,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
     bool in_dead_zone;
     henka_gizmo_overlay_model overlay;
     sandbox3d_interaction_gate gate;
-    sandbox3d_gizmo_axis gizmo_axis;
+    henka_gizmo_axis gizmo_axis;
     sandbox3d_gizmo_handle_type handle_type;
     henka_gizmo_drag_state drag_state;
     henka_gizmo_handle_hit hit;
@@ -24304,7 +24289,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
         {
             memset(&hit, 0, sizeof(hit));
             hit.hit = true;
-            hit.axis = (henka_gizmo_axis)gizmo_axis;
+            hit.axis = gizmo_axis;
             hit.type = (henka_gizmo_handle_type)handle_type;
             if (henka_gizmo_begin_drag(&state->gizmo_model, &hit, &drag_state) != HENKA_SUCCESS)
             {
@@ -24331,7 +24316,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
                 state,
                 "started",
                 selected_entity,
-                (sandbox3d_gizmo_axis)state->gizmo.drag.active_axis,
+                state->gizmo.drag.active_axis,
                 state->gizmo.active_handle_type,
                 state->gizmo.drag.drag_start_transform.scale,
                 true);
@@ -24723,7 +24708,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                 sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
                 sandbox3d_record_drag_result(state, "Move drag updated object");
                 sandbox3d_record_success_result(state, "Move drag updated %s", entity_name);
-                sandbox3d_set_statusf(state, false, false, "Moving %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
+                sandbox3d_set_statusf(state, false, false, "Moving %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
             }
             else
             {
@@ -24743,7 +24728,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                 sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_NONE, false);
                 sandbox3d_record_drag_result(state, "Rotate drag updated object");
                 sandbox3d_record_success_result(state, "Rotate drag updated %s", entity_name);
-                sandbox3d_set_statusf(state, false, false, "Rotating %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
+                sandbox3d_set_statusf(state, false, false, "Rotating %s on %s.", entity_name, sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
             }
             else
             {
@@ -24769,7 +24754,7 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
                     false,
                     "Scaling %s on %s.",
                     entity_name,
-                    sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
+                    sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
             }
             else
             {
@@ -51434,8 +51419,8 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             if (state->gizmo.active_handle_type == SANDBOX3D_GIZMO_HANDLE_SCALE_AXIS)
             {
                 const henka_entity target_entity = state->gizmo.drag.target_entity;
-                const sandbox3d_gizmo_axis active_axis =
-                    (sandbox3d_gizmo_axis)state->gizmo.drag.active_axis;
+                const henka_gizmo_axis active_axis =
+                    state->gizmo.drag.active_axis;
                 const sandbox3d_gizmo_handle_type active_handle = state->gizmo.active_handle_type;
                 henka_transform committed_transform;
 
@@ -51459,7 +51444,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                 false,
                 false,
                 "Gizmo drag completed on %s axis.",
-                sandbox3d_get_gizmo_axis_label((sandbox3d_gizmo_axis)state->gizmo.drag.active_axis));
+                sandbox3d_get_gizmo_axis_label(state->gizmo.drag.active_axis));
             sandbox3d_clear_gizmo_drag(state, false);
         }
 
