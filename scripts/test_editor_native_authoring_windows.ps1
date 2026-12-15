@@ -382,16 +382,8 @@ function Assert-HenkaManifest {
         throw "The editor did not persist the expected authored asset manifest."
     }
     $manifest = [System.IO.File]::ReadAllText($Path)
-    foreach ($requiredLine in @(
-        "asset.version=5",
-        "asset.name=$Name",
-        "asset.part_count=4",
-        "asset.revision=1",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $manifest.Contains($requiredLine)) {
-            throw "The persisted manifest was missing required editor-owned data: $requiredLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $manifest -Name $Name -PartCount 4 `
+        -AdditionalRequiredFields @('asset.revision=1')
 }
 
 function Get-HenkaPackageInfoValue {

@@ -16,6 +16,167 @@ static henka_camera camera(void)
     c.movement_speed = 5.0f; c.fast_movement_multiplier = 2.0f;
     return c;
 }
+static int test_camera_effect(void)
+{
+    const henka_camera2d_viewport viewport={801,601};
+    henka_camera base=camera(),a,b;
+    OK(henka_camera2d_configure(&base,viewport,(henka_vec2){0,0},6));
+    henka_camera2d_profile profile={0};
+    const henka_camera2d_effect effect={UINT64_C(1234567),20U,7U,{20,10},0.5f};
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a));
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&b));
+    CHECK(a.position.x==b.position.x && a.position.y==b.position.y);
+    CHECK(close_to(a.orthographic_height,9) && base.orthographic_height==6);
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,UINT64_MAX,&a));
+    CHECK(a.position.x==base.position.x && a.position.y==base.position.y && a.orthographic_height==6);
+    profile.pixel_aligned=true;profile.pixels_per_unit=16;profile.integer_zoom=2;
+    CHECK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(a.orthographic_height==6);
+    henka_camera2d_effect shake=effect;shake.zoom_delta=0;
+    OK(henka_camera2d_effect_sample(&base,viewport,&profile,&shake,3,&a));
+    henka_vec2 pixel;
+    OK(henka_camera2d_world_to_screen(&a,viewport,(henka_vec2){0,0},&pixel));
+    CHECK(close_to(pixel.x,roundf(pixel.x)) && close_to(pixel.y,roundf(pixel.y)));
+    return 0;
+}
+static int test_particles(void)
+{
+    henka_sprite2d_item source={0},items[128],again[128];
+    source.world=henka_transform_identity();
+    source.region=(henka_sprite2d_region){16,16,0,0,16,16,16,{0.5f,0.5f},false,false,false};
+    source.entity_id=1;source.texture_key=1;source.tint=(henka_vec4){1,1,1,1};source.visible=true;
+    henka_particle2d_config c={.seed=17,.delay_ticks=2,.interval_ticks=4,.burst_count=2,
+        .lifetime_ticks=12,.duration_ticks=9,.velocity_min={6,0},.velocity_max={6,0},
+        .acceleration={0,12},.start_scale=1,.end_scale=2,.end_alpha=0,.spin_min=0,.spin_max=0};
+    size_t n,m;
+    OK(henka_particle2d_validate(&c,&n));CHECK(n==6);
+    OK(henka_particle2d_sample(&c,&source,2,NULL,0,&n));CHECK(n==0);
+    OK(henka_particle2d_sample(&c,&source,3,items,128,&n));CHECK(n==2 && items[0].world.position.x==0);
+    OK(henka_particle2d_sample(&c,&source,11,items,128,&n));CHECK(n==6);
+    CHECK(close_to(items[0].world.position.x,0.8f) && close_to(items[0].world.position.y,0.1066667f));
+    CHECK(close_to(items[0].world.scale.x,1.6666667f) && close_to(items[0].tint.w,0.3333333f));
+    CHECK(items[4].world.position.x==0 && items[4].entity_id==1);
+    OK(henka_particle2d_sample(&c,&source,15,items,128,&n));CHECK(n==4);
+    OK(henka_particle2d_sample(&c,&source,23,items,128,&n));CHECK(n==0);
+    c.duration_ticks=0;c.velocity_max.x=9;c.spin_max=2;c.additive=true;
+    OK(henka_particle2d_sample(&c,&source,UINT64_MAX,items,128,&n));
+    OK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,128,&m));
+    CHECK(n==6 && m==n && items[0].world.position.x==again[0].world.position.x);
+    CHECK(items[0].world.position.x!=items[1].world.position.x && items[0].material_key==HENKA_SPRITE2D_MATERIAL_ADDITIVE);
+    source.world.position.x=999999;
+    CHECK(henka_particle2d_validate_source(&c,&source,&m)==HENKA_ERROR_NUMERIC_RANGE);
+    source.world.position.x=0;
+    again[0].entity_id=99;
+    CHECK(henka_particle2d_sample(&c,&source,UINT64_MAX,again,1,&m)==HENKA_ERROR_LIMIT && m==6 && again[0].entity_id==99);
+    henka_particle2d_config trail=c;
+    trail.delay_ticks=0;trail.interval_ticks=1;trail.burst_count=1;trail.lifetime_ticks=3;
+    trail.duration_ticks=0;trail.velocity_min=trail.velocity_max=(henka_vec2){0,0};
+    trail.acceleration=(henka_vec2){0,0};
+    henka_particle2d_birth_origin history[3]={{3,{30,0},true},{1,{10,0},true},{2,{20,0},true}};
+    source.world.position.x=30;
+    OK(henka_particle2d_sample_history(&trail,&source,4,history,3,items,128,&n));
+    CHECK(n==3 && items[0].world.position.x==10 && items[1].world.position.x==20 && items[2].world.position.x==30);
+    history[1].valid=false;again[0].entity_id=99;
+    CHECK(henka_particle2d_sample_history(&trail,&source,4,history,3,again,128,&m)==HENKA_ERROR_INVALID_STATE &&
+        again[0].entity_id==99);
+    source.world.position.x=0;
+    c.burst_count=128;
+    CHECK(henka_particle2d_validate(&c,&m)==HENKA_ERROR_LIMIT);
+    c.burst_count=2;c.start_scale=NAN;
+    CHECK(henka_particle2d_validate(&c,&m)==HENKA_ERROR_INVALID_ARGUMENT);
+    return 0;
+}
+
+static int test_lighting(void)
+{
+    henka_light2d_frame f={0};
+    f.ambient=(henka_vec3){0.1f,0.2f,0.3f};f.minimum_layer=0;f.maximum_layer=5;
+    f.point_count=1;f.points[0]=(henka_light2d_point){{0,0},4,2,{1,0.5f,0},0,2,1};
+    f.occluder_count=1;f.occluders[0]=(henka_light2d_occluder){{0.5f,-0.25f},{1,0.25f},1};
+    henka_vec3 value;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},1,&value));
+    CHECK(close_to(value.x,0.6f) && close_to(value.y,0.45f) && close_to(value.z,0.3f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));
+    CHECK(close_to(value.x,0.1f) && close_to(value.y,0.2f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){0.5f,0},1,&value));
+    CHECK(value.x>1.6f); /* Endpoint touch is not an occlusion. */
+    f.occluders[0].mask=UINT32_C(0x80000000);
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.6f));
+    f.points[0].shadow_mask=UINT32_C(0x80000000);
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));CHECK(close_to(value.x,0.1f));
+    f.soft_radius[0]=2.0f;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){2,0},1,&value));
+    CHECK(value.x>0.1f && value.x<0.6f);
+    f.soft_radius[0]=5.0f;
+    CHECK(henka_light2d_validate(&f)==HENKA_ERROR_INVALID_ARGUMENT);
+    f.soft_radius[0]=0;
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},3,&value));CHECK(close_to(value.x,0.1f));
+    OK(henka_light2d_evaluate(&f,(henka_vec2){-2,0},6,&value));CHECK(value.x==1 && value.y==1 && value.z==1);
+    f.points[0].radius=0;
+    CHECK(henka_light2d_evaluate(&f,(henka_vec2){0,0},0,&value)==HENKA_ERROR_INVALID_ARGUMENT && value.x==1);
+    return 0;
+}
+
+static int test_repeat(void)
+{
+    henka_camera view=camera();
+    const henka_camera2d_viewport viewport={800,600};
+    OK(henka_camera2d_configure(&view,viewport,(henka_vec2){0,0},3));
+    henka_sprite2d_item source={0},copies[32],prior;
+    source.world=henka_transform_identity();
+    source.region=(henka_sprite2d_region){16,16,0,0,16,16,16,{0.5f,0.5f},false,false,false};
+    source.tint=(henka_vec4){1,1,1,1};source.entity_id=3;source.texture_key=1;source.visible=true;
+    size_t n=0;
+    OK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n));
+    CHECK(n==24U);
+    copies[0]=source;prior=copies[0];
+    CHECK(henka_sprite2d_repeat(&view,&source,true,true,copies,23,&n)==HENKA_ERROR_LIMIT &&
+        n==24U && copies[0].entity_id==prior.entity_id && copies[0].world.position.x==0);
+    OK(henka_sprite2d_repeat(&view,&source,true,true,copies,32,&n));
+    CHECK(n==24U && copies[0].world.position.x==-2 && copies[0].world.position.y==-2 &&
+        copies[n-1].world.position.x==2 && copies[n-1].world.position.y==2);
+    for (size_t i=0;i<n;++i)
+    {
+        CHECK(copies[i].entity_id==source.entity_id && copies[i].texture_key==source.texture_key);
+        CHECK(copies[i].world.position.x!=0 || copies[i].world.position.y!=0);
+    }
+    view.position.x=100.25f;view.position.y=0;
+    OK(henka_sprite2d_repeat(&view,&source,true,false,copies,32,&n));
+    CHECK(n==5U && copies[0].world.position.x==98 && copies[n-1].world.position.x==102);
+    view.position.y=20;
+    OK(henka_sprite2d_repeat(&view,&source,true,false,copies,32,&n));CHECK(!n);
+    view.position.y=0;view.orthographic_height=100;
+    CHECK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n)==HENKA_ERROR_LIMIT &&
+        n>HENKA_SPRITE2D_MAX_REPEAT_COPIES);
+    source.visible=false;
+    OK(henka_sprite2d_repeat(&view,&source,true,true,NULL,0,&n));CHECK(!n);
+    return 0;
+}
+
+static int test_camera_profile(void)
+{
+    henka_camera original=camera(),continuous,view,prior;
+    const henka_camera2d_viewport viewport={800,600};
+    OK(henka_camera2d_configure(&original,viewport,(henka_vec2){0,0},12));
+    const henka_camera2d_profile p={{{0,0},0,4},true,true,{{-20,-20},{20,20}},32,2};
+    OK(henka_camera2d_apply_profile(&original,viewport,&p,true,(henka_vec2){0.01f,0},(henka_vec2){0,0},0.016f,&continuous,&view));
+    CHECK(continuous.position.x>0 && view.position.x==0);
+    for (unsigned i=0;i<120;++i)
+        OK(henka_camera2d_apply_profile(&continuous,viewport,&p,true,(henka_vec2){0.1f,0},(henka_vec2){0,0},0.016f,&continuous,&view));
+    CHECK(continuous.position.x>0.09f && view.position.x>0.08f);
+    OK(henka_camera2d_apply_profile(&continuous,viewport,&p,true,(henka_vec2){1000,1000},(henka_vec2){0,0},1,&continuous,&view));
+    CHECK(view.position.x<=13.751f && view.position.y<=15.313f);
+    henka_vec2 screen;
+    OK(henka_camera2d_world_to_screen(&view,viewport,(henka_vec2){0,0},&screen));
+    CHECK(close_to(screen.x,roundf(screen.x)) && close_to(screen.y,roundf(screen.y)));
+    prior=view;
+    henka_camera2d_profile impossible=p;
+    impossible.bounds=(henka_camera2d_bounds){{0.001f,0.001f},{0.001f,0.001f}};
+    CHECK(henka_camera2d_apply_profile(&continuous,viewport,&impossible,false,(henka_vec2){0,0},(henka_vec2){0,0},0,&original,&view)==HENKA_ERROR_NUMERIC_RANGE);
+    CHECK(view.position.x==prior.position.x && original.position.x==0);
+    return 0;
+}
+
 static int test_camera(void)
 {
     henka_camera c = camera(), saved, split;
@@ -287,15 +448,53 @@ static int test_batches(void)
             for (size_t i = 0; i < count; ++i) many[i] = item(count-i,1,0,0,0,0);
             passed = henka_sprite2d_prepare(&c,v,many,count,output,groups,count,&n,&b) == HENKA_SUCCESS && n == count && b == 1;
             for (size_t i = 0; passed && i < count; ++i) passed = output[i].entity_id == i+1;
+            size_t hit=SIZE_MAX;
+            if (passed) passed=henka_sprite2d_pick(&c,v,(henka_vec2){400,300},output,n,&hit)==HENKA_SUCCESS && hit==n-1U;
         }
         free(groups); free(output); free(many);
         CHECK(passed);
     }
     return 0;
 }
+static int test_picking(void)
+{
+    henka_camera c=camera();
+    const henka_camera2d_viewport v={800,600};
+    henka_sprite2d_item items[3]={item(9,1,1,0,0,0),item(2,1,0,0,0,0),item(10,1,2,0,0,0)};
+    henka_sprite2d_draw draws[3];
+    henka_sprite2d_batch batches[3];
+    size_t n=0U,b=0U,hit=77U;
+    const henka_scene2d_transform rotated={{0,0},0.785398163f,{1,1},0};
+    OK(henka_camera2d_configure(&c,v,(henka_vec2){0,0},6));
+    OK(henka_scene2d_transform_encode(&rotated,&items[0].world));
+    items[2].visible=false;
+    OK(henka_sprite2d_prepare(&c,v,items,3,draws,batches,3,&n,&b));
+    CHECK(n==2U && draws[0].entity_id==2U && draws[1].entity_id==9U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit));
+    CHECK(hit==1U && draws[hit].source_index==0U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){448,252},draws,n,&hit));
+    CHECK(hit==0U && draws[hit].source_index==1U);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){600,300},draws,n,&hit));
+    CHECK(hit==SIZE_MAX);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){800,300},draws,n,&hit));
+    CHECK(hit==SIZE_MAX);
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},NULL,0,&hit));
+    CHECK(hit==SIZE_MAX);
+    for (size_t i=0U;i<4U;++i) draws[1].vertices[i].position=(henka_vec3){0,0,0};
+    OK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit));
+    CHECK(hit==0U);
+    draws[1].vertices[3].position.x=NAN;
+    hit=77U;
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,n,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){NAN,300},draws,1,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,v,(henka_vec2){400,300},draws,HENKA_SPRITE2D_MAX_DRAWS+1U,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    CHECK(henka_sprite2d_pick(&c,(henka_camera2d_viewport){0,600},(henka_vec2){400,300},draws,1,&hit)==HENKA_ERROR_INVALID_ARGUMENT && hit==77U);
+    return 0;
+}
 int main(void)
 {
-    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches()) return 1;
-    puts("2D camera, animation and 65536-item render preparation passed");
+    if (test_camera_effect()!=0 || test_camera_profile()!=0 || test_repeat()!=0 || test_lighting()!=0 || test_particles()!=0) return 1;
+    if (test_camera() || test_animation() || test_animation_events() || test_animation_graph() || test_batches() || test_picking()) return 1;
+    puts("2D camera, animation, geometric picking and 65536-item render preparation passed");
     return 0;
 }

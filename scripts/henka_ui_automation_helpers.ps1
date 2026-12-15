@@ -2099,9 +2099,16 @@ function Get-HenkaFreshVisibleControlMatch {
         [Parameter(Mandatory = $true)][double]$PanelX,
         [Parameter(Mandatory = $true)][double]$PanelY,
         [Parameter(Mandatory = $true)][double]$PanelWidth,
-        [Parameter(Mandatory = $true)][double]$PanelHeight
+        [Parameter(Mandatory = $true)][double]$PanelHeight,
+        [double]$ControlWidth = 0.0,
+        [double]$ControlHeight = 0.0
     )
 
+    if ([double]::IsNaN($ControlWidth) -or [double]::IsInfinity($ControlWidth) -or
+        [double]::IsNaN($ControlHeight) -or [double]::IsInfinity($ControlHeight) -or
+        $ControlWidth -lt 0.0 -or $ControlHeight -lt 0.0) {
+        throw "The visible-control rectangle dimensions were invalid."
+    }
     if ([double]::IsNaN($PanelX) -or [double]::IsInfinity($PanelX) -or
         [double]::IsNaN($PanelY) -or [double]::IsInfinity($PanelY) -or
         [double]::IsNaN($PanelWidth) -or [double]::IsInfinity($PanelWidth) -or
@@ -2156,10 +2163,130 @@ function Get-HenkaFreshVisibleControlMatch {
         [Globalization.CultureInfo]::InvariantCulture)
     if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or
         [double]::IsNaN($y) -or [double]::IsInfinity($y) -or
-        $x -lt $PanelX -or $x -gt ($PanelX + $PanelWidth) -or
-        $y -lt $PanelY -or $y -gt ($PanelY + $PanelHeight)) {
+        $x -lt $PanelX -or ($x + $ControlWidth) -gt ($PanelX + $PanelWidth) -or
+        $y -lt $PanelY -or ($y + $ControlHeight) -gt ($PanelY + $PanelHeight)) {
         return $null
     }
 
     return $controlMatch
+}
+
+function Get-HenkaMaterialOwnershipLayoutPattern {
+    param([Parameter(Mandatory = $true)][string]$ObjectName)
+    return ('Native authoring material ownership layout: name=' +
+        [Regex]::Escape($ObjectName) +
+        ' entity=(?<entity>\d+) frame=(?<frame>\d+) visible=(?<visible>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=100\.0 height=24\.0\.')
+}
+
+function Find-HenkaMaterialOwnershipControl {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [Parameter(Mandatory = $true)][string]$ObjectName,
+        [Parameter(Mandatory = $true)][scriptblock]$ScrollAt,
+        [int]$TimeoutMilliseconds = 90000
+    )
+
+    $pattern = Get-HenkaMaterialOwnershipLayoutPattern -ObjectName $ObjectName
+    $panelPattern = 'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
+    $scrollPattern = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    # Require a completed layout after the preceding editing operation.
+    $layoutOffset = Get-FileLengthSafe -Path $LogPath
+    foreach ($direction in @(1, -1)) {
+        $atBoundary = $false
+        while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
+            if (-not (Wait-FileContainsAfterOffset -Path $LogPath -Pattern $pattern `
+                    -StartingOffset $layoutOffset -TimeoutMilliseconds 5000)) {
+                throw "No current completed material ownership layout was reported for '$ObjectName'."
+            }
+            $panel = Get-LastLogRegexMatch -Path $LogPath -Pattern $panelPattern
+            $layout = Get-LastLogRegexMatch -Path $LogPath -Pattern $pattern
+            if ($null -eq $panel -or $null -eq $layout) {
+                throw "The current Object Details or material ownership layout could not be parsed."
+            }
+            $culture = [Globalization.CultureInfo]::InvariantCulture
+            $panelX = [double]::Parse($panel.Groups['x'].Value, $culture)
+            $panelY = [double]::Parse($panel.Groups['y'].Value, $culture)
+            $panelWidth = [double]::Parse($panel.Groups['width'].Value, $culture)
+            $panelHeight = [double]::Parse($panel.Groups['height'].Value, $culture)
+            $target = Get-HenkaFreshVisibleControlMatch -LogText $layout.Value -Pattern $pattern `
+                -PanelX $panelX -PanelY $panelY -PanelWidth $panelWidth -PanelHeight $panelHeight `
+                -ControlWidth 100.0 -ControlHeight 24.0
+            if ($null -ne $target) {
+                return $target
+            }
+            if ($atBoundary) {
+                break
+            }
+
+            $scrollOffset = Get-FileLengthSafe -Path $LogPath
+            $null = & $ScrollAt ($panelX + $panelWidth * 0.5) ($panelY + $panelHeight * 0.5) $direction
+            if (-not (Wait-FileContainsAfterOffset -Path $LogPath -Pattern $scrollPattern `
+                    -StartingOffset $scrollOffset -TimeoutMilliseconds 5000)) {
+                throw "Object Details did not acknowledge scrolling toward Own Material for '$ObjectName'."
+            }
+            $scroll = Get-LastLogRegexMatch -Path $LogPath -Pattern $scrollPattern
+            $before = [double]::Parse($scroll.Groups['before'].Value, $culture)
+            $after = [double]::Parse($scroll.Groups['after'].Value, $culture)
+            $atBoundary = [Math]::Abs($after - $before) -le 0.001
+            # Require another completed layout after the acknowledged input,
+            # even at an unchanged scroll boundary.
+            $layoutOffset = Get-FileLengthSafe -Path $LogPath
+        }
+    }
+    throw "Own Material was not reachable within the current Object Details layout for '$ObjectName'."
+}
+
+function Assert-HenkaNativeAssetManifestText {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$ManifestText,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$PartCount,
+        [string[]]$AdditionalRequiredFields = @()
+    )
+
+    # This is the independent acceptance contract for newly written assets,
+    # not the range of versions that the compatibility reader accepts.
+    $fields = [System.Collections.Generic.Dictionary[string,string]]::new(
+        [StringComparer]::Ordinal)
+    foreach ($line in ($ManifestText -split '\r?\n')) {
+        if ($line.Length -eq 0) { continue }
+        $separator = $line.IndexOf('=')
+        if ($separator -le 0) {
+            throw "Malformed native asset manifest line: $line"
+        }
+        $key = $line.Substring(0, $separator)
+        if ($fields.ContainsKey($key)) {
+            throw "Duplicate native asset manifest key: $key"
+        }
+        $fields.Add($key, $line.Substring($separator + 1))
+    }
+
+    $required = @(
+        'asset.version=6',
+        "asset.name=$Name",
+        "asset.part_count=$PartCount",
+        'asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED'
+    ) + $AdditionalRequiredFields
+    foreach ($field in $required) {
+        $separator = $field.IndexOf('=')
+        if ($separator -le 0) { throw "Invalid required manifest field: $field" }
+        $key = $field.Substring(0, $separator)
+        $value = $field.Substring($separator + 1)
+        if (-not $fields.ContainsKey($key) -or $fields[$key] -cne $value) {
+            throw "The persisted native asset manifest was missing exact field: $field"
+        }
+    }
+
+    # Version 6 adds per-part modifier recipe metadata, even for an empty
+    # recipe. Require its actual version and encoded count, not just a v6 tag.
+    for ($index = 0; $index -lt $PartCount; ++$index) {
+        $prefix = "part.$index.modifiers"
+        if (-not $fields.ContainsKey("$prefix.version") -or
+            $fields["$prefix.version"] -cne '1' -or
+            -not $fields.ContainsKey("$prefix.count") -or
+            $fields["$prefix.count"] -cnotmatch '\A[0-9a-fA-F]{8}\z') {
+            throw "The version 6 native asset manifest was missing valid modifier recipe metadata for part $index."
+        }
+    }
 }

@@ -81,6 +81,11 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+add_executable(henka_resource_tests test_resources.c)
+target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_resource_tests)
+add_test(NAME henka_resource_tests COMMAND henka_resource_tests)
+
 add_executable(henka_audio_tests
     test_audio.c
 )
@@ -141,6 +146,38 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_celestial_asset_tests)
 add_test(NAME henka_celestial_asset_tests COMMAND henka_celestial_asset_tests)
+
+add_executable(henka_star_catalog_raster_tests test_star_catalog_raster.c)
+target_link_libraries(henka_star_catalog_raster_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_raster_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_raster_tests)
+add_test(NAME henka_star_catalog_raster_tests COMMAND henka_star_catalog_raster_tests)
+
+add_executable(henka_star_catalog_asset_tests test_star_catalog_asset.c)
+target_link_libraries(henka_star_catalog_asset_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_asset_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_asset_tests)
+add_test(NAME henka_star_catalog_asset_tests COMMAND henka_star_catalog_asset_tests)
+
+add_executable(henka_star_catalog_tests test_star_catalog.c)
+target_link_libraries(henka_star_catalog_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_tests)
+add_test(NAME henka_star_catalog_tests COMMAND henka_star_catalog_tests)
+
+add_executable(henka_star_precession_tests test_star_precession.c)
+target_link_libraries(henka_star_precession_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_precession_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_precession_tests)
+add_test(NAME henka_star_precession_tests COMMAND henka_star_precession_tests)
 
 add_executable(henka_celestial_geometry_tests test_celestial_geometry.c)
 target_link_libraries(henka_celestial_geometry_tests PRIVATE henka_runtime)
@@ -867,6 +904,35 @@ henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
 
+add_executable(henka_authoring_output_tests test_authoring_output.c)
+target_include_directories(henka_authoring_output_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/src/mesh)
+henka_enable_project_warnings(henka_authoring_output_tests)
+add_test(NAME henka_authoring_output_tests COMMAND henka_authoring_output_tests)
+
+add_executable(henka_authoring_production_primitives_tests
+    test_authoring_production_primitives.c
+)
+target_link_libraries(henka_authoring_production_primitives_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_production_primitives_tests)
+add_test(NAME henka_authoring_production_primitives_tests
+    COMMAND henka_authoring_production_primitives_tests)
+
+add_executable(henka_authoring_modifiers_tests test_authoring_modifiers.c)
+target_link_libraries(henka_authoring_modifiers_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_modifiers_tests)
+add_test(NAME henka_authoring_modifiers_tests COMMAND henka_authoring_modifiers_tests)
+
+add_executable(henka_authoring_sculpt_tests test_authoring_sculpt.c)
+target_link_libraries(henka_authoring_sculpt_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_sculpt_tests)
+add_test(NAME henka_authoring_sculpt_tests COMMAND henka_authoring_sculpt_tests)
+
+add_executable(henka_authoring_uv_auto_tests test_authoring_uv_auto.c)
+target_link_libraries(henka_authoring_uv_auto_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_uv_auto_tests)
+add_test(NAME henka_authoring_uv_auto_tests COMMAND henka_authoring_uv_auto_tests)
+
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
 )
@@ -1318,12 +1384,18 @@ target_compile_definitions(henka_tests
 if(HENKA_ENABLE_KTX2_TRANSCODER)
     target_compile_definitions(henka_tests PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
     target_include_directories(henka_tests PRIVATE ${ktxsoftware_SOURCE_DIR}/include)
+    get_target_property(henka_test_ktx_library_type ktx TYPE)
+    if(henka_test_ktx_library_type STREQUAL "STATIC_LIBRARY")
+        set_property(SOURCE test_assets.c APPEND
+            PROPERTY COMPILE_DEFINITIONS KHRONOS_STATIC)
+    endif()
 endif()
 
 henka_enable_project_warnings(henka_tests)
 
 add_test(NAME henka_tests COMMAND henka_tests)
 add_test(NAME henka_character_controller_tests COMMAND henka_tests --group character_controller)
+add_test(NAME henka_sandbox3d_object_authoring_tests COMMAND henka_tests --group sandbox3d_object_authoring)
 add_test(NAME henka_gizmo_tests COMMAND henka_tests --group gizmo)
 add_test(NAME henka_ui_font_tests COMMAND henka_tests --group ui_font)
 add_test(NAME henka_sandbox3d_editor_font_bootstrap_tests COMMAND henka_tests --group sandbox3d_editor_font_bootstrap)
@@ -1446,6 +1518,14 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             ${CMAKE_SOURCE_DIR}/scripts/test_henka_ui_control_freshness_windows.ps1)
 endif()
 
+add_executable(henka_texture_descriptor_tests test_texture_descriptor.c)
+target_link_libraries(henka_texture_descriptor_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_texture_descriptor_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_texture_descriptor_tests)
+add_test(NAME henka_texture_descriptor_tests COMMAND henka_texture_descriptor_tests)
+
 add_executable(henka_scene2d_tests test_scene2d.c)
 target_link_libraries(henka_scene2d_tests PRIVATE henka_runtime)
 if(NOT MSVC)
@@ -1511,6 +1591,46 @@ target_link_libraries(henka_animation_graph_draft_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_animation_graph_draft_tests)
 add_test(NAME henka_animation_graph_draft_tests COMMAND henka_animation_graph_draft_tests)
 
+add_executable(henka_tilemap2d_sparse_tests test_tilemap2d_sparse.c)
+target_link_libraries(henka_tilemap2d_sparse_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_sparse_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_sparse_tests)
+add_test(NAME henka_tilemap2d_sparse_tests COMMAND henka_tilemap2d_sparse_tests)
+
+add_executable(henka_tileset2d_asset_tests test_tileset2d_asset.c)
+target_link_libraries(henka_tileset2d_asset_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tileset2d_asset_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tileset2d_asset_tests)
+add_test(NAME henka_tileset2d_asset_tests COMMAND henka_tileset2d_asset_tests)
+
+add_executable(henka_tileset2d_asset_file_tests test_tileset2d_asset_file.c)
+target_link_libraries(henka_tileset2d_asset_file_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tileset2d_asset_file_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tileset2d_asset_file_tests)
+add_test(NAME henka_tileset2d_asset_file_tests COMMAND henka_tileset2d_asset_file_tests)
+
+add_executable(henka_tilemap2d_atlas_tests test_tilemap2d_atlas.c)
+target_link_libraries(henka_tilemap2d_atlas_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_atlas_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_atlas_tests)
+add_test(NAME henka_tilemap2d_atlas_tests COMMAND henka_tilemap2d_atlas_tests)
+
+add_executable(henka_tilemap2d_file_tests test_tilemap2d_file.c)
+target_link_libraries(henka_tilemap2d_file_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_file_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_file_tests)
+add_test(NAME henka_tilemap2d_file_tests COMMAND henka_tilemap2d_file_tests)
+
 add_executable(henka_tilemap2d_tests test_tilemap2d.c)
 target_link_libraries(henka_tilemap2d_tests PRIVATE henka_runtime)
 if(NOT MSVC)
@@ -1518,6 +1638,19 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_tilemap2d_tests)
 add_test(NAME henka_tilemap2d_tests COMMAND henka_tilemap2d_tests)
+
+add_executable(henka_tilemap2d_navigation_tests test_tilemap2d_navigation.c)
+target_link_libraries(henka_tilemap2d_navigation_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap2d_navigation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap2d_navigation_tests)
+add_test(NAME henka_tilemap2d_navigation_tests COMMAND henka_tilemap2d_navigation_tests)
+
+add_executable(henka_tile_navigation_preview_tests ../examples/tilemap_workbench/test_navigation_preview.c)
+target_link_libraries(henka_tile_navigation_preview_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_tile_navigation_preview_tests)
+add_test(NAME henka_tile_navigation_preview_tests COMMAND henka_tile_navigation_preview_tests)
 
 add_executable(henka_physics2d_tests test_physics2d.c)
 target_link_libraries(henka_physics2d_tests PRIVATE henka_runtime)
@@ -1559,6 +1692,14 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_physics2d_benchmark)
 
+# Opt-in 3D runtime benchmark, excluded from ordinary builds and CTest.
+add_executable(henka_physics3d_benchmark EXCLUDE_FROM_ALL bench_physics3d.c)
+target_link_libraries(henka_physics3d_benchmark PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_physics3d_benchmark PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_physics3d_benchmark)
+
 add_executable(henka_controller2d_scene_tests test_controller2d_scene.c)
 target_link_libraries(henka_controller2d_scene_tests PRIVATE henka_runtime)
 if(NOT MSVC)
@@ -1599,6 +1740,153 @@ file(COPY "${PROJECT_SOURCE_DIR}/tests/fixtures" DESTINATION "${CMAKE_BINARY_DIR
 # directory. Keep that data beneath the canonical-local build root and ensure
 # its parent exists before the first test starts (including sanitizer runs).
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/build/test_tmp")
+
+add_executable(henka_scene2d_preview_frame_limit_tests ../examples/scene2d_preview/test_limit.c)
+henka_enable_project_warnings(henka_scene2d_preview_frame_limit_tests)
+add_test(NAME henka_scene2d_preview_frame_limit_tests COMMAND henka_scene2d_preview_frame_limit_tests)
+
+add_executable(henka_scene2d_preview_history_tests ../examples/scene2d_preview/test_history.c)
+target_link_libraries(henka_scene2d_preview_history_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview_history_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview_history_tests)
+add_test(NAME henka_scene2d_preview_history_tests COMMAND henka_scene2d_preview_history_tests)
+
+add_executable(henka_tilemap_history_tests ../examples/tilemap_workbench/test_tile_history.c)
+target_link_libraries(henka_tilemap_history_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap_history_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap_history_tests)
+add_test(NAME henka_tilemap_history_tests COMMAND henka_tilemap_history_tests)
+
+add_executable(henka_file_publish_new_tests test_file_publish_new.c)
+target_link_libraries(henka_file_publish_new_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_file_publish_new_tests)
+add_test(NAME henka_file_publish_new_tests COMMAND henka_file_publish_new_tests)
+
+add_executable(henka_scene2d_preview_options_tests ../examples/scene2d_preview/test_preview_options.c)
+henka_enable_project_warnings(henka_scene2d_preview_options_tests)
+add_test(NAME henka_scene2d_preview_options_tests COMMAND henka_scene2d_preview_options_tests)
+
+add_executable(henka_scene2d_preview_navigation_tests ../examples/scene2d_preview/test_navigation.c)
+if(NOT MSVC)
+    target_link_libraries(henka_scene2d_preview_navigation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_scene2d_preview_navigation_tests)
+add_test(NAME henka_scene2d_preview_navigation_tests COMMAND henka_scene2d_preview_navigation_tests)
+
+add_executable(henka_tile_rectangle_selection_tests ../examples/tilemap_workbench/test_rectangle_selection.c)
+henka_enable_project_warnings(henka_tile_rectangle_selection_tests)
+add_test(NAME henka_tile_rectangle_selection_tests COMMAND henka_tile_rectangle_selection_tests)
+add_executable(henka_star_catalog_csv_tests ../examples/star_catalog_import/test_star_catalog_csv.c)
+target_link_libraries(henka_star_catalog_csv_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_csv_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_csv_tests)
+add_test(NAME henka_star_catalog_csv_tests COMMAND henka_star_catalog_csv_tests)
+
+add_executable(henka_star_catalog_preview_tests ../examples/star_catalog_preview/test_preview_catalog.c)
+target_link_libraries(henka_star_catalog_preview_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_preview_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_preview_tests)
+add_test(NAME henka_star_catalog_preview_tests COMMAND henka_star_catalog_preview_tests)
+
+add_executable(henka_star_catalog_atmosphere_tests test_star_catalog_atmosphere.c)
+target_link_libraries(henka_star_catalog_atmosphere_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_atmosphere_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_atmosphere_tests)
+add_test(NAME henka_star_catalog_atmosphere_tests COMMAND henka_star_catalog_atmosphere_tests)
+
+add_executable(henka_star_preview_observation_tests ../examples/star_catalog_preview/test_preview_observation.c)
+target_link_libraries(henka_star_preview_observation_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_preview_observation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_preview_observation_tests)
+add_test(NAME henka_star_preview_observation_tests COMMAND henka_star_preview_observation_tests)
+
+add_executable(henka_star_preview_projection_tests ../examples/star_catalog_preview/test_preview_projection.c)
+target_link_libraries(henka_star_preview_projection_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_preview_projection_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_preview_projection_tests)
+add_test(NAME henka_star_preview_projection_tests COMMAND henka_star_preview_projection_tests)
+
+if(TARGET henka_tileset2d_tool)
+    add_test(NAME henka_tileset2d_tool_tests
+        COMMAND "${CMAKE_COMMAND}"
+            "-DTOOL=$<TARGET_FILE:henka_tileset2d_tool>"
+            "-DROOT=${CMAKE_BINARY_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tileset2d_tool.cmake")
+endif()
+
+add_executable(henka_play2d_clock_tests ../examples/scene2d_preview/test_play_clock.c)
+target_link_libraries(henka_play2d_clock_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_play2d_clock_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_play2d_clock_tests)
+add_test(NAME henka_play2d_clock_tests COMMAND henka_play2d_clock_tests)
+
+if(TARGET henka_player2d_tool)
+    add_executable(henka_player2d_tool_fixture test_player2d_tool_fixture.c)
+    target_link_libraries(henka_player2d_tool_fixture PRIVATE henka_runtime)
+    if(NOT MSVC)
+        target_link_libraries(henka_player2d_tool_fixture PRIVATE m)
+    endif()
+    henka_enable_project_warnings(henka_player2d_tool_fixture)
+    add_test(NAME henka_player2d_tool_tests COMMAND "${CMAKE_COMMAND}"
+        "-DTOOL=$<TARGET_FILE:henka_player2d_tool>"
+        "-DFIXTURE=$<TARGET_FILE:henka_player2d_tool_fixture>"
+        "-DROOT=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_player2d_tool.cmake")
+endif()
+
+add_executable(henka_skeleton_tests test_skeleton.c)
+target_link_libraries(henka_skeleton_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeleton_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeleton_tests)
+add_test(NAME henka_skeleton_tests COMMAND henka_skeleton_tests)
+
+add_executable(henka_skin_binding_tests test_skin_binding.c)
+target_link_libraries(henka_skin_binding_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skin_binding_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skin_binding_tests)
+add_test(NAME henka_skin_binding_tests COMMAND henka_skin_binding_tests)
+
+add_executable(henka_skeletal_animation_tests test_skeletal_animation.c)
+target_link_libraries(henka_skeletal_animation_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeletal_animation_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeletal_animation_tests)
+add_test(NAME henka_skeletal_animation_tests COMMAND henka_skeletal_animation_tests)
+
+add_executable(henka_skeletal_player_tests test_skeletal_player.c)
+target_link_libraries(henka_skeletal_player_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_skeletal_player_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_skeletal_player_tests)
+add_test(NAME henka_skeletal_player_tests COMMAND henka_skeletal_player_tests)
+
+
+add_executable(henka_authoring_vegetation_tests test_authoring_vegetation.c)
+target_link_libraries(henka_authoring_vegetation_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_vegetation_tests)
+add_test(NAME henka_authoring_vegetation_tests COMMAND henka_authoring_vegetation_tests)
 
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.

@@ -627,8 +627,9 @@ henka_result henka_mesh_create_from_terrain_chunk_with_edge_mask(
     skirt_segments = (uint64_t)(samples_per_side - 1U) * skirt_edge_count;
     total_vertices = (uint64_t)terrain_mesh.vertex_count + skirt_segments * 4U;
     total_indices = (uint64_t)terrain_mesh.index_count + skirt_segments * 6U;
-    if (total_vertices > UINT32_MAX || total_indices > UINT32_MAX ||
-        total_vertices > HENKA_MAX_MESH_ELEMENTS || total_indices > HENKA_MAX_MESH_ELEMENTS)
+    if (total_vertices > (uint64_t)INT_MAX || total_indices > (uint64_t)INT_MAX ||
+        !henka_checked_draw_buffer_size((size_t)total_vertices, sizeof(*render_vertices), NULL) ||
+        !henka_checked_draw_buffer_size((size_t)total_indices, sizeof(*indices), NULL))
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -853,8 +854,8 @@ henka_result henka_mesh_update_terrain_weights_from_chunk(
     total_vertices = (uint64_t)terrain_mesh.vertex_count + skirt_segments * 4U;
     total_indices = (uint64_t)terrain_mesh.index_count + skirt_segments * 6U;
     if (total_vertices != (uint64_t)mesh->vertex_count ||
-        total_vertices > HENKA_MAX_MESH_ELEMENTS ||
-        total_indices > HENKA_MAX_MESH_ELEMENTS ||
+        total_vertices > (uint64_t)INT_MAX || total_indices > (uint64_t)INT_MAX ||
+        !henka_checked_draw_buffer_size((size_t)total_indices, sizeof(*terrain_indices), NULL) ||
         !henka_checked_size_to_int((size_t)total_vertices, &vertex_count))
     {
         return HENKA_ERROR_LIMIT;

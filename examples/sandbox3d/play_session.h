@@ -46,7 +46,31 @@ typedef struct sandbox3d_play_character_controller_config
     float slope_limit_degrees;
     uint32_t layer;
     uint32_t mask;
+    float step_height,ground_snap;
+    bool tangent_slopes;
 } sandbox3d_play_character_controller_config;
+
+typedef enum sandbox3d_play_physics_mode
+{
+    SANDBOX3D_PLAY_PHYSICS_INHERIT=0,
+    SANDBOX3D_PLAY_PHYSICS_TRANSLATION,
+    SANDBOX3D_PLAY_PHYSICS_ANGULAR
+} sandbox3d_play_physics_mode;
+
+#define SANDBOX3D_PLAY_MAX_COLLIDER_OVERRIDES 64U
+typedef struct sandbox3d_play_collider_override
+{
+    henka_scene_document_id document_id;
+    henka_physics_collider_desc collider;
+} sandbox3d_play_collider_override;
+
+typedef struct sandbox3d_play_joint_config
+{
+    henka_scene_document_id document_a,document_b;
+    /* Endpoint body IDs must be zero here. Play resolves stable document
+     * identities after materializing the session's actual bodies. */
+    henka_physics_joint_desc joint;
+} sandbox3d_play_joint_config;
 
 henka_result sandbox3d_play_session_create(
     sandbox3d_scene_document_bridge* bridge,
@@ -90,6 +114,16 @@ henka_result sandbox3d_play_session_set_input_context(
 henka_result sandbox3d_play_session_set_character_controller(
     sandbox3d_play_session* session,
     const sandbox3d_play_character_controller_config* config);
+/* Stopped-only runtime overrides. These are copied by value, revalidated
+ * at start, and never written into the Scene Document. Geometry overrides
+ * accept only self-contained OBB/compound descriptors and retain authored
+ * body material, mass, filters and trigger policy. A zero count clears the
+ * corresponding set. Joint endpoints are resolved in Play only. */
+henka_result sandbox3d_play_session_set_physics_mode(sandbox3d_play_session* session,sandbox3d_play_physics_mode mode);
+henka_result sandbox3d_play_session_set_collider_overrides(sandbox3d_play_session* session,
+    const sandbox3d_play_collider_override* values,size_t count);
+henka_result sandbox3d_play_session_set_joints(sandbox3d_play_session* session,
+    const sandbox3d_play_joint_config* values,size_t count);
 henka_result sandbox3d_play_session_clear_character_controller(
     sandbox3d_play_session* session,
     henka_scene_document_id document_id);

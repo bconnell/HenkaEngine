@@ -1,4 +1,4 @@
-#include <henka/tilemap2d.h>
+#include <henka/tilemap2d_navigation.h>
 
 #include <math.h>
 #include <string.h>
@@ -398,6 +398,21 @@ static const henka_tilemap2d_definition* find_definition(
     return lo < count && defs[lo].tile == tile ? &defs[lo] : NULL;
 }
 
+henka_result henka_tilemap2d_validate_definitions(const henka_tilemap2d* map,
+    const henka_tilemap2d_definition* definitions,size_t definition_count)
+{
+    if (!valid_map(map) || !definitions_valid(definitions,definition_count))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<map->count;++i)
+        for (size_t slot=0U;slot<HENKA_TILEMAP2D_CHUNK_CELLS;++slot)
+        {
+            const henka_tile2d_id tile=map->chunks[i].tiles[slot];
+            if (tile && !find_definition(definitions,definition_count,tile))
+                return HENKA_ERROR_ASSET_SOURCE;
+        }
+    return HENKA_SUCCESS;
+}
+
 static bool cell_center(henka_tilemap2d_layout layout, int32_t x, int32_t y,
     double limit, henka_vec2* out)
 {
@@ -531,6 +546,25 @@ henka_result henka_tilemap2d_build_terrain_sprites(const henka_tilemap2d* map, h
     return build_sprites(map,rect,defs,definition_count,rules,rule_count,seed,layout,depth,layer,order,items,capacity,out_count);
 }
 
+/* Shared geometry contract for both region and sparse collision projection. */
+static henka_result tile_collision_box(const henka_tilemap2d_definition* def,
+    henka_tilemap2d_layout layout,int32_t x,int32_t y,henka_physics2d_box* out)
+{
+    henka_physics2d_box box={0};
+    box.half=(henka_vec2){layout.cell_size.x*0.5f,layout.cell_size.y*0.5f};
+    if (box.half.x<0.001f || box.half.y<0.001f ||
+        !cell_center(layout,x,y,100000.0,&box.center)) return HENKA_ERROR_NUMERIC_RANGE;
+    box.id=tile_cell_id(layout,x,y);
+    box.layer=def->collision_layer;
+    box.trigger=def->trigger;
+    box.one_way=def->one_way;
+    *out=box;
+    return HENKA_SUCCESS;
+}
+
+#include "tilemap2d_sparse.inc"
+#include "tilemap2d_navigation.inc"
+
 henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_tilemap2d_rect rect,
     const henka_tilemap2d_definition* defs, size_t definition_count, henka_tilemap2d_layout layout,
     henka_physics2d_box* boxes, size_t capacity, size_t* out_count)
@@ -555,13 +589,8 @@ henka_result henka_tilemap2d_build_collision(const henka_tilemap2d* map, henka_t
                 def = find_definition(defs,definition_count,tile);
                 if (def == NULL) return HENKA_ERROR_ASSET_SOURCE;
                 if (def->collision_layer == 0U) continue;
-                box.half = (henka_vec2){layout.cell_size.x * 0.5f,layout.cell_size.y * 0.5f};
-                if (box.half.x < 0.001f || box.half.y < 0.001f ||
-                    !cell_center(layout,x,y,100000.0,&box.center)) return HENKA_ERROR_NUMERIC_RANGE;
-                box.id = tile_cell_id(layout,x,y);
-                box.layer = def->collision_layer;
-                box.trigger = def->trigger;
-                box.one_way = def->one_way;
+                const henka_result result=tile_collision_box(def,layout,x,y,&box);
+                if (result!=HENKA_SUCCESS) return result;
                 if (pass == 1U) boxes[count] = box;
                 ++count;
             }

@@ -1,0 +1,13 @@
+add_executable(henka_tilemap_workbench main.c)
+target_link_libraries(henka_tilemap_workbench PRIVATE henka)
+if(NOT MSVC)
+    target_link_libraries(henka_tilemap_workbench PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tilemap_workbench)
+
+add_executable(henka_tileset2d_tool tileset_tool.c)
+target_link_libraries(henka_tileset2d_tool PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_tileset2d_tool PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_tileset2d_tool)

@@ -6,6 +6,10 @@
 #include <henka/memory.h>
 #include <henka/script_backends.h>
 
+#ifndef HENKA_ENABLE_LUA
+#define HENKA_ENABLE_LUA 1
+#endif
+
 struct henka_script_source_document
 {
     henka_script_language language;
@@ -85,6 +89,7 @@ static void henka_script_source_set_hks_diagnostic(
     }
 }
 
+#if HENKA_ENABLE_LUA
 static void henka_script_source_set_lua_diagnostic(
     henka_script_source_diagnostic* destination,
     henka_result result,
@@ -102,6 +107,8 @@ static void henka_script_source_set_lua_diagnostic(
             source->message);
     }
 }
+
+#endif
 
 henka_result henka_script_source_create(
     henka_script_language language,
@@ -303,6 +310,7 @@ henka_result henka_script_source_validate(
     }
     else if (document->language == HENKA_SCRIPT_LANGUAGE_LUA)
     {
+#if HENKA_ENABLE_LUA
         henka_lua_behavior_backend* backend = NULL;
         henka_lua_diagnostic diagnostic;
         memset(&diagnostic, 0, sizeof(diagnostic));
@@ -316,6 +324,15 @@ henka_result henka_script_source_validate(
             &document->diagnostic,
             result,
             &diagnostic);
+#else
+        result = HENKA_ERROR_INVALID_STATE;
+        henka_script_source_clear_diagnostic(&document->diagnostic);
+        document->diagnostic.result = result;
+        henka_script_source_copy_message(
+            document->diagnostic.message,
+            sizeof(document->diagnostic.message),
+            "Lua backend is disabled in this build.");
+#endif
     }
     else
     {

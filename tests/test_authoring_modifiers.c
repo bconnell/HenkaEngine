@@ -1,0 +1,360 @@
+#include <henka/authoring_modeling.h>
+#include <henka/authoring_modifiers.h>
+#include <henka/authoring_topology.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(expression) do { if (!(expression)) { \
+    fprintf(stderr,"Modifier regression at line %d: %s\n",__LINE__,#expression); \
+    return false; } } while (0)
+
+static bool test_duplicate(void)
+{
+    const henka_authoring_mesh_desc d={128U,256U,128U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id original;
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&original)==HENKA_SUCCESS);
+    const henka_vec3 position=henka_authoring_mesh_get_vertex(source,original)->position;
+    henka_authoring_modifier mods[3]={0};
+    mods[0].type=HENKA_AUTHORING_MODIFIER_MIRROR;
+    mods[0].axis=HENKA_AUTHORING_MODIFIER_X;
+    mods[0].enabled=true;mods[0].origin.x=3;
+    mods[1].type=HENKA_AUTHORING_MODIFIER_ARRAY;
+    mods[1].enabled=true;mods[1].copies=3;mods[1].offset.z=3;
+    mods[2].type=HENKA_AUTHORING_MODIFIER_BEND;
+    mods[2].amount=999; /* disabled */
+    henka_authoring_modifier_report report;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,mods,3,&out,&report)==HENKA_SUCCESS);
+    CHECK(report.applied==2 && report.source.vertices==8 && report.evaluated.vertices==48);
+    CHECK(report.evaluated.edges==72 && report.evaluated.faces==36);
+    CHECK(henka_authoring_mesh_get_vertex(out,original)->position.x==position.x);
+    CHECK(henka_authoring_mesh_get_counts(source).vertices==8);
+    henka_authoring_topology_report topology;
+    const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+    CHECK(henka_authoring_topology_analyze(out,&options,&topology)==HENKA_SUCCESS);
+    CHECK(topology.connected_component_count==6 && topology.boundary_edge_count==0 &&
+        topology.inconsistent_winding_edge_count==0 && topology.nonmanifold_edge_count==0);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    mods[1].copies=32;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,mods,2,&out,&report)==HENKA_ERROR_LIMIT && !out);
+    CHECK(report.applied==0 && henka_authoring_mesh_get_counts(source).faces==6);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_weld(void)
+{
+    const henka_authoring_mesh_desc d={16U,32U,16U,4U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&source)==HENKA_SUCCESS);
+    const henka_vec3 p[4]={{0,0,0},{0,0,1},{1,0,1},{1,0,0}};
+    henka_authoring_vertex_id ids[4];
+    for (size_t i=0;i<4;++i)
+        CHECK(henka_authoring_mesh_add_vertex(source,p[i],(henka_vec2){(float)i/4.0f,0},7,&ids[i])==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_add_face(source,ids,4,7,false,&face)==HENKA_SUCCESS);
+    const henka_authoring_edge_id seam=henka_authoring_mesh_get_face(source,face)->edges[0];
+    CHECK(henka_authoring_mesh_set_edge_hard(source,seam,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_edge_seam(source,seam,true)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};m.enabled=true;m.weld=true;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(out);
+    CHECK(c.vertices==6 && c.edges==7 && c.faces==2);
+    CHECK(henka_authoring_mesh_get_edge(out,seam)->face_count==2);
+    CHECK(henka_authoring_mesh_get_edge(out,seam)->hard && henka_authoring_mesh_edge_is_seam(out,seam));
+    CHECK(henka_authoring_mesh_get_face(out,face)->material_region==7);
+    henka_authoring_topology_report topology;
+    const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+    CHECK(henka_authoring_topology_analyze(out,&options,&topology)==HENKA_SUCCESS);
+    CHECK(topology.boundary_edge_count==6 && topology.inconsistent_winding_edge_count==0);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    m.origin.x=0.5f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_counts(source).vertices==4);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_deformation(void)
+{
+    const henka_authoring_mesh_desc d={64U,128U,64U,4U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};
+    m.enabled=true;m.type=HENKA_AUTHORING_MODIFIER_TWIST;m.axis=HENKA_AUTHORING_MODIFIER_Y;m.amount=0.3f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_face_id faces[6];
+    for (size_t i=0;i<6;++i) CHECK(henka_authoring_mesh_get_face_id_at(source,i,&faces[i])==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_triangulate_faces(source,faces,6,NULL)==HENKA_SUCCESS);
+    henka_authoring_vertex_id id;
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&id)==HENKA_SUCCESS);
+    const henka_vec3 p=henka_authoring_mesh_get_vertex(source,id)->position;
+    const henka_authoring_modifier_type types[]={HENKA_AUTHORING_MODIFIER_SHEAR,HENKA_AUTHORING_MODIFIER_TAPER,
+        HENKA_AUTHORING_MODIFIER_TWIST,HENKA_AUTHORING_MODIFIER_BEND};
+    for (size_t i=0;i<4;++i)
+    {
+        m.type=types[i];m.amount=0.2f;
+        CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+        const henka_vec3 q=henka_authoring_mesh_get_vertex(out,id)->position;
+        CHECK(fabsf(p.x-q.x)+fabsf(p.y-q.y)+fabsf(p.z-q.z)>0.01f);
+        CHECK(henka_authoring_mesh_get_counts(out).faces==12);
+        henka_authoring_mesh_destroy(out);out=NULL;
+    }
+    m.type=HENKA_AUTHORING_MODIFIER_TAPER;m.amount=3;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_vertex(source,id)->position.x==p.x);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool check_surface(const henka_authoring_mesh* mesh,size_t v,size_t e,size_t f,size_t boundary)
+{
+    const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(mesh);
+    CHECK(c.vertices==v && c.edges==e && c.faces==f);
+    const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+    henka_authoring_topology_report report;
+    CHECK(henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS);
+    CHECK(report.boundary_edge_count==boundary && report.inconsistent_winding_edge_count==0 &&
+        report.nonmanifold_edge_count==0 && report.degenerate_face_count==0);
+    return true;
+}
+
+static bool test_subdivision(void)
+{
+    const henka_authoring_mesh_desc d={128U,256U,128U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id original;
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&original)==HENKA_SUCCESS);
+    const henka_vec3 p=henka_authoring_mesh_get_vertex(source,original)->position;
+    for (size_t i=0;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(source,i,&id)==HENKA_SUCCESS)
+            CHECK(henka_authoring_mesh_set_edge_hard(source,id,false)==HENKA_SUCCESS);
+    }
+    henka_authoring_modifier m={0};
+    m.type=HENKA_AUTHORING_MODIFIER_SUBDIVISION;m.enabled=true;m.amount=1;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,26U,48U,24U,0U));
+    const henka_vec3 q=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(fabsf(q.x-p.x*5.0f/9.0f)<0.0001f);
+    CHECK(fabsf(q.y-p.y*5.0f/9.0f)<0.0001f);
+    CHECK(fabsf(q.z-p.z*5.0f/9.0f)<0.0001f);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==6U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    for (size_t i=0;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(source,i,&id)==HENKA_SUCCESS)
+            CHECK(henka_authoring_mesh_set_edge_hard(source,id,true)==HENKA_SUCCESS);
+    }
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    const henka_vec3 hard=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(hard.x==p.x && hard.y==p.y && hard.z==p.z);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+
+    CHECK(henka_authoring_mesh_create_grid(&d,2,2,2U,2U,&source)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&original)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,25U,40U,16U,16U));
+    const henka_vec3 corner=henka_authoring_mesh_get_vertex(out,original)->position;
+    CHECK(fabsf(corner.x+0.875f)<0.0001f && fabsf(corner.z+0.875f)<0.0001f);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+
+    /* Disconnected face fans meeting only at one vertex are not a
+     * manifold subdivision source even though every edge is valid. */
+    CHECK(henka_authoring_mesh_create(&d,&source)==HENKA_SUCCESS);
+    const henka_vec3 points[]={{0,0,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1}};
+    henka_authoring_vertex_id ids[5];
+    for (size_t i=0;i<5U;++i)
+        CHECK(henka_authoring_mesh_add_vertex(source,points[i],(henka_vec2){0,0},0,&ids[i])==HENKA_SUCCESS);
+    const henka_authoring_vertex_id a[3]={ids[0],ids[1],ids[2]},b[3]={ids[0],ids[3],ids[4]};
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_add_face(source,a,3U,0,false,&face)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_face(source,b,3U,0,false,&face)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==2U);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_solidify(void)
+{
+    const henka_authoring_mesh_desc d={128U,256U,128U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_grid(&d,3,3,3U,3U,&source)==HENKA_SUCCESS);
+    henka_authoring_face_id middle;
+    CHECK(henka_authoring_mesh_get_face_id_at(source,4U,&middle)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_remove_face(source,middle)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};
+    m.type=HENKA_AUTHORING_MODIFIER_SOLIDIFY;m.enabled=true;m.amount=0.25f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,32U,64U,32U,0U));
+    henka_vec3 center,extent;
+    CHECK(henka_authoring_mesh_get_bounds(out,&center,&extent)==HENKA_SUCCESS);
+    CHECK(fabsf(center.y+0.125f)<0.0001f && fabsf(extent.y-0.125f)<0.0001f);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==8U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_mesh_destroy(source);source=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_modifier stack[2]={0};
+    stack[0].type=HENKA_AUTHORING_MODIFIER_TRIANGULATE;stack[0].enabled=true;
+    stack[1].type=HENKA_AUTHORING_MODIFIER_TWIST;stack[1].enabled=true;
+    stack[1].axis=HENKA_AUTHORING_MODIFIER_Y;stack[1].amount=0.1f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,stack,2,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,8U,18U,12U,0U));
+    CHECK(henka_authoring_mesh_get_counts(source).faces==6U);
+    henka_authoring_mesh_destroy(out);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static double signed_volume(const henka_authoring_mesh* mesh)
+{
+    const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
+    double volume=0;
+    for (size_t i=0;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,id);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(mesh,f->vertices[0])->position;
+        for (size_t j=1;j+1U<f->corner_count;++j)
+        {
+            const henka_vec3 q=henka_authoring_mesh_get_vertex(mesh,f->vertices[j])->position;
+            const henka_vec3 t=henka_authoring_mesh_get_vertex(mesh,f->vertices[j+1U])->position;
+            volume+=((double)p.x*((double)q.y*t.z-(double)q.z*t.y)+
+                (double)p.y*((double)q.z*t.x-(double)q.x*t.z)+
+                (double)p.z*((double)q.x*t.y-(double)q.y*t.x))/6.0;
+        }
+    }
+    return volume;
+}
+
+static bool test_boolean(void)
+{
+    const henka_authoring_mesh_desc d={256U,512U,256U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,2,2,2,&source)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(source)-8.0)<1e-9);
+    henka_authoring_modifier m={0};
+    m.enabled=true;m.origin=(henka_vec3){0.5f,0,0};m.offset=(henka_vec3){1,0.5f,0.5f};
+    m.cut_material_region=7U;
+    const henka_authoring_modifier_type types[]={HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION,
+        HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE,HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION};
+    const double volumes[]={8.5,6.5,1.5};
+    for (size_t i=0;i<3U;++i)
+    {
+        m.type=types[i];
+        CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(fabs(signed_volume(out)-volumes[i])<1e-8);
+        const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(out);
+        CHECK(check_surface(out,c.vertices,c.edges,c.faces,0U));
+        bool cut=false;
+        for (size_t j=0;j<d.max_faces;++j)
+        {
+            henka_authoring_face_id id;
+            if (henka_authoring_mesh_get_face_id_at(out,j,&id)!=HENKA_SUCCESS) continue;
+            if (henka_authoring_mesh_get_face(out,id)->material_region==7U) cut=true;
+        }
+        CHECK(cut);
+        henka_authoring_mesh_destroy(out);out=NULL;
+    }
+    m.type=HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE;
+    m.origin=(henka_vec3){0,0,0};m.offset=(henka_vec3){0.5f,0.5f,2};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(out)-6.0)<1e-8);
+    const henka_authoring_mesh_counts through=henka_authoring_mesh_get_counts(out);
+    CHECK(check_surface(out,through.vertices,through.edges,through.faces,0U));
+    CHECK(through.vertices+through.faces==through.edges);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    m.offset=(henka_vec3){0.5f,0.5f,0.5f};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(fabs(signed_volume(out)-7.0)<1e-8);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    m.offset=(henka_vec3){2,2,2};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(fabs(signed_volume(source)-8.0)<1e-9);
+    m.type=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION;
+    m.origin=(henka_vec3){2,2,2};m.offset=(henka_vec3){1,1,1};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_recipe(void)
+{
+    henka_settings* settings=NULL;
+    CHECK(henka_settings_create(&settings)==HENKA_SUCCESS);
+    henka_authoring_modifier_recipe recipe={0},loaded={0};
+    recipe.count=3;
+    recipe.items[0].type=HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE;
+    recipe.items[0].enabled=true;recipe.items[0].origin=(henka_vec3){-0.125f,0.33333334f,0};
+    recipe.items[0].offset=(henka_vec3){0.5f,0.25f,2};
+    recipe.items[0].cut_material_region=UINT32_MAX;
+    recipe.items[1].type=HENKA_AUTHORING_MODIFIER_SUBDIVISION;
+    recipe.items[1].enabled=true;recipe.items[1].amount=0.25f;
+    recipe.items[2].type=HENKA_AUTHORING_MODIFIER_ARRAY;
+    recipe.items[2].copies=3;recipe.items[2].offset.x=4;
+    CHECK(henka_authoring_modifier_recipe_validate(&recipe));
+    CHECK(henka_authoring_modifier_recipe_write_settings(&recipe,settings,"part.0.modifiers")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"part.0.modifiers",&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.count==3 && loaded.items[0].cut_material_region==UINT32_MAX &&
+        loaded.items[0].origin.y==recipe.items[0].origin.y && !loaded.items[2].enabled &&
+        loaded.items[2].copies==3 && loaded.items[1].amount==0.25f);
+    CHECK(henka_settings_set_string(settings,"part.0.modifiers.1","bad")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"part.0.modifiers",&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    CHECK(loaded.count==3 && loaded.items[1].amount==0.25f);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"missing",&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    recipe.items[0].offset.x=0;
+    CHECK(!henka_authoring_modifier_recipe_validate(&recipe));
+    henka_settings_destroy(settings);
+    return true;
+}
+
+static bool test_recipe_edits(void)
+{
+    henka_authoring_modifier_recipe recipe={0};
+    henka_authoring_modifier array={0},shear={0},bad={0};
+    array.type=HENKA_AUTHORING_MODIFIER_ARRAY;
+    array.enabled=true;array.copies=3U;array.offset.x=3.0f;
+    shear.type=HENKA_AUTHORING_MODIFIER_SHEAR;
+    shear.enabled=true;shear.amount=0.25f;
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&array)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&shear)==HENKA_SUCCESS);
+    CHECK(recipe.count==2U && recipe.items[0].type==shear.type && recipe.items[1].type==array.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,1U,0U)==HENKA_SUCCESS);
+    CHECK(recipe.items[0].type==array.type && recipe.items[1].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,0U,1U)==HENKA_SUCCESS);
+    CHECK(recipe.items[0].type==shear.type && recipe.items[1].type==array.type);
+    bad=array;bad.copies=0U;
+    CHECK(henka_authoring_modifier_recipe_replace(&recipe,1U,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(recipe.items[1].copies==3U && recipe.items[1].enabled);
+    array.enabled=false;
+    CHECK(henka_authoring_modifier_recipe_replace(&recipe,1U,&array)==HENKA_SUCCESS);
+    CHECK(!recipe.items[1].enabled);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,1U,&recipe.items[0])==HENKA_SUCCESS);
+    CHECK(recipe.count==3U && recipe.items[1].type==shear.type && !recipe.items[2].enabled);
+    CHECK(henka_authoring_modifier_recipe_remove(&recipe,0U)==HENKA_SUCCESS);
+    CHECK(recipe.count==2U && recipe.items[0].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_move(&recipe,0U,recipe.count)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_authoring_modifier_recipe_remove(&recipe,recipe.count)==HENKA_ERROR_INVALID_ARGUMENT);
+    while (recipe.count<HENKA_AUTHORING_MAX_MODIFIERS)
+        CHECK(henka_authoring_modifier_recipe_insert(&recipe,recipe.count,&shear)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_insert(&recipe,0U,&array)==HENKA_ERROR_LIMIT);
+    CHECK(recipe.count==HENKA_AUTHORING_MAX_MODIFIERS && recipe.items[0].type==shear.type);
+    CHECK(henka_authoring_modifier_recipe_validate(&recipe));
+    return true;
+}
+
+int main(void)
+{
+    return test_duplicate() && test_weld() && test_deformation() &&
+        test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
+}

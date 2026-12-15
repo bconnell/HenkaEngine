@@ -467,6 +467,8 @@ function Find-VisibleDetailsControl {
         [Parameter(Mandatory = $true)][double]$PanelY,
         [Parameter(Mandatory = $true)][double]$PanelWidth,
         [Parameter(Mandatory = $true)][double]$PanelHeight,
+        [double]$ControlWidth = 0.0,
+        [double]$ControlHeight = 0.0,
         [int]$AttemptsPerDirection = 48
     )
 
@@ -477,7 +479,8 @@ function Find-VisibleDetailsControl {
             $match = Get-HenkaFreshVisibleControlMatch `
                 -LogText $logText -Pattern $Pattern `
                 -PanelX $PanelX -PanelY $PanelY `
-                -PanelWidth $PanelWidth -PanelHeight $PanelHeight
+                -PanelWidth $PanelWidth -PanelHeight $PanelHeight `
+                -ControlWidth $ControlWidth -ControlHeight $ControlHeight
             if ($null -ne $match) {
                 return $match
             }
@@ -486,6 +489,7 @@ function Find-VisibleDetailsControl {
             # scroll record is the acknowledgement; do not queue additional
             # navigation based on geometry that may still be in flight.
             $scrollCount = [Regex]::Matches($logText, $scrollProgressPattern).Count
+            $targetCount = [Regex]::Matches($logText, $Pattern).Count
             Send-HenkaAutomationScroll `
                 -EventPath $EventPath `
                 -X ($PanelX + $PanelWidth * 0.5) `
@@ -497,7 +501,23 @@ function Find-VisibleDetailsControl {
                 throw ("The Sandbox did not acknowledge Object Details scrolling " +
                     "(direction={0}, attempt={1})." -f $wheelDelta, ($attempt + 1))
             }
+            $scroll = Get-LastMatch -Path $LogPath -Pattern $scrollProgressPattern
+            $before = [double]::Parse($scroll.Groups['before'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            $after = [double]::Parse($scroll.Groups['after'].Value, [Globalization.CultureInfo]::InvariantCulture)
+            if ([Math]::Abs($after - $before) -le 0.001) {
+                break
+            }
+            # The acknowledgement is emitted before the new Details geometry.
+            # Give that render a bounded chance to advertise the target before
+            # issuing another wheel event. The next query still checks freshness.
+            $null = Wait-LogMatchCountIncrease -Path $LogPath -InitialCount $targetCount `
+                -Pattern $Pattern -TimeoutMilliseconds 1000
         }
+        $match = Get-HenkaFreshVisibleControlMatch `
+            -LogText (Read-SharedLogText -Path $LogPath) -Pattern $Pattern `
+            -PanelX $PanelX -PanelY $PanelY -PanelWidth $PanelWidth -PanelHeight $PanelHeight `
+            -ControlWidth $ControlWidth -ControlHeight $ControlHeight
+        if ($null -ne $match) { return $match }
     }
     return $null
 }
@@ -858,6 +878,7 @@ try {
     Write-Output "[pass] Progress-aware UI waits accept consumed input progress, reject unrelated frame heartbeats, detect stalls, and enforce the hard limit."
     Write-Output "[pass] Startup readiness requires the actual first completed product render; UI setup and unrelated later frames do not satisfy it."
     & (Join-Path $PSScriptRoot "test_henka_ui_control_freshness_windows.ps1")
+    & (Join-Path $PSScriptRoot "test_henka_native_asset_manifest_windows.ps1")
 
     $interactionToolsPath = Join-Path $repoRoot "examples\sandbox3d\interaction_tools.h"
     $sandboxSourcePath = Join-Path $repoRoot "examples\sandbox3d\main.c"
@@ -875,8 +896,21 @@ try {
     if ($sandboxSourceText -notmatch '&state->authoring_topology_overlay_enabled') {
         throw "The topology overlay control is not bound to editor session state."
     }
-    if ($sandboxSourceText -notmatch '(?s)if\s*\(\s*state->authoring_topology_overlay_enabled\s*&&\s*sandbox3d_build_authoring_cage') {
-        throw "The full authored cage must be gated by the explicit topology overlay."
+    # The scalable renderer enumerates the live edge and vertex slots directly.
+    # Both complete passes must remain inside the explicit overlay guard.
+    $cageGuardPattern = '(?ms)^ {12}if\s*\(\s*state->authoring_topology_overlay_enabled\s*\)\s*\{(?<body>.*?)^ {12}\}'
+    $cageGuard = [regex]::Match($sandboxSourceText, $cageGuardPattern)
+    $cageBody = $cageGuard.Groups['body'].Value
+    if (-not $cageGuard.Success -or
+        $cageBody -notmatch '(?s)for\s*\([^\r\n]*slot<desc\.max_edges[^\r\n]*\).*?sandbox3d_draw_viewport_clipped_overlay_line\s*\(' -or
+        $cageBody -notmatch '(?s)for\s*\([^\r\n]*slot<desc\.max_vertices[^\r\n]*\).*?sandbox3d_draw_authoring_vertex_marker\s*\(') {
+        throw "The full authored edge cage and vertex marker field must be gated by the explicit topology overlay."
+    }
+    $unguardedCage = $cageGuard.Value.Replace(
+        'if (state->authoring_topology_overlay_enabled)', 'if (true)')
+    if ($unguardedCage -ceq $cageGuard.Value -or
+        [regex]::IsMatch($unguardedCage, $cageGuardPattern)) {
+        throw "The scalable topology overlay guard regression failed its negative control."
     }
     if ($sandboxSourceText -match 'selection_mode\s*==\s*SANDBOX3D_AUTHORING_SELECTION_VERTEX\s*\|\|\s*point->loose\s*\|\|\s*state->authoring_topology_overlay_enabled') {
         throw "Default Edit mode must not expose every vertex marker."
@@ -1387,31 +1421,51 @@ try {
     $initialPickX = [double]($viewportX + $viewportWidth * 0.5)
     $initialPickY = [double]($viewportY + $viewportHeight * 0.5)
 
+    # A completed product layout is the only authority for topology buttons.
+    # The row may move or disappear without a wheel event after Smooth Apply.
+    $topologyRowPattern = "Native authoring topology layout: name=" +
+        [Regex]::Escape($authoringName) +
+        ' frame=(?<frame>\d+) visible=(?<visible>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=280.0 height=24.0\.'
     $modeEvidence = @(
-        @{ Name = "vertex"; Label = "Vertex"; Code = 0; Pattern = ("Native authoring Vertex selection control: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') },
-        @{ Name = "edge"; Label = "Edge"; Code = 1; Pattern = ("Native authoring Edge selection control: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') },
-        @{ Name = "face"; Label = "Face"; Code = 2; Pattern = ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') }
+        @{ Name = "vertex"; Label = "Vertex"; Code = 0; Offset = 44.0 },
+        @{ Name = "edge"; Label = "Edge"; Code = 1; Offset = 140.0 },
+        @{ Name = "face"; Label = "Face"; Code = 2; Offset = 236.0 }
     )
     foreach ($mode in $modeEvidence) {
-        Click-LoggedControl `
-            -LogPath $stdoutPath `
-            -EventPath $automationInputPath `
-            -Pattern $mode.Pattern `
-            -XGroup "x" `
-            -YGroup "y" `
-            -XOffset 44.0 `
-            -YOffset 12.0
-        if (-not (Wait-FileContains `
-                -Path $stdoutPath `
-                -Pattern ("Native authoring topology mode: name=" + [Regex]::Escape($authoringName) + ' mode=' + $mode.Label + ' ') `
-                -TimeoutMilliseconds 5000)) {
-            throw ("The visible editor did not enter " + $mode.Label + " edit mode.")
+        # Smooth/preview workflows can scroll the topology row out of view.
+        # Never click a historical coordinate, even if its old log still exists.
+        $details = Get-LastMatch -Path $stdoutPath -Pattern `
+            'Workspace UI geometry: .*details=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+)\.'
+        $modeTarget = Find-VisibleDetailsControl `
+            -LogPath $stdoutPath -EventPath $automationInputPath -Pattern $topologyRowPattern `
+            -PanelX ([double]::Parse($details.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelY ([double]::Parse($details.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelWidth ([double]::Parse($details.Groups['width'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -PanelHeight ([double]::Parse($details.Groups['height'].Value, [Globalization.CultureInfo]::InvariantCulture)) `
+            -ControlWidth 280.0 -ControlHeight 24.0
+        if ($null -eq $modeTarget) {
+            throw ("The visible " + $mode.Label + " topology control was not reachable in Object Details.")
         }
-        if (-not (Wait-FileContains `
-                -Path $stdoutPath `
-                -Pattern ("Native authoring edit presentation: entity=\d+ mode=" + $mode.Code + ' overlay=0 cage=hidden markers=selected\.') `
-                -TimeoutMilliseconds 5000)) {
-                throw ("The visible " + $mode.Label + " edit mode did not report clean selected-component presentation.")
+        $transitionPattern = "Native authoring topology mode: name=" +
+            [Regex]::Escape($authoringName) + ' mode=' + $mode.Label + ' '
+        $presentationPattern = "Native authoring edit presentation: entity=\d+ mode=" +
+            $mode.Code + ' overlay=0 cage=hidden markers=selected\.'
+        $transitionCount = Get-LogMatchCount -Path $stdoutPath -Pattern $transitionPattern
+        $presentationCount = Get-LogMatchCount -Path $stdoutPath -Pattern $presentationPattern
+        Send-HenkaAutomationClick -EventPath $automationInputPath `
+            -X ([double]::Parse($modeTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + $mode.Offset) `
+            -Y ([double]::Parse($modeTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
+        if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $transitionCount `
+                -Pattern $transitionPattern -TimeoutMilliseconds 5000)) {
+            $recentLayout = @(Select-String -LiteralPath $stdoutPath -Pattern $topologyRowPattern |
+                Select-Object -Last 4 | ForEach-Object { $_.Line })
+            Write-Host ("[diagnostic] Clicked topology layout: " + $modeTarget.Value)
+            $recentLayout | ForEach-Object { Write-Host ("[diagnostic] " + $_) }
+            throw ("The visible editor did not enter " + $mode.Label + " edit mode through its current control.")
+        }
+        if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $presentationCount `
+                -Pattern $presentationPattern -TimeoutMilliseconds 5000)) {
+            throw ("The visible " + $mode.Label + " edit mode did not report a new clean selected-component presentation.")
         }
         Start-Sleep -Milliseconds 300
         Save-ProbeWindowScreenshot `
@@ -1503,6 +1557,14 @@ try {
                     -Pattern ("Native authoring smooth apply: name=" + [Regex]::Escape($authoringName) + ' result=success') `
                     -TimeoutMilliseconds 5000)) {
                 throw "The visible Smooth Vertices Apply did not commit successfully."
+            }
+            # Commit can reset Details scroll while the old flow is being
+            # drawn. Require a new completed layout after the success record,
+            # then let the visibility-aware navigator reveal the real row.
+            $layoutCount = Get-LogMatchCount -Path $stdoutPath -Pattern $topologyRowPattern
+            if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $layoutCount `
+                    -Pattern $topologyRowPattern -TimeoutMilliseconds 5000)) {
+                throw "The editor did not publish a completed topology layout after Smooth Apply."
             }
         }
     }
@@ -1648,15 +1710,28 @@ try {
         throw "The visible face inset did not commit successfully."
     }
 
-    Click-LoggedControl `
-        -LogPath $stdoutPath `
-        -EventPath $automationInputPath `
-        -Pattern ("Native authoring material control: name=" + [Regex]::Escape($authoringName) + ' own_x=(?<x>[-0-9.]+) own_y=(?<y>[-0-9.]+) width=100.0 height=24.0 owned=0\.') `
-        -XGroup "x" -YGroup "y"
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Native authoring material: editable runtime definition adopted" -TimeoutMilliseconds 5000)) {
+    $ownershipTarget = Find-HenkaMaterialOwnershipControl `
+        -LogPath $stdoutPath -ObjectName $authoringName -ScrollAt {
+            param($x, $y, $direction)
+            Send-HenkaAutomationScroll -EventPath $automationInputPath -X $x -Y $y -WheelDelta $direction
+        }
+    $ownershipOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaAutomationClick -EventPath $automationInputPath `
+        -X ([double]::Parse($ownershipTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + 50.0) `
+        -Y ([double]::Parse($ownershipTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
+    $ownershipPattern = 'Native authoring material: editable runtime definition adopted for entity=(?<entity>' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ') source_state=HENKA_NATIVE_EDITABLE_MATERIAL_INSTANCE\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipPattern -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        Write-Host ("[diagnostic] Clicked completed Own Material layout: " + $ownershipTarget.Value)
         throw "The visible material ownership action did not commit successfully."
     }
-    $adoptedMaterial = Get-LastMatch -Path $stdoutPath -Pattern 'Native authoring material: editable runtime definition adopted for entity=(?<entity>\d+)'
+    $ownershipBindingPattern = 'Native authoring material ownership action: entity=' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ' promoted=1 binding=success\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipBindingPattern `
+            -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        throw "Own Material did not establish the editable scene binding for the selected entity."
+    }
+    $adoptedMaterial = Get-LastMatch -Path $stdoutPath -Pattern $ownershipPattern
 
     # Exercise the real slot-targeted material picker immediately after Own
     # Material establishes the manager-backed editable instance. The existing
@@ -2666,16 +2741,8 @@ try {
         throw "The visible authoring workflow did not leave a persisted manifest."
     }
     $manifestText = [System.IO.File]::ReadAllText($manifest)
-    foreach ($requiredLine in @(
-        "asset.version=5",
-        "asset.name=$assetName",
-        "asset.part_count=1",
-        "part.0.primitive=5",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $manifestText.Contains($requiredLine)) {
-            throw "The persisted native asset manifest was missing: $requiredLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $manifestText -Name $assetName -PartCount 1 `
+        -AdditionalRequiredFields @('part.0.primitive=5')
 
     $validationPassed = $true
 }

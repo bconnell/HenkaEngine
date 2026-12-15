@@ -218,7 +218,10 @@ large_done:
             defs,3,layout,0,3,4,items,3,&sprites));
         CHECK(sprites == 1 && items[0].entity_id == boxes[1].id);
         memcpy(before,items,sizeof(items)); memcpy(prior,boxes,sizeof(boxes));
+        OK(henka_tilemap2d_validate_definitions(&map,defs,3));
+        CHECK(henka_tilemap2d_validate_definitions(&map,defs,2)==HENKA_ERROR_ASSET_SOURCE);
         OK(henka_tilemap2d_set(&map,1,0,44));
+        CHECK(henka_tilemap2d_validate_definitions(&map,defs,3)==HENKA_ERROR_ASSET_SOURCE);
         CHECK(henka_tilemap2d_build_sprites(&map,rect,defs,3,layout,0,3,4,items,3,&sprites) == HENKA_ERROR_ASSET_SOURCE);
         CHECK(henka_tilemap2d_build_collision(&map,rect,defs,3,layout,boxes,3,&obstacles) == HENKA_ERROR_ASSET_SOURCE);
         CHECK(memcmp(items,before,sizeof(items)) == 0 && memcmp(boxes,prior,sizeof(boxes)) == 0);

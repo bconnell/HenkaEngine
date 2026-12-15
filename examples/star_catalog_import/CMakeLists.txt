@@ -1,0 +1,6 @@
+add_executable(henka_star_catalog_import main.c)
+target_link_libraries(henka_star_catalog_import PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_star_catalog_import PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_star_catalog_import)

@@ -1,20 +1,37 @@
 add_library(henka_runtime STATIC
     src/core/math.c
+    src/core/texture_descriptor.c
     src/scene/scene2d.c
     src/scene/scene2d_runtime.c
+    src/scene/particle2d.c
     src/scene/scene_animation2d.c
+    src/scene/skeleton.c
+    src/scene/skeleton_asset.c
+    src/scene/skeletal_animation.c
+    src/scene/skeletal_player.c
+    src/scene/skeletal_clip_asset.c
     src/scene/animation2d_asset.c
     src/scene/animation2d_asset_file.c
     src/scene/tilemap2d.c
+    src/scene/tilemap2d_file.c
+    src/scene/tilemap2d_atlas.c
+    src/scene/tileset2d_asset.c
+    src/scene/tileset2d_asset_file.c
     src/core/log.c
     src/core/memory.c
+    src/core/resources.c
     src/core/persistence.c
+    src/core/file_publish_new.c
     src/core/weather_track.c
     src/core/solar_position.c
     src/core/lunar_position.c
     src/core/celestial_clock.c
     src/core/celestial_asset.c
     src/core/celestial_geometry.c
+    src/core/star_precession.c
+    src/core/star_catalog.c
+    src/core/star_catalog_asset.c
+    src/core/star_catalog_raster.c
     src/core/physics.c
     src/core/physics2d.c
     src/core/physics2d_world.c
@@ -26,6 +43,7 @@ add_library(henka_runtime STATIC
     src/core/prefab.c
     src/core/result.c
     src/core/scene_document.c
+    src/core/scene_document_physics2d.c
     src/core/time.c
     src/core/audio.c
     src/scripting/script_host.c
@@ -44,7 +62,12 @@ add_library(henka_runtime STATIC
     src/mesh/authoring_mesh.c
     src/mesh/authoring_topology.c
     src/mesh/authoring_modeling.c
+    src/mesh/authoring_primitives.c
+    src/mesh/authoring_modifiers.c
     src/mesh/authoring_uv.c
+    src/mesh/authoring_sculpt.c
+    src/mesh/authoring_vegetation.c
+    src/mesh/skin_binding.c
     src/terrain/terrain.c
     src/terrain/terrain_edit.c
     src/terrain/terrain_edit_history.c
@@ -92,6 +115,7 @@ henka_enable_project_warnings(henka_runtime)
 if(HENKA_BUILD_CLIENT)
     add_library(henka STATIC
         src/assets/assets.c
+        src/scene/scene_document2d.c
         src/assets/material_asset_file.c
         src/core/action.c
         src/assets/model_obj.c
@@ -153,6 +177,11 @@ if(HENKA_BUILD_CLIENT)
 
     if(HENKA_ENABLE_KTX2_TRANSCODER)
         target_compile_definitions(henka PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
+        get_target_property(henka_ktx_library_type ktx TYPE)
+        if(henka_ktx_library_type STREQUAL "STATIC_LIBRARY")
+            set_property(SOURCE src/renderer/ktx_boundary.c APPEND
+                PROPERTY COMPILE_DEFINITIONS KHRONOS_STATIC)
+        endif()
         target_link_libraries(henka PRIVATE ktx)
     endif()
 

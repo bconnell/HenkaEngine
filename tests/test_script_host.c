@@ -44,8 +44,8 @@ static int test_typed_dispatch_and_non_reentrancy(henka_script_host* host)
     script_host_dispatch_fixture fixture = {host, 0U, HENKA_SUCCESS};
     henka_script_api_value arguments[2] =
     {
-        {HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = 9U}},
-        {HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = {1.0f, 2.0f, 3.0f}}}
+        {HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = 9U}, false},
+        {HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = {1.0f, 2.0f, 3.0f}}, false}
     };
     henka_script_api_value output;
     if (henka_script_host_bind_api(
@@ -88,8 +88,8 @@ static int test_bounded_event_queue(void)
     henka_script_host* host = NULL;
     henka_script_api_value arguments[2] =
     {
-        {HENKA_SCRIPT_API_VALUE_EVENT_ID, {.event_id = 77U}},
-        {HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = 42U}}
+        {HENKA_SCRIPT_API_VALUE_EVENT_ID, {.event_id = 77U}, false},
+        {HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = 42U}, false}
     };
     henka_script_api_value output;
     henka_script_event event;
@@ -158,9 +158,9 @@ static int test_state_api_context_isolation(void)
     }
 
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = 7U}};
+        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = 7U}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_I32, {.i32 = -42}};
+        HENKA_SCRIPT_API_VALUE_I32, {.i32 = -42}, false};
     if (henka_script_host_invoke(
             host, HENKA_SCRIPT_API_STATE_SET_I32, arguments, 2U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT ||
@@ -181,7 +181,7 @@ static int test_state_api_context_isolation(void)
     }
 
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = true}};
+        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = true}, false};
     if (henka_script_host_set_execution_context(
             host, (henka_script_state_identity){9U, 91U}) != HENKA_SUCCESS ||
         henka_script_host_invoke(

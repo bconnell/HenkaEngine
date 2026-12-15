@@ -11,6 +11,15 @@
  * headless runtime build.  Keeping the scene layout here prevents those
  * translation paths from silently drifting apart.
  */
+/* Intrusive, slot-ordered adjacency: no separate allocations or borrowed
+ * addresses into the reallocatable entity table. */
+typedef struct henka_scene_children
+{
+    henka_entity first;
+    henka_entity last;
+    size_t count;
+} henka_scene_children;
+
 typedef struct henka_scene_entity_record
 {
     bool active;
@@ -19,6 +28,9 @@ typedef struct henka_scene_entity_record
     uint32_t flags;
     henka_entity selection_owner;
     henka_entity parent;
+    henka_entity previous_sibling;
+    henka_entity next_sibling;
+    henka_scene_children children;
     char* name;
     char* tag;
     henka_transform local_transform;
@@ -41,11 +53,24 @@ typedef struct henka_scene_entity_record
     henka_scene_sprite2d sprite2d;
 } henka_scene_entity_record;
 
+typedef struct henka_scene_hierarchy_frame
+{
+    henka_entity entity;
+    henka_transform world;
+    henka_entity next_child;
+    bool entered;
+} henka_scene_hierarchy_frame;
+
 struct henka_scene
 {
     henka_scene_entity_record* entities;
+    /* Sorted live slot indices; stable handles still use the entity records. */
+    uint32_t* active_slots;
     size_t entity_capacity;
     size_t entity_count;
+    henka_scene_children roots;
+    henka_scene_hierarchy_frame* hierarchy_frames;
+    size_t hierarchy_frame_capacity;
     bool destroyed;
     size_t linked_physics_ref_count;
     const void* linked_physics2d_owner;
@@ -66,6 +91,43 @@ struct henka_scene
     bool local_light_active[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     henka_scene_fog_desc fog;
 };
+
+/* One atomic scene frame with optional player pose/sprite, optional camera
+ * and independently animated existing sprites. No duplicate entity IDs.
+ * The player must be an exclusively owned root leaf; other sprite updates
+ * change appearance only. All candidates and revision capacity preflight. */
+#define HENKA_SCENE_FRAME2D_MAX_SPRITES 32U
+typedef struct henka_scene_frame2d_sprite_update {
+    henka_entity entity;
+    henka_scene_sprite2d sprite;
+} henka_scene_frame2d_sprite_update;
+henka_result henka_scene_apply_2d_frame(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count);
+
+/* Optional root-leaf poses share the exact same publication boundary as
+ * sprite appearance and the camera. A pose may target an independently
+ * animated sprite, but never the player or a duplicate pose. */
+#define HENKA_SCENE_FRAME2D_MAX_POSES 120U
+typedef struct henka_scene_frame2d_pose_update {
+    henka_entity entity;
+    henka_transform transform;
+} henka_scene_frame2d_pose_update;
+henka_result henka_scene_apply_2d_frame_with_poses(henka_scene* scene,henka_entity player,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera,
+    const henka_scene_frame2d_sprite_update* updates,size_t count,
+    const henka_scene_frame2d_pose_update* poses,size_t pose_count);
+
+/* Commit one exclusively owned root sprite's prepared gameplay frame.
+ * All validation and revision checks precede mutation. The optional camera
+ * is committed in the same frame, never as an independent transform writer. */
+henka_result henka_scene_apply_player2d_frame(henka_scene* scene,henka_entity entity,
+    const henka_transform* transform,const henka_scene_sprite2d* sprite,const henka_camera* camera);
+
+/* Collect an owned, canonical slot-ordered subtree snapshot. The caller
+ * releases the returned array with henka_free. Outputs are empty on failure. */
+henka_result henka_scene_collect_subtree(
+    const henka_scene* scene, henka_entity root, henka_entity** out_entities, size_t* out_count);
 
 /* A borrowed cross-scene transform update used by runtime transactions. The
  * scene module validates every update and every per-scene revision budget

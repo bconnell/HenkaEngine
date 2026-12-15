@@ -273,6 +273,97 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
         sandbox3d_authoring_asset_document_destroy(detached_document);
     }
 
+    {
+        /* Exercise actual asset controller, scene materialization, HAMS
+         * persistence and manifest kind reload for every new primitive. */
+        const sandbox3d_authoring_asset_ui_action actions[] = {
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRID,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TUBE,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TORUS,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS};
+        const sandbox3d_authoring_primitive_kind kinds[] = {
+            SANDBOX3D_AUTHORING_PRIMITIVE_GRID,
+            SANDBOX3D_AUTHORING_PRIMITIVE_TUBE,
+            SANDBOX3D_AUTHORING_PRIMITIVE_TORUS,
+            SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
+            SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
+            SANDBOX3D_AUTHORING_PRIMITIVE_GRASS};
+        const char* names[] = {"grid","tube","torus","capsule","tree","grass"};
+        sandbox3d_authoring_asset_controller* controller=NULL;
+        henka_authoring_mesh_counts before[6];
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_create(&controller)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_new_asset(
+            controller,engine,scene,"production_primitives")==HENKA_SUCCESS);
+        for (size_t i=0;i<6U;++i)
+        {
+            size_t index=SIZE_MAX;
+            const henka_result create_result =
+                sandbox3d_authoring_asset_controller_add_primitive(
+                    controller,engine,scene,"production_primitives",
+                    actions[i],names[i],&index);
+            if (create_result != HENKA_SUCCESS)
+            {
+                fprintf(stderr,
+                    "Production primitive failed: name=%s index=%zu result=%s (%d)\n",
+                    names[i],i,henka_result_to_string(create_result),
+                    (int)create_result);
+                sandbox3d_authoring_asset_controller_destroy(controller);
+                sandbox3d_authoring_asset_ui_destroy(&ui);
+                henka_scene_destroy(scene);
+                henka_engine_destroy(engine);
+                HENKA_TEST_ASSERT(create_result == HENKA_SUCCESS);
+            }
+            fprintf(stderr,"Production primitive created: %s\n",names[i]);
+            HENKA_TEST_ASSERT(index==i);
+            sandbox3d_authoring_object* part=sandbox3d_authoring_asset_document_get_part(
+                sandbox3d_authoring_asset_controller_get_document(controller),index);
+            HENKA_TEST_ASSERT(part!=NULL);
+            before[i]=henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(part));
+            henka_authoring_modifier_recipe recipe={0};
+            recipe.count=2;
+            recipe.items[0].type=HENKA_AUTHORING_MODIFIER_ARRAY;
+            recipe.items[0].enabled=true;recipe.items[0].copies=2U;
+            recipe.items[0].offset.x=3.0f+(float)i;
+            recipe.items[1].type=HENKA_AUTHORING_MODIFIER_SHEAR;
+            recipe.items[1].axis=HENKA_AUTHORING_MODIFIER_Y;
+            recipe.items[1].amount=0.25f;
+            HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_modifier_recipe(part,&recipe)==HENKA_SUCCESS);
+            henka_material material=henka_material_default();
+            material.name="Production Primitive";
+            material.type=HENKA_MATERIAL_TYPE_LIT;
+            material.shader=basic_shader;
+            material.use_lighting=true;
+            HENKA_TEST_ASSERT(henka_scene_set_entity_material(scene,
+                sandbox3d_authoring_object_get_entity(part),material)==HENKA_SUCCESS);
+        }
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_save(controller,engine)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_load(controller,engine,scene,
+            "production_primitives",NULL)==HENKA_SUCCESS);
+        const sandbox3d_authoring_asset_document* loaded=sandbox3d_authoring_asset_controller_get_document(controller);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(loaded)==6U);
+        for (size_t i=0;i<6U;++i)
+        {
+            sandbox3d_authoring_object* part=sandbox3d_authoring_asset_document_get_part(
+                (sandbox3d_authoring_asset_document*)loaded,i);
+            HENKA_TEST_ASSERT(part!=NULL);
+            sandbox3d_authoring_primitive_kind kind=SANDBOX3D_AUTHORING_PRIMITIVE_BOX;
+            HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_kind(loaded,part,&kind)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(kind==kinds[i]);
+            henka_authoring_modifier_recipe recipe;
+            HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_modifier_recipe(part,&recipe)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(recipe.count==2U && recipe.items[0].enabled &&
+                recipe.items[0].copies==2U && recipe.items[0].offset.x==3.0f+(float)i &&
+                !recipe.items[1].enabled && recipe.items[1].amount==0.25f);
+            const henka_authoring_mesh_counts after=henka_authoring_mesh_get_counts(
+                sandbox3d_authoring_object_get_mesh(part));
+            HENKA_TEST_ASSERT(after.vertices==before[i].vertices && after.edges==before[i].edges &&
+                after.faces==before[i].faces);
+        }
+        sandbox3d_authoring_asset_controller_destroy(controller);
+    }
+
     sandbox3d_authoring_asset_ui_destroy(&ui);
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);

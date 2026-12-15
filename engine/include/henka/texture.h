@@ -130,6 +130,12 @@ henka_texture_descriptor henka_texture_descriptor_default_color(void);
 henka_texture_descriptor henka_texture_descriptor_default_data(void);
 henka_texture_descriptor henka_texture_descriptor_default_normal(void);
 henka_result henka_texture_descriptor_validate(const henka_texture_descriptor* descriptor);
+/* Pure headless validation and canonical asset-cache representation. Clamp
+ * anisotropy to 16, round to thousandths and normalize signed zero. Input
+ * and output may alias; invalid input leaves output unchanged. */
+henka_result henka_texture_descriptor_normalize(
+    const henka_texture_descriptor* descriptor,
+    henka_texture_descriptor* out_descriptor);
 
 /*
  * Creates a texture from an image file using the compatibility color-texture

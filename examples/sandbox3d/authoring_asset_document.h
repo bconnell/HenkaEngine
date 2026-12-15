@@ -27,7 +27,13 @@ typedef enum sandbox3d_authoring_primitive_kind
     SANDBOX3D_AUTHORING_PRIMITIVE_CYLINDER,
     SANDBOX3D_AUTHORING_PRIMITIVE_CONE,
     SANDBOX3D_AUTHORING_PRIMITIVE_UV_SPHERE,
-    SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE
+    SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE,
+    SANDBOX3D_AUTHORING_PRIMITIVE_GRID,
+    SANDBOX3D_AUTHORING_PRIMITIVE_TUBE,
+    SANDBOX3D_AUTHORING_PRIMITIVE_TORUS,
+    SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
+    SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
+    SANDBOX3D_AUTHORING_PRIMITIVE_GRASS
 } sandbox3d_authoring_primitive_kind;
 
 typedef struct sandbox3d_authoring_primitive_desc
@@ -39,6 +45,7 @@ typedef struct sandbox3d_authoring_primitive_desc
     size_t segments;
     size_t latitude_segments;
     size_t subdivisions;
+    float minor_radius;
 } sandbox3d_authoring_primitive_desc;
 
 /* Creates one bounded editor-owned native asset document. The document begins

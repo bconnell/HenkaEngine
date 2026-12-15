@@ -1105,15 +1105,19 @@ static henka_result modeling_dissolve_one_vertex(
         bool smooth = false;
         bool metadata_initialized = false;
 
-        if (incident_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+        size_t neighbor_capacity;
+        if (!henka_checked_size_multiply(incident_count,2U,&neighbor_capacity) ||
+            neighbor_capacity>SIZE_MAX/sizeof(*neighbors) ||
+            neighbor_capacity>SIZE_MAX/sizeof(*neighbor_uvs) ||
+            incident_count>SIZE_MAX/sizeof(*updates))
         {
             result = HENKA_ERROR_LIMIT;
             goto dissolve_cleanup;
         }
-        neighbors = henka_calloc(incident_count * 2U, sizeof(*neighbors));
+        neighbors = henka_calloc(neighbor_capacity, sizeof(*neighbors));
         adjacent_first = henka_calloc(incident_count, sizeof(*adjacent_first));
         adjacent_second = henka_calloc(incident_count, sizeof(*adjacent_second));
-        neighbor_uvs = henka_calloc(incident_count * 2U, sizeof(*neighbor_uvs));
+        neighbor_uvs = henka_calloc(neighbor_capacity, sizeof(*neighbor_uvs));
         updates = henka_calloc(incident_count, sizeof(*updates));
         if (neighbors == NULL || adjacent_first == NULL || adjacent_second == NULL ||
             neighbor_uvs == NULL || updates == NULL)
@@ -3484,7 +3488,7 @@ henka_result henka_authoring_mesh_dissolve_edges(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (edge_count > HENKA_AUTHORING_MESH_HARD_MAX_EDGES)
+    if (edge_count > henka_authoring_mesh_get_desc(mesh).max_edges)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -5266,7 +5270,7 @@ henka_result henka_authoring_mesh_delete_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -6895,48 +6899,6 @@ static bool modeling_bevel_is_branching_interior_candidate(
         *out_branch_vertex_id = branch_vertex_id;
     }
     return true;
-}
-
-static bool modeling_branching_interior_face_ids(
-    const henka_authoring_mesh* mesh,
-    const henka_authoring_edge_id* edge_ids,
-    henka_authoring_face_id out_face_ids[3])
-{
-    size_t edge_index;
-    size_t face_count = 0U;
-
-    if (out_face_ids == NULL ||
-        !modeling_bevel_is_branching_interior_candidate(
-            mesh, edge_ids, 3U, NULL))
-    {
-        return false;
-    }
-    for (edge_index = 0U; edge_index < 3U; ++edge_index)
-    {
-        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(
-            mesh, edge_ids[edge_index]);
-        size_t face_index;
-        if (edge == NULL) return false;
-        for (face_index = 0U; face_index < 2U; ++face_index)
-        {
-            size_t prior;
-            bool seen = false;
-            for (prior = 0U; prior < face_count; ++prior)
-            {
-                if (out_face_ids[prior] == edge->faces[face_index])
-                {
-                    seen = true;
-                    break;
-                }
-            }
-            if (!seen)
-            {
-                if (face_count >= 3U) return false;
-                out_face_ids[face_count++] = edge->faces[face_index];
-            }
-        }
-    }
-    return face_count == 3U;
 }
 
 static henka_result modeling_bevel_branching_interior_edges(
@@ -8637,7 +8599,7 @@ henka_result henka_authoring_mesh_flip_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -15660,7 +15622,7 @@ henka_result henka_authoring_mesh_inset_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -15817,7 +15779,7 @@ henka_result henka_authoring_mesh_bevel_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -16165,7 +16127,7 @@ henka_result henka_authoring_mesh_poke_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -16461,7 +16423,7 @@ henka_result henka_authoring_mesh_subdivide_faces(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -17009,7 +16971,7 @@ henka_result henka_authoring_mesh_triangulate_faces(
     {
         return result;
     }
-    if (face_count > HENKA_AUTHORING_MESH_HARD_MAX_FACES)
+    if (face_count > henka_authoring_mesh_get_desc(mesh).max_faces)
     {
         return HENKA_ERROR_LIMIT;
     }

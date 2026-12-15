@@ -431,7 +431,7 @@ static henka_result test_entity_is_valid_dispatch(
     }
     *out_value = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_BOOL,
-        {.boolean = arguments[0].as.entity == 99U}};
+        {.boolean = arguments[0].as.entity == 99U}, false};
     return HENKA_SUCCESS;
 }
 
@@ -520,7 +520,7 @@ static henka_result test_transform_dispatch(
     state->last_vector = arguments[1].as.vec3;
     *out_value = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_RESULT,
-        {.result = HENKA_SUCCESS}};
+        {.result = HENKA_SUCCESS}, false};
     return HENKA_SUCCESS;
 }
 
@@ -605,7 +605,7 @@ static void test_state_host_contract(void)
     assert(henka_script_host_set_state_store(host, store) == HENKA_SUCCESS);
     assert(henka_script_host_set_execution_context(
                host, (henka_script_state_identity){4U, 40U}) == HENKA_SUCCESS);
-    context = (henka_hks_execution_context){host, 4U, 3U, 40U};
+    context = (henka_hks_execution_context){.host = host, .entity_id = 4U, .frame_index = 3U, .behavior_id = 40U};
     assert(henka_hks_execute_with_context(
                program, 0U, 128U, &context, &return_value, &report) ==
            HENKA_HKS_EXECUTION_COMPLETED);
@@ -647,7 +647,7 @@ static henka_result test_input_interaction_dispatch(
         }
         *out_value = (henka_script_api_value){
             HENKA_SCRIPT_API_VALUE_BOOL,
-            {.boolean = true}};
+            {.boolean = true}, false};
         return HENKA_SUCCESS;
     }
     if (api_id == HENKA_SCRIPT_API_INTERACTION_TRY)
@@ -659,7 +659,7 @@ static henka_result test_input_interaction_dispatch(
         }
         *out_value = (henka_script_api_value){
             HENKA_SCRIPT_API_VALUE_RESULT,
-            {.result = (henka_result)3}};
+            {.result = (henka_result)3}, false};
         return HENKA_SUCCESS;
     }
     return HENKA_ERROR_INVALID_ARGUMENT;

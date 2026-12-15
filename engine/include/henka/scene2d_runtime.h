@@ -33,7 +33,40 @@ henka_result henka_camera2d_clamp(henka_camera* camera, henka_camera2d_viewport 
 henka_result henka_camera2d_follow_target(henka_camera* camera, henka_camera2d_viewport viewport,
     henka_vec2 target, henka_vec2 velocity, henka_camera2d_follow follow, float delta_seconds,
     const henka_camera2d_bounds* bounds);
+/* Optional authored follow and presentation policy. Disabled fields are
+ * ignored. Pixel alignment affects only the presentation camera, not the
+ * continuous follow accumulator. When bounds and alignment are both used,
+ * reject a viewport if no legal snapped center exists. */
+typedef struct henka_camera2d_profile {
+    henka_camera2d_follow follow;
+    bool bounded, pixel_aligned;
+    henka_camera2d_bounds bounds;
+    float pixels_per_unit;
+    uint32_t integer_zoom;
+} henka_camera2d_profile;
+henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* profile);
+/* The continuous input is a candidate value; outputs must be distinct.
+ * Resize, optionally follow, clamp and derive a pixel-aligned presentation.
+ * On failure neither output changes. A fixed camera does not use target. */
+henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
+    henka_camera* continuous,henka_camera* presentation);
 henka_result henka_camera2d_parallax(henka_vec2 camera_delta, henka_vec2 factor, henka_vec2* out_offset);
+
+/* Presentation-only fixed-tick damped shake and zoom pulse. Amplitudes
+ * are framebuffer pixels. Zoom delta is relative to the base height;
+ * pixel-aligned profiles reject nonzero zoom pulses. No hidden clock,
+ * RNG state, accumulated drift or mutation of the continuous camera. */
+typedef struct henka_camera2d_effect {
+    uint64_t seed;
+    uint32_t duration_ticks,period_ticks;
+    henka_vec2 shake_pixels;
+    float zoom_delta;
+} henka_camera2d_effect;
+henka_result henka_camera2d_effect_validate(const henka_camera2d_effect* effect);
+henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* profile,const henka_camera2d_effect* effect,
+    uint64_t elapsed_ticks,henka_camera* presentation);
 
 /* Caller owns immutable frame table; ticks are caller-selected units. Ping
  * pong traverses endpoints once per period. No allocations or hidden timer. */
@@ -165,6 +198,9 @@ henka_result henka_scene_step_sprite2d_animation(henka_scene* scene,henka_entity
 /* A per-frame snapshot of canonical entity transform and resolved atlas
  * state. Keys are caller-resolved resource identities, not owned handles. */
 #define HENKA_SPRITE2D_MAX_DRAWS 65536U
+/* Built-in sprite blend materials; custom shaders are not implied. */
+#define HENKA_SPRITE2D_MATERIAL_ALPHA UINT64_C(0)
+#define HENKA_SPRITE2D_MATERIAL_ADDITIVE UINT64_C(1)
 typedef struct henka_sprite2d_item {
     henka_transform world;
     henka_sprite2d_region region;
@@ -180,6 +216,92 @@ typedef struct henka_sprite2d_item {
 henka_result henka_scene_collect_sprite2d(const henka_scene* scene,
     henka_sprite2d_item* items, size_t capacity, size_t* out_count);
 henka_result henka_sprite2d_validate_item(const henka_sprite2d_item* item);
+/* Visible viewport-intersecting copies of an axis-aligned sprite on its
+ * original world-size lattice. The original (0,0) is never duplicated;
+ * all copies retain the source entity/texture identity and atlas region.
+ * No allocation. NULL/0 measures; LIMIT returns required count when known
+ * without modifying output. Source and output storage must be disjoint.
+ * At most 256 additional copies; invisible sources need no copies. */
+#define HENKA_SPRITE2D_MAX_REPEAT_COPIES 256U
+henka_result henka_sprite2d_repeat(const henka_camera* camera,const henka_sprite2d_item* source,
+    bool repeat_x,bool repeat_y,henka_sprite2d_item* copies,size_t capacity,size_t* required);
+
+/* Deterministic fixed-tick sprite particles, independent of wall-clock time.
+ * Births occur at delay+1, then every interval ticks. duration=0 loops;
+ * otherwise only births within that many ticks are allowed. Lifetime is
+ * exclusive at the death tick. Each burst has burst_count independent
+ * samples. Velocity is in world units/sec, acceleration in units/sec^2.
+ * Stationary source only; no collision, mutable RNG, or new entity IDs. */
+#define HENKA_PARTICLE2D_HZ 60U
+#define HENKA_PARTICLE2D_MAX_LIVE 128U
+typedef struct henka_particle2d_config {
+    uint64_t seed;
+    uint32_t delay_ticks,interval_ticks,burst_count,lifetime_ticks,duration_ticks;
+    henka_vec2 velocity_min,velocity_max,acceleration;
+    float start_scale,end_scale,end_alpha,spin_min,spin_max;
+    bool additive;
+} henka_particle2d_config;
+henka_result henka_particle2d_validate(const henka_particle2d_config* config,size_t* max_live);
+/* Conservative full-lifetime geometry preflight for a stationary source.
+ * Rejects effects that can exceed canonical transform/vertex bounds even
+ * when their first frame would fit. No output mutation on failure. */
+henka_result henka_particle2d_validate_source(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,size_t* max_live);
+/* NULL/0 measures exact count, also validates geometry. LIMIT reports
+ * required count only. Source and output arrays must be disjoint.
+ * Oldest birth first, then burst index; all retain source identity. */
+henka_result henka_particle2d_sample(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,uint64_t tick,henka_sprite2d_item* items,size_t capacity,size_t* required);
+
+/* Optional world-space birth positions. A caller-owned bounded ring
+ * stores one position per live birth group (group = elapsed/interval).
+ * A ring slot is valid only when its group matches exactly. Capacity must
+ * cover the maximum simultaneous groups; arrays are disjoint. Missing
+ * active origins reject sampling without publishing output. */
+typedef struct henka_particle2d_birth_origin {
+    uint64_t group;
+    henka_vec2 position;
+    bool valid;
+} henka_particle2d_birth_origin;
+henka_result henka_particle2d_sample_history(const henka_particle2d_config* config,
+    const henka_sprite2d_item* source,uint64_t tick,
+    const henka_particle2d_birth_origin* history,size_t history_capacity,
+    henka_sprite2d_item* items,size_t capacity,size_t* required);
+
+/* Bounded linear-light XY illumination. Layer ranges select receivers;
+ * shadow masks select opaque world-space rectangle blockers independently
+ * of render order. NULL lighting is the existing unlit presentation.
+ * No normal maps, translucent occlusion or HDR postprocessing implied. */
+#define HENKA_LIGHT2D_MAX_POINTS 8U
+#define HENKA_LIGHT2D_MAX_OCCLUDERS 16U
+typedef struct henka_light2d_point {
+    henka_vec2 position;
+    float radius,intensity;
+    henka_vec3 color;
+    int32_t minimum_layer,maximum_layer;
+    uint32_t shadow_mask;
+} henka_light2d_point;
+typedef struct henka_light2d_occluder {
+    henka_vec2 minimum,maximum;
+    uint32_t mask;
+} henka_light2d_occluder;
+typedef struct henka_light2d_frame {
+    henka_vec3 ambient;
+    int32_t minimum_layer,maximum_layer;
+    size_t point_count,occluder_count;
+    henka_light2d_point points[HENKA_LIGHT2D_MAX_POINTS];
+    henka_light2d_occluder occluders[HENKA_LIGHT2D_MAX_OCCLUDERS];
+    /* Zero preserves hard shadows. Positive radii use five equally
+     * weighted source samples on the receiver-perpendicular diameter. */
+    float soft_radius[HENKA_LIGHT2D_MAX_POINTS];
+} henka_light2d_frame;
+henka_result henka_light2d_validate(const henka_light2d_frame* frame);
+/* CPU reference for the fragment lighting contract: quadratic radial
+ * falloff, additive linear RGB multiplier and sampled segment/AABB shadows.
+ * A point outside the ambient receiver range is unlit (multiplier one).
+ * Output is unchanged on invalid inputs. */
+henka_result henka_light2d_evaluate(const henka_light2d_frame* frame,henka_vec2 point,
+    int32_t layer,henka_vec3* multiplier);
 
 typedef struct henka_sprite2d_vertex { henka_vec3 position; henka_vec2 uv; henka_vec4 tint; } henka_sprite2d_vertex;
 typedef struct henka_sprite2d_draw {
@@ -197,5 +319,29 @@ typedef struct henka_sprite2d_batch { size_t first, count; uint64_t texture_key,
 henka_result henka_sprite2d_prepare(const henka_camera* camera, henka_camera2d_viewport viewport,
     const henka_sprite2d_item* items, size_t count, henka_sprite2d_draw* draws,
     henka_sprite2d_batch* batches, size_t capacity, size_t* out_draw_count, size_t* out_batch_count);
+
+/* Geometric picking against the ordered output of sprite2d_prepare, using
+ * the same camera and viewport. Screen coordinates are viewport-local
+ * framebuffer pixels from the top left. Returns the last covering draw
+ * index (painter order), or SIZE_MAX on a miss, including outside the
+ * half-open viewport. Quad edges are inclusive; degenerate triangles
+ * have no area. This does not sample texture alpha or resolve an entity
+ * handle. Caller retains stable, disjoint input/output storage. On invalid
+ * input, the output remains unchanged. No allocations or sorting. */
+henka_result henka_sprite2d_pick(const henka_camera* camera,henka_camera2d_viewport viewport,
+    henka_vec2 screen,const henka_sprite2d_draw* draws,size_t count,size_t* out_draw_index);
+
+/* Resolve geometric selection directly against the scene's current canonical
+ * sprite snapshot and camera. Scratch arrays must have capacity for every
+ * scene sprite, including invisible ones; NULL arrays are allowed at zero
+ * capacity. On success returns the generation-checked entity or
+ * HENKA_INVALID_ENTITY, plus the total sprite count. On capacity LIMIT only
+ * required_count changes when known; over the absolute scene limit it is
+ * unchanged. Other errors preserve both outputs. Scratch may change on a
+ * later error. Caller must keep storage disjoint and the scene stable during
+ * the synchronous operation. No GPU texture/alpha validation or mutation. */
+henka_result henka_scene_pick_sprite2d(const henka_scene* scene,henka_camera2d_viewport viewport,
+    henka_vec2 screen,henka_sprite2d_item* items,henka_sprite2d_draw* draws,
+    henka_sprite2d_batch* batches,size_t capacity,size_t* required_count,henka_entity* out_entity);
 
 #endif

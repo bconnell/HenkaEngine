@@ -42,6 +42,7 @@ $automationInputPath = Join-Path $runtimeDirectory "automation-input.events"
 $assetName = "Cheeky" + $Asset
 $capturedProcess = $null
 $validationPassed = $false
+$previousAutomationDiagnostics = $env:HENKA_AUTOMATION_DIAGNOSTICS
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
 $previousStartHidden = $env:HENKA_AUTOMATION_START_HIDDEN
@@ -145,6 +146,7 @@ try {
         -Recurse
     New-Item -ItemType File -Path $automationInputPath -Force | Out-Null
 
+    $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
     $env:HENKA_AUTOMATION_INPUT_OWNED = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_START_HIDDEN = "1"
@@ -343,11 +345,26 @@ try {
         Start-Sleep -Milliseconds 500
     }
 
-    Click-LoggedControl `
-        -Pattern ("Native authoring material control: name=" + [Regex]::Escape($partName) + ' own_x=(?<x>[-0-9.]+) own_y=(?<y>[-0-9.]+) width=100.0 height=24.0 owned=0\.') `
-        -XGroup "x" -YGroup "y"
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Native authoring material: editable runtime definition adopted" -TimeoutMilliseconds 5000)) {
+    $ownershipTarget = Find-HenkaMaterialOwnershipControl `
+        -LogPath $stdoutPath -ObjectName $partName -ScrollAt {
+            param($x, $y, $direction)
+            Send-HenkaAutomationScroll -EventPath $automationInputPath -X $x -Y $y -WheelDelta $direction
+        }
+    $ownershipOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaAutomationClick -EventPath $automationInputPath `
+        -X ([double]::Parse($ownershipTarget.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture) + 50.0) `
+        -Y ([double]::Parse($ownershipTarget.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture) + 12.0)
+    $ownershipPattern = 'Native authoring material: editable runtime definition adopted for entity=' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ' source_state=HENKA_NATIVE_EDITABLE_MATERIAL_INSTANCE\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipPattern -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        Write-Host ("[diagnostic] Clicked completed Own Material layout: " + $ownershipTarget.Value)
         throw "Visible native material ownership failed."
+    }
+    $ownershipBindingPattern = 'Native authoring material ownership action: entity=' +
+        [Regex]::Escape($ownershipTarget.Groups['entity'].Value) + ' promoted=1 binding=success\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $ownershipBindingPattern `
+            -StartingOffset $ownershipOffset -TimeoutMilliseconds 5000)) {
+        throw "Own Material did not establish the editable scene binding for the selected entity."
     }
     Set-ViewportShadingMode -ModeIndex 3 -ModeLabel "Rendered"
     Start-Sleep -Milliseconds 800
@@ -408,15 +425,7 @@ try {
         throw "The authored showcase manifest was not persisted."
     }
     $manifestText = [System.IO.File]::ReadAllText($manifest)
-    foreach ($requiredLine in @(
-        "asset.version=5",
-        "asset.name=$assetName",
-        "asset.part_count=1",
-        "asset.provenance=HENKA_PRODUCT_NATIVE_AUTHORED")) {
-        if (-not $manifestText.Contains($requiredLine)) {
-            throw "The authored showcase manifest was missing: $requiredLine"
-        }
-    }
+    Assert-HenkaNativeAssetManifestText -ManifestText $manifestText -Name $assetName -PartCount 1
 
     if ($Publish) {
         if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
@@ -432,6 +441,12 @@ try {
     $validationPassed = $true
 }
 finally {
+    if ($null -eq $previousAutomationDiagnostics) {
+        Remove-Item Env:HENKA_AUTOMATION_DIAGNOSTICS -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HENKA_AUTOMATION_DIAGNOSTICS = $previousAutomationDiagnostics
+    }
     if ($null -eq $previousAutomationOwned) {
         Remove-Item Env:HENKA_AUTOMATION_INPUT_OWNED -ErrorAction SilentlyContinue
     }

@@ -1092,7 +1092,7 @@ static bool henka_opengl_version_is_supported(const char* version)
     return major > 3UL || (major == 3UL && minor >= 3UL);
 }
 
-static bool henka_opengl_log_capability_probe(void)
+static bool henka_opengl_log_capability_probe(henka_graphics_limits* out_limits)
 {
     typedef const GLubyte* (APIENTRYP henka_gl_get_string_fn)(GLenum name);
     henka_gl_get_string_fn get_string;
@@ -1176,6 +1176,7 @@ static bool henka_opengl_log_capability_probe(void)
         limits.max_texture_size,
         limits.max_cube_map_texture_size);
 
+    if (baseline_available && out_limits != NULL) *out_limits = limits;
     return baseline_available;
 }
 
@@ -5496,7 +5497,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
         return HENKA_ERROR_RENDERER;
     }
 
-    if (!henka_opengl_log_capability_probe())
+    if (!henka_opengl_log_capability_probe(&renderer->graphics_limits))
     {
         SDL_GL_DestroyContext(state->gl_context);
         henka_free(state);
@@ -5505,6 +5506,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
 
     renderer->backend_state = state;
     renderer->platform = platform;
+    renderer->graphics_limits_known = true;
 
     if (!henka_opengl_load_functions())
     {
@@ -9405,7 +9407,6 @@ static henka_result henka_opengl_renderer_draw_ui_resources(
         !henka_checked_size_multiply(ui_context->draw_line_count, 6U, &line_vertex_count) ||
         !henka_checked_size_add(triangle_vertex_count, quad_vertex_count, &vertex_count) ||
         !henka_checked_size_add(vertex_count, line_vertex_count, &vertex_count) ||
-        vertex_count > HENKA_MAX_MESH_ELEMENTS ||
         !henka_checked_size_to_int(vertex_count, &gl_vertex_count) ||
         !henka_checked_size_multiply(vertex_count, sizeof(*vertices), &vertex_bytes) ||
         vertex_bytes > (size_t)PTRDIFF_MAX)
@@ -10489,6 +10490,7 @@ henka_result henka_opengl_renderer_create_mesh_from_data(
     size_t vertex_bytes;
     GLint previous_array_buffer = 0;
     GLint previous_vertex_array = 0;
+    GLenum upload_error = GL_NO_ERROR;
 
     if (renderer == NULL || vertices == NULL || indices == NULL || out_mesh == NULL || *out_mesh != NULL ||
         vertex_count <= 0 || index_count <= 0 ||
@@ -10497,11 +10499,8 @@ henka_result henka_opengl_renderer_create_mesh_from_data(
             primitive != HENKA_MESH_PRIMITIVE_POINTS) ||
         (primitive == HENKA_MESH_PRIMITIVE_TRIANGLES && (index_count % 3) != 0) ||
         (primitive == HENKA_MESH_PRIMITIVE_LINES && (index_count % 2) != 0) ||
-        (size_t)vertex_count > HENKA_MAX_MESH_ELEMENTS ||
-        (size_t)index_count > HENKA_MAX_MESH_ELEMENTS ||
-        !henka_checked_size_multiply(sizeof(*vertices), (size_t)vertex_count, &vertex_bytes) ||
-        !henka_checked_size_multiply(sizeof(*indices), (size_t)index_count, &index_bytes) ||
-        vertex_bytes > (size_t)PTRDIFF_MAX || index_bytes > (size_t)PTRDIFF_MAX)
+        !henka_checked_draw_buffer_size((size_t)vertex_count, sizeof(*vertices), &vertex_bytes) ||
+        !henka_checked_draw_buffer_size((size_t)index_count, sizeof(*indices), &index_bytes))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -10681,39 +10680,72 @@ henka_result henka_opengl_renderer_create_mesh_from_data(
         }
     }
 
+    /* Isolate this allocation transaction from previously reported GL errors. */
+    while (glGetError() != GL_NO_ERROR) {}
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous_array_buffer);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_vertex_array);
-    g_gl.GenVertexArrays(1, &mesh_data->vao);
-    g_gl.GenBuffers(1, &mesh_data->vertex_buffer);
-    g_gl.GenBuffers(1, &mesh_data->index_buffer);
-
-    g_gl.BindVertexArray(mesh_data->vao);
-    g_gl.BindBuffer(GL_ARRAY_BUFFER, mesh_data->vertex_buffer);
-    g_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vertex_bytes, upload_vertices, GL_STATIC_DRAW);
-    g_gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_data->index_buffer);
-    g_gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)index_bytes, indices, GL_STATIC_DRAW);
-
-    g_gl.EnableVertexAttribArray(0);
-    g_gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, position));
-    g_gl.EnableVertexAttribArray(1);
-    g_gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, normal));
-    g_gl.EnableVertexAttribArray(2);
-    g_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, uv));
-    g_gl.EnableVertexAttribArray(3);
-    g_gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, tangent));
-    g_gl.EnableVertexAttribArray(4);
-    g_gl.VertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, color));
-    g_gl.EnableVertexAttribArray(5);
-    g_gl.VertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, uv1));
-    /* Terrain enables this attribute after creation. Keeping it disabled for
-     * ordinary meshes preserves the default (0, 0, 0, 1) input. */
-    g_gl.DisableVertexAttribArray(14);
+    upload_error = glGetError();
+    if (upload_error == GL_NO_ERROR)
+    {
+        g_gl.GenVertexArrays(1, &mesh_data->vao);
+        g_gl.GenBuffers(1, &mesh_data->vertex_buffer);
+        g_gl.GenBuffers(1, &mesh_data->index_buffer);
+        upload_error = glGetError();
+        if (upload_error == GL_NO_ERROR &&
+            (mesh_data->vao == 0U || mesh_data->vertex_buffer == 0U || mesh_data->index_buffer == 0U))
+        {
+            upload_error = GL_INVALID_OPERATION;
+        }
+    }
+    if (upload_error == GL_NO_ERROR)
+    {
+        g_gl.BindVertexArray(mesh_data->vao);
+        g_gl.BindBuffer(GL_ARRAY_BUFFER, mesh_data->vertex_buffer);
+        g_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vertex_bytes, upload_vertices, GL_STATIC_DRAW);
+        upload_error = glGetError();
+    }
+    if (upload_error == GL_NO_ERROR)
+    {
+        g_gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_data->index_buffer);
+        g_gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)index_bytes, indices, GL_STATIC_DRAW);
+        upload_error = glGetError();
+    }
+    if (upload_error == GL_NO_ERROR)
+    {
+        g_gl.EnableVertexAttribArray(0);
+        g_gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, position));
+        g_gl.EnableVertexAttribArray(1);
+        g_gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, normal));
+        g_gl.EnableVertexAttribArray(2);
+        g_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, uv));
+        g_gl.EnableVertexAttribArray(3);
+        g_gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, tangent));
+        g_gl.EnableVertexAttribArray(4);
+        g_gl.VertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, color));
+        g_gl.EnableVertexAttribArray(5);
+        g_gl.VertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(henka_vertex), (const void*)offsetof(henka_vertex, uv1));
+        /* Terrain enables this attribute after creation. Keeping it disabled for
+         * ordinary meshes preserves the default (0, 0, 0, 1) input. */
+        g_gl.DisableVertexAttribArray(14);
+        upload_error = glGetError();
+    }
     g_gl.BindVertexArray((GLuint)previous_vertex_array);
     g_gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)previous_array_buffer);
 
     henka_free(bitangents);
     henka_free(tangents);
     henka_free(upload_vertices);
+
+    /* Do not publish a partially allocated GPU mesh or charge its bytes. */
+    if (upload_error != GL_NO_ERROR)
+    {
+        if (mesh_data->vao != 0U) g_gl.DeleteVertexArrays(1, &mesh_data->vao);
+        if (mesh_data->vertex_buffer != 0U) g_gl.DeleteBuffers(1, &mesh_data->vertex_buffer);
+        if (mesh_data->index_buffer != 0U) g_gl.DeleteBuffers(1, &mesh_data->index_buffer);
+        henka_free(mesh_data);
+        henka_free(mesh);
+        return upload_error == GL_OUT_OF_MEMORY ? HENKA_ERROR_OUT_OF_MEMORY : HENKA_ERROR_RENDERER;
+    }
 
     mesh_data->primitive_mode = henka_mesh_primitive_to_gl(primitive);
     mesh_data->index_count = (GLsizei)index_count;

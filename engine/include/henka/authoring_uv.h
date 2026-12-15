@@ -69,6 +69,52 @@ henka_result henka_authoring_mesh_unwrap_spherical_faces(
     henka_authoring_mesh* mesh,
     henka_authoring_uv_projection_axis axis,
     float padding);
+typedef struct henka_authoring_uv_atlas_report
+{
+    size_t chart_count;
+    size_t added_seams;
+    double atlas_scale;
+} henka_authoring_uv_atlas_report;
+
+/* Automatic convex surface charts. Compatible coplanar neighbors share
+ * one orthonormal chart if their projected interiors do not overlap.
+ * Other faces form separate charts. A common atlas scale preserves
+ * relative projected texel density. Padding is absolute in (0,0.5).
+ * Concave/degenerate polygons or insufficient budget fail transactionally. */
+henka_result henka_authoring_mesh_unwrap_auto(
+    henka_authoring_mesh* mesh,float padding,henka_authoring_uv_atlas_report* out_report);
+/* Applies scale, then rotation (radians), about pivot, then translation.
+ * For an island, the original seam-connected membership is captured before
+ * editing. Non-finite inputs and out-of-range results fail atomically. */
+henka_result henka_authoring_mesh_affine_uv(
+    henka_authoring_mesh* mesh,
+    henka_authoring_face_id seed_face_id,
+    bool whole_island,
+    henka_vec2 scale,
+    float radians,
+    henka_vec2 pivot,
+    henka_vec2 translation);
+typedef struct henka_authoring_uv_harmonic_report
+{
+    size_t faces;
+    size_t chart_vertices;
+    size_t boundary_vertices;
+    size_t iterations;
+} henka_authoring_uv_harmonic_report;
+/* Unwrap the seam/hard/material-bounded triangular disk containing seed.
+ * Arclength boundary circle and uniform positive graph weights. Requires
+ * one boundary loop and converged, nonoverlapping positive-winding UVs.
+ * Other charts are untouched; subsequent packing is explicit. */
+henka_result henka_authoring_mesh_unwrap_harmonic(
+    henka_authoring_mesh* mesh,henka_authoring_face_id seed,float padding,
+    henka_authoring_uv_harmonic_report* out_report);
+/* Move one face corner, or both endpoints of its outgoing edge. Welded
+ * movement follows UV-continuous incident edges; split moves only the seed
+ * corner(s) and marks their affected shared edges as explicit seams.
+ * Coordinates may leave the unit tile. No geometric topology is changed. */
+henka_result henka_authoring_mesh_move_uv_component(
+    henka_authoring_mesh* mesh,henka_authoring_face_id face_id,size_t corner,
+    bool edge,bool split,henka_vec2 offset,size_t* out_moved);
 bool henka_authoring_mesh_face_uvs_are_finite(
     const henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);

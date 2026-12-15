@@ -25,6 +25,33 @@ void henka_test_limits(void)
     HENKA_TEST_ASSERT(henka_checked_capacity(16U, 16U, 8U, 64U, &capacity));
     HENKA_TEST_ASSERT(capacity == 16U);
     HENKA_TEST_ASSERT(!henka_checked_capacity(32U, 65U, 8U, 64U, &capacity));
+    HENKA_TEST_ASSERT(henka_checked_capacity(
+        (size_t)1048576U,
+        (size_t)1048577U,
+        8U,
+        SIZE_MAX,
+        &capacity));
+    HENKA_TEST_ASSERT(capacity == (size_t)2097152U);
+
+    /* Exercise production growth arithmetic without a multi-gigabyte allocation. */
+    HENKA_TEST_ASSERT(henka_checked_array_capacity(
+        1048576U, 1048577U, 8U, sizeof(uint32_t), SIZE_MAX, &capacity));
+    HENKA_TEST_ASSERT(capacity == 2097152U);
+    HENKA_TEST_ASSERT(henka_checked_array_capacity(
+        1048576U, 1048577U, 8U, 1U, HENKA_SCENE_ENTITY_SLOT_CAPACITY, &capacity));
+    HENKA_TEST_ASSERT(capacity == HENKA_SCENE_ENTITY_SLOT_CAPACITY);
+    _Static_assert(HENKA_SCENE_ENTITY_SLOT_CAPACITY == 2097151U, "Scene entity slot representation");
+    HENKA_TEST_ASSERT(!henka_checked_array_capacity(
+        HENKA_SCENE_ENTITY_SLOT_CAPACITY, HENKA_SCENE_ENTITY_SLOT_CAPACITY + 1U,
+        8U, 1U, HENKA_SCENE_ENTITY_SLOT_CAPACITY, &capacity));
+    HENKA_TEST_ASSERT(henka_checked_array_capacity(
+        0U, 1U, 8U, SIZE_MAX, SIZE_MAX, &capacity) && capacity == 1U);
+    HENKA_TEST_ASSERT(!henka_checked_array_capacity(
+        0U, 2U, 8U, SIZE_MAX, SIZE_MAX, &capacity));
+    HENKA_TEST_ASSERT(!henka_checked_array_capacity(
+        0U, 1U, 8U, 0U, SIZE_MAX, &capacity));
+    HENKA_TEST_ASSERT(henka_checked_array_maximum(sizeof(uint32_t), SIZE_MAX) ==
+        SIZE_MAX / sizeof(uint32_t));
 
     HENKA_TEST_ASSERT(henka_checked_size_to_int((size_t)INT_MAX, &int_value));
     HENKA_TEST_ASSERT(int_value == INT_MAX);

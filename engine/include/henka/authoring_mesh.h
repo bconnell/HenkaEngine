@@ -8,14 +8,15 @@
 #include <henka/math.h>
 #include <henka/result.h>
 
-/* Bounded polygonal authoring data. Logical IDs are opaque, monotonic handles
- * for the mesh lifetime; physical vertex, edge, and face storage is bounded
- * and reusable after deletion. */
+/* Polygonal authoring data. Logical IDs are opaque, monotonic handles
+ * for the mesh lifetime. Physical storage follows the caller's explicit
+ * descriptor and is reusable after deletion. Defaults are reserve choices,
+ * not engine-wide capacity limits. */
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_VERTICES 4096U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_EDGES 8192U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACES 2048U
 #define HENKA_AUTHORING_MESH_DEFAULT_MAX_FACE_CORNERS 8U
-#define HENKA_AUTHORING_MESH_MAX_HISTORY_STEPS 64U
+/* Historical source compatibility constants. These are NOT engine limits. */
 #define HENKA_AUTHORING_MESH_HARD_MAX_VERTICES 65536U
 #define HENKA_AUTHORING_MESH_HARD_MAX_EDGES 131072U
 #define HENKA_AUTHORING_MESH_HARD_MAX_FACES 65536U
@@ -125,6 +126,11 @@ typedef struct henka_authoring_render_data
 } henka_authoring_render_data;
 
 henka_authoring_mesh_desc henka_authoring_mesh_desc_default(void);
+/* Checked byte count of the initial mesh owner, component arrays, lookup
+ * tables and default material reserve. Excludes future face payloads,
+ * additional materials and allocator overhead. No allocation is performed. */
+henka_result henka_authoring_mesh_desc_storage_bytes(
+    const henka_authoring_mesh_desc* desc,size_t* out_bytes);
 henka_result henka_authoring_mesh_create(const henka_authoring_mesh_desc* desc, henka_authoring_mesh** out_mesh);
 void henka_authoring_mesh_destroy(henka_authoring_mesh* mesh);
 henka_result henka_authoring_mesh_clone(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh);
@@ -257,7 +263,10 @@ henka_result henka_authoring_mesh_recover_quads(
  * Counts are cleared before validation and remain zero on failure. */
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data);
 
-/* History stores bounded topology snapshots for the mesh lineage passed at
+/* History grows with successful allocation. Zero max_steps retains every
+ * checkpoint until explicitly destroyed; a positive max_steps is a caller
+ * selected retention policy (including the initial checkpoint).
+ * History stores topology snapshots for the mesh lineage passed at
  * creation. Checkpoint after a successful edit; the initial mesh is captured
  * at history creation. Meshes from another lineage are rejected even when
  * their descriptors match, while transactional clones from the owner lineage

@@ -545,6 +545,11 @@ void henka_test_sandbox3d_authoring_asset_document(void)
         project_root, "round_trip.asset", &manifest_path) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_create(&settings) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_load_file(settings, manifest_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_get_int(settings, "asset.version", 0) == 6);
+    HENKA_TEST_ASSERT(strcmp(
+        henka_settings_get_string(settings, "part.0.modifiers.version", ""), "1") == 0);
+    HENKA_TEST_ASSERT(strcmp(
+        henka_settings_get_string(settings, "part.0.modifiers.count", ""), "00000000") == 0);
     HENKA_TEST_ASSERT(henka_settings_get_int(settings, "asset.revision", 0) == 1);
     HENKA_TEST_ASSERT(strcmp(
         henka_settings_get_string(settings, "asset.provenance", ""),

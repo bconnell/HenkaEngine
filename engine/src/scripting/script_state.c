@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <henka/script_state.h>
 
 #include <math.h>
@@ -322,8 +326,8 @@ static bool henka_script_state_size_for_count(
 {
     size_t records_size;
     if (count > HENKA_SCRIPT_STATE_MAX_VALUES || out_size == NULL ||
-        count > (SIZE_MAX - HENKA_SCRIPT_STATE_HEADER_BYTES) /
-            HENKA_SCRIPT_STATE_RECORD_BYTES)
+        (count != 0U && HENKA_SCRIPT_STATE_RECORD_BYTES >
+            (SIZE_MAX - HENKA_SCRIPT_STATE_HEADER_BYTES) / count))
     {
         return false;
     }
