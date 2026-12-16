@@ -1153,7 +1153,7 @@ progress.
 
 ### Console
 
-The packaged Sandbox currently opens a console window. In-window utilities and status provide the primary viewer workflow. Console output remains available for logs, warnings, and automated checks.
+The packaged Windows Sandbox does not create a separate console window. In-window utilities and status provide the primary viewer workflow. Launchers that redirect standard streams can still capture logs, warnings, and automated checks; MCP stdio uses its redirected protocol streams.
 
 More UI detail is available in [ui.md](../ui.md).
 

@@ -19,6 +19,11 @@
 #include <henka/henka.h>
 #include <henka/time.h>
 
+#if defined(_WIN32)
+/* The pinned SDL3 entry point preserves argv and inherited standard handles. */
+#include <SDL3/SDL_main.h>
+#endif
+
 #if defined(HENKA_WITH_KTX2_TRANSCODER)
 #include <ktx.h>
 #endif

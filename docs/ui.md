@@ -626,7 +626,7 @@ Picking and gizmo dragging use viewport-relative coordinates. Docked panel and d
   World Transform Inspector.
 - Runtime game UI/HUD is a separate future system.
 - Human desktop QA remains required for readability, drag feel, handle clarity, panel balance, and overall workspace presentation.
-- The packaged Sandbox still opens a console window.
+- The packaged Windows Sandbox uses the GUI subsystem; automation retains redirected diagnostic streams.
 
 ## Future direction
 
