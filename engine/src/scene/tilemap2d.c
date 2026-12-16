@@ -291,11 +291,12 @@ henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
     return HENKA_SUCCESS;
 }
 
-henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size)
+henka_result henka_tilemap2d_inspect(const uint8_t* bytes,size_t size,
+    size_t* out_cells,size_t* out_chunks)
 {
     size_t count, chunks = 0U, previous_slot = 0U;
     int32_t previous_cx = 0, previous_cy = 0;
-    if (!valid_map(map) || bytes == NULL || size < TILEMAP_WIRE_HEADER)
+    if (!bytes || size < TILEMAP_WIRE_HEADER || !out_cells || !out_chunks || out_cells==out_chunks)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (memcmp(bytes, "H2TM", 4U) != 0 || get_le(bytes + 4U, 4U) != 1U)
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -331,7 +332,19 @@ henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, 
         previous_cy = cy;
         previous_slot = slot;
     }
-    if (chunks > map->capacity) return HENKA_ERROR_LIMIT;
+    if (chunks>HENKA_TILEMAP2D_MAX_CHUNKS) return HENKA_ERROR_LIMIT;
+    *out_cells=count;
+    *out_chunks=chunks;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_tilemap2d_decode(henka_tilemap2d* map,const uint8_t* bytes,size_t size)
+{
+    size_t count,chunks;
+    if (!valid_map(map)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_tilemap2d_inspect(bytes,size,&count,&chunks);
+    if (result!=HENKA_SUCCESS) return result;
+    if (chunks>map->capacity) return HENKA_ERROR_LIMIT;
 
     /* All coordinates, identities, ordering and required chunks are known.
      * Direct append avoids repeated chunk lookup and cannot exhaust capacity. */

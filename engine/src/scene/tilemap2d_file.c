@@ -103,3 +103,68 @@ henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,
     if (r != HENKA_SUCCESS) return r;
     return henka_tilemap2d_decode(map, bytes, size);
 }
+
+struct henka_tilemap2d_loaded
+{
+    henka_tilemap2d map;
+    henka_tilemap2d_chunk* storage;
+};
+
+void henka_tilemap2d_close(henka_tilemap2d_loaded* loaded)
+{
+    if (!loaded) return;
+    henka_free(loaded->storage);
+    henka_free(loaded);
+}
+
+const henka_tilemap2d* henka_tilemap2d_view(const henka_tilemap2d_loaded* loaded)
+{
+    return loaded?&loaded->map:NULL;
+}
+
+henka_result henka_tilemap2d_open(const char* root,const char* relative,
+    henka_tilemap2d_loaded** out)
+{
+    char* path=NULL;
+    FILE* file=NULL;
+    uint8_t* bytes=NULL;
+    henka_tilemap2d_loaded* candidate=NULL;
+    size_t cells,chunks,size;
+    const size_t maximum=12U+(size_t)HENKA_TILEMAP2D_MAX_CHUNKS*HENKA_TILEMAP2D_CHUNK_CELLS*16U;
+    henka_result r;
+    long length;
+    if (!root || !relative || !*relative || !out || *out) return HENKA_ERROR_INVALID_ARGUMENT;
+    r=henka_path_resolve_confined(root,relative,&path);
+    if (r!=HENKA_SUCCESS) goto cleanup;
+    file=tilemap_open(path,"rb");
+    if (!file || fseek(file,0,SEEK_END)!=0 || (length=ftell(file))<0 ||
+        fseek(file,0,SEEK_SET)!=0)
+    {r=HENKA_ERROR_PLATFORM;goto cleanup;}
+    if ((unsigned long)length>maximum) {r=HENKA_ERROR_LIMIT;goto cleanup;}
+    size=(size_t)length;
+    if (size<12U) {r=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
+    bytes=henka_malloc(size);
+    if (!bytes) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    if (fread(bytes,1U,size,file)!=size || fgetc(file)!=EOF || ferror(file))
+    {r=HENKA_ERROR_PLATFORM;goto cleanup;}
+    if (fclose(file)!=0) {file=NULL;r=HENKA_ERROR_PLATFORM;goto cleanup;}
+    file=NULL;
+    r=henka_tilemap2d_inspect(bytes,size,&cells,&chunks);
+    if (r!=HENKA_SUCCESS) goto cleanup;
+    /* The caller receives an immutable map. Empty layers need one sentinel
+     * chunk of capacity because the caller-owned map API requires storage. */
+    const size_t capacity=chunks?chunks:1U;
+    candidate=henka_calloc(1U,sizeof(*candidate));
+    if (!candidate) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    candidate->storage=henka_calloc(capacity,sizeof(*candidate->storage));
+    if (!candidate->storage) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    r=henka_tilemap2d_init(&candidate->map,candidate->storage,capacity);
+    if (r==HENKA_SUCCESS) r=henka_tilemap2d_decode(&candidate->map,bytes,size);
+    if (r==HENKA_SUCCESS) {*out=candidate;candidate=NULL;}
+cleanup:
+    if (file) (void)fclose(file);
+    henka_free(path);
+    henka_free(bytes);
+    henka_tilemap2d_close(candidate);
+    return r;
+}

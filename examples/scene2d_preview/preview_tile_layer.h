@@ -5,9 +5,6 @@
 #include <henka/memory.h>
 #include "preview_options.h"
 
-#define PREVIEW_TILE_CHUNKS 256U
-#define PREVIEW_TILE_DRAWS 4096U
-#define PREVIEW_TILE_BYTES (12U+PREVIEW_TILE_CHUNKS*HENKA_TILEMAP2D_CHUNK_CELLS*16U)
 #define PREVIEW_TILE_ID_SIDE (UINT64_C(2)*HENKA_TILEMAP2D_COORD_LIMIT+UINT64_C(1))
 #define PREVIEW_TILE_ID_BASE (UINT64_MAX-(PREVIEW_TILE_ID_SIDE*PREVIEW_TILE_ID_SIDE-1U))
 
@@ -29,15 +26,12 @@ static henka_result preview_tile_layer_load(henka_asset_manager* assets,const ch
 {
     if (!options->tile_path) return HENKA_SUCCESS;
     preview_tile_layer next={0};
-    henka_tilemap2d_chunk* chunks=henka_calloc(PREVIEW_TILE_CHUNKS,sizeof(*chunks));
-    uint8_t* bytes=henka_malloc(PREVIEW_TILE_BYTES);
+    henka_tilemap2d_loaded* loaded=NULL;
+    const henka_tilemap2d* map=NULL;
     henka_tilemap2d_definition* defs=NULL;
-    henka_result r=HENKA_ERROR_OUT_OF_MEMORY;
-    if (!chunks || !bytes) goto cleanup;
-    henka_tilemap2d map;
-    r=henka_tilemap2d_init(&map,chunks,PREVIEW_TILE_CHUNKS);
-    if (r==HENKA_SUCCESS) r=henka_tilemap2d_load_file(&map,root,options->tile_path,bytes,PREVIEW_TILE_BYTES);
+    henka_result r=henka_tilemap2d_open(root,options->tile_path,&loaded);
     if (r!=HENKA_SUCCESS) goto cleanup;
+    map=henka_tilemap2d_view(loaded);
     henka_texture_descriptor descriptor=henka_texture_descriptor_default_color();
     descriptor.min_filter=descriptor.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
     henka_texture* atlas=NULL;
@@ -60,22 +54,21 @@ static henka_result preview_tile_layer_load(henka_asset_manager* assets,const ch
     if (r==HENKA_SUCCESS) r=henka_assets_resolve_sprite2d_atlas(assets,options->atlas_path,&descriptor,
         &defs[0].region,UINT64_MAX,&next.texture);
     const henka_tilemap2d_layout layout={{0,0},{1,1},PREVIEW_TILE_ID_BASE};
-    if (r==HENKA_SUCCESS) r=henka_tilemap2d_build_all_sprites(&map,defs,definition_count,layout,
+    if (r==HENKA_SUCCESS) r=henka_tilemap2d_build_all_sprites(map,defs,definition_count,layout,
         0,INT32_MIN,INT32_MIN,NULL,0,&next.count);
     if (r!=HENKA_SUCCESS) goto cleanup;
-    if (next.count>PREVIEW_TILE_DRAWS) {r=HENKA_ERROR_LIMIT;goto cleanup;}
     if (next.count)
     {
         next.items=henka_calloc(next.count,sizeof(*next.items));
         if (!next.items) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
-        r=henka_tilemap2d_build_all_sprites(&map,defs,definition_count,layout,
+        r=henka_tilemap2d_build_all_sprites(map,defs,definition_count,layout,
             0,INT32_MIN,INT32_MIN,next.items,next.count,&next.count);
         if (r!=HENKA_SUCCESS) goto cleanup;
     }
     *out=next;next=(preview_tile_layer){0};
 cleanup:
     preview_tile_layer_destroy(&next);
-    henka_free(defs);henka_free(bytes);henka_free(chunks);
+    henka_free(defs);henka_tilemap2d_close(loaded);
     return r;
 }
 #endif

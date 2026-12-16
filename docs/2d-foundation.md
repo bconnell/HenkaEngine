@@ -38,7 +38,7 @@ H2TS v1 stores the uniform atlas grid, a deterministic terrain seed, sparse coll
 
 ## Canonical tile layer payload
 
-H2TM v1 stores a sparse layer as a versioned little-endian payload. Its occupied-cell records have signed X/Y coordinates and stable nonzero tile IDs in deterministic order. Decode rejects malformed, truncated, trailing, duplicate, unsorted, out-of-range, or insufficient-capacity input before replacing layer state. This is a tile-layer payload, not complete scene persistence.
+H2TM v1 stores a sparse layer as a versioned little-endian payload. Its occupied-cell records have signed X/Y coordinates and stable nonzero tile IDs in deterministic order. Decode rejects malformed, truncated, trailing, duplicate, unsorted, out-of-range, or insufficient-capacity input before replacing layer state. This is a tile-layer payload, not complete scene persistence. The owned H2TM file loader validates the complete payload, measures distinct occupied chunks, and allocates storage from the measured content rather than a preview-specific fixed buffer.
 
 Tile definitions map stable tile IDs to atlas regions and optional static collision metadata. Render and collision adapters validate definitions and output capacity before publishing items. Terrain variants evaluate required and forbidden neighbor masks across chunk boundaries, use deterministic weighted selection, and keep visual tile selection separate from canonical terrain and collision state.
 
@@ -62,7 +62,7 @@ H2PW v4 stores a bounded portable physics-world checkpoint and continues to read
 
 ## Scene and editor integration
 
-The HSCN v27 scene document persists supported planar sprite, group, tile-layer and tileset references, player/controller and physics-world bindings, camera and parallax settings, lighting, particle, and animation data. The 2D presentation projection resolves supported assets into an independent scene; tile layers and passive animation require the project-root creation path. Unsupported source components are rejected rather than silently dropped. The projection is presentation-only: authored player settings are inert there, and the preview and workbench executables remain opt-in tools rather than standard editor modes.
+The HSCN v27 scene document persists supported planar sprite, group, tile-layer and tileset references, player/controller and physics-world bindings, camera and parallax settings, lighting, particle, and animation data. The 2D presentation projection resolves supported assets into an independent scene; tile layers and passive animation require the project-root creation path. Unsupported source components are rejected rather than silently dropped. Tile projections grow snapshot storage with actual occupied cells and use the shared Scene Document object and renderer frame capacities rather than separate layer and cell quotas. The existing tile codec and physics obstacle limits remain in force. The projection is presentation-only: authored player settings are inert there, and the preview and workbench executables remain opt-in tools rather than standard editor modes.
 
 The 2D capability remains at Foundation maturity. The standard editor does not yet provide a complete integrated sprite and tile-layer authoring workflow, and 2D behavior is not fully orchestrated through normal Game Authoring Play. General 2D/3D composition and complete external-project/package acceptance for 2D remain open.
 
