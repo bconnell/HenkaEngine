@@ -5028,7 +5028,7 @@ static henka_result authoring_mesh_read_stream(const henka_authoring_mesh* mesh,
         (uint64_t)records[1]*(stable?(authoring_file_has_edge_seams(version)?26U:25U):1U)+
         (uint64_t)records[2]*(stable?61U:1U);
     if (authoring_file_has_material_bindings(version)) minimum+=20U;
-    uint64_t stream_end;
+    uint64_t stream_end = 0U;
     if (!authoring_stream_extent(file,&stream_end) ||
         !authoring_stream_has_bytes(file,stream_end,minimum))
     {

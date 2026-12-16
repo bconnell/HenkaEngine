@@ -43,6 +43,13 @@ endif()
 
 if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
     add_test(
+        NAME henka_sandbox3d_authoring_diagnostics_tests
+        COMMAND ${CMAKE_COMMAND}
+            -DSANDBOX3D_SOURCE_DIR=${CMAKE_SOURCE_DIR}/examples/sandbox3d
+            -DSCRIPTS_DIR=${CMAKE_SOURCE_DIR}/scripts
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sandbox3d_authoring_diagnostics.cmake)
+
+    add_test(
         NAME henka_sandbox3d_text_measurement_authority_tests
         COMMAND ${CMAKE_COMMAND}
             -DSANDBOX3D_SOURCE_DIR=${CMAKE_SOURCE_DIR}/examples/sandbox3d

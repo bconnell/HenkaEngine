@@ -763,9 +763,14 @@ henka_result henka_authoring_mesh_merge_vertices_by_distance(
     }
     for (index = 0U; index < vertex_count; ++index)
     {
-        size_t slot;
+        size_t slot = SIZE_MAX;
         const bool found = modeling_spatial_cell_lookup(
             table, table_capacity, cell_x[index], cell_y[index], cell_z[index], &slot);
+        if (slot >= table_capacity)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto cleanup;
+        }
         if (!found)
         {
             table[slot].used = true;

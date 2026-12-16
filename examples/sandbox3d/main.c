@@ -746,6 +746,7 @@ typedef struct sandbox3d_state
     sandbox3d_ui_geometry_report object_details_visibility_button_report;
     henka_result scene_transition_dirty_query_result;
     sandbox3d_ui_geometry_report object_details_focus_camera_button_report;
+    bool game_authoring_layout_diagnostics_enabled;
     sandbox3d_ui_geometry_report game_authoring_physics_disclosure_report;
     sandbox3d_ui_geometry_report game_authoring_play_controls_report;
     sandbox3d_ui_geometry_report game_authoring_step_controls_report;
@@ -17676,12 +17677,13 @@ static bool sandbox3d_copy_environment_value(
             free(value);
             return false;
         }
-        if (value_length == 0U || value_length >= out_value_capacity)
+        /* _dupenv_s reports the allocated length including the terminator. */
+        if (value_length <= 1U || value_length > out_value_capacity)
         {
             free(value);
             return false;
         }
-        memcpy(out_value, value, value_length + 1U);
+        memcpy(out_value, value, value_length);
         free(value);
         return true;
     }
@@ -31176,7 +31178,8 @@ static bool sandbox3d_details_flow_disclosure(
                 disclosure_bounds.width,
                 28.0f};
             const int expanded_state = *expanded ? 1 : 0;
-            if (sandbox3d_ui_geometry_report_changed(
+            if (state->game_authoring_layout_diagnostics_enabled &&
+                sandbox3d_ui_geometry_report_changed(
                     &state->game_authoring_physics_disclosure_report,
                     selected_entity,
                     report_bounds,
@@ -41523,7 +41526,8 @@ details_group_physics:
                             : (play_state == SANDBOX3D_PLAY_SESSION_FAILED
                                 ? "Play Failed"
                                 : "Start Play")));
-                if (sandbox3d_ui_geometry_report_changed(
+                if (state->game_authoring_layout_diagnostics_enabled &&
+                    sandbox3d_ui_geometry_report_changed(
                         &state->game_authoring_play_controls_report,
                         entity,
                         (henka_ui_rect){row.x, row.y, row.width, row.height},
@@ -41603,7 +41607,8 @@ details_group_physics:
             {
                 const float gap = 6.0f;
                 const float button_width = (row.width - gap) * 0.5f;
-                if (sandbox3d_ui_geometry_report_changed(
+                if (state->game_authoring_layout_diagnostics_enabled &&
+                    sandbox3d_ui_geometry_report_changed(
                         &state->game_authoring_step_controls_report,
                         entity,
                         (henka_ui_rect){row.x, row.y, row.width, row.height},
@@ -52583,6 +52588,13 @@ int main(int argc, char** argv)
 
     g_sandbox3d_mcp_stdio = mcp_stdio;
     memset(&state, 0, sizeof(state));
+    {
+        char diagnostics_value[8];
+        state.game_authoring_layout_diagnostics_enabled =
+            sandbox3d_copy_environment_value("HENKA_AUTOMATION_DIAGNOSTICS",
+                diagnostics_value, sizeof(diagnostics_value)) &&
+            strcmp(diagnostics_value, "1") == 0;
+    }
     if (sandbox3d_authoring_asset_controller_create(
             &state.authoring_asset_controller) != HENKA_SUCCESS)
     {
