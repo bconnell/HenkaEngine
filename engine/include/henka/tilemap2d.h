@@ -59,6 +59,12 @@ henka_result henka_tilemap2d_encode(const henka_tilemap2d* map, uint8_t* bytes,
 /* Replace an initialized layer only after validating the complete payload,
  * canonical ordering, exact size and destination chunk capacity. */
 henka_result henka_tilemap2d_decode(henka_tilemap2d* map, const uint8_t* bytes, size_t size);
+/* Validate the complete wire payload and measure its occupied cells and
+ * required sparse chunks. Outputs must be distinct, disjoint from bytes,
+ * and remain unchanged on failure. */
+henka_result henka_tilemap2d_inspect(const uint8_t* bytes,size_t size,
+    size_t* out_cells,size_t* out_chunks);
+
 
 
 /* Confined H2TM file operations use the existing layer codec. Scratch must
@@ -75,6 +81,15 @@ henka_result henka_tilemap2d_create_file(const henka_tilemap2d* map,
     const char* root, const char* relative, uint8_t* bytes, size_t capacity);
 henka_result henka_tilemap2d_load_file(henka_tilemap2d* map,
     const char* root, const char* relative, uint8_t* bytes, size_t capacity);
+/* Load a confined immutable layer with storage measured from validated file
+ * contents. The caller owns the handle; its borrowed map is valid until close.
+ * A failed open leaves the initially NULL output unchanged. */
+typedef struct henka_tilemap2d_loaded henka_tilemap2d_loaded;
+henka_result henka_tilemap2d_open(const char* root,const char* relative,
+    henka_tilemap2d_loaded** out);
+const henka_tilemap2d* henka_tilemap2d_view(const henka_tilemap2d_loaded* loaded);
+void henka_tilemap2d_close(henka_tilemap2d_loaded* loaded);
+
 
 /* Resolved tile definitions are immutable and sorted by unique tile ID.
  * Collision layer zero means noncolliding; trigger and one-way are mutually

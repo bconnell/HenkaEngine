@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include <henka/engine.h>
+#include <henka/memory.h>
 #include <henka/sprite2d_renderer.h>
 #include <henka/scene_document2d.h>
 #include <henka/tilemap2d_atlas.h>
@@ -342,6 +343,92 @@ cleanup:
     if (owns_scene && remove(scene_path)!=0) ok=false;
     if (owns_layer && remove(layer_path)!=0) ok=false;
     if (owns_metadata && remove(metadata_path)!=0) ok=false;
+    return ok;
+}
+
+/* 34 layers of 600 cells spread across 300 chunks each exceed all
+ * three legacy projection quotas without exceeding the shared frame contract. */
+static bool check_large_document2d_layers(henka_engine* engine,const henka_camera* camera,henka_viewport viewport)
+{
+    const char* path="tile-document-large.regression.h2tm";
+    const char* scene_path="tile-document-large.regression.hscene";
+    const char* atlas_path="assets/textures/cube_albedo.png";
+    const size_t layers=34U,chunks_count=300U,cells=600U,wire_size=12U+16U*cells;
+    henka_tilemap2d_chunk* chunks=henka_calloc(chunks_count,sizeof(*chunks));
+    uint8_t* wire=henka_malloc(wire_size);
+    henka_sprite2d_item* items=NULL;
+    henka_scene_document* document=NULL;
+    henka_scene_document* reopened=NULL;
+    FILE* reserved=NULL;
+    henka_scene_document2d* projection=NULL;
+    henka_tilemap2d map;
+    henka_scene_document_id ids[34],owner;
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_texture* atlas=NULL;
+    henka_texture_info info={0};
+    henka_texture_descriptor desc=henka_texture_descriptor_default_color();
+    desc.min_filter=desc.mag_filter=HENKA_TEXTURE_FILTER_NEAREST;
+    bool owned=false,owned_scene=false,ok=false,equal=false;
+    int32_t x,y;
+    size_t count=0U;
+    if (!assets || !chunks || !wire || henka_tilemap2d_init(&map,chunks,chunks_count)!=HENKA_SUCCESS) goto done;
+    for (size_t i=0U;i<chunks_count;++i)
+    {
+        if (henka_tilemap2d_set(&map,(int32_t)i*32,0,1U)!=HENKA_SUCCESS ||
+            henka_tilemap2d_set(&map,(int32_t)i*32+1,0,1U)!=HENKA_SUCCESS) goto done;
+    }
+    if (henka_tilemap2d_create_file(&map,".",path,wire,wire_size)!=HENKA_SUCCESS) goto done;
+    owned=true;
+    if (henka_scene_document_create(&document)!=HENKA_SUCCESS ||
+        henka_scene_document_set_camera(document,camera)!=HENKA_SUCCESS ||
+        henka_assets_load_texture_with_descriptor(assets,atlas_path,&desc,&atlas)!=HENKA_SUCCESS ||
+        henka_texture_get_info(atlas,&info)!=HENKA_SUCCESS || info.width<=0 || info.height<=0 || info.fallback_alias) goto done;
+    henka_scene_document_object object=henka_scene_document_object_default();
+    object.tilemap2d.enabled=true;
+    (void)snprintf(object.tilemap2d.layer_path,sizeof(object.tilemap2d.layer_path),"%s",path);
+    (void)snprintf(object.tilemap2d.atlas_path,sizeof(object.tilemap2d.atlas_path),"%s",atlas_path);
+    object.tilemap2d.texture_width=object.tilemap2d.tile_width=(uint32_t)info.width;
+    object.tilemap2d.texture_height=object.tilemap2d.tile_height=(uint32_t)info.height;
+    for (size_t i=0U;i<layers;++i)
+    {
+        object.tilemap2d.layer=(int32_t)i;
+        if (henka_scene_document_add_object(document,&object,&ids[i])!=HENKA_SUCCESS) goto done;
+    }
+    if (fopen_s(&reserved,scene_path,"wbx")!=0 || !reserved) goto done;
+    owned_scene=true;
+    {const int status=fclose(reserved);reserved=NULL;if (status!=0) goto done;}
+    if (henka_scene_document_create(&reopened)!=HENKA_SUCCESS ||
+        henka_scene_document_save_file(document,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_load_file(reopened,".",scene_path)!=HENKA_SUCCESS ||
+        henka_scene_document_content_equal(document,reopened,&equal)!=HENKA_SUCCESS || !equal) goto done;
+    if (henka_scene_document2d_create_with_root(reopened,assets,".",
+        (henka_camera2d_viewport){viewport.width,viewport.height},&projection)!=HENKA_SUCCESS ||
+        henka_scene_document2d_tile_count(projection)!=layers*cells ||
+        henka_scene_document2d_max_items(projection,&count)!=HENKA_SUCCESS || count!=layers*cells) goto done;
+    items=henka_calloc(count,sizeof(*items));
+    if (!items) goto done;
+    items[0].entity_id=UINT64_MAX;
+    if (henka_scene_document2d_collect(projection,items,count-1U,&count)!=HENKA_ERROR_LIMIT ||
+        count!=layers*cells || items[0].entity_id!=UINT64_MAX ||
+        henka_scene_document2d_collect(projection,items,count,&count)!=HENKA_SUCCESS ||
+        count!=layers*cells) goto done;
+    for (size_t i=0U;i<layers;++i)
+    {
+        const size_t last=(i+1U)*cells-1U;
+        if (henka_scene_document2d_tile_cell(projection,items[last].entity_id,&owner,&x,&y)!=HENKA_SUCCESS ||
+            owner!=ids[i] || x!=(int32_t)(chunks_count-1U)*32+1 || y!=0 ||
+            (i!=0U && items[last].entity_id==items[last-cells].entity_id)) goto done;
+    }
+    ok=true;
+done:
+    henka_free(items);
+    henka_scene_document2d_destroy(projection);
+    henka_scene_document_destroy(reopened);
+    henka_scene_document_destroy(document);
+    if (reserved) (void)fclose(reserved);
+    if (owned_scene && remove(scene_path)!=0) ok=false;
+    henka_free(wire);henka_free(chunks);
+    if (owned && remove(path)!=0) ok=false;
     return ok;
 }
 
@@ -1697,6 +1784,7 @@ int main(void)
     failure="document2d projection and submission";
     if (!check_document2d(engine, &camera, viewport)) goto cleanup;
     if (!check_document2d_layers(engine, &camera, viewport)) goto cleanup;
+    if (!check_large_document2d_layers(engine, &camera, viewport)) goto cleanup;
     if (!check_play2d(engine,&camera,viewport)) goto cleanup;
     if (!check_parallax2d(engine,&camera,viewport)) goto cleanup;
     failure="persisted 2D per-fragment lighting and shadow readback";

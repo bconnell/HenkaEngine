@@ -8,8 +8,8 @@
 #include <henka/script_runtime.h>
 
 typedef struct henka_scene_document2d henka_scene_document2d;
-#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS 32U
-#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_DRAWS 16384U
+#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
+#define HENKA_SCENE_DOCUMENT2D_MAX_TILE_DRAWS HENKA_SPRITE2D_MAX_DRAWS
 
 /* Build an independent presentation scene from a validated planar document.
  * Requires an authored canonical 2D camera, confined file-backed atlases and
@@ -27,8 +27,9 @@ henka_result henka_scene_document2d_create(const henka_scene_document* document,
     henka_asset_manager* assets, henka_camera2d_viewport viewport,
     henka_scene_document2d** out);
 /* As above, with document-owned H2TM references resolved beneath a trusted
- * project root matching the asset manager's root. Each layer is axis-aligned,
- * capped at 256 chunks; up to 32 layers / 16,384 total occupied cells.
+ * project root matching the asset manager's root. Layers are axis-aligned;
+ * decoded sparse storage and presentation snapshots grow with actual contents.
+ * Existing scene-object, tile-codec, frame-draw and physics limits still apply.
  * Missing/mismatched assets reject the whole projection. Tile items are
  * immutable presentation snapshots, not runtime physics entities.
  * An optional H2TS reference resolves authored terrain rules and static

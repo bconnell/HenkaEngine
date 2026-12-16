@@ -6,6 +6,7 @@
 #include <henka/tileset2d_asset.h>
 #include <henka/animation2d_asset.h>
 #include "scene_internal.h"
+#include "../core/checked.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,9 +81,9 @@ struct henka_scene_document2d
     henka_sprite2d_texture_binding* textures;
     document2d_layer* layers;
     henka_sprite2d_item* tile_items;
-    size_t layer_count,tile_count;
+    size_t layer_count,tile_count,tile_capacity;
     henka_physics2d_box* tile_boxes;
-    size_t tile_box_count;
+    size_t tile_box_count,tile_box_capacity;
 };
 
 #include "scene_document2d_tile_layers.inc"
@@ -159,7 +160,7 @@ static henka_result document2d_create_internal(const henka_scene_document* docum
         if (o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_POINT) ++point_count;
         if (o.light2d.kind==HENKA_DOCUMENT_LIGHT2D_OCCLUDER) ++blocker_count;
     }
-    if (layer_count>HENKA_SCENE_DOCUMENT2D_MAX_TILE_LAYERS || point_count>HENKA_LIGHT2D_MAX_POINTS ||
+    if (point_count>HENKA_LIGHT2D_MAX_POINTS ||
         blocker_count>HENKA_LIGHT2D_MAX_OCCLUDERS || emitter_count>HENKA_SCENE_DOCUMENT2D_MAX_EMITTERS ||
         actor_count>HENKA_SCENE_DOCUMENT2D_MAX_ANIMATED_SPRITES) return HENKA_ERROR_LIMIT;
     if (ambient_count>1U || ((point_count || blocker_count) && !ambient_count)) return HENKA_ERROR_INVALID_STATE;
@@ -180,13 +181,9 @@ static henka_result document2d_create_internal(const henka_scene_document* docum
     if (ambient_count && !p->lighting) {result=HENKA_ERROR_OUT_OF_MEMORY;goto fail;}
     if (count != 0U) p->entries = henka_calloc(count, sizeof(*p->entries));
     if (sprite_count+layer_count != 0U) p->textures = henka_calloc(sprite_count+layer_count, sizeof(*p->textures));
-    if (layer_count)
-    {
-        p->layers=henka_calloc(layer_count,sizeof(*p->layers));
-        p->tile_items=henka_calloc(HENKA_SCENE_DOCUMENT2D_MAX_TILE_DRAWS,sizeof(*p->tile_items));
-    }
+    if (layer_count) p->layers=henka_calloc(layer_count,sizeof(*p->layers));
     if ((count != 0U && p->entries == NULL) || (sprite_count+layer_count != 0U && p->textures == NULL) ||
-        (layer_count && (!p->layers || !p->tile_items)))
+        (layer_count && !p->layers))
     {
         result = HENKA_ERROR_OUT_OF_MEMORY;
         goto fail;
