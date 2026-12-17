@@ -1211,7 +1211,9 @@ bool sandbox3d_workspace_save_custom_layout(
     }
     model->custom_layout_left_dock_width = model->left_dock_width;
     model->custom_layout_right_dock_width = model->right_dock_width;
-    snprintf(model->custom_layout_name, sizeof(model->custom_layout_name), "%s", name);
+    /* Restoring a saved layout may pass this very buffer as the name.
+     * Validation above establishes the length; memmove permits aliasing. */
+    memmove(model->custom_layout_name, name, strlen(name) + 1U);
     model->custom_layout_valid = true;
     snprintf(model->last_action, sizeof(model->last_action), "Custom workspace saved: %s", model->custom_layout_name);
     return true;
@@ -1255,7 +1257,7 @@ bool sandbox3d_workspace_save_custom_layout_slot(
     }
     slot->left_dock_width = model->left_dock_width;
     slot->right_dock_width = model->right_dock_width;
-    snprintf(slot->name, sizeof(slot->name), "%s", name);
+    memmove(slot->name, name, strlen(name) + 1U);
     slot->valid = true;
     snprintf(model->last_action, sizeof(model->last_action), "Workspace slot %zu saved: %s", slot_index, slot->name);
     return true;
@@ -1975,19 +1977,20 @@ void sandbox3d_workspace_update_panel_resize(
 void sandbox3d_workspace_begin_dock_resize(
     sandbox3d_workspace_model* model,
     sandbox3d_workspace_resize_target target,
-    henka_vec2 pointer)
+    henka_vec2 pointer,
+    float rendered_dock_width)
 {
     if (model == NULL ||
         (target != SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK &&
-         target != SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK))
+         target != SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK) ||
+        !isfinite(pointer.x) || !isfinite(pointer.y) ||
+        !isfinite(rendered_dock_width) || rendered_dock_width <= 0.0f)
     {
         return;
     }
     model->resize_target = target;
     model->resize_start_mouse = pointer;
-    model->resize_start_width = target == SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK
-        ? model->left_dock_width
-        : model->right_dock_width;
+    model->resize_start_width = rendered_dock_width;
     snprintf(model->last_action, sizeof(model->last_action), "%s dock resizing", target == SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK ? "Left" : "Right");
 }
 

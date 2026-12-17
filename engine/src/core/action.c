@@ -229,12 +229,6 @@ static bool henka_action_is_user_entity(const henka_action_context* context, hen
         !henka_scene_is_entity_helper(context->scene, entity);
 }
 
-static bool henka_action_is_manipulable_entity(const henka_action_context* context, henka_entity entity)
-{
-    return henka_action_is_user_entity(context, entity) &&
-        henka_scene_is_entity_visible(context->scene, entity);
-}
-
 static henka_action_status henka_action_validate_entity_target(
     const henka_action_context* context,
     henka_entity entity,

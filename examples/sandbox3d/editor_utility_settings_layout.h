@@ -67,4 +67,16 @@ bool sandbox3d_utility_settings_rect_is_fully_visible(
     henka_ui_rect viewport,
     henka_ui_rect rect);
 
+/* Fit an existing horizontal control group to a compact Utility viewport. */
+henka_ui_rect sandbox3d_utility_scroll_control_rect(
+    henka_ui_rect viewport, float group_width, henka_ui_rect rect);
+
+/* Layout measured ordered controls in row-major order; the caller supplies
+ * the complete labels and renderer-specific horizontal padding. Rectangles
+ * use logical content coordinates until the caller applies its scroll offset. */
+henka_result sandbox3d_utility_control_grid_build(
+    const henka_ui_context* ui, henka_ui_rect viewport, float top,
+    const char* const* labels, const float* total_padding, size_t count,
+    henka_ui_rect* out_controls, float* out_bottom);
+
 #endif

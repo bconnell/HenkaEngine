@@ -50,6 +50,12 @@ add_executable(henka_sandbox3d
     main.c
 )
 
+# Windows editor launches must not create a separate console. SDL_main
+# supplies the platform entry point while keeping CLI/pipe-based automation.
+if(WIN32)
+    set_target_properties(henka_sandbox3d PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+
 target_link_libraries(henka_sandbox3d
     PRIVATE
         henka

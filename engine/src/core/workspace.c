@@ -6,19 +6,6 @@
 #include <stdint.h>
 #include <string.h>
 
-static float henka_workspace_clamp_float(float value, float minimum, float maximum)
-{
-    if (value < minimum)
-    {
-        return minimum;
-    }
-    if (value > maximum)
-    {
-        return maximum;
-    }
-    return value;
-}
-
 static bool henka_workspace_float_is_finite(float value)
 {
     return isfinite(value) != 0;
@@ -28,19 +15,6 @@ static bool henka_workspace_vec2_is_finite(henka_vec2 value)
 {
     return henka_workspace_float_is_finite(value.x) &&
         henka_workspace_float_is_finite(value.y);
-}
-
-static int henka_workspace_clamp_int(int value, int minimum, int maximum)
-{
-    if (value < minimum)
-    {
-        return minimum;
-    }
-    if (value > maximum)
-    {
-        return maximum;
-    }
-    return value;
 }
 
 bool henka_viewport_is_valid(henka_viewport viewport)

@@ -517,6 +517,8 @@ The Tools panel currently provides:
 - Open Native Panel Test;
 - current action/warning status.
 
+Help, Terrain, Settings, Diagnostics, Transform QA, and Physics QA scroll independently when their content exceeds the Utility panel viewport. Use the mouse wheel over the content or drag the scrollbar. The navigation stays visible and controls outside the viewport cannot receive clicks. Settings retains its existing saved scroll position; the other destinations retain their positions for the running editor session.
+
 ### Scene Objects panel
 
 Scene Objects lists current Sandbox examples by name.
@@ -725,7 +727,7 @@ Exported properties and debugger presentation remain future work.
 
 ## Physics QA
 
-Physics QA is an opt-in fixed-step rigid-body demonstration.
+Physics QA is an opt-in fixed-step rigid-body demonstration. Body, contact, and event counts use separate rows. The Body Rule explanation wraps to the available width, and control groups reflow into additional rows when their measured labels do not fit the panel.
 
 Available controls and diagnostics include:
 
@@ -1153,7 +1155,7 @@ progress.
 
 ### Console
 
-The packaged Sandbox currently opens a console window. In-window utilities and status provide the primary viewer workflow. Console output remains available for logs, warnings, and automated checks.
+The packaged Windows Sandbox does not create a separate console window. In-window utilities and status provide the primary viewer workflow. Launchers that redirect standard streams can still capture logs, warnings, and automated checks; MCP stdio uses its redirected protocol streams.
 
 More UI detail is available in [ui.md](../ui.md).
 

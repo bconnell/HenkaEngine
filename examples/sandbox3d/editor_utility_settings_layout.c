@@ -278,3 +278,89 @@ bool sandbox3d_utility_settings_rect_is_fully_visible(
         rect.x >= viewport.x && rect.y >= viewport.y &&
         rect_right <= viewport_right && rect_bottom <= viewport_bottom;
 }
+
+/* Map the two horizontal edges independently to avoid a rounding gap at
+ * the right edge of the control group. Vertical geometry is unchanged. */
+henka_ui_rect sandbox3d_utility_scroll_control_rect(
+    henka_ui_rect viewport, float group_width, henka_ui_rect rect)
+{
+    float left;
+    float right;
+    float scale;
+    if (!sandbox3d_utility_settings_rect_values_are_valid(viewport) ||
+        !sandbox3d_utility_settings_rect_values_are_valid(rect) ||
+        !isfinite(group_width) || group_width <= 0.0f)
+    {
+        return (henka_ui_rect){0};
+    }
+    if (viewport.width >= group_width)
+    {
+        return rect;
+    }
+    scale = viewport.width / group_width;
+    left = viewport.x + (rect.x - viewport.x) * scale;
+    right = viewport.x + (rect.x - viewport.x + rect.width) * scale;
+    if (rect.x >= viewport.x && rect.x - viewport.x + rect.width <= group_width)
+    {
+        right = fminf(right, viewport.x + viewport.width);
+    }
+    rect.x = left;
+    rect.width = right - left;
+    return rect;
+}
+
+henka_result sandbox3d_utility_control_grid_build(
+    const henka_ui_context* ui, henka_ui_rect viewport, float top,
+    const char* const* labels, const float* total_padding, size_t count,
+    henka_ui_rect* out_controls, float* out_bottom)
+{
+    const float gap = 6.0f;
+    float row_height = 24.0f;
+    float used = 0.0f;
+    float row_top = top;
+    size_t index;
+    if (ui == NULL || !sandbox3d_utility_settings_rect_values_are_valid(viewport) ||
+        !isfinite(top) || top < 0.0f || labels == NULL || total_padding == NULL ||
+        count == 0U || out_controls == NULL || out_bottom == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (index = 0U; index < count; ++index)
+    {
+        int width = 0;
+        int height = 0;
+        if (!isfinite(total_padding[index]) || total_padding[index] < 0.0f ||
+            labels[index] == NULL ||
+            henka_ui_measure_text_for_context(ui, labels[index], 1.0f, &width, &height) != HENKA_SUCCESS ||
+            width <= 0 || height <= 0)
+        {
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        row_height = fmaxf(row_height, (float)height + 8.0f);
+    }
+    if ((double)top + (double)count * ((double)row_height + (double)gap) > FLT_MAX)
+    {
+        return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    for (index = 0U; index < count; ++index)
+    {
+        int width = 0;
+        int height = 0;
+        float item_width;
+        (void)henka_ui_measure_text_for_context(ui, labels[index], 1.0f, &width, &height);
+        item_width = (float)fmin((double)viewport.width, (double)width + (double)total_padding[index]);
+        if (used > 0.0f && (double)used + (double)gap + (double)item_width > viewport.width)
+        {
+            row_top += row_height + gap;
+            used = 0.0f;
+        }
+        if (used > 0.0f)
+        {
+            used += gap;
+        }
+        out_controls[index] = (henka_ui_rect){viewport.x + used, row_top, item_width, row_height};
+        used += item_width;
+    }
+    *out_bottom = row_top + row_height;
+    return HENKA_SUCCESS;
+}

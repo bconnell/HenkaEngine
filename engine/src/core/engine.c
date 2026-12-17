@@ -57,12 +57,13 @@ static bool henka_copy_environment_value(
             free(value);
             return false;
         }
-        if (value_length == 0U || value_length >= out_value_capacity)
+        /* _dupenv_s reports the allocated length including the terminator. */
+        if (value_length <= 1U || value_length > out_value_capacity)
         {
             free(value);
             return false;
         }
-        memcpy(out_value, value, value_length + 1U);
+        memcpy(out_value, value, value_length);
         free(value);
         return true;
     }
@@ -94,11 +95,19 @@ static bool henka_file_exists(const char* path)
         return false;
     }
 
+#if defined(_WIN32)
     file = NULL;
     if (fopen_s(&file, path, "r") != 0 || file == NULL)
     {
         return false;
     }
+#else
+    file = fopen(path, "r");
+    if (file == NULL)
+    {
+        return false;
+    }
+#endif
 
     fclose(file);
     return true;

@@ -123,6 +123,57 @@ function Write-Step {
     Write-Output "[check] $Message"
 }
 
+function Get-HenkaWindowsExecutableSubsystem {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $stream = [System.IO.File]::OpenRead($Path)
+    $reader = [System.IO.BinaryReader]::new($stream)
+    try {
+        if ($stream.Length -lt 64) {
+            throw "The executable is too small to contain a PE header: $Path"
+        }
+
+        if ($reader.ReadUInt16() -ne 0x5a4d) {
+            throw "The executable is missing the DOS signature: $Path"
+        }
+
+        $stream.Position = 0x3c
+        $peOffset = $reader.ReadInt32()
+        if ($peOffset -lt 0 -or $peOffset -gt ($stream.Length - 24)) {
+            throw "The executable has an invalid PE header offset: $Path"
+        }
+
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x00004550) {
+            throw "The executable is missing the PE signature: $Path"
+        }
+
+        $null = $reader.ReadUInt16()
+        $null = $reader.ReadUInt16()
+        $stream.Position += 12
+        $optionalHeaderSize = $reader.ReadUInt16()
+        $stream.Position += 2
+        $optionalHeaderOffset = $stream.Position
+        if ($optionalHeaderSize -lt 70 -or
+            ($optionalHeaderOffset + $optionalHeaderSize) -gt $stream.Length) {
+            throw "The executable has an invalid PE optional header: $Path"
+        }
+
+        $optionalHeaderMagic = $reader.ReadUInt16()
+        if ($optionalHeaderMagic -ne 0x010b -and $optionalHeaderMagic -ne 0x020b) {
+            throw "The executable has an unsupported PE optional-header format: $Path"
+        }
+
+        $stream.Position = $optionalHeaderOffset + 68
+        return [int]$reader.ReadUInt16()
+    }
+    finally {
+        $reader.Dispose()
+        $stream.Dispose()
+    }
+}
+
+
 function Assert-PathExists {
     param(
         [string]$Path,
@@ -2095,6 +2146,11 @@ public static class NativeMethods {
 Write-Step "Checking packaged sandbox contents"
 Assert-PathExists -Path $packageRoot -Description "Packaged sandbox folder"
 Assert-PathExists -Path $packagedExe -Description "Packaged sandbox executable"
+$packagedSubsystem = Get-HenkaWindowsExecutableSubsystem -Path $packagedExe
+if ($packagedSubsystem -ne 2) {
+    throw "Packaged Sandbox must use the Windows GUI subsystem (2); found subsystem $packagedSubsystem."
+}
+Write-Output "[pass] Packaged Sandbox uses the Windows GUI subsystem."
 Assert-PathExists -Path $assetsDir -Description "Packaged assets folder"
 Assert-PathExists -Path (Join-Path $assetsDir "branding\henka_engine_emblem.png") -Description "Packaged Henka emblem branding"
 Assert-PathExists -Path (Join-Path $assetsDir "branding\henka_engine_lockup.png") -Description "Packaged Henka lockup branding"

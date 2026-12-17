@@ -389,7 +389,7 @@ Use either:
 
 or open the resolved package root in Explorer and launch `HenkaSandbox3D.exe`.
 
-A first packaged run with no settings file opens the stable `Standard` workspace shell. The Sandbox currently opens a console window. Normal interactive controls live in the in-window workspace.
+A first packaged run with no settings file opens the stable `Standard` workspace shell. The Windows Sandbox uses the GUI subsystem and does not create a separate console window. Normal interactive controls live in the in-window workspace. Automation can still capture diagnostic output through redirected standard streams.
 
 ### Bounded startup soak
 

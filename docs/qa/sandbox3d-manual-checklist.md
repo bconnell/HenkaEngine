@@ -50,7 +50,7 @@ fixture and does not describe ordinary startup content.
 
 3. Double-click `HenkaSandbox3D.exe`.
 4. Confirm the window opens and the scene loads from the packaged `assets/` folder.
-5. Confirm the console help still prints and `docs/help/sandbox3d.md` is present beside the executable.
+5. Confirm no separate console opens, the in-window help is accessible, and `docs/help/sandbox3d.md` is present beside the executable. Confirm diagnostic output separately using a launcher with redirected standard streams.
 6. Confirm there are no unexpected shader, texture, model, or asset path errors.
 7. Confirm the missing-texture and missing-model examples still use the intended fallback visuals.
 8. Change `F1` or `F3`, exit cleanly, and confirm `user/sandbox3d.settings` is created under `$packageRoot`.
