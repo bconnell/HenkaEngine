@@ -727,7 +727,7 @@ Exported properties and debugger presentation remain future work.
 
 ## Physics QA
 
-Physics QA is an opt-in fixed-step rigid-body demonstration.
+Physics QA is an opt-in fixed-step rigid-body demonstration. Body, contact, and event counts use separate rows. The Body Rule explanation wraps to the available width, and control groups reflow into additional rows when their measured labels do not fit the panel.
 
 Available controls and diagnostics include:
 

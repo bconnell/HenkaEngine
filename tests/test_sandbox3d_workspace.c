@@ -375,6 +375,12 @@ static void henka_test_sandbox3d_workspace_persistence(void)
     HENKA_TEST_ASSERT(sandbox3d_workspace_save_custom_layout(&saved, "Studio"));
     HENKA_TEST_ASSERT(sandbox3d_workspace_save_custom_layout_slot(
         &saved, 1U, "Assembly"));
+    HENKA_TEST_ASSERT(sandbox3d_workspace_save_custom_layout(&saved,
+        sandbox3d_workspace_custom_layout_name(&saved)));
+    HENKA_TEST_ASSERT(strcmp(sandbox3d_workspace_custom_layout_name(&saved), "Studio") == 0);
+    HENKA_TEST_ASSERT(sandbox3d_workspace_save_custom_layout_slot(&saved, 1U,
+        sandbox3d_workspace_custom_layout_slot_name(&saved, 1U)));
+    HENKA_TEST_ASSERT(strcmp(sandbox3d_workspace_custom_layout_slot_name(&saved, 1U), "Assembly") == 0);
     sandbox3d_workspace_persistence_save_panels(&saved, settings);
     sandbox3d_workspace_persistence_save_topology(&saved, settings);
     sandbox3d_workspace_persistence_save_custom_layout(&saved, settings);
@@ -531,7 +537,7 @@ static void henka_test_workspace_interaction_state(void)
     sandbox3d_workspace_begin_dock_resize(
         &model,
         SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK,
-        (henka_vec2){320.0f, 200.0f});
+        (henka_vec2){320.0f, 200.0f}, 320.0f);
     HENKA_TEST_ASSERT(sandbox3d_workspace_get_interaction_status(&model, &status));
     HENKA_TEST_ASSERT(status.active_flags ==
         SANDBOX3D_WORKSPACE_INTERACTION_RESIZE);
@@ -1592,16 +1598,39 @@ void henka_test_sandbox3d_workspace(void)
     sandbox3d_workspace_begin_dock_resize(
         &model,
         SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK,
-        (henka_vec2){320.0f, 200.0f});
+        (henka_vec2){320.0f, 200.0f}, 320.0f);
     sandbox3d_workspace_update_dock_resize(&model, (henka_vec2){370.0f, 200.0f}, 1280, 520.0f, 300.0f, model.right_dock_width);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(model.left_dock_width, 334.0f, 0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(model.right_dock_width, 356.0f, 0.0001f);
     sandbox3d_workspace_begin_dock_resize(
         &model,
         SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK,
-        (henka_vec2){948.0f, 200.0f});
+        (henka_vec2){948.0f, 200.0f}, 356.0f);
     sandbox3d_workspace_update_dock_resize(&model, (henka_vec2){898.0f, 200.0f}, 1280, 520.0f, 332.0f, model.left_dock_width);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(model.right_dock_width, 356.0f, 0.0001f);
+
+    /* The saved width can exceed the actual displayed dock. A drag must
+     * start from the visible edge and move by the actual pointer delta. */
+    sandbox3d_workspace_end_interaction(&model);
+    model.left_dock_width = 480.0f;
+    sandbox3d_workspace_begin_dock_resize(&model, SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK,
+        (henka_vec2){320.0f, 200.0f}, 320.0f);
+    sandbox3d_workspace_update_dock_resize(&model, (henka_vec2){330.0f, 200.0f},
+        1280, 520.0f, 300.0f, 356.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.left_dock_width, 330.0f, 0.0001f);
+    sandbox3d_workspace_end_interaction(&model);
+    model.right_dock_width = 540.0f;
+    sandbox3d_workspace_begin_dock_resize(&model, SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK,
+        (henka_vec2){948.0f, 200.0f}, 344.0f);
+    sandbox3d_workspace_update_dock_resize(&model, (henka_vec2){938.0f, 200.0f},
+        1280, 520.0f, 332.0f, 330.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.right_dock_width, 354.0f, 0.0001f);
+    sandbox3d_workspace_end_interaction(&model);
+    sandbox3d_workspace_begin_dock_resize(&model, SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK,
+        (henka_vec2){320.0f, 200.0f}, NAN);
+    HENKA_TEST_ASSERT(model.resize_target == SANDBOX3D_WORKSPACE_RESIZE_NONE);
+    model.left_dock_width = 334.0f;
+    model.right_dock_width = 356.0f;
 
     sandbox3d_workspace_begin_docked_panel_drag(
         &model,

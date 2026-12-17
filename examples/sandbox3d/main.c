@@ -22526,14 +22526,16 @@ static bool sandbox3d_handle_workspace_input(
     if (state->frame_layout.left_splitter.width > 0.0f &&
         henka_ui_rect_contains(state->frame_layout.left_splitter, framebuffer_mouse))
     {
-        sandbox3d_workspace_begin_dock_resize(&state->workspace.model, SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK, framebuffer_mouse);
+        sandbox3d_workspace_begin_dock_resize(&state->workspace.model, SANDBOX3D_WORKSPACE_RESIZE_LEFT_DOCK,
+            framebuffer_mouse, state->frame_layout.left_dock.width);
         sandbox3d_clear_gizmo_drag(state, true);
         return true;
     }
     if (state->frame_layout.right_splitter.width > 0.0f &&
         henka_ui_rect_contains(state->frame_layout.right_splitter, framebuffer_mouse))
     {
-        sandbox3d_workspace_begin_dock_resize(&state->workspace.model, SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK, framebuffer_mouse);
+        sandbox3d_workspace_begin_dock_resize(&state->workspace.model, SANDBOX3D_WORKSPACE_RESIZE_RIGHT_DOCK,
+            framebuffer_mouse, state->frame_layout.right_dock.width);
         sandbox3d_clear_gizmo_drag(state, true);
         return true;
     }
@@ -42914,22 +42916,6 @@ static bool sandbox3d_utility_scroll_button(henka_ui_context* ui, henka_ui_rect 
         (primary ? henka_ui_primary_button(ui, id, rect, label) : henka_ui_button(ui, id, rect, label));
 }
 
-static bool sandbox3d_utility_scroll_toggle(henka_ui_context* ui, henka_ui_rect viewport,
-    float group_width, const char* id, henka_ui_rect rect, const char* label, bool* value)
-{
-    rect = sandbox3d_utility_scroll_control_rect(viewport, group_width, rect);
-    return sandbox3d_utility_settings_rect_is_fully_visible(viewport, rect) &&
-        henka_ui_toggle(ui, id, rect, label, value);
-}
-
-static bool sandbox3d_utility_scroll_tab(henka_ui_context* ui, henka_ui_rect viewport,
-    float group_width, const char* id, henka_ui_rect rect, const char* label, bool selected)
-{
-    rect = sandbox3d_utility_scroll_control_rect(viewport, group_width, rect);
-    return sandbox3d_utility_settings_rect_is_fully_visible(viewport, rect) &&
-        henka_ui_tab(ui, id, rect, label, selected);
-}
-
 static void sandbox3d_utility_scroll_label(henka_ui_context* ui, henka_ui_rect viewport,
     float x, float y, float scale, const char* label, henka_ui_semantic_color color)
 {
@@ -43157,7 +43143,8 @@ static void sandbox3d_draw_utility_panel(
         {
             return;
         }
-        switch (state->workspace.active_utility)
+        const sandbox3d_utility_view utility = state->workspace.active_utility;
+        switch (utility)
         {
             case SANDBOX3D_UTILITY_HELP: page->content_height = 200.0f + 22.0f; break;
             case SANDBOX3D_UTILITY_TERRAIN:
@@ -43166,7 +43153,7 @@ static void sandbox3d_draw_utility_panel(
                 group_width = 334.0f; break;
             case SANDBOX3D_UTILITY_DIAGNOSTICS: page->content_height = 642.0f + 22.0f; break;
             case SANDBOX3D_UTILITY_TRANSFORM_QA: page->content_height = 280.0f + 24.0f; group_width = 306.0f; break;
-            case SANDBOX3D_UTILITY_PHYSICS_QA: page->content_height = 416.0f + 22.0f; group_width = 306.0f; break;
+            case SANDBOX3D_UTILITY_PHYSICS_QA: break;
             default: break;
         }
         page->offset = sandbox3d_editor_ui_clamp_scroll(page->offset, page->content_height, scroll_viewport.height);
@@ -45663,13 +45650,30 @@ static void sandbox3d_draw_utility_panel(
             henka_physics_body_id selected_body = sandbox3d_get_physics_body_for_entity(state, sandbox3d_get_real_selected_entity(state));
             henka_physics_body_state body_state = {0};
             const char* mode_hint;
+            char rule_text[128];
+            char wrapped_rule[256];
+            size_t wrapped_lines = 0U;
+            int rule_width = 0;
+            int rule_height = 0;
+            float rule_row_height;
+            static const char* const control_labels[] = {
+                "Enable", "Resume", "Step", "Reset Demo", "Gravity", "Colliders", "Contacts",
+                "Impulse Up", "Clear Velocity", "Impulse Forward", "Make Dynamic + Drop",
+                "Static", "Dynamic", "Kinematic", "Camera Raycast"};
+            const float control_padding[] = {
+                22.0f, 20.0f, 20.0f, 20.0f, 64.0f, 64.0f, 64.0f,
+                20.0f, 20.0f, 20.0f, 22.0f, 20.0f, 20.0f, 20.0f, 20.0f};
+            henka_ui_rect controls[sizeof(control_labels) / sizeof(control_labels[0])];
+            float controls_bottom = 0.0f;
+            size_t control_index;
+            sandbox3d_utility_scroll_page* page =
+                &state->utility_scroll_pages[SANDBOX3D_UTILITY_PHYSICS_QA];
             bool has_body = selected_body != HENKA_INVALID_PHYSICS_BODY_ID &&
                 henka_physics_body_get_state(state->physics.world, selected_body, &body_state) == HENKA_SUCCESS;
             size_t contact_count = 0U;
             size_t event_count = 0U;
             const henka_physics_event* events = henka_physics_world_get_events(state->physics.world, &event_count);
             (void)henka_physics_world_get_contacts(state->physics.world, &contact_count);
-            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Rigid-body Physics QA");
             mode_hint = "Select a physics body. Enable physics to run the demo.";
             if (has_body && body_state.type == HENKA_PHYSICS_BODY_STATIC)
             {
@@ -45683,10 +45687,43 @@ static void sandbox3d_draw_utility_panel(
             {
                 mode_hint = "Kinematic: tool/code movement only; no gravity fall.";
             }
+            (void)snprintf(rule_text, sizeof(rule_text), "Body Rule: %s", mode_hint);
+            if (sandbox3d_editor_text_wrap(state->ui, rule_text, scroll_viewport.width,
+                    wrapped_rule, sizeof(wrapped_rule), &wrapped_lines) != HENKA_SUCCESS ||
+                wrapped_lines == 0U ||
+                henka_ui_measure_text_for_context(state->ui, wrapped_rule, 1.0f,
+                    &rule_width, &rule_height) != HENKA_SUCCESS || rule_height <= 0)
+            {
+                sandbox3d_set_status(state, true, "Physics QA body rule layout failed.");
+                break;
+            }
+            rule_row_height = fmaxf(22.0f, (float)rule_height);
+            /* Two additional counter rows, plus any lines required by the
+             * active font. Derive the scroll extent before submitting input. */
+            if (sandbox3d_utility_control_grid_build(state->ui, scroll_viewport,
+                    226.0f + rule_row_height + 10.0f, control_labels, control_padding,
+                    sizeof(controls) / sizeof(controls[0]), controls, &controls_bottom) != HENKA_SUCCESS)
+            {
+                sandbox3d_set_status(state, true, "Physics QA control layout failed.");
+                break;
+            }
+            page->content_height = controls_bottom + 10.0f + 26.0f + 22.0f;
+            page->offset = sandbox3d_editor_ui_clamp_scroll(page->offset,
+                page->content_height, scroll_viewport.height);
+            y_start = scroll_viewport.y - page->offset;
+            for (control_index = 0U; control_index < sizeof(controls) / sizeof(controls[0]); ++control_index)
+            {
+                controls[control_index].y += y_start;
+            }
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Rigid-body Physics QA");
             snprintf(row_value, sizeof(row_value), "%s / %s / %.4f s", state->physics.enabled ? "Enabled" : "Off", state->physics.paused ? "Paused" : "Running", henka_physics_world_get_fixed_timestep(state->physics.world));
             sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "World", row_value);
-            snprintf(row_value, sizeof(row_value), "%zu bodies / %zu contacts / %zu events", henka_physics_world_get_body_count(state->physics.world), contact_count, event_count);
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "State", row_value);
+            snprintf(row_value, sizeof(row_value), "%zu", henka_physics_world_get_body_count(state->physics.world));
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Bodies", row_value);
+            snprintf(row_value, sizeof(row_value), "%zu", contact_count);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Contacts", row_value);
+            snprintf(row_value, sizeof(row_value), "%zu", event_count);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Events", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%u | %s | %s", (unsigned int)selected_body, henka_physics_body_type_get_label(body_state.type), henka_physics_shape_type_get_label(body_state.collider.shape));
@@ -45695,7 +45732,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none) | Select sample");
             }
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Selected Body", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Selected Body", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%.2f %.2f %.2f", body_state.linear_velocity.x, body_state.linear_velocity.y, body_state.linear_velocity.z);
@@ -45704,7 +45741,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Velocity", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Velocity", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%.2f %.2f %.2f", body_state.angular_velocity.x, body_state.angular_velocity.y, body_state.angular_velocity.z);
@@ -45713,7 +45750,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Angular", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Angular", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "m %.1f | r %.2f | f %.2f | %s", body_state.mass, body_state.material.restitution, body_state.material.dynamic_friction, body_state.grounded ? "Grounded" : (body_state.colliding ? "Contact" : "Free"));
@@ -45722,49 +45759,54 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Material", row_value);
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Body Rule", mode_hint);
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_enable", (henka_ui_rect){x_left, y_start + 206.0f, 92.0f, 24.0f}, "Enable", true))
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 200.0f, panel_bounds.width - 28.0f, "Material", row_value);
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport,
+                    (henka_ui_rect){x_left, y_start + 226.0f, scroll_viewport.width, rule_row_height}))
+            {
+                (void)henka_ui_label_colored(state->ui, x_left, y_start + 226.0f,
+                    1.0f, wrapped_rule, HENKA_UI_COLOR_INFO);
+            }
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[0]) && henka_ui_primary_button(state->ui, "physics_enable", controls[0], "Enable"))
             {
                 sandbox3d_prepare_physics_demo(state);
                 state->physics.enabled = true;
                 state->physics.paused = false;
                 sandbox3d_set_status(state, false, "Physics enabled. Demo bodies are running.");
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_pause_resume", (henka_ui_rect){x_left + 100.0f, y_start + 206.0f, 92.0f, 24.0f}, state->physics.paused ? "Resume" : "Pause", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[1]) && henka_ui_button(state->ui, "physics_pause_resume", controls[1], state->physics.paused ? "Resume" : "Pause"))
             {
                 state->physics.enabled = true;
                 state->physics.paused = !state->physics.paused;
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Simulation %s", state->physics.paused ? "paused" : "resumed");
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_step", (henka_ui_rect){x_left + 200.0f, y_start + 206.0f, 106.0f, 24.0f}, "Step", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[2]) && henka_ui_button(state->ui, "physics_step", controls[2], "Step"))
             {
                 state->physics.enabled = true;
                 state->physics.paused = true;
                 (void)henka_physics_world_step_fixed(state->physics.world);
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Advanced one fixed step");
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_reset", (henka_ui_rect){x_left, y_start + 236.0f, 92.0f, 24.0f}, "Reset Demo", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[3]) && henka_ui_button(state->ui, "physics_reset", controls[3], "Reset Demo"))
             {
                 sandbox3d_prepare_physics_demo(state);
                 state->physics.enabled = true;
                 state->physics.paused = true;
                 sandbox3d_set_status(state, false, "Physics demo reset and paused.");
             }
-            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_gravity", (henka_ui_rect){x_left + 100.0f, y_start + 236.0f, 92.0f, 24.0f}, "Gravity", &state->physics.gravity_enabled))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[4]) && henka_ui_toggle(state->ui, "physics_gravity", controls[4], "Gravity", &state->physics.gravity_enabled))
             {
                 (void)henka_physics_world_set_gravity(state->physics.world, state->physics.gravity_enabled ? (henka_vec3){0.0f, -9.81f, 0.0f} : (henka_vec3){0.0f, 0.0f, 0.0f});
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Gravity %s", state->physics.gravity_enabled ? "enabled" : "disabled");
             }
-            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_colliders", (henka_ui_rect){x_left + 200.0f, y_start + 236.0f, 106.0f, 24.0f}, "Colliders", &state->physics.debug_colliders))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[5]) && henka_ui_toggle(state->ui, "physics_colliders", controls[5], "Colliders", &state->physics.debug_colliders))
             {
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Collider debug %s", state->physics.debug_colliders ? "shown" : "hidden");
             }
-            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_contacts", (henka_ui_rect){x_left, y_start + 266.0f, 92.0f, 24.0f}, "Contacts", &state->physics.debug_contacts))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[6]) && henka_ui_toggle(state->ui, "physics_contacts", controls[6], "Contacts", &state->physics.debug_contacts))
             {
                 state->physics.debug_colliders = state->physics.debug_contacts || state->physics.debug_colliders;
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_impulse_up", (henka_ui_rect){x_left + 100.0f, y_start + 266.0f, 92.0f, 24.0f}, "Impulse Up", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[7]) && henka_ui_button(state->ui, "physics_impulse_up", controls[7], "Impulse Up"))
             {
                 if (has_body && henka_physics_body_apply_impulse(state->physics.world, selected_body, (henka_vec3){0.0f, 5.5f, 0.0f}) == HENKA_SUCCESS)
                 {
@@ -45775,7 +45817,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Impulse rejected: select a dynamic physics body");
                 }
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_clear_velocity", (henka_ui_rect){x_left + 200.0f, y_start + 266.0f, 106.0f, 24.0f}, "Clear Velocity", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[8]) && henka_ui_button(state->ui, "physics_clear_velocity", controls[8], "Clear Velocity"))
             {
                 if (has_body)
                 {
@@ -45787,7 +45829,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Clear rejected: no selected physics body");
                 }
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_impulse_forward", (henka_ui_rect){x_left, y_start + 296.0f, 120.0f, 24.0f}, "Impulse Forward", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[9]) && henka_ui_button(state->ui, "physics_impulse_forward", controls[9], "Impulse Forward"))
             {
                 henka_vec3 forward = henka_camera_get_forward(&state->camera);
                 forward.y = 0.0f;
@@ -45801,7 +45843,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Impulse rejected: select a dynamic physics body");
                 }
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_make_dynamic_drop", (henka_ui_rect){x_left + 128.0f, y_start + 296.0f, 178.0f, 24.0f}, "Make Dynamic + Drop", true))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[10]) && henka_ui_primary_button(state->ui, "physics_make_dynamic_drop", controls[10], "Make Dynamic + Drop"))
             {
                 const henka_entity selected_entity = sandbox3d_get_real_selected_entity(state);
                 if (has_body &&
@@ -45826,12 +45868,12 @@ static void sandbox3d_draw_utility_panel(
                     sandbox3d_set_status(state, true, "Drop rejected: select a supported physics body.");
                 }
             }
-            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_static", (henka_ui_rect){x_left, y_start + 326.0f, 92.0f, 24.0f}, "Static", body_state.type == HENKA_PHYSICS_BODY_STATIC))
+            if (has_body && sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[11]) && henka_ui_tab(state->ui, "physics_static", controls[11], "Static", body_state.type == HENKA_PHYSICS_BODY_STATIC))
             {
                 (void)henka_physics_body_set_type(state->physics.world, selected_body, HENKA_PHYSICS_BODY_STATIC);
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Body %u set Static", (unsigned int)selected_body);
             }
-            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_dynamic", (henka_ui_rect){x_left + 100.0f, y_start + 326.0f, 92.0f, 24.0f}, "Dynamic", body_state.type == HENKA_PHYSICS_BODY_DYNAMIC))
+            if (has_body && sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[12]) && henka_ui_tab(state->ui, "physics_dynamic", controls[12], "Dynamic", body_state.type == HENKA_PHYSICS_BODY_DYNAMIC))
             {
                 if (sandbox3d_physics_activate_only_body(
                         state->physics.world,
@@ -45848,7 +45890,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Dynamic rejected for this collider");
                 }
             }
-            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_kinematic", (henka_ui_rect){x_left + 200.0f, y_start + 326.0f, 106.0f, 24.0f}, "Kinematic", body_state.type == HENKA_PHYSICS_BODY_KINEMATIC))
+            if (has_body && sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[13]) && henka_ui_tab(state->ui, "physics_kinematic", controls[13], "Kinematic", body_state.type == HENKA_PHYSICS_BODY_KINEMATIC))
             {
                 if (henka_physics_body_set_type(state->physics.world, selected_body, HENKA_PHYSICS_BODY_KINEMATIC) == HENKA_SUCCESS)
                 {
@@ -45859,7 +45901,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Kinematic rejected for this collider");
                 }
             }
-            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_raycast", (henka_ui_rect){x_left, y_start + 356.0f, 120.0f, 24.0f}, "Camera Raycast", false))
+            if (sandbox3d_utility_settings_rect_is_fully_visible(scroll_viewport, controls[14]) && henka_ui_button(state->ui, "physics_raycast", controls[14], "Camera Raycast"))
             {
                 henka_ray ray = {state->camera.position, henka_camera_get_forward(&state->camera)};
                 (void)henka_physics_world_raycast(state->physics.world, ray, 100.0f, HENKA_PHYSICS_ALL_LAYERS, &state->physics.last_raycast);
@@ -45873,8 +45915,8 @@ static void sandbox3d_draw_utility_panel(
                 }
             }
             snprintf(row_value, sizeof(row_value), "%s", events != NULL && event_count > 0U ? henka_physics_event_type_get_label(events[event_count - 1U].type) : "(none)");
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 390.0f, panel_bounds.width - 28.0f, "Latest Event", row_value);
-            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 416.0f, panel_bounds.width - 28.0f, "Last Action", state->physics.last_action);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + controls_bottom + 10.0f, panel_bounds.width - 28.0f, "Latest Event", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + controls_bottom + 36.0f, panel_bounds.width - 28.0f, "Last Action", state->physics.last_action);
             break;
         }
 

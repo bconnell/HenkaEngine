@@ -431,10 +431,13 @@ void sandbox3d_workspace_update_panel_resize(
     henka_vec2 pointer,
     int framebuffer_width,
     int framebuffer_height);
+/* Resize from the currently rendered dock edge, not a saved preferred width
+ * that may have been clamped by the responsive workspace layout. */
 void sandbox3d_workspace_begin_dock_resize(
     sandbox3d_workspace_model* model,
     sandbox3d_workspace_resize_target target,
-    henka_vec2 pointer);
+    henka_vec2 pointer,
+    float rendered_dock_width);
 void sandbox3d_workspace_update_dock_resize(
     sandbox3d_workspace_model* model,
     henka_vec2 pointer,

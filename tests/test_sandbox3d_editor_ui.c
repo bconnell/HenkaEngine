@@ -1037,6 +1037,44 @@ void henka_test_sandbox3d_editor_ui(void)
             (henka_ui_rect){0.0f, 0.0f, 100.0f, 100.0f}, NAN,
             (henka_ui_rect){0.0f, 0.0f, 20.0f, 20.0f}).width, 0.0f, 0.0001f);
     }
+    /* Measured controls are kept intact and reflow vertically in narrow
+     * Physics QA layouts. Toggle chrome retains its horizontal reserve. */
+    {
+        const char* const labels[] = {"Enable", "Gravity", "Colliders", "Camera Raycast"};
+        const float padding[] = {22.0f, 64.0f, 64.0f, 20.0f};
+        henka_ui_context* context = NULL;
+        henka_ui_rect controls[4];
+        henka_ui_rect viewport = {12.0f, 0.0f, 204.0f, 600.0f};
+        float narrow_bottom = 0.0f;
+        float wide_bottom = 0.0f;
+        size_t index;
+        HENKA_TEST_ASSERT(henka_ui_create(&context) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_utility_control_grid_build(context, viewport, 100.0f,
+            labels, padding, 4U, controls, &narrow_bottom) == HENKA_SUCCESS);
+        for (index = 0U; index < 4U; ++index)
+        {
+            int width = 0;
+            int height = 0;
+            HENKA_TEST_ASSERT(henka_ui_measure_text_for_context(context, labels[index], 1.0f,
+                &width, &height) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(controls[index].width >= (float)width + padding[index]);
+            HENKA_TEST_ASSERT(sandbox3d_utility_settings_rect_is_fully_visible(viewport, controls[index]));
+            if (index > 0U)
+            {
+                HENKA_TEST_ASSERT(controls[index].y >= controls[index - 1U].y + controls[index - 1U].height ||
+                    controls[index].x >= controls[index - 1U].x + controls[index - 1U].width);
+            }
+        }
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(narrow_bottom, controls[3].y + controls[3].height, 0.0001f);
+        viewport.width = 600.0f;
+        HENKA_TEST_ASSERT(sandbox3d_utility_control_grid_build(context, viewport, 100.0f,
+            labels, padding, 4U, controls, &wide_bottom) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(wide_bottom < narrow_bottom);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(controls[0].y, controls[3].y, 0.0001f);
+        HENKA_TEST_ASSERT(sandbox3d_utility_control_grid_build(context, viewport, NAN,
+            labels, padding, 4U, controls, &wide_bottom) == HENKA_ERROR_INVALID_ARGUMENT);
+        henka_ui_destroy(context);
+    }
     /* Existing installations persisted the former expanded, Overview-first
      * defaults. Migrate only that exact untouched default; retain custom
      * expansion and section-order choices. */
