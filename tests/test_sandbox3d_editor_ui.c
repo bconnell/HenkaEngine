@@ -1001,6 +1001,42 @@ void henka_test_sandbox3d_editor_ui(void)
                 &settings_layout) == HENKA_ERROR_NUMERIC_RANGE);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(settings_layout.content_height, 0.0f, 0.0001f);
     }
+    /* The legacy Utility groups must keep their rightmost control reachable
+     * in compact panels, and must never submit outside the scroll viewport. */
+    {
+        const float widths[] = {112.0f, 204.0f, 252.5f, 294.0f, 334.0f, 400.0f};
+        size_t index;
+        for (index = 0U; index < sizeof(widths) / sizeof(widths[0]); ++index)
+        {
+            const henka_ui_rect viewport = {17.25f, 40.0f, widths[index], 100.0f};
+            const henka_ui_rect original = {viewport.x + 276.0f, 100.0f, 58.0f, 24.0f};
+            henka_ui_rect control = sandbox3d_utility_scroll_control_rect(viewport, 334.0f, original);
+            HENKA_TEST_ASSERT(sandbox3d_utility_settings_rect_is_fully_visible(viewport, control));
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(control.y, original.y, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(control.height, original.height, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(control.x + control.width,
+                viewport.x + fminf(viewport.width, 334.0f), 0.0001f);
+            control.y = viewport.y - 1.0f;
+            HENKA_TEST_ASSERT(!sandbox3d_utility_settings_rect_is_fully_visible(viewport, control));
+            control.y = viewport.y + viewport.height - control.height + 1.0f;
+            HENKA_TEST_ASSERT(!sandbox3d_utility_settings_rect_is_fully_visible(viewport, control));
+        }
+        {
+            sandbox3d_editor_scroll_state physics = {0.0f, 438.0f, 100.0f};
+            sandbox3d_editor_scroll_state help = {0.0f, 222.0f, 100.0f};
+            HENKA_TEST_ASSERT(sandbox3d_editor_ui_scroll_state_apply_delta(&physics, 1000.0f, 100.0f));
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(physics.offset, 338.0f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(help.offset, 0.0f, 0.0001f);
+            HENKA_TEST_ASSERT(sandbox3d_editor_ui_scroll_state_apply_delta(&help, 1000.0f, 100.0f));
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(help.offset, 122.0f, 0.0001f);
+            sandbox3d_editor_ui_scroll_state_set_content(&physics, 438.0f, 500.0f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(physics.offset, 0.0f, 0.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(help.offset, 122.0f, 0.0001f);
+        }
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(sandbox3d_utility_scroll_control_rect(
+            (henka_ui_rect){0.0f, 0.0f, 100.0f, 100.0f}, NAN,
+            (henka_ui_rect){0.0f, 0.0f, 20.0f, 20.0f}).width, 0.0f, 0.0001f);
+    }
     /* Existing installations persisted the former expanded, Overview-first
      * defaults. Migrate only that exact untouched default; retain custom
      * expansion and section-order choices. */

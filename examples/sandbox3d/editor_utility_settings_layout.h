@@ -67,4 +67,8 @@ bool sandbox3d_utility_settings_rect_is_fully_visible(
     henka_ui_rect viewport,
     henka_ui_rect rect);
 
+/* Fit an existing horizontal control group to a compact Utility viewport. */
+henka_ui_rect sandbox3d_utility_scroll_control_rect(
+    henka_ui_rect viewport, float group_width, henka_ui_rect rect);
+
 #endif

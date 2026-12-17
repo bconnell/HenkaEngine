@@ -278,3 +278,33 @@ bool sandbox3d_utility_settings_rect_is_fully_visible(
         rect.x >= viewport.x && rect.y >= viewport.y &&
         rect_right <= viewport_right && rect_bottom <= viewport_bottom;
 }
+
+/* Map the two horizontal edges independently to avoid a rounding gap at
+ * the right edge of the control group. Vertical geometry is unchanged. */
+henka_ui_rect sandbox3d_utility_scroll_control_rect(
+    henka_ui_rect viewport, float group_width, henka_ui_rect rect)
+{
+    float left;
+    float right;
+    float scale;
+    if (!sandbox3d_utility_settings_rect_values_are_valid(viewport) ||
+        !sandbox3d_utility_settings_rect_values_are_valid(rect) ||
+        !isfinite(group_width) || group_width <= 0.0f)
+    {
+        return (henka_ui_rect){0};
+    }
+    if (viewport.width >= group_width)
+    {
+        return rect;
+    }
+    scale = viewport.width / group_width;
+    left = viewport.x + (rect.x - viewport.x) * scale;
+    right = viewport.x + (rect.x - viewport.x + rect.width) * scale;
+    if (rect.x >= viewport.x && rect.x - viewport.x + rect.width <= group_width)
+    {
+        right = fminf(right, viewport.x + viewport.width);
+    }
+    rect.x = left;
+    rect.width = right - left;
+    return rect;
+}

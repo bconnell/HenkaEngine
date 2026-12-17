@@ -512,6 +512,14 @@ typedef enum sandbox3d_scene_transition_confirmation
     SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_CLOSE
 } sandbox3d_scene_transition_confirmation;
 
+typedef struct sandbox3d_utility_scroll_page
+{
+    float offset;
+    float content_height;
+    bool dragging;
+    float grab_offset;
+} sandbox3d_utility_scroll_page;
+
 typedef struct sandbox3d_state
 {
     henka_engine* engine;
@@ -963,6 +971,7 @@ typedef struct sandbox3d_state
     sandbox3d_physics_state physics;
     sandbox3d_editor_controls editor_controls;
     sandbox3d_editor_ui_state editor_ui;
+    sandbox3d_utility_scroll_page utility_scroll_pages[SANDBOX3D_UTILITY_COUNT];
     sandbox3d_transform_session transform_session;
     sandbox3d_modeling_operator_session modeling_operator;
     sandbox3d_modeling_selection_session modeling_selection;
@@ -12587,6 +12596,17 @@ static void sandbox3d_set_active_utility(sandbox3d_state* state, sandbox3d_utili
     {
         printf("Utility active: Terrain.\n");
         fflush(stdout);
+    }
+    if (previous_utility != utility)
+    {
+        state->editor_ui.utility_settings_scroll_dragging = false;
+        state->editor_ui.utility_settings_scroll_grab_offset = 0.0f;
+        if (previous_utility > SANDBOX3D_UTILITY_NONE &&
+            previous_utility < SANDBOX3D_UTILITY_COUNT)
+        {
+            state->utility_scroll_pages[previous_utility].dragging = false;
+            state->utility_scroll_pages[previous_utility].grab_offset = 0.0f;
+        }
     }
     state->workspace.active_utility = utility;
     if (diagnostics_enabled)
@@ -27198,6 +27218,17 @@ static henka_result sandbox3d_details_scene_actions_layout_for_state(
         out_layout);
 }
 
+/* Settings retains its persisted layout; the other scrollable destinations
+ * own independent, transient scroll positions. Assets has its own routing. */
+static bool sandbox3d_utility_has_scroll_page(sandbox3d_utility_view utility)
+{
+    return utility == SANDBOX3D_UTILITY_HELP ||
+        utility == SANDBOX3D_UTILITY_TERRAIN ||
+        utility == SANDBOX3D_UTILITY_DIAGNOSTICS ||
+        utility == SANDBOX3D_UTILITY_TRANSFORM_QA ||
+        utility == SANDBOX3D_UTILITY_PHYSICS_QA;
+}
+
 static henka_ui_rect sandbox3d_panel_content_bounds(
     const sandbox3d_state* state,
     const sandbox3d_workspace_layout* layout,
@@ -27249,7 +27280,8 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
         size_t navigation_rows = 0U;
         float navigation_row_height = 0.0f;
 
-        if (state->workspace.active_utility != SANDBOX3D_UTILITY_SETTINGS ||
+        if ((state->workspace.active_utility != SANDBOX3D_UTILITY_SETTINGS &&
+             !sandbox3d_utility_has_scroll_page(state->workspace.active_utility)) ||
             state->material_texture_pick.active ||
             sandbox3d_utility_navigation_layout(
                 state,
@@ -27396,8 +27428,22 @@ static void sandbox3d_draw_panel_scrollbar(
     }
     else if (target == SANDBOX3D_PANEL_SCROLL_UTILITY)
     {
-        offset = &state->editor_ui.utility_settings_scroll_offset;
-        content_height = state->editor_ui.utility_settings_content_height;
+        if (state->workspace.active_utility == SANDBOX3D_UTILITY_SETTINGS)
+        {
+            offset = &state->editor_ui.utility_settings_scroll_offset;
+            content_height = state->editor_ui.utility_settings_content_height;
+        }
+        else if (sandbox3d_utility_has_scroll_page(state->workspace.active_utility))
+        {
+            sandbox3d_utility_scroll_page* page =
+                &state->utility_scroll_pages[state->workspace.active_utility];
+            offset = &page->offset;
+            content_height = page->content_height;
+        }
+        else
+        {
+            return;
+        }
     }
     else
     {
@@ -27456,7 +27502,12 @@ static bool sandbox3d_handle_panel_scrollbar_input_for_target(
             ? state->editor_ui.controls_scroll_dragging
             : target == SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS
                 ? state->editor_ui.scene_objects_actions_scroll_dragging
-                : state->editor_ui.details_scroll_dragging);
+                : target == SANDBOX3D_PANEL_SCROLL_UTILITY
+                    ? (state->workspace.active_utility == SANDBOX3D_UTILITY_SETTINGS
+                        ? state->editor_ui.utility_settings_scroll_dragging
+                        : (sandbox3d_utility_has_scroll_page(state->workspace.active_utility) &&
+                           state->utility_scroll_pages[state->workspace.active_utility].dragging))
+                    : state->editor_ui.details_scroll_dragging);
     bool* dragging;
     float* grab_offset;
     float* offset;
@@ -27499,10 +27550,26 @@ static bool sandbox3d_handle_panel_scrollbar_input_for_target(
     }
     else if (target == SANDBOX3D_PANEL_SCROLL_UTILITY)
     {
-        dragging = &state->editor_ui.utility_settings_scroll_dragging;
-        grab_offset = &state->editor_ui.utility_settings_scroll_grab_offset;
-        offset = &state->editor_ui.utility_settings_scroll_offset;
-        content_height = state->editor_ui.utility_settings_content_height;
+        if (state->workspace.active_utility == SANDBOX3D_UTILITY_SETTINGS)
+        {
+            dragging = &state->editor_ui.utility_settings_scroll_dragging;
+            grab_offset = &state->editor_ui.utility_settings_scroll_grab_offset;
+            offset = &state->editor_ui.utility_settings_scroll_offset;
+            content_height = state->editor_ui.utility_settings_content_height;
+        }
+        else if (sandbox3d_utility_has_scroll_page(state->workspace.active_utility))
+        {
+            sandbox3d_utility_scroll_page* page =
+                &state->utility_scroll_pages[state->workspace.active_utility];
+            dragging = &page->dragging;
+            grab_offset = &page->grab_offset;
+            offset = &page->offset;
+            content_height = page->content_height;
+        }
+        else
+        {
+            return false;
+        }
     }
     else
     {
@@ -27612,7 +27679,9 @@ static bool sandbox3d_handle_panel_scrollbar_input(
                 ? SANDBOX3D_WORKSPACE_PANEL_CONTROLS
                 : target == SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS
                     ? SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS
-                    : SANDBOX3D_WORKSPACE_PANEL_OBJECT_DETAILS;
+                    : target == SANDBOX3D_PANEL_SCROLL_UTILITY
+                        ? SANDBOX3D_WORKSPACE_PANEL_UTILITY
+                        : SANDBOX3D_WORKSPACE_PANEL_OBJECT_DETAILS;
         if (sandbox3d_handle_panel_scrollbar_input_for_target(
                 state,
                 layout,
@@ -27709,6 +27778,23 @@ static void sandbox3d_handle_panel_scroll(
             }
             /* Wheel input over the action viewport never pages hierarchy rows,
              * including when the action list is already at a scroll boundary. */
+            return;
+        }
+    }
+
+    if (target == SANDBOX3D_PANEL_SCROLL_UTILITY &&
+        sandbox3d_utility_has_scroll_page(state->workspace.active_utility))
+    {
+        const henka_ui_rect viewport = sandbox3d_panel_content_bounds(state, layout, target);
+        if (viewport.width > 0.0f && viewport.height > 0.0f &&
+            (henka_ui_rect_contains(viewport, point) ||
+             henka_ui_rect_contains(sandbox3d_panel_scrollbar_bounds(state, layout, target), point)))
+        {
+            sandbox3d_utility_scroll_page* page =
+                &state->utility_scroll_pages[state->workspace.active_utility];
+            sandbox3d_editor_scroll_state scroll = {page->offset, page->content_height, viewport.height};
+            (void)sandbox3d_editor_ui_scroll_state_apply_delta(&scroll, delta_pixels, viewport.height);
+            page->offset = scroll.offset;
             return;
         }
     }
@@ -42793,6 +42879,73 @@ details_groups_complete:
     }
 }
 
+/* Scrollable Utility controls submit only when fully inside the fixed
+ * viewport. In compact docks scale legacy horizontal control groups to fit
+ * the available width, rather than dropping their rightmost controls. */
+static void sandbox3d_utility_scroll_heading(henka_ui_context* ui, henka_ui_rect viewport,
+    float x, float y, const char* title)
+{
+    char fitted[128];
+    bool truncated = false;
+    if (sandbox3d_utility_settings_rect_is_fully_visible(viewport,
+            (henka_ui_rect){x, y, viewport.width, 18.0f}) &&
+        sandbox3d_editor_text_fit(ui, title, viewport.width - 9.0f, fitted, sizeof(fitted), &truncated) == HENKA_SUCCESS)
+    {
+        sandbox3d_draw_section_heading(ui, x, y, fitted);
+    }
+}
+
+static void sandbox3d_utility_scroll_row(henka_ui_context* ui, henka_ui_rect viewport,
+    float x, float y, float width, const char* label, const char* value)
+{
+    width = fminf(width, viewport.width);
+    if (sandbox3d_utility_settings_rect_is_fully_visible(viewport,
+            (henka_ui_rect){x, y, width, 22.0f}))
+    {
+        sandbox3d_draw_value_row(ui, x, y, width, label, value);
+    }
+}
+
+static bool sandbox3d_utility_scroll_button(henka_ui_context* ui, henka_ui_rect viewport,
+    float group_width, const char* id, henka_ui_rect rect, const char* label, bool primary)
+{
+    rect = sandbox3d_utility_scroll_control_rect(viewport, group_width, rect);
+    return sandbox3d_utility_settings_rect_is_fully_visible(viewport, rect) &&
+        (primary ? henka_ui_primary_button(ui, id, rect, label) : henka_ui_button(ui, id, rect, label));
+}
+
+static bool sandbox3d_utility_scroll_toggle(henka_ui_context* ui, henka_ui_rect viewport,
+    float group_width, const char* id, henka_ui_rect rect, const char* label, bool* value)
+{
+    rect = sandbox3d_utility_scroll_control_rect(viewport, group_width, rect);
+    return sandbox3d_utility_settings_rect_is_fully_visible(viewport, rect) &&
+        henka_ui_toggle(ui, id, rect, label, value);
+}
+
+static bool sandbox3d_utility_scroll_tab(henka_ui_context* ui, henka_ui_rect viewport,
+    float group_width, const char* id, henka_ui_rect rect, const char* label, bool selected)
+{
+    rect = sandbox3d_utility_scroll_control_rect(viewport, group_width, rect);
+    return sandbox3d_utility_settings_rect_is_fully_visible(viewport, rect) &&
+        henka_ui_tab(ui, id, rect, label, selected);
+}
+
+static void sandbox3d_utility_scroll_label(henka_ui_context* ui, henka_ui_rect viewport,
+    float x, float y, float scale, const char* label, henka_ui_semantic_color color)
+{
+    int width = 0;
+    int height = 0;
+    char fitted[256];
+    bool truncated = false;
+    if (henka_ui_measure_text_for_context(ui, label, scale, &width, &height) == HENKA_SUCCESS &&
+        height > 0 && sandbox3d_utility_settings_rect_is_fully_visible(viewport,
+            (henka_ui_rect){x, y, viewport.width, (float)height}) &&
+        sandbox3d_editor_text_fit(ui, label, viewport.width, fitted, sizeof(fitted), &truncated) == HENKA_SUCCESS)
+    {
+        (void)henka_ui_label_colored(ui, x, y, scale, fitted, color);
+    }
+}
+
 static void sandbox3d_draw_utility_panel(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -42821,6 +42974,9 @@ static void sandbox3d_draw_utility_panel(
     henka_material selected_material;
     size_t material_dependency_count;
     henka_ui_rect panel_bounds;
+    henka_ui_rect scroll_viewport = {0};
+    float group_width = 1.0f;
+    bool scrollable;
     henka_ui_rect utility_tab_rects[SANDBOX3D_UTILITY_COUNT - 1U];
     size_t utility_navigation_row_count;
     static bool terrain_tab_reported_visible = false;
@@ -42992,30 +43148,55 @@ static void sandbox3d_draw_utility_panel(
         utility_navigation_row_count = 0U;
         y_start = panel_bounds.y + 38.0f;
     }
+    scrollable = sandbox3d_utility_has_scroll_page(state->workspace.active_utility);
+    if (scrollable)
+    {
+        sandbox3d_utility_scroll_page* page = &state->utility_scroll_pages[state->workspace.active_utility];
+        scroll_viewport = sandbox3d_panel_content_bounds(state, layout, SANDBOX3D_PANEL_SCROLL_UTILITY);
+        if (scroll_viewport.width <= 0.0f || scroll_viewport.height <= 0.0f)
+        {
+            return;
+        }
+        switch (state->workspace.active_utility)
+        {
+            case SANDBOX3D_UTILITY_HELP: page->content_height = 200.0f + 22.0f; break;
+            case SANDBOX3D_UTILITY_TERRAIN:
+                page->content_height = state->terrain_world != NULL && state->terrain_render != NULL
+                    ? 486.0f + 22.0f : 68.0f + 26.0f;
+                group_width = 334.0f; break;
+            case SANDBOX3D_UTILITY_DIAGNOSTICS: page->content_height = 642.0f + 22.0f; break;
+            case SANDBOX3D_UTILITY_TRANSFORM_QA: page->content_height = 280.0f + 24.0f; group_width = 306.0f; break;
+            case SANDBOX3D_UTILITY_PHYSICS_QA: page->content_height = 416.0f + 22.0f; group_width = 306.0f; break;
+            default: break;
+        }
+        page->offset = sandbox3d_editor_ui_clamp_scroll(page->offset, page->content_height, scroll_viewport.height);
+        x_left = scroll_viewport.x;
+        y_start = scroll_viewport.y - page->offset;
+    }
     switch (state->workspace.active_utility)
     {
         case SANDBOX3D_UTILITY_HELP:
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Viewer help");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Profile", sandbox3d_editor_controls_get_active_profile_name(&state->editor_controls));
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Viewer help");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Profile", sandbox3d_editor_controls_get_active_profile_name(&state->editor_controls));
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_MOVE_TOOL, binding_text, sizeof(binding_text));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Move", binding_text);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Move", binding_text);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_ROTATE_TOOL, binding_text, sizeof(binding_text));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rotate", binding_text);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rotate", binding_text);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_SCALE_TOOL, binding_text, sizeof(binding_text));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Scale", binding_text);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Scale", binding_text);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_CONSTRAIN_X, binding_text, sizeof(binding_text));
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_CONSTRAIN_Y, binding_text_secondary, sizeof(binding_text_secondary));
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_CONSTRAIN_Z, binding_text_tertiary, sizeof(binding_text_tertiary));
             snprintf(row_value, sizeof(row_value), "%s / %s / %s", binding_text, binding_text_secondary, binding_text_tertiary);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Axis", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Axis", row_value);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_CONFIRM_TRANSFORM, binding_text, sizeof(binding_text));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Apply", binding_text);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Apply", binding_text);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_CANCEL_TRANSFORM, binding_text, sizeof(binding_text));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Cancel", binding_text);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Cancel", binding_text);
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_SNAP_MODIFIER, binding_text, sizeof(binding_text));
             sandbox3d_editor_controls_format_binding(&state->editor_controls, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER, binding_text_secondary, sizeof(binding_text_secondary));
             snprintf(row_value, sizeof(row_value), "%s snap / %s fine", binding_text, binding_text_secondary);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 200.0f, panel_bounds.width - 28.0f, "Adjust", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 200.0f, panel_bounds.width - 28.0f, "Adjust", row_value);
             break;
 
         case SANDBOX3D_UTILITY_SCENE_LEGEND:
@@ -44553,23 +44734,17 @@ static void sandbox3d_draw_utility_panel(
             henka_texture_info terrain_normal_info;
             henka_texture_info terrain_metallic_roughness_info;
 
-            /* The fourth Utility tab ends at panel_y + 152.  Keep Terrain
-             * content below that live tab row so the starter action remains
-             * visible and clickable in the minimum desktop layout. */
-            y_start = panel_bounds.y + 156.0f;
 
             if (state->terrain_world == NULL || state->terrain_render == NULL)
             {
-                sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Terrain authoring");
-                (void)henka_ui_label_colored(
-                    state->ui,
+                sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Terrain authoring");
+                sandbox3d_utility_scroll_label(state->ui, scroll_viewport,
                     x_left,
                     y_start + 22.0f,
                     1.0f,
                     "No terrain content is authored in this starter scene.",
                     HENKA_UI_COLOR_MUTED);
-                (void)henka_ui_label_colored(
-                    state->ui,
+                sandbox3d_utility_scroll_label(state->ui, scroll_viewport,
                     x_left,
                     y_start + 42.0f,
                     1.0f,
@@ -44578,11 +44753,14 @@ static void sandbox3d_draw_utility_panel(
                 {
                     static henka_ui_rect last_create_terrain = {-1.0f, -1.0f, -1.0f, -1.0f};
                     const henka_ui_rect create_terrain_rect =
-                        (henka_ui_rect){x_left, y_start + 68.0f, 132.0f, 26.0f};
-                    if (fabsf(create_terrain_rect.x - last_create_terrain.x) > 0.01f ||
+                        sandbox3d_utility_scroll_control_rect(scroll_viewport, 132.0f,
+                            (henka_ui_rect){x_left, y_start + 68.0f, 132.0f, 26.0f});
+                    const bool create_visible = sandbox3d_utility_settings_rect_is_fully_visible(
+                        scroll_viewport, create_terrain_rect);
+                    if (create_visible && (fabsf(create_terrain_rect.x - last_create_terrain.x) > 0.01f ||
                         fabsf(create_terrain_rect.y - last_create_terrain.y) > 0.01f ||
                         fabsf(create_terrain_rect.width - last_create_terrain.width) > 0.01f ||
-                        fabsf(create_terrain_rect.height - last_create_terrain.height) > 0.01f)
+                        fabsf(create_terrain_rect.height - last_create_terrain.height) > 0.01f))
                     {
                         printf(
                             "Terrain Create control: x=%.1f y=%.1f width=%.1f height=%.1f.\n",
@@ -44593,11 +44771,7 @@ static void sandbox3d_draw_utility_panel(
                         fflush(stdout);
                         last_create_terrain = create_terrain_rect;
                     }
-                if (henka_ui_primary_button(
-                        state->ui,
-                        "terrain_create",
-                        create_terrain_rect,
-                        "Create Terrain"))
+                if (create_visible && henka_ui_primary_button(state->ui, "terrain_create", create_terrain_rect, "Create Terrain"))
                 {
                     const henka_result terrain_result =
                         sandbox3d_initialize_terrain_rendering(engine, state);
@@ -44611,10 +44785,8 @@ static void sandbox3d_draw_utility_panel(
                         henka_result_to_string(terrain_result));
                 }
                 }
-                if (state->terrain_world == NULL || state->terrain_render == NULL)
-                {
-                    break;
-                }
+                /* Rebuild the expanded content and extent next frame. */
+                break;
             }
 
             memset(&terrain_world_stats, 0, sizeof(terrain_world_stats));
@@ -44637,7 +44809,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 henka_terrain_physics_get_stats(state->terrain_physics, &terrain_physics_stats);
             }
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Terrain tools");
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Terrain tools");
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -44647,13 +44819,13 @@ static void sandbox3d_draw_utility_panel(
                 terrain_stream_stats.queued_request_count,
                 (unsigned long long)terrain_stream_stats.generated_region_count,
                 (unsigned long long)terrain_stream_stats.generator_failure_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Resident", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Resident", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
                 "%u regions awaiting persistence",
                 terrain_world_stats.dirty_region_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Dirty", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Dirty", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -44664,14 +44836,14 @@ static void sandbox3d_draw_utility_panel(
                     terrain_render_stats.gpu_index_bytes +
                     terrain_render_stats.gpu_weight_bytes +
                     terrain_render_stats.material_gpu_bytes) / 1024U));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Render", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Render", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
                 "%u patches / %llu replacements",
                 terrain_physics_stats.resident_patch_count,
                 (unsigned long long)terrain_physics_stats.replacement_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Collision", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Collision", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -44679,15 +44851,15 @@ static void sandbox3d_draw_utility_panel(
                 state->terrain_tool_radius_samples,
                 state->terrain_tool_strength,
                 (unsigned int)state->terrain_tool_layer);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Brush", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Brush", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
                 "%s / %s",
                 sandbox3d_get_terrain_operation_label(state->terrain_tool_operation),
                 state->terrain_tool_falloff == HENKA_TERRAIN_EDIT_FALLOFF_LINEAR ? "Linear" : "Smooth");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Mode", row_value);
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start + 174.0f, "Material layers");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Mode", row_value);
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start + 174.0f, "Material layers");
             for (terrain_layer_index = 0U;
                  terrain_layer_index < HENKA_MATERIAL_TERRAIN_LAYER_COUNT;
                  ++terrain_layer_index)
@@ -44717,59 +44889,58 @@ static void sandbox3d_draw_utility_panel(
                     sizeof(row_value),
                     "Layer %u",
                     (unsigned int)terrain_layer_index);
-                sandbox3d_draw_value_row(
-                    state->ui,
+                sandbox3d_utility_scroll_row(state->ui, scroll_viewport,
                     x_left,
                     y_start + 192.0f + (float)terrain_layer_index * 22.0f,
                     panel_bounds.width - 28.0f,
                     row_value,
                     layer_ready ? terrain_layer_summary : "Unavailable");
             }
-            if (henka_ui_button(state->ui, "terrain_raise", (henka_ui_rect){x_left, y_start + 286.0f, 72.0f, 24.0f}, "Raise"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_raise", (henka_ui_rect){x_left, y_start + 286.0f, 72.0f, 24.0f}, "Raise", false))
             {
                 state->terrain_tool_operation = HENKA_TERRAIN_EDIT_RAISE;
                 (void)sandbox3d_apply_terrain_tool_command(state, state->terrain_tool_operation);
             }
-            if (henka_ui_button(state->ui, "terrain_lower", (henka_ui_rect){x_left + 78.0f, y_start + 286.0f, 72.0f, 24.0f}, "Lower"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_lower", (henka_ui_rect){x_left + 78.0f, y_start + 286.0f, 72.0f, 24.0f}, "Lower", false))
             {
                 state->terrain_tool_operation = HENKA_TERRAIN_EDIT_LOWER;
                 (void)sandbox3d_apply_terrain_tool_command(state, state->terrain_tool_operation);
             }
-            if (henka_ui_button(state->ui, "terrain_flatten", (henka_ui_rect){x_left + 156.0f, y_start + 286.0f, 80.0f, 24.0f}, "Flatten"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_flatten", (henka_ui_rect){x_left + 156.0f, y_start + 286.0f, 80.0f, 24.0f}, "Flatten", false))
             {
                 state->terrain_tool_operation = HENKA_TERRAIN_EDIT_FLATTEN;
                 (void)sandbox3d_apply_terrain_tool_command(state, state->terrain_tool_operation);
             }
-            if (henka_ui_button(state->ui, "terrain_smooth", (henka_ui_rect){x_left + 242.0f, y_start + 286.0f, 72.0f, 24.0f}, "Smooth"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_smooth", (henka_ui_rect){x_left + 242.0f, y_start + 286.0f, 72.0f, 24.0f}, "Smooth", false))
             {
                 state->terrain_tool_operation = HENKA_TERRAIN_EDIT_SMOOTH;
                 (void)sandbox3d_apply_terrain_tool_command(state, state->terrain_tool_operation);
             }
-            if (henka_ui_primary_button(state->ui, "terrain_paint", (henka_ui_rect){x_left, y_start + 316.0f, 72.0f, 24.0f}, "Paint"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_paint", (henka_ui_rect){x_left, y_start + 316.0f, 72.0f, 24.0f}, "Paint", true))
             {
                 state->terrain_tool_operation = HENKA_TERRAIN_EDIT_PAINT;
                 (void)sandbox3d_apply_terrain_tool_command(state, state->terrain_tool_operation);
             }
-            if (henka_ui_button(state->ui, "terrain_radius", (henka_ui_rect){x_left + 78.0f, y_start + 316.0f, 96.0f, 24.0f}, "Radius +"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_radius", (henka_ui_rect){x_left + 78.0f, y_start + 316.0f, 96.0f, 24.0f}, "Radius +", false))
             {
                 state->terrain_tool_radius_samples = state->terrain_tool_radius_samples >= 64U
                     ? 4U : state->terrain_tool_radius_samples + 4U;
             }
-            if (henka_ui_button(state->ui, "terrain_strength", (henka_ui_rect){x_left + 180.0f, y_start + 316.0f, 96.0f, 24.0f}, "Strength +"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_strength", (henka_ui_rect){x_left + 180.0f, y_start + 316.0f, 96.0f, 24.0f}, "Strength +", false))
             {
                 state->terrain_tool_strength = state->terrain_tool_strength >= 192U
                     ? 32U : (uint8_t)(state->terrain_tool_strength + 32U);
             }
-            if (henka_ui_button(state->ui, "terrain_layer", (henka_ui_rect){x_left, y_start + 346.0f, 96.0f, 24.0f}, "Layer +"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_layer", (henka_ui_rect){x_left, y_start + 346.0f, 96.0f, 24.0f}, "Layer +", false))
             {
                 state->terrain_tool_layer = (uint8_t)((state->terrain_tool_layer + 1U) % HENKA_TERRAIN_ACTIVE_MATERIAL_COUNT);
             }
-            if (henka_ui_button(state->ui, "terrain_falloff", (henka_ui_rect){x_left + 102.0f, y_start + 346.0f, 104.0f, 24.0f}, "Falloff"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_falloff", (henka_ui_rect){x_left + 102.0f, y_start + 346.0f, 104.0f, 24.0f}, "Falloff", false))
             {
                 state->terrain_tool_falloff = state->terrain_tool_falloff == HENKA_TERRAIN_EDIT_FALLOFF_LINEAR
                     ? HENKA_TERRAIN_EDIT_FALLOFF_SMOOTH : HENKA_TERRAIN_EDIT_FALLOFF_LINEAR;
             }
-            if (henka_ui_button(state->ui, "terrain_undo", (henka_ui_rect){x_left + 212.0f, y_start + 346.0f, 58.0f, 24.0f}, "Undo"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_undo", (henka_ui_rect){x_left + 212.0f, y_start + 346.0f, 58.0f, 24.0f}, "Undo", false))
             {
                 const henka_result history_result = sandbox3d_apply_terrain_history_action(state, false);
                 sandbox3d_set_statusf(
@@ -44781,7 +44952,7 @@ static void sandbox3d_draw_utility_panel(
                         : "Terrain undo unavailable: %s.",
                     henka_result_to_string(history_result));
             }
-            if (henka_ui_button(state->ui, "terrain_redo", (henka_ui_rect){x_left + 276.0f, y_start + 346.0f, 58.0f, 24.0f}, "Redo"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_redo", (henka_ui_rect){x_left + 276.0f, y_start + 346.0f, 58.0f, 24.0f}, "Redo", false))
             {
                 const henka_result history_result = sandbox3d_apply_terrain_history_action(state, true);
                 sandbox3d_set_statusf(
@@ -44793,7 +44964,7 @@ static void sandbox3d_draw_utility_panel(
                         : "Terrain redo unavailable: %s.",
                     henka_result_to_string(history_result));
             }
-            if (henka_ui_primary_button(state->ui, "terrain_save", (henka_ui_rect){x_left, y_start + 376.0f, 86.0f, 24.0f}, "Save"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_save", (henka_ui_rect){x_left, y_start + 376.0f, 86.0f, 24.0f}, "Save", true))
             {
                 uint32_t saved_region_count = 0U;
                 const henka_result save_result = sandbox3d_save_terrain_regions(
@@ -44808,7 +44979,7 @@ static void sandbox3d_draw_utility_panel(
                     saved_region_count,
                     henka_result_to_string(save_result));
             }
-            if (henka_ui_button(state->ui, "terrain_compact", (henka_ui_rect){x_left + 92.0f, y_start + 376.0f, 104.0f, 24.0f}, "Compact"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_compact", (henka_ui_rect){x_left + 92.0f, y_start + 376.0f, 104.0f, 24.0f}, "Compact", false))
             {
                 const henka_result compact_result = state->terrain_storage == NULL
                     ? HENKA_ERROR_INVALID_ARGUMENT
@@ -44822,7 +44993,7 @@ static void sandbox3d_draw_utility_panel(
                         : "Terrain compact failed: %s.",
                     henka_result_to_string(compact_result));
             }
-            if (henka_ui_button(state->ui, "terrain_reload", (henka_ui_rect){x_left + 202.0f, y_start + 376.0f, 86.0f, 24.0f}, "Reload"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "terrain_reload", (henka_ui_rect){x_left + 202.0f, y_start + 376.0f, 86.0f, 24.0f}, "Reload", false))
             {
                 const henka_result reload_result = sandbox3d_reload_terrain_region(state);
                 sandbox3d_set_statusf(
@@ -44850,7 +45021,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "Move cursor over resident terrain");
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 406.0f, panel_bounds.width - 28.0f, "Pick", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 406.0f, panel_bounds.width - 28.0f, "Pick", row_value);
             {
                 henka_terrain_edit_history_stats history_stats = {0};
                 henka_terrain_edit_history_get_stats(state->terrain_edit_history, &history_stats);
@@ -44860,11 +45031,11 @@ static void sandbox3d_draw_utility_panel(
                     "%u applied / %u stored",
                     history_stats.applied_entry_count,
                     history_stats.entry_count);
-                sandbox3d_draw_value_row(state->ui, x_left, y_start + 430.0f, panel_bounds.width - 28.0f, "History", row_value);
+                sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 430.0f, panel_bounds.width - 28.0f, "History", row_value);
             }
-            henka_ui_label(state->ui, x_left, y_start + 454.0f, 1.0f, "Commands use the same deterministic API as runtime edits.");
-            henka_ui_label(state->ui, x_left, y_start + 470.0f, 1.0f, "Move over resident terrain; drag to sculpt or paint.");
-            henka_ui_label(state->ui, x_left, y_start + 486.0f, 1.0f, "Undo/Redo restores render, collision, and dirty state.");
+            sandbox3d_utility_scroll_label(state->ui, scroll_viewport, x_left, y_start + 454.0f, 1.0f, "Commands use the same deterministic API as runtime edits.", HENKA_UI_COLOR_NORMAL);
+            sandbox3d_utility_scroll_label(state->ui, scroll_viewport, x_left, y_start + 470.0f, 1.0f, "Move over resident terrain; drag to sculpt or paint.", HENKA_UI_COLOR_NORMAL);
+            sandbox3d_utility_scroll_label(state->ui, scroll_viewport, x_left, y_start + 486.0f, 1.0f, "Undo/Redo restores render, collision, and dirty state.", HENKA_UI_COLOR_NORMAL);
             break;
         }
 
@@ -45280,8 +45451,8 @@ static void sandbox3d_draw_utility_panel(
                 (void)henka_physics_world_get_contacts(state->physics.world, &contact_count);
             }
             descriptor = sandbox3d_get_selected_descriptor(state);
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Diagnostics");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Frame", fps_text + 7);
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Diagnostics");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Frame", fps_text + 7);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45294,7 +45465,7 @@ static void sandbox3d_draw_utility_panel(
                 (unsigned int)diagnostics.texture_residency_pinned_count,
                 (unsigned long long)diagnostics.texture_residency_cancelled_request_count,
                 (unsigned long long)diagnostics.texture_residency_unknown_failed_request_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Render", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Render", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45317,20 +45488,20 @@ static void sandbox3d_draw_utility_panel(
                 (unsigned int)diagnostics.rendered_reflection_probe_enabled_count,
                 (unsigned long long)diagnostics.rendered_reflection_probe_capture_generation,
                 (unsigned int)diagnostics.rendered_reflection_probe_capture_failure_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rendered", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Layout", sandbox3d_get_layout_mode_label(state->workspace.layout_mode));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Tool", sandbox3d_viewport_tool_mode_to_string(state->viewport_tool));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Gizmo", sandbox3d_get_gizmo_mode_label(state->gizmo.mode));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Capture", capture_text + 9);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 200.0f, panel_bounds.width - 28.0f, "UI Mouse", state->diagnostics.ui_wants_mouse ? "Yes" : "No");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 226.0f, panel_bounds.width - 28.0f, "In View", state->diagnostics.cursor_in_viewport ? "Yes" : "No");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rendered", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Layout", sandbox3d_get_layout_mode_label(state->workspace.layout_mode));
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Tool", sandbox3d_viewport_tool_mode_to_string(state->viewport_tool));
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Gizmo", sandbox3d_get_gizmo_mode_label(state->gizmo.mode));
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Capture", capture_text + 9);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 200.0f, panel_bounds.width - 28.0f, "UI Mouse", state->diagnostics.ui_wants_mouse ? "Yes" : "No");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 226.0f, panel_bounds.width - 28.0f, "In View", state->diagnostics.cursor_in_viewport ? "Yes" : "No");
             snprintf(row_value, sizeof(row_value), "%.0f, %.0f", state->diagnostics.window_mouse.x, state->diagnostics.window_mouse.y);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 252.0f, panel_bounds.width - 28.0f, "Mouse W", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 252.0f, panel_bounds.width - 28.0f, "Mouse W", row_value);
             snprintf(row_value, sizeof(row_value), "%.0f, %.0f", state->diagnostics.framebuffer_mouse.x, state->diagnostics.framebuffer_mouse.y);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 278.0f, panel_bounds.width - 28.0f, "Mouse FB", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 278.0f, panel_bounds.width - 28.0f, "Mouse FB", row_value);
             snprintf(row_value, sizeof(row_value), "%.0f, %.0f", state->diagnostics.viewport_local.x, state->diagnostics.viewport_local.y);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 304.0f, panel_bounds.width - 28.0f, "View XY", state->diagnostics.viewport_local_valid ? row_value : "(out)");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 330.0f, panel_bounds.width - 28.0f, "Selected", descriptor != NULL ? descriptor->display_name : "(none)");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 304.0f, panel_bounds.width - 28.0f, "View XY", state->diagnostics.viewport_local_valid ? row_value : "(out)");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 330.0f, panel_bounds.width - 28.0f, "Selected", descriptor != NULL ? descriptor->display_name : "(none)");
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45340,11 +45511,11 @@ static void sandbox3d_draw_utility_panel(
                 state->diagnostics.selected_bounds_valid ? "Bounds" : "NoBounds",
                 state->diagnostics.selected_entity_selectable ? "Selectable" : "No",
                 state->diagnostics.selected_highlight_active ? "On" : "Off");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 356.0f, panel_bounds.width - 28.0f, "Entity", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 356.0f, panel_bounds.width - 28.0f, "Entity", row_value);
             snprintf(row_value, sizeof(row_value), "%s / %zu", state->diagnostics.gizmo_model_valid ? "Valid" : "Invalid", state->diagnostics.overlay_primitive_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 382.0f, panel_bounds.width - 28.0f, "Gizmo", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 382.0f, panel_bounds.width - 28.0f, "Gizmo", row_value);
             snprintf(row_value, sizeof(row_value), "%s / %s", sandbox3d_get_gizmo_axis_label(state->gizmo.hover_axis), sandbox3d_get_gizmo_handle_label(state->gizmo.hover_handle_type));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 408.0f, panel_bounds.width - 28.0f, "Hover", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 408.0f, panel_bounds.width - 28.0f, "Hover", row_value);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45352,8 +45523,8 @@ static void sandbox3d_draw_utility_panel(
                 state->diagnostics.dragging ? "Yes" : "No",
                 sandbox3d_get_gizmo_handle_label(state->gizmo.active_handle_type),
                 (unsigned int)state->diagnostics.drag_target_entity);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 382.0f, panel_bounds.width - 28.0f, "Drag", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 408.0f, panel_bounds.width - 28.0f, "Reject", sandbox3d_interaction_reject_reason_to_string(state->diagnostics.last_reject_reason));
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 434.0f, panel_bounds.width - 28.0f, "Drag", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 460.0f, panel_bounds.width - 28.0f, "Reject", sandbox3d_interaction_reject_reason_to_string(state->diagnostics.last_reject_reason));
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45361,10 +45532,10 @@ static void sandbox3d_draw_utility_panel(
                 sandbox3d_workspace_panel_name(state->diagnostics.hovered_panel),
                 state->diagnostics.cursor_in_panel_header ? "Yes" : "No",
                 sandbox3d_workspace_panel_name(state->diagnostics.active_panel_drag));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 434.0f, panel_bounds.width - 28.0f, "Panel/Hdr", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 460.0f, panel_bounds.width - 28.0f, "Action", state->diagnostics.last_action_command);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 486.0f, panel_bounds.width - 28.0f, "Result", state->diagnostics.last_action_result);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 512.0f, panel_bounds.width - 28.0f, "Selection", state->diagnostics.last_selection_action);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 486.0f, panel_bounds.width - 28.0f, "Panel/Hdr", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 512.0f, panel_bounds.width - 28.0f, "Action", state->diagnostics.last_action_command);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 538.0f, panel_bounds.width - 28.0f, "Result", state->diagnostics.last_action_result);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 564.0f, panel_bounds.width - 28.0f, "Selection", state->diagnostics.last_selection_action);
             snprintf(
                 row_value,
                 sizeof(row_value),
@@ -45373,8 +45544,8 @@ static void sandbox3d_draw_utility_panel(
                 state->physics.paused ? "Paused" : "Running",
                 state->physics.gravity_enabled ? "On" : "Off",
                 contact_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 538.0f, panel_bounds.width - 28.0f, "Physics", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 564.0f, panel_bounds.width - 28.0f, "Workspace", state->diagnostics.last_workspace_action);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 590.0f, panel_bounds.width - 28.0f, "Physics", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 616.0f, panel_bounds.width - 28.0f, "Workspace", state->diagnostics.last_workspace_action);
             if (state->native_panel_window_id != HENKA_INVALID_WINDOW_ID)
             {
                 henka_tool_window_state native_state;
@@ -45398,90 +45569,90 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "Closed | Route %s", henka_window_event_route_to_string(diagnostics.last_window_event_route));
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 590.0f, panel_bounds.width - 28.0f, "Native", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 642.0f, panel_bounds.width - 28.0f, "Native", row_value);
             break;
         }
 
         case SANDBOX3D_UTILITY_TRANSFORM_QA:
             descriptor = sandbox3d_get_selected_descriptor(state);
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Transform QA");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Selected", descriptor != NULL ? descriptor->display_name : "(none)");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Move Step", state->gizmo.snap.enabled ? "Snap move" : "0.25 units");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rotate Step", state->gizmo.snap.enabled ? "Snap rotate" : "15 degrees");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Scale Step", state->gizmo.snap.enabled ? "Snap scale" : "0.10");
-            if (henka_ui_button(state->ui, "qa_move_x_minus", (henka_ui_rect){x_left, y_start + 126.0f, 72.0f, 24.0f}, "X-"))
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Transform QA");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "Selected", descriptor != NULL ? descriptor->display_name : "(none)");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "Move Step", state->gizmo.snap.enabled ? "Snap move" : "0.25 units");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Rotate Step", state->gizmo.snap.enabled ? "Snap rotate" : "15 degrees");
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Scale Step", state->gizmo.snap.enabled ? "Snap scale" : "0.10");
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_x_minus", (henka_ui_rect){x_left, y_start + 126.0f, 72.0f, 24.0f}, "X-", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_X, -(state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f));
             }
-            if (henka_ui_button(state->ui, "qa_move_x_plus", (henka_ui_rect){x_left + 78.0f, y_start + 126.0f, 72.0f, 24.0f}, "X+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_x_plus", (henka_ui_rect){x_left + 78.0f, y_start + 126.0f, 72.0f, 24.0f}, "X+", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_X, state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f);
             }
-            if (henka_ui_button(state->ui, "qa_move_y_minus", (henka_ui_rect){x_left + 156.0f, y_start + 126.0f, 72.0f, 24.0f}, "Y-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_y_minus", (henka_ui_rect){x_left + 156.0f, y_start + 126.0f, 72.0f, 24.0f}, "Y-", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_Y, -(state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f));
             }
-            if (henka_ui_button(state->ui, "qa_move_y_plus", (henka_ui_rect){x_left + 234.0f, y_start + 126.0f, 72.0f, 24.0f}, "Y+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_y_plus", (henka_ui_rect){x_left + 234.0f, y_start + 126.0f, 72.0f, 24.0f}, "Y+", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_Y, state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f);
             }
-            if (henka_ui_button(state->ui, "qa_move_z_minus", (henka_ui_rect){x_left, y_start + 156.0f, 72.0f, 24.0f}, "Z-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_z_minus", (henka_ui_rect){x_left, y_start + 156.0f, 72.0f, 24.0f}, "Z-", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_Z, -(state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f));
             }
-            if (henka_ui_button(state->ui, "qa_move_z_plus", (henka_ui_rect){x_left + 78.0f, y_start + 156.0f, 72.0f, 24.0f}, "Z+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_move_z_plus", (henka_ui_rect){x_left + 78.0f, y_start + 156.0f, 72.0f, 24.0f}, "Z+", false))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_Z, state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f);
             }
-            if (henka_ui_button(state->ui, "qa_rotate_x_minus", (henka_ui_rect){x_left + 156.0f, y_start + 156.0f, 72.0f, 24.0f}, "Rx-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_x_minus", (henka_ui_rect){x_left + 156.0f, y_start + 156.0f, 72.0f, 24.0f}, "Rx-", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_X, -(state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD));
             }
-            if (henka_ui_button(state->ui, "qa_rotate_x_plus", (henka_ui_rect){x_left + 234.0f, y_start + 156.0f, 72.0f, 24.0f}, "Rx+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_x_plus", (henka_ui_rect){x_left + 234.0f, y_start + 156.0f, 72.0f, 24.0f}, "Rx+", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_X, state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD);
             }
-            if (henka_ui_button(state->ui, "qa_rotate_y_minus", (henka_ui_rect){x_left, y_start + 186.0f, 72.0f, 24.0f}, "Ry-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_y_minus", (henka_ui_rect){x_left, y_start + 186.0f, 72.0f, 24.0f}, "Ry-", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_Y, -(state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD));
             }
-            if (henka_ui_button(state->ui, "qa_rotate_y_plus", (henka_ui_rect){x_left + 78.0f, y_start + 186.0f, 72.0f, 24.0f}, "Ry+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_y_plus", (henka_ui_rect){x_left + 78.0f, y_start + 186.0f, 72.0f, 24.0f}, "Ry+", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_Y, state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD);
             }
-            if (henka_ui_button(state->ui, "qa_rotate_z_minus", (henka_ui_rect){x_left + 156.0f, y_start + 186.0f, 72.0f, 24.0f}, "Rz-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_z_minus", (henka_ui_rect){x_left + 156.0f, y_start + 186.0f, 72.0f, 24.0f}, "Rz-", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_Z, -(state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD));
             }
-            if (henka_ui_button(state->ui, "qa_rotate_z_plus", (henka_ui_rect){x_left + 234.0f, y_start + 186.0f, 72.0f, 24.0f}, "Rz+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_rotate_z_plus", (henka_ui_rect){x_left + 234.0f, y_start + 186.0f, 72.0f, 24.0f}, "Rz+", false))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_Z, state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD);
             }
-            if (henka_ui_button(state->ui, "qa_scale_down", (henka_ui_rect){x_left, y_start + 216.0f, 90.0f, 24.0f}, "Scale-"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_scale_down", (henka_ui_rect){x_left, y_start + 216.0f, 90.0f, 24.0f}, "Scale-", false))
             {
                 sandbox3d_apply_scale_step(state, -(state->gizmo.snap.enabled ? state->gizmo.snap.scale_snap_increment : 0.10f));
             }
-            if (henka_ui_button(state->ui, "qa_scale_up", (henka_ui_rect){x_left + 96.0f, y_start + 216.0f, 90.0f, 24.0f}, "Scale+"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_scale_up", (henka_ui_rect){x_left + 96.0f, y_start + 216.0f, 90.0f, 24.0f}, "Scale+", false))
             {
                 sandbox3d_apply_scale_step(state, state->gizmo.snap.enabled ? state->gizmo.snap.scale_snap_increment : 0.10f);
             }
-            if (henka_ui_button(state->ui, "qa_reset_transform", (henka_ui_rect){x_left + 192.0f, y_start + 216.0f, 114.0f, 24.0f}, "Reset"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_reset_transform", (henka_ui_rect){x_left + 192.0f, y_start + 216.0f, 114.0f, 24.0f}, "Reset", false))
             {
                 sandbox3d_apply_transform_action(state, HENKA_ACTION_COMMAND_RESET_TRANSFORM, sandbox3d_get_real_selected_entity(state), (henka_vec3){0.0f, 0.0f, 0.0f}, henka_quat_identity());
             }
-            if (henka_ui_primary_button(state->ui, "qa_test_move", (henka_ui_rect){x_left, y_start + 250.0f, 90.0f, 24.0f}, "Test Move"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_test_move", (henka_ui_rect){x_left, y_start + 250.0f, 90.0f, 24.0f}, "Test Move", true))
             {
                 sandbox3d_apply_move_step(state, HENKA_GIZMO_AXIS_X, state->gizmo.snap.enabled ? state->gizmo.snap.move_snap_increment : 0.25f);
             }
-            if (henka_ui_primary_button(state->ui, "qa_test_rotate", (henka_ui_rect){x_left + 96.0f, y_start + 250.0f, 90.0f, 24.0f}, "Test Rotate"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_test_rotate", (henka_ui_rect){x_left + 96.0f, y_start + 250.0f, 90.0f, 24.0f}, "Test Rotate", true))
             {
                 sandbox3d_apply_rotate_step(state, HENKA_GIZMO_AXIS_Y, state->gizmo.snap.enabled ? state->gizmo.snap.rotate_snap_increment : 15.0f * HENKA_DEG_TO_RAD);
             }
-            if (henka_ui_primary_button(state->ui, "qa_test_scale", (henka_ui_rect){x_left + 192.0f, y_start + 250.0f, 114.0f, 24.0f}, "Test Scale"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_test_scale", (henka_ui_rect){x_left + 192.0f, y_start + 250.0f, 114.0f, 24.0f}, "Test Scale", true))
             {
                 sandbox3d_apply_scale_step(state, state->gizmo.snap.enabled ? state->gizmo.snap.scale_snap_increment : 0.10f);
             }
-            if (henka_ui_button(state->ui, "qa_reset_test_object", (henka_ui_rect){x_left, y_start + 280.0f, 140.0f, 24.0f}, "Reset Test Object"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "qa_reset_test_object", (henka_ui_rect){x_left, y_start + 280.0f, 140.0f, 24.0f}, "Reset Test Object", false))
             {
                 sandbox3d_apply_transform_action(state, HENKA_ACTION_COMMAND_RESET_TRANSFORM, sandbox3d_get_real_selected_entity(state), (henka_vec3){0.0f, 0.0f, 0.0f}, henka_quat_identity());
             }
@@ -45498,7 +45669,7 @@ static void sandbox3d_draw_utility_panel(
             size_t event_count = 0U;
             const henka_physics_event* events = henka_physics_world_get_events(state->physics.world, &event_count);
             (void)henka_physics_world_get_contacts(state->physics.world, &contact_count);
-            sandbox3d_draw_section_heading(state->ui, x_left, y_start, "Rigid-body Physics QA");
+            sandbox3d_utility_scroll_heading(state->ui, scroll_viewport, x_left, y_start, "Rigid-body Physics QA");
             mode_hint = "Select a physics body. Enable physics to run the demo.";
             if (has_body && body_state.type == HENKA_PHYSICS_BODY_STATIC)
             {
@@ -45513,9 +45684,9 @@ static void sandbox3d_draw_utility_panel(
                 mode_hint = "Kinematic: tool/code movement only; no gravity fall.";
             }
             snprintf(row_value, sizeof(row_value), "%s / %s / %.4f s", state->physics.enabled ? "Enabled" : "Off", state->physics.paused ? "Paused" : "Running", henka_physics_world_get_fixed_timestep(state->physics.world));
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "World", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 18.0f, panel_bounds.width - 28.0f, "World", row_value);
             snprintf(row_value, sizeof(row_value), "%zu bodies / %zu contacts / %zu events", henka_physics_world_get_body_count(state->physics.world), contact_count, event_count);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "State", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 44.0f, panel_bounds.width - 28.0f, "State", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%u | %s | %s", (unsigned int)selected_body, henka_physics_body_type_get_label(body_state.type), henka_physics_shape_type_get_label(body_state.collider.shape));
@@ -45524,7 +45695,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none) | Select sample");
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Selected Body", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 70.0f, panel_bounds.width - 28.0f, "Selected Body", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%.2f %.2f %.2f", body_state.linear_velocity.x, body_state.linear_velocity.y, body_state.linear_velocity.z);
@@ -45533,7 +45704,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Velocity", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 96.0f, panel_bounds.width - 28.0f, "Velocity", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "%.2f %.2f %.2f", body_state.angular_velocity.x, body_state.angular_velocity.y, body_state.angular_velocity.z);
@@ -45542,7 +45713,7 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Angular", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 122.0f, panel_bounds.width - 28.0f, "Angular", row_value);
             if (has_body)
             {
                 snprintf(row_value, sizeof(row_value), "m %.1f | r %.2f | f %.2f | %s", body_state.mass, body_state.material.restitution, body_state.material.dynamic_friction, body_state.grounded ? "Grounded" : (body_state.colliding ? "Contact" : "Free"));
@@ -45551,49 +45722,49 @@ static void sandbox3d_draw_utility_panel(
             {
                 snprintf(row_value, sizeof(row_value), "(none)");
             }
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Material", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Body Rule", mode_hint);
-            if (henka_ui_primary_button(state->ui, "physics_enable", (henka_ui_rect){x_left, y_start + 206.0f, 92.0f, 24.0f}, "Enable"))
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 148.0f, panel_bounds.width - 28.0f, "Material", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 174.0f, panel_bounds.width - 28.0f, "Body Rule", mode_hint);
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_enable", (henka_ui_rect){x_left, y_start + 206.0f, 92.0f, 24.0f}, "Enable", true))
             {
                 sandbox3d_prepare_physics_demo(state);
                 state->physics.enabled = true;
                 state->physics.paused = false;
                 sandbox3d_set_status(state, false, "Physics enabled. Demo bodies are running.");
             }
-            if (henka_ui_button(state->ui, "physics_pause_resume", (henka_ui_rect){x_left + 100.0f, y_start + 206.0f, 92.0f, 24.0f}, state->physics.paused ? "Resume" : "Pause"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_pause_resume", (henka_ui_rect){x_left + 100.0f, y_start + 206.0f, 92.0f, 24.0f}, state->physics.paused ? "Resume" : "Pause", false))
             {
                 state->physics.enabled = true;
                 state->physics.paused = !state->physics.paused;
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Simulation %s", state->physics.paused ? "paused" : "resumed");
             }
-            if (henka_ui_button(state->ui, "physics_step", (henka_ui_rect){x_left + 200.0f, y_start + 206.0f, 106.0f, 24.0f}, "Step"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_step", (henka_ui_rect){x_left + 200.0f, y_start + 206.0f, 106.0f, 24.0f}, "Step", false))
             {
                 state->physics.enabled = true;
                 state->physics.paused = true;
                 (void)henka_physics_world_step_fixed(state->physics.world);
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Advanced one fixed step");
             }
-            if (henka_ui_button(state->ui, "physics_reset", (henka_ui_rect){x_left, y_start + 236.0f, 92.0f, 24.0f}, "Reset Demo"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_reset", (henka_ui_rect){x_left, y_start + 236.0f, 92.0f, 24.0f}, "Reset Demo", false))
             {
                 sandbox3d_prepare_physics_demo(state);
                 state->physics.enabled = true;
                 state->physics.paused = true;
                 sandbox3d_set_status(state, false, "Physics demo reset and paused.");
             }
-            if (henka_ui_toggle(state->ui, "physics_gravity", (henka_ui_rect){x_left + 100.0f, y_start + 236.0f, 92.0f, 24.0f}, "Gravity", &state->physics.gravity_enabled))
+            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_gravity", (henka_ui_rect){x_left + 100.0f, y_start + 236.0f, 92.0f, 24.0f}, "Gravity", &state->physics.gravity_enabled))
             {
                 (void)henka_physics_world_set_gravity(state->physics.world, state->physics.gravity_enabled ? (henka_vec3){0.0f, -9.81f, 0.0f} : (henka_vec3){0.0f, 0.0f, 0.0f});
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Gravity %s", state->physics.gravity_enabled ? "enabled" : "disabled");
             }
-            if (henka_ui_toggle(state->ui, "physics_colliders", (henka_ui_rect){x_left + 200.0f, y_start + 236.0f, 106.0f, 24.0f}, "Colliders", &state->physics.debug_colliders))
+            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_colliders", (henka_ui_rect){x_left + 200.0f, y_start + 236.0f, 106.0f, 24.0f}, "Colliders", &state->physics.debug_colliders))
             {
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Collider debug %s", state->physics.debug_colliders ? "shown" : "hidden");
             }
-            if (henka_ui_toggle(state->ui, "physics_contacts", (henka_ui_rect){x_left, y_start + 266.0f, 92.0f, 24.0f}, "Contacts", &state->physics.debug_contacts))
+            if (sandbox3d_utility_scroll_toggle(state->ui, scroll_viewport, group_width, "physics_contacts", (henka_ui_rect){x_left, y_start + 266.0f, 92.0f, 24.0f}, "Contacts", &state->physics.debug_contacts))
             {
                 state->physics.debug_colliders = state->physics.debug_contacts || state->physics.debug_colliders;
             }
-            if (henka_ui_button(state->ui, "physics_impulse_up", (henka_ui_rect){x_left + 100.0f, y_start + 266.0f, 92.0f, 24.0f}, "Impulse Up"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_impulse_up", (henka_ui_rect){x_left + 100.0f, y_start + 266.0f, 92.0f, 24.0f}, "Impulse Up", false))
             {
                 if (has_body && henka_physics_body_apply_impulse(state->physics.world, selected_body, (henka_vec3){0.0f, 5.5f, 0.0f}) == HENKA_SUCCESS)
                 {
@@ -45604,7 +45775,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Impulse rejected: select a dynamic physics body");
                 }
             }
-            if (henka_ui_button(state->ui, "physics_clear_velocity", (henka_ui_rect){x_left + 200.0f, y_start + 266.0f, 106.0f, 24.0f}, "Clear Velocity"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_clear_velocity", (henka_ui_rect){x_left + 200.0f, y_start + 266.0f, 106.0f, 24.0f}, "Clear Velocity", false))
             {
                 if (has_body)
                 {
@@ -45616,7 +45787,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Clear rejected: no selected physics body");
                 }
             }
-            if (henka_ui_button(state->ui, "physics_impulse_forward", (henka_ui_rect){x_left, y_start + 296.0f, 120.0f, 24.0f}, "Impulse Forward"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_impulse_forward", (henka_ui_rect){x_left, y_start + 296.0f, 120.0f, 24.0f}, "Impulse Forward", false))
             {
                 henka_vec3 forward = henka_camera_get_forward(&state->camera);
                 forward.y = 0.0f;
@@ -45630,7 +45801,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Impulse rejected: select a dynamic physics body");
                 }
             }
-            if (henka_ui_primary_button(state->ui, "physics_make_dynamic_drop", (henka_ui_rect){x_left + 128.0f, y_start + 296.0f, 178.0f, 24.0f}, "Make Dynamic + Drop"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_make_dynamic_drop", (henka_ui_rect){x_left + 128.0f, y_start + 296.0f, 178.0f, 24.0f}, "Make Dynamic + Drop", true))
             {
                 const henka_entity selected_entity = sandbox3d_get_real_selected_entity(state);
                 if (has_body &&
@@ -45655,12 +45826,12 @@ static void sandbox3d_draw_utility_panel(
                     sandbox3d_set_status(state, true, "Drop rejected: select a supported physics body.");
                 }
             }
-            if (has_body && henka_ui_tab(state->ui, "physics_static", (henka_ui_rect){x_left, y_start + 326.0f, 92.0f, 24.0f}, "Static", body_state.type == HENKA_PHYSICS_BODY_STATIC))
+            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_static", (henka_ui_rect){x_left, y_start + 326.0f, 92.0f, 24.0f}, "Static", body_state.type == HENKA_PHYSICS_BODY_STATIC))
             {
                 (void)henka_physics_body_set_type(state->physics.world, selected_body, HENKA_PHYSICS_BODY_STATIC);
                 snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Body %u set Static", (unsigned int)selected_body);
             }
-            if (has_body && henka_ui_tab(state->ui, "physics_dynamic", (henka_ui_rect){x_left + 100.0f, y_start + 326.0f, 92.0f, 24.0f}, "Dynamic", body_state.type == HENKA_PHYSICS_BODY_DYNAMIC))
+            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_dynamic", (henka_ui_rect){x_left + 100.0f, y_start + 326.0f, 92.0f, 24.0f}, "Dynamic", body_state.type == HENKA_PHYSICS_BODY_DYNAMIC))
             {
                 if (sandbox3d_physics_activate_only_body(
                         state->physics.world,
@@ -45677,7 +45848,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Dynamic rejected for this collider");
                 }
             }
-            if (has_body && henka_ui_tab(state->ui, "physics_kinematic", (henka_ui_rect){x_left + 200.0f, y_start + 326.0f, 106.0f, 24.0f}, "Kinematic", body_state.type == HENKA_PHYSICS_BODY_KINEMATIC))
+            if (has_body && sandbox3d_utility_scroll_tab(state->ui, scroll_viewport, group_width, "physics_kinematic", (henka_ui_rect){x_left + 200.0f, y_start + 326.0f, 106.0f, 24.0f}, "Kinematic", body_state.type == HENKA_PHYSICS_BODY_KINEMATIC))
             {
                 if (henka_physics_body_set_type(state->physics.world, selected_body, HENKA_PHYSICS_BODY_KINEMATIC) == HENKA_SUCCESS)
                 {
@@ -45688,7 +45859,7 @@ static void sandbox3d_draw_utility_panel(
                     snprintf(state->physics.last_action, sizeof(state->physics.last_action), "Kinematic rejected for this collider");
                 }
             }
-            if (henka_ui_button(state->ui, "physics_raycast", (henka_ui_rect){x_left, y_start + 356.0f, 120.0f, 24.0f}, "Camera Raycast"))
+            if (sandbox3d_utility_scroll_button(state->ui, scroll_viewport, group_width, "physics_raycast", (henka_ui_rect){x_left, y_start + 356.0f, 120.0f, 24.0f}, "Camera Raycast", false))
             {
                 henka_ray ray = {state->camera.position, henka_camera_get_forward(&state->camera)};
                 (void)henka_physics_world_raycast(state->physics.world, ray, 100.0f, HENKA_PHYSICS_ALL_LAYERS, &state->physics.last_raycast);
@@ -45702,14 +45873,18 @@ static void sandbox3d_draw_utility_panel(
                 }
             }
             snprintf(row_value, sizeof(row_value), "%s", events != NULL && event_count > 0U ? henka_physics_event_type_get_label(events[event_count - 1U].type) : "(none)");
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 390.0f, panel_bounds.width - 28.0f, "Latest Event", row_value);
-            sandbox3d_draw_value_row(state->ui, x_left, y_start + 416.0f, panel_bounds.width - 28.0f, "Last Action", state->physics.last_action);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 390.0f, panel_bounds.width - 28.0f, "Latest Event", row_value);
+            sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 416.0f, panel_bounds.width - 28.0f, "Last Action", state->physics.last_action);
             break;
         }
 
         case SANDBOX3D_UTILITY_NONE:
         default:
             break;
+    }
+    if (scrollable)
+    {
+        sandbox3d_draw_panel_scrollbar(state, layout, SANDBOX3D_PANEL_SCROLL_UTILITY);
     }
 }
 

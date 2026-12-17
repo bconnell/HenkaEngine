@@ -517,6 +517,8 @@ The Tools panel currently provides:
 - Open Native Panel Test;
 - current action/warning status.
 
+Help, Terrain, Settings, Diagnostics, Transform QA, and Physics QA scroll independently when their content exceeds the Utility panel viewport. Use the mouse wheel over the content or drag the scrollbar. The navigation stays visible and controls outside the viewport cannot receive clicks. Settings retains its existing saved scroll position; the other destinations retain their positions for the running editor session.
+
 ### Scene Objects panel
 
 Scene Objects lists current Sandbox examples by name.
