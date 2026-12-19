@@ -7,12 +7,8 @@
 #include <henka/henkascript.h>
 #include <henka/persistence.h>
 #include <henka/script_backends.h>
+#include "../core/persistence_stream.h"
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <stdatomic.h>
-#endif
 
 #ifndef HENKA_ENABLE_LUA
 #define HENKA_ENABLE_LUA 1
@@ -24,26 +20,6 @@ struct henka_script_behavior_asset
     void* backend;
     henka_script_behavior_desc runtime_desc;
 };
-
-#define HENKA_SCRIPT_ASSET_TEMPORARY_SUFFIX_BYTES 40U
-
-#if defined(_WIN32)
-static volatile LONG g_henka_script_asset_save_sequence = 0L;
-#else
-static atomic_uint g_henka_script_asset_save_sequence = 0U;
-#endif
-
-static uint32_t henka_script_asset_next_save_sequence(void)
-{
-#if defined(_WIN32)
-    return (uint32_t)InterlockedIncrement(&g_henka_script_asset_save_sequence);
-#else
-    return atomic_fetch_add_explicit(
-        &g_henka_script_asset_save_sequence,
-        1U,
-        memory_order_relaxed) + 1U;
-#endif
-}
 
 static bool henka_script_asset_has_suffix(
     const char* path,
@@ -67,56 +43,6 @@ static henka_script_language henka_script_asset_language_for_path(
         return HENKA_SCRIPT_LANGUAGE_HENKASCRIPT;
     }
     return HENKA_SCRIPT_LANGUAGE_NONE;
-}
-
-static henka_result henka_script_asset_make_temporary_relative_path(
-    const char* relative_path,
-    char** out_relative_path)
-{
-    const size_t relative_length = relative_path == NULL ? 0U : strlen(relative_path);
-    char* temporary_relative_path;
-    int written;
-    if (out_relative_path == NULL || relative_path == NULL ||
-        relative_length > SIZE_MAX - HENKA_SCRIPT_ASSET_TEMPORARY_SUFFIX_BYTES)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    temporary_relative_path = (char*)henka_malloc(
-        relative_length + HENKA_SCRIPT_ASSET_TEMPORARY_SUFFIX_BYTES);
-    if (temporary_relative_path == NULL)
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    written = snprintf(
-        temporary_relative_path,
-        relative_length + HENKA_SCRIPT_ASSET_TEMPORARY_SUFFIX_BYTES,
-        "%s.tmp.%lu",
-        relative_path,
-        (unsigned long)henka_script_asset_next_save_sequence());
-    if (written < 0 ||
-        (size_t)written >= relative_length + HENKA_SCRIPT_ASSET_TEMPORARY_SUFFIX_BYTES)
-    {
-        henka_free(temporary_relative_path);
-        return HENKA_ERROR_LIMIT;
-    }
-    *out_relative_path = temporary_relative_path;
-    return HENKA_SUCCESS;
-}
-
-static bool henka_script_asset_atomic_replace(
-    const char* temporary_path,
-    const char* path)
-{
-#if defined(_WIN32)
-    return temporary_path != NULL && path != NULL &&
-        MoveFileExA(
-            temporary_path,
-            path,
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-    return temporary_path != NULL && path != NULL &&
-        rename(temporary_path, path) == 0;
-#endif
 }
 
 henka_result henka_script_asset_create_template(
@@ -184,9 +110,10 @@ henka_result henka_script_asset_create_template(
         henka_free(path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
-    if (fwrite(source, 1U, source_size, file) != source_size ||
-        fflush(file) != 0 ||
-        fclose(file) != 0)
+    const bool written = fwrite(source, 1U, source_size, file) == source_size;
+    const bool flushed = fflush(file) == 0;
+    const bool closed = fclose(file) == 0;
+    if (!written || !flushed || !closed)
     {
         (void)remove(path);
         henka_free(path);
@@ -330,6 +257,19 @@ henka_result henka_script_asset_load_source_document(
     return HENKA_SUCCESS;
 }
 
+typedef struct henka_script_source_write_context
+{
+    const char* source;
+    size_t size;
+} henka_script_source_write_context;
+
+static henka_result henka_script_asset_write_stream(FILE* file, const void* context)
+{
+    const henka_script_source_write_context* data = context;
+    return data->size == 0U || fwrite(data->source, 1U, data->size, file) == data->size
+        ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
+}
+
 henka_result henka_script_asset_save_source_document(
     const char* project_root,
     const char* relative_path,
@@ -337,13 +277,9 @@ henka_result henka_script_asset_save_source_document(
 {
     const char* source = NULL;
     char* path = NULL;
-    char* temporary_relative_path = NULL;
-    char* temporary_path = NULL;
     size_t source_size = 0U;
     henka_script_language language;
-    FILE* file = NULL;
     henka_result result;
-    int close_result;
     if (project_root == NULL || project_root[0] == '\0' ||
         relative_path == NULL || relative_path[0] == '\0' || document == NULL)
     {
@@ -361,65 +297,9 @@ henka_result henka_script_asset_save_source_document(
     {
         return result;
     }
-    result = henka_script_asset_make_temporary_relative_path(
-        relative_path,
-        &temporary_relative_path);
-    if (result != HENKA_SUCCESS)
-    {
-        goto cleanup;
-    }
-    result = henka_path_resolve_confined(
-        project_root,
-        temporary_relative_path,
-        &temporary_path);
-    if (result != HENKA_SUCCESS)
-    {
-        goto cleanup;
-    }
-    result = henka_path_ensure_parent_directory(path);
-    if (result != HENKA_SUCCESS)
-    {
-        goto cleanup;
-    }
-#if defined(_MSC_VER)
-    if (fopen_s(&file, temporary_path, "wb") != 0)
-    {
-        file = NULL;
-    }
-#else
-    file = fopen(temporary_path, "wb");
-#endif
-    if (file == NULL)
-    {
-        result = HENKA_ERROR_ASSET_SOURCE;
-        goto cleanup;
-    }
-    if ((source_size > 0U && fwrite(source, 1U, source_size, file) != source_size) ||
-        fflush(file) != 0)
-    {
-        result = HENKA_ERROR_ASSET_SOURCE;
-        goto cleanup;
-    }
-    close_result = fclose(file);
-    file = NULL;
-    if (close_result != 0 || !henka_script_asset_atomic_replace(temporary_path, path))
-    {
-        result = HENKA_ERROR_ASSET_SOURCE;
-        goto cleanup;
-    }
-    result = henka_script_source_mark_clean(document);
-
-cleanup:
-    if (file != NULL)
-    {
-        (void)fclose(file);
-    }
-    if (result != HENKA_SUCCESS && temporary_path != NULL)
-    {
-        (void)remove(temporary_path);
-    }
-    henka_free(temporary_path);
-    henka_free(temporary_relative_path);
+    const henka_script_source_write_context data = {source, source_size};
+    result = henka_persistence_write_atomic_stream(path, henka_script_asset_write_stream, &data);
+    if (result == HENKA_SUCCESS) result = henka_script_source_mark_clean(document);
     henka_free(path);
     return result;
 }
