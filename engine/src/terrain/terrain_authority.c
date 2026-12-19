@@ -164,6 +164,7 @@ henka_result henka_terrain_authority_process_request(
     uint32_t affected_count = HENKA_TERRAIN_EDIT_MAX_AFFECTED_REGIONS;
     uint32_t index;
     uint64_t command_id = 0U;
+    bool owns_transaction = false;
     henka_result result;
 
     if (out_response == NULL || authority == NULL || request == NULL ||
@@ -255,6 +256,7 @@ henka_result henka_terrain_authority_process_request(
         goto rollback;
     }
     result = henka_terrain_storage_begin(authority->storage, command_id);
+    owns_transaction = result == HENKA_SUCCESS;
     for (index = 0U; result == HENKA_SUCCESS && index < affected_count; ++index)
     {
         const henka_terrain_sample* samples;
@@ -280,7 +282,7 @@ henka_result henka_terrain_authority_process_request(
     if (result != HENKA_SUCCESS)
     {
 rollback:
-        if (command_id != 0U)
+        if (owns_transaction)
         {
             (void)henka_terrain_storage_abort(authority->storage, command_id);
         }

@@ -325,7 +325,8 @@ henka_result henka_terrain_world_apply_edit(
             henka_terrain_region_record* record = henka_terrain_find_region_record(world, id);
             if (record == NULL || candidate_count >= HENKA_TERRAIN_EDIT_MAX_AFFECTED_REGIONS)
             {
-                return HENKA_ERROR_ASSET_SOURCE;
+                result = HENKA_ERROR_ASSET_SOURCE;
+                goto cleanup;
             }
             candidates[candidate_count].record = record;
             candidates[candidate_count].id = id;

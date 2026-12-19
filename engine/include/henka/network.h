@@ -156,7 +156,9 @@ void henka_network_client_get_diagnostics(
     const henka_network_client* client,
     henka_network_diagnostics* out_diagnostics);
 
-/* Encodes a Henka-owned message into a caller-owned bounded packet buffer. */
+/* Protocol v1 assigns each message type to exactly one channel.
+ * Invalid arguments set out_size to zero and leave the packet buffer intact.
+ * The payload and packet output must not overlap. */
 henka_result henka_network_message_encode(
     henka_network_channel channel,
     henka_network_message_type type,
@@ -166,7 +168,8 @@ henka_result henka_network_message_encode(
     size_t buffer_capacity,
     size_t* out_size);
 
-/* Decodes a complete packet without taking ownership of its input bytes. */
+/* Decodes a complete packet without taking ownership of its input bytes.
+ * Rejects a mismatched message type/channel; failure clears the output view. */
 henka_result henka_network_message_decode(
     const uint8_t* buffer,
     size_t buffer_size,

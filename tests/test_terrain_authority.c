@@ -63,6 +63,18 @@ static int test_authoritative_acceptance_and_stale_rejection(void)
     request.command.radius_samples = 4U;
     request.affected_region_count = 1U;
     request.affected_regions[0] = (henka_terrain_network_region_revision){{0, 0}, 0U};
+    /* An unrelated caller owns transaction 1. Matching numeric IDs do not
+     * transfer ownership when authority begin fails. */
+    if (henka_terrain_storage_begin(storage, 1U) != HENKA_SUCCESS ||
+        henka_terrain_authority_process_request(authority, 1U, &request, 999U, &response) != HENKA_SUCCESS ||
+        response.accepted ||
+        henka_terrain_authority_get_next_command_id(authority) != 1U ||
+        henka_terrain_world_get_region_state(world, (henka_terrain_region_id){0, 0}, &state) != HENKA_SUCCESS ||
+        state.revision != 0U || state.dirty ||
+        henka_terrain_storage_abort(storage, 1U) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
     if (henka_terrain_authority_process_request(authority, 1U, &request, 1000U, &response) != HENKA_SUCCESS ||
         !response.accepted || response.acceptance.server_command_id != 1U ||
         henka_terrain_world_get_region_state(world, (henka_terrain_region_id){0, 0}, &state) != HENKA_SUCCESS ||

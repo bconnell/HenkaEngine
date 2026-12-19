@@ -1644,7 +1644,7 @@ static henka_result w2_simulate(henka_world2d* next,const henka_world2d* previou
 henka_result henka_world2d_step(henka_world2d* world,henka_world2d* scratch,const henka_world2d_config* c)
 {
     henka_result r;
-    if (world==NULL || scratch==NULL || world==scratch || !w2_valid(world,c)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (world==NULL || scratch==NULL || world==scratch || henka_world2d_validate(world,c)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
     *scratch=*world;
     r=w2_simulate(scratch,world,c,true);
     if (r==HENKA_SUCCESS) *world=*scratch;
@@ -1680,7 +1680,7 @@ static henka_result w2_step_scene_owned(henka_scene* scene,const void* owner,con
     henka_result r;
     bool changed=false;
     if (scene==NULL || henka_scene_is_destroyed(scene) || world==NULL || scratch==NULL ||
-        world==scratch || !w2_valid(world,c) || count!=world->body_count || (count && entities==NULL))
+        world==scratch || henka_world2d_validate(world,c)!=HENKA_SUCCESS || count!=world->body_count || (count && entities==NULL))
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (scene->linked_physics_ref_count || scene->linked_physics2d_owner!=owner)
         return HENKA_ERROR_INVALID_STATE;

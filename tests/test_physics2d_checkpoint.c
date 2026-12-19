@@ -81,10 +81,44 @@ cleanup:
 #undef FILE_CHECK
     return code;
 }
+static int test_event_history_step_contract(void)
+{
+    const henka_world2d_config c={{0,0},0.01f,0.5f,0.01f,0.01f,1,8,0};
+    /* Enumerate each possible same-pair event ordering and trigger change.
+     * A pair can emit END then BEGIN only when its trigger identity changes.
+     * The stable IDs need not still be in the edited body set. */
+    for (unsigned int first=0U;first<3U;++first)
+        for (unsigned int second=0U;second<3U;++second)
+            for (unsigned int flags=0U;flags<4U;++flags)
+            {
+                memset(&world,0,sizeof(world));
+                world.event_count=2U;
+                world.events[0]=(henka_world2d_event){{1U,2U,(flags&1U)!=0U},(henka_world2d_event_kind)first};
+                world.events[1]=(henka_world2d_event){{1U,2U,(flags&2U)!=0U},(henka_world2d_event_kind)second};
+                const bool valid=first==2U && second==0U && (flags==1U || flags==2U);
+                saved=world;
+                CHECK((henka_world2d_validate(&world,&c)==HENKA_SUCCESS)==valid);
+                henka_result r=henka_world2d_step(&world,&scratch,&c);
+                if (valid)
+                    CHECK(r==HENKA_SUCCESS && world.tick==1U && world.event_count==0U);
+                else
+                    CHECK(r==HENKA_ERROR_INVALID_ARGUMENT && memcmp(&world,&saved,sizeof(world))==0);
+            }
+    memset(&world,0,sizeof(world));
+    world.event_count=1U;
+    world.events[0]=(henka_world2d_event){{2U,1U,false},HENKA_WORLD2D_BEGIN};
+    saved=world;
+    CHECK(henka_world2d_step(&world,&scratch,&c)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&world,&saved,sizeof(world))==0);
+    memset(&world,0,sizeof(world));
+    return 0;
+}
+
 int main(void)
 {
     henka_world2d_config c={{0,0},0.01f,0.5f,0.01f,0.01f,2,8,0},restored={0},old;
     size_t n,m;
+    CHECK(test_event_history_step_contract()==0);
     /* Empty fixture has a fixed versioned layout. */
     OK(henka_world2d_checkpoint_encode(&world,&c,NULL,0,&n));
     CHECK(n==84U);

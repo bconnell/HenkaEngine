@@ -6,6 +6,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,6 +14,7 @@
 
 #include <henka/memory.h>
 #include <henka/script_state.h>
+#include <henka/persistence.h>
 
 #include "../engine/src/core/memory_internal.h"
 
@@ -107,6 +109,44 @@ static void test_typed_values_and_capacity(void)
                (henka_script_state_value){
                    HENKA_SCRIPT_STATE_VALUE_I32,
                    {.i32 = 1}}) == HENKA_ERROR_LIMIT);
+    henka_script_state_store_destroy(store);
+}
+
+/* A pre-existing sibling is not owned by this writer. */
+static void test_first_save_does_not_overwrite_foreign_temp(void)
+{
+    const char* root = "build/test_tmp/script_state";
+    const char* name = "owned_save.hstate";
+    char sibling[512];
+    const char sentinel[] = "independent file";
+    char actual[sizeof(sentinel)] = {0};
+    FILE* file = NULL;
+    henka_script_state_store* store = NULL;
+    assert(henka_path_ensure_parent_directory("build/test_tmp/script_state/owned_save.hstate") == HENKA_SUCCESS);
+#ifdef _WIN32
+    (void)snprintf(sibling, sizeof(sibling), "%s/%s.tmp.%lu.%lu.1",
+        root, name, (unsigned long)GetCurrentProcessId(), (unsigned long)GetCurrentThreadId());
+    assert(fopen_s(&file, sibling, "wbx") == 0);
+#else
+    (void)snprintf(sibling, sizeof(sibling), "%s/%s.tmp.%ld.1", root, name, (long)getpid());
+    file = fopen(sibling, "wbx");
+#endif
+    assert(file != NULL);
+    assert(fwrite(sentinel, 1U, sizeof(sentinel), file) == sizeof(sentinel));
+    assert(fclose(file) == 0);
+    assert(henka_script_state_store_create(&store) == HENKA_SUCCESS);
+    assert(henka_script_state_store_save_file(store, root, name) == HENKA_SUCCESS);
+#ifdef _WIN32
+    assert(fopen_s(&file, sibling, "rb") == 0);
+#else
+    file = fopen(sibling, "rb");
+#endif
+    assert(file != NULL);
+    assert(fread(actual, 1U, sizeof(actual), file) == sizeof(actual));
+    assert(fclose(file) == 0);
+    assert(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    assert(remove(sibling) == 0);
+    assert(remove("build/test_tmp/script_state/owned_save.hstate") == 0);
     henka_script_state_store_destroy(store);
 }
 
@@ -274,6 +314,7 @@ int main(void)
 {
     const size_t allocations_before = henka_memory_get_allocation_count();
     test_typed_values_and_capacity();
+    test_first_save_does_not_overwrite_foreign_temp();
     test_transactional_file_round_trip();
     test_clone_is_independent();
     test_invalid_values_and_load_retention();

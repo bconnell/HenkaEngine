@@ -197,9 +197,35 @@ cleanup:
     return result;
 }
 
+static int test_missing_later_region_releases_candidates(void)
+{
+    henka_terrain_world_desc desc = henka_terrain_world_desc_default();
+    henka_terrain_world* world = NULL;
+    henka_terrain_edit_command command = henka_terrain_edit_command_default();
+    henka_terrain_region_state state;
+    const size_t before = henka_memory_get_allocation_count();
+    int passed = 0;
+    desc.max_resident_regions = 2U;
+    if (henka_terrain_world_create(&desc, &world) != HENKA_SUCCESS ||
+        henka_terrain_world_reserve_region(world, (henka_terrain_region_id){0, 0}) != HENKA_SUCCESS)
+        goto cleanup;
+    command.center_sample_x = 512;
+    command.center_sample_z = 100;
+    command.radius_samples = 4U;
+    if (henka_terrain_world_apply_edit(world, &command, 1U) != HENKA_ERROR_ASSET_SOURCE ||
+        henka_terrain_world_get_region_state(world, (henka_terrain_region_id){0, 0}, &state) != HENKA_SUCCESS ||
+        state.revision != 0U || state.dirty)
+        goto cleanup;
+    passed = 1;
+cleanup:
+    henka_terrain_world_destroy(world);
+    return passed && henka_memory_get_allocation_count() == before;
+}
+
 int main(void)
 {
     return test_deterministic_raise_and_paint() &&
         test_allocation_failure_preserves_region() &&
+        test_missing_later_region_releases_candidates() &&
         test_edit_history_undo_redo() ? 0 : 1;
 }
