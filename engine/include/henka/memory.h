@@ -3,6 +3,11 @@
 
 #include <stddef.h>
 
+/* Each successful non-NULL allocation is counted until freed. Zero-sized
+ * malloc/calloc follow the C allocator; calloc overflow is rejected.
+ * realloc with size zero frees its input (if any), returns NULL, and never
+ * allocates. Nonzero realloc failure preserves the input allocation.
+ * Inputs to free/realloc must be NULL or live allocations of this API. */
 void* henka_malloc(size_t size);
 void* henka_calloc(size_t count, size_t size);
 void* henka_realloc(void* pointer, size_t size);

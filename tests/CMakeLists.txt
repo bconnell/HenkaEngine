@@ -88,6 +88,12 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+# Standalone independent oracles for shared allocation, path and size contracts.
+add_executable(henka_contract_boundary_tests test_contract_boundaries.c)
+target_link_libraries(henka_contract_boundary_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_contract_boundary_tests)
+add_test(NAME henka_contract_boundary_tests COMMAND henka_contract_boundary_tests)
+
 add_executable(henka_resource_tests test_resources.c)
 target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_resource_tests)

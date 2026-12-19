@@ -135,6 +135,20 @@ static bool henka_path_is_separator(char character)
     return character == '/' || character == '\\';
 }
 
+/* Keep an absolute root when trimming redundant trailing separators.
+ * A bare drive designator (C:) is not a rooted drive path. */
+static size_t henka_path_root_prefix_length(const char* path, size_t length)
+{
+    if (length >= 3U &&
+        ((path[0] >= 'A' && path[0] <= 'Z') ||
+            (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':' && henka_path_is_separator(path[2]))
+    {
+        return 3U;
+    }
+    return length != 0U && henka_path_is_separator(path[0]) ? 1U : 0U;
+}
+
 static bool henka_path_is_absolute(const char* path)
 {
     if (path == NULL || path[0] == '\0')
@@ -858,18 +872,21 @@ henka_result henka_path_resolve(const char* base_path, const char* relative_path
     base_length = strlen(base_path);
     relative_length = strlen(relative_path);
 
-    while (base_length > 0U && henka_path_is_separator(base_path[base_length - 1U]))
+    const size_t root_length = henka_path_root_prefix_length(base_path, base_length);
+    while (base_length > root_length && henka_path_is_separator(base_path[base_length - 1U]))
     {
         --base_length;
     }
 
-    needs_separator = base_length > 0U && relative_length > 0U && !henka_path_is_separator(relative_path[0]);
-    if (base_length > SIZE_MAX - relative_length - (needs_separator ? 2U : 1U))
+    needs_separator = base_length > 0U && relative_length > 0U &&
+        !henka_path_is_separator(base_path[base_length - 1U]) &&
+        !henka_path_is_separator(relative_path[0]);
+    if (!henka_checked_size_add(base_length, relative_length, &allocation_size) ||
+        !henka_checked_size_add(allocation_size, needs_separator ? 2U : 1U, &allocation_size))
     {
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
 
-    allocation_size = base_length + relative_length + (needs_separator ? 2U : 1U);
     resolved_path = henka_malloc(allocation_size);
     if (resolved_path == NULL)
     {
@@ -957,7 +974,8 @@ henka_result henka_path_parent_directory(const char* path, char** out_parent_dir
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    while (cursor > path && henka_path_is_separator(*(cursor - 1)))
+    const char* root_end = path + henka_path_root_prefix_length(path, length);
+    while (cursor > root_end && henka_path_is_separator(*(cursor - 1)))
     {
         --cursor;
     }
