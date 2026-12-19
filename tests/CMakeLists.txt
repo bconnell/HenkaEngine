@@ -1294,6 +1294,10 @@ target_link_libraries(henka_network_tests
 henka_enable_project_warnings(henka_network_tests)
 
 add_test(NAME henka_network_tests COMMAND henka_network_tests)
+add_executable(henka_network_codec_contract_tests test_network_codec_contract.c)
+target_link_libraries(henka_network_codec_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_network_codec_contract_tests)
+add_test(NAME henka_network_codec_contract_tests COMMAND henka_network_codec_contract_tests)
 endif()
 
 if(HENKA_BUILD_CLIENT)

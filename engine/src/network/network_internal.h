@@ -8,6 +8,11 @@
 
 bool henka_network_channel_is_valid(henka_network_channel channel);
 bool henka_network_message_type_is_valid(henka_network_message_type type);
+bool henka_network_message_channel_is_valid(
+    henka_network_channel channel, henka_network_message_type type);
+henka_result henka_network_message_decode_transport(
+    const uint8_t* buffer, size_t size, unsigned int transport_channel,
+    henka_network_message_view* out_message);
 bool henka_network_message_payload_is_valid(
     henka_network_message_type type,
     size_t payload_size);
