@@ -33,6 +33,7 @@ int main(void)
 {
     const char* target = "test_tmp/save_contract.lua";
     const char* foreign = "test_tmp/save_contract.lua.tmp.1";
+    const char* shared_foreign = "test_tmp/save_contract.lua.henka-tmp";
     const char* before = "return 11\n";
     const char* after = "return 29\n";
     const char* sentinel = "unrelated source\n";
@@ -45,11 +46,14 @@ int main(void)
     file = open_file(foreign, "wbx");
     REQUIRE(file != NULL);
     REQUIRE(fputs(sentinel, file) >= 0 && fclose(file) == 0);
+    file = open_file(shared_foreign, "wbx");
+    REQUIRE(file != NULL);
+    REQUIRE(fputs(sentinel, file) >= 0 && fclose(file) == 0);
     REQUIRE(henka_script_source_create(HENKA_SCRIPT_LANGUAGE_LUA, &document) == HENKA_SUCCESS);
     REQUIRE(henka_script_source_set_text(document, after, strlen(after)) == HENKA_SUCCESS);
     /* First save must not open a predictable sibling owned by another writer. */
     REQUIRE(henka_script_asset_save_source_document(".", target, document) == HENKA_SUCCESS);
-    REQUIRE(matches(foreign, sentinel) && matches(target, after));
+    REQUIRE(matches(foreign, sentinel) && matches(shared_foreign, sentinel) && matches(target, after));
     REQUIRE(!henka_script_source_is_dirty(document));
     REQUIRE(henka_script_source_set_text(document, before, strlen(before)) == HENKA_SUCCESS);
     for (size_t allowance = 0U;; ++allowance)
@@ -57,7 +61,7 @@ int main(void)
         henka_memory_test_fail_after(allowance);
         henka_result result = henka_script_asset_save_source_document(".", target, document);
         henka_memory_test_disable_failures();
-        REQUIRE(matches(foreign, sentinel));
+        REQUIRE(matches(foreign, sentinel) && matches(shared_foreign, sentinel));
         if (result == HENKA_SUCCESS)
         {
             REQUIRE(!henka_script_source_is_dirty(document) && matches(target, before));
@@ -68,7 +72,7 @@ int main(void)
         REQUIRE(allowance < 32U); /* test iteration guard, not application capacity */
     }
     henka_script_source_destroy(document);
-    REQUIRE(remove(foreign) == 0 && remove(target) == 0);
+    REQUIRE(remove(foreign) == 0 && remove(shared_foreign) == 0 && remove(target) == 0);
     REQUIRE(henka_memory_get_allocation_count() == baseline);
     puts("Script source save contract: PASS");
     return 0;

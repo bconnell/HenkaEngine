@@ -608,6 +608,16 @@ static henka_result henka_persistence_open_reserved_temp_file(
             {
                 continue;
             }
+#ifdef _WIN32
+            /* The CRT can report EACCES for CREATE_NEW against an existing
+             * directory. Only classify it as a collision when the name is
+             * independently observed to exist. Never open or remove it. */
+            if (errno == EACCES &&
+                GetFileAttributesA(temp_path) != INVALID_FILE_ATTRIBUTES)
+            {
+                continue;
+            }
+#endif
             henka_free(temp_path);
             return HENKA_ERROR_PLATFORM;
         }

@@ -118,6 +118,7 @@ static void test_first_save_does_not_overwrite_foreign_temp(void)
     const char* root = "build/test_tmp/script_state";
     const char* name = "owned_save.hstate";
     char sibling[512];
+    const char* shared_sibling = "build/test_tmp/script_state/owned_save.hstate.henka-tmp";
     const char sentinel[] = "independent file";
     char actual[sizeof(sentinel)] = {0};
     FILE* file = NULL;
@@ -134,8 +135,26 @@ static void test_first_save_does_not_overwrite_foreign_temp(void)
     assert(file != NULL);
     assert(fwrite(sentinel, 1U, sizeof(sentinel), file) == sizeof(sentinel));
     assert(fclose(file) == 0);
+#ifdef _WIN32
+    assert(fopen_s(&file, shared_sibling, "wbx") == 0);
+#else
+    file = fopen(shared_sibling, "wbx");
+#endif
+    assert(file != NULL);
+    assert(fwrite(sentinel, 1U, sizeof(sentinel), file) == sizeof(sentinel));
+    assert(fclose(file) == 0);
     assert(henka_script_state_store_create(&store) == HENKA_SUCCESS);
     assert(henka_script_state_store_save_file(store, root, name) == HENKA_SUCCESS);
+#ifdef _WIN32
+    assert(fopen_s(&file, shared_sibling, "rb") == 0);
+#else
+    file = fopen(shared_sibling, "rb");
+#endif
+    assert(file != NULL);
+    assert(fread(actual, 1U, sizeof(actual), file) == sizeof(actual));
+    assert(fclose(file) == 0);
+    assert(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    assert(remove(shared_sibling) == 0);
 #ifdef _WIN32
     assert(fopen_s(&file, sibling, "rb") == 0);
 #else
