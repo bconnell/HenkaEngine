@@ -50000,9 +50000,9 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
         stroke->bounds=bounds;
     }
     stroke->frame=frame;
-    henka_vec2 local;
-    henka_ray ray;
-    henka_vec3 center;
+    henka_vec2 local={0};
+    henka_ray ray={0};
+    henka_vec3 center={0};
     henka_result r=henka_viewport_window_to_local(bounds,mouse,&local);
     if (r==HENKA_SUCCESS)
         r=henka_camera_screen_point_to_ray(&stroke->camera,bounds.width,bounds.height,local,&ray);
