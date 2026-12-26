@@ -56,6 +56,10 @@ henka_result sandbox3d_scene_document_bridge_get_object(
 henka_result sandbox3d_scene_document_bridge_overlay_material(
     const henka_scene_document_renderer* renderer,
     henka_material* in_out_material);
+/* Candidate-first resolution; preserve input material on failure. */
+henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
+    henka_asset_manager* assets, const henka_scene_document_renderer* renderer,
+    henka_material* in_out_material);
 
 henka_result sandbox3d_scene_document_bridge_bind(
     sandbox3d_scene_document_bridge* bridge,

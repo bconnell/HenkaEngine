@@ -98,7 +98,7 @@ flowchart LR
 
 Asset-manager resources remain manager-owned borrowed objects.
 
-A failed materialization keeps the active scene intact. Candidate state is validated before publication.
+A failed materialization keeps the active scene intact. Candidate state is validated before publication. Simultaneous presentation updates resolve all explicit parent and child transforms against the candidate hierarchy, independent of argument order; implicit descendants retain their local transforms. Invalid component poses reject the transaction.
 
 ## Project entry selection
 

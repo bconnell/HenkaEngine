@@ -75,7 +75,22 @@ static FILE* henka_persistence_open_file(const char* path, const char* mode)
     return file;
 }
 
-static henka_result henka_persistence_create_directory_tree(const char* path)
+static bool henka_persistence_ensure_directory_component(const char* path)
+{
+#ifdef _WIN32
+    if (_mkdir(path) == 0) return true;
+    if (errno != EEXIST) return false;
+    const DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat status;
+    if (mkdir(path, 0777) == 0) return true;
+    return errno == EEXIST && stat(path, &status) == 0 && S_ISDIR(status.st_mode);
+#endif
+}
+
+henka_result henka_persistence_create_directory_tree(const char* path)
 {
     char* mutable_path;
     size_t length;
@@ -104,11 +119,8 @@ static henka_result henka_persistence_create_directory_tree(const char* path)
         if (mutable_path[0] != '\0' &&
 #ifdef _WIN32
             !(length >= 2U && index == 2U && mutable_path[1] == ':') &&
-            _mkdir(mutable_path) != 0 && errno != EEXIST
-#else
-            mkdir(mutable_path, 0777) != 0 && errno != EEXIST
 #endif
-            )
+            !henka_persistence_ensure_directory_component(mutable_path))
         {
             henka_free(mutable_path);
             return HENKA_ERROR_PLATFORM;
@@ -116,11 +128,7 @@ static henka_result henka_persistence_create_directory_tree(const char* path)
         mutable_path[index] = path[index];
     }
 
-#ifdef _WIN32
-    if (_mkdir(mutable_path) != 0 && errno != EEXIST)
-#else
-    if (mkdir(mutable_path, 0777) != 0 && errno != EEXIST)
-#endif
+    if (!henka_persistence_ensure_directory_component(mutable_path))
     {
         henka_free(mutable_path);
         return HENKA_ERROR_PLATFORM;
@@ -689,6 +697,77 @@ henka_result henka_persistence_write_atomic_stream(const char* path,
     if (r == HENKA_SUCCESS) r = henka_file_atomic_replace(temporary, path);
     if (r != HENKA_SUCCESS) (void)remove(temporary);
     henka_free(temporary);
+    return r;
+}
+
+bool henka_persistence_ranges_overlap(const void* a, size_t n, const void* b, size_t m)
+{
+    const uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+    return n && m && (x <= y ? y - x < n : x - y < m);
+}
+
+henka_result henka_persistence_read_confined_bytes(const char* root, const char* relative,
+    void* bytes, size_t limit, size_t* out_size)
+{
+    if (!root || !relative || !*relative || !bytes || !limit || !out_size ||
+        henka_persistence_ranges_overlap(bytes, limit, out_size, sizeof(*out_size)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char* path = NULL;
+    henka_result r = henka_path_resolve_confined(root, relative, &path);
+    if (r != HENKA_SUCCESS) { henka_free(path); return r; }
+    FILE* file = henka_persistence_open_file(path, "rb");
+    henka_free(path);
+    if (!file) return HENKA_ERROR_PLATFORM;
+    const size_t size = fread(bytes, 1U, limit, file);
+    const int extra = fgetc(file);
+    r = ferror(file) ? HENKA_ERROR_PLATFORM : extra != EOF ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
+    if (fclose(file) != 0) r = HENKA_ERROR_PLATFORM;
+    if (r == HENKA_SUCCESS) *out_size = size;
+    return r;
+}
+
+henka_result henka_persistence_write_confined_asset(const char* root, const char* relative,
+    const char* suffix, const void* source, void* bytes, size_t capacity,
+    henka_persistence_asset_encoder encode, bool replace)
+{
+    char *path = NULL, *temporary = NULL, *relative_temp = NULL;
+    FILE* file = NULL;
+    size_t size = 0U, length, suffix_length, total;
+    bool owns = false;
+    if (!root || !relative || !*relative || !suffix || !*suffix || !bytes || !capacity || !encode)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r = henka_path_resolve_confined(root, relative, &path);
+    if (r != HENKA_SUCCESS) goto cleanup;
+    length = strlen(relative);
+    suffix_length = strlen(suffix);
+    if (!henka_checked_size_add(length, suffix_length, &total) ||
+        !henka_checked_size_add(total, 1U, &total))
+    { r = HENKA_ERROR_LIMIT; goto cleanup; }
+    relative_temp = henka_malloc(total);
+    if (!relative_temp) { r = HENKA_ERROR_OUT_OF_MEMORY; goto cleanup; }
+    memcpy(relative_temp, relative, length);
+    memcpy(relative_temp + length, suffix, suffix_length + 1U);
+    r = henka_path_resolve_confined(root, relative_temp, &temporary);
+    if (r != HENKA_SUCCESS) goto cleanup;
+    r = encode(source, bytes, capacity, &size);
+    if (r != HENKA_SUCCESS) goto cleanup;
+    if (size > capacity) { r = HENKA_ERROR_INVALID_STATE; goto cleanup; }
+    r = henka_path_ensure_parent_directory(path);
+    if (r != HENKA_SUCCESS) goto cleanup;
+    file = henka_persistence_open_file(temporary, "wbx");
+    if (!file) { r = HENKA_ERROR_PLATFORM; goto cleanup; }
+    owns = true;
+    if (fwrite(bytes, 1U, size, file) != size ||
+        henka_persistence_flush_file(file) != HENKA_SUCCESS)
+    { r = HENKA_ERROR_PLATFORM; goto cleanup; }
+    if (fclose(file) != 0) { file = NULL; r = HENKA_ERROR_PLATFORM; goto cleanup; }
+    file = NULL;
+    r = replace ? henka_file_atomic_replace(temporary, path) : henka_file_publish_new(temporary, path);
+    if (r == HENKA_SUCCESS && replace) owns = false;
+cleanup:
+    if (file) (void)fclose(file);
+    if (owns) (void)remove(temporary);
+    henka_free(relative_temp); henka_free(temporary); henka_free(path);
     return r;
 }
 

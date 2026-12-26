@@ -541,22 +541,6 @@ static void henka_asset_update_audio_metadata(
     }
 }
 
-static bool henka_texture_descriptors_equal(
-    const henka_texture_descriptor* left,
-    const henka_texture_descriptor* right)
-{
-    return left != NULL && right != NULL &&
-        left->color_space == right->color_space &&
-        left->min_filter == right->min_filter &&
-        left->mag_filter == right->mag_filter &&
-        left->wrap_u == right->wrap_u &&
-        left->wrap_v == right->wrap_v &&
-        left->generate_mipmaps == right->generate_mipmaps &&
-        left->vertical_flip == right->vertical_flip &&
-        left->usage == right->usage &&
-        left->anisotropy == right->anisotropy;
-}
-
 static henka_result henka_assets_make_texture_cache_key(
     const char* path,
     const henka_texture_descriptor* descriptor,
@@ -588,7 +572,7 @@ static henka_result henka_assets_make_texture_cache_key(
     {
         return result;
     }
-    if (henka_texture_descriptors_equal(&canonical_descriptor, &defaults))
+    if (henka_texture_descriptor_equal(&canonical_descriptor, &defaults))
     {
         *out_key = base_key;
         return HENKA_SUCCESS;
@@ -2426,7 +2410,7 @@ henka_result henka_assets_resolve_sprite2d_atlas(henka_asset_manager* manager,
         return HENKA_ERROR_ASSET_SOURCE;
     henka_texture_descriptor canonical;
     if (henka_texture_descriptor_normalize(descriptor,&canonical)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!henka_texture_descriptors_equal(&canonical,&metadata.texture_descriptor)) return HENKA_ERROR_ASSET_SOURCE;
+    if (!henka_texture_descriptor_equal(&canonical,&metadata.texture_descriptor)) return HENKA_ERROR_ASSET_SOURCE;
     result=henka_texture_get_info(texture,&info);
     if (result!=HENKA_SUCCESS) return result;
     if (!info.backend_ready || info.width<=0 || info.height<=0 ||

@@ -6,7 +6,7 @@ Henka provides bounded 2D runtime systems on its canonical scene architecture. T
 
 ## Coordinate and sprite geometry
 
-The 2D plane uses positive Y upward and positive Z toward the camera. The conversion API maps planar position, scalar Z rotation, positive planar scale, and depth to the canonical scene transform. It rejects off-plane rotation and non-unit Z scale rather than silently projecting them. Angles are radians in [-pi, pi]; positions and depth are bounded to one million units; planar scale is bounded from 0.0001 to 10,000.
+The 2D plane uses positive Y upward and positive Z toward the camera. The conversion API maps planar position, scalar Z rotation, positive planar scale, and depth to the canonical scene transform. It rejects off-plane rotation and non-unit Z scale rather than silently projecting them. Angles are radians in [-pi, pi]; positions and depth are bounded to one million units; planar scale is bounded from 0.0001 to 10,000. The canonical scene admits that same planar scale domain. A scene transform or hierarchy edit that would invalidate a bound sprite is rejected before publication.
 
 Sprite geometry uses a bounded pixel rectangle within an atlas, up to 16,384 pixels on each axis, and pixels-per-unit from 0.0625 to 4,096. A normalized top-left pivot and horizontal/vertical artwork flips are supported. Geometry is emitted as four counter-clockwise vertices and six indices without allocation. UVs address texel edges, so atlas padding and filtering remain the caller's responsibility.
 

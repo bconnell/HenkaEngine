@@ -1017,3 +1017,7 @@ In Face mode expand UV Atlas. Pick a face and drag with Drag: Face or Drag: Isla
 Export PLY and Export STL write the committed mesh in local coordinates beside the HAMS export using the same base name. Apply a preview before exporting its result. Exports replace their own destination only after the complete temporary output closes successfully.
 
 PLY uses little endian binary positions, shared zero based vertex indices, polygon texcoord lists, material region numbers, smooth flags and an edge table with hard and seam flags. Readers may ignore optional properties. STL stores only oriented triangles and unit facet normals. Planar polygons use the modeling ear clipper with temporary storage for one polygon, including on meshes without spare face capacity. Loose edges, empty surfaces, unsupported polygons and degenerate facets fail. Isolated points have no STL representation. STL carries no units or material bindings and does not guarantee printability. Keep HAMS for continued editing.
+
+### Face-normal calculation
+
+Modeling operations and normal-based selection use a winding-oriented polygon normal in double precision before unit normalization. Face extrusion therefore applies the requested distance independently of the polygon scale. Degenerate face normals are rejected rather than used as an extrusion direction. The existing shaded-mesh normal policy remains separate from the modeling operation policy.

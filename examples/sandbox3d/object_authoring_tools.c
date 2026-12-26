@@ -4952,35 +4952,9 @@ static int sandbox3d_authoring_compare_ids(const void* left, const void* right)
 }
 
 static bool sandbox3d_authoring_selection_face_normal(
-    const henka_authoring_mesh* mesh,
-    henka_authoring_face_id face_id,
-    henka_vec3* out_normal)
+    const henka_authoring_mesh* mesh, henka_authoring_face_id face_id, henka_vec3* out_normal)
 {
-    const henka_authoring_face* face;
-    const henka_authoring_vertex* first;
-    const henka_authoring_vertex* second;
-    const henka_authoring_vertex* third;
-    henka_vec3 normal;
-
-    if (mesh == NULL || out_normal == NULL ||
-        (face = henka_authoring_mesh_get_face(mesh, face_id)) == NULL ||
-        face->corner_count < 3U ||
-        (first = henka_authoring_mesh_get_vertex(mesh, face->vertices[0])) == NULL ||
-        (second = henka_authoring_mesh_get_vertex(mesh, face->vertices[1])) == NULL ||
-        (third = henka_authoring_mesh_get_vertex(mesh, face->vertices[2])) == NULL)
-    {
-        return false;
-    }
-    normal = henka_vec3_cross(
-        henka_vec3_subtract(second->position, first->position),
-        henka_vec3_subtract(third->position, first->position));
-    if (!sandbox3d_authoring_finite_vec3(normal) ||
-        henka_vec3_length(normal) <= 0.000001f)
-    {
-        return false;
-    }
-    *out_normal = henka_vec3_normalize(normal);
-    return true;
+    return henka_authoring_mesh_get_face_normal(mesh, face_id, out_normal) == HENKA_SUCCESS;
 }
 
 henka_result sandbox3d_authoring_object_select_matching_components(

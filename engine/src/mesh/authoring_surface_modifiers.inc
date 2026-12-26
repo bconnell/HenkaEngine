@@ -464,7 +464,7 @@ static bool surface_planar(const henka_authoring_mesh* source,const surface_anal
         if (henka_authoring_mesh_get_face_id_at(source,i,&id)!=HENKA_SUCCESS) continue;
         const henka_authoring_face* f=henka_authoring_mesh_get_face(source,id);
         double n[3];
-        if (!surface_face_normal(source,f,n)) return false;
+        if (!henka_authoring_mesh_face_normal_area_internal(source,f,n)) return false;
         if (!found)
         {
             origin=henka_authoring_mesh_get_vertex(source,f->vertices[0])->position;

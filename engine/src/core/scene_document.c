@@ -707,6 +707,23 @@ static henka_result henka_scene_document_validate_particle2d(const henka_scene_d
     return henka_particle2d_validate_source(&o->particle2d,&source,&maximum);
 }
 
+const char* henka_scene_document_renderer_texture_path(
+    const henka_scene_document_renderer* renderer, uint32_t bit)
+{
+    if (renderer == NULL) return NULL;
+    switch (bit)
+    {
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR: return renderer->base_color_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL: return renderer->normal_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_METALLIC_ROUGHNESS: return renderer->metallic_roughness_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_OCCLUSION: return renderer->occlusion_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE: return renderer->emissive_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_TRANSMISSION: return renderer->transmission_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS: return renderer->thickness_texture_path;
+        default: return NULL;
+    }
+}
+
 static henka_result henka_scene_document_validate_object(
     const henka_scene_document_object* object)
 {
@@ -855,24 +872,6 @@ static henka_result henka_scene_document_validate_object(
     }
 
     {
-        const uint32_t texture_override_bits[] = {
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_METALLIC_ROUGHNESS,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_OCCLUSION,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_TRANSMISSION,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS};
-        const char* texture_paths[] = {
-            renderer->base_color_texture_path,
-            renderer->normal_texture_path,
-            renderer->metallic_roughness_texture_path,
-            renderer->occlusion_texture_path,
-            renderer->emissive_texture_path,
-            renderer->transmission_texture_path,
-            renderer->thickness_texture_path};
-        size_t texture_index;
-
         if ((renderer->texture_override_mask &
                 ~HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_KNOWN_MASK) != 0U ||
             (renderer->texture_override_mask != 0U &&
@@ -880,19 +879,13 @@ static henka_result henka_scene_document_validate_object(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        for (texture_index = 0U;
-             texture_index < sizeof(texture_paths) / sizeof(texture_paths[0]);
-             ++texture_index)
+        for (uint32_t bit = HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR;
+             bit <= HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS; bit <<= 1U)
         {
-            if (henka_scene_document_validate_path(
-                    texture_paths[texture_index],
-                    true) != HENKA_SUCCESS ||
-                (texture_paths[texture_index][0] != '\0' &&
-                    (renderer->texture_override_mask &
-                        texture_override_bits[texture_index]) == 0U))
-            {
+            const char* path = henka_scene_document_renderer_texture_path(renderer, bit);
+            if (path == NULL || henka_scene_document_validate_path(path, true) != HENKA_SUCCESS ||
+                (path[0] != '\0' && (renderer->texture_override_mask & bit) == 0U))
                 return HENKA_ERROR_INVALID_ARGUMENT;
-            }
         }
     }
 

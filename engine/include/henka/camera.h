@@ -53,6 +53,8 @@ typedef struct henka_camera
 
 henka_camera henka_camera_create_perspective(float field_of_view_radians, float aspect_ratio, float near_plane, float far_plane);
 bool henka_camera_is_valid(const henka_camera* camera);
+/* Exact value equality for revision and no-op decisions. */
+bool henka_camera_equal(const henka_camera* left, const henka_camera* right);
 henka_camera henka_camera_create_orthographic(float orthographic_height, float aspect_ratio, float near_plane, float far_plane);
 const char* henka_camera_preset_get_label(henka_camera_preset preset);
 /* Applies a preset atomically; a failed request leaves the camera unchanged. */

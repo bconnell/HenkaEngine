@@ -1888,9 +1888,12 @@ static bool henka_physics_triangle_overlap_axis(
     double radius;
     double projection;
 
-    if (out_overlap == NULL || !isfinite(length) || length <= 0.0000000001)
+    if (out_overlap == NULL || !isfinite(length)) return false;
+    if (length <= 0.0000000001)
     {
-        return length <= 0.0000000001 && out_overlap != NULL;
+        /* Degenerate separating axes impose no overlap constraint. */
+        *out_overlap = DBL_MAX;
+        return true;
     }
     axis_x /= length;
     axis_y /= length;
