@@ -495,7 +495,7 @@ static henka_result surface_solidify(const henka_authoring_mesh* source,
     surface_analysis a;
     henka_result r=surface_analyze(source,&a);
     if (r!=HENKA_SUCCESS) return r;
-    double normal[3];
+    double normal[3]={0.0,0.0,0.0};
     if (!a.boundary || !surface_planar(source,&a,thickness,normal))
     {surface_release(&a);return HENKA_ERROR_INVALID_ARGUMENT;}
     size_t vertices,edges,faces;
