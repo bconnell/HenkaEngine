@@ -77,6 +77,33 @@ static bool test_weld(void)
     return true;
 }
 
+static bool test_polygon_twist(void)
+{
+    const henka_authoring_mesh_desc d={8U,8U,1U,5U};
+    const henka_vec3 points[]={{0,1,0},{2,1,0},{3,1,1},{1,1,3},{0,1,1}};
+    henka_authoring_mesh* source=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id ids[5];
+    for (size_t i=0;i<5;++i)
+        CHECK(henka_authoring_mesh_add_vertex(source,points[i],(henka_vec2){0,0},0,&ids[i])==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_add_face(source,ids,5,7,false,&face)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};
+    m.enabled=true;m.axis=HENKA_AUTHORING_MODIFIER_Y;
+    m.type=HENKA_AUTHORING_MODIFIER_TWIST;m.amount=0.5f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_get_face(out,face)->corner_count==5U);
+    const henka_vec3 q=henka_authoring_mesh_get_vertex(out,ids[1])->position;
+    CHECK(fabsf(q.x-2*cosf(0.5f))<1e-6f && fabsf(q.z+2*sinf(0.5f))<1e-6f);
+    henka_authoring_mesh_destroy(out);
+    out=NULL;
+    CHECK(henka_authoring_mesh_set_vertex_position(source,ids[3],(henka_vec3){1,1,0.5f})==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_vertex(source,ids[3])->position.z==0.5f);
+    henka_authoring_mesh_destroy(source);
+    return true;
+}
+
 static bool test_deformation(void)
 {
     const henka_authoring_mesh_desc d={64U,128U,64U,4U};
@@ -87,6 +114,32 @@ static bool test_deformation(void)
     CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
     henka_authoring_face_id faces[6];
     for (size_t i=0;i<6;++i) CHECK(henka_authoring_mesh_get_face_id_at(source,i,&faces[i])==HENKA_SUCCESS);
+    for (int axis=0;axis<3;++axis)
+    {
+        m.axis=(henka_authoring_modifier_axis)axis;
+        m.type=HENKA_AUTHORING_MODIFIER_TAPER;
+        m.amount=0.25f;
+        CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_get_counts(out).faces==6U);
+        for (size_t j=0;j<6U;++j)
+        {
+            const henka_authoring_face* f=henka_authoring_mesh_get_face(out,faces[j]);
+            CHECK(f && f->corner_count==4U);
+            for (size_t k=0;k<4U;++k)
+            {
+                const henka_vec3 a=henka_authoring_mesh_get_vertex(source,f->vertices[k])->position;
+                const henka_vec3 b=henka_authoring_mesh_get_vertex(out,f->vertices[k])->position;
+                const float before[]={a.x,a.y,a.z},after[]={b.x,b.y,b.z};
+                for (int t=0;t<3;++t)
+                    CHECK(after[t]==before[t]*(t==axis?1.0f:1.0f+0.25f*before[axis]));
+            }
+        }
+        henka_authoring_mesh_destroy(out);
+        out=NULL;
+        m.type=HENKA_AUTHORING_MODIFIER_TWIST;
+        CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    }
+    m.axis=HENKA_AUTHORING_MODIFIER_Y;
     CHECK(henka_authoring_mesh_triangulate_faces(source,faces,6,NULL)==HENKA_SUCCESS);
     henka_authoring_vertex_id id;
     CHECK(henka_authoring_mesh_get_vertex_id_at(source,0,&id)==HENKA_SUCCESS);
@@ -355,6 +408,6 @@ static bool test_recipe_edits(void)
 
 int main(void)
 {
-    return test_duplicate() && test_weld() && test_deformation() &&
+    return test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

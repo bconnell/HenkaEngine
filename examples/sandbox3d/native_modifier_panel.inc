@@ -371,7 +371,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 const henka_result result=sandbox3d_authoring_object_preview_modifiers(object,
                     state->native_modifiers,state->native_modifier_count,NULL);
                 sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,
-                    "Modifier preview: %s. Nonlinear tools require triangles.",henka_result_to_string(result));
+                    "Modifier preview: %s. For warped or concave faces, triangulate first.",henka_result_to_string(result));
             }
             if (henka_ui_button(state->ui,"native_modifier_clear",
                 (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Clear") && editable)

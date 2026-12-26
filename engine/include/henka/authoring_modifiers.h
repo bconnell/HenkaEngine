@@ -45,7 +45,7 @@ typedef struct henka_authoring_modifier
     size_t copies;
     /* Shear/taper factors per axial unit; twist/bend radians per unit.
      * Bend and shear use the next cyclic coordinate as the bend/shear
-     * direction. Nonlinear modifiers require triangular source faces.
+     * direction. Nonlinear results must be triangles or planar, strictly convex polygons.
      * Subdivision: one Catmull-Clark level, smoothing [0,1].
      * Solidify: positive thickness of a coplanar open manifold sheet.
      * Triangulate ignores amount. */

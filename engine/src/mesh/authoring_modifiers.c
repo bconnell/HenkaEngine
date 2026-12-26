@@ -41,7 +41,7 @@ static bool modifier_valid(const henka_authoring_modifier* m)
 
 /* Geometry checks supplement the source topology validator. A modifier
  * must not collapse an edge or a polygon's area through float rounding. */
-static bool modifier_geometry_valid(const henka_authoring_mesh* mesh)
+static bool modifier_geometry_valid(const henka_authoring_mesh* mesh, bool nonlinear)
 {
     if (!henka_authoring_mesh_validate(mesh)) return false;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
@@ -74,6 +74,31 @@ static bool modifier_geometry_valid(const henka_authoring_mesh* mesh)
         }
         const double area=hypot(hypot(n[0],n[1]),n[2]);
         if (!(extent>0) || !isfinite(area) || area<=extent*extent*1e-10) return false;
+        if (!nonlinear || f->corner_count==3U) continue;
+        /* Test stored positions, including binary32 rounding. Require strict left
+         * turns and positive fan triangles from p. Keeping every fan ray
+         * in the first edge's left half plane prevents multiple windings. */
+        double first_inward[3]={0};
+        for (size_t j=0;j<f->corner_count;++j)
+        {
+            const size_t next=(j+1U)%f->corner_count;
+            const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,f->vertices[j])->position;
+            const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,f->vertices[next])->position;
+            const double distance=n[0]*((double)a.x-p.x)+n[1]*((double)a.y-p.y)+n[2]*((double)a.z-p.z);
+            if (fabs(distance)>8.0*FLT_EPSILON*extent*area) return false;
+            const double x=(double)b.x-a.x,y=(double)b.y-a.y,z=(double)b.z-a.z;
+            const double inward[3]={n[1]*z-n[2]*y,n[2]*x-n[0]*z,n[0]*y-n[1]*x};
+            const double tolerance=area*extent*extent*1e-10;
+            if (j==0U) memcpy(first_inward,inward,sizeof(inward));
+            if (j>1U && first_inward[0]*((double)a.x-p.x)+first_inward[1]*((double)a.y-p.y)+
+                first_inward[2]*((double)a.z-p.z)<=tolerance) return false;
+            if (j && next && inward[0]*((double)p.x-a.x)+inward[1]*((double)p.y-a.y)+
+                inward[2]*((double)p.z-a.z)<=tolerance) return false;
+            const size_t third=(next+1U)%f->corner_count;
+            const henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,f->vertices[third])->position;
+            if (inward[0]*((double)c.x-a.x)+inward[1]*((double)c.y-a.y)+
+                inward[2]*((double)c.z-a.z)<=tolerance) return false;
+        }
     }
     return true;
 }
@@ -212,14 +237,6 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
 {
     if (m->amount==0) return HENKA_SUCCESS;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(target);
-    if (m->type!=HENKA_AUTHORING_MODIFIER_SHEAR)
-        for (size_t i=0;i<d.max_faces;++i)
-        {
-            henka_authoring_face_id id;
-            if (henka_authoring_mesh_get_face_id_at(target,i,&id)==HENKA_SUCCESS &&
-                henka_authoring_mesh_get_face(target,id)->corner_count!=3U)
-                return HENKA_ERROR_INVALID_ARGUMENT;
-        }
     const size_t q=(size_t)m->axis,u=(q+1U)%3U,v=(q+2U)%3U;
     for (size_t i=0;i<d.max_vertices;++i)
     {
@@ -304,7 +321,9 @@ henka_result henka_authoring_modifier_stack_evaluate(
         }
         else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
-        if (r==HENKA_SUCCESS && !modifier_geometry_valid(current)) r=HENKA_ERROR_INVALID_ARGUMENT;
+        const bool nonlinear=m->amount!=0 && (m->type==HENKA_AUTHORING_MODIFIER_TAPER ||
+            m->type==HENKA_AUTHORING_MODIFIER_TWIST || m->type==HENKA_AUTHORING_MODIFIER_BEND);
+        if (r==HENKA_SUCCESS && !modifier_geometry_valid(current,nonlinear)) r=HENKA_ERROR_INVALID_ARGUMENT;
         if (r==HENKA_SUCCESS) ++applied;
     }
     if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(current);return r;}
