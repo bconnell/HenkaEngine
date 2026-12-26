@@ -1,4 +1,5 @@
 #include "test_suite.h"
+#include "../examples/sandbox3d/uv_transform_fields.h"
 
 #include <stdint.h>
 
@@ -6,8 +7,29 @@
 
 #include "../examples/sandbox3d/modeling_selection.h"
 
+static void test_numeric_uv_fields(void)
+{
+    sandbox3d_uv_transform_fields fields = {"-2","0.5","450","-3","4","0.125","-0.25"};
+    sandbox3d_uv_transform_values v;
+    HENKA_TEST_ASSERT(sandbox3d_uv_transform_parse(&fields, &v));
+    HENKA_TEST_ASSERT(v.scale.x == -2 && v.scale.y == 0.5f);
+    HENKA_TEST_ASSERT(v.pivot.x == -3 && v.pivot.y == 4);
+    HENKA_TEST_ASSERT(v.offset.x == 0.125f && v.offset.y == -0.25f);
+    HENKA_TEST_ASSERT(v.radians == 1.5707963267948966f);
+    fields = (sandbox3d_uv_transform_fields){"1","1","360","0","0","0","0"};
+    HENKA_TEST_ASSERT(!sandbox3d_uv_transform_parse(&fields, &v));
+    fields = (sandbox3d_uv_transform_fields){"0","1","30","0","0","0","0"};
+    HENKA_TEST_ASSERT(!sandbox3d_uv_transform_parse(&fields, &v));
+    fields = (sandbox3d_uv_transform_fields){"1","1","30","nan","0","0","0"};
+    HENKA_TEST_ASSERT(!sandbox3d_uv_transform_parse(&fields, &v));
+    fields = (sandbox3d_uv_transform_fields){"1","1","30x","0","0","0","0"};
+    HENKA_TEST_ASSERT(!sandbox3d_uv_transform_parse(&fields, &v));
+    HENKA_TEST_ASSERT(v.scale.x == -2 && v.pivot.y == 4);
+}
+
 void henka_test_sandbox3d_modeling_selection(void)
 {
+    test_numeric_uv_fields();
     sandbox3d_modeling_selection_session session;
     sandbox3d_modeling_selection_rect rect;
     const sandbox3d_modeling_selection_candidate candidates[] = {

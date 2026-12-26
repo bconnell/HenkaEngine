@@ -39,7 +39,7 @@ static bool sandbox3d_uv_atlas_hit(const henka_authoring_face* face,henka_vec2 p
     return inside;
 }
 
-static void sandbox3d_uv_atlas_preview_affine(sandbox3d_state* state,
+static void sandbox3d_uv_preview_transform(sandbox3d_state* state, henka_vec2 pivot,
     bool island, henka_vec2 scale, float angle, henka_vec2 translation)
 {
     if (state->modeling_operator.active ||
@@ -49,13 +49,19 @@ static void sandbox3d_uv_atlas_preview_affine(sandbox3d_state* state,
         SANDBOX3D_MODELING_OPERATOR_UV_TRANSFORM);
     if (result == HENKA_SUCCESS)
         result = sandbox3d_modeling_operator_set_uv_affine(&state->modeling_operator,
-            scale, angle, (henka_vec2){0.5f, 0.5f}, translation);
+            scale, angle, pivot, translation);
     if (result == HENKA_SUCCESS)
         result = sandbox3d_modeling_operator_preview(&state->modeling_operator, 0.0f, false, false);
     if (result != HENKA_SUCCESS && state->modeling_operator.active)
         (void)sandbox3d_modeling_operator_cancel(&state->modeling_operator);
     sandbox3d_set_statusf(state, result != HENKA_SUCCESS, false,
         "UV affine preview: %s. Use UV Apply or Cancel.", henka_result_to_string(result));
+}
+
+static void sandbox3d_uv_atlas_preview_affine(sandbox3d_state* state,
+    bool island, henka_vec2 scale, float angle, henka_vec2 translation)
+{
+    sandbox3d_uv_preview_transform(state, (henka_vec2){0.5f, 0.5f}, island, scale, angle, translation);
 }
 
 static void sandbox3d_draw_native_uv_affine_controls(sandbox3d_state* state, henka_ui_rect viewport)
@@ -151,14 +157,6 @@ static void sandbox3d_draw_native_uv_harmonic_control(sandbox3d_state* state,hen
             "Harmonic unwrap: %s. Requires a seam-bounded triangular disk.",
             henka_result_to_string(r));
     }
-}
-
-static bool sandbox3d_uv_atlas_parse_float(const char* text,float* value)
-{
-    char* end=NULL;
-    errno=0;
-    *value=strtof(text,&end);
-    return end!=text && end && *end=='\0' && errno!=ERANGE && isfinite(*value);
 }
 
 static void sandbox3d_uv_atlas_component_mode(sandbox3d_state* state,henka_ui_rect viewport)
@@ -277,6 +275,53 @@ static void sandbox3d_draw_uv_offset_fields(sandbox3d_state* state,henka_ui_rect
     }
 }
 
+static void sandbox3d_draw_uv_numeric(sandbox3d_state* state, henka_ui_rect viewport)
+{
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state, viewport, 28.0f, 1U, &row) &&
+        henka_ui_button(state->ui, "uv_numeric_toggle",
+            (henka_ui_rect){row.x,row.y,row.width,24.0f},
+            state->native_uv_numeric_expanded ? "Numeric Transform (close)" : "Numeric Transform"))
+        state->native_uv_numeric_expanded = !state->native_uv_numeric_expanded;
+    if (!state->native_uv_numeric_expanded) return;
+
+    sandbox3d_uv_transform_fields* f = &state->native_uv_numeric;
+    const bool reset = sandbox3d_details_flow_next_row(state, viewport, 28.0f, 1U, &row) &&
+         henka_ui_button(state->ui, "uv_numeric_reset",
+             (henka_ui_rect){row.x,row.y,row.width,24.0f}, "Reset Values");
+    if (!state->native_uv_numeric_initialized || reset)
+    {
+        *f = (sandbox3d_uv_transform_fields){"1","1","0","0.5","0.5","0","0"};
+        state->native_uv_numeric_initialized = true;
+    }
+    const char* labels[] = {"Scale U","Scale V","Degrees","Pivot U","Pivot V","Offset U","Offset V"};
+    const char* ids[] = {"uv_scale_u","uv_scale_v","uv_degrees","uv_pivot_u","uv_pivot_v",
+        "uv_numeric_offset_u","uv_numeric_offset_v"};
+    char* fields[] = {f->scale_u,f->scale_v,f->degrees,f->pivot_u,f->pivot_v,f->offset_u,f->offset_v};
+    for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); ++i)
+    {
+        if (!sandbox3d_details_flow_next_row(state, viewport, 28.0f, 1U, &row) || row.width < 150) continue;
+        bool changed = false;
+        (void)henka_ui_label(state->ui,row.x,row.y+5,0.8f,labels[i]);
+        (void)henka_ui_text_field(state->ui,ids[i],
+            (henka_ui_rect){row.x+70,row.y,row.width-70,24},fields[i],sizeof(f->scale_u),&changed);
+    }
+    if (!sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) || row.width < 180) return;
+    const float half = (row.width-6)*0.5f;
+    const bool face = henka_ui_button(state->ui,"uv_numeric_face",
+        (henka_ui_rect){row.x,row.y,half,24},"Face Preview");
+    const bool island = henka_ui_button(state->ui,"uv_numeric_island",
+        (henka_ui_rect){row.x+half+6,row.y,half,24},"Island Preview");
+    if (!face && !island) return;
+    sandbox3d_uv_transform_values v;
+    if (!sandbox3d_uv_transform_parse(f,&v))
+    {
+        sandbox3d_set_status(state,true,"Enter finite values, nonzero scales and a change to preview.");
+        return;
+    }
+    sandbox3d_uv_preview_transform(state,v.pivot,island,v.scale,v.radians,v.offset);
+}
+
 static void sandbox3d_draw_uv_face_offsets(sandbox3d_state* state,henka_ui_rect viewport)
 {
     if (state->modeling_operator.active ||
@@ -284,6 +329,8 @@ static void sandbox3d_draw_uv_face_offsets(sandbox3d_state* state,henka_ui_rect 
         sandbox3d_authoring_object_get_selected_component_count(state->authoring_object)!=1U ||
         !henka_authoring_mesh_get_face(sandbox3d_authoring_object_get_mesh(state->authoring_object),
             sandbox3d_authoring_object_get_selected_face(state->authoring_object))) return;
+    sandbox3d_draw_uv_numeric(state,viewport);
+    if (state->native_uv_numeric_expanded) return;
     sandbox3d_draw_uv_offset_fields(state,viewport);
     henka_ui_rect row;
     if (!sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) || row.width<180.0f) return;

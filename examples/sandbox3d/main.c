@@ -43,6 +43,7 @@
 #include "authoring_asset_controller.h"
 #include "authoring_asset_ui.h"
 #include "modeling_operator.h"
+#include "uv_transform_fields.h"
 #include "modeling_selection.h"
 #include "modeling_selection_commands.h"
 #include "modeling_selection_scene.h"
@@ -612,6 +613,9 @@ typedef struct sandbox3d_state
     char native_clip_tick[24];
     char native_clip_move[24];
     bool native_uv_atlas_expanded;
+    bool native_uv_numeric_expanded;
+    bool native_uv_numeric_initialized;
+    sandbox3d_uv_transform_fields native_uv_numeric;
     unsigned int native_uv_component_mode;
     bool native_uv_component_split;
     bool native_uv_component_selected;
