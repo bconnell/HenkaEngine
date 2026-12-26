@@ -83,7 +83,7 @@ static bool sandbox3d_native_modifier_read_form(const sandbox3d_state* state,
         m.offset=axial;
     }
     if (henka_authoring_modifier_uses_smoothing(m.type)) valid=valid && value>=0 && value<=1;
-    if (m.type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) valid=valid && value>0;
+    if (m.type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m.type==HENKA_AUTHORING_MODIFIER_REFINE) valid=valid && value>0;
     if (henka_authoring_modifier_is_boolean(m.type))
     {
         valid=sandbox3d_parse_modifier_vector(state->native_boolean_center,&m.origin) &&
@@ -137,7 +137,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         !preview)
         state->native_modifier_expanded=!state->native_modifier_expanded;
     if (!state->native_modifier_expanded && !preview) return;
-    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify","Box Union","Box Difference","Box Intersection","Loop","Relax"};
+    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify","Box Union","Box Difference","Box Intersection","Loop","Relax","Refine"};
     const char* axes[]={"X","Y","Z"};
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
@@ -165,6 +165,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     {
         const char* label=state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR?"Plane":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_REFINE?"Length":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SOLIDIFY?"Thickness":
             henka_authoring_modifier_uses_smoothing(state->native_modifier_type)?"Smooth":
             "Factor";

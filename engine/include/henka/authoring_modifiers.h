@@ -23,6 +23,7 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION,
     HENKA_AUTHORING_MODIFIER_LOOP,
     HENKA_AUTHORING_MODIFIER_RELAX,
+    HENKA_AUTHORING_MODIFIER_REFINE, /* Split triangle edges longer than amount once. */
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
 

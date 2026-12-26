@@ -191,6 +191,26 @@ static bool test_triangle_modifiers(void)
         CHECK(henka_authoring_mesh_add_face(mesh,ids,3,7,true,&faces[i])==HENKA_SUCCESS);
     }
     henka_authoring_modifier m={0};
+    m.enabled=true;m.type=HENKA_AUTHORING_MODIFIER_REFINE;m.amount=1.8f;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,9,16,8,8));
+    henka_authoring_mesh_destroy(out);
+    m.amount=2;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,5,8,4,4));
+    henka_authoring_mesh_destroy(out);
+    m.amount=1;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,13,28,16,8));
+    henka_authoring_mesh_destroy(out);
+    CHECK(henka_authoring_mesh_set_vertex_position(mesh,v[0],(henka_vec3){0,0,2})==HENKA_SUCCESS);
+    m.amount=2;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,9,20,12,4));
+    henka_authoring_mesh_destroy(out);
+    CHECK(henka_authoring_mesh_set_vertex_position(mesh,v[0],positions[0])==HENKA_SUCCESS);
+    m.amount=0;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)!=HENKA_SUCCESS);
     m.enabled=true;m.type=HENKA_AUTHORING_MODIFIER_LOOP;m.amount=1;
     CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
     CHECK(check_surface(out,13,28,16,8));
@@ -218,6 +238,20 @@ static bool test_triangle_modifiers(void)
     CHECK(henka_authoring_mesh_get_vertex(out,v[0])->position.z==1);
     henka_authoring_mesh_destroy(out);
     CHECK(henka_authoring_mesh_set_edge_hard(mesh,edge,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_vertex_position(mesh,v[0],(henka_vec3){0,0,2})==HENKA_SUCCESS);
+    m.type=HENKA_AUTHORING_MODIFIER_REFINE;m.amount=2;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    size_t inherited=0;
+    for (size_t slot=0;slot<d.max_edges;++slot)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(out,slot,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* e=henka_authoring_mesh_get_edge(out,id);
+        if (e->hard && e->seam) ++inherited;
+    }
+    CHECK(inherited==2);
+    henka_authoring_mesh_destroy(out);
+    CHECK(henka_authoring_mesh_set_vertex_position(mesh,v[0],positions[0])==HENKA_SUCCESS);
     m.type=HENKA_AUTHORING_MODIFIER_LOOP;m.amount=0;
     CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
     size_t marked=0;
