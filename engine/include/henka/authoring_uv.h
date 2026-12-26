@@ -85,7 +85,8 @@ henka_result henka_authoring_mesh_unwrap_auto(
     henka_authoring_mesh* mesh,float padding,henka_authoring_uv_atlas_report* out_report);
 /* Applies scale, then rotation (radians), about pivot, then translation.
  * For an island, the original seam-connected membership is captured before
- * editing. Non-finite inputs and out-of-range results fail atomically. */
+ * editing. Non-finite inputs, out-of-range results, newly collapsed UV
+ * edges and loss or unexpected reversal of nonzero corner turns fail atomically. */
 henka_result henka_authoring_mesh_affine_uv(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id seed_face_id,

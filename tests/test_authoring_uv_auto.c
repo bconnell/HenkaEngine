@@ -141,6 +141,14 @@ static bool test_affine_uv(void)
         0, (henka_vec2){-1, -1}, (henka_vec2){FLT_MAX, FLT_MAX}) == HENKA_ERROR_NUMERIC_RANGE);
     CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], false, (henka_vec2){0, 1},
         0, pivot, (henka_vec2){0, 0}) == HENKA_ERROR_INVALID_ARGUMENT);
+    /* Finite binary32 output can still erase the chart. */
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], true, (henka_vec2){1, 1},
+        0, pivot, (henka_vec2){1e20f, 1e20f}) == HENKA_ERROR_NUMERIC_RANGE);
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], false, (henka_vec2){1e-20f, 1},
+        0, pivot, (henka_vec2){0, 0}) == HENKA_ERROR_NUMERIC_RANGE);
+    /* Identity must remain exact even when the pivot dwarfs the UVs. */
+    CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], true, (henka_vec2){1, 1},
+        0, (henka_vec2){FLT_MAX, -FLT_MAX}, (henka_vec2){0, 0}) == HENKA_SUCCESS);
     for (size_t i = 0U; i < 2U; ++i)
     {
         const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
@@ -156,6 +164,15 @@ static bool test_affine_uv(void)
         CHECK(fabsf(first->uvs[j].x - (1.0f - rotated[0][j].x)) < 1e-6f);
         CHECK(second->uvs[j].x == rotated[1][j].x && second->uvs[j].y == rotated[1][j].y);
     }
+    /* Four quarter turns about zero require only swaps and sign changes. */
+    henka_vec2 before[4];
+    for (size_t j = 0; j < 4U; ++j) before[j] = first->uvs[j];
+    for (size_t i = 0; i < 4U; ++i)
+        CHECK(henka_authoring_mesh_affine_uv(mesh, ids[0], false, (henka_vec2){1, 1},
+            1.5707963267948966f, (henka_vec2){0, 0}, (henka_vec2){0, 0}) == HENKA_SUCCESS);
+    first = henka_authoring_mesh_get_face(mesh, ids[0]);
+    for (size_t j = 0; j < 4U; ++j)
+        CHECK(first->uvs[j].x == before[j].x && first->uvs[j].y == before[j].y);
     CHECK(henka_authoring_mesh_validate(mesh));
     henka_authoring_mesh_destroy(mesh);
     return true;

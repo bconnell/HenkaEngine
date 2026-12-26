@@ -416,6 +416,34 @@ henka_result henka_authoring_mesh_transform_uv_island(
     return result;
 }
 
+static double uv_corner_turn(henka_vec2 a, henka_vec2 b, henka_vec2 c)
+{
+    return ((double)b.x - a.x) * ((double)c.y - a.y) -
+        ((double)b.y - a.y) * ((double)c.x - a.x);
+}
+
+/* Check the rounded storage, allowing preexisting coincident corners and
+ * collinear runs. A reflection must reverse every nonzero local turn. */
+static bool uv_affine_preserves_corners(const henka_authoring_face* source,
+    const henka_authoring_face* target, bool reflected)
+{
+    const size_t count = source->corner_count;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t j = (i + 1U) % count;
+        const size_t k = (j + 1U) % count;
+        const henka_vec2* a = source->uvs;
+        const henka_vec2* b = target->uvs;
+        if ((a[i].x != a[j].x || a[i].y != a[j].y) &&
+            b[i].x == b[j].x && b[i].y == b[j].y) return false;
+        const double before = uv_corner_turn(a[i], a[j], a[k]);
+        const double after = uv_corner_turn(b[i], b[j], b[k]);
+        if (before != 0.0 && (after == 0.0 ||
+            (((before < 0.0) != (after < 0.0)) != reflected))) return false;
+    }
+    return true;
+}
+
 henka_result henka_authoring_mesh_affine_uv(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id seed_face_id,
@@ -447,8 +475,23 @@ henka_result henka_authoring_mesh_affine_uv(
         }
         ids = island;
     }
-    cosine = cos((double)radians);
-    sine = sin((double)radians);
+    /* Match only exact binary32 representations of cardinal angles. */
+    const float quarter = 1.5707963267948966f;
+    if (fabsf(radians) == quarter)
+    {
+        cosine = 0.0;
+        sine = copysign(1.0, radians);
+    }
+    else if (fabsf(radians) == 2.0f * quarter)
+    {
+        cosine = -1.0;
+        sine = 0.0;
+    }
+    else
+    {
+        cosine = cos((double)radians);
+        sine = sin((double)radians);
+    }
     result = henka_authoring_mesh_clone(mesh, &candidate);
     for (size_t i = 0U; i < count && result == HENKA_SUCCESS; ++i)
     {
@@ -462,8 +505,12 @@ henka_result henka_authoring_mesh_affine_uv(
         {
             const double x = ((double)face->uvs[j].x - pivot.x) * scale.x;
             const double y = ((double)face->uvs[j].y - pivot.y) * scale.y;
-            const double u = cosine * x - sine * y + pivot.x + translation.x;
-            const double v = sine * x + cosine * y + pivot.y + translation.y;
+            const double u = radians == 0.0f && scale.x == 1.0f
+                ? (double)face->uvs[j].x + translation.x
+                : cosine * x - sine * y + pivot.x + translation.x;
+            const double v = radians == 0.0f && scale.y == 1.0f
+                ? (double)face->uvs[j].y + translation.y
+                : sine * x + cosine * y + pivot.y + translation.y;
             if (!isfinite(u) || !isfinite(v) || fabs(u) > FLT_MAX || fabs(v) > FLT_MAX)
             {
                 result = HENKA_ERROR_NUMERIC_RANGE;
@@ -475,6 +522,11 @@ henka_result henka_authoring_mesh_affine_uv(
             {
                 break;
             }
+        }
+        if (result == HENKA_SUCCESS && !uv_affine_preserves_corners(face,
+            henka_authoring_mesh_get_face(candidate, ids[i]), (scale.x < 0) != (scale.y < 0)))
+        {
+            result = HENKA_ERROR_NUMERIC_RANGE;
         }
     }
     if (result == HENKA_SUCCESS)
