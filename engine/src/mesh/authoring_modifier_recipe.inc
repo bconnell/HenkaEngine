@@ -21,7 +21,7 @@ bool henka_authoring_modifier_recipe_validate(const henka_authoring_modifier_rec
             !modifier_finite(m->origin) || !modifier_finite(m->offset) || !isfinite(m->amount) ||
             m->copies>HENKA_AUTHORING_MAX_ARRAY_COPIES ||
             (m->enabled && !modifier_valid(m))) return false;
-        if (m->enabled && m->type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION &&
+        if (m->enabled && henka_authoring_modifier_is_boolean(m->type) &&
             (!(m->offset.x>0) || !(m->offset.y>0) || !(m->offset.z>0))) return false;
     }
     return true;

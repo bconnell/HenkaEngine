@@ -21,8 +21,22 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION,
     HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE,
     HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION,
+    HENKA_AUTHORING_MODIFIER_LOOP,
+    HENKA_AUTHORING_MODIFIER_RELAX,
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
+
+static inline bool henka_authoring_modifier_is_boolean(henka_authoring_modifier_type type)
+{
+    return type >= HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION &&
+        type <= HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION;
+}
+
+static inline bool henka_authoring_modifier_uses_smoothing(henka_authoring_modifier_type type)
+{
+    return type == HENKA_AUTHORING_MODIFIER_SUBDIVISION ||
+        type == HENKA_AUTHORING_MODIFIER_LOOP || type == HENKA_AUTHORING_MODIFIER_RELAX;
+}
 
 typedef enum henka_authoring_modifier_axis
 {
@@ -47,6 +61,9 @@ typedef struct henka_authoring_modifier
      * Bend and shear use the next cyclic coordinate as the bend/shear
      * direction. Nonlinear results must be triangles or planar, strictly convex polygons.
      * Subdivision: one Catmull-Clark level, smoothing [0,1].
+     * Loop: one triangular refinement level, smoothing [0,1].
+     * Relax: one simultaneous neighbor blend [0,1] on triangle meshes,
+     * pinning boundaries, hard edges and explicit seams.
      * Solidify: positive thickness of a coplanar open manifold sheet.
      * Triangulate ignores amount. */
     float amount;

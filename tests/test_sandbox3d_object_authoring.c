@@ -6291,6 +6291,21 @@ static void henka_test_sandbox3d_modifier_stack_preview(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
         engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
     const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    henka_authoring_modifier refine[3]={0};
+    refine[0].type=HENKA_AUTHORING_MODIFIER_TRIANGULATE;
+    refine[1].type=HENKA_AUTHORING_MODIFIER_LOOP;
+    refine[2].type=HENKA_AUTHORING_MODIFIER_RELAX;
+    refine[2].amount=0.25f;
+    for (size_t i=0;i<3;++i) refine[i].enabled=true;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(object,refine,3,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(
+        sandbox3d_authoring_object_get_display_mesh(object)).faces==48U);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==6U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_refresh_modifier_preview(object,refine+1,2,NULL)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(
+        sandbox3d_authoring_object_get_display_mesh(object)).faces==48U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==revision);
     henka_authoring_modifier stack[2]={0};
     stack[0].type=HENKA_AUTHORING_MODIFIER_ARRAY;
     stack[0].enabled=true;stack[0].copies=3;stack[0].offset.x=3;

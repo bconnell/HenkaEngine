@@ -174,6 +174,93 @@ static bool check_surface(const henka_authoring_mesh* mesh,size_t v,size_t e,siz
     return true;
 }
 
+static bool test_triangle_modifiers(void)
+{
+    const henka_authoring_mesh_desc d={128,256,128,3};
+    henka_authoring_mesh *mesh=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 positions[5]={{0,0,1},{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
+    henka_authoring_vertex_id v[5];
+    henka_authoring_face_id faces[4];
+    for (size_t i=0;i<5;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,positions[i],
+            (henka_vec2){positions[i].x,positions[i].y},7,&v[i])==HENKA_SUCCESS);
+    for (size_t i=0;i<4;++i)
+    {
+        const henka_authoring_vertex_id ids[3]={v[0],v[i+1],v[1+(i+1)%4]};
+        CHECK(henka_authoring_mesh_add_face(mesh,ids,3,7,true,&faces[i])==HENKA_SUCCESS);
+    }
+    henka_authoring_modifier m={0};
+    m.enabled=true;m.type=HENKA_AUTHORING_MODIFIER_LOOP;m.amount=1;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,13,28,16,8));
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(out,v[0])->position.z-0.515625f)<1e-6f);
+    CHECK(henka_authoring_mesh_get_vertex(out,v[1])->position.x==-0.75f);
+    size_t odd=0;
+    for (size_t i=0;i<d.max_vertices;++i)
+    {
+        henka_authoring_vertex_id id;
+        if (henka_authoring_mesh_get_vertex_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        if (fabsf(henka_authoring_mesh_get_vertex(out,id)->position.z-0.375f)<1e-6f) ++odd;
+    }
+    CHECK(odd==4);
+    henka_authoring_mesh_destroy(out);
+    m.type=HENKA_AUTHORING_MODIFIER_RELAX;m.amount=0.25f;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,5,8,4,4));
+    CHECK(henka_authoring_mesh_get_vertex(out,v[0])->position.z==0.75f);
+    CHECK(henka_authoring_mesh_get_vertex(out,v[1])->position.x==-1);
+    CHECK(henka_authoring_mesh_get_face(out,faces[0])->material_region==7);
+    henka_authoring_mesh_destroy(out);
+    const henka_authoring_edge_id edge=henka_authoring_mesh_get_face(mesh,faces[0])->edges[0];
+    CHECK(henka_authoring_mesh_set_edge_seam(mesh,edge,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_get_vertex(out,v[0])->position.z==1);
+    henka_authoring_mesh_destroy(out);
+    CHECK(henka_authoring_mesh_set_edge_hard(mesh,edge,true)==HENKA_SUCCESS);
+    m.type=HENKA_AUTHORING_MODIFIER_LOOP;m.amount=0;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_SUCCESS);
+    size_t marked=0;
+    for (size_t i=0;i<d.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* e=henka_authoring_mesh_get_edge(out,id);
+        if (e->hard && e->seam) ++marked;
+    }
+    CHECK(marked==2);
+    for (size_t i=0;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(out,id);
+        CHECK(f->corner_count==3 && f->smooth && f->material_region==7);
+        for (size_t j=0;j<3;++j)
+        {
+            const henka_vec3 p=henka_authoring_mesh_get_vertex(out,f->vertices[j])->position;
+            CHECK(f->uvs[j].x==p.x && f->uvs[j].y==p.y);
+        }
+    }
+    henka_authoring_mesh_destroy(out);
+    m.amount=1.1f;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    CHECK(henka_authoring_mesh_get_vertex(mesh,v[0])->position.z==1);
+    henka_authoring_mesh_destroy(mesh);
+    const henka_authoring_mesh_desc box={32,80,48,4};
+    CHECK(henka_authoring_mesh_create_box(&box,2,2,2,&mesh)==HENKA_SUCCESS);
+    m.amount=0;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,&m,1,&out,NULL)==HENKA_ERROR_INVALID_ARGUMENT && !out);
+    henka_authoring_modifier stack[3]={m,m,m};
+    stack[0].type=HENKA_AUTHORING_MODIFIER_TRIANGULATE;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,stack,2,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,26,72,48,0));
+    henka_authoring_mesh_destroy(out);
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,stack,3,&out,NULL)==HENKA_ERROR_LIMIT && !out);
+    CHECK(check_surface(mesh,8,12,6,0));
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 static bool test_subdivision(void)
 {
     const henka_authoring_mesh_desc d={128U,256U,128U,8U};
@@ -365,6 +452,14 @@ static bool test_recipe(void)
     CHECK(henka_authoring_modifier_recipe_read_settings(settings,"part.0.modifiers",&loaded)==HENKA_ERROR_ASSET_SOURCE);
     CHECK(loaded.count==3 && loaded.items[1].amount==0.25f);
     CHECK(henka_authoring_modifier_recipe_read_settings(settings,"missing",&loaded)==HENKA_ERROR_ASSET_SOURCE);
+    recipe.items[1].type=HENKA_AUTHORING_MODIFIER_LOOP;
+    recipe.items[2].type=HENKA_AUTHORING_MODIFIER_RELAX;
+    recipe.items[2].amount=0.5f;
+    recipe.items[2].enabled=true;
+    CHECK(henka_authoring_modifier_recipe_write_settings(&recipe,settings,"mesh.stack")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"mesh.stack",&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.items[1].type==HENKA_AUTHORING_MODIFIER_LOOP && loaded.items[1].amount==0.25f);
+    CHECK(loaded.items[2].type==HENKA_AUTHORING_MODIFIER_RELAX && loaded.items[2].amount==0.5f);
     recipe.items[0].offset.x=0;
     CHECK(!henka_authoring_modifier_recipe_validate(&recipe));
     henka_settings_destroy(settings);
@@ -409,5 +504,5 @@ static bool test_recipe_edits(void)
 int main(void)
 {
     return test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
-        test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
+        test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }
