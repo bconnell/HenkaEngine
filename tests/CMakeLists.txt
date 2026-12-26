@@ -93,6 +93,12 @@ target_link_libraries(henka_system_integrity_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_system_integrity_tests)
 add_test(NAME henka_system_integrity_tests COMMAND henka_system_integrity_tests)
 
+# Standalone independent oracles for shared allocation, path and size contracts.
+add_executable(henka_contract_boundary_tests test_contract_boundaries.c)
+target_link_libraries(henka_contract_boundary_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_contract_boundary_tests)
+add_test(NAME henka_contract_boundary_tests COMMAND henka_contract_boundary_tests)
+
 add_executable(henka_resource_tests test_resources.c)
 target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_resource_tests)
@@ -310,6 +316,11 @@ target_link_libraries(henka_script_asset_tests
 henka_enable_project_warnings(henka_script_asset_tests)
 
 add_test(NAME henka_script_asset_tests COMMAND henka_script_asset_tests)
+add_executable(henka_script_save_contract_tests test_script_save_contract.c)
+target_link_libraries(henka_script_save_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_script_save_contract_tests)
+add_test(NAME henka_script_save_contract_tests COMMAND henka_script_save_contract_tests)
+
 
 add_executable(henka_script_source_tests
     test_script_source.c
@@ -1299,6 +1310,10 @@ target_link_libraries(henka_network_tests
 henka_enable_project_warnings(henka_network_tests)
 
 add_test(NAME henka_network_tests COMMAND henka_network_tests)
+add_executable(henka_network_codec_contract_tests test_network_codec_contract.c)
+target_link_libraries(henka_network_codec_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_network_codec_contract_tests)
+add_test(NAME henka_network_codec_contract_tests COMMAND henka_network_codec_contract_tests)
 endif()
 
 if(HENKA_BUILD_CLIENT)

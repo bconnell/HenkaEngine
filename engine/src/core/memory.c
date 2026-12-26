@@ -173,10 +173,14 @@ void* henka_malloc(size_t size)
 void* henka_calloc(size_t count, size_t size)
 {
     void* pointer;
-    const size_t requested_bytes =
-        size != 0U && count > SIZE_MAX / size ? SIZE_MAX : count * size;
+    /* Reject an unrepresentable allocation before the allocator or test
+     * budget can observe a wrapped byte count. */
+    if (size != 0U && count > SIZE_MAX / size)
+    {
+        return NULL;
+    }
 
-    if (henka_memory_test_should_fail(requested_bytes))
+    if (henka_memory_test_should_fail(count * size))
     {
         return NULL;
     }
@@ -194,7 +198,15 @@ void* henka_realloc(void* pointer, size_t size)
 {
     void* resized;
 
-    if (size > 0U && henka_memory_test_should_fail(size))
+    /* Do not delegate zero-size behavior to the C implementation. In
+     * particular, realloc(NULL, 0) may otherwise return an untracked block. */
+    if (size == 0U)
+    {
+        henka_free(pointer);
+        return NULL;
+    }
+
+    if (henka_memory_test_should_fail(size))
     {
         return NULL;
     }
@@ -202,18 +214,11 @@ void* henka_realloc(void* pointer, size_t size)
     if (pointer == NULL)
     {
         resized = realloc(NULL, size);
-        if (resized != NULL && size > 0U)
+        if (resized != NULL)
         {
             henka_memory_increment_allocation_count();
         }
         return resized;
-    }
-
-    if (size == 0U)
-    {
-        free(pointer);
-        henka_memory_decrement_allocation_count();
-        return NULL;
     }
 
     resized = realloc(pointer, size);

@@ -112,7 +112,8 @@ typedef struct henka_world2d_config {
 } henka_world2d_config;
 /* World and scratch must be distinct, nonoverlapping caller-owned objects.
  * Zero initialization creates an empty world. Body IDs are sorted unique;
- * joint endpoints must exist. The committed world is unchanged on failure,
+ * joint endpoints must exist and event history must be canonical, as checked
+ * by henka_world2d_validate. The committed world is unchanged on failure,
  * including contacts/events and tick. Scratch is unspecified on failure.
  * Fixed time, conservative bounded CCD and sequential contact constraints;
  * returns LIMIT on exhausted impact/rotation/constraint budgets. */

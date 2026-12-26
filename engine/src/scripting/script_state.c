@@ -8,28 +8,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef _WIN32
-#include <io.h>
-#include <windows.h>
-#else
-#include <stdatomic.h>
-#include <unistd.h>
-#endif
 
 #include <henka/memory.h>
 #include <henka/persistence.h>
+#include "../core/persistence_stream.h"
 
 #define HENKA_SCRIPT_STATE_MAGIC UINT32_C(0x31534B48)
 #define HENKA_SCRIPT_STATE_HEADER_BYTES 16U
 #define HENKA_SCRIPT_STATE_RECORD_BYTES 40U
-#define HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY 96U
-
-#ifdef _WIN32
-static volatile LONG g_henka_script_state_save_sequence = 0L;
-#else
-static atomic_uint g_henka_script_state_save_sequence = 0U;
-#endif
-
 typedef struct henka_script_state_entry
 {
     henka_script_state_identity identity;
@@ -429,95 +415,17 @@ static henka_result henka_script_state_resolve_path(
     return henka_path_resolve_confined(project_root, relative_path, out_path);
 }
 
-static uint32_t henka_script_state_next_save_sequence(void)
+typedef struct henka_script_state_write_context
 {
-#ifdef _WIN32
-    return (uint32_t)InterlockedIncrement(&g_henka_script_state_save_sequence);
-#else
-    return atomic_fetch_add_explicit(
-        &g_henka_script_state_save_sequence,
-        1U,
-        memory_order_relaxed) + 1U;
-#endif
-}
+    const unsigned char* bytes;
+    size_t size;
+} henka_script_state_write_context;
 
-static henka_result henka_script_state_make_temporary_path(
-    const char* path,
-    char** out_temporary_path)
+static henka_result henka_script_state_write_stream(FILE* file, const void* context)
 {
-    const size_t path_length = path == NULL ? 0U : strlen(path);
-    char* temporary_path;
-    int written;
-
-    if (path == NULL || path_length > SIZE_MAX - HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY ||
-        out_temporary_path == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    temporary_path = (char*)henka_malloc(
-        path_length + HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY);
-    if (temporary_path == NULL)
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-#ifdef _WIN32
-    written = _snprintf_s(
-        temporary_path,
-        path_length + HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY,
-        _TRUNCATE,
-        "%s.tmp.%lu.%lu.%lu",
-        path,
-        (unsigned long)GetCurrentProcessId(),
-        (unsigned long)GetCurrentThreadId(),
-        (unsigned long)henka_script_state_next_save_sequence());
-#else
-    written = snprintf(
-        temporary_path,
-        path_length + HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY,
-        "%s.tmp.%ld.%lu",
-        path,
-        (long)getpid(),
-        (unsigned long)henka_script_state_next_save_sequence());
-#endif
-    if (written < 0 ||
-        (size_t)written >= path_length + HENKA_SCRIPT_STATE_TEMP_PATH_CAPACITY)
-    {
-        henka_free(temporary_path);
-        return HENKA_ERROR_LIMIT;
-    }
-    *out_temporary_path = temporary_path;
-    return HENKA_SUCCESS;
-}
-
-static henka_result henka_script_state_flush_file(FILE* file)
-{
-    if (file == NULL || fflush(file) != 0)
-    {
-        return HENKA_ERROR_UNKNOWN;
-    }
-#ifdef _WIN32
-    return _commit(_fileno(file)) == 0 ? HENKA_SUCCESS : HENKA_ERROR_UNKNOWN;
-#else
-    return fsync(fileno(file)) == 0 ? HENKA_SUCCESS : HENKA_ERROR_UNKNOWN;
-#endif
-}
-
-static henka_result henka_script_state_replace_file(
-    const char* temporary_path,
-    const char* destination_path)
-{
-#ifdef _WIN32
-    return MoveFileExA(
-        temporary_path,
-        destination_path,
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-        ? HENKA_SUCCESS
-        : HENKA_ERROR_UNKNOWN;
-#else
-    return rename(temporary_path, destination_path) == 0
-        ? HENKA_SUCCESS
-        : HENKA_ERROR_UNKNOWN;
-#endif
+    const henka_script_state_write_context* data = context;
+    return fwrite(data->bytes, 1U, data->size, file) == data->size
+        ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
 henka_result henka_script_state_store_save_file(
@@ -527,8 +435,6 @@ henka_result henka_script_state_store_save_file(
 {
     unsigned char buffer[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
     char* path = NULL;
-    char* temporary_path = NULL;
-    FILE* file = NULL;
     size_t size;
     size_t index;
     henka_result result;
@@ -566,47 +472,8 @@ henka_result henka_script_state_store_save_file(
                 index * HENKA_SCRIPT_STATE_RECORD_BYTES,
             &store->entries[index]);
     }
-    result = henka_script_state_make_temporary_path(path, &temporary_path);
-    if (result != HENKA_SUCCESS)
-    {
-        henka_free(path);
-        return result;
-    }
-    result = henka_path_ensure_parent_directory(path);
-    if (result == HENKA_SUCCESS)
-    {
-#ifdef _WIN32
-        if (fopen_s(&file, temporary_path, "wb") != 0)
-        {
-            file = NULL;
-        }
-#else
-        file = fopen(temporary_path, "wb");
-#endif
-        result = file == NULL ? HENKA_ERROR_UNKNOWN : HENKA_SUCCESS;
-    }
-    if (result == HENKA_SUCCESS &&
-        fwrite(buffer, 1U, size, file) != size)
-    {
-        result = HENKA_ERROR_UNKNOWN;
-    }
-    if (file != NULL && result == HENKA_SUCCESS)
-    {
-        result = henka_script_state_flush_file(file);
-    }
-    if (file != NULL && fclose(file) != 0 && result == HENKA_SUCCESS)
-    {
-        result = HENKA_ERROR_UNKNOWN;
-    }
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_script_state_replace_file(temporary_path, path);
-    }
-    if (result != HENKA_SUCCESS)
-    {
-        (void)remove(temporary_path);
-    }
-    henka_free(temporary_path);
+    const henka_script_state_write_context data = {buffer, size};
+    result = henka_persistence_write_atomic_stream(path, henka_script_state_write_stream, &data);
     henka_free(path);
     return result;
 }

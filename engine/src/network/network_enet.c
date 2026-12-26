@@ -364,9 +364,9 @@ henka_result henka_network_transport_poll(
                 return HENKA_ERROR_INVALID_ARGUMENT;
             }
             memcpy(transport->receive_buffer, event.packet->data, event.packet->dataLength);
-            if (henka_network_message_decode(
+            if (henka_network_message_decode_transport(
                     transport->receive_buffer,
-                    event.packet->dataLength,
+                    event.packet->dataLength, event.channelID,
                     &message) != HENKA_SUCCESS)
             {
                 ++transport->diagnostics.malformed_packet_count;
@@ -463,6 +463,14 @@ henka_result henka_network_transport_broadcast(
     henka_result result = HENKA_SUCCESS;
     if (transport == NULL || !transport->server_mode)
     {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    /* Validate even if the recipient set is empty. */
+    if (!henka_network_message_channel_is_valid(channel, type) ||
+        (payload == NULL && payload_size != 0U) ||
+        !henka_network_message_payload_is_valid(type, payload_size))
+    {
+        ++transport->diagnostics.rejected_send_count;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     for (index = 0U; index < transport->peer_capacity; ++index)

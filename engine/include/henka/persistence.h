@@ -16,15 +16,19 @@ typedef struct henka_settings_int_update
     int value;
 } henka_settings_int_update;
 
-/* Generic joining preserves absolute inputs for trusted callers. */
+/* Generic joining preserves absolute inputs and absolute base roots.
+ * Success returns a caller-owned path; allocation failure returns NULL. */
 henka_result henka_path_resolve(const char* base_path, const char* relative_path, char** out_path);
 
 /*
  * Confined resolution accepts only safe relative segments and normalizes
  * separators to '/'. It rejects absolute paths, traversal, reserved device
  * names, control characters, and invalid Windows path characters.
+ * This is lexical confinement, not a filesystem sandbox: callers must trust
+ * the root and enforce any required symlink/reparse-point policy separately.
  */
 henka_result henka_path_resolve_confined(const char* base_path, const char* relative_path, char** out_path);
+/* Preserves a filesystem root as the parent of its direct children. */
 henka_result henka_path_parent_directory(const char* path, char** out_parent_directory);
 /* Creates the parent directory tree when a path has one. */
 henka_result henka_path_ensure_parent_directory(const char* path);

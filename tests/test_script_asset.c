@@ -275,10 +275,8 @@ static void test_source_save_propagates_temporary_path_errors(void)
     assert(henka_script_source_set_text(
                document, source, strlen(source)) == HENKA_SUCCESS);
 
-    /* Destination path, temporary-name, and temporary-resolution setup use
-     * four allocations. The fifth allocation is the resolved temporary path;
-     * its failure must remain an allocation error instead of being masked as
-     * a generic source-write failure. */
+    /* A failure during the shared atomic writer setup must remain an
+     * allocation error rather than a generic source-write failure. */
     henka_memory_test_fail_after(4U);
     result = henka_script_asset_save_source_document(
         ".", "test_tmp/error_propagation.lua", document);
