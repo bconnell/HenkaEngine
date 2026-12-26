@@ -44,6 +44,7 @@
 #include "authoring_asset_ui.h"
 #include "modeling_operator.h"
 #include "uv_transform_fields.h"
+#include "uv_drag.h"
 #include "modeling_selection.h"
 #include "modeling_selection_commands.h"
 #include "modeling_selection_scene.h"
@@ -612,6 +613,8 @@ typedef struct sandbox3d_state
     char native_clip_duration[24];
     char native_clip_tick[24];
     char native_clip_move[24];
+    sandbox3d_uv_drag uv_drag;
+    bool uv_drag_island;
     bool native_uv_atlas_expanded;
     bool native_uv_numeric_expanded;
     bool native_uv_numeric_initialized;
@@ -5009,11 +5012,9 @@ static henka_result sandbox3d_resolve_authoring_export_path(
     const sandbox3d_state* state,
     henka_entity entity,
     char** out_path);
-static henka_result sandbox3d_resolve_authoring_obj_export_path(
-    henka_engine* engine,
-    const sandbox3d_state* state,
-    henka_entity entity,
-    char** out_path);
+static henka_result sandbox3d_resolve_authoring_geometry_path(
+    henka_engine* engine, const sandbox3d_state* state, henka_entity entity,
+    const char* suffix, char** out_path);
 
 static henka_result sandbox3d_save_showcase_provenance(
     const sandbox3d_state* state,
@@ -5240,18 +5241,21 @@ static void sandbox3d_draw_native_authoring_project_controls(
         }
     }
 
-    if (!sandbox3d_details_flow_next_row(
+    henka_ui_rect binary_row = {0};
+    const bool show_source = sandbox3d_details_flow_next_row(
             state,
             panel_bounds,
             24.0f,
             1U,
-            &export_row))
+            &export_row);
+    const bool show_binary = sandbox3d_details_flow_next_row(state,panel_bounds,24.0f,1U,&binary_row);
+    if (!show_source)
     {
         state->native_authoring_export_control_reported = false;
         state->native_authoring_export_control_reported_y = 0.0f;
-        return;
+        if (!show_binary) return;
     }
-    if (!state->native_authoring_export_control_reported ||
+    else if (!state->native_authoring_export_control_reported ||
         fabsf(state->native_authoring_export_control_reported_y - export_row.y) > 0.5f)
     {
         printf(
@@ -5266,7 +5270,7 @@ static void sandbox3d_draw_native_authoring_project_controls(
     }
     {
         const float export_gap = 8.0f;
-        const float export_width = (export_row.width - export_gap) * 0.5f;
+        const float export_width = show_source ? (export_row.width - export_gap) * 0.5f : 0.0f;
         const bool export_hams_requested = export_width >= 96.0f && henka_ui_button(
             state->ui,
             "authoring_export_source",
@@ -5308,34 +5312,35 @@ static void sandbox3d_draw_native_authoring_project_controls(
                     : "Authoring HAMS export failed; the current source was retained.");
             henka_free(export_path);
         }
-        if (export_obj_requested)
+        bool ply = false, stl = false;
+        if (show_binary &&
+            binary_row.width >= 200.0f)
         {
+            const float width = (binary_row.width - export_gap) * 0.5f;
+            ply = henka_ui_button(state->ui, "authoring_export_ply",
+                (henka_ui_rect){binary_row.x,binary_row.y,width,24.0f}, "Export PLY");
+            stl = henka_ui_button(state->ui, "authoring_export_stl",
+                (henka_ui_rect){binary_row.x+width+export_gap,binary_row.y,width,24.0f}, "Export STL");
+        }
+        if (export_obj_requested || ply || stl)
+        {
+            const char* format = ply ? "PLY" : stl ? "STL" : "OBJ";
             char* export_path = NULL;
-            henka_result export_result = sandbox3d_resolve_authoring_obj_export_path(
-                engine,
-                state,
-                entity,
-                &export_path);
+            henka_result export_result = sandbox3d_resolve_authoring_geometry_path(
+                engine, state, entity, ply ? ".ply" : stl ? ".stl" : ".obj", &export_path);
             if (export_result == HENKA_SUCCESS)
             {
-                export_result = sandbox3d_authoring_object_save_obj(
-                    state->authoring_object,
-                    export_path);
+                const henka_authoring_mesh* mesh=sandbox3d_authoring_object_get_mesh(state->authoring_object);
+                if (ply) export_result=henka_authoring_mesh_save_ply(mesh,export_path);
+                else if (stl) export_result=henka_authoring_mesh_save_stl(mesh,export_path);
+                else export_result=sandbox3d_authoring_object_save_obj(state->authoring_object,export_path);
             }
-            printf(
-                "Native authoring OBJ export: name=%s path=%s result=%s source_state=%s.\n",
-                display_name,
-                export_path != NULL ? export_path : "(unresolved)",
-                henka_result_to_string(export_result),
-                sandbox3d_showcase_provenance(state, entity));
+            printf("Native authoring %s export: name=%s path=%s result=%s source_state=%s.\n",
+                format, display_name, export_path ? export_path : "(unresolved)",
+                henka_result_to_string(export_result), sandbox3d_showcase_provenance(state, entity));
             fflush(stdout);
-            sandbox3d_set_statusf(
-                state,
-                export_result != HENKA_SUCCESS,
-                false,
-                export_result == HENKA_SUCCESS
-                    ? "Authoring OBJ exported through the visible editor workflow."
-                    : "Authoring OBJ export failed; the current source was retained.");
+            sandbox3d_set_statusf(state, export_result != HENKA_SUCCESS, false,
+                "Committed mesh %s export: %s",format,henka_result_to_string(export_result));
             henka_free(export_path);
         }
     }
@@ -13112,11 +13117,9 @@ static henka_result sandbox3d_resolve_authoring_export_path(
         out_path);
 }
 
-static henka_result sandbox3d_resolve_authoring_obj_export_path(
-    henka_engine* engine,
-    const sandbox3d_state* state,
-    henka_entity entity,
-    char** out_path)
+static henka_result sandbox3d_resolve_authoring_geometry_path(
+    henka_engine* engine, const sandbox3d_state* state, henka_entity entity,
+    const char* suffix, char** out_path)
 {
     char* path = NULL;
     char* extension;
@@ -13139,7 +13142,7 @@ static henka_result sandbox3d_resolve_authoring_obj_export_path(
         henka_free(path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
-    memcpy(extension, ".obj", sizeof(".obj"));
+    memcpy(extension, suffix, sizeof(".obj"));
     *out_path = path;
     return HENKA_SUCCESS;
 }

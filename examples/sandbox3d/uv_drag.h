@@ -1,0 +1,59 @@
+#ifndef SANDBOX3D_UV_DRAG_H
+#define SANDBOX3D_UV_DRAG_H
+
+#include <henka/authoring_mesh.h>
+#include <henka/ui.h>
+#include <stdint.h>
+#include <math.h>
+
+typedef struct sandbox3d_uv_drag
+{
+    bool captured;
+    uint64_t frame, owner, revision;
+    unsigned int mode;
+    bool split, island;
+    henka_authoring_face_id selected, hit;
+    size_t corner;
+    henka_ui_rect rect;
+    henka_vec2 start;
+} sandbox3d_uv_drag;
+
+typedef enum sandbox3d_uv_gesture
+{
+    SANDBOX3D_UV_IDLE,
+    SANDBOX3D_UV_GUIDE,
+    SANDBOX3D_UV_PICK,
+    SANDBOX3D_UV_MOVE
+} sandbox3d_uv_gesture;
+
+/* Never recompute the target from the release point. Any gap in capture,
+ * layout change or source revision change invalidates the original hit. */
+static inline sandbox3d_uv_gesture sandbox3d_uv_drag_step(sandbox3d_uv_drag* drag,
+    sandbox3d_uv_drag now, henka_ui_interaction_state input, bool inside, henka_vec2* delta)
+{
+    *delta=(henka_vec2){0,0};
+    if (input.pressed)
+    {
+        *drag=now;
+        drag->captured=inside && now.hit!=HENKA_AUTHORING_INVALID_ID;
+    }
+    if (!drag->captured || !input.active || !inside || !isfinite(now.start.x) ||
+        !isfinite(now.start.y) || !(now.rect.width>0 && now.rect.height>0) ||
+        (!input.pressed && (now.frame<=drag->frame || now.frame-drag->frame!=1U)) ||
+        now.owner!=drag->owner || now.revision!=drag->revision || now.selected!=drag->selected ||
+        now.mode!=drag->mode || now.split!=drag->split || now.island!=drag->island ||
+        now.rect.x!=drag->rect.x || now.rect.y!=drag->rect.y ||
+        now.rect.width!=drag->rect.width || now.rect.height!=drag->rect.height)
+    {
+        drag->captured=false;
+        return SANDBOX3D_UV_IDLE;
+    }
+    drag->frame=now.frame;
+    const float dx=now.start.x-drag->start.x, dy=now.start.y-drag->start.y;
+    const bool moved=dx*dx+dy*dy>=9.0f;
+    if (moved) *delta=(henka_vec2){dx/now.rect.width,-dy/now.rect.height};
+    if (!input.released) return moved ? SANDBOX3D_UV_GUIDE : SANDBOX3D_UV_IDLE;
+    drag->captured=false;
+    return moved ? SANDBOX3D_UV_MOVE : SANDBOX3D_UV_PICK;
+}
+#endif

@@ -1,4 +1,5 @@
 #include "test_suite.h"
+#include "../examples/sandbox3d/uv_drag.h"
 #include "../examples/sandbox3d/uv_transform_fields.h"
 
 #include <stdint.h>
@@ -6,6 +7,58 @@
 #include <henka/authoring_mesh.h>
 
 #include "../examples/sandbox3d/modeling_selection.h"
+
+static void test_uv_drag(void)
+{
+    const henka_ui_interaction_state press={.pressed=true,.active=true,.held=true};
+    const henka_ui_interaction_state hold={.held=true,.active=true};
+    const henka_ui_interaction_state release={.released=true,.active=true};
+    const sandbox3d_uv_drag start={.frame=10,.owner=4,.revision=5,.selected=1,.hit=9,.corner=3,
+        .rect={0,0,160,160},.start={20,80}};
+    sandbox3d_uv_drag drag={0}, now=start;
+    henka_vec2 delta;
+    for (unsigned int mode=0;mode<4;++mode)
+    {
+        now=start;
+        now.mode=mode<3?mode:0;
+        now.island=mode==3;
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,press,true,&delta)==SANDBOX3D_UV_IDLE);
+        ++now.frame;
+        now.start=(henka_vec2){60,60};
+        now.hit=HENKA_AUTHORING_INVALID_ID;
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,hold,true,&delta)==SANDBOX3D_UV_GUIDE);
+        HENKA_TEST_ASSERT(delta.x==0.25f && delta.y==0.125f);
+        ++now.frame;
+        now.start.y=120;
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,true,&delta)==SANDBOX3D_UV_MOVE);
+        HENKA_TEST_ASSERT(delta.x==0.25f && delta.y==-0.25f);
+        HENKA_TEST_ASSERT(!drag.captured && drag.hit==9 && drag.corner==3);
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,true,&delta)==SANDBOX3D_UV_IDLE);
+    }
+    for (size_t i=0;i<10;++i)
+    {
+        now=start;
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,press,true,&delta)==SANDBOX3D_UV_IDLE);
+        ++now.frame;
+        now.start.x+=20;
+        if (i==0) ++now.frame;
+        if (i==1) ++now.owner;
+        if (i==2) ++now.revision;
+        if (i==3) ++now.mode;
+        if (i==4) now.rect.y+=10;
+        if (i==5) now.split=true;
+        if (i==6) now.island=true;
+        if (i==7) ++now.selected;
+        if (i==8) now.start.x=NAN;
+        HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,i!=9,&delta)==SANDBOX3D_UV_IDLE);
+        HENKA_TEST_ASSERT(!drag.captured);
+    }
+    now=start;
+    HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,press,true,&delta)==SANDBOX3D_UV_IDLE);
+    ++now.frame;
+    now.start.x+=1;
+    HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,true,&delta)==SANDBOX3D_UV_PICK);
+}
 
 static void test_numeric_uv_fields(void)
 {
@@ -30,6 +83,7 @@ static void test_numeric_uv_fields(void)
 void henka_test_sandbox3d_modeling_selection(void)
 {
     test_numeric_uv_fields();
+    test_uv_drag();
     sandbox3d_modeling_selection_session session;
     sandbox3d_modeling_selection_rect rect;
     const sandbox3d_modeling_selection_candidate candidates[] = {
