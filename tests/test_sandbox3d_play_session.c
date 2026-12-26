@@ -706,7 +706,7 @@ int main(void)
         }
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = object_id}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = object_id}, false};
     if (henka_script_host_invoke(
             script_host,
             HENKA_SCRIPT_API_AUDIO_STOP,
@@ -777,9 +777,9 @@ int main(void)
         goto cleanup;
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = object_id}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = object_id}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = {1.0f, 4.0f, 0.0f}}};
+        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = {1.0f, 4.0f, 0.0f}}, false};
     if (henka_script_host_invoke(
             script_host,
             HENKA_SCRIPT_API_TRANSFORM_SET_POSITION,
