@@ -8,10 +8,38 @@ $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
 $framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+)\r?$'
 
+# Read only the most recent complete layouts. Grow the window if even one
+# submitted frame spans the initial read buffer. Never truncate the evidence log.
+function Read-ModelTail([long]$From = -1) {
+    $stream = [IO.File]::Open($stdoutPath,'Open','Read','ReadWrite')
+    try {
+        $end = $stream.Length
+        $window = [long]65536
+        do {
+            $begin = if ($From -ge 0) { $From } else { [Math]::Max([long]0,$end-$window) }
+            $stream.Position = $begin
+            $reader = [IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$false,4096,$true)
+            try { $data = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $window *= 2
+        } while ($From -lt 0 -and $begin -gt 0 -and [regex]::Matches($data,'MODEL_FRAME ').Count -lt 3)
+        return $data
+    } finally { $stream.Dispose() }
+}
+
+function Wait-ModelAck([long]$Start,[string]$Pattern,[string]$Id) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $ack = [regex]::Match((Read-ModelTail $Start),$Pattern)
+        if ($ack.Success) { return $ack }
+        Start-Sleep -Milliseconds 75
+    } while ($timer.Elapsed.TotalSeconds -lt 5)
+    throw "Missing product acknowledgement for $Id."
+}
+
 function Read-ModelFrame([long]$After = -1) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $log = Read-SharedLogText -Path $stdoutPath
+        $log = Read-ModelTail
         $start = $log.LastIndexOf("MODEL_FRAME ",[StringComparison]::Ordinal)
         if ($start -ge 0) {
             $m = [regex]::Match($log.Substring($start),$framePattern)
@@ -51,12 +79,9 @@ function Find-ModelControl([string]$Id) {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
             if ($state.Controls.ContainsKey($Id)) { return $state }
-            $count = Get-LogMatchCount -Path $stdoutPath -Pattern $progress
+            $cursor = (Get-Item -LiteralPath $stdoutPath).Length
             Send-HenkaAutomationScroll -EventPath $automationInputPath -X ($px+$pw/2) -Y ($py+$ph/2) -WheelDelta $direction
-            if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $count -Pattern $progress -TimeoutMilliseconds 5000)) {
-                throw "Details did not acknowledge scroll for $Id."
-            }
-            $ack = Get-LastMatch -Path $stdoutPath -Pattern $progress
+            $ack = Wait-ModelAck $cursor $progress $Id
             $state = Read-ModelFrame -After (Read-ModelFrame).Frame
             if ($state.Controls.ContainsKey($Id)) { return $state }
             if ($ack.Groups['before'].Value -eq $ack.Groups['after'].Value) { break }
@@ -69,12 +94,9 @@ function Invoke-ModelControl([string]$Id) {
     $state = Find-ModelControl $Id
     $rect = $state.Controls[$Id]
     $clicked = '(?m)^MODEL_RECT (\d+) ' + [regex]::Escape($Id) + ' [^\r\n]+ 1\r?$'
-    $before = Get-LogMatchCount -Path $stdoutPath -Pattern $clicked
+    $cursor = (Get-Item -LiteralPath $stdoutPath).Length
     Send-HenkaAutomationClick -EventPath $automationInputPath -X $rect.X -Y $rect.Y
-    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -Pattern $clicked -InitialCount $before -TimeoutMilliseconds 5000)) {
-        throw "No product activation for $Id in layout $($state.Frame)."
-    }
-    $ack = Get-LastMatch -Path $stdoutPath -Pattern $clicked
+    $ack = Wait-ModelAck $cursor $clicked $Id
     $updated = Read-ModelFrame -After ([long]$ack.Groups[1].Value)
     Write-Host "$Id $($updated.Line)"
     return $updated
@@ -133,7 +155,7 @@ $null = Invoke-ModelControl native_modifier_add
 $relax = Invoke-ModelControl native_modifier_preview
 Assert-ModelPreview $relax $refined.Source
 if ($relax.View.Split(',')[5] -ne $refined.Source.Split(',')[5]) { throw 'Relax changed topology or UVs.' }
-Save-ModelFrame 'relax'
+Save-ModelFrame 'modifier-relax'
 Assert-ModelSource (Invoke-ModelControl native_modifier_cancel) $refined.Source
 $null = Invoke-ModelControl native_modifier_clear
 $null = Invoke-ModelControl native_modifier_expand
@@ -146,16 +168,27 @@ foreach ($brush in @('pinch','spread','relax','polish','crease','ridge','twist_p
     $trial = Invoke-ModelControl ("sculpt_" + $brush)
     Assert-ModelPreview $trial $refined.Source
     if ($trial.View.Split(',')[5] -ne $refined.Source.Split(',')[5]) { throw "$brush changed surface attributes." }
-    Save-ModelFrame $brush
+    Save-ModelFrame ("brush-" + $brush)
     Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
 }
+$null = Invoke-ModelControl sculpt_input_mode
+$null = Invoke-ModelControl sculpt_inflate
+Send-HenkaAutomationUiDrag -EventPath $automationInputPath -StartX $initialPickX -StartY $initialPickY -EndX ($initialPickX+$viewportWidth*0.025) -EndY $initialPickY -EditorScalePercent 100
+$surface = Read-ModelFrame -After (Read-ModelFrame).Frame
+Assert-ModelPreview $surface $refined.Source
+Save-ModelFrame 'viewport-inflate'
+Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
+$null = Invoke-ModelControl sculpt_input_mode
 $stroke = Invoke-ModelControl sculpt_ridge
 Assert-ModelPreview $stroke $refined.Source
 Assert-ModelSource (Invoke-ModelControl native_sculpt_apply) $stroke.View
 $null = Invoke-ModelControl native_sculpt_expand
 $null = Invoke-ModelControl authoring_priority_mode_face
 Assert-ModelSource (Invoke-ModelControl authoring_undo) $refined.Source
+# Undo restores the selection mode of the saved checkpoint, including Vertex.
+$null = Invoke-ModelControl authoring_priority_mode_face
 Assert-ModelSource (Invoke-ModelControl authoring_redo) $stroke.View
+$null = Invoke-ModelControl authoring_priority_mode_face
 Write-Host '[pass] Eight selected sculpt brushes, cancel, commit and history.'
 Send-HenkaAutomationClick -EventPath $automationInputPath -X $initialPickX -Y $initialPickY
 $face = Read-ModelFrame -After (Read-ModelFrame).Frame
@@ -166,6 +199,90 @@ Assert-ModelPreview $rotate $stroke.View
 if ($rotate.View.Split(',')[4] -ne $stroke.View.Split(',')[4]) { throw 'UV preview moved vertices.' }
 Save-ModelFrame 'uv-rotate'
 Assert-ModelSource (Invoke-ModelControl uv_atlas_cancel) $stroke.View
+$null = Invoke-ModelControl uv_numeric_toggle
+$null = Invoke-ModelControl uv_face_pivot
+$null = Invoke-ModelControl uv_face_center
+$numeric = Invoke-ModelControl uv_numeric_face
+Assert-ModelPreview $numeric $stroke.View
+Save-ModelFrame 'uv-numeric'
+Assert-ModelSource (Invoke-ModelControl uv_atlas_cancel) $stroke.View
+$null = Invoke-ModelControl uv_numeric_toggle
+$island = Invoke-ModelControl uv_affine_scale_down
+Assert-ModelPreview $island $stroke.View
+Save-ModelFrame 'uv-island'
+Assert-ModelSource (Invoke-ModelControl uv_atlas_cancel) $stroke.View
+# Use the product export to locate an interior triangle, a corner and an edge.
+# All three targets are recomputed in the currently visible canvas rectangle.
+$null = Invoke-ModelControl authoring_export_ply
+$uvPath = Join-Path $runtimeDirectory ('exports/sandbox3d_{0:x}.ply' -f [long]$ownerId)
+$geometry = [IO.File]::ReadAllBytes($uvPath)
+$records = [Text.Encoding]::ASCII.GetString($geometry).IndexOf("end_header`n",[StringComparison]::Ordinal)+11
+if ($records -le 10) { throw 'Missing UV source header.' }
+$records += 12*[int]$stroke.View.Split(',')[0]
+$targets = @{}
+for ($t=0; $t -lt [int]$stroke.View.Split(',')[2]; $t++) {
+    $record = $records+49*$t
+    if ([BitConverter]::ToUInt32($geometry,$record) -ne 3 -or [BitConverter]::ToUInt32($geometry,$record+16) -ne 6) {
+        throw 'Expected three UV corners on each refined triangle.'
+    }
+    $u = @()
+    $v = @()
+    foreach ($k in 0,1,2) {
+        $u += [double][BitConverter]::ToSingle($geometry,$record+20+8*$k)
+        $v += [double][BitConverter]::ToSingle($geometry,$record+24+8*$k)
+    }
+    $area = ($u[1]-$u[0])*($v[2]-$v[0])-($u[2]-$u[0])*($v[1]-$v[0])
+    if ([Math]::Abs($area) -lt 0.000001) { continue }
+    $targets['face'] = @( (($u[0]+$u[1]+$u[2])/3), (($v[0]+$v[1]+$v[2])/3) )
+    foreach ($k in 0,1,2) {
+        if ($u[$k] -gt 0 -and $u[$k] -lt 1 -and $v[$k] -gt 0 -and $v[$k] -lt 1) {
+            $targets['corner'] = @($u[$k],$v[$k])
+        }
+        $next = ($k+1)%3
+        $a = ($u[$k]+$u[$next])/2
+        $b = ($v[$k]+$v[$next])/2
+        if ($a -gt 0 -and $a -lt 1 -and $b -gt 0 -and $b -lt 1) { $targets['edge'] = @($a,$b) }
+    }
+}
+if ($targets.Count -ne 3) { throw 'No valid UV drag targets.' }
+function Invoke-AtlasGesture([string]$Kind,[string]$Label,[bool]$Leave) {
+    $canvas = Find-ModelControl atlas_canvas
+    $tile = $canvas.Controls['atlas_canvas']
+    $startX = $tile.X + ($targets[$Kind][0]-0.5)*$tile.W
+    $startY = $tile.Y - ($targets[$Kind][1]-0.5)*$tile.H
+    $endX = if ($Leave) { $tile.X+$tile.W/2+3 } else { $startX+$tile.W/24 }
+    $endY = $startY+$tile.H/32
+    $startText = (Format-HenkaAutomationFloat -Value $startX) + ' ' + (Format-HenkaAutomationFloat -Value $startY)
+    $endText = (Format-HenkaAutomationFloat -Value $endX) + ' ' + (Format-HenkaAutomationFloat -Value $endY)
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $startText"
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left down $startText"
+    try {
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $endText"
+        Assert-ModelSource (Read-ModelFrame -After (Read-ModelFrame).Frame) $stroke.View
+        if (!$Leave) { Save-ModelFrame ("guide-" + $Label) }
+    } finally {
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left up $endText"
+    }
+    $outcome = Read-ModelFrame -After (Read-ModelFrame).Frame
+    if ($Leave) { Assert-ModelSource $outcome $stroke.View; return }
+    Assert-ModelPreview $outcome $stroke.View
+    if ($outcome.View.Split(',')[4] -ne $stroke.View.Split(',')[4]) { throw 'UV drag changed positions.' }
+    Save-ModelFrame ("preview-" + $Label)
+    Assert-ModelSource (Invoke-ModelControl uv_atlas_cancel) $stroke.View
+}
+Invoke-AtlasGesture face leave $true
+Invoke-AtlasGesture face face $false
+$null = Invoke-ModelControl uv_drag_scope
+Invoke-AtlasGesture face island $false
+foreach ($kind in @('corner','edge')) {
+    $null = Invoke-ModelControl uv_atlas_component_mode
+    Invoke-AtlasGesture $kind ($kind+'-welded') $false
+    $null = Invoke-ModelControl uv_component_split
+    Invoke-AtlasGesture $kind ($kind+'-split') $false
+    $null = Invoke-ModelControl uv_component_split
+}
+$null = Invoke-ModelControl uv_atlas_component_mode
+Write-Host '[pass] Atlas drag guide, isolation, release, cancellation and component modes.'
 $null = Invoke-ModelControl uv_paint_mode
 $canvas = Find-ModelControl atlas_canvas
 $tile = $canvas.Controls['atlas_canvas']
@@ -186,10 +303,19 @@ foreach ($format in @('source','ply','stl')) {
     $export = Get-LastMatch -Path $stdoutPath -Pattern ("(?i)Native authoring " + $format + ' export: name=.*? path=(?<path>.+?) result=success source_state=')
     $path = $export.Groups['path'].Value
     if (![IO.Path]::IsPathRooted($path)) { $path = Join-Path $runtimeDirectory $path }
+    $root = [IO.Path]::GetFullPath((Join-Path $runtimeDirectory 'exports')) + [IO.Path]::DirectorySeparatorChar
+    if (![IO.Path]::GetFullPath($path).StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { throw 'Export escaped fixture.' }
     $files[$format] = [IO.File]::ReadAllBytes($path)
     if ($files[$format].Length -eq 0) { throw "$format export was empty." }
     Write-Host "Export $format SHA256 $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
 }
+$texture = [IO.File]::ReadAllBytes([IO.Path]::ChangeExtension($path,'tga'))
+if ($texture.Length -ne 16402 -or $texture[2] -ne 2 -or $texture[16] -ne 32 -or $texture[17] -ne 40) { throw 'Invalid TGA.' }
+$opaque = 0
+for ($at = 21; $at -lt $texture.Length; $at += 4) {
+    if ($texture[$at] -eq 255) { $opaque++ }
+}
+if ($opaque -lt 30 -or $opaque -gt 36) { throw "Unexpected diagonal coverage $opaque." }
 $triangleCount = [int]$stroke.View.Split(',')[3]
 $stl = $files['stl']
 $ply = $files['ply']

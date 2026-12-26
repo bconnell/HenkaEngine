@@ -44,6 +44,7 @@ $assetName = "VisibleModel_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12)
 $expectedQuadSphereFaceId = 394
 $capturedProcess = $null
 $validationPassed = $false
+$priorExport = $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR
 $priorObservation = $env:HENKA_MODELING_OBSERVE
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
@@ -939,7 +940,10 @@ try {
     New-Item -ItemType File -Path $automationInputPath -Force | Out-Null
     $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $automationCaptureDirectory
 
-    if ($FocusedModeling) { $env:HENKA_MODELING_OBSERVE = "1" }
+    if ($FocusedModeling) {
+        $env:HENKA_MODELING_OBSERVE = "1"
+        $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR = $runtimeDirectory
+    }
     $env:HENKA_AUTOMATION_INPUT_OWNED = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
@@ -2758,6 +2762,11 @@ try {
     $validationPassed = $true
 }
 finally {
+    if ($null -eq $priorExport) {
+        Remove-Item Env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR -ErrorAction SilentlyContinue
+    } else {
+        $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR = $priorExport
+    }
     if ($null -eq $priorObservation) {
         Remove-Item Env:HENKA_MODELING_OBSERVE -ErrorAction SilentlyContinue
     } else {
