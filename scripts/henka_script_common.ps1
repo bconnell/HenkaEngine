@@ -554,8 +554,15 @@ function Complete-HenkaGeneratedRootMarker {
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][ValidateSet("PASSED", "FAILED", "REVIEW_PENDING")][string]$Outcome,
-        [Parameter(Mandatory = $true)][switch]$OwningProcessTerminated
+        [switch]$OwningProcessTerminated
     )
+
+    # A missing mandatory switch prompts on interactive PowerShell hosts.
+    # Explicitly require affirmative confirmation before reading or changing
+    # any marker, so missing and false cannot make live output disposable.
+    if (-not $OwningProcessTerminated.IsPresent) {
+        throw "Generated artifact lifecycle completion requires owning process termination confirmation."
+    }
 
     $repo = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd("\")
     $fullPath = Resolve-HenkaLocalPath -RepositoryRoot $repo -Path $Path

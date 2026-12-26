@@ -76,7 +76,7 @@ function Invoke-Manager {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
-        $output = @(& powershell.exe -NoProfile -File $ManagerScript @Arguments 2>&1)
+        $output = @(& powershell.exe -NoProfile -NonInteractive -File $ManagerScript @Arguments 2>&1)
         return [pscustomobject]@{
             ExitCode = $LASTEXITCODE
             Output = (($output | ForEach-Object { [string]$_ }) -join "`n")
@@ -361,16 +361,25 @@ try {
         -CleanupCondition "validation_in_progress" `
         -Configuration "Debug"
     $passMarkerBefore = Get-Content -LiteralPath $finalizedPassMarker -Raw | ConvertFrom-Json
-    $prematureCompletionRejected = $false
-    try {
-        Complete-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $finalizedPass -Outcome "PASSED"
+    $passMarkerHash = (Get-FileHash -LiteralPath $finalizedPassMarker -Algorithm SHA256).Hash
+    foreach ($confirmationCase in @("missing", "explicit-false")) {
+        $completionArgs = @{ RepoRoot = $repoRoot; Path = $finalizedPass; Outcome = "PASSED" }
+        if ($confirmationCase -eq "explicit-false") {
+            $completionArgs.OwningProcessTerminated = $false
+        }
+        $prematureCompletionRejected = $false
+        try {
+            Complete-HenkaGeneratedRootMarker @completionArgs | Out-Null
+        }
+        catch {
+            $prematureCompletionRejected = $_.Exception.Message -match "owning process termination confirmation"
+        }
+        if (-not $prematureCompletionRejected -or
+            (Get-FileHash -LiteralPath $finalizedPassMarker -Algorithm SHA256).Hash -cne $passMarkerHash) {
+            throw "Generated-root lifecycle completion failed to reject '$confirmationCase' confirmation without changing the marker."
+        }
     }
-    catch {
-        $prematureCompletionRejected = $true
-    }
-    if (-not $prematureCompletionRejected) {
-        throw "Generated-root lifecycle completion accepted an operation without process-termination confirmation."
-    }
+    Write-Output "[pass] Missing and explicitly false process-termination confirmations fail closed without prompting or changing the marker."
     $null = Complete-HenkaGeneratedRootMarker `
         -RepoRoot $repoRoot `
         -Path $finalizedPass `
@@ -623,7 +632,7 @@ try {
             # PowerShell instead of promoting it to a terminating native-command
             # exception before the assertions below can run.
             $ErrorActionPreference = "Continue"
-            $captureOutput = @(& powershell.exe -NoProfile -File $captureScript `
+            $captureOutput = @(& powershell.exe -NoProfile -NonInteractive -File $captureScript `
                 -ExecutablePath $captureExecutable `
                 -EvidenceProfile "FULL_SHOWCASE" `
                 -OutputDirectory $testRoot 2>&1)
