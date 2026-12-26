@@ -296,6 +296,9 @@ henka_result henka_authoring_mesh_save_obj(const henka_authoring_mesh* mesh, con
  * UV lists, regions and edge flags. STL exports facets only, rejects loose
  * edges and triangulates supported polygons in temporary storage. */
 henka_result henka_authoring_mesh_save_ply(const henka_authoring_mesh* mesh, const char* path);
+/* Uncompressed true color TGA, top row first, straight RGBA input. */
+henka_result henka_authoring_save_tga(const char* path,const unsigned char* rgba,
+    size_t bytes,uint16_t width,uint16_t height);
 henka_result henka_authoring_mesh_save_stl(const henka_authoring_mesh* mesh, const char* path);
 henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const char* path);
 /* Creates a bounded source from a versioned file after validating the file's

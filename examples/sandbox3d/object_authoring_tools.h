@@ -18,7 +18,9 @@
 #include <henka/physics.h>
 #include <henka/scene.h>
 
+#include "uv_paint.h"
 typedef struct sandbox3d_authoring_object sandbox3d_authoring_object;
+sandbox3d_paint* sandbox3d_authoring_paint(sandbox3d_authoring_object* object);
 
 typedef enum sandbox3d_authoring_selection_mode
 {
@@ -202,6 +204,9 @@ bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
     sandbox3d_weight_stroke_sample* sample);
 void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue);
 void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue);
+/* Return the nearest committed surface hit in object coordinates. */
+henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
+    henka_ray ray,float maximum_distance,henka_vec3* out_point);
 /* A world-space ray locates the nearest exact triangle hit on the committed
  * rest mesh (same triangle fan as native face picking). Brush center is
  * replaced by the model-space hit. A miss never changes the weights. */

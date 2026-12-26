@@ -694,11 +694,18 @@ record layout and expands configured face-corner capacity beyond 32, up to the
 hard vertex bound. HAMS v8 retains those fields and adds material slots and region-to-slot bindings. Legacy files are migrated in memory only and are not
 silently rewritten.
 
-Native authoring sources can also be exported as bounded OBJ geometry with
-face-corner UVs. OBJ export uses atomic replacement, emits standalone
-face-less edges as line records, and preserves the complete authoring metadata
-only in HAMS. The Sandbox exposes separate Export HAMS and Export OBJ actions;
-OBJ export does not change the canonical HAMS source path.
+Native authoring sources can also be exported as OBJ, binary little-endian PLY,
+and binary STL. OBJ writes face-corner UVs and standalone wire edges as line
+records. PLY retains indexed polygons, per-corner UVs, material region numbers,
+smooth-face flags, and an edge table with hard/seam flags; external readers may
+ignore optional properties. STL writes oriented triangles and facet normals
+only, without units or material bindings, and rejects unsupported surfaces.
+Each export publishes a completed temporary file atomically. The editor exposes
+separate Export HAMS, Export OBJ, Export PLY, and Export STL actions; HAMS remains
+the authoritative editable source. Binary export runtime tests cover output
+structure and failure paths. PLY and STL are export-only in the current
+asset-loading scope; native editable reload uses HAMS. Individual editor export
+and independent reader acceptance remain outstanding. See [native authoring mesh](authoring-mesh.md#binary-geometry-export).
 
 ### Imported-object authoring
 
@@ -820,11 +827,12 @@ scope:
 - broader topology tooling and generalized branching or batch split workflows;
 - broader automatic UV unwrap beyond bounded planar charts, cylindrical side
   surfaces, and spherical/ellipsoidal surfaces;
-- texture painting;
+- texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
 - rigging;
 - skinning;
 - animation authoring;
-- source export beyond HAMS and bounded OBJ geometry/UV output;
+- source export beyond HAMS, OBJ, binary PLY, and binary STL, and broader
+  interchange guarantees beyond their documented representation limits;
 - production-quality showcase anatomy/mechanical topology.
 
 ## Scripting / Behaviors
@@ -1214,7 +1222,7 @@ Major open areas include:
 - advanced asset authoring;
 - hierarchy and prefab authoring;
 - animation and rigging;
-- texture painting;
+- texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
 - broader automatic UV unwrap beyond bounded planar charts, cylindrical side
   surfaces, and spherical/ellipsoidal surfaces;
 - complete scene serialization;
@@ -1230,4 +1238,9 @@ Native editable grid, hollow tube, torus and upright capsule constructors use sh
 
 ### Staged surface modifier expansion
 
-The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls and corner UVs. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and persistent live stack integration remain outstanding.
+The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls and corner UVs. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and a continuously evaluated dependency graph remain outstanding.
+
+
+### Additional bounded modeling controls
+
+The native editor includes positive length-threshold triangle refinement, viewport sculpt capture with release-to-preview, and UV Atlas Paint 64 with transparency, single-stroke undo/redo and TGA export. Modeling projects version 2 store the committed tile and stored modifier recipe; version 1 loads empty defaults. Standalone HAMS does not store these project-level fields. See [native authoring](authoring-mesh.md) for scope and limitations. Individual graphical acceptance and integrated-candidate validation remain open.

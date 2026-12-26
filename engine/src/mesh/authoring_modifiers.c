@@ -36,7 +36,7 @@ static bool modifier_valid(const henka_authoring_modifier* m)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
     if (henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
-    if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) return m->amount>0;
+    if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m->type==HENKA_AUTHORING_MODIFIER_REFINE) return m->amount>0;
     return true;
 }
 
@@ -302,6 +302,7 @@ henka_result henka_authoring_modifier_stack_evaluate(
         if (!m->enabled) continue;
         if (m->type==HENKA_AUTHORING_MODIFIER_MIRROR || m->type==HENKA_AUTHORING_MODIFIER_ARRAY ||
             henka_authoring_modifier_uses_smoothing(m->type) || m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY ||
+            m->type==HENKA_AUTHORING_MODIFIER_REFINE ||
             henka_authoring_modifier_is_boolean(m->type))
         {
             henka_authoring_mesh* next=NULL;
@@ -312,6 +313,8 @@ henka_result henka_authoring_modifier_stack_evaluate(
                     r=surface_relax(current,next,m->amount);
                 else if (henka_authoring_modifier_uses_smoothing(m->type))
                     r=surface_subdivide(current,next,m->amount,m->type==HENKA_AUTHORING_MODIFIER_LOOP);
+                else if (m->type==HENKA_AUTHORING_MODIFIER_REFINE)
+                    r=surface_refine(current,next,m->amount);
                 else if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY)
                     r=surface_solidify(current,next,m->amount);
                 else if (henka_authoring_modifier_is_boolean(m->type))

@@ -593,3 +593,93 @@ static henka_result surface_triangulate(henka_authoring_mesh* target)
     henka_free(ids);
     return r;
 }
+
+/* Corner indices 0..2 are original vertices, 3..5 are edge midpoints.
+ * Intersecting the endpoint masks identifies inherited boundary segments. */
+static henka_result surface_transition(const henka_authoring_mesh* source,
+    henka_authoring_mesh* target,const henka_authoring_face* face,
+    const henka_authoring_vertex_id points[6],size_t x,size_t y,size_t z)
+{
+    static const unsigned masks[]={5,3,6,1,2,4};
+    const size_t indices[]={x,y,z};
+    const henka_authoring_vertex_id ids[]={points[x],points[y],points[z]};
+    henka_authoring_face_id id;
+    henka_result r=henka_authoring_mesh_add_face(target,ids,3,face->material_region,face->smooth,&id);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!surface_preserves_orientation(source,face,target,id)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_face* child=henka_authoring_mesh_get_face(target,id);
+    for (size_t k=0;k<3 && r==HENKA_SUCCESS;++k)
+    {
+        const size_t i=indices[k];
+        const henka_vec2 uv=i<3 ? face->uvs[i] :
+            surface_uv_mid(face->uvs[i-3],face->uvs[(i+1)%3]);
+        r=henka_authoring_mesh_set_face_corner_uv(target,id,k,uv);
+        const unsigned shared=masks[i]&masks[indices[(k+1)%3]];
+        if (r==HENKA_SUCCESS && shared)
+        {
+            const size_t slot=shared==1?0U:(shared==2?1U:2U);
+            const henka_authoring_edge* e=henka_authoring_mesh_get_edge(source,face->edges[slot]);
+            r=surface_set_edge_flags(target,child->edges[k],e->hard,e->seam);
+        }
+    }
+    return r;
+}
+
+static henka_result surface_refine(const henka_authoring_mesh* source,
+    henka_authoring_mesh* target,float threshold)
+{
+    surface_analysis a;
+    henka_result r=surface_analyze(source,&a);
+    if (r!=HENKA_SUCCESS) return r;
+    if (a.corners%3U || a.corners/3U!=a.c.faces) r=HENKA_ERROR_INVALID_ARGUMENT;
+    size_t edges=a.c.edges,faces=a.c.faces;
+    for (size_t i=0;i<a.d.max_edges && r==HENKA_SUCCESS;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(source,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(source,id);
+        const henka_authoring_vertex* x=henka_authoring_mesh_get_vertex(source,edge->vertices[0]);
+        const henka_authoring_vertex* y=henka_authoring_mesh_get_vertex(source,edge->vertices[1]);
+        const henka_vec3 p=x->position,q=y->position;
+        surface_edge* e=&a.edges[i];
+        e->generated=HENKA_AUTHORING_INVALID_ID;
+        if (hypot(hypot((double)p.x-q.x,(double)p.y-q.y),(double)p.z-q.z)<=threshold) continue;
+        if (!henka_checked_size_add(edges,1U+e->count,&edges) || edges>a.d.max_edges ||
+            !henka_checked_size_add(faces,e->count,&faces) || faces>a.d.max_faces)
+        {r=HENKA_ERROR_LIMIT;break;}
+        henka_vec3 mid;
+        if (!modifier_vec(e->midpoint,&mid)) {r=HENKA_ERROR_NUMERIC_RANGE;break;}
+        r=henka_authoring_mesh_add_vertex(target,mid,surface_uv_mid(x->uv,y->uv),
+            x->material_region,&e->generated);
+    }
+    /* Remove all affected faces first so old edges do not consume temporary capacity. */
+    for (unsigned pass=0;pass<2 && r==HENKA_SUCCESS;++pass)
+    for (size_t i=0;i<a.d.max_faces && r==HENKA_SUCCESS;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(source,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(source,id);
+        henka_authoring_vertex_id pts[6];
+        size_t count=0,last=0,missing=0;
+        for (size_t k=0;k<3;++k)
+        {
+            size_t slot;
+            r=henka_authoring_mesh_get_edge_slot(source,f->edges[k],&slot);
+            if (r!=HENKA_SUCCESS) break;
+            pts[k]=f->vertices[k];
+            pts[k+3]=a.edges[slot].generated;
+            if (pts[k+3]==HENKA_AUTHORING_INVALID_ID) missing=k;
+            else {last=k;++count;}
+        }
+        if (r!=HENKA_SUCCESS || !count) continue;
+        if (!pass) {r=henka_authoring_mesh_remove_face(target,id);continue;}
+        if (count==3) {r=surface_loop_children(source,target,&a,f);continue;}
+        const size_t x=count==1?last:(missing+1)%3,y=(x+1)%3,z=(x+2)%3;
+        const size_t end=count==1?z:y+3;
+        r=surface_transition(source,target,f,pts,x+3,y,end);
+        if (r==HENKA_SUCCESS) r=surface_transition(source,target,f,pts,x,x+3,end);
+        if (r==HENKA_SUCCESS && count==2) r=surface_transition(source,target,f,pts,x,end,z);
+    }
+    surface_release(&a);
+    return r;
+}

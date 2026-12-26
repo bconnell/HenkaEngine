@@ -5350,6 +5350,14 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(henka_authoring_mesh_add_face(source,ids,3U,0U,true,&face)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(
         engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    henka_vec3 hit={0};
+    henka_ray ray={.origin={0.25f,0.25f,1},.direction={0,0,-2}};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_surface_point(object,ray,2,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.x,0.25f,1e-6f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.y,0.25f,1e-6f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.z,0,1e-6f);
+    ray.origin.x=2;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_surface_point(object,ray,2,&hit)!=HENKA_SUCCESS);
     henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_INFLATE,
         {0,0,0},0.5f,0.1f,{0,0,0},true};
     henka_authoring_sculpt_report report;
@@ -7435,6 +7443,13 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     project_transform.position = (henka_vec3){6.0f, 7.0f, 8.0f};
     project_transform.scale = (henka_vec3){1.25f, 0.75f, 1.5f};
     HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, entity, project_transform) == HENKA_SUCCESS);
+    sandbox3d_authoring_paint(object)->image.pixel[12][21]=4;
+    henka_authoring_modifier_recipe saved_recipe={0};
+    saved_recipe.count=1;
+    saved_recipe.items[0].type=HENKA_AUTHORING_MODIFIER_REFINE;
+    saved_recipe.items[0].enabled=true;
+    saved_recipe.items[0].amount=0.125f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_project(
         object,
         "build/test_tmp/authoring_project.henka",
@@ -7442,10 +7457,33 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     HENKA_TEST_ASSERT(strcmp(
         sandbox3d_authoring_object_get_source_path(object),
         "build/test_tmp/authoring_project.hams") == 0);
+    sandbox3d_authoring_paint(object)->image.pixel[12][21]=0;
+    saved_recipe.count=0;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
     project_transform.position.x = 42.0f;
     HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, entity, project_transform) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(
         object, "build/test_tmp/authoring_project.henka") == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21]==4);
+    HENKA_TEST_ASSERT(saved_recipe.count==1 && saved_recipe.items[0].type==HENKA_AUTHORING_MODIFIER_REFINE &&
+        saved_recipe.items[0].amount==0.125f);
+    henka_settings* project_settings=NULL;
+    const char* fixture="build/test_tmp/authoring_project_compat.henka";
+    HENKA_TEST_ASSERT(henka_settings_create(&project_settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_load_file(project_settings,"build/test_tmp/authoring_project.henka")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_set_string(project_settings,"paint64.row63","broken")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21]==4);
+    HENKA_TEST_ASSERT(henka_settings_set_int(project_settings,"project.version",1)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
+    henka_settings_destroy(project_settings);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21]==0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(saved_recipe.count==0);
+    HENKA_TEST_ASSERT(remove(fixture)==0);
     HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene, entity, &loaded_transform) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(loaded_transform.position.x, 6.0f, 0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(loaded_transform.scale.y, 0.75f, 0.0001f);

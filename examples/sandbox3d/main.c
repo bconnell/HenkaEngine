@@ -45,6 +45,7 @@
 #include "modeling_operator.h"
 #include "uv_transform_fields.h"
 #include "uv_drag.h"
+#include "sculpt_capture.h"
 #include "modeling_selection.h"
 #include "modeling_selection_commands.h"
 #include "modeling_selection_scene.h"
@@ -614,6 +615,11 @@ typedef struct sandbox3d_state
     char native_clip_tick[24];
     char native_clip_move[24];
     sandbox3d_uv_drag uv_drag;
+    sandbox3d_uv_drag paint_drag;
+    sandbox3d_tile paint_candidate;
+    int paint_x,paint_y;
+    unsigned ink;
+    bool painting;
     bool uv_drag_island;
     bool native_uv_atlas_expanded;
     bool native_uv_numeric_expanded;
@@ -628,6 +634,7 @@ typedef struct sandbox3d_state
     size_t native_uv_component_corner;
     char native_uv_component_u[24];
     char native_uv_component_v[24];
+    sandbox3d_sculpt_capture sculpt_capture;
     bool native_sculpt_expanded;
     bool native_sculpt_allow_features;
     char native_sculpt_radius[24];
@@ -49957,6 +49964,69 @@ static bool sandbox3d_skin_same_camera(const henka_camera* a,const henka_camera*
         a->aspect_ratio==b->aspect_ratio;
 }
 
+static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed,
+    bool pressed, bool down, bool released, henka_vec2 mouse)
+{
+    sandbox3d_sculpt_capture* stroke=&state->sculpt_capture;
+    if (!stroke->armed) return false;
+    sandbox3d_authoring_object* object=state->authoring_object;
+    const henka_viewport bounds=state->frame_layout.scene_viewport;
+    const uint64_t frame=henka_engine_get_frame_index(state->engine);
+    henka_transform transform;
+    if (!object || !state->native_sculpt_expanded || state->modeling_operator.active ||
+        sandbox3d_authoring_object_has_preview(object) ||
+        sandbox3d_authoring_object_get_entity(object)!=stroke->owner ||
+        sandbox3d_authoring_object_get_geometry_revision(object)!=stroke->revision ||
+        sandbox3d_authoring_object_get_selection_mode(object)!=SANDBOX3D_AUTHORING_SELECTION_VERTEX ||
+        henka_scene_get_entity_world_transform(state->scene,stroke->owner,&transform)!=HENKA_SUCCESS ||
+        (stroke->active && (!allowed || (!down && !released) || pressed ||
+            frame-stroke->frame!=1U || bounds.x!=stroke->bounds.x || bounds.y!=stroke->bounds.y ||
+            bounds.width!=stroke->bounds.width || bounds.height!=stroke->bounds.height ||
+            !sandbox3d_skin_same_camera(&state->camera,&stroke->camera) ||
+            !sandbox3d_skin_same_transform(transform,stroke->transform))))
+    {
+        const bool consumed=stroke->active;
+        stroke->active=stroke->armed=false;
+        sandbox3d_set_status(state,false,"Sculpt stroke cancelled. Source retained.");
+        return consumed;
+    }
+    if (!stroke->active)
+    {
+        if (!allowed || !pressed) return false;
+        stroke->active=true;
+        stroke->count=0;
+        stroke->camera=state->camera;
+        stroke->transform=transform;
+        stroke->bounds=bounds;
+    }
+    stroke->frame=frame;
+    henka_vec2 local={0};
+    henka_ray ray={0};
+    henka_vec3 center={0};
+    henka_result r=henka_viewport_window_to_local(bounds,mouse,&local);
+    if (r==HENKA_SUCCESS)
+        r=henka_camera_screen_point_to_ray(&stroke->camera,bounds.width,bounds.height,local,&ray);
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_authoring_object_surface_point(object,ray,FLT_MAX,&center);
+    if (r==HENKA_SUCCESS) r=sandbox3d_sculpt_sample(stroke,center,released);
+    if (r!=HENKA_SUCCESS || released)
+    {
+        stroke->active=stroke->armed=false;
+        henka_authoring_sculpt_report report={0};
+        if (r==HENKA_SUCCESS)
+            r=sandbox3d_authoring_object_preview_sculpt(object,stroke->samples,stroke->count,&report);
+        if (r!=HENKA_SUCCESS)
+            sandbox3d_set_statusf(state,true,false,"Stroke discarded: %s. Stay on the mesh and try a shorter stroke.",
+                henka_result_to_string(r));
+        else if (!report.changed_vertices)
+            sandbox3d_set_status(state,false,"No eligible vertices. Check radius and feature protection.");
+        else sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs, %zu vertices. Apply or cancel.",
+            report.applied_dabs,report.changed_vertices);
+    }
+    return true;
+}
+
+
 static void sandbox3d_finish_native_skin_stroke(sandbox3d_state* state,
     sandbox3d_authoring_object* object,bool cancel)
 {
@@ -50052,6 +50122,14 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
          * Finalize any registered edit that lost its interaction scope,
          * including a selection switch or modal before the viewport path. */
         const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+        if (state->sculpt_capture.armed && (cancel || !state->ui || !henka_ui_is_visible(state->ui) ||
+            henka_engine_is_mouse_captured(engine) ||
+            state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+            state->scene_path_editor.delete_confirmation_active))
+        {
+            state->sculpt_capture.armed=state->sculpt_capture.active=false;
+            if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+        }
         if (state->native_rig_drag_active &&
             (cancel || !sandbox3d_rig_viewport_active(state) || !state->ui ||
              !henka_ui_is_visible(state->ui) || henka_engine_is_mouse_captured(engine) ||
@@ -51183,11 +51261,23 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             sandbox3d_modeling_selection_reset(&state->modeling_selection);
             sandbox3d_set_status(state, true, "Box selection cancelled because Scene View changed size.");
         }
-        const bool skin_paint_allowed=sandbox3d_skin_viewport_active(state) &&
+        const bool brush_allowed=
             state->viewport_tool==SANDBOX3D_VIEWPORT_TOOL_SELECT && !terrain_mode &&
             mouse_in_viewport && !ui_wants_mouse && !alt_orbit_held && !middle_pan_held &&
             !right_pan_held && !state->gizmo.drag.dragging && !state->modeling_selection.active &&
             sandbox3d_evaluate_select_reject_reason(&gate)==SANDBOX3D_INTERACTION_REJECT_NONE;
+        const bool skin_paint_allowed=brush_allowed && sandbox3d_skin_viewport_active(state);
+        const bool sculpt_input=sandbox3d_update_sculpt_capture(state,
+            brush_allowed && !skin_paint_allowed && !sandbox3d_rig_viewport_active(state) &&
+            !state->native_skin_stroke_active && state->authoring_object &&
+            sandbox3d_entities_share_selection_owner(state,selected_entity,
+                sandbox3d_authoring_object_get_entity(state->authoring_object)),
+            left_pressed,left_down,left_released,mouse_position);
+        if (sculpt_input)
+        {
+            navigation_active=true;
+            state->view_navigation.empty_viewport_drag_candidate=false;
+        }
         if (state->native_skin_stroke_active && (!skin_paint_allowed ||
             state->native_skin_stroke_owner!=state->authoring_object ||
             state->native_skin_stroke_width!=state->frame_layout.scene_viewport.width ||
@@ -51263,7 +51353,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         }
         if (state->native_skin_stroke_active && !left_down)
             state->native_skin_stroke_closing=true;
-        if (left_pressed && mouse_in_viewport && !ui_wants_mouse &&
+        if (!sculpt_input && left_pressed && mouse_in_viewport && !ui_wants_mouse &&
             !alt_orbit_held && !middle_pan_held && !right_pan_held &&
             state->viewport_tool == SANDBOX3D_VIEWPORT_TOOL_SELECT &&
             state->authoring_object != NULL &&

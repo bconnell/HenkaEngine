@@ -1,5 +1,5 @@
 /* Selected-vertex brush dabs use the same scene/render/history preview as
- * the rest of native authoring. No pointer-capture or alternate geometry state. */
+ * the rest of native authoring. Viewport strokes capture committed surface hits. */
 static bool sandbox3d_sculpt_parse(const char* text,float* value)
 {
     char* end=NULL;
@@ -48,10 +48,19 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
     }
     if (state->modeling_operator.active || sandbox3d_authoring_object_has_preview(object))
         return;
+    sandbox3d_sculpt_capture* stroke=&state->sculpt_capture;
+    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
+        henka_ui_button(state->ui,"sculpt_input_mode",(henka_ui_rect){row.x,row.y,row.width,24},
+            stroke->viewport ? "Brush: Viewport" : "Brush: Selection"))
+    {
+        stroke->viewport=!stroke->viewport;
+        stroke->armed=stroke->active=false;
+    }
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+5.0f,0.8f,
+            stroke->viewport ? (stroke->armed ? "Drag on mesh. Esc cancels." : "Choose a brush, then drag.") :
             "Triangle mesh; one dab per selected vertex");
-    if (sandbox3d_authoring_object_get_selected_component_count(object)==0U) return;
+    if (!stroke->viewport && !sandbox3d_authoring_object_get_selected_component_count(object)) return;
     if (!state->native_sculpt_radius[0])
         (void)snprintf(state->native_sculpt_radius,sizeof(state->native_sculpt_radius),"1");
     if (!state->native_sculpt_strength[0])
@@ -142,6 +151,16 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 dab.strength=radius*strength*(dab.direction.z<0.0f ? -1.0f : 1.0f);
             else if (dab.mode==HENKA_AUTHORING_SCULPT_GRAB)
                 dab.direction=henka_vec3_scale(dab.direction,radius);
+            if (stroke->viewport)
+            {
+                stroke->owner=sandbox3d_authoring_object_get_entity(object);
+                stroke->revision=sandbox3d_authoring_object_get_geometry_revision(object);
+                stroke->brush=dab;
+                stroke->armed=true;
+                stroke->active=false;
+                sandbox3d_set_status(state,false,"Select tool: drag on the triangle mesh. Release to preview.");
+                return;
+            }
             henka_authoring_sculpt_report report;
             const henka_result result=sandbox3d_authoring_object_preview_selected_sculpt(object,&dab,&report);
             if (result==HENKA_SUCCESS && !report.changed_vertices)

@@ -1,4 +1,6 @@
 #include "test_suite.h"
+#include "../examples/sandbox3d/uv_paint.h"
+#include "../examples/sandbox3d/sculpt_capture.h"
 #include "../examples/sandbox3d/uv_drag.h"
 #include "../examples/sandbox3d/uv_transform_fields.h"
 
@@ -83,6 +85,38 @@ static void test_numeric_uv_fields(void)
 void henka_test_sandbox3d_modeling_selection(void)
 {
     test_numeric_uv_fields();
+    sandbox3d_sculpt_capture stroke={0};
+    stroke.active=true;
+    stroke.brush.radius=1;
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0},false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0.1f,0,0},false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stroke.count==1);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0.1f,0,0},true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stroke.count==2);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){NAN,0,0},true)==HENKA_ERROR_INVALID_ARGUMENT);
+    stroke.count=HENKA_AUTHORING_SCULPT_MAX_DABS;
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){1,0,0},true)==HENKA_ERROR_LIMIT);
+    sandbox3d_paint tile={0};
+    HENKA_TEST_ASSERT(sandbox3d_paint_line(&tile.image,63,0,0,63,15));
+    for (unsigned k=0;k<64;++k)
+        HENKA_TEST_ASSERT(tile.image.pixel[k][63-k]==15);
+    HENKA_TEST_ASSERT(!sandbox3d_paint_line(&tile.image,0,0,64,0,1));
+    HENKA_TEST_ASSERT(!sandbox3d_paint_line(&tile.image,0,0,1,1,16));
+    tile.history=true;
+    sandbox3d_paint_swap(&tile);
+    HENKA_TEST_ASSERT(tile.image.pixel[0][63]==0);
+    sandbox3d_paint_swap(&tile);
+    henka_settings* settings=NULL;
+    HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_tile_write(&tile.image,settings)==HENKA_SUCCESS);
+    sandbox3d_tile loaded={0};
+    HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded,settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&loaded,&tile.image,sizeof(loaded))==0);
+    HENKA_TEST_ASSERT(henka_settings_set_string(settings,"paint64.row63","bad")==HENKA_SUCCESS);
+    loaded.pixel[0][0]=7;
+    HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded,settings)==HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(loaded.pixel[0][0]==7);
+    henka_settings_destroy(settings);
     test_uv_drag();
     sandbox3d_modeling_selection_session session;
     sandbox3d_modeling_selection_rect rect;
