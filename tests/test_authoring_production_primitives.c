@@ -4,6 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
 
 #define CHECK(expression) do { if (!(expression)) { \
     fprintf(stderr,"Primitive regression at line %d: %s\n",__LINE__,#expression); \
@@ -73,7 +75,103 @@ static bool run(void)
     return true;
 }
 
+static FILE* export_test_open(const char* path,const char* mode)
+{
+#ifdef _WIN32
+    FILE* file=NULL;
+    return fopen_s(&file,path,mode)==0 ? file : NULL;
+#else
+    return fopen(path,mode);
+#endif
+}
+
+static uint32_t export_u32(const unsigned char* p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
+}
+
+static float export_float(const unsigned char* p)
+{
+    const uint32_t bits=export_u32(p);
+    float x;
+    memcpy(&x,&bits,sizeof(x));
+    return x;
+}
+
+static bool test_binary_exports(void)
+{
+    const char* path="henka_primitive_export_test.bin";
+    FILE* file=export_test_open(path,"wbx");
+    CHECK(file && fclose(file)==0);
+    const henka_authoring_mesh_desc desc={8,12,6,4};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create_box(&desc,2,2,2,&mesh)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_save_stl(mesh,path)==HENKA_SUCCESS);
+    unsigned char bytes[2048]={0};
+    file=export_test_open(path,"rb");
+    CHECK(file && fread(bytes,1,sizeof(bytes),file)==684 && fclose(file)==0);
+    CHECK(export_u32(bytes+80)==12);
+    for (size_t i=0;i<12;++i)
+    {
+        const unsigned char* triangle=bytes+84+i*50;
+        float dot=0, length2=0;
+        for (size_t j=0;j<3;++j)
+        {
+            const float n=export_float(triangle+4*j);
+            dot+=n*export_float(triangle+12+4*j);
+            length2+=n*n;
+        }
+        CHECK(dot==1 && length2==1 && triangle[48]==0 && triangle[49]==0);
+    }
+    CHECK(henka_authoring_mesh_get_counts(mesh).faces==6);
+    CHECK(henka_authoring_mesh_save_ply(mesh,path)==HENKA_SUCCESS);
+    file=export_test_open(path,"rb");
+    CHECK(file);
+    const size_t size=fread(bytes,1,sizeof(bytes)-1,file);
+    CHECK(fclose(file)==0);
+    bytes[size]=0;
+    const char* header=(const char*)bytes;
+    CHECK(strstr(header,"ply\nformat binary_little_endian 1.0\n")==header);
+    CHECK(strstr(header,"element vertex 8\n") && strstr(header,"element face 6\n") &&
+        strstr(header,"element edge 12\n"));
+    const char* end=strstr(header,"end_header\n");
+    CHECK(end);
+    const size_t start=(size_t)(end-header)+11U;
+    CHECK(size==start+8*12+6*61+12*10);
+    for (size_t i=0;i<6;++i)
+    {
+        const unsigned char* f=bytes+start+96+61*i;
+        CHECK(export_u32(f)==4 && export_u32(f+20)==8);
+        henka_authoring_face_id id;
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        for (size_t j=0;j<4;++j)
+        {
+            CHECK(export_u32(f+4+j*4)<8);
+            CHECK(export_float(f+24+j*8)==face->uvs[j].x);
+            CHECK(export_float(f+28+j*8)==face->uvs[j].y);
+        }
+    }
+    henka_authoring_mesh_destroy(mesh);
+    mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS);
+    henka_authoring_vertex_id ids[3];
+    for (size_t i=0;i<3;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){(float)i,0,0},
+            (henka_vec2){0,0},0,&ids[i])==HENKA_SUCCESS);
+    henka_authoring_face_id face_id;
+    CHECK(henka_authoring_mesh_add_face(mesh,ids,3,0,false,&face_id)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_save_stl(mesh,path)!=HENKA_SUCCESS);
+    unsigned char previous[2048];
+    file=export_test_open(path,"rb");
+    CHECK(file && fread(previous,1,sizeof(previous),file)==size && fclose(file)==0);
+    CHECK(memcmp(bytes,previous,size)==0);
+    CHECK(remove(path)==0);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return run()?EXIT_SUCCESS:EXIT_FAILURE;
+    return run() && test_binary_exports()?EXIT_SUCCESS:EXIT_FAILURE;
 }

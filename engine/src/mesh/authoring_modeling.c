@@ -16706,15 +16706,10 @@ cleanup:
     return result;
 }
 
-henka_result henka_authoring_mesh_triangulate_face(
-    henka_authoring_mesh* mesh,
-    henka_authoring_face_id face_id,
-    henka_authoring_modeling_report* out_report)
+henka_result henka_authoring_face_triangles_internal(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* source,
+    henka_authoring_vertex_id (**out_vertices)[3], henka_vec2 (**out_uvs)[3])
 {
-    henka_authoring_mesh* candidate = NULL;
-    henka_authoring_mesh_counts before;
-    henka_authoring_mesh_counts after;
-    henka_authoring_face_loop_update update = {0};
     henka_authoring_vertex_id* source_vertices = NULL;
     henka_authoring_vertex_id (*triangle_vertices)[3] = NULL;
     henka_vec2* source_uvs = NULL;
@@ -16722,7 +16717,6 @@ henka_result henka_authoring_mesh_triangulate_face(
     henka_vec3* source_positions = NULL;
     modeling_projected_point* projected = NULL;
     size_t* remaining = NULL;
-    const henka_authoring_face* source;
     size_t triangle_capacity;
     size_t guard_limit;
     size_t source_vertex_bytes;
@@ -16737,8 +16731,6 @@ henka_result henka_authoring_mesh_triangulate_face(
     size_t triangle_count = 0U;
     size_t corner;
     size_t guard = 0U;
-    uint32_t material_region;
-    bool smooth;
     float normal_length;
     float signed_area = 0.0f;
     float orientation;
@@ -16747,17 +16739,11 @@ henka_result henka_authoring_mesh_triangulate_face(
     henka_vec3 normal = {0.0f, 0.0f, 0.0f};
     henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
 
-    modeling_report_reset(out_report);
-    if (mesh == NULL || !henka_authoring_mesh_validate(mesh)) return result;
-    source = henka_authoring_mesh_get_face(mesh, face_id);
-    if (source == NULL || source->corner_count < 3U ||
-        source->corner_count > henka_authoring_mesh_get_desc(mesh).max_face_corners)
-    {
-        return result;
-    }
+
+    *out_vertices = NULL;
+    *out_uvs = NULL;
     corner_count = source->corner_count;
-    if (out_report != NULL) out_report->primary_face_id = face_id;
-    if (corner_count == 3U) return HENKA_SUCCESS;
+    if (corner_count <= 3U) return HENKA_ERROR_INVALID_ARGUMENT;
     triangle_capacity = corner_count - 2U;
     if (!henka_checked_size_multiply(corner_count, sizeof(*source_vertices), &source_vertex_bytes) ||
         !henka_checked_size_multiply(triangle_capacity, sizeof(*triangle_vertices), &triangle_bytes) ||
@@ -16783,8 +16769,6 @@ henka_result henka_authoring_mesh_triangulate_face(
         result = HENKA_ERROR_OUT_OF_MEMORY;
         goto cleanup;
     }
-    material_region = source->material_region;
-    smooth = source->smooth;
     for (corner = 0U; corner < corner_count; ++corner)
     {
         const henka_authoring_vertex* vertex = henka_authoring_mesh_get_vertex(
@@ -16894,13 +16878,46 @@ henka_result henka_authoring_mesh_triangulate_face(
     ++triangle_count;
     if (triangle_count != triangle_capacity) goto cleanup;
 
-    before = henka_authoring_mesh_get_counts(mesh);
-    if (henka_authoring_mesh_get_desc(mesh).max_faces - before.faces < corner_count - 3U)
+    *out_vertices = triangle_vertices;
+    *out_uvs = triangle_uvs;
+    triangle_vertices = NULL;
+    triangle_uvs = NULL;
+    result = HENKA_SUCCESS;
+cleanup:
+    henka_free(source_vertices);
+    henka_free(triangle_vertices);
+    henka_free(source_uvs);
+    henka_free(triangle_uvs);
+    henka_free(source_positions);
+    henka_free(projected);
+    henka_free(remaining);
+    return result;
+}
+
+/* Only mutate the caller's private candidate. The original remains the
+ * authority for ear clipping and attributes throughout a batch. */
+static henka_result modeling_apply_triangles(const henka_authoring_mesh* mesh,
+    henka_authoring_mesh* candidate, henka_authoring_face_id face_id)
+{
+    henka_authoring_face_loop_update update = {0};
+    henka_authoring_vertex_id (*triangle_vertices)[3] = NULL;
+    henka_vec2 (*triangle_uvs)[3] = NULL;
+    const henka_authoring_face* source;
+    size_t corner_count, corner;
+    henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
+    source = henka_authoring_mesh_get_face(mesh, face_id);
+    if (source == NULL || source->corner_count < 3U ||
+        source->corner_count > henka_authoring_mesh_get_desc(mesh).max_face_corners)
     {
-        result = HENKA_ERROR_LIMIT;
-        goto cleanup;
+        return result;
     }
-    result = henka_authoring_mesh_clone(mesh, &candidate);
+    corner_count = source->corner_count;
+    if (corner_count == 3U) return HENKA_SUCCESS;
+    const size_t triangle_count = corner_count - 2U;
+    const uint32_t material_region = source->material_region;
+    const bool smooth = source->smooth;
+    result = henka_authoring_face_triangles_internal(mesh, source, &triangle_vertices, &triangle_uvs);
+    if (result != HENKA_SUCCESS) return result;
     update.face_id = face_id;
     update.vertices = triangle_vertices[0];
     update.uvs = triangle_uvs[0];
@@ -16927,6 +16944,31 @@ henka_result henka_authoring_mesh_triangulate_face(
                 candidate, added_face, uv_corner, triangle_uvs[corner][uv_corner]);
         }
     }
+    henka_free(triangle_vertices);
+    henka_free(triangle_uvs);
+    return result;
+}
+
+henka_result henka_authoring_mesh_triangulate_face(
+    henka_authoring_mesh* mesh,
+    henka_authoring_face_id face_id,
+    henka_authoring_modeling_report* out_report)
+{
+    henka_authoring_mesh* candidate = NULL;
+    henka_authoring_mesh_counts before;
+    henka_authoring_mesh_counts after;
+    henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
+    modeling_report_reset(out_report);
+    if (!mesh || !henka_authoring_mesh_validate(mesh)) return result;
+    const henka_authoring_face* source = henka_authoring_mesh_get_face(mesh, face_id);
+    if (!source) return result;
+    if (out_report) out_report->primary_face_id = face_id;
+    if (source->corner_count == 3U) return HENKA_SUCCESS;
+    before = henka_authoring_mesh_get_counts(mesh);
+    if (henka_authoring_mesh_get_desc(mesh).max_faces - before.faces < source->corner_count - 3U)
+        return HENKA_ERROR_LIMIT;
+    result = henka_authoring_mesh_clone(mesh, &candidate);
+    if (result == HENKA_SUCCESS) result = modeling_apply_triangles(mesh, candidate, face_id);
     if (result == HENKA_SUCCESS &&
         (!henka_authoring_mesh_validate(candidate) || !modeling_face_geometry_is_valid(candidate)))
     {
@@ -16942,15 +16984,7 @@ henka_result henka_authoring_mesh_triangulate_face(
             if (out_report != NULL) out_report->primary_face_id = face_id;
         }
     }
-cleanup:
     henka_authoring_mesh_destroy(candidate);
-    henka_free(source_vertices);
-    henka_free(triangle_vertices);
-    henka_free(source_uvs);
-    henka_free(triangle_uvs);
-    henka_free(source_positions);
-    henka_free(projected);
-    henka_free(remaining);
     return result;
 }
 
@@ -16967,7 +17001,6 @@ henka_result henka_authoring_mesh_triangulate_faces(
         ? henka_authoring_mesh_get_desc(mesh) : (henka_authoring_mesh_desc){0};
     size_t required_faces = 0U;
     size_t index;
-    size_t other_index;
     henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
     bool changed = false;
 
@@ -16985,32 +17018,31 @@ henka_result henka_authoring_mesh_triangulate_faces(
         return result;
     }
     before = henka_authoring_mesh_get_counts(mesh);
+    if (face_count > before.faces) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* The candidate itself can have sparse slots after deletes. */
+    unsigned char* seen = henka_calloc(desc.max_faces / 8U + (desc.max_faces % 8U != 0U), sizeof(*seen));
+    if (!seen) return HENKA_ERROR_OUT_OF_MEMORY;
+    result = HENKA_SUCCESS;
     for (index = 0U; index < face_count; ++index)
     {
+        size_t slot;
+        if (henka_authoring_mesh_get_face_slot(mesh, face_ids[index], &slot) != HENKA_SUCCESS ||
+            slot >= desc.max_faces || (seen[slot / 8U] & (1U << (slot % 8U))))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        seen[slot / 8U] |= (unsigned char)(1U << (slot % 8U));
         const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, face_ids[index]);
-        if (face == NULL || face->vertices == NULL || face->corner_count < 3U)
+        if (!henka_checked_size_add(required_faces, face->corner_count - 3U, &required_faces))
         {
-            return result;
-        }
-        for (other_index = 0U; other_index < index; ++other_index)
-        {
-            const henka_authoring_face* other = henka_authoring_mesh_get_face(
-                mesh, face_ids[other_index]);
-            if (face_ids[other_index] == face_ids[index] || other == NULL)
-            {
-                return result;
-            }
-        }
-        if (face->corner_count > 3U)
-        {
-            const size_t additional_faces = face->corner_count - 3U;
-            if (required_faces > SIZE_MAX - additional_faces)
-            {
-                return HENKA_ERROR_LIMIT;
-            }
-            required_faces += additional_faces;
+            result = HENKA_ERROR_LIMIT;
+            break;
         }
     }
+    henka_free(seen);
+    if (result != HENKA_SUCCESS) return result;
+    changed = required_faces != 0U;
     if (before.faces > desc.max_faces || required_faces > desc.max_faces - before.faces)
     {
         return HENKA_ERROR_LIMIT;
@@ -17018,13 +17050,7 @@ henka_result henka_authoring_mesh_triangulate_faces(
     result = henka_authoring_mesh_clone(mesh, &candidate);
     for (index = 0U; result == HENKA_SUCCESS && index < face_count; ++index)
     {
-        henka_authoring_modeling_report single_report = {0};
-        result = henka_authoring_mesh_triangulate_face(
-            candidate, face_ids[index], &single_report);
-        if (result == HENKA_SUCCESS && single_report.changed)
-        {
-            changed = true;
-        }
+        result = modeling_apply_triangles(mesh, candidate, face_ids[index]);
     }
     if (result == HENKA_SUCCESS &&
         (!henka_authoring_mesh_validate(candidate) || !modeling_face_geometry_is_valid(candidate)))

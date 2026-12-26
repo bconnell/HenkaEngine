@@ -288,6 +288,11 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
  * flags, seams, and smoothing metadata remain HAMS-only state. The destination
  * is replaced atomically after the complete bounded export is written. */
 henka_result henka_authoring_mesh_save_obj(const henka_authoring_mesh* mesh, const char* path);
+/* Atomic binary exports in local coordinates. PLY retains indexed polygons,
+ * UV lists, regions and edge flags. STL exports facets only, rejects loose
+ * edges and triangulates supported polygons in temporary storage. */
+henka_result henka_authoring_mesh_save_ply(const henka_authoring_mesh* mesh, const char* path);
+henka_result henka_authoring_mesh_save_stl(const henka_authoring_mesh* mesh, const char* path);
 henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const char* path);
 /* Creates a bounded source from a versioned file after validating the file's
  * declared capacities. The output slot must be empty and is assigned only on

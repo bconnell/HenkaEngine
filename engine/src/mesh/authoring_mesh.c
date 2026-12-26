@@ -4708,7 +4708,8 @@ henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
-henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path)
+static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, const char* path,
+    henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*))
 {
     FILE* file = NULL;
     char* temporary_path = NULL;
@@ -4733,7 +4734,8 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
         henka_free(temporary_path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
-    ok = henka_authoring_mesh_write_stream(mesh, file) == HENKA_SUCCESS;
+    result = write_mesh(mesh, file);
+    ok = result == HENKA_SUCCESS;
     ok = authoring_output_finish(file, ok);
     file = NULL;
     if (ok)
@@ -4749,7 +4751,129 @@ henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, co
         remove(temporary_path);
     }
     henka_free(temporary_path);
+    if (result != HENKA_SUCCESS) return result;
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
+}
+
+henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path)
+{
+    return authoring_publish_mesh(mesh, path, henka_authoring_mesh_write_stream);
+}
+
+/* PLY uses shared vertex indices. Corner texture coordinates remain face
+ * properties, so UV seams never require duplicating geometric vertices. */
+static henka_result authoring_write_ply(const henka_authoring_mesh* mesh, FILE* file)
+{
+    if (!mesh->active_vertices) return HENKA_ERROR_INVALID_ARGUMENT;
+    uint32_t* indices = henka_calloc(mesh->desc.max_vertices, sizeof(*indices));
+    if (!indices) return HENKA_ERROR_OUT_OF_MEMORY;
+    bool ok = fprintf(file,
+        "ply\nformat binary_little_endian 1.0\n"
+        "element vertex %zu\nproperty float x\nproperty float y\nproperty float z\n"
+        "element face %zu\nproperty list uint uint vertex_indices\n"
+        "property list uint float texcoord\nproperty uint material_region\nproperty uchar smooth\n"
+        "element edge %zu\nproperty uint vertex1\nproperty uint vertex2\n"
+        "property uchar hard\nproperty uchar seam\nend_header\n",
+        mesh->active_vertices, mesh->active_faces, mesh->active_edges) >= 0;
+    uint32_t index = 0;
+    for (size_t i = 0; ok && i < mesh->desc.max_vertices; ++i)
+    {
+        if (!mesh->vertices[i].active) continue;
+        indices[i] = index++;
+        ok = authoring_write_vec3(file, mesh->vertices[i].position);
+    }
+    for (size_t i = 0; ok && i < mesh->desc.max_faces; ++i)
+    {
+        const henka_authoring_face* face = &mesh->faces[i];
+        if (!face->active) continue;
+        if (face->corner_count > UINT32_MAX / 2U)
+        {
+            henka_free(indices);
+            return HENKA_ERROR_LIMIT;
+        }
+        ok = authoring_write_u32(file, (uint32_t)face->corner_count);
+        for (size_t j = 0; ok && j < face->corner_count; ++j)
+            ok = authoring_write_u32(file, indices[authoring_vertex_slot(mesh, face->vertices[j])]);
+        if (ok) ok = authoring_write_u32(file, (uint32_t)face->corner_count * 2U);
+        for (size_t j = 0; ok && j < face->corner_count; ++j)
+            ok = authoring_write_vec2(file, face->uvs[j]);
+        if (ok) ok = authoring_write_u32(file, face->material_region) && fputc(face->smooth, file) != EOF;
+    }
+    for (size_t i = 0; ok && i < mesh->desc.max_edges; ++i)
+    {
+        const henka_authoring_edge* edge = &mesh->edges[i];
+        if (!edge->active) continue;
+        ok = authoring_write_u32(file, indices[authoring_vertex_slot(mesh, edge->vertices[0])]) &&
+            authoring_write_u32(file, indices[authoring_vertex_slot(mesh, edge->vertices[1])]) &&
+            fputc(edge->hard, file) != EOF && fputc(edge->seam, file) != EOF;
+    }
+    henka_free(indices);
+    return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
+}
+
+static henka_result authoring_write_facet(const henka_authoring_mesh* mesh,
+    const henka_authoring_vertex_id ids[3], FILE* file)
+{
+    henka_vec3 p[3];
+    for (size_t j = 0; j < 3; ++j)
+        p[j] = mesh->vertices[authoring_vertex_slot(mesh, ids[j])].position;
+    const double ax=(double)p[1].x-p[0].x, ay=(double)p[1].y-p[0].y, az=(double)p[1].z-p[0].z;
+    const double bx=(double)p[2].x-p[0].x, by=(double)p[2].y-p[0].y, bz=(double)p[2].z-p[0].z;
+    const double x=ay*bz-az*by, y=az*bx-ax*bz, z=ax*by-ay*bx;
+    const double length=hypot(hypot(x,y),z);
+    if (!isfinite(length) || length == 0) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec3 normal={(float)(x/length),(float)(y/length),(float)(z/length)};
+    if (!authoring_write_vec3(file,normal) || !authoring_write_vec3(file,p[0]) ||
+        !authoring_write_vec3(file,p[1]) || !authoring_write_vec3(file,p[2]) ||
+        fputc(0,file)==EOF || fputc(0,file)==EOF) return HENKA_ERROR_ASSET_SOURCE;
+    return HENKA_SUCCESS;
+}
+
+static henka_result authoring_write_stl(const henka_authoring_mesh* mesh, FILE* file)
+{
+    if (!mesh->active_faces) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < mesh->desc.max_edges; ++i)
+        if (mesh->edges[i].active && !mesh->edges[i].face_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t count = 0;
+    for (size_t i = 0; i < mesh->desc.max_faces; ++i)
+    {
+        if (!mesh->faces[i].active) continue;
+        if (!henka_checked_size_add(count, mesh->faces[i].corner_count - 2U, &count) ||
+            count > UINT32_MAX) return HENKA_ERROR_LIMIT;
+    }
+    const unsigned char header[80] = "Henka binary STL";
+    if (!fwrite(header, sizeof(header), 1, file) ||
+        !authoring_write_u32(file, (uint32_t)count)) return HENKA_ERROR_ASSET_SOURCE;
+    for (size_t i = 0; i < mesh->desc.max_faces; ++i)
+    {
+        const henka_authoring_face* face = &mesh->faces[i];
+        if (!face->active) continue;
+        henka_result result;
+        if (face->corner_count == 3)
+            result = authoring_write_facet(mesh, face->vertices, file);
+        else
+        {
+            henka_authoring_vertex_id (*triangles)[3] = NULL;
+            henka_vec2 (*uvs)[3] = NULL;
+            result = henka_authoring_face_triangles_internal(mesh, face, &triangles, &uvs);
+            for (size_t j = 0; result == HENKA_SUCCESS && j < face->corner_count - 2U; ++j)
+                result = authoring_write_facet(mesh, triangles[j], file);
+            henka_free(triangles);
+            henka_free(uvs);
+        }
+        if (result != HENKA_SUCCESS) return result;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_mesh_save_ply(const henka_authoring_mesh* mesh, const char* path)
+{
+    return authoring_publish_mesh(mesh, path, authoring_write_ply);
+}
+
+henka_result henka_authoring_mesh_save_stl(const henka_authoring_mesh* mesh, const char* path)
+{
+    return authoring_publish_mesh(mesh, path, authoring_write_stl);
 }
 
 static size_t authoring_obj_vertex_index(
