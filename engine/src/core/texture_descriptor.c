@@ -84,3 +84,19 @@ henka_result henka_texture_descriptor_normalize(
     *out_descriptor=candidate;
     return HENKA_SUCCESS;
 }
+
+bool henka_texture_descriptor_equal(
+    const henka_texture_descriptor* left,
+    const henka_texture_descriptor* right)
+{
+    return left != NULL && right != NULL &&
+        left->color_space == right->color_space &&
+        left->min_filter == right->min_filter &&
+        left->mag_filter == right->mag_filter &&
+        left->wrap_u == right->wrap_u &&
+        left->wrap_v == right->wrap_v &&
+        left->generate_mipmaps == right->generate_mipmaps &&
+        left->vertical_flip == right->vertical_flip &&
+        left->usage == right->usage &&
+        left->anisotropy == right->anisotropy;
+}

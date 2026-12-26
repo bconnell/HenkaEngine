@@ -2976,68 +2976,70 @@ bool henka_authoring_mesh_edge_is_boundary(const henka_authoring_mesh* mesh, hen
     return edge != NULL && edge->face_count == 1U;
 }
 
-static henka_vec3 authoring_face_normal(const henka_authoring_mesh* mesh, const henka_authoring_face* face)
+static bool authoring_face_normal_components(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face,
+    bool area_weighted, double out[3])
 {
-    const henka_authoring_vertex* first_vertex;
-    size_t second_corner;
-
-    if (mesh == NULL || face == NULL || face->corner_count < 3U)
+    if (mesh == NULL || face == NULL || out == NULL || face->corner_count < 3U)
+        return false;
+    const henka_authoring_vertex* first = authoring_vertex_const(mesh, face->vertices[0]);
+    if (first == NULL) return false;
+    double normal[3] = {0.0, 0.0, 0.0};
+    for (size_t j = 1U; j + 1U < face->corner_count; ++j)
     {
-        return (henka_vec3){0.0f, 0.0f, 0.0f};
-    }
-    first_vertex = authoring_vertex_const(mesh, face->vertices[0]);
-    if (first_vertex == NULL)
-    {
-        return (henka_vec3){0.0f, 0.0f, 0.0f};
-    }
-    for (second_corner = 1U; second_corner + 1U < face->corner_count; ++second_corner)
-    {
-        const henka_authoring_vertex* second_vertex = authoring_vertex_const(
-            mesh, face->vertices[second_corner]);
-        size_t third_corner;
-        if (second_vertex == NULL)
+        const henka_authoring_vertex* a = authoring_vertex_const(mesh, face->vertices[j]);
+        if (a == NULL) return false;
+        const size_t end = area_weighted ? j + 2U : face->corner_count;
+        for (size_t k = j + 1U; k < end; ++k)
         {
-            continue;
-        }
-        for (third_corner = second_corner + 1U;
-             third_corner < face->corner_count;
-             ++third_corner)
-        {
-            const henka_authoring_vertex* third_vertex = authoring_vertex_const(
-                mesh, face->vertices[third_corner]);
-            if (third_vertex != NULL)
+            const henka_authoring_vertex* b = authoring_vertex_const(mesh, face->vertices[k]);
+            if (b == NULL) return false;
+            const double u[3] = {(double)a->position.x - first->position.x,
+                (double)a->position.y - first->position.y, (double)a->position.z - first->position.z};
+            const double v[3] = {(double)b->position.x - first->position.x,
+                (double)b->position.y - first->position.y, (double)b->position.z - first->position.z};
+            const double n[3] = {u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]};
+            if (!area_weighted)
             {
-                /* Compute directly in double precision. A fixed absolute
-                 * area threshold rejects valid small-scale geometry. */
-                const double ax = (double)second_vertex->position.x -
-                    (double)first_vertex->position.x;
-                const double ay = (double)second_vertex->position.y -
-                    (double)first_vertex->position.y;
-                const double az = (double)second_vertex->position.z -
-                    (double)first_vertex->position.z;
-                const double bx = (double)third_vertex->position.x -
-                    (double)first_vertex->position.x;
-                const double by = (double)third_vertex->position.y -
-                    (double)first_vertex->position.y;
-                const double bz = (double)third_vertex->position.z -
-                    (double)first_vertex->position.z;
-                const double nx = ay * bz - az * by;
-                const double ny = az * bx - ax * bz;
-                const double nz = ax * by - ay * bx;
-                const double length =
-                    sqrt(nx * nx + ny * ny + nz * nz);
-
+                const double length = sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
                 if (isfinite(length) && length > 0.0)
                 {
-                    return (henka_vec3){
-                        (float)(nx / length),
-                        (float)(ny / length),
-                        (float)(nz / length)};
+                    for (size_t c = 0U; c < 3U; ++c) out[c] = n[c] / length;
+                    return true;
                 }
             }
+            else for (size_t c = 0U; c < 3U; ++c) normal[c] += n[c];
         }
     }
-    return (henka_vec3){0.0f, 0.0f, 0.0f};
+    const double length = hypot(hypot(normal[0], normal[1]), normal[2]);
+    if (!isfinite(length) || length <= 0.0) return false;
+    for (size_t c = 0U; c < 3U; ++c) out[c] = normal[c] / length;
+    return true;
+}
+
+bool henka_authoring_mesh_face_normal_area_internal(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face, double out[3])
+{
+    return authoring_face_normal_components(mesh, face, true, out);
+}
+
+henka_result henka_authoring_mesh_get_face_normal(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id, henka_vec3* out)
+{
+    double n[3];
+    if (out == NULL || !henka_authoring_mesh_face_normal_area_internal(
+            mesh, henka_authoring_mesh_get_face(mesh, id), n))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = (henka_vec3){(float)n[0], (float)n[1], (float)n[2]};
+    return HENKA_SUCCESS;
+}
+
+static henka_vec3 authoring_face_normal(const henka_authoring_mesh* mesh, const henka_authoring_face* face)
+{
+    double n[3];
+    if (!authoring_face_normal_components(mesh, face, false, n))
+        return (henka_vec3){0.0f, 0.0f, 0.0f};
+    return (henka_vec3){(float)n[0], (float)n[1], (float)n[2]};
 }
 
 static bool authoring_face_has_hard_edge_at_vertex(

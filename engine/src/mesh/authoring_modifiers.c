@@ -1,4 +1,5 @@
 #include <henka/authoring_modifiers.h>
+#include "authoring_mesh_internal.h"
 #include <henka/authoring_modeling.h>
 
 #include <float.h>

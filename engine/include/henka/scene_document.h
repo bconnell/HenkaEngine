@@ -169,6 +169,12 @@ typedef struct henka_scene_document_renderer
     float sheen_roughness;
 } henka_scene_document_renderer;
 
+/* Borrowed authored path for one recognized texture override bit;
+ * NULL for an invalid bit or renderer. Empty means an explicit clear
+ * when the corresponding mask bit is set. */
+const char* henka_scene_document_renderer_texture_path(
+    const henka_scene_document_renderer* renderer, uint32_t bit);
+
 typedef struct henka_scene_document_interaction
 {
     bool enabled;

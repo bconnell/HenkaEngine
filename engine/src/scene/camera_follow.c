@@ -1,4 +1,5 @@
 #include <henka/camera_follow.h>
+#include <henka/scene2d.h>
 
 #include <math.h>
 
@@ -15,9 +16,10 @@ static bool henka_camera_follow_transform_is_valid(henka_transform transform)
         isfinite(transform.rotation.z) &&
         isfinite(transform.rotation.w) &&
         henka_camera_follow_vec3_is_finite(transform.scale) &&
-        fabsf(transform.scale.x) >= 0.01f &&
-        fabsf(transform.scale.y) >= 0.01f &&
-        fabsf(transform.scale.z) >= 0.01f;
+        ((fabsf(transform.scale.x) >= 0.01f &&
+          fabsf(transform.scale.y) >= 0.01f &&
+          fabsf(transform.scale.z) >= 0.01f) ||
+         henka_scene2d_transform_decode(&transform, &(henka_scene2d_transform){0}) == HENKA_SUCCESS);
 }
 
 static bool henka_camera_follow_desc_is_valid(
@@ -40,27 +42,6 @@ static float henka_camera_follow_smoothing_alpha(
     return isfinite(alpha) && alpha >= 0.0 && alpha <= 1.0
         ? (float)alpha
         : 0.0f;
-}
-
-static bool henka_camera_follow_cameras_equal(
-    const henka_camera* left,
-    const henka_camera* right)
-{
-    return left != NULL && right != NULL &&
-        left->position.x == right->position.x &&
-        left->position.y == right->position.y &&
-        left->position.z == right->position.z &&
-        left->yaw_radians == right->yaw_radians &&
-        left->pitch_radians == right->pitch_radians &&
-        left->roll_radians == right->roll_radians &&
-        left->projection_mode == right->projection_mode &&
-        left->field_of_view_radians == right->field_of_view_radians &&
-        left->orthographic_height == right->orthographic_height &&
-        left->near_plane == right->near_plane &&
-        left->far_plane == right->far_plane &&
-        left->aspect_ratio == right->aspect_ratio &&
-        left->movement_speed == right->movement_speed &&
-        left->fast_movement_multiplier == right->fast_movement_multiplier;
 }
 
 henka_camera_follow_desc henka_camera_follow_desc_default(void)
@@ -142,7 +123,7 @@ henka_result henka_camera_follow_scene_entity(
     {
         return HENKA_ERROR_NUMERIC_RANGE;
     }
-    if (henka_camera_follow_cameras_equal(&current_camera, &candidate_camera))
+    if (henka_camera_equal(&current_camera, &candidate_camera))
     {
         return HENKA_SUCCESS;
     }

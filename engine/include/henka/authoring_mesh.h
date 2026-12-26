@@ -201,6 +201,10 @@ henka_result henka_authoring_mesh_remove_edge(
 henka_result henka_authoring_mesh_add_face(henka_authoring_mesh* mesh, const henka_authoring_vertex_id* vertices, size_t corner_count, uint32_t material_region, bool smooth, henka_authoring_face_id* out_id);
 henka_result henka_authoring_mesh_remove_face(henka_authoring_mesh* mesh, henka_authoring_face_id id);
 const henka_authoring_face* henka_authoring_mesh_get_face(const henka_authoring_mesh* mesh, henka_authoring_face_id id);
+/* Winding-oriented unit polygon normal; no absolute area cutoff.
+ * Degenerate faces return INVALID_ARGUMENT without changing output. */
+henka_result henka_authoring_mesh_get_face_normal(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id, henka_vec3* out);
 const henka_authoring_edge* henka_authoring_mesh_get_edge(const henka_authoring_mesh* mesh, henka_authoring_edge_id id);
 henka_result henka_authoring_mesh_set_face_material_region(
     henka_authoring_mesh* mesh,

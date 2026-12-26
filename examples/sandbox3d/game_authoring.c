@@ -1629,75 +1629,6 @@ cleanup:
     return result;
 }
 
-static henka_result sandbox3d_game_authoring_materialize_texture_overrides(
-    henka_asset_manager* assets,
-    const henka_scene_document_renderer* renderer,
-    henka_material* in_out_material)
-{
-    const uint32_t texture_override_bits[] = {
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_METALLIC_ROUGHNESS,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_OCCLUSION,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_TRANSMISSION,
-        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS};
-    const char* texture_paths[] = {
-        renderer->base_color_texture_path,
-        renderer->normal_texture_path,
-        renderer->metallic_roughness_texture_path,
-        renderer->occlusion_texture_path,
-        renderer->emissive_texture_path,
-        renderer->transmission_texture_path,
-        renderer->thickness_texture_path};
-    henka_texture** texture_slots[] = {
-        &in_out_material->base_color_texture,
-        &in_out_material->normal_texture,
-        &in_out_material->metallic_roughness_texture,
-        &in_out_material->occlusion_texture,
-        &in_out_material->emissive_texture,
-        &in_out_material->transmission_texture,
-        &in_out_material->thickness_texture};
-    size_t texture_index;
-
-    if (assets == NULL || renderer == NULL || in_out_material == NULL ||
-        (renderer->texture_override_mask &
-            ~HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_KNOWN_MASK) != 0U)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    for (texture_index = 0U;
-         texture_index < sizeof(texture_override_bits) /
-             sizeof(texture_override_bits[0]);
-         ++texture_index)
-    {
-        henka_texture* texture = NULL;
-        henka_result result;
-        if ((renderer->texture_override_mask &
-                texture_override_bits[texture_index]) == 0U)
-        {
-            continue;
-        }
-        if (texture_paths[texture_index][0] != '\0')
-        {
-            result = henka_assets_load_texture(
-                assets,
-                texture_paths[texture_index],
-                &texture);
-            if (result != HENKA_SUCCESS)
-            {
-                return result;
-            }
-        }
-        *texture_slots[texture_index] = texture;
-        if (texture_index == 0U)
-        {
-            in_out_material->use_texture = texture != NULL;
-        }
-    }
-    return HENKA_SUCCESS;
-}
-
 static henka_result sandbox3d_game_authoring_materialize_material(
     henka_asset_manager* assets,
     henka_scene* scene,
@@ -1766,7 +1697,7 @@ static henka_result sandbox3d_game_authoring_materialize_material(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        result = sandbox3d_game_authoring_materialize_texture_overrides(
+        result = sandbox3d_scene_document_bridge_apply_texture_overrides(
             assets,
             &object->renderer,
             &material);

@@ -8371,11 +8371,10 @@ static henka_vec3 modeling_face_normal(
     const henka_authoring_mesh* mesh,
     const henka_authoring_face* face)
 {
-    const henka_vec3 a = henka_authoring_mesh_get_vertex(mesh, face->vertices[0])->position;
-    const henka_vec3 b = henka_authoring_mesh_get_vertex(mesh, face->vertices[1])->position;
-    const henka_vec3 c = henka_authoring_mesh_get_vertex(mesh, face->vertices[2])->position;
-    return henka_vec3_normalize(henka_vec3_cross(
-        henka_vec3_subtract(b, a), henka_vec3_subtract(c, a)));
+    double n[3];
+    if (!henka_authoring_mesh_face_normal_area_internal(mesh, face, n))
+        return (henka_vec3){0.0f, 0.0f, 0.0f};
+    return (henka_vec3){(float)n[0], (float)n[1], (float)n[2]};
 }
 
 static bool modeling_face_is_valid(const henka_authoring_mesh* mesh, henka_authoring_face_id face_id)
@@ -9698,7 +9697,10 @@ henka_result henka_authoring_mesh_extrude_face(
             break;
         }
     }
-    offset = henka_vec3_scale(modeling_face_normal(mesh, source), distance);
+    const henka_vec3 normal = modeling_face_normal(mesh, source);
+    if (henka_vec3_length(normal) == 0.0f)
+    { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+    offset = henka_vec3_scale(normal, distance);
     result = henka_authoring_mesh_clone(mesh, &candidate);
     if (result != HENKA_SUCCESS)
     {

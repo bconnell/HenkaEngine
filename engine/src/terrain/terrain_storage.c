@@ -22,6 +22,7 @@
 #include <henka/terrain_edit.h>
 
 #include "terrain_internal.h"
+#include "../core/persistence_stream.h"
 
 #define HENKA_TERRAIN_REGION_MAGIC UINT32_C(0x48545231)
 #define HENKA_TERRAIN_JOURNAL_MAGIC UINT32_C(0x48544A31)
@@ -251,56 +252,6 @@ henka_result henka_terrain_region_decode(
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
-    return HENKA_SUCCESS;
-}
-
-static henka_result henka_terrain_create_directory_tree(const char* path)
-{
-    char* mutable_path;
-    size_t length;
-    size_t index;
-    if (path == NULL || path[0] == '\0')
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    length = strlen(path);
-    mutable_path = henka_malloc(length + 1U);
-    if (mutable_path == NULL)
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    memcpy(mutable_path, path, length + 1U);
-    for (index = 1U; index <= length; ++index)
-    {
-        if (mutable_path[index] != '\0' && mutable_path[index] != '/' && mutable_path[index] != '\\')
-        {
-            continue;
-        }
-        mutable_path[index] = '\0';
-        if (mutable_path[0] != '\0' &&
-#if defined(_WIN32)
-            !(length >= 2U && index == 2U && mutable_path[1] == ':') &&
-            _mkdir(mutable_path) != 0 && errno != EEXIST
-#else
-            mkdir(mutable_path, 0777) != 0 && errno != EEXIST
-#endif
-            )
-        {
-            henka_free(mutable_path);
-            return HENKA_ERROR_PLATFORM;
-        }
-        mutable_path[index] = path[index];
-    }
-#if defined(_WIN32)
-    if (_mkdir(mutable_path) != 0 && errno != EEXIST)
-#else
-    if (mkdir(mutable_path, 0777) != 0 && errno != EEXIST)
-#endif
-    {
-        henka_free(mutable_path);
-        return HENKA_ERROR_PLATFORM;
-    }
-    henka_free(mutable_path);
     return HENKA_SUCCESS;
 }
 
@@ -628,7 +579,7 @@ henka_result henka_terrain_storage_create(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     *out_storage = NULL;
-    if (henka_terrain_create_directory_tree(root_path) != HENKA_SUCCESS)
+    if (henka_persistence_create_directory_tree(root_path) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_PLATFORM;
     }

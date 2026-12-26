@@ -28,4 +28,8 @@ henka_result henka_authoring_mesh_reverse_face_winding_internal(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);
 
+/* Winding-oriented double-precision polygon normal for geometric operations. */
+bool henka_authoring_mesh_face_normal_area_internal(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face, double out[3]);
+
 #endif

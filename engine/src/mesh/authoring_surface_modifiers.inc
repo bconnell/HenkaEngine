@@ -325,25 +325,6 @@ static henka_result surface_subdivide(const henka_authoring_mesh* source,
 
 /* A planar sheet is a safe bounded thickness domain. Curved shells
  * require offset self-intersection handling and are not approximated. */
-static bool surface_face_normal(const henka_authoring_mesh* source,const henka_authoring_face* f,
-    double out[3])
-{
-    const henka_vec3 origin=henka_authoring_mesh_get_vertex(source,f->vertices[0])->position;
-    out[0]=out[1]=out[2]=0;
-    for (size_t j=1U;j+1U<f->corner_count;++j)
-    {
-        const henka_vec3 a=henka_authoring_mesh_get_vertex(source,f->vertices[j])->position;
-        const henka_vec3 b=henka_authoring_mesh_get_vertex(source,f->vertices[j+1U])->position;
-        const double u[3]={(double)a.x-origin.x,(double)a.y-origin.y,(double)a.z-origin.z};
-        const double v[3]={(double)b.x-origin.x,(double)b.y-origin.y,(double)b.z-origin.z};
-        out[0]+=u[1]*v[2]-u[2]*v[1];out[1]+=u[2]*v[0]-u[0]*v[2];out[2]+=u[0]*v[1]-u[1]*v[0];
-    }
-    const double length=hypot(hypot(out[0],out[1]),out[2]);
-    if (!(length>0) || !isfinite(length)) return false;
-    for (size_t k=0;k<3U;++k) out[k]/=length;
-    return true;
-}
-
 static bool surface_planar(const henka_authoring_mesh* source,const surface_analysis* a,
     double thickness,double normal[3])
 {
@@ -355,7 +336,7 @@ static bool surface_planar(const henka_authoring_mesh* source,const surface_anal
         if (henka_authoring_mesh_get_face_id_at(source,i,&id)!=HENKA_SUCCESS) continue;
         const henka_authoring_face* f=henka_authoring_mesh_get_face(source,id);
         double n[3];
-        if (!surface_face_normal(source,f,n)) return false;
+        if (!henka_authoring_mesh_face_normal_area_internal(source,f,n)) return false;
         if (!found)
         {
             origin=henka_authoring_mesh_get_vertex(source,f->vertices[0])->position;
