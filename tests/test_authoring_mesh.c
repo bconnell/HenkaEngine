@@ -17418,9 +17418,27 @@ cleanup:
     return ok ? 1 : fail("render sections follow canonical material slot bindings");
 }
 
+static bool test_rgba_export(void)
+{
+    const unsigned char rgba[]={1,2,3,4,5,6,7,8};
+    const unsigned char expected[]={0,0,2,0,0,0,0,0,0,0,0,0,1,0,2,0,32,40,3,2,1,4,7,6,5,8};
+    const char* path="build/test_tmp/authoring_rgba.tga";
+    if (henka_authoring_save_tga(path,rgba,sizeof(rgba),1,2)!=HENKA_SUCCESS ||
+        henka_authoring_save_tga(path,rgba,sizeof(rgba)-1,1,2)!=HENKA_ERROR_INVALID_ARGUMENT)
+        return false;
+    FILE* file=test_open_file(path,"rb");
+    if (!file) return false;
+    unsigned char actual[sizeof(expected)+1];
+    const bool ok=fread(actual,1,sizeof(actual),file)==sizeof(expected) && feof(file) &&
+        !ferror(file) && memcmp(actual,expected,sizeof(expected))==0;
+    const bool closed=fclose(file)==0;
+    return remove(path)==0 && closed && ok;
+}
+
 int main(void)
 {
-    return test_dissolve_vertex_on_large_face_operation() &&
+    return test_rgba_export() &&
+        test_dissolve_vertex_on_large_face_operation() &&
         test_dissolve_high_valence_vertex_operation() &&
         test_split_edge_on_large_face_operation() &&
         test_split_shared_edge_between_large_faces_operation() &&

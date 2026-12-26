@@ -4708,14 +4708,37 @@ henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
-static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, const char* path,
+typedef struct authoring_image
+{
+    const unsigned char* pixels;
+    uint16_t width,height;
+} authoring_image;
+
+static henka_result authoring_write_tga(const authoring_image* image,FILE* file)
+{
+    const unsigned char header[18]={0,0,2,0,0,0,0,0,0,0,0,0,
+        (unsigned char)image->width,(unsigned char)(image->width>>8),
+        (unsigned char)image->height,(unsigned char)(image->height>>8),32,0x28};
+    if (fwrite(header,1,sizeof(header),file)!=sizeof(header)) return HENKA_ERROR_ASSET_SOURCE;
+    const size_t count=(size_t)image->width*image->height;
+    for (size_t i=0;i<count;++i)
+    {
+        const unsigned char* p=image->pixels+i*4U;
+        const unsigned char bgra[]={p[2],p[1],p[0],p[3]};
+        if (fwrite(bgra,1,4,file)!=4) return HENKA_ERROR_ASSET_SOURCE;
+    }
+    return HENKA_SUCCESS;
+}
+
+static henka_result authoring_publish_output(const henka_authoring_mesh* mesh,
+    const authoring_image* image,const char* path,
     henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*))
 {
     FILE* file = NULL;
     char* temporary_path = NULL;
     bool ok = false;
     henka_result result;
-    if (mesh == NULL || path == NULL || path[0] == '\0' || !henka_authoring_mesh_validate(mesh))
+    if (path == NULL || path[0] == '\0' || (!image && (!mesh || !henka_authoring_mesh_validate(mesh))))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4734,7 +4757,7 @@ static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, con
         henka_free(temporary_path);
         return HENKA_ERROR_ASSET_SOURCE;
     }
-    result = write_mesh(mesh, file);
+    result = image ? authoring_write_tga(image,file) : write_mesh(mesh,file);
     ok = result == HENKA_SUCCESS;
     ok = authoring_output_finish(file, ok);
     file = NULL;
@@ -4753,6 +4776,21 @@ static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, con
     henka_free(temporary_path);
     if (result != HENKA_SUCCESS) return result;
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
+}
+
+henka_result henka_authoring_save_tga(const char* path,const unsigned char* rgba,
+    size_t bytes,uint16_t width,uint16_t height)
+{
+    if (!rgba || !width || !height || bytes%4U || bytes/4U!=(size_t)width*height)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const authoring_image image={rgba,width,height};
+    return authoring_publish_output(NULL,&image,path,NULL);
+}
+
+static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, const char* path,
+    henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*))
+{
+    return authoring_publish_output(mesh,NULL,path,write_mesh);
 }
 
 henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path)
