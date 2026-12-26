@@ -461,6 +461,8 @@ static void sandbox3d_draw_native_uv_component_controls(sandbox3d_state* state,h
     }
 }
 
+#include "native_uv_paint.inc"
+
 static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect viewport)
 {
     if (!state->authoring_object) return;
@@ -474,6 +476,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
     sandbox3d_draw_native_uv_preview_actions(state,viewport,false);
     sandbox3d_draw_native_uv_harmonic_control(state,viewport);
     sandbox3d_uv_atlas_component_mode(state,viewport);
+    sandbox3d_paint_controls(state,viewport);
     if (!state->native_uv_component_mode &&
         sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
         henka_ui_button(state->ui,"uv_drag_scope",(henka_ui_rect){row.x,row.y,row.width,24},
@@ -495,7 +498,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
     const bool partial=lines>SANDBOX3D_UV_ATLAS_MAX_LINES;
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,
-            partial?"Selected face only (atlas draw limit)":preview?"Preview atlas (read only)":
+            state->painting?"Drag to paint. TGA exports RGBA.":partial?"Selected face only (atlas draw limit)":preview?"Preview atlas (read only)":
                 state->native_uv_component_mode?"Pick or drag a corner or edge":"Pick or drag a face");
     if (sandbox3d_details_flow_next_row(state,viewport,190.0f,1U,&row) && row.width>=150.0f)
     {
@@ -516,7 +519,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
         const bool inside=henka_ui_rect_contains(rect,mouse);
         henka_ui_interaction_state interaction={0};
         (void)henka_ui_custom_interaction(state->ui,"native_uv_atlas_canvas",inside,
-            !preview && (!partial || state->native_uv_component_mode!=0U) &&
+            !preview && (!partial || (!state->painting && state->native_uv_component_mode!=0U)) &&
                 !state->modeling_operator.active,&interaction);
         const henka_vec2 uv={(mouse.x-rect.x)/rect.width,1-(mouse.y-rect.y)/rect.height};
         henka_authoring_face_id hit=HENKA_AUTHORING_INVALID_ID;
@@ -524,6 +527,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
         double best=49.0;
         size_t drawn=0;
         bool failed=false;
+        if (state->painting) failed=!sandbox3d_paint_canvas(state,rect,interaction,mouse,inside && !preview && !partial && !state->modeling_operator.active);
         for (size_t pass=0;pass<2U && !failed;++pass)
             for (size_t i=0;i<d.max_faces && !failed;++i)
             {
@@ -553,6 +557,11 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
                     {failed=true;break;}
                 }
             }
+        if (state->painting)
+        {
+            if (failed || partial) (void)henka_ui_label(state->ui,row.x,row.y+size-10,0.8f,"Atlas display budget reached");
+            return;
+        }
         sandbox3d_uv_drag* drag=&state->uv_drag;
         const sandbox3d_uv_drag current={
             .frame=henka_engine_get_frame_index(state->engine),
