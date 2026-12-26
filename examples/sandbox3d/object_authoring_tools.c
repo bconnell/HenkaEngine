@@ -2818,6 +2818,31 @@ henka_result sandbox3d_authoring_object_preview_sculpt(
     return result;
 }
 
+henka_result sandbox3d_authoring_object_preview_selected_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
+    henka_authoring_sculpt_report* out_report)
+{
+    if (out_report) *out_report=(henka_authoring_sculpt_report){0};
+    if (!object || !brush || !object->mesh) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || sandbox3d_authoring_object_get_selection_mode(object)!=
+        SANDBOX3D_AUTHORING_SELECTION_VERTEX) return HENKA_ERROR_INVALID_STATE;
+    const size_t count=sandbox3d_authoring_object_get_selected_component_count(object);
+    if (!count) return HENKA_ERROR_INVALID_STATE;
+    if (count>HENKA_AUTHORING_SCULPT_MAX_DABS) return HENKA_ERROR_LIMIT;
+    henka_authoring_sculpt_dab dabs[HENKA_AUTHORING_SCULPT_MAX_DABS];
+    for (size_t i=0; i<count; ++i)
+    {
+        uint32_t id;
+        const henka_result result=sandbox3d_authoring_object_get_selected_component_at(object,i,&id);
+        if (result!=HENKA_SUCCESS) return result;
+        const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(object->mesh,id);
+        if (!vertex) return HENKA_ERROR_INVALID_STATE;
+        dabs[i]=*brush;
+        dabs[i].center=vertex->position;
+    }
+    return sandbox3d_authoring_object_preview_sculpt(object,dabs,count,out_report);
+}
+
 bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object)
 {
     return object && object->preview_active && object->preview_is_sculpt;

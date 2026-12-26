@@ -282,6 +282,10 @@ henka_result sandbox3d_authoring_object_get_modifier_recipe(
 henka_result sandbox3d_authoring_object_preview_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
     size_t dab_count, henka_authoring_sculpt_report* out_report);
+/* Capture committed centers in selection order and preview one atomic stroke. */
+henka_result sandbox3d_authoring_object_preview_selected_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
+    henka_authoring_sculpt_report* out_report);
 bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(

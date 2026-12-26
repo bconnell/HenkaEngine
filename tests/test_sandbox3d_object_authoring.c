@@ -5355,6 +5355,27 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     henka_authoring_sculpt_report report;
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(report.changed_vertices==0U && !sandbox3d_authoring_object_has_preview(object));
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,ids[0],false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,ids[1],true)==HENKA_SUCCESS);
+    henka_authoring_sculpt_dab ridge={HENKA_AUTHORING_SCULPT_RIDGE,
+        {9,9,9},0.5f,0.5f,{0,0,0},false};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_selected_sculpt(object,&ridge,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==2U && report.applied_dabs==2U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_selected_sculpt(object,&ridge,NULL)==HENKA_ERROR_INVALID_STATE);
+    for (size_t i=0;i<3U;++i)
+    {
+        const henka_vec3 pos=henka_authoring_mesh_get_vertex(
+            sandbox3d_authoring_object_get_display_mesh(object),ids[i])->position;
+        /* The second dab follows the first displaced triangle's normal. */
+        const float expected=i==0U ? 0.0625f : (i==1U ? 0.0625f/sqrtf(1.0078125f) : 0.0f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(pos.z,expected,1e-6f);
+    }
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    for (size_t i=0;i<3U;++i)
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(
+            sandbox3d_authoring_object_get_mesh(object),ids[i])->position.z==0.0f);
     dab.preserve_features=false;
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(report.changed_vertices==1U && sandbox3d_authoring_object_has_sculpt_preview(object));
