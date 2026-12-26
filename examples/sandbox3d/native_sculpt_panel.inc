@@ -17,7 +17,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
         SANDBOX3D_AUTHORING_SELECTION_VERTEX) return;
     henka_ui_rect row;
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,"native_sculpt_expand",
+        sandbox3d_model_button(state,"native_sculpt_expand",
             (henka_ui_rect){row.x,row.y,row.width,24.0f},
             state->native_sculpt_expanded || preview?"Sculpt Brush (collapse)":"Sculpt Brush (expand)") &&
         !preview)
@@ -28,7 +28,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
         if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
         {
             const float half=(row.width-6.0f)*0.5f;
-            if (henka_ui_button(state->ui,"native_sculpt_apply",
+            if (sandbox3d_model_button(state,"native_sculpt_apply",
                 (henka_ui_rect){row.x,row.y,half,24.0f},"Apply Brush"))
             {
                 const henka_result result=sandbox3d_authoring_object_commit_preview(object);
@@ -36,7 +36,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,
                     "Sculpt apply: %s",henka_result_to_string(result));
             }
-            else if (henka_ui_button(state->ui,"native_sculpt_cancel",
+            else if (sandbox3d_model_button(state,"native_sculpt_cancel",
                 (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Cancel Brush"))
             {
                 const henka_result result=sandbox3d_authoring_object_cancel_preview(object);
@@ -50,7 +50,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
         return;
     sandbox3d_sculpt_capture* stroke=&state->sculpt_capture;
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,"sculpt_input_mode",(henka_ui_rect){row.x,row.y,row.width,24},
+        sandbox3d_model_button(state,"sculpt_input_mode",(henka_ui_rect){row.x,row.y,row.width,24},
             stroke->viewport ? "Brush: Viewport" : "Brush: Selection"))
     {
         stroke->viewport=!stroke->viewport;
@@ -79,7 +79,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
             fields[i],sizeof(state->native_sculpt_radius),&changed);
     }
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,"native_sculpt_features",
+        sandbox3d_model_button(state,"native_sculpt_features",
             (henka_ui_rect){row.x,row.y,row.width,24.0f},
             state->native_sculpt_allow_features?"Feature protection: Off":"Feature protection: On"))
         state->native_sculpt_allow_features=!state->native_sculpt_allow_features;
@@ -130,7 +130,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
         for (size_t j=0U;j<2U && i+j<brush_count;++j)
         {
             const size_t k=i+j;
-            if (!henka_ui_button(state->ui,brushes[k].id,
+            if (!sandbox3d_model_button(state,brushes[k].id,
                 (henka_ui_rect){row.x+(float)j*(half+6.0f),row.y,half,24.0f},brushes[k].label))
                 continue;
             float radius,strength;

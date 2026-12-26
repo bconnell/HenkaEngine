@@ -620,6 +620,7 @@ typedef struct sandbox3d_state
     int paint_x,paint_y;
     unsigned ink;
     bool painting;
+    bool observe_modeling,observation_checked;
     bool uv_drag_island;
     bool native_uv_atlas_expanded;
     bool native_uv_numeric_expanded;
@@ -5009,6 +5010,8 @@ static void sandbox3d_recover_authoring_quads(
     }
 }
 
+#include "modeling_observation.inc"
+
 static henka_result sandbox3d_resolve_authoring_project_paths(
     henka_engine* engine,
     henka_entity entity,
@@ -5226,14 +5229,10 @@ static void sandbox3d_draw_native_authoring_project_controls(
     }
 
     {
-        const bool save_requested = henka_ui_button(
-            state->ui,
-            "authoring_save_project_footer",
+        const bool save_requested = sandbox3d_model_button(state,"authoring_save_project_footer",
             footer.save_project,
             "Save Project");
-        const bool reload_requested = henka_ui_button(
-            state->ui,
-            "authoring_reload_project_footer",
+        const bool reload_requested = sandbox3d_model_button(state,"authoring_reload_project_footer",
             footer.reload_project,
             "Reload Project");
         if (save_requested || reload_requested)
@@ -5278,14 +5277,10 @@ static void sandbox3d_draw_native_authoring_project_controls(
     {
         const float export_gap = 8.0f;
         const float export_width = show_source ? (export_row.width - export_gap) * 0.5f : 0.0f;
-        const bool export_hams_requested = export_width >= 96.0f && henka_ui_button(
-            state->ui,
-            "authoring_export_source",
+        const bool export_hams_requested = export_width >= 96.0f && sandbox3d_model_button(state,"authoring_export_source",
             (henka_ui_rect){export_row.x, export_row.y, export_width, 24.0f},
             "Export HAMS");
-        const bool export_obj_requested = export_width >= 96.0f && henka_ui_button(
-            state->ui,
-            "authoring_export_obj",
+        const bool export_obj_requested = export_width >= 96.0f && sandbox3d_model_button(state,"authoring_export_obj",
             (henka_ui_rect){export_row.x + export_width + export_gap, export_row.y, export_width, 24.0f},
             "Export OBJ");
 
@@ -5324,9 +5319,9 @@ static void sandbox3d_draw_native_authoring_project_controls(
             binary_row.width >= 200.0f)
         {
             const float width = (binary_row.width - export_gap) * 0.5f;
-            ply = henka_ui_button(state->ui, "authoring_export_ply",
+            ply = sandbox3d_model_button(state,"authoring_export_ply",
                 (henka_ui_rect){binary_row.x,binary_row.y,width,24.0f}, "Export PLY");
-            stl = henka_ui_button(state->ui, "authoring_export_stl",
+            stl = sandbox3d_model_button(state,"authoring_export_stl",
                 (henka_ui_rect){binary_row.x+width+export_gap,binary_row.y,width,24.0f}, "Export STL");
         }
         if (export_obj_requested || ply || stl)
@@ -34521,9 +34516,7 @@ static void sandbox3d_draw_object_details_panel(
             state->native_authoring_face_mode_control_reported_entity = entity;
             state->native_authoring_face_mode_control_reported_y = row.y;
         }
-        if (henka_ui_button(
-                state->ui,
-                "authoring_priority_mode_face_stable",
+        if (sandbox3d_model_button(state,"authoring_priority_mode_face_stable",
                 (henka_ui_rect){row.x, row.y, 88.0f, 24.0f},
                 "Face Mode"))
         {
@@ -35963,6 +35956,14 @@ details_group_authoring:
                 "%s (%zu selected)",
                 selection_label,
                 selected_component_count);
+            if (!state->observation_checked)
+            {
+                char flag[8]={0};
+                state->observation_checked=true;
+                state->observe_modeling=sandbox3d_automation_input_is_owned() &&
+                    sandbox3d_copy_environment_value("HENKA_MODELING_OBSERVE",flag,sizeof(flag)) &&
+                    strcmp(flag,"1")==0;
+            }
             sandbox3d_draw_native_rig(engine,state,entity,flow_desc.bounds);
             sandbox3d_draw_native_clip(engine,state,flow_desc.bounds);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
@@ -36275,9 +36276,7 @@ details_group_authoring:
                         state->native_authoring_face_controls_reported = true;
                         state->native_authoring_face_controls_reported_y = context_move_row.y;
                     }
-                    if (henka_ui_button(
-                            state->ui,
-                            "authoring_priority_mode_vertex_context",
+                    if (sandbox3d_model_button(state,"authoring_priority_mode_vertex_context",
                             (henka_ui_rect){context_move_row.x, context_move_row.y, 88.0f, 24.0f},
                             "Vertex"))
                     {
@@ -36290,9 +36289,7 @@ details_group_authoring:
                             display_name);
                         fflush(stdout);
                     }
-                    if (henka_ui_button(
-                            state->ui,
-                            "authoring_priority_mode_edge_context",
+                    if (sandbox3d_model_button(state,"authoring_priority_mode_edge_context",
                             (henka_ui_rect){context_move_row.x + 96.0f, context_move_row.y, 88.0f, 24.0f},
                             "Edge"))
                     {
@@ -36305,9 +36302,7 @@ details_group_authoring:
                             display_name);
                         fflush(stdout);
                     }
-                    if (henka_ui_button(
-                            state->ui,
-                            "authoring_priority_mode_face_context",
+                    if (sandbox3d_model_button(state,"authoring_priority_mode_face_context",
                             (henka_ui_rect){context_move_row.x + 192.0f, context_move_row.y, 88.0f, 24.0f},
                             "Face"))
                     {
@@ -37275,9 +37270,7 @@ details_group_authoring:
                     state->native_authoring_face_controls_reported = true;
                     state->native_authoring_face_controls_reported_y = row.y;
                 }
-                if (henka_ui_button(
-                        state->ui,
-                        "authoring_priority_mode_vertex",
+                if (sandbox3d_model_button(state,"authoring_priority_mode_vertex",
                         (henka_ui_rect){row.x, row.y, 88.0f, 24.0f},
                         "Vertex"))
                 {
@@ -37289,9 +37282,7 @@ details_group_authoring:
                     fflush(stdout);
                     sandbox3d_set_status(state, false, "Authoring Vertex selection mode active; Ctrl-click adds components.");
                 }
-                if (henka_ui_button(
-                        state->ui,
-                        "authoring_priority_mode_edge",
+                if (sandbox3d_model_button(state,"authoring_priority_mode_edge",
                         (henka_ui_rect){row.x + 96.0f, row.y, 88.0f, 24.0f},
                         "Edge"))
                 {
@@ -37304,9 +37295,7 @@ details_group_authoring:
                     fflush(stdout);
                     sandbox3d_set_status(state, false, "Authoring Edge selection mode active; Ctrl-click adds components.");
                 }
-                if (henka_ui_button(
-                        state->ui,
-                        "authoring_priority_mode_face",
+                if (sandbox3d_model_button(state,"authoring_priority_mode_face",
                         (henka_ui_rect){row.x + 192.0f, row.y, 88.0f, 24.0f},
                         "Face"))
                 {
@@ -38778,9 +38767,7 @@ details_group_authoring:
                 row.width >= 290.0f)
             {
                 const float selection_button_width = (row.width - 12.0f) / 3.0f;
-                if (henka_ui_button(
-                        state->ui,
-                        "authoring_select_all_top",
+                if (sandbox3d_model_button(state,"authoring_select_all_top",
                         (henka_ui_rect){row.x, row.y, selection_button_width, 24.0f},
                         "Select All"))
                 {
@@ -41149,12 +41136,12 @@ details_group_authoring:
 
                     if (controls_visible)
                     {
-                        if (henka_ui_button(state->ui, "authoring_undo", (henka_ui_rect){row.x, row.y, 140.0f, 24.0f}, "Undo") &&
+                        if (sandbox3d_model_button(state,"authoring_undo", (henka_ui_rect){row.x, row.y, 140.0f, 24.0f}, "Undo") &&
                             sandbox3d_authoring_object_undo(state->authoring_object) == HENKA_SUCCESS)
                         {
                             sandbox3d_set_status(state, false, "Authoring mesh undo restored the scene render.");
                         }
-                        if (henka_ui_button(state->ui, "authoring_redo", (henka_ui_rect){row.x + 148.0f, row.y, 140.0f, 24.0f}, "Redo") &&
+                        if (sandbox3d_model_button(state,"authoring_redo", (henka_ui_rect){row.x + 148.0f, row.y, 140.0f, 24.0f}, "Redo") &&
                             sandbox3d_authoring_object_redo(state->authoring_object) == HENKA_SUCCESS)
                         {
                             sandbox3d_set_status(state, false, "Authoring mesh redo restored the scene render.");
@@ -42885,6 +42872,7 @@ details_groups_complete:
         state,
         layout,
         SANDBOX3D_PANEL_SCROLL_DETAILS);
+    sandbox3d_observe_modeling(state);
     if (stop_play_requested)
     {
         sandbox3d_update_game_authoring(engine, state);

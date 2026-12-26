@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$ExecutablePath = "",
-    [string]$OutputDirectory = ""
+    [string]$OutputDirectory = "",
+    [switch]$FocusedModeling
 )
 
 Set-StrictMode -Version Latest
@@ -43,6 +44,7 @@ $assetName = "VisibleModel_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12)
 $expectedQuadSphereFaceId = 394
 $capturedProcess = $null
 $validationPassed = $false
+$priorObservation = $env:HENKA_MODELING_OBSERVE
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
 $previousAutomationDiagnostics = $env:HENKA_AUTOMATION_DIAGNOSTICS
@@ -937,6 +939,7 @@ try {
     New-Item -ItemType File -Path $automationInputPath -Force | Out-Null
     $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $automationCaptureDirectory
 
+    if ($FocusedModeling) { $env:HENKA_MODELING_OBSERVE = "1" }
     $env:HENKA_AUTOMATION_INPUT_OWNED = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
@@ -1343,8 +1346,9 @@ try {
     # Start with one Quad Sphere so the visible workflow proves the generic
     # all-quad primitive path. All subsequent changes are normal editor actions
     # against the selected component source, not fixture construction.
+    $primitiveControl = if ($FocusedModeling) { "add_cube" } else { "quad_sphere" }
     $quadSphereTarget = Get-SceneObjectsControlTarget `
-        -Path $stdoutPath -Id "quad_sphere" -ExpectedAssetOpen $true `
+        -Path $stdoutPath -Id $primitiveControl -ExpectedAssetOpen $true `
         -AfterLogIndex $assetCreationTransition.LogIndex `
         -StateWaitTimeoutMilliseconds 5000 `
         -SceneObjects $sceneObjectsPanel `
@@ -1420,6 +1424,13 @@ try {
     Start-Sleep -Milliseconds 450
     $initialPickX = [double]($viewportX + $viewportWidth * 0.5)
     $initialPickY = [double]($viewportY + $viewportHeight * 0.5)
+
+    if ($FocusedModeling) {
+        . (Join-Path $PSScriptRoot "henka_modeling_acceptance.ps1")
+        $validationPassed = $true
+        Write-Output "[pass] Focused modeling evidence retained in $runtimeDirectory"
+        return
+    }
 
     # A completed product layout is the only authority for topology buttons.
     # The row may move or disappear without a wheel event after Smooth Apply.
@@ -2747,6 +2758,11 @@ try {
     $validationPassed = $true
 }
 finally {
+    if ($null -eq $priorObservation) {
+        Remove-Item Env:HENKA_MODELING_OBSERVE -ErrorAction SilentlyContinue
+    } else {
+        $env:HENKA_MODELING_OBSERVE = $priorObservation
+    }
     if ($null -eq $previousAutomationOwned) {
         Remove-Item Env:HENKA_AUTOMATION_INPUT_OWNED -ErrorAction SilentlyContinue
     }
@@ -2790,3 +2806,8 @@ finally {
 Write-Output "[pass] Product-native workflow: in-panel Asset Browser Retry failure/recovery, explicit primitive-gallery startup, authored mesh editing/history/persistence, and slot-targeted texture picker Apply completed."
 Write-Output "[pass] Evidence scope: PRODUCT_NATIVE_GENERIC; the bounded --primitive-gallery fixture supplied the texture sample, with no Giraffe/Rocket showcase dependency."
 Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
+
+# Keep the baseline and the focused checks in separate product processes and user roots.
+if (!$FocusedModeling) {
+    & $PSCommandPath -ExecutablePath $executable -OutputDirectory $outputRoot -FocusedModeling
+}

@@ -8,7 +8,7 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
 {
     henka_ui_rect row;
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
-        henka_ui_button(state->ui,"uv_paint_mode",row,state->painting?"Paint 64: On":"Paint 64: Off"))
+        sandbox3d_model_button(state,"uv_paint_mode",row,state->painting?"Paint 64: On":"Paint 64: Off"))
     {
         state->painting=!state->painting;
         state->paint_drag.captured=state->uv_drag.captured=false;
@@ -19,13 +19,13 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
         const float w=(row.width-8)/3;
-        if (henka_ui_button(state->ui,"uv_ink",(henka_ui_rect){row.x,row.y,w,24},
+        if (sandbox3d_model_button(state,"uv_ink",(henka_ui_rect){row.x,row.y,w,24},
             state->ink?"Ink":"Erase")) state->ink=(state->ink+1U)%16U;
         if (state->ink) (void)henka_ui_overlay_rect(state->ui,
             (henka_ui_rect){row.x+w-12,row.y+6,10,12},sandbox3d_ink_color(state->ink));
-        if (henka_ui_button(state->ui,"uv_undo",(henka_ui_rect){row.x+w+4,row.y,w,24},"Undo/Redo"))
+        if (sandbox3d_model_button(state,"uv_undo",(henka_ui_rect){row.x+w+4,row.y,w,24},"Undo/Redo"))
             sandbox3d_paint_swap(paint);
-        if (henka_ui_button(state->ui,"uv_tga",(henka_ui_rect){row.x+2*w+8,row.y,w,24},"TGA"))
+        if (sandbox3d_model_button(state,"uv_tga",(henka_ui_rect){row.x+2*w+8,row.y,w,24},"TGA"))
         {
             char* path=NULL;
             henka_result r=sandbox3d_resolve_authoring_geometry_path(state->engine,state,

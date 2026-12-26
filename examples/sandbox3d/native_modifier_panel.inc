@@ -131,7 +131,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     }
     henka_ui_rect row;
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,"native_modifier_expand",
+        sandbox3d_model_button(state,"native_modifier_expand",
             (henka_ui_rect){row.x,row.y,row.width,24.0f},
             state->native_modifier_expanded || preview?"Modifiers (collapse)":"Modifiers (expand)") &&
         !preview)
@@ -142,7 +142,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const float half=(row.width-6.0f)*0.5f;
-        if (henka_ui_button(state->ui,"native_modifier_type",
+        if (sandbox3d_model_button(state,"native_modifier_type",
             (henka_ui_rect){row.x,row.y,half,24.0f},types[state->native_modifier_type]) && editable)
         {
             state->native_modifier_type=(henka_authoring_modifier_type)
@@ -155,7 +155,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         }
         char axis[24];
         (void)snprintf(axis,sizeof(axis),"Axis %s",axes[state->native_modifier_axis]);
-        if (henka_ui_button(state->ui,"native_modifier_axis",
+        if (sandbox3d_model_button(state,"native_modifier_axis",
             (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},axis) && editable)
             state->native_modifier_axis=(henka_authoring_modifier_axis)
                 (((unsigned)state->native_modifier_axis+1U)%3U);
@@ -201,14 +201,14 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     }
     if (state->native_modifier_type==HENKA_AUTHORING_MODIFIER_MIRROR &&
         sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,"native_modifier_weld",
+        sandbox3d_model_button(state,"native_modifier_weld",
             (henka_ui_rect){row.x,row.y,row.width,24.0f},
             state->native_modifier_weld?"Weld exact plane: On":"Weld exact plane: Off") && editable)
         state->native_modifier_weld=!state->native_modifier_weld;
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const float half=(row.width-6.0f)*0.5f;
-        if (henka_ui_button(state->ui,"native_modifier_add",
+        if (sandbox3d_model_button(state,"native_modifier_add",
             (henka_ui_rect){row.x,row.y,half,24.0f},"Add") && editable)
         {
             henka_authoring_modifier m;
@@ -218,7 +218,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 HENKA_ERROR_INVALID_ARGUMENT;
             sandbox3d_native_modifier_publish_list(state,&recipe,r);
         }
-        if (henka_ui_button(state->ui,"native_modifier_remove",
+        if (sandbox3d_model_button(state,"native_modifier_remove",
             (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Remove Last") &&
             editable && state->native_modifier_count)
         {
@@ -230,9 +230,9 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=200.0f)
     {
         const float half=(row.width-6.0f)*0.5f;
-        const bool linear=henka_ui_button(state->ui,"native_refine_linear",
+        const bool linear=sandbox3d_model_button(state,"native_refine_linear",
             (henka_ui_rect){row.x,row.y,half,24},"Refine Flat");
-        const bool smooth=henka_ui_button(state->ui,"native_refine_smooth",
+        const bool smooth=sandbox3d_model_button(state,"native_refine_smooth",
             (henka_ui_rect){row.x+half+6,row.y,half,24},"Refine Smooth");
         if (editable && (linear || smooth))
         {
@@ -255,7 +255,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
         const float half=(row.width-6.0f)*0.5f;
-        if (henka_ui_button(state->ui,"native_modifier_store_recipe",
+        if (sandbox3d_model_button(state,"native_modifier_store_recipe",
             (henka_ui_rect){row.x,row.y,half,24.0f},"Store Recipe") && editable && !preview)
         {
             henka_authoring_modifier_recipe recipe={0};
@@ -265,7 +265,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             sandbox3d_set_status(state,r!=HENKA_SUCCESS,r==HENKA_SUCCESS?
                 "Recipe stored on object. Save Asset to persist it.":"Recipe rejected.");
         }
-        if (henka_ui_button(state->ui,"native_modifier_load_recipe",
+        if (sandbox3d_model_button(state,"native_modifier_load_recipe",
             (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Load Recipe") && editable)
         {
             henka_authoring_modifier_recipe recipe;
@@ -307,14 +307,14 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             char id[48];
             const float third=(row.width-12.0f)/3.0f;
             (void)snprintf(id,sizeof(id),"native_modifier_up_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,third,24.0f},"Up") && !pending_edit && i>0U)
+            if (sandbox3d_model_button(state,id,(henka_ui_rect){row.x,row.y,third,24.0f},"Up") && !pending_edit && i>0U)
             {
                 pending_recipe=sandbox3d_native_modifier_list(state);
                 pending_result=henka_authoring_modifier_recipe_move(&pending_recipe,i,i-1U);
                 pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_down_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+third+6.0f,row.y,third,24.0f},"Down") && !pending_edit &&
+            if (sandbox3d_model_button(state,id,(henka_ui_rect){row.x+third+6.0f,row.y,third,24.0f},"Down") && !pending_edit &&
                 i+1U<state->native_modifier_count)
             {
                 pending_recipe=sandbox3d_native_modifier_list(state);
@@ -322,7 +322,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_delete_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x+2.0f*(third+6.0f),row.y,third,24.0f},"Remove") && !pending_edit)
+            if (sandbox3d_model_button(state,id,(henka_ui_rect){row.x+2.0f*(third+6.0f),row.y,third,24.0f},"Remove") && !pending_edit)
             {
                 pending_recipe=sandbox3d_native_modifier_list(state);
                 pending_result=henka_authoring_modifier_recipe_remove(&pending_recipe,i);
@@ -334,7 +334,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             char id[48];
             const float half=(row.width-6.0f)*0.5f;
             (void)snprintf(id,sizeof(id),"native_modifier_toggle_%zu",i);
-            if (henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,half,24.0f},
+            if (sandbox3d_model_button(state,id,(henka_ui_rect){row.x,row.y,half,24.0f},
                 m.enabled?"Disable":"Enable") && !pending_edit)
             {
                 henka_authoring_modifier item=m;
@@ -344,7 +344,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 pending_edit=true;
             }
             (void)snprintf(id,sizeof(id),"native_modifier_replace_%zu",i);
-            if (henka_ui_button(state->ui,id,
+            if (sandbox3d_model_button(state,id,
                 (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Use Form") && !pending_edit)
             {
                 henka_authoring_modifier item;
@@ -369,7 +369,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             bool any_enabled=false;
             for (size_t i=0U;i<state->native_modifier_count;++i)
                 any_enabled=any_enabled || state->native_modifiers[i].enabled;
-            if (henka_ui_button(state->ui,"native_modifier_apply",
+            if (sandbox3d_model_button(state,"native_modifier_apply",
                 (henka_ui_rect){row.x,row.y,half,24.0f},"Apply Stack") && any_enabled)
             {
                 const henka_result result=sandbox3d_authoring_object_commit_preview(object);
@@ -381,7 +381,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,
                     "Modifier apply: %s",henka_result_to_string(result));
             }
-            if (henka_ui_button(state->ui,"native_modifier_cancel",
+            if (sandbox3d_model_button(state,"native_modifier_cancel",
                 (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Cancel"))
             {
                 const henka_result result=sandbox3d_authoring_object_cancel_preview(object);
@@ -391,7 +391,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         }
         else
         {
-            if (henka_ui_button(state->ui,"native_modifier_preview",
+            if (sandbox3d_model_button(state,"native_modifier_preview",
                 (henka_ui_rect){row.x,row.y,half,24.0f},"Preview Stack") && editable &&
                 state->native_modifier_count)
             {
@@ -400,7 +400,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                 sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,
                     "Modifier preview: %s. For warped or concave faces, triangulate first.",henka_result_to_string(result));
             }
-            if (henka_ui_button(state->ui,"native_modifier_clear",
+            if (sandbox3d_model_button(state,"native_modifier_clear",
                 (henka_ui_rect){row.x+half+6.0f,row.y,half,24.0f},"Clear") && editable)
             {
                 const henka_authoring_modifier_recipe recipe={0};
