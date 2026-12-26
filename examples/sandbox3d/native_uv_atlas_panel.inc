@@ -275,6 +275,61 @@ static void sandbox3d_draw_uv_offset_fields(sandbox3d_state* state,henka_ui_rect
     }
 }
 
+/* Resolve bounds only on demand. Buttons fill the draft without publishing a
+ * mesh, so a later preview can combine alignment with other numeric edits. */
+static void sandbox3d_uv_anchor_controls(sandbox3d_state* state, henka_ui_rect viewport)
+{
+    static const char* const labels[][2] = {
+        {"Face Pivot","Island Pivot"}, {"Center Face","Center Island"},
+        {"Face Left","Island Left"}, {"Face Right","Island Right"},
+        {"Face Bottom","Island Bottom"}, {"Face Top","Island Top"}
+    };
+    static const char* const ids[][2] = {
+        {"uv_face_pivot","uv_island_pivot"}, {"uv_face_center","uv_island_center"},
+        {"uv_face_left","uv_island_left"}, {"uv_face_right","uv_island_right"},
+        {"uv_face_bottom","uv_island_bottom"}, {"uv_face_top","uv_island_top"}
+    };
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state,viewport,24,1U,&row))
+        (void)henka_ui_label(state->ui,row.x,row.y+5,0.8f,"Fill pivot or tile offsets");
+    for (size_t i=0; i<sizeof(labels)/sizeof(labels[0]); ++i)
+    {
+        if (!sandbox3d_details_flow_next_row(state,viewport,28,1U,&row) || row.width<180) continue;
+        const float half=(row.width-6)*0.5f;
+        for (size_t j=0; j<2; ++j)
+        {
+            if (!henka_ui_button(state->ui,ids[i][j],
+                (henka_ui_rect){row.x+(float)j*(half+6),row.y,half,24},labels[i][j])) continue;
+            henka_vec2 low,high;
+            if (henka_authoring_mesh_get_uv_bounds(
+                sandbox3d_authoring_object_get_mesh(state->authoring_object),
+                sandbox3d_authoring_object_get_selected_face(state->authoring_object),
+                j==1U,&low,&high)!=HENKA_SUCCESS)
+            {
+                sandbox3d_set_status(state,true,"Could not measure the selected UV region.");
+                continue;
+            }
+            sandbox3d_uv_transform_fields* f=&state->native_uv_numeric;
+            const double u=((double)low.x+high.x)*0.5;
+            const double v=((double)low.y+high.y)*0.5;
+            if (i==0)
+            {
+                (void)snprintf(f->pivot_u,sizeof(f->pivot_u),"%.9g",u);
+                (void)snprintf(f->pivot_v,sizeof(f->pivot_v),"%.9g",v);
+            }
+            else
+            {
+                if (i<=3)
+                    (void)snprintf(f->offset_u,sizeof(f->offset_u),"%.9g",
+                        i==1 ? 0.5-u : (i==2 ? -(double)low.x : 1.0-high.x));
+                if (i==1 || i>=4)
+                    (void)snprintf(f->offset_v,sizeof(f->offset_v),"%.9g",
+                        i==1 ? 0.5-v : (i==4 ? -(double)low.y : 1.0-high.y));
+            }
+        }
+    }
+}
+
 static void sandbox3d_draw_uv_numeric(sandbox3d_state* state, henka_ui_rect viewport)
 {
     henka_ui_rect row;
@@ -294,6 +349,7 @@ static void sandbox3d_draw_uv_numeric(sandbox3d_state* state, henka_ui_rect view
         *f = (sandbox3d_uv_transform_fields){"1","1","0","0.5","0.5","0","0"};
         state->native_uv_numeric_initialized = true;
     }
+    sandbox3d_uv_anchor_controls(state,viewport);
     const char* labels[] = {"Scale U","Scale V","Degrees","Pivot U","Pivot V","Offset U","Offset V"};
     const char* ids[] = {"uv_scale_u","uv_scale_v","uv_degrees","uv_pivot_u","uv_pivot_v",
         "uv_numeric_offset_u","uv_numeric_offset_v"};

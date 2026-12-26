@@ -539,6 +539,48 @@ henka_result henka_authoring_mesh_affine_uv(
     return result;
 }
 
+static henka_result uv_measure_faces(const henka_authoring_mesh* mesh,
+    const henka_authoring_face_id* ids, size_t count, henka_vec2* minimum, henka_vec2* maximum)
+{
+    henka_vec2 low = {FLT_MAX, FLT_MAX};
+    henka_vec2 high = {-FLT_MAX, -FLT_MAX};
+    if (!count) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, ids[i]);
+        if (!face || !face->uvs || !face->corner_count) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j = 0; j < face->corner_count; ++j)
+        {
+            const henka_vec2 uv = face->uvs[j];
+            if (!uv_finite_vec2(uv)) return HENKA_ERROR_INVALID_ARGUMENT;
+            if (uv.x < low.x) low.x = uv.x;
+            if (uv.y < low.y) low.y = uv.y;
+            if (uv.x > high.x) high.x = uv.x;
+            if (uv.y > high.y) high.y = uv.y;
+        }
+    }
+    *minimum = low;
+    *maximum = high;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_mesh_get_uv_bounds(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id seed_face_id,
+    bool whole_island, henka_vec2* out_minimum, henka_vec2* out_maximum)
+{
+    if (!mesh || !out_minimum || !out_maximum || out_minimum == out_maximum)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!whole_island)
+        return uv_measure_faces(mesh, &seed_face_id, 1U, out_minimum, out_maximum);
+    henka_authoring_face_id* ids = NULL;
+    size_t count = 0;
+    henka_result result = uv_collect_island(mesh, seed_face_id, &ids, &count);
+    if (result == HENKA_SUCCESS)
+        result = uv_measure_faces(mesh, ids, count, out_minimum, out_maximum);
+    henka_free(ids);
+    return result;
+}
+
 henka_result henka_authoring_mesh_pack_face_uv(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,
@@ -557,14 +599,8 @@ henka_result henka_authoring_mesh_pack_face_uv(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     source = henka_authoring_mesh_get_face(mesh, face_id);
-    for (corner = 0U; corner < source->corner_count; ++corner)
-    {
-        const henka_vec2 uv = source->uvs[corner];
-        if (corner == 0U || uv.x < minimum.x) minimum.x = uv.x;
-        if (corner == 0U || uv.y < minimum.y) minimum.y = uv.y;
-        if (corner == 0U || uv.x > maximum.x) maximum.x = uv.x;
-        if (corner == 0U || uv.y > maximum.y) maximum.y = uv.y;
-    }
+    result = uv_measure_faces(mesh, &face_id, 1U, &minimum, &maximum);
+    if (result != HENKA_SUCCESS) return result;
     {
         const float width = maximum.x - minimum.x;
         const float height = maximum.y - minimum.y;
@@ -602,7 +638,6 @@ henka_result henka_authoring_mesh_pack_uv_island(
     henka_vec2 minimum = {0.0f, 0.0f};
     henka_vec2 maximum = {0.0f, 0.0f};
     size_t face_count = 0U;
-    size_t face_index;
     float scale;
     henka_result result;
 
@@ -611,33 +646,8 @@ henka_result henka_authoring_mesh_pack_uv_island(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     result = uv_collect_island(mesh, seed_face_id, &face_ids, &face_count);
-    for (face_index = 0U; result == HENKA_SUCCESS && face_index < face_count; ++face_index)
-    {
-        const henka_authoring_face* face = henka_authoring_mesh_get_face(
-            mesh, face_ids[face_index]);
-        size_t corner;
-        if (face == NULL || face->uvs == NULL)
-        {
-            result = HENKA_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        for (corner = 0U; corner < face->corner_count; ++corner)
-        {
-            const henka_vec2 uv = face->uvs[corner];
-            if (face_index == 0U && corner == 0U)
-            {
-                minimum = uv;
-                maximum = uv;
-            }
-            else
-            {
-                if (uv.x < minimum.x) minimum.x = uv.x;
-                if (uv.y < minimum.y) minimum.y = uv.y;
-                if (uv.x > maximum.x) maximum.x = uv.x;
-                if (uv.y > maximum.y) maximum.y = uv.y;
-            }
-        }
-    }
+    if (result == HENKA_SUCCESS)
+        result = uv_measure_faces(mesh, face_ids, face_count, &minimum, &maximum);
     if (result == HENKA_SUCCESS)
     {
         const float width = maximum.x - minimum.x;

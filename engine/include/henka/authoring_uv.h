@@ -83,6 +83,11 @@ typedef struct henka_authoring_uv_atlas_report
  * Concave/degenerate polygons or insufficient budget fail transactionally. */
 henka_result henka_authoring_mesh_unwrap_auto(
     henka_authoring_mesh* mesh,float padding,henka_authoring_uv_atlas_report* out_report);
+/* Read finite face or seam-connected island bounds without changing the mesh.
+ * Distinct output locations are required and written only on success. */
+henka_result henka_authoring_mesh_get_uv_bounds(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id seed_face_id,
+    bool whole_island, henka_vec2* out_minimum, henka_vec2* out_maximum);
 /* Applies scale, then rotation (radians), about pivot, then translation.
  * For an island, the original seam-connected membership is captured before
  * editing. Non-finite inputs, out-of-range results, newly collapsed UV
