@@ -95,7 +95,57 @@ static bool test_atomic_stroke(void)
     return true;
 }
 
+static bool test_extended_brushes(void)
+{
+    const struct
+    {
+        henka_authoring_sculpt_mode mode;
+        henka_vec3 start;
+        henka_vec3 direction;
+        henka_vec3 expected;
+    } cases[]={
+        {HENKA_AUTHORING_SCULPT_PINCH,{0.5f,0,0},{0,0,0},{0.25f,0,0}},
+        {HENKA_AUTHORING_SCULPT_SPREAD,{0.5f,0,0},{0,0,0},{0.75f,0,0}},
+        {HENKA_AUTHORING_SCULPT_TWIST,{0.5f,0,0},{0,0,2},{0.35355339f,0.35355339f,0}},
+        {HENKA_AUTHORING_SCULPT_TWIST,{0.5f,0,0},{0,0,-2},{0.35355339f,-0.35355339f,0}},
+        {HENKA_AUTHORING_SCULPT_TRIM,{0,0,0.5f},{0,0,3},{0,0,0.25f}},
+        {HENKA_AUTHORING_SCULPT_TRIM,{0,0,0.5f},{0,0,-3},{0,0,0.5f}},
+        {HENKA_AUTHORING_SCULPT_RELAX,{0.3f,0,0.4f},{0,0,0},{0.15f,0,0.4f}},
+        {HENKA_AUTHORING_SCULPT_POLISH,{0.3f,0,0.4f},{0,0,0},{0.3f,0,0.2f}},
+        {HENKA_AUTHORING_SCULPT_CREASE,{0.5f,0,0},{0,0,0},{0.25f,0,-0.125f}},
+        {HENKA_AUTHORING_SCULPT_RIDGE,{0.5f,0,0},{0,0,0},{0.25f,0,0.125f}}
+    };
+    for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);++i)
+    {
+        henka_authoring_mesh* mesh=NULL;
+        henka_authoring_vertex_id ids[5];
+        CHECK(create_fan(&mesh,ids));
+        CHECK(henka_authoring_mesh_set_vertex_position(mesh,ids[0],cases[i].start)==HENKA_SUCCESS);
+        henka_authoring_sculpt_dab dab={cases[i].mode,{0,0,0},1,1,cases[i].direction,true};
+        henka_authoring_sculpt_report report;
+        CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1,&report)==HENKA_SUCCESS);
+        const henka_vec3 actual=henka_authoring_mesh_get_vertex(mesh,ids[0])->position;
+        CHECK(fabsf(actual.x-cases[i].expected.x)<1e-6f);
+        CHECK(fabsf(actual.y-cases[i].expected.y)<1e-6f);
+        CHECK(fabsf(actual.z-cases[i].expected.z)<1e-6f);
+        CHECK(report.applied_dabs==1 && report.changed_vertices<=1);
+        dab.center=(henka_vec3){-1,-1,0};
+        dab.radius=0.2f;
+        CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1,&report)==HENKA_SUCCESS);
+        CHECK(!report.changed_vertices);
+        if (dab.mode==HENKA_AUTHORING_SCULPT_TWIST || dab.mode==HENKA_AUTHORING_SCULPT_TRIM)
+        {
+            dab.direction=(henka_vec3){0,0,0};
+            CHECK(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+            CHECK(!report.applied_dabs && !report.changed_vertices);
+        }
+        CHECK(henka_authoring_mesh_validate(mesh));
+        henka_authoring_mesh_destroy(mesh);
+    }
+    return true;
+}
+
 int main(void)
 {
-    return test_brush_modes() && test_atomic_stroke()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_brush_modes() && test_atomic_stroke() && test_extended_brushes()?EXIT_SUCCESS:EXIT_FAILURE;
 }
