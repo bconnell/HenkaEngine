@@ -104,6 +104,39 @@ target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_resource_tests)
 add_test(NAME henka_resource_tests COMMAND henka_resource_tests)
 
+# Reuse the exact package Base64 sources without requiring a compiler to accept
+# a string literal beyond C17's minimum supported translation length. Generate
+# a test-only character array in the build tree; the fixtures stay authoritative.
+set(henka_audio_fixture_header "#ifndef HENKA_TEST_AUDIO_FIXTURE_CHARS_H\n#define HENKA_TEST_AUDIO_FIXTURE_CHARS_H\n")
+foreach(audio_format IN ITEMS ogg mp3 flac)
+    set(fixture_path "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/audio_fixture_${audio_format}.b64")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fixture_path}")
+    file(READ "${fixture_path}" fixture_quoted)
+    string(STRIP "${fixture_quoted}" fixture_quoted)
+    if(NOT fixture_quoted MATCHES "^\"[A-Za-z0-9+/]+=?=?\"$")
+        message(FATAL_ERROR "Invalid quoted audio fixture: ${fixture_path}")
+    endif()
+    string(LENGTH "${fixture_quoted}" fixture_length)
+    math(EXPR fixture_length "${fixture_length} - 2")
+    math(EXPR fixture_remainder "${fixture_length} % 4")
+    if(NOT fixture_remainder EQUAL 0)
+        message(FATAL_ERROR "Invalid Base64 audio fixture length: ${fixture_path}")
+    endif()
+    string(SUBSTRING "${fixture_quoted}" 1 ${fixture_length} fixture_encoded)
+    string(APPEND henka_audio_fixture_header "static const char test_compressed_${audio_format}_base64[] = {\n")
+    set(fixture_offset 0)
+    while(fixture_offset LESS fixture_length)
+        string(SUBSTRING "${fixture_encoded}" ${fixture_offset} 64 fixture_row)
+        string(REGEX REPLACE "(.)" "'\\1', " fixture_row "${fixture_row}")
+        string(APPEND henka_audio_fixture_header "    ${fixture_row}\n")
+        math(EXPR fixture_offset "${fixture_offset} + 64")
+    endwhile()
+    string(APPEND henka_audio_fixture_header "    0\n};\n")
+endforeach()
+string(APPEND henka_audio_fixture_header "#endif\n")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/audio_fixture_chars.h"
+    CONTENT "${henka_audio_fixture_header}" @ONLY)
+
 add_executable(henka_audio_tests
     test_audio.c
 )
@@ -113,6 +146,7 @@ target_link_libraries(henka_audio_tests
         henka_runtime
 )
 
+target_include_directories(henka_audio_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 henka_enable_project_warnings(henka_audio_tests)
 
 add_test(NAME henka_audio_tests COMMAND henka_audio_tests)
@@ -621,6 +655,7 @@ if(HENKA_BUILD_CLIENT)
             henka
     )
 
+    target_include_directories(henka_sandbox3d_audio_runtime_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     henka_enable_project_warnings(henka_sandbox3d_audio_runtime_tests)
 
     add_test(

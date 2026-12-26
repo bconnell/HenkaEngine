@@ -16,15 +16,7 @@
 
 #include <henka/audio.h>
 
-static const char test_compressed_ogg_base64[] =
-#include "fixtures/audio_fixture_ogg.b64"
-;
-static const char test_compressed_mp3_base64[] =
-#include "fixtures/audio_fixture_mp3.b64"
-;
-static const char test_compressed_flac_base64[] =
-#include "fixtures/audio_fixture_flac.b64"
-;
+#include "audio_fixture_chars.h"
 
 #define HENKA_TEST_ASSERT(condition) \
     do \

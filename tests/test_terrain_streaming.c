@@ -477,7 +477,7 @@ static int test_observer_center_is_loaded_before_distant_regions(void)
     henka_terrain_world* world = NULL;
     henka_terrain_storage* storage = NULL;
     henka_terrain_streamer* streamer = NULL;
-    henka_terrain_stream_desc stream_desc = {16U, 16U};
+    henka_terrain_stream_desc stream_desc = {16U, 16U, NULL, NULL};
     henka_terrain_stream_observer observer = {7U, {2, 2}, 1U, 1U, 0U, 1U};
     henka_terrain_sample* samples = NULL;
     henka_terrain_stream_stats stats;
@@ -572,7 +572,7 @@ static int test_observer_update_cancels_stale_requests(void)
     henka_terrain_world* world = NULL;
     henka_terrain_storage* storage = NULL;
     henka_terrain_streamer* streamer = NULL;
-    const henka_terrain_stream_desc stream_desc = {16U, 16U};
+    const henka_terrain_stream_desc stream_desc = {16U, 16U, NULL, NULL};
     const henka_terrain_stream_observer initial_observer = {8U, {2, 2}, 1U, 1U, 1U, 1U};
     const henka_terrain_stream_observer focused_observer = {8U, {2, 2}, 0U, 0U, 0U, 0U};
     henka_terrain_stream_stats stats;
@@ -609,7 +609,7 @@ static int test_explicit_request_survives_observer_cancellation(void)
     henka_terrain_world* world = NULL;
     henka_terrain_storage* storage = NULL;
     henka_terrain_streamer* streamer = NULL;
-    const henka_terrain_stream_desc stream_desc = {16U, 16U};
+    const henka_terrain_stream_desc stream_desc = {16U, 16U, NULL, NULL};
     const henka_terrain_stream_observer broad_observer = {9U, {2, 2}, 1U, 1U, 1U, 1U};
     const henka_terrain_stream_observer focused_observer = {9U, {2, 2}, 0U, 0U, 0U, 0U};
     henka_terrain_sample* samples = NULL;
@@ -692,7 +692,7 @@ static int test_observer_union_preserves_other_observer_demand(void)
     henka_terrain_world* world = NULL;
     henka_terrain_storage* storage = NULL;
     henka_terrain_streamer* streamer = NULL;
-    const henka_terrain_stream_desc stream_desc = {32U, 32U};
+    const henka_terrain_stream_desc stream_desc = {32U, 32U, NULL, NULL};
     const henka_terrain_stream_observer first_observer = {10U, {1, 1}, 1U, 1U, 1U, 1U};
     const henka_terrain_stream_observer second_observer = {11U, {3, 3}, 1U, 1U, 1U, 1U};
     const henka_terrain_stream_observer focused_first_observer = {10U, {0, 0}, 0U, 0U, 0U, 0U};
