@@ -94,7 +94,11 @@ function Assert-ManagerFailure {
         [string]$ManagerScript = ""
     )
     $result = Invoke-Manager -Arguments $Arguments -ManagerScript $ManagerScript
-    if ($result.ExitCode -eq 0 -or $result.Output -notmatch [regex]::Escape($ExpectedText)) {
+    # Native PowerShell hosts wrap error messages differently. Compare the
+    # expected reason after removing continuation prefixes and folding whitespace,
+    # while still requiring an actual nonzero process result.
+    $normalizedOutput = ($result.Output -replace '(?m)^\s*\|\s*', '') -replace '\s+', ' '
+    if ($result.ExitCode -eq 0 -or $normalizedOutput -notmatch [regex]::Escape($ExpectedText)) {
         throw "Expected lifecycle manager failure containing '$ExpectedText'. Output: $($result.Output)"
     }
 }
