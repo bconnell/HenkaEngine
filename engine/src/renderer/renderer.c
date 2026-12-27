@@ -731,6 +731,7 @@ henka_result henka_renderer_create_texture_from_ktx2_memory_with_mip_limit(
 #else
     (void)data;
     (void)data_size;
+    (void)max_resident_mips;
     return HENKA_ERROR_ASSET_SOURCE;
 #endif
 }

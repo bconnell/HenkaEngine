@@ -20,10 +20,13 @@ static inline char* henka_asset_read_file(const char* path, bool reject_nul, siz
     FILE* file = NULL;
 
     if (out_size != NULL) *out_size = 0U;
-    if (path == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL)
-    {
-        return NULL;
-    }
+    if (path == NULL) return NULL;
+#if defined(_WIN32)
+    if (fopen_s(&file, path, "rb") != 0) return NULL;
+#else
+    file = fopen(path, "rb");
+#endif
+    if (file == NULL) return NULL;
 
     for (;;)
     {

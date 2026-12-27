@@ -121,14 +121,25 @@ try
     $stderr_task = $process.StandardError.ReadToEndAsync()
 
     $meta = '"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"henka-mcp-smoke","version":"1.0"},"protocolVersion":"2026-07-28"}'
-    $discover = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"server/discover`",`"params`":{$meta}}"
+    $discoverRequest = "{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"server/discover`",`"params`":{$meta}}"
+    $toolsRequest = "{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"tools/list`",`"params`":{$meta}}"
+    # Exercise actual pipe framing without adding requests or frames to the
+    # existing smoke: write part of discovery, then coalesce its remainder
+    # and the tools request. Both complete responses must arrive in order.
+    $splitAt = [int][Math]::Floor($discoverRequest.Length / 2)
+    $process.StandardInput.Write($discoverRequest.Substring(0, $splitAt))
+    $process.StandardInput.Flush()
+    $process.StandardInput.WriteLine($discoverRequest.Substring($splitAt))
+    $process.StandardInput.WriteLine($toolsRequest)
+    $process.StandardInput.Flush()
+    $discover = Read-McpResponse
     Assert-McpSuccess $discover 1 "server/discover"
     if ($discover.Value.result.structuredContent.state.spec_version -ne "2026-07-28")
     {
         throw "server/discover did not report MCP 2026-07-28."
     }
 
-    $tools = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"tools/list`",`"params`":{$meta}}"
+    $tools = Read-McpResponse
     Assert-McpSuccess $tools 2 "tools/list"
     $tool_names = @($tools.Value.result.structuredContent.state.tools | ForEach-Object { $_.name })
     foreach ($required_tool in @(

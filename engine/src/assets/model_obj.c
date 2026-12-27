@@ -403,11 +403,14 @@ static bool henka_parse_face_index(const char* token, henka_obj_index* out_index
         return false;
     }
 
-    if (strcpy_s(local_copy, sizeof(local_copy), token) != 0)
+    size_t token_length=0U;
+    while (token_length<sizeof(local_copy) && token[token_length]!='\0') ++token_length;
+    if (token_length >= sizeof(local_copy))
     {
         henka_obj_set_error(context, "face token is too long");
         return false;
     }
+    memcpy(local_copy, token, token_length + 1U);
 
     out_index->position_index = -1;
     out_index->uv_index = HENKA_OBJ_INDEX_MISSING;

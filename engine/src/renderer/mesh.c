@@ -148,30 +148,30 @@ henka_result henka_mesh_create_cube(henka_engine* engine, henka_mesh** out_mesh)
 {
     static const henka_vertex vertices[] =
     {
-        {{-0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 0.0f}},
-        {{ 0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 0.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 1.0f}},
-        {{-0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 1.0f}},
-        {{ 0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 0.0f}},
-        {{-0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 0.0f}},
-        {{-0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 1.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 1.0f}},
-        {{-0.5f, -0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}},
-        {{-0.5f, -0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}},
-        {{-0.5f,  0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}},
-        {{-0.5f,  0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}},
-        {{ 0.5f, -0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}},
-        {{ 0.5f, -0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}},
-        {{-0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 0.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 0.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 1.0f}},
-        {{-0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 1.0f}},
-        {{-0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 0.0f}},
-        {{ 0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 0.0f}},
-        {{ 0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 1.0f}},
-        {{-0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 1.0f}}
+        {.position={-0.5f, -0.5f,  0.5f}, .normal={ 0.0f,  0.0f,  1.0f}, .uv={0.0f, 0.0f}},
+        {.position={ 0.5f, -0.5f,  0.5f}, .normal={ 0.0f,  0.0f,  1.0f}, .uv={1.0f, 0.0f}},
+        {.position={ 0.5f,  0.5f,  0.5f}, .normal={ 0.0f,  0.0f,  1.0f}, .uv={1.0f, 1.0f}},
+        {.position={-0.5f,  0.5f,  0.5f}, .normal={ 0.0f,  0.0f,  1.0f}, .uv={0.0f, 1.0f}},
+        {.position={ 0.5f, -0.5f, -0.5f}, .normal={ 0.0f,  0.0f, -1.0f}, .uv={0.0f, 0.0f}},
+        {.position={-0.5f, -0.5f, -0.5f}, .normal={ 0.0f,  0.0f, -1.0f}, .uv={1.0f, 0.0f}},
+        {.position={-0.5f,  0.5f, -0.5f}, .normal={ 0.0f,  0.0f, -1.0f}, .uv={1.0f, 1.0f}},
+        {.position={ 0.5f,  0.5f, -0.5f}, .normal={ 0.0f,  0.0f, -1.0f}, .uv={0.0f, 1.0f}},
+        {.position={-0.5f, -0.5f, -0.5f}, .normal={-1.0f,  0.0f,  0.0f}, .uv={0.0f, 0.0f}},
+        {.position={-0.5f, -0.5f,  0.5f}, .normal={-1.0f,  0.0f,  0.0f}, .uv={1.0f, 0.0f}},
+        {.position={-0.5f,  0.5f,  0.5f}, .normal={-1.0f,  0.0f,  0.0f}, .uv={1.0f, 1.0f}},
+        {.position={-0.5f,  0.5f, -0.5f}, .normal={-1.0f,  0.0f,  0.0f}, .uv={0.0f, 1.0f}},
+        {.position={ 0.5f, -0.5f,  0.5f}, .normal={ 1.0f,  0.0f,  0.0f}, .uv={0.0f, 0.0f}},
+        {.position={ 0.5f, -0.5f, -0.5f}, .normal={ 1.0f,  0.0f,  0.0f}, .uv={1.0f, 0.0f}},
+        {.position={ 0.5f,  0.5f, -0.5f}, .normal={ 1.0f,  0.0f,  0.0f}, .uv={1.0f, 1.0f}},
+        {.position={ 0.5f,  0.5f,  0.5f}, .normal={ 1.0f,  0.0f,  0.0f}, .uv={0.0f, 1.0f}},
+        {.position={-0.5f,  0.5f,  0.5f}, .normal={ 0.0f,  1.0f,  0.0f}, .uv={0.0f, 0.0f}},
+        {.position={ 0.5f,  0.5f,  0.5f}, .normal={ 0.0f,  1.0f,  0.0f}, .uv={1.0f, 0.0f}},
+        {.position={ 0.5f,  0.5f, -0.5f}, .normal={ 0.0f,  1.0f,  0.0f}, .uv={1.0f, 1.0f}},
+        {.position={-0.5f,  0.5f, -0.5f}, .normal={ 0.0f,  1.0f,  0.0f}, .uv={0.0f, 1.0f}},
+        {.position={-0.5f, -0.5f, -0.5f}, .normal={ 0.0f, -1.0f,  0.0f}, .uv={0.0f, 0.0f}},
+        {.position={ 0.5f, -0.5f, -0.5f}, .normal={ 0.0f, -1.0f,  0.0f}, .uv={1.0f, 0.0f}},
+        {.position={ 0.5f, -0.5f,  0.5f}, .normal={ 0.0f, -1.0f,  0.0f}, .uv={1.0f, 1.0f}},
+        {.position={-0.5f, -0.5f,  0.5f}, .normal={ 0.0f, -1.0f,  0.0f}, .uv={0.0f, 1.0f}}
     };
     static const unsigned int indices[] =
     {
@@ -260,7 +260,8 @@ henka_result henka_mesh_create_uv_sphere(
                 {1.0f, 1.0f, 1.0f, 1.0f},
                 true,
                 {tangent.x, tangent.y, tangent.z, 1.0f},
-                true};
+                true,
+                0U};
         }
         for (index = 0; index < (int)interior_vertex_count; ++index)
         {
@@ -284,7 +285,8 @@ henka_result henka_mesh_create_uv_sphere(
                 {1.0f, 1.0f, 1.0f, 1.0f},
                 true,
                 {tangent.x, tangent.y, tangent.z, 1.0f},
-                true};
+                true,
+                0U};
         }
         for (segment = 0; segment < segments; ++segment)
         {
@@ -301,7 +303,8 @@ henka_result henka_mesh_create_uv_sphere(
                 {1.0f, 1.0f, 1.0f, 1.0f},
                 true,
                 {tangent.x, tangent.y, tangent.z, 1.0f},
-                true};
+                true,
+                0U};
         }
     }
 
@@ -375,10 +378,10 @@ henka_result henka_mesh_create_plane(henka_engine* engine, float width, float de
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    vertices[0] = (henka_vertex){{-half_width, 0.0f, -half_depth}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
-    vertices[1] = (henka_vertex){{ half_width, 0.0f, -half_depth}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f}};
-    vertices[2] = (henka_vertex){{ half_width, 0.0f,  half_depth}, {0.0f, 1.0f, 0.0f}, {1.0f, 1.0f}};
-    vertices[3] = (henka_vertex){{-half_width, 0.0f,  half_depth}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f}};
+    vertices[0] = (henka_vertex){.position={-half_width, 0.0f, -half_depth}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
+    vertices[1] = (henka_vertex){.position={ half_width, 0.0f, -half_depth}, .normal={0.0f, 1.0f, 0.0f}, .uv={1.0f, 0.0f}};
+    vertices[2] = (henka_vertex){.position={ half_width, 0.0f,  half_depth}, .normal={0.0f, 1.0f, 0.0f}, .uv={1.0f, 1.0f}};
+    vertices[3] = (henka_vertex){.position={-half_width, 0.0f,  half_depth}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 1.0f}};
 
     /* Keep the front face above the plane aligned with the +Y normals. */
     indices[0] = 0U;
@@ -452,14 +455,14 @@ henka_result henka_mesh_create_debug_grid(henka_engine* engine, int half_extent,
         float position;
 
         position = (float)axis * spacing;
-        vertices[offset + 0] = (henka_vertex){{position, 0.01f, -extent}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
-        vertices[offset + 1] = (henka_vertex){{position, 0.01f,  extent}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
+        vertices[offset + 0] = (henka_vertex){.position={position, 0.01f, -extent}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
+        vertices[offset + 1] = (henka_vertex){.position={position, 0.01f,  extent}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
         indices[offset + 0] = (unsigned int)(offset + 0);
         indices[offset + 1] = (unsigned int)(offset + 1);
         offset += 2;
 
-        vertices[offset + 0] = (henka_vertex){{-extent, 0.01f, position}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
-        vertices[offset + 1] = (henka_vertex){{ extent, 0.01f, position}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
+        vertices[offset + 0] = (henka_vertex){.position={-extent, 0.01f, position}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
+        vertices[offset + 1] = (henka_vertex){.position={ extent, 0.01f, position}, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
         indices[offset + 0] = (unsigned int)(offset + 0);
         indices[offset + 1] = (unsigned int)(offset + 1);
         offset += 2;
@@ -490,8 +493,8 @@ henka_result henka_mesh_create_line(henka_engine* engine, henka_vec3 start, henk
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    vertices[0] = (henka_vertex){start, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
-    vertices[1] = (henka_vertex){end, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}};
+    vertices[0] = (henka_vertex){.position=start, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
+    vertices[1] = (henka_vertex){.position=end, .normal={0.0f, 1.0f, 0.0f}, .uv={0.0f, 0.0f}};
     indices[0] = 0U;
     indices[1] = 1U;
     return henka_renderer_create_mesh_from_data(
@@ -537,9 +540,9 @@ henka_result henka_mesh_create_circle_ring(henka_engine* engine, float radius, i
         angle = ((float)index / (float)segments) * HENKA_PI * 2.0f;
         vertices[index] = (henka_vertex)
         {
-            {cosf(angle) * radius, sinf(angle) * radius, 0.0f},
-            {0.0f, 0.0f, 1.0f},
-            {0.0f, 0.0f}
+            .position={cosf(angle) * radius, sinf(angle) * radius, 0.0f},
+            .normal={0.0f, 0.0f, 1.0f},
+            .uv={0.0f, 0.0f}
         };
         indices[index * 2] = (unsigned int)index;
         indices[index * 2 + 1] = (unsigned int)((index + 1) % segments);
@@ -709,7 +712,8 @@ henka_result henka_mesh_create_from_terrain_chunk_with_edge_mask(
             {1.0f, 1.0f, 1.0f, 1.0f},
             true,
             {terrain_tangent.x, terrain_tangent.y, terrain_tangent.z, source->tangent[3]},
-            terrain_tangent_valid};
+            terrain_tangent_valid,
+            0U};
         memcpy(
             &terrain_weights[index * HENKA_TERRAIN_ACTIVE_MATERIAL_COUNT],
             source->material_weights,

@@ -75,6 +75,15 @@ henka_result sandbox3d_mcp_server_process_line(
     char* out_response,
     size_t out_response_capacity);
 
+/* Consume a fragment of the existing newline-delimited transport without
+ * dispatching an incomplete frame. Stops at the first completed frame and
+ * reports consumed bytes so the caller retains any suffix. Oversized or
+ * NUL-containing frames are drained through their newline and rejected once. */
+bool sandbox3d_mcp_server_consume_bytes(
+    sandbox3d_mcp_server* server,
+    const unsigned char* bytes,size_t byte_count,size_t* out_consumed,
+    char* out_response,size_t out_response_capacity);
+
 /* Polls local stdio without blocking the engine frame.  At most one request
  * is consumed per call.  Responses are written to stdout and flushed. */
 bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server);

@@ -12,6 +12,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+#include "../engine/src/henka_internal.h"
+#endif
 #ifdef _WIN32
 #include <direct.h>
 #include <process.h>
@@ -106,8 +109,8 @@ static henka_result fixture_refresh_collision(void* user)
 {
     native_terrain_fixture* f=user;
     int32_t heights[HENKA_TERRAIN_COLLISION_PATCH_SAMPLES];
-    henka_terrain_collision_patch patch;
-    henka_terrain_world_desc desc;
+    henka_terrain_collision_patch patch={0};
+    henka_terrain_world_desc desc={0};
     henka_result r=henka_terrain_world_get_desc(f->terrain,&desc);
     if (r==HENKA_SUCCESS) r=henka_terrain_world_build_collision_patch(f->terrain,
         (henka_terrain_chunk_id){0,0},heights,HENKA_TERRAIN_COLLISION_PATCH_SAMPLES,&patch);
@@ -119,6 +122,111 @@ static henka_result fixture_refresh(void* user)
 {
     return user?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
 }
+
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+static henka_result fixture_render_capture(henka_engine* engine,henka_scene* scene,const char* path)
+{
+    henka_result r=henka_engine_request_frame_capture(engine,path);
+    if (r==HENKA_SUCCESS) r=henka_renderer_begin_frame(engine->renderer);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_renderer_clear_frame(engine->renderer);
+    r=henka_renderer_draw_scene(engine->renderer,scene);
+    if (r==HENKA_SUCCESS) r=henka_renderer_end_frame(engine->renderer);
+    if (r!=HENKA_SUCCESS)
+    {
+        /* Match the application-owned engine frame abort contract. */
+        assert(henka_renderer_abort_frame(engine->renderer)==HENKA_SUCCESS);
+    }
+    return r;
+}
+
+static uint32_t fixture_bmp_u32(const unsigned char* b)
+{
+    return (uint32_t)b[0]|((uint32_t)b[1]<<8U)|((uint32_t)b[2]<<16U)|((uint32_t)b[3]<<24U);
+}
+static unsigned char* fixture_read_capture(const char* path,size_t* size)
+{
+    FILE* file=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&file,path,"rb")==0);
+#else
+    file=fopen(path,"rb");
+#endif
+    assert(file && fseek(file,0L,SEEK_END)==0);
+    const long length=ftell(file);
+    assert(length>=54L && fseek(file,0L,SEEK_SET)==0);
+    *size=(size_t)length;
+    unsigned char* bytes=henka_malloc(*size);
+    assert(bytes && fread(bytes,1U,*size,file)==*size && fclose(file)==0);
+    assert(bytes[0]=='B' && bytes[1]=='M');
+    assert((size_t)fixture_bmp_u32(bytes+2U)==*size &&
+        fixture_bmp_u32(bytes+10U)==54U && fixture_bmp_u32(bytes+28U)==24U);
+    const uint32_t width=fixture_bmp_u32(bytes+18U);
+    const int32_t signed_height=(int32_t)fixture_bmp_u32(bytes+22U);
+    assert(width>0U && signed_height<0 && signed_height!=INT32_MIN);
+    const uint64_t stride=((uint64_t)width*3U+3U)&~UINT64_C(3);
+    assert((uint64_t)*size==54U+stride*(uint64_t)(-signed_height));
+    return bytes;
+}
+
+static void fixture_render_restored_model(native_terrain_fixture* fixture,henka_entity entity)
+{
+    henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,4.0f/3.0f,0.1f,100.0f);
+    camera.position=(henka_vec3){6.0f,12.0f,8.0f};
+    assert(henka_camera_look_at(&camera,(henka_vec3){0.0f,8.0f,0.0f}));
+    assert(henka_scene_set_camera(fixture->scene,&camera)==HENKA_SUCCESS);
+    henka_material material=henka_material_default();
+    assert(henka_assets_load_shader(henka_engine_get_asset_manager(fixture->engine),
+        "assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&material.shader)==HENKA_SUCCESS);
+    material.base_color=(henka_vec4){0.8f,0.12f,0.06f,1.0f};
+    assert(henka_scene_set_entity_material(fixture->scene,entity,material)==HENKA_SUCCESS);
+    assert(henka_engine_set_viewport_shading_mode(fixture->engine,HENKA_VIEWPORT_SHADING_MATERIAL_PREVIEW)==HENKA_SUCCESS);
+    char path[512],temporary_path[544];
+    assert(snprintf(path,sizeof(path),"%s/restored-model.bmp",fixture->root)>0);
+    assert(snprintf(temporary_path,sizeof(temporary_path),"%s.capture-tmp",path)>0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)==HENKA_SUCCESS);
+    size_t original_size=0U,after_size=0U;
+    unsigned char* original=fixture_read_capture(path,&original_size);
+    /* Distinct framebuffer colors, including a nontrivial number of pixels
+     * dominated by the assigned red material. Do not accept a clear buffer. */
+    size_t red_pixels=0U;
+    const uint32_t width=fixture_bmp_u32(original+18U);
+    const uint32_t height=(uint32_t)(-(int32_t)fixture_bmp_u32(original+22U));
+    const size_t stride=(size_t)(((uint64_t)width*3U+3U)&~UINT64_C(3));
+    for(uint32_t y=0U;y<height;++y)
+        for(uint32_t x=0U;x<width;++x)
+        {
+            const size_t i=54U+(size_t)y*stride+(size_t)x*3U;
+            if ((unsigned int)original[i+2U]>(unsigned int)original[i]+30U &&
+                (unsigned int)original[i+2U]>(unsigned int)original[i+1U]+30U) ++red_pixels;
+        }
+    assert(red_pixels>100U);
+    FILE* reservation=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&reservation,temporary_path,"wbx")==0);
+#else
+    reservation=fopen(temporary_path,"wbx");
+#endif
+    assert(reservation && fwrite("owned sentinel",1U,14U,reservation)==14U && fclose(reservation)==0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)!=HENKA_SUCCESS);
+    unsigned char* after=fixture_read_capture(path,&after_size);
+    assert(after_size==original_size && memcmp(original,after,original_size)==0);
+    henka_free(after);henka_free(original);
+#ifdef _WIN32
+    assert(fopen_s(&reservation,temporary_path,"rb")==0);
+#else
+    reservation=fopen(temporary_path,"rb");
+#endif
+    char sentinel[15]={0};
+    assert(reservation && fread(sentinel,1U,14U,reservation)==14U && fclose(reservation)==0 &&
+        strcmp(sentinel,"owned sentinel")==0);
+    assert(remove(temporary_path)==0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)==HENKA_SUCCESS);
+    after=fixture_read_capture(path,&after_size);henka_free(after);
+    assert(remove(path)==0);
+    puts("Real material-preview framebuffer and atomic capture rollback PASS");
+}
+#endif
 
 static void test_native_terrain_reload(henka_engine* engine,const char* parent,const henka_authoring_mesh* box)
 {
@@ -223,6 +331,9 @@ static void test_native_terrain_reload(henka_engine* engine,const char* parent,c
     assert(henka_physics_body_get_state(f.physics,f.body,&after)==HENKA_SUCCESS &&
         after.linked_scene==f.scene && after.linked_entity==entity && after.transform.position.y==saved.position.y &&
         after.initial_transform.position.y==saved.position.y && after.collider.data.box.half_extents.x==bounds.extents.x);
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    fixture_render_restored_model(&f,entity);
+#endif
     sandbox3d_authoring_object_unbind_physics(f.owner);sandbox3d_authoring_object_destroy(f.owner);
     henka_physics_world_destroy(f.physics);sandbox3d_game_authoring_destroy(f.authoring);henka_scene_destroy(f.scene);
     henka_terrain_physics_destroy(f.terrain_physics);

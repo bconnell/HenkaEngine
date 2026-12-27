@@ -42,8 +42,12 @@ static henka_result henka_assets_read_residency_source(
     if (out_source_size_known != NULL) *out_source_size_known = false;
     if (path == NULL || out_bytes == NULL || out_byte_count == NULL)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (fopen_s(&file, path, "rb") != 0 || file == NULL)
-        return HENKA_ERROR_ASSET_SOURCE;
+#if defined(_WIN32)
+    if (fopen_s(&file, path, "rb") != 0) return HENKA_ERROR_ASSET_SOURCE;
+#else
+    file = fopen(path, "rb");
+#endif
+    if (file == NULL) return HENKA_ERROR_ASSET_SOURCE;
     if (fseek(file, 0L, SEEK_END) != 0)
     {
         fclose(file);

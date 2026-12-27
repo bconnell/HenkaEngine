@@ -350,6 +350,7 @@ function Save-ProbeWindowScreenshot {
     $escapedLabel = [Regex]::Escape($label)
     $requestPattern = "(?m)^HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested sequence=(?<sequence>\d+) label=$escapedLabel\s*$"
     $logBefore = Read-SharedLogText -Path $stdoutPath
+    [string]$stderrBefore = Read-SharedLogText -Path $stderrPath
     $requestCountBefore = [Regex]::Matches($logBefore, $requestPattern).Count
     if (Test-Path -LiteralPath $automationCaptureRequestPath -PathType Leaf) {
         throw "A previous product framebuffer request is still pending."
@@ -357,6 +358,8 @@ function Save-ProbeWindowScreenshot {
 
     $temporaryRequestPath = $automationCaptureRequestPath + ".tmp"
     $framePath = $null
+    $candidateFramePath = $null
+    $lastCaptureReadError = $null
     $image = $null
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     try {
@@ -403,6 +406,7 @@ function Save-ProbeWindowScreenshot {
                         if ($_.Exception.Message -like "The product framebuffer capture is blank*") {
                             throw
                         }
+                        $lastCaptureReadError = $_.Exception.Message
                         if ($null -ne $image) {
                             $image.Dispose()
                             $image = $null
@@ -422,10 +426,29 @@ function Save-ProbeWindowScreenshot {
             Start-Sleep -Milliseconds 100
         }
         if ($null -eq $framePath) {
-            $stderrText = Read-SharedLogText -Path $stderrPath
+            [string]$stderrText = Read-SharedLogText -Path $stderrPath
+            [string]$stdoutText = Read-SharedLogText -Path $stdoutPath
+            $newStderr = if ($stderrText.StartsWith($stderrBefore, [StringComparison]::Ordinal)) {
+                $stderrText.Substring($stderrBefore.Length)
+            } else { $stderrText }
+            $newStdout = if ($stdoutText.StartsWith($logBefore, [StringComparison]::Ordinal)) {
+                $stdoutText.Substring($logBefore.Length)
+            } else { $stdoutText }
+            $newDiagnostics = $newStdout + [Environment]::NewLine + $newStderr
             $failure = [Regex]::Match(
-                $stderrText,
-                'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=request_failed[^\r\n]*')
+                $newDiagnostics,
+                '(?:HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=request_failed|application-owned frame capture (?:failed|rejected|could not allocate))[^\r\n]*')
+            $requested = [Regex]::Matches($stdoutText, $requestPattern).Count -gt $requestCountBefore
+            $requestPending = Test-Path -LiteralPath $automationCaptureRequestPath -PathType Leaf
+            $captureBytes = 0
+            if ($null -ne $candidateFramePath -and (Test-Path -LiteralPath $candidateFramePath -PathType Leaf)) {
+                $captureBytes = (Get-Item -LiteralPath $candidateFramePath).Length
+            }
+            Write-Output "[diagnostic] Frame capture '$label': requested=$requested request_pending=$requestPending capture_bytes=$captureBytes last_decode_error=$lastCaptureReadError"
+            $recentFrameDiagnostics = @($newDiagnostics -split '\r?\n' |
+                Where-Object { $_ -match 'HENKA_AUTOMATION_DIAGNOSTIC (frame seq=|app_frame_capture)|application-owned frame capture|renderer end frame failed' } |
+                Select-Object -Last 12)
+            foreach ($line in $recentFrameDiagnostics) { Write-Output "  $line" }
             if ($failure.Success) {
                 throw "The product-owned framebuffer capture failed: $($failure.Value)"
             }

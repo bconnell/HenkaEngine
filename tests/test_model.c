@@ -46,8 +46,8 @@ static bool henka_test_read_bmp_pixel_rgb(
     uint32_t width;
     int32_t signed_height;
     uint32_t height;
-    size_t row_stride;
-    size_t pixel_offset;
+    size_t row_stride=0U,row_bytes=0U,column_offset=0U,row_offset=0U;
+    size_t pixel_offset=0U;
     bool success = false;
 
     if (path == NULL || out_rgb == NULL)
@@ -80,16 +80,20 @@ static bool henka_test_read_bmp_pixel_rgb(
         goto cleanup;
     }
     height = (uint32_t)(-signed_height);
-    if (x >= width || y >= height || (size_t)width > (SIZE_MAX - 3U) / 3U)
+    if (x >= width || y >= height ||
+        !henka_checked_size_multiply((size_t)width,3U,&row_bytes) ||
+        !henka_checked_size_add(row_bytes,3U,&row_stride))
     {
         goto cleanup;
     }
-    row_stride = ((size_t)width * 3U + 3U) & ~(size_t)3U;
-    if ((size_t)y > (SIZE_MAX - sizeof(header)) / row_stride)
+    row_stride &= ~(size_t)3U;
+    if (!henka_checked_size_multiply((size_t)y,row_stride,&row_offset) ||
+        !henka_checked_size_multiply((size_t)x,3U,&column_offset) ||
+        !henka_checked_size_add(sizeof(header),row_offset,&pixel_offset) ||
+        !henka_checked_size_add(pixel_offset,column_offset,&pixel_offset))
     {
         goto cleanup;
     }
-    pixel_offset = sizeof(header) + (size_t)y * row_stride + (size_t)x * 3U;
     if (pixel_offset > LONG_MAX || fseek(file, (long)pixel_offset, SEEK_SET) != 0 ||
         fread(bgr, 1U, sizeof(bgr), file) != sizeof(bgr))
     {
