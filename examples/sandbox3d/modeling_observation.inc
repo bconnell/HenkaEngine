@@ -80,6 +80,20 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
         (unsigned long long)sandbox3d_observe_bytes(1,image->pixel,sizeof(image->pixel)));
     sandbox3d_observe_mesh(sandbox3d_authoring_object_get_mesh(obj));
     sandbox3d_observe_mesh(sandbox3d_authoring_object_get_display_mesh(obj));
+    const henka_entity entity=sandbox3d_authoring_object_get_entity(obj);
+    const bool owned=state->native_authoring_material_asset && state->native_authoring_material_entity==entity;
+    henka_material effective={0};
+    const void* pixels=NULL;
+    size_t bytes=0;
+    /* Read the effective scene material independently of the editable tile. */
+    printf(" %d ",owned?1:0);
+    if (owned && henka_scene_get_entity_material(state->scene,entity,&effective)==HENKA_SUCCESS &&
+        effective.use_texture && effective.base_color_texture &&
+        henka_assets_get_runtime_texture_recipe(henka_engine_get_asset_manager(state->engine),
+            effective.base_color_texture,&pixels,&bytes)==HENKA_SUCCESS &&
+        pixels && bytes==sizeof(sandbox3d_tile) && sandbox3d_tile_valid(pixels))
+        printf("%llx",(unsigned long long)sandbox3d_observe_bytes(1,pixels,bytes));
+    else printf("none");
     printf("\n");
     fflush(stdout);
 }

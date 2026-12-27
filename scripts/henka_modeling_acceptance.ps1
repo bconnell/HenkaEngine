@@ -6,7 +6,7 @@ $py = [double]$panel.Groups['y'].Value
 $pw = [double]$panel.Groups['width'].Value
 $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
-$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+)\r?$'
+$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+)\r?$'
 
 # Read only the most recent complete layouts. Grow the window if even one
 # submitted frame spans the initial read buffer. Never truncate the evidence log.
@@ -64,6 +64,7 @@ function Read-ModelFrame([long]$After = -1) {
                     Preview=[int]$m.Groups[4].Value;Selected=[int]$m.Groups[5].Value
                     Count=[int]$m.Groups[6].Value;Kind=[int]$m.Groups[7].Value
                     Paint=$m.Groups[8].Value;Source=$m.Groups[9].Value;View=$m.Groups[10].Value
+                    Owned=[int]$m.Groups[11].Value;Applied=$m.Groups[12].Value
                     Controls=$controls;Line=$m.Value}
             }
         }
@@ -327,6 +328,13 @@ $layerRect = $layerCanvas.Controls['atlas_canvas']
 Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
 $overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
+if (!$overlay.Owned) {
+    $ownedFrame = Invoke-ModelControl authoring_own_material
+    if (!$ownedFrame.Owned) { throw 'Native material ownership failed.' }
+}
+$appliedFrame = Invoke-ModelControl uv_apply_color
+if ($appliedFrame.Applied -ne $overlay.Paint) { throw 'Scene material does not contain the visible overlay.' }
+Save-ModelFrame 'material-overlay'
 if ((Invoke-ModelControl uv_layer_hide).Paint -ne $painted.Paint) { throw 'Layer visibility failed.' }
 if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Layer visibility undo failed.' }
 if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Layer visibility redo failed.' }
@@ -381,11 +389,19 @@ for ($i=0; $i -lt $triangleCount; $i++) {
     }
     if ([double]::IsNaN($length) -or [Math]::Abs($length-1.0) -gt 0.0001) { throw 'Invalid STL normal.' }
 }
-$null = Invoke-ModelControl authoring_save_project_footer
+$savedFrame = Invoke-ModelControl authoring_save_project_footer
+if ($savedFrame.Applied -ne $overlay.Paint -or $savedFrame.Paint -ne $painted.Paint) {
+    throw 'Layer visibility changed the previously applied material.'
+}
+$null = Invoke-ModelControl native_uv_atlas_expand
+$reappliedFrame = Invoke-ModelControl uv_apply_color
+if ($reappliedFrame.Applied -ne $painted.Paint) { throw 'Second application did not change the scene texture.' }
+$null = Invoke-ModelControl native_uv_atlas_expand
 $changed = Invoke-ModelControl authoring_undo
 if ($changed.Source -eq $stroke.View) { throw 'No difference before reload.' }
 $restored = Invoke-ModelControl authoring_reload_project_footer
 Assert-ModelSource $restored $stroke.View
 if ($restored.Paint -ne $painted.Paint) { throw 'Texture was not restored.' }
+if (!$restored.Owned -or $restored.Applied -ne $overlay.Paint) { throw 'Saved material overlay was not restored independently.' }
 Save-ModelFrame 'reload'
 Write-Host '[pass] HAMS export, PLY and STL parity, modeling project reload.'

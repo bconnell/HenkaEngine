@@ -36772,8 +36772,8 @@ details_group_authoring:
                         state->native_authoring_material_control_reported = true;
                         state->native_authoring_material_control_reported_y = row.y;
                     }
-                    if (source_row_visible && henka_ui_button(
-                            state->ui,
+                    if (source_row_visible && sandbox3d_model_button(
+                            state,
                             "authoring_own_material",
                             (henka_ui_rect){material_action_x, row.y, 100.0f, 24.0f},
                             "Own Material"))
