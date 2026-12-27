@@ -4,6 +4,15 @@ static henka_vec4 sandbox3d_ink_color(unsigned ink)
     return (henka_vec4){(float)(c>>16)/255.0f,(float)((c>>8)&255U)/255.0f,(float)(c&255U)/255.0f,1};
 }
 
+static void sandbox3d_layer_action(sandbox3d_state* state, sandbox3d_paint* paint,
+    sandbox3d_paint_action action)
+{
+    state->paint_drag.captured = false;
+    const henka_result result = sandbox3d_layer_change(paint,action);
+    if (result != HENKA_SUCCESS)
+        sandbox3d_set_statusf(state,true,false,"Layer unchanged: %s",henka_result_to_string(result));
+}
+
 static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewport)
 {
     henka_ui_rect row;
@@ -28,6 +37,34 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
     if (!state->painting) return;
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
+        const float w = (row.width-8)/3;
+        char label[64];
+        (void)snprintf(label,sizeof(label),"Layer %zu/%zu",paint->active+1,paint->extra+1);
+        if (sandbox3d_model_button(state,"uv_layer_select",(henka_ui_rect){row.x,row.y,w,24},label))
+        {
+            state->paint_drag.captured = false;
+            paint->active = paint->active == paint->extra ? 0 : paint->active+1;
+        }
+        if (sandbox3d_model_button(state,"uv_layer_add",(henka_ui_rect){row.x+w+4,row.y,w,24},"Add"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_ADD);
+        if (sandbox3d_model_button(state,"uv_layer_hide",(henka_ui_rect){row.x+2*w+8,row.y,w,24},
+            sandbox3d_layer_hidden(paint,paint->active) ? "Show" : "Hide"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_VISIBILITY);
+    }
+    if (paint->active && sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
+    {
+        const float w = (row.width-8)/3;
+        if (paint->active < paint->extra &&
+            sandbox3d_model_button(state,"uv_layer_raise",(henka_ui_rect){row.x,row.y,w,24},"Raise"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_RAISE);
+        if (paint->active > 1 &&
+            sandbox3d_model_button(state,"uv_layer_lower",(henka_ui_rect){row.x+w+4,row.y,w,24},"Lower"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_LOWER);
+        if (sandbox3d_model_button(state,"uv_layer_delete",(henka_ui_rect){row.x+2*w+8,row.y,w,24},"Delete"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_DELETE);
+    }
+    if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
+    {
         const float w=(row.width-12)/4;
         if (sandbox3d_model_button(state,"uv_ink",(henka_ui_rect){row.x,row.y,w,24},
             state->ink?"Ink":"Erase")) state->ink=(state->ink+1U)%16U;
@@ -42,7 +79,12 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
             char* path=NULL;
             henka_result r=sandbox3d_resolve_authoring_geometry_path(state->engine,state,
                 sandbox3d_authoring_object_get_entity(state->authoring_object),".tga",&path);
-            if (r==HENKA_SUCCESS) r=sandbox3d_tile_export(&paint->image,path);
+            if (r==HENKA_SUCCESS)
+            {
+                sandbox3d_tile output;
+                sandbox3d_paint_composite(paint,NULL,&output);
+                r=sandbox3d_tile_export(&output,path);
+            }
             sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,"Texture export: %s",
                 r==HENKA_SUCCESS?path:henka_result_to_string(r));
             henka_free(path);
@@ -58,20 +100,20 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
     const sandbox3d_uv_drag now={.frame=henka_engine_get_frame_index(state->engine),
         .owner=sandbox3d_authoring_object_get_entity(state->authoring_object),
         .revision=sandbox3d_authoring_object_get_geometry_revision(state->authoring_object),
-        .mode=state->ink + (paint->fill_mode ? 16U : 0U),.hit=0,.rect=rect,.start=mouse};
+        .mode=state->ink + (paint->fill_mode ? 16U : 0U),.hit=0,.corner=paint->active,.rect=rect,.start=mouse};
     henka_vec2 unused;
     const sandbox3d_uv_gesture g=sandbox3d_uv_drag_step(drag,now,interaction,
-        inside && !henka_input_was_key_pressed(state->engine,HENKA_KEY_ESCAPE),&unused);
+        inside && !sandbox3d_layer_hidden(paint,paint->active) && !henka_input_was_key_pressed(state->engine,HENKA_KEY_ESCAPE),&unused);
     const bool commit=g==SANDBOX3D_UV_PICK || g==SANDBOX3D_UV_MOVE;
     const float step=rect.width/SANDBOX3D_TILE;
-    const sandbox3d_tile* view=&paint->image;
+    const sandbox3d_tile* candidate = NULL;
     if (drag->captured || commit)
     {
         const int x=(int)fminf(SANDBOX3D_TILE-1,(mouse.x-rect.x)/step);
         const int y=(int)fminf(SANDBOX3D_TILE-1,(mouse.y-rect.y)/step);
         if (interaction.pressed)
         {
-            state->paint_candidate=paint->image;
+            state->paint_candidate=*sandbox3d_active_tile(paint);
             state->paint_x=x;
             state->paint_y=y;
         }
@@ -83,8 +125,11 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
         {drag->captured=false;return false;}
         state->paint_x=x;
         state->paint_y=y;
-        view=&state->paint_candidate;
+        candidate=&state->paint_candidate;
     }
+    sandbox3d_tile composite;
+    sandbox3d_paint_composite(paint,candidate,&composite);
+    const sandbox3d_tile* view = &composite;
     for (unsigned y=0;y<SANDBOX3D_TILE;++y)
     for (unsigned x=0;x<SANDBOX3D_TILE;)
     {
@@ -99,7 +144,7 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
     }
     if (commit)
     {
-        const henka_result result = sandbox3d_paint_commit(paint, view);
+        const henka_result result = sandbox3d_paint_commit(paint, candidate);
         if (result != HENKA_SUCCESS)
             sandbox3d_set_statusf(state, true, false, "Stroke discarded: %s", henka_result_to_string(result));
     }

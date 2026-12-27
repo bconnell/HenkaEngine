@@ -11,18 +11,36 @@
  * Palette index zero erases to transparent black. */
 enum { SANDBOX3D_TILE=64 };
 typedef struct sandbox3d_tile { unsigned char pixel[SANDBOX3D_TILE][SANDBOX3D_TILE]; } sandbox3d_tile;
+typedef struct sandbox3d_layer
+{
+    sandbox3d_tile image;
+    bool hidden;
+} sandbox3d_layer;
+
+typedef enum sandbox3d_paint_action
+{
+    SANDBOX3D_LAYER_PIXELS, SANDBOX3D_LAYER_ADD, SANDBOX3D_LAYER_DELETE,
+    SANDBOX3D_LAYER_VISIBILITY, SANDBOX3D_LAYER_RAISE, SANDBOX3D_LAYER_LOWER
+} sandbox3d_paint_action;
+
 /* Each edit owns one reversible difference. Sparse records store a 12-bit
  * texel offset and four changed bits. Dense records pack two changes per byte.
  * Both stacks belong to one object. Never shallow-copy a live stack. */
 typedef struct sandbox3d_paint_edit
 {
     struct sandbox3d_paint_edit* next;
+    sandbox3d_paint_action kind;
+    sandbox3d_layer* detached;
+    size_t index;
     size_t sparse_count; /* Zero denotes a dense record. */
 } sandbox3d_paint_edit;
 
 typedef struct sandbox3d_paint
 {
     sandbox3d_tile image;
+    sandbox3d_layer** layers;
+    size_t active, extra, capacity;
+    bool base_hidden;
     sandbox3d_paint_edit* undo;
     sandbox3d_paint_edit* redo;
     bool fill_mode; /* Per-object tool preference, outside the image history. */
@@ -34,6 +52,7 @@ static inline void sandbox3d_paint_clear_stack(sandbox3d_paint_edit** stack)
     {
         sandbox3d_paint_edit* edit = *stack;
         *stack = edit->next;
+        henka_free(edit->detached);
         henka_free(edit);
     }
 }
@@ -42,6 +61,123 @@ static inline void sandbox3d_paint_clear_history(sandbox3d_paint* paint)
 {
     sandbox3d_paint_clear_stack(&paint->undo);
     sandbox3d_paint_clear_stack(&paint->redo);
+}
+
+static inline void sandbox3d_paint_destroy(sandbox3d_paint* paint)
+{
+    sandbox3d_paint_clear_history(paint);
+    for (size_t i = 0; i < paint->extra; ++i) henka_free(paint->layers[i]);
+    henka_free(paint->layers);
+    *paint = (sandbox3d_paint){0};
+}
+
+static inline sandbox3d_tile* sandbox3d_active_tile(sandbox3d_paint* paint)
+{
+    return paint->active ? &paint->layers[paint->active-1]->image : &paint->image;
+}
+
+static inline bool sandbox3d_layer_hidden(const sandbox3d_paint* paint, size_t index)
+{
+    return index ? paint->layers[index-1]->hidden : paint->base_hidden;
+}
+
+/* Composite bottom to top. Indexed ink is either fully opaque or transparent.
+ * A drag substitutes its candidate for the selected layer only. */
+static inline void sandbox3d_paint_composite(const sandbox3d_paint* paint,
+    const sandbox3d_tile* candidate, sandbox3d_tile* out)
+{
+    if (paint->base_hidden) memset(out,0,sizeof(*out));
+    else *out = candidate && !paint->active ? *candidate : paint->image;
+    for (size_t i = 0; i < paint->extra; ++i)
+    {
+        if (paint->layers[i]->hidden) continue;
+        const sandbox3d_tile* layer = candidate && paint->active == i+1
+            ? candidate : &paint->layers[i]->image;
+        for (size_t y = 0; y < SANDBOX3D_TILE; ++y)
+            for (size_t x = 0; x < SANDBOX3D_TILE; ++x)
+                if (layer->pixel[y][x]) out->pixel[y][x] = layer->pixel[y][x];
+    }
+}
+
+static inline henka_result sandbox3d_layer_reserve(sandbox3d_paint* paint, size_t count)
+{
+    if (count <= paint->capacity) return HENKA_SUCCESS;
+    if (count > SIZE_MAX / sizeof(*paint->layers)) return HENKA_ERROR_LIMIT;
+    sandbox3d_layer** layers = henka_realloc(paint->layers, count * sizeof(*layers));
+    if (!layers) return HENKA_ERROR_OUT_OF_MEMORY;
+    paint->layers = layers;
+    paint->capacity = count;
+    return HENKA_SUCCESS;
+}
+
+/* Exactly one owner for a removed layer. Capacity never shrinks while an
+ * edit can return it to the stack, so undo and redo need no allocation. */
+static inline void sandbox3d_layer_replay(sandbox3d_paint* paint, sandbox3d_paint_edit* edit, bool undo)
+{
+    const size_t index = edit->index;
+    if (edit->kind == SANDBOX3D_LAYER_VISIBILITY)
+    {
+        bool* hidden = index ? &paint->layers[index-1]->hidden : &paint->base_hidden;
+        *hidden = !*hidden;
+        paint->active = index;
+    }
+    else if (edit->kind == SANDBOX3D_LAYER_RAISE || edit->kind == SANDBOX3D_LAYER_LOWER)
+    {
+        const size_t other = edit->kind == SANDBOX3D_LAYER_RAISE ? index+1 : index-1;
+        sandbox3d_layer* temp = paint->layers[index-1];
+        paint->layers[index-1] = paint->layers[other-1];
+        paint->layers[other-1] = temp;
+        paint->active = undo ? index : other;
+    }
+    else if (edit->detached)
+    {
+        const size_t at = index-1;
+        memmove(paint->layers+at+1,paint->layers+at,(paint->extra-at)*sizeof(*paint->layers));
+        paint->layers[at] = edit->detached;
+        edit->detached = NULL;
+        ++paint->extra;
+        paint->active = index;
+    }
+    else
+    {
+        const size_t at = index-1;
+        edit->detached = paint->layers[at];
+        --paint->extra;
+        memmove(paint->layers+at,paint->layers+at+1,(paint->extra-at)*sizeof(*paint->layers));
+        paint->active = at;
+    }
+}
+
+static inline henka_result sandbox3d_layer_change(sandbox3d_paint* paint, sandbox3d_paint_action action)
+{
+    if (!paint || action < SANDBOX3D_LAYER_ADD || action > SANDBOX3D_LAYER_LOWER)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if ((action == SANDBOX3D_LAYER_DELETE && !paint->active) ||
+        (action == SANDBOX3D_LAYER_LOWER && paint->active < 2) ||
+        (action == SANDBOX3D_LAYER_RAISE && (!paint->active || paint->active == paint->extra)))
+        return HENKA_ERROR_INVALID_STATE;
+    sandbox3d_paint_edit* edit = henka_calloc(1,sizeof(*edit));
+    if (!edit) return HENKA_ERROR_OUT_OF_MEMORY;
+    edit->kind = action;
+    edit->index = paint->active;
+    if (action == SANDBOX3D_LAYER_ADD)
+    {
+        edit->detached = henka_calloc(1,sizeof(*edit->detached));
+        const henka_result result = edit->detached
+            ? sandbox3d_layer_reserve(paint,paint->extra+1) : HENKA_ERROR_OUT_OF_MEMORY;
+        if (result != HENKA_SUCCESS)
+        {
+            henka_free(edit->detached);
+            henka_free(edit);
+            return result;
+        }
+        ++edit->index;
+    }
+    sandbox3d_layer_replay(paint,edit,false);
+    sandbox3d_paint_clear_stack(&paint->redo);
+    edit->next = paint->undo;
+    paint->undo = edit;
+    return HENKA_SUCCESS;
 }
 
 static inline bool sandbox3d_tile_valid(const sandbox3d_tile* image)
@@ -55,11 +191,12 @@ static inline bool sandbox3d_tile_valid(const sandbox3d_tile* image)
 
 static inline henka_result sandbox3d_paint_commit(sandbox3d_paint* paint, const sandbox3d_tile* image)
 {
-    if (!paint || !sandbox3d_tile_valid(image) || !sandbox3d_tile_valid(&paint->image))
+    if (!paint || !sandbox3d_tile_valid(image) || !sandbox3d_tile_valid(sandbox3d_active_tile(paint)))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_layer_hidden(paint,paint->active)) return HENKA_ERROR_INVALID_STATE;
     enum { pixels = SANDBOX3D_TILE * SANDBOX3D_TILE };
     _Static_assert(pixels <= 4096 && pixels % 2 == 0, "Paint record format requires even 12-bit offsets");
-    const unsigned char* before = (const unsigned char*)&paint->image.pixel;
+    const unsigned char* before = (const unsigned char*)&sandbox3d_active_tile(paint)->pixel;
     const unsigned char* after = (const unsigned char*)&image->pixel;
     size_t changed = 0;
     for (size_t i = 0; i < pixels; ++i)
@@ -70,6 +207,9 @@ static inline henka_result sandbox3d_paint_commit(sandbox3d_paint* paint, const 
     const size_t bytes = sparse ? changed * sizeof(uint16_t) : pixels / 2;
     sandbox3d_paint_edit* edit = henka_malloc(sizeof(*edit) + bytes);
     if (!edit) return HENKA_ERROR_OUT_OF_MEMORY;
+    edit->kind = SANDBOX3D_LAYER_PIXELS;
+    edit->index = paint->active;
+    edit->detached = NULL;
     edit->sparse_count = sparse ? changed : 0;
     if (sparse)
     {
@@ -87,7 +227,7 @@ static inline henka_result sandbox3d_paint_commit(sandbox3d_paint* paint, const 
     sandbox3d_paint_clear_stack(&paint->redo);
     edit->next = paint->undo;
     paint->undo = edit;
-    paint->image = *image;
+    *sandbox3d_active_tile(paint) = *image;
     return HENKA_SUCCESS;
 }
 
@@ -97,20 +237,25 @@ static inline bool sandbox3d_paint_move_history(sandbox3d_paint* paint, bool und
     sandbox3d_paint_edit** to = undo ? &paint->redo : &paint->undo;
     sandbox3d_paint_edit* edit = *from;
     if (!edit) return false;
-    unsigned char* image = (unsigned char*)&paint->image.pixel;
-    if (edit->sparse_count)
-    {
-        const uint16_t* data = (const uint16_t*)(edit + 1);
-        for (size_t i = 0; i < edit->sparse_count; ++i)
-            image[data[i] >> 4] ^= (unsigned char)(data[i] & 15U);
-    }
+    if (edit->kind != SANDBOX3D_LAYER_PIXELS) sandbox3d_layer_replay(paint,edit,undo);
     else
     {
-        const unsigned char* data = (const unsigned char*)(edit + 1);
-        for (size_t i = 0; i < sizeof(paint->image.pixel); i += 2)
+        paint->active = edit->index;
+        unsigned char* image = (unsigned char*)&sandbox3d_active_tile(paint)->pixel;
+        if (edit->sparse_count)
         {
-            image[i] ^= (unsigned char)(data[i/2] & 15U);
-            image[i+1] ^= (unsigned char)(data[i/2] >> 4);
+            const uint16_t* data = (const uint16_t*)(edit + 1);
+            for (size_t i = 0; i < edit->sparse_count; ++i)
+                image[data[i] >> 4] ^= (unsigned char)(data[i] & 15U);
+        }
+        else
+        {
+            const unsigned char* data = (const unsigned char*)(edit + 1);
+            for (size_t i = 0; i < sizeof(paint->image.pixel); i += 2)
+            {
+                image[i] ^= (unsigned char)(data[i/2] & 15U);
+                image[i+1] ^= (unsigned char)(data[i/2] >> 4);
+            }
         }
     }
     *from = edit->next;
@@ -172,13 +317,14 @@ static inline bool sandbox3d_paint_fill(sandbox3d_tile* image, int x, int y, uns
     return true;
 }
 
-static inline henka_result sandbox3d_tile_write(const sandbox3d_tile* image,henka_settings* settings)
+static inline henka_result sandbox3d_tile_write_index(const sandbox3d_tile* image,henka_settings* settings,size_t layer)
 {
     if (!settings || !sandbox3d_tile_valid(image)) return HENKA_ERROR_INVALID_ARGUMENT;
     for (unsigned y=0;y<SANDBOX3D_TILE;++y)
     {
-        char key[32],row[SANDBOX3D_TILE+1];
-        (void)snprintf(key,sizeof(key),"paint64.row%u",y);
+        char key[64],row[SANDBOX3D_TILE+1];
+        if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
+        else (void)snprintf(key,sizeof(key),"paint64.row%u",y);
         for (unsigned x=0;x<SANDBOX3D_TILE;++x)
         {
             row[x]="0123456789abcdef"[image->pixel[y][x]];
@@ -190,15 +336,16 @@ static inline henka_result sandbox3d_tile_write(const sandbox3d_tile* image,henk
     return HENKA_SUCCESS;
 }
 
-static inline henka_result sandbox3d_tile_read(sandbox3d_tile* image,const henka_settings* settings)
+static inline henka_result sandbox3d_tile_read_index(sandbox3d_tile* image,const henka_settings* settings,size_t layer)
 {
     if (!image || !settings) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_tile next;
     const char* digits="0123456789abcdef";
     for (unsigned y=0;y<SANDBOX3D_TILE;++y)
     {
-        char key[32];
-        (void)snprintf(key,sizeof(key),"paint64.row%u",y);
+        char key[64];
+        if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
+        else (void)snprintf(key,sizeof(key),"paint64.row%u",y);
         const char* row=henka_settings_get_string(settings,key,NULL);
         if (!row || strlen(row)!=SANDBOX3D_TILE) return HENKA_ERROR_ASSET_SOURCE;
         for (unsigned x=0;x<SANDBOX3D_TILE;++x)
@@ -210,6 +357,89 @@ static inline henka_result sandbox3d_tile_read(sandbox3d_tile* image,const henka
     }
     *image=next;
     return HENKA_SUCCESS;
+}
+
+static inline henka_result sandbox3d_tile_read(sandbox3d_tile* image, const henka_settings* settings)
+{
+    return sandbox3d_tile_read_index(image,settings,0);
+}
+
+static inline henka_result sandbox3d_tile_write(const sandbox3d_tile* image, henka_settings* settings)
+{
+    return sandbox3d_tile_write_index(image,settings,0);
+}
+
+static inline henka_result sandbox3d_paint_write(const sandbox3d_paint* paint, henka_settings* settings)
+{
+    henka_result r = sandbox3d_tile_write(&paint->image, settings);
+    if (r != HENKA_SUCCESS || (!paint->extra && !paint->base_hidden)) return r;
+    char value[32], key[64];
+    (void)snprintf(value,sizeof(value),"%zu",paint->extra);
+    r = henka_settings_set_string(settings,"paint64.extra",value);
+    (void)snprintf(value,sizeof(value),"%zu",paint->active);
+    if (r == HENKA_SUCCESS) r = henka_settings_set_string(settings,"paint64.active",value);
+    for (size_t i = 0; r == HENKA_SUCCESS && i <= paint->extra; ++i)
+    {
+        (void)snprintf(key,sizeof(key),"paint64.layer%zu.hidden",i);
+        r = henka_settings_set_string(settings,key,sandbox3d_layer_hidden(paint,i) ? "1" : "0");
+        if (r == HENKA_SUCCESS && i)
+            r = sandbox3d_tile_write_index(&paint->layers[i-1]->image,settings,i);
+    }
+    return r;
+}
+
+static inline bool sandbox3d_paint_index(const char* str, size_t* index)
+{
+    if (!str || !*str || (str[0]=='0' && str[1])) return false;
+    size_t n = 0;
+    for (; *str; ++str)
+    {
+        if (*str < '0' || *str > '9') return false;
+        const unsigned digit = (unsigned)(*str - '0');
+        if (n > (SIZE_MAX-digit)/10U) return false;
+        n = n*10U + digit;
+    }
+    *index = n;
+    return true;
+}
+
+static inline henka_result sandbox3d_paint_read(sandbox3d_paint* paint, const henka_settings* settings)
+{
+    sandbox3d_paint next = {0};
+    size_t extra = 0;
+    if (!sandbox3d_paint_index(henka_settings_get_string(settings,"paint64.extra",NULL),&extra) ||
+        !sandbox3d_paint_index(henka_settings_get_string(settings,"paint64.active",NULL),&next.active) ||
+        next.active > extra || extra >= henka_settings_get_entry_count(settings)/SANDBOX3D_TILE)
+        return HENKA_ERROR_ASSET_SOURCE;
+    henka_result r = sandbox3d_tile_read(&next.image,settings);
+    if (r == HENKA_SUCCESS) r = sandbox3d_layer_reserve(&next,extra);
+    for (size_t i = 0; r == HENKA_SUCCESS && i <= extra; ++i)
+    {
+        char key[64];
+        (void)snprintf(key,sizeof(key),"paint64.layer%zu.hidden",i);
+        const char* hidden = henka_settings_get_string(settings,key,NULL);
+        if (!hidden || (strcmp(hidden,"0") && strcmp(hidden,"1")))
+        {
+            r = HENKA_ERROR_ASSET_SOURCE;
+            break;
+        }
+        if (!i) next.base_hidden = hidden[0]=='1';
+        else
+        {
+            sandbox3d_layer* layer = henka_calloc(1,sizeof(*layer));
+            if (!layer) { r = HENKA_ERROR_OUT_OF_MEMORY; break; }
+            next.layers[next.extra++] = layer;
+            layer->hidden = hidden[0]=='1';
+            r = sandbox3d_tile_read_index(&layer->image,settings,i);
+        }
+    }
+    if (r != HENKA_SUCCESS) sandbox3d_paint_destroy(&next);
+    else
+    {
+        sandbox3d_paint_destroy(paint);
+        *paint = next;
+    }
+    return r;
 }
 
 static inline henka_result sandbox3d_tile_export(const sandbox3d_tile* image,const char* path)

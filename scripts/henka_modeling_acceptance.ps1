@@ -321,6 +321,15 @@ if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Texture red
 if ((Invoke-ModelControl uv_redo).Paint -ne $filled.Paint) { throw 'Fill redo failed.' }
 if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Export image mismatch.' }
 $null = Invoke-ModelControl uv_fill
+if ((Invoke-ModelControl uv_layer_add).Paint -ne $painted.Paint) { throw 'Transparent layer changed the composite.' }
+$layerCanvas = Find-ModelControl atlas_canvas
+$layerRect = $layerCanvas.Controls['atlas_canvas']
+Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
+$overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
+if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
+if ((Invoke-ModelControl uv_layer_hide).Paint -ne $painted.Paint) { throw 'Layer visibility failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Layer visibility undo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Layer visibility redo failed.' }
 $null = Invoke-ModelControl uv_tga
 $null = Invoke-ModelControl native_uv_atlas_expand
 Write-Host '[pass] UV rotate preview and cancellation, texture drag and history.'

@@ -67,7 +67,9 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
 {
     sandbox3d_authoring_object* obj=state->authoring_object;
     if (!state->observe_modeling || !obj) return;
-    const sandbox3d_tile* image=&sandbox3d_authoring_paint(obj)->image;
+    sandbox3d_tile composite;
+    sandbox3d_paint_composite(sandbox3d_authoring_paint(obj),NULL,&composite);
+    const sandbox3d_tile* image=&composite;
     printf("MODEL_FRAME %llu %llu %llu %d %zu %zu %d %llx",
         (unsigned long long)henka_engine_get_frame_index(state->engine),
         (unsigned long long)sandbox3d_authoring_object_get_entity(obj),

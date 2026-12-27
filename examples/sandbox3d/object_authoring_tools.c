@@ -2668,7 +2668,7 @@ void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object)
     sandbox3d_authoring_clear_component_selection_history(object);
     henka_free(object->component_selection_history);
     henka_free(object->selection_history);
-    sandbox3d_paint_clear_history(&object->paint);
+    sandbox3d_paint_destroy(&object->paint);
     henka_free(object->source_path);
     henka_free(object);
 }
@@ -9809,10 +9809,11 @@ henka_result sandbox3d_authoring_object_save_project_with_metadata(
     result = sandbox3d_project_path_validate_distinct_destinations(project_path, source_path);
     if (result == HENKA_SUCCESS) result = sandbox3d_authoring_project_generation(source_path, &generation);
     if (result == HENKA_SUCCESS) result = sandbox3d_project_path_validate_distinct_destinations(project_path, generation);
-    if (result == HENKA_SUCCESS) result = henka_settings_set_int(settings, "project.version", 3);
+    if (result == HENKA_SUCCESS) result = henka_settings_set_int(settings, "project.version",
+        object->paint.extra || object->paint.base_hidden ? 4 : 3);
     if (result == HENKA_SUCCESS) result = henka_authoring_modifier_recipe_write_settings(
         &object->modifier_recipe, settings, "project.modifiers");
-    if (result==HENKA_SUCCESS) result=sandbox3d_tile_write(&object->paint.image,settings);
+    if (result==HENKA_SUCCESS) result=sandbox3d_paint_write(&object->paint,settings);
     if (result == HENKA_SUCCESS) result = henka_settings_set_string(settings, "project.source_path", generation);
     if (result == HENKA_SUCCESS) result = henka_settings_set_float(settings, "transform.position.x", transform.position.x);
     if (result == HENKA_SUCCESS) result = henka_settings_set_float(settings, "transform.position.y", transform.position.y);
@@ -9892,11 +9893,12 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
     if (result == HENKA_SUCCESS) result = henka_settings_load_file(settings, project_path);
     version = result == HENKA_SUCCESS ? henka_settings_get_int(settings, "project.version", 0) : 0;
     henka_authoring_modifier_recipe restored={0};
-    if (version==2 || version==3) result=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&restored);
-    sandbox3d_tile texture={0};
-    if (result==HENKA_SUCCESS && (version==2 || version==3)) result=sandbox3d_tile_read(&texture,settings);
+    if (version>=2 && version<=4) result=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&restored);
+    sandbox3d_paint texture={0};
+    if (result==HENKA_SUCCESS && (version==2 || version==3)) result=sandbox3d_tile_read(&texture.image,settings);
+    if (result==HENKA_SUCCESS && version==4) result=sandbox3d_paint_read(&texture,settings);
     source_path = result == HENKA_SUCCESS ? henka_settings_get_string(settings, "project.source_path", NULL) : NULL;
-    if (result == HENKA_SUCCESS && ((version != 1 && version != 2 && version != 3) || source_path == NULL || source_path[0] == '\0'))
+    if (result == HENKA_SUCCESS && ((version < 1 || version > 4) || source_path == NULL || source_path[0] == '\0'))
         result = HENKA_ERROR_UNKNOWN;
     transform = henka_transform_identity();
     if (result == HENKA_SUCCESS)
@@ -9933,9 +9935,10 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
         object->source_path = source_path_copy;
         source_path_copy = NULL;
         object->modifier_recipe=restored;
-        sandbox3d_paint_clear_history(&object->paint);
-        object->paint.image = texture;
+        sandbox3d_paint_destroy(&object->paint);
+        object->paint = texture;
     }
+    else sandbox3d_paint_destroy(&texture);
     henka_authoring_mesh_destroy(candidate);
     henka_free(source_path_copy);
     henka_settings_destroy(settings);

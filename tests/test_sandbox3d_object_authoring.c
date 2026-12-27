@@ -7484,6 +7484,23 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     project_transform.scale = (henka_vec3){1.25f, 0.75f, 1.5f};
     HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, entity, project_transform) == HENKA_SUCCESS);
     sandbox3d_authoring_paint(object)->image.pixel[12][21]=4;
+    sandbox3d_paint* layers = sandbox3d_authoring_paint(object);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_ADD)==HENKA_SUCCESS);
+    sandbox3d_tile overlay = {0};
+    overlay.pixel[5][7] = 14;
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(layers,&overlay)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_VISIBILITY)==HENKA_SUCCESS);
+    const char* layered = "build/test_tmp/authoring_layered.henka";
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_project(object,layered,
+        "build/test_tmp/authoring_layered.hams")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_DELETE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,layered)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(layers->extra==1 && layers->active==1 && layers->layers[0]->hidden);
+    HENKA_TEST_ASSERT(layers->layers[0]->image.pixel[5][7]==14 && layers->image.pixel[12][21]==4);
+    HENKA_TEST_ASSERT(!layers->undo && !layers->redo);
+    HENKA_TEST_ASSERT(remove(layered)==0);
+    HENKA_TEST_ASSERT(remove(sandbox3d_authoring_object_get_source_path(object))==0);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_DELETE)==HENKA_SUCCESS);
     henka_authoring_modifier_recipe saved_recipe={0};
     saved_recipe.count=1;
     saved_recipe.items[0].type=HENKA_AUTHORING_MODIFIER_REFINE;

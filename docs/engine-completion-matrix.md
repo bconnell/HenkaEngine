@@ -384,7 +384,7 @@ Source implementation: the engine services its expandable pending queue and resi
 
 ### Staged triangle refinement, capture and pixel tile persistence
 
-Length-threshold triangle refinement, captured viewport sculpt strokes and 64 by 64 UV tile painting are implemented in the existing native editor. Modeling project v2/v3 persists the committed tile and stored recipe; HAMS stays geometry-only. Version 3 publishes an immutable geometry generation and commits the project manifest as one authority. Coarsening, general retopology, live stroke deformation, layered/arbitrary-resolution painting, material projection and full-scene atomic persistence remain open. Separately validated modeling-branch Windows suites passed; individual graphical acceptance and integrated-candidate validation remain required. See [native authoring](authoring-mesh.md).
+Length-threshold triangle refinement, captured viewport sculpt strokes and 64 by 64 UV tile painting are implemented in the existing native editor. Modeling project v2/v3 persists the committed tile and stored recipe; HAMS stays geometry-only. Version 3 publishes an immutable geometry generation and commits the project manifest as one authority. Coarsening, general retopology, live stroke deformation, arbitrary-resolution painting, material projection and full-scene atomic persistence remain open. Separately validated modeling-branch Windows suites passed; individual graphical acceptance and integrated-candidate validation remain required. See [native authoring](authoring-mesh.md).
 
 ### Native modeling candidate verification
 
@@ -401,3 +401,8 @@ This scope does not close the wider modeling or engine matrix. Keep the outstand
 Viewport sculpting evaluates accepted hits against the displayed candidate while keeping committed geometry unchanged until Apply. Scene tests cover second-hit depth, failed refresh, cancellation and source history. The Windows check now observes the preview before pointer release.
 
 Retriangulate and Recover Quads use the existing modifier, recipe and face loop systems. Focused tests cover protected edges, mapping continuity, live handles, loose geometry, scene history and allocation rollback. General curved surface reconstruction and exact hosted graphical acceptance remain open.
+
+
+### Layered paint
+
+The indexed tile now supports ordered overlays, visibility, per-layer editing, reversible structural changes and version 4 storage. Older flat projects still read. Native checks cover failed allocation, malformed layer data, retained hidden pixels and scene reopen. Graphical interaction and exported composite parity require hosted validation. Continuous alpha, arbitrary resolution and projection remain separate.
