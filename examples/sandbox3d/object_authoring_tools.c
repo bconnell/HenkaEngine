@@ -4818,24 +4818,33 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     return HENKA_SUCCESS;
 }
 
+static size_t sandbox3d_segment_steps(int width,int height,henka_vec2 start,henka_vec2 end)
+{
+    if (!(start.x>=0 && start.x<(double)width && start.y>=0 && start.y<(double)height &&
+          end.x>=0 && end.x<(double)width && end.y>=0 && end.y<(double)height)) return 0;
+    const double dx=(double)end.x-start.x,dy=(double)end.y-start.y;
+    return (size_t)fmax(1.0,ceil(fmax(fabs(dx),fabs(dy))));
+}
+
+static henka_vec2 sandbox3d_segment_point(henka_vec2 start,henka_vec2 end,size_t i,size_t steps)
+{
+    if (i==steps) return end;
+    const double t=(double)i/(double)steps;
+    return (henka_vec2){(float)(start.x+((double)end.x-start.x)*t),
+        (float)(start.y+((double)end.y-start.y)*t)};
+}
+
 henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
     sandbox3d_authoring_object* object, const henka_camera* camera, int width, int height,
     henka_vec2 start, henka_vec2 end, unsigned ink)
 {
-    if (!stroke || !object || !camera || width<=0 || height<=0 ||
-        !(start.x>=0 && start.x<(double)width && start.y>=0 && start.y<(double)height &&
-          end.x>=0 && end.x<(double)width && end.y>=0 && end.y<(double)height))
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    /* One ray per dominant-axis pixel. The previous frame already painted
-     * start. An initial press and bucket fill each need just one ray. */
-    const double dx=(double)end.x-start.x, dy=(double)end.y-start.y;
-    const size_t steps=stroke->active && !stroke->fill ?
-        (size_t)fmax(1.0,ceil(fmax(fabs(dx),fabs(dy)))) : 1U;
+    if (!stroke || !object || !camera) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t span=sandbox3d_segment_steps(width,height,start,end);
+    if (!span) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t steps=stroke->active && !stroke->fill ? span : 1U;
     for (size_t i=1U;i<=steps;++i)
     {
-        const double t=(double)i/(double)steps;
-        const henka_vec2 point=i==steps ? end :
-            (henka_vec2){(float)(start.x+dx*t),(float)(start.y+dy*t)};
+        const henka_vec2 point=sandbox3d_segment_point(start,end,i,steps);
         henka_ray ray={0};
         henka_result r=henka_camera_screen_point_to_ray(camera,width,height,point,&ray);
         if (r!=HENKA_SUCCESS) return r;
@@ -4844,6 +4853,40 @@ henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
         if (r!=HENKA_SUCCESS) return r;
     }
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
+    sandbox3d_authoring_object* object,henka_vec2 start,henka_vec2 end,bool final)
+{
+    if (!stroke || !object || !stroke->active || stroke->owner!=object->entity ||
+        stroke->revision!=sandbox3d_authoring_object_get_geometry_revision(object) ||
+        stroke->live!=object->preview_active || (stroke->live && !object->preview_is_sculpt))
+        return HENKA_ERROR_INVALID_STATE;
+    const int width=stroke->bounds.width,height=stroke->bounds.height;
+    const size_t steps=sandbox3d_segment_steps(width,height,start,end);
+    if (!steps) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t before=stroke->count;
+    henka_result r=HENKA_SUCCESS;
+    /* Capture against the surface displayed at frame start. Do not raycast
+     * against partially evaluated edits or interpolate across empty space. */
+    for (size_t i=1;i<=steps;++i)
+    {
+        const henka_vec2 pixel=sandbox3d_segment_point(start,end,i,steps);
+        henka_ray ray={0};
+        henka_vec3 center={0};
+        r=henka_camera_screen_point_to_ray(&stroke->camera,width,height,pixel,&ray);
+        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_sculpt_hit(object,ray,FLT_MAX,&center);
+        if (r==HENKA_SUCCESS) r=sandbox3d_sculpt_sample(stroke,center,final && i==steps);
+        if (r!=HENKA_SUCCESS) break;
+    }
+    if (r==HENKA_SUCCESS && stroke->count>before)
+    {
+        const henka_authoring_mesh* source=stroke->live ? object->preview_mesh : object->mesh;
+        r=sandbox3d_preview_sculpt_from(source,object,stroke->samples+before,stroke->count-before,NULL);
+        if (r==HENKA_SUCCESS) stroke->live=sandbox3d_authoring_object_has_sculpt_preview(object);
+    }
+    if (r!=HENKA_SUCCESS) stroke->count=before;
+    return r;
 }
 
 henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,

@@ -5444,6 +5444,37 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(report.changed_vertices==0U && !sandbox3d_authoring_object_has_preview(object));
     sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+    sandbox3d_sculpt_capture capture={0};
+    capture.active=true;
+    capture.owner=entity;
+    capture.revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    capture.camera=brush;
+    capture.bounds=(henka_viewport){.width=320,.height=240};
+    capture.admitted=henka_authoring_mesh_sculpt_capacity(source);
+    capture.brush=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_GRAB,
+        {0,0,0},.18f,.25f,{0,0,.02f},false};
+    const henka_vec2 from={110,170},to={235,170};
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,from,false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(capture.live && capture.count==1);
+    const henka_authoring_mesh* prior=sandbox3d_authoring_object_get_display_mesh(object);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,(henka_vec2){310,10},true)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(capture.count==1 && sandbox3d_authoring_object_get_display_mesh(object)==prior);
+    henka_memory_test_fail_after(0);
+    const henka_result segment_failed=sandbox3d_sculpt_segment(&capture,object,from,to,false);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(segment_failed==HENKA_ERROR_OUT_OF_MEMORY && capture.count==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_display_mesh(object)==prior);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,to,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(capture.count>10 && capture.live);
+    for (size_t k=1;k<capture.count;k++)
+    {
+        const henka_vec3 a=capture.samples[k-1].center,b=capture.samples[k].center;
+        HENKA_TEST_ASSERT(b.x>a.x && b.x-a.x<0.051f && b.y>0 && b.z>=0);
+    }
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z==0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    sandbox3d_sculpt_finish(&capture);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,ids[0],false)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,ids[1],true)==HENKA_SUCCESS);
     henka_authoring_sculpt_dab ridge={HENKA_AUTHORING_SCULPT_RIDGE,

@@ -50383,26 +50383,13 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     if (!stationary)
     {
         henka_vec2 local = {0};
-        henka_ray ray = {0};
-        henka_vec3 center = {0};
-        const size_t before = stroke->count;
+        henka_vec2 previous = {0};
         r = henka_viewport_window_to_local(bounds, mouse, &local);
+        if (r == HENKA_SUCCESS && stroke->count)
+            r = henka_viewport_window_to_local(bounds, stroke->sampled_mouse, &previous);
         if (r == HENKA_SUCCESS)
-            r = henka_camera_screen_point_to_ray(&stroke->camera, bounds.width, bounds.height, local, &ray);
-        if (r == HENKA_SUCCESS)
-            r = sandbox3d_authoring_object_sculpt_hit(object, ray, FLT_MAX, &center);
-        if (r == HENKA_SUCCESS) r = sandbox3d_sculpt_sample(stroke, center, released);
-        if (r == HENKA_SUCCESS && stroke->count > before)
-        {
-            const henka_authoring_sculpt_dab* dab = &stroke->samples[before];
-            r = stroke->live ? sandbox3d_authoring_object_extend_sculpt(object, dab, NULL)
-                             : sandbox3d_authoring_object_preview_sculpt(object, dab, 1U, NULL);
-            if (r == HENKA_SUCCESS)
-            {
-                stroke->live = sandbox3d_authoring_object_has_sculpt_preview(object);
-                stroke->sampled_mouse = mouse;
-            }
-        }
+            r = sandbox3d_sculpt_segment(stroke,object,stroke->count ? previous : local,local,released);
+        if (r == HENKA_SUCCESS) stroke->sampled_mouse = mouse;
     }
     if (r != HENKA_SUCCESS)
     {

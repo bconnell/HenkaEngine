@@ -505,3 +505,7 @@ The adjacent trapezoid regression reproduced a missing right diagonal replacemen
 ### Selected retopology regions
 
 The shared planar and curved evaluator accepts an explicit set of source face IDs for a single pass. GCC optimized geometry suites (modifier, topology, quad recovery, sculpt and automatic UV) and focused ASan/UBSan modifier and object tests passed. Coverage includes duplicate and missing IDs, boundary isolation, no gain, allocation failure, cancel, apply, undo, redo, retained selection and HAMS reopen. The object harness used a renderer seam and ended with zero tracked live allocations. Windows interaction with these controls, freeform guides and reference surface snapping remain open.
+
+### Fast viewport sculpt capture
+
+A 125 pixel move over the test triangle produced only two dabs. Sampling the visible surface between events produced 13 dabs in the same held drag. The cloud camera and viewport harness passed stationary hold, release, commit and undo. The focused GCC ASan/UBSan object harness passed spacing, missed ray, failed allocation, retained preview and cancel checks. The shared paint path also passed its viewport regression. Both use a renderer seam. Dense mesh latency and hardware presentation are unverified.

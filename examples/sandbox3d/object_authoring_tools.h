@@ -20,6 +20,7 @@
 #include <henka/scene_document.h>
 
 #include "uv_paint.h"
+#include "sculpt_capture.h"
 typedef struct sandbox3d_authoring_object sandbox3d_authoring_object;
 sandbox3d_paint* sandbox3d_authoring_paint(sandbox3d_authoring_object* object);
 
@@ -368,6 +369,8 @@ henka_result sandbox3d_authoring_object_preview_sculpt(
  * ordinary hit and preview APIs retain their committed-only semantics. */
 henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, henka_vec3* out_point);
+henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
+    sandbox3d_authoring_object* object,henka_vec2 start,henka_vec2 end,bool final);
 henka_result sandbox3d_authoring_object_extend_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dab,
     henka_authoring_sculpt_report* out_report);
