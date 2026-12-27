@@ -290,8 +290,12 @@ metadata generation together with committed geometry; Open restores the stored
 modifier recipe and working paint layers before publishing the editable owner.
 Unchanged geometry and metadata retain their exact source identities. Missing,
 aliased or malformed metadata blocks restoration rather than discarding edits.
-Applied runtime textures, rigs, animation clips and persistent undo history
-remain outside this scene metadata contract.
+The version-2 metadata contract also separates an applied indexed paint tile
+from the working layers. For a native file-backed basic-lit material definition,
+Open reconstructs the definition and applied texture through existing asset
+loaders. Mismatched runtime paint identities and transient material definitions
+are refused. Rigs, animation clips and persistent undo history remain outside
+this scene metadata contract.
 
 HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned

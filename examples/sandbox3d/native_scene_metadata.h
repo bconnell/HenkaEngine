@@ -1,0 +1,155 @@
+#ifndef SANDBOX3D_NATIVE_SCENE_METADATA_H
+#define SANDBOX3D_NATIVE_SCENE_METADATA_H
+#include "project_path.h"
+#include "uv_paint.h"
+#include <henka/authoring_modifiers.h>
+#include <henka/scene_document.h>
+
+/* The applied texture belongs to the material, not the editable layer stack.
+ * Both share the existing indexed-tile codec; a later paint edit must not
+ * alter the immutable material still displayed on the object. */
+typedef struct sandbox3d_native_scene_metadata
+{
+    henka_authoring_modifier_recipe recipe;
+    sandbox3d_paint paint;
+    bool applied;
+    sandbox3d_tile applied_tile;
+} sandbox3d_native_scene_metadata;
+
+static inline bool sandbox3d_is_paint_path(const char* path)
+{
+    return path && strncmp(path,SANDBOX3D_PAINT_PREFIX,sizeof(SANDBOX3D_PAINT_PREFIX)-1U)==0;
+}
+
+/* Version 2 applied paint currently admits native file-backed basic-lit
+ * definitions. Other shader/definition authorities need separate contracts. */
+static inline bool sandbox3d_scene_metadata_is_native_material(const char* path)
+{
+    static const char suffix[]=".material";
+    const size_t n=path?strlen(path):0U;
+    if (n<sizeof(suffix)-1U) return false;
+    const char* extension=path+n-(sizeof(suffix)-1U);
+    for (size_t i=0;i<sizeof(suffix)-1U;++i)
+    {
+        char c=extension[i];
+        if (c>='A' && c<='Z') c=(char)(c-'A'+'a');
+        if (c!=suffix[i]) return false;
+    }
+    return true;
+}
+
+static inline henka_result sandbox3d_scene_metadata_encode(
+    const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
+    const sandbox3d_tile* applied,henka_settings** output)
+{
+    if (!output || *output || !recipe || !paint) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_settings_create(output);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_int(*output,"native_scene.version",applied?2:1);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_bool(*output,"native_scene.layered",paint->extra || paint->base_hidden);
+    if (r==HENKA_SUCCESS) r=henka_authoring_modifier_recipe_write_settings(recipe,*output,"project.modifiers");
+    if (r==HENKA_SUCCESS) r=sandbox3d_paint_write(paint,*output);
+    if (r==HENKA_SUCCESS && applied) r=sandbox3d_tile_write_index(applied,*output,SIZE_MAX);
+    if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output); *output=NULL;}
+    return r;
+}
+
+/* Output is newly owned and must be zero-initialized. Failure leaves it
+ * unchanged. Exact round-trip rejects unknown fields and lossy migration. */
+static inline henka_result sandbox3d_scene_metadata_decode(
+    const henka_settings* settings,sandbox3d_native_scene_metadata* output)
+{
+    if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_native_scene_metadata next={0};
+    int version=henka_settings_get_int(settings,"native_scene.version",0);
+    if (version!=1 && version!=2) return HENKA_ERROR_ASSET_SOURCE;
+    henka_result r=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&next.recipe);
+    if (r==HENKA_SUCCESS)
+        r=henka_settings_get_bool(settings,"native_scene.layered",false)
+            ? sandbox3d_paint_read(&next.paint,settings) : sandbox3d_tile_read(&next.paint.image,settings);
+    if (r==HENKA_SUCCESS && version==2)
+    {
+        r=sandbox3d_tile_read_index(&next.applied_tile,settings,SIZE_MAX);
+        next.applied=r==HENKA_SUCCESS;
+    }
+    henka_settings* canonical=NULL;
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode(&next.recipe,&next.paint,
+        next.applied?&next.applied_tile:NULL,&canonical);
+    if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
+    henka_settings_destroy(canonical);
+    if (r==HENKA_SUCCESS) *output=next;
+    else sandbox3d_paint_destroy(&next.paint);
+    return r;
+}
+
+/* Cross-check the material's declared runtime identity against the immutable
+ * applied recipe. Other slots may not borrow a color-paint identity. */
+static inline henka_result sandbox3d_scene_metadata_validate_renderer(
+    const sandbox3d_native_scene_metadata* decoded,const henka_scene_document_renderer* renderer)
+{
+    if (!decoded || !renderer) return HENKA_ERROR_INVALID_ARGUMENT;
+    static const char runtime_prefix[]="runtime/native-authoring/";
+    bool referenced=sandbox3d_is_paint_path(renderer->base_color_texture_path);
+    const char* other_paths[]={renderer->material_path,renderer->normal_texture_path,
+        renderer->metallic_roughness_texture_path,renderer->occlusion_texture_path,
+        renderer->emissive_texture_path,renderer->transmission_texture_path,renderer->thickness_texture_path};
+    if (referenced!=decoded->applied ||
+        (!referenced && !strncmp(renderer->base_color_texture_path,runtime_prefix,sizeof(runtime_prefix)-1U)))
+        return HENKA_ERROR_ASSET_SOURCE;
+    for (size_t i=0;i<sizeof(other_paths)/sizeof(other_paths[0]);++i)
+        if (!strncmp(other_paths[i],runtime_prefix,sizeof(runtime_prefix)-1U)) return HENKA_ERROR_ASSET_SOURCE;
+    if (decoded->applied)
+    {
+        char identity[96];
+        sandbox3d_paint_identity(&decoded->applied_tile,identity,sizeof(identity));
+        if (!(renderer->texture_override_mask&HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR) ||
+            !renderer->material_override || !sandbox3d_scene_metadata_is_native_material(renderer->material_path) ||
+            strcmp(identity,renderer->base_color_texture_path)) return HENKA_ERROR_ASSET_SOURCE;
+    }
+    return HENKA_SUCCESS;
+}
+
+static inline henka_result sandbox3d_scene_metadata_validate_material_file(
+    const char* root,const sandbox3d_native_scene_metadata* decoded,const henka_scene_document_renderer* renderer)
+{
+    if (!decoded->applied) return HENKA_SUCCESS;
+    char* path=NULL;bool exists=false,regular=false;
+    henka_result r=sandbox3d_project_path_validate_no_reparse_ancestors(root,renderer->material_path);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,renderer->material_path,&path);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(path,&exists,&regular);
+    henka_free(path);
+    return r==HENKA_SUCCESS && (!exists || !regular)?HENKA_ERROR_ASSET_SOURCE:r;
+}
+
+static inline henka_result sandbox3d_scene_metadata_load(
+    const char* root,const henka_scene_document_object* object,henka_settings** output,
+    sandbox3d_native_scene_metadata* decoded)
+{
+    if (!root || !object || !output || *output || !decoded ||
+        object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+        !object->source.native_metadata_path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
+    char *mesh_path=NULL,*metadata_path=NULL;
+    bool exists=false,regular=false;
+    henka_result r=sandbox3d_project_path_validate_no_reparse_ancestors(root,object->source.path);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,object->source.path,&mesh_path);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_no_reparse_ancestors(root,object->source.native_metadata_path);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,object->source.native_metadata_path,&metadata_path);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_distinct_destinations(mesh_path,metadata_path);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(metadata_path,&exists,&regular);
+    if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
+    if (r==HENKA_SUCCESS) r=henka_settings_create(output);
+    if (r==HENKA_SUCCESS) r=henka_settings_load_file(*output,metadata_path);
+    if (r==HENKA_SUCCESS)
+    {
+        r=sandbox3d_scene_metadata_decode(*output,decoded);
+        if (r==HENKA_SUCCESS)
+        {
+            r=sandbox3d_scene_metadata_validate_renderer(decoded,&object->renderer);
+            if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(root,decoded,&object->renderer);
+            if (r!=HENKA_SUCCESS) {sandbox3d_paint_destroy(&decoded->paint); *decoded=(sandbox3d_native_scene_metadata){0};}
+        }
+    }
+    if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output);*output=NULL;}
+    henka_free(mesh_path);henka_free(metadata_path);
+    return r;
+}
+#endif

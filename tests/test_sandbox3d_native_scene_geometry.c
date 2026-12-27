@@ -1,3 +1,4 @@
+#include "../examples/sandbox3d/native_scene_metadata.h"
 #include <henka/authoring_modeling.h>
 #include <henka/memory.h>
 #include <henka/persistence.h>
@@ -262,10 +263,30 @@ int main(void)
     henka_settings* metadata=NULL;
     henka_settings* loaded_metadata=NULL;
     henka_scene_document* rich=NULL;
-    assert(henka_settings_create(&metadata)==HENKA_SUCCESS);
+    henka_authoring_modifier_recipe recipe={0};
+    sandbox3d_paint working={0};
+    working.image.pixel[0][0]=7U;
+    assert(sandbox3d_scene_metadata_encode(&recipe,&working,NULL,&metadata)==HENKA_SUCCESS);
     assert(henka_settings_create(&loaded_metadata)==HENKA_SUCCESS);
-    assert(henka_settings_set_int(metadata,"native_scene.version",1)==HENKA_SUCCESS);
-    assert(henka_settings_set_string(metadata,"example.state","editable-paint-recipe")==HENKA_SUCCESS);
+    /* The applied image is independent of the current working pixels. */
+    sandbox3d_tile applied={0};
+    applied.pixel[0][0]=9U;
+    henka_settings* rendered_metadata=NULL;
+    sandbox3d_native_scene_metadata decoded={0};
+    assert(sandbox3d_scene_metadata_encode(&recipe,&working,&applied,&rendered_metadata)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_SUCCESS);
+    assert(decoded.paint.image.pixel[0][0]==7U && decoded.applied_tile.pixel[0][0]==9U && decoded.applied);
+    henka_scene_document_renderer renderer=henka_scene_document_object_default().renderer;
+    assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)!=HENKA_SUCCESS);
+    renderer.material_override=true;
+    renderer.texture_override_mask=HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR;
+    strcpy(renderer.material_path,"fixture.material");
+    sandbox3d_paint_identity(&applied,renderer.base_color_texture_path,sizeof(renderer.base_color_texture_path));
+    assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)==HENKA_SUCCESS);
+    renderer.base_color_texture_path[strlen(renderer.base_color_texture_path)-1U]='z';
+    assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)!=HENKA_SUCCESS);
+    sandbox3d_paint_destroy(&decoded.paint);
+    henka_settings_destroy(rendered_metadata);
     const sandbox3d_project_native_geometry rich_source={first,box,metadata};
     assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,
         "scene.hscene","henka.project",true,&rich_source,1,&rich)==HENKA_SUCCESS);
@@ -298,11 +319,11 @@ int main(void)
     assert(object.source.native_metadata_path[0] && strcmp(object.source.native_metadata_path,object.source.path)!=0);
     assert(henka_path_resolve_confined(root,object.source.native_metadata_path,&metadata_path)==HENKA_SUCCESS);
     assert(henka_settings_load_file(loaded_metadata,metadata_path)==HENKA_SUCCESS);
-    assert(strcmp(henka_settings_get_string(loaded_metadata,"example.state",""),"editable-paint-recipe")==0);
+    assert(henka_settings_equal(loaded_metadata,metadata));
     assert(henka_settings_set_string(metadata,"example.state","do not clobber")==HENKA_SUCCESS);
     assert(henka_settings_save_file_new(metadata,metadata_path)!=HENKA_SUCCESS);
     assert(henka_settings_load_file(loaded_metadata,metadata_path)==HENKA_SUCCESS);
-    assert(strcmp(henka_settings_get_string(loaded_metadata,"example.state",""),"editable-paint-recipe")==0);
+    assert(!henka_settings_has_key(loaded_metadata,"example.state"));
     assert(sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
         "scene.hscene","henka.project",true,&changed,1,&nested)!=HENKA_SUCCESS && !nested);
     assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);

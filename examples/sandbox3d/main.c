@@ -31629,7 +31629,7 @@ static henka_result sandbox3d_save_game_authoring_scene(
         if (r!=HENKA_SUCCESS)
         {
             sandbox3d_set_status(state,true,
-                "Scene save blocked: resolve previews or unsupported applied paint and character assets.");
+                "Scene save blocked: resolve previews, transient materials or unsupported character assets.");
             break;
         }
         if (!mesh)

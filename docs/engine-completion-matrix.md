@@ -432,8 +432,11 @@ the isolated Open path; a combined terrain/native reload remains open and
 fails closed rather than invalidating the terrain rollback owner. HSCN v28
 references immutable metadata generations containing stored modifier recipes
 and working indexed paint layers, visibility and active layer through the
-existing codecs. Applied runtime paint textures, rigs, clips and live preview
-state fail closed; their complete scene serialization remains open. The
+existing codecs. Applied paint has a separate immutable indexed-tile recipe
+for file-backed basic-lit native material definitions; Scene Open reconstructs
+that texture and definition before renderer binding. Unsupported transient
+material definitions, rigs, clips and live preview state fail closed. Full
+material/rig/animation scene serialization remains open. The
 coordinator and editable-source regressions cover rollback and ownership. Real
 Windows graphical and Play acceptance, terrain-inclusive scene restoration and
 full native content authoring remain open.

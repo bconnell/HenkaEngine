@@ -1,6 +1,7 @@
 #include "game_authoring.h"
 #include "project_path.h"
 #include "project_save_transaction.h"
+#include "native_paint_texture.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1733,6 +1734,33 @@ static henka_result sandbox3d_game_authoring_materialize_material(
     return result;
 }
 
+/* Rehydrate exact runtime paint before material-instance resolution. The
+ * material definition remains a separate manager-owned authority. */
+static henka_result sandbox3d_game_authoring_prepare_native_metadata(
+    const char* root,henka_engine* engine,const henka_scene_document_object* object)
+{
+    sandbox3d_native_scene_metadata decoded={0};
+    henka_settings* metadata=NULL;
+    henka_result r=object->source.native_metadata_path[0]
+        ? sandbox3d_scene_metadata_load(root,object,&metadata,&decoded)
+        : sandbox3d_scene_metadata_validate_renderer(&decoded,&object->renderer);
+    if (r==HENKA_SUCCESS && decoded.applied)
+    {
+        henka_texture* texture=NULL;
+        henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+        henka_material material=henka_material_default();
+        henka_material_asset* definition=NULL;
+        if (!assets) r=HENKA_ERROR_INVALID_STATE;
+        if (r==HENKA_SUCCESS) r=henka_assets_load_shader(assets,"assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag",&material.shader);
+        if (r==HENKA_SUCCESS) r=henka_assets_load_native_material_asset(assets,root,object->renderer.material_path,&material,&definition);
+        if (r==HENKA_SUCCESS) r=sandbox3d_paint_texture(engine,&decoded.applied_tile,object->renderer.base_color_texture_path,&texture);
+    }
+    sandbox3d_paint_destroy(&decoded.paint);
+    henka_settings_destroy(metadata);
+    return r;
+}
+
 static henka_result sandbox3d_game_authoring_materialize_source(
     const char* project_root,
     henka_engine* engine,
@@ -1851,6 +1879,8 @@ static henka_result sandbox3d_game_authoring_materialize_source(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
+        result=sandbox3d_game_authoring_prepare_native_metadata(project_root,engine,object);
+        if (result!=HENKA_SUCCESS) return result;
         result = henka_assets_resolve_path(
             project_root,
             object->source.path,
@@ -6240,6 +6270,31 @@ static henka_result sandbox3d_game_authoring_save_to_path(
         if (result != HENKA_SUCCESS) goto cleanup;
         henka_scene_document_destroy(candidate_document);
         candidate_document = prepared;
+    }
+    for (size_t i=0; i<henka_scene_document_get_object_count(candidate_document); ++i)
+    {
+        henka_scene_document_object object;
+        sandbox3d_native_scene_metadata decoded={0};
+        henka_settings* metadata=NULL;
+        result=henka_scene_document_get_object_at(candidate_document,i,&object);
+        if (result==HENKA_SUCCESS && object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
+            result=object.source.native_metadata_path[0]
+                ? sandbox3d_scene_metadata_load(project_root,&object,&metadata,&decoded)
+                : sandbox3d_scene_metadata_validate_renderer(&decoded,&object.renderer);
+        if (result==HENKA_SUCCESS && decoded.applied)
+        {
+            bool applied=false;
+            sandbox3d_tile live_tile={0};
+            henka_entity entity=HENKA_INVALID_ENTITY;
+            result=sandbox3d_scene_document_bridge_get_entity(authoring->bridge,object.id,&entity);
+            if (result==HENKA_SUCCESS)
+                result=sandbox3d_capture_scene_applied_paint(authoring->project_engine,authoring->scene,entity,&applied,&live_tile);
+            if (result==HENKA_SUCCESS && (!applied || memcmp(&live_tile,&decoded.applied_tile,sizeof(live_tile))))
+                result=HENKA_ERROR_ASSET_SOURCE;
+        }
+        sandbox3d_paint_destroy(&decoded.paint);
+        henka_settings_destroy(metadata);
+        if (result!=HENKA_SUCCESS) goto cleanup;
     }
     result = sandbox3d_game_authoring_create_document_snapshot(
         candidate_document,

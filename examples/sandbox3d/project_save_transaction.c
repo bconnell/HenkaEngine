@@ -6,6 +6,7 @@
 
 #include "project_save_transaction.h"
 #include "project_path.h"
+#include "native_scene_metadata.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -788,6 +789,21 @@ henka_result sandbox3d_project_prepare_native_geometry(
             object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_ASSET || object.sprite2d.enabled || object.tilemap2d.enabled ||
             (object.source.native_metadata_path[0] && !sources[i].metadata))
             return HENKA_ERROR_INVALID_ARGUMENT;
+        if (sources[i].metadata)
+        {
+            sandbox3d_native_scene_metadata decoded={0};
+            r=sandbox3d_scene_metadata_decode(sources[i].metadata,&decoded);
+            if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_renderer(&decoded,&object.renderer);
+            if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(project_root,&decoded,&object.renderer);
+            sandbox3d_paint_destroy(&decoded.paint);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        else
+        {
+            const sandbox3d_native_scene_metadata empty={0};
+            r=sandbox3d_scene_metadata_validate_renderer(&empty,&object.renderer);
+            if (r!=HENKA_SUCCESS) return r;
+        }
         for (size_t j=0; j<i; ++j)
             if (sources[j].id==sources[i].id) return HENKA_ERROR_INVALID_ARGUMENT;
     }
