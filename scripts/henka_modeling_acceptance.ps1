@@ -174,7 +174,22 @@ foreach ($brush in @('pinch','spread','relax','polish','crease','ridge','twist_p
 }
 $null = Invoke-ModelControl sculpt_input_mode
 $null = Invoke-ModelControl sculpt_inflate
-Send-HenkaAutomationUiDrag -EventPath $automationInputPath -StartX $initialPickX -StartY $initialPickY -EndX ($initialPickX+$viewportWidth*0.025) -EndY $initialPickY -EditorScalePercent 100
+$sx = Format-HenkaAutomationFloat -Value $initialPickX
+$sy = Format-HenkaAutomationFloat -Value $initialPickY
+$ex = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.025)
+Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $sx $sy"
+Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left down $sx $sy"
+try {
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $ex $sy"
+    $held = Read-ModelFrame -After (Read-ModelFrame).Frame
+    Assert-ModelPreview $held $refined.Source
+    $steady = Read-ModelFrame -After $held.Frame
+    Assert-ModelPreview $steady $refined.Source
+    if ($steady.View -ne $held.View) { throw 'Stationary pointer repeated a sculpt dab.' }
+    Save-ModelFrame 'live-inflate'
+} finally {
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left up $ex $sy"
+}
 $surface = Read-ModelFrame -After (Read-ModelFrame).Frame
 Assert-ModelPreview $surface $refined.Source
 Save-ModelFrame 'viewport-inflate'

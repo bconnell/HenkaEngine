@@ -5392,6 +5392,28 @@ static void henka_test_sandbox3d_sculpt_preview(void)
         sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z==0.0f);
     HENKA_TEST_ASSERT(fabsf(henka_authoring_mesh_get_vertex(
         sandbox3d_authoring_object_get_display_mesh(object),ids[0])->position.z-0.1f)<1e-6f);
+    ray.origin.x = 0.25f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_surface_point(object,ray,2,&hit)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_sculpt_hit(object,ray,2,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.z,0.05f,1e-6f);
+    henka_authoring_sculpt_dab follow = {HENKA_AUTHORING_SCULPT_GRAB,
+        {0,0,0.1f},0.5f,1.0f,{0,0,0.1f},false};
+    const uint64_t start_revision = sandbox3d_authoring_object_get_geometry_revision(object);
+    const size_t live_before = henka_memory_get_allocation_count();
+    henka_memory_test_fail_after(0);
+    const henka_result failed_refresh = sandbox3d_authoring_object_extend_sculpt(object,&follow,&report);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed_refresh==HENKA_ERROR_OUT_OF_MEMORY && report.applied_dabs==0);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==live_before);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_sculpt_hit(object,ray,2,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.z,0.05f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_extend_sculpt(object,&follow,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.applied_dabs==1 && report.changed_vertices==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_sculpt_hit(object,ray,2,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.z,0.10f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==start_revision);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(
+        sandbox3d_authoring_object_get_mesh(object),ids[0])->position.z==0.0f);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(!sandbox3d_authoring_object_has_sculpt_preview(object));
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,NULL)==HENKA_SUCCESS);

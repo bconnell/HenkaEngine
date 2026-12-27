@@ -49960,6 +49960,22 @@ static bool sandbox3d_skin_same_camera(const henka_camera* a,const henka_camera*
         a->aspect_ratio==b->aspect_ratio;
 }
 
+static bool sandbox3d_cancel_sculpt_capture(sandbox3d_state* state)
+{
+    sandbox3d_sculpt_capture* stroke = &state->sculpt_capture;
+    sandbox3d_authoring_object* object = state->authoring_object;
+    henka_result result = HENKA_SUCCESS;
+    if (stroke->live && object && sandbox3d_authoring_object_get_entity(object) == stroke->owner &&
+        sandbox3d_authoring_object_get_geometry_revision(object) == stroke->revision &&
+        sandbox3d_authoring_object_has_sculpt_preview(object))
+        result = sandbox3d_authoring_object_cancel_preview(object);
+    sandbox3d_sculpt_finish(stroke);
+    if (result != HENKA_SUCCESS)
+        sandbox3d_set_statusf(state,true,false,"Stroke rollback failed: %s. Retry Cancel.",henka_result_to_string(result));
+    else sandbox3d_set_status(state,false,"Sculpt stroke cancelled. Source retained.");
+    return result == HENKA_SUCCESS;
+}
+
 static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed,
     bool pressed, bool down, bool released, henka_vec2 mouse)
 {
@@ -49970,7 +49986,8 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     const uint64_t frame=henka_engine_get_frame_index(state->engine);
     henka_transform transform;
     if (!object || !state->native_sculpt_expanded || state->modeling_operator.active ||
-        sandbox3d_authoring_object_has_preview(object) ||
+        (stroke->live ? !sandbox3d_authoring_object_has_sculpt_preview(object)
+                      : sandbox3d_authoring_object_has_preview(object)) ||
         sandbox3d_authoring_object_get_entity(object)!=stroke->owner ||
         sandbox3d_authoring_object_get_geometry_revision(object)!=stroke->revision ||
         sandbox3d_authoring_object_get_selection_mode(object)!=SANDBOX3D_AUTHORING_SELECTION_VERTEX ||
@@ -49982,8 +49999,7 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
             !sandbox3d_skin_same_transform(transform,stroke->transform))))
     {
         const bool consumed=stroke->active;
-        sandbox3d_sculpt_finish(stroke);
-        sandbox3d_set_status(state,false,"Sculpt stroke cancelled. Source retained.");
+        sandbox3d_cancel_sculpt_capture(state);
         return consumed;
     }
     if (!stroke->active)
@@ -49996,28 +50012,45 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
         stroke->bounds=bounds;
     }
     stroke->frame=frame;
-    henka_vec2 local={0};
-    henka_ray ray={0};
-    henka_vec3 center={0};
-    henka_result r=henka_viewport_window_to_local(bounds,mouse,&local);
-    if (r==HENKA_SUCCESS)
-        r=henka_camera_screen_point_to_ray(&stroke->camera,bounds.width,bounds.height,local,&ray);
-    if (r==HENKA_SUCCESS)
-        r=sandbox3d_authoring_object_surface_point(object,ray,FLT_MAX,&center);
-    if (r==HENKA_SUCCESS) r=sandbox3d_sculpt_sample(stroke,center,released);
-    if (r!=HENKA_SUCCESS || released)
+    /* A stationary pointer must not repeatedly hit its own displaced surface. */
+    const bool stationary = stroke->count && mouse.x == stroke->sampled_mouse.x &&
+        mouse.y == stroke->sampled_mouse.y;
+    henka_result r = HENKA_SUCCESS;
+    if (!stationary)
     {
-        henka_authoring_sculpt_report report={0};
-        if (r==HENKA_SUCCESS)
-            r=sandbox3d_authoring_object_preview_sculpt(object,stroke->samples,stroke->count,&report);
+        henka_vec2 local = {0};
+        henka_ray ray = {0};
+        henka_vec3 center = {0};
+        const size_t before = stroke->count;
+        r = henka_viewport_window_to_local(bounds, mouse, &local);
+        if (r == HENKA_SUCCESS)
+            r = henka_camera_screen_point_to_ray(&stroke->camera, bounds.width, bounds.height, local, &ray);
+        if (r == HENKA_SUCCESS)
+            r = sandbox3d_authoring_object_sculpt_hit(object, ray, FLT_MAX, &center);
+        if (r == HENKA_SUCCESS) r = sandbox3d_sculpt_sample(stroke, center, released);
+        if (r == HENKA_SUCCESS && stroke->count > before)
+        {
+            const henka_authoring_sculpt_dab* dab = &stroke->samples[before];
+            r = stroke->live ? sandbox3d_authoring_object_extend_sculpt(object, dab, NULL)
+                             : sandbox3d_authoring_object_preview_sculpt(object, dab, 1U, NULL);
+            if (r == HENKA_SUCCESS)
+            {
+                stroke->live = sandbox3d_authoring_object_has_sculpt_preview(object);
+                stroke->sampled_mouse = mouse;
+            }
+        }
+    }
+    if (r != HENKA_SUCCESS)
+    {
+        if (sandbox3d_cancel_sculpt_capture(state))
+            sandbox3d_set_statusf(state,true,false,"Stroke discarded: %s.",henka_result_to_string(r));
+    }
+    else if (released)
+    {
+        if (stroke->live)
+            sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs. Apply or cancel.",stroke->count);
+        else sandbox3d_set_status(state,false,"No eligible vertices. Check radius and feature protection.");
         sandbox3d_sculpt_finish(stroke);
-        if (r!=HENKA_SUCCESS)
-            sandbox3d_set_statusf(state,true,false,"Stroke discarded: %s. Stay on the mesh and try a shorter stroke.",
-                henka_result_to_string(r));
-        else if (!report.changed_vertices)
-            sandbox3d_set_status(state,false,"No eligible vertices. Check radius and feature protection.");
-        else sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs, %zu vertices. Apply or cancel.",
-            report.applied_dabs,report.changed_vertices);
     }
     return true;
 }
@@ -50123,7 +50156,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
             state->scene_path_editor.delete_confirmation_active))
         {
-            sandbox3d_sculpt_finish(&state->sculpt_capture);
+            (void)sandbox3d_cancel_sculpt_capture(state);
             if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
         }
         if (state->native_rig_drag_active &&

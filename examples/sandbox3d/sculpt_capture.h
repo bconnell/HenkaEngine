@@ -9,7 +9,8 @@
 
 typedef struct sandbox3d_sculpt_capture
 {
-    bool viewport, armed, active;
+    bool viewport, armed, active, live;
+    henka_vec2 sampled_mouse;
     henka_entity owner;
     uint64_t revision, frame;
     henka_camera camera;
@@ -25,7 +26,7 @@ static inline void sandbox3d_sculpt_finish(sandbox3d_sculpt_capture* stroke)
     henka_free(stroke->samples);
     stroke->samples = NULL;
     stroke->count = stroke->capacity = stroke->admitted = 0;
-    stroke->armed = stroke->active = false;
+    stroke->armed = stroke->active = stroke->live = false;
 }
 
 /* Each center must be a real surface hit. Never bridge empty space by
