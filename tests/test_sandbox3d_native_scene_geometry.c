@@ -454,6 +454,47 @@ int main(void)
     henka_settings* bound_settings=NULL;
     assert(sandbox3d_scene_metadata_encode_rig(&recipe,&working,NULL,NULL,NULL,&rig,&bound_settings)==HENKA_SUCCESS);
     assert(sandbox3d_scene_metadata_attach_binding(bound_settings,binding)==HENKA_SUCCESS);
+    henka_skeletal_clip* slots[2]={NULL,NULL};
+    assert(henka_skeletal_clip_create(&rig,20U,&slots[1])==HENKA_SUCCESS);
+    henka_skeletal_key sample={0};
+    sample.local=henka_transform_identity();
+    sample.local.position.y=2.0f;
+    sample.tick=10U;
+    assert(henka_skeletal_clip_set_key(slots[1],&sample)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_clips(bound_settings,slots,2U,1U)==HENKA_SUCCESS);
+    henka_skeletal_clip_destroy(slots[1]);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    fault_calls=0;
+    assert(sandbox3d_scene_metadata_decode_mesh(bound_settings,box,&decoded)==HENKA_SUCCESS);
+    const size_t animated_boundaries=fault_calls;
+    sandbox3d_scene_metadata_destroy(&decoded);
+    size_t fallback_count=0;
+    for (size_t i=0;i<animated_boundaries;++i)
+    {
+        const size_t before=henka_memory_get_allocation_count();
+        fault_calls=0;fault_index=i;
+        const henka_result result=sandbox3d_scene_metadata_decode_mesh(bound_settings,box,&decoded);
+        fault_index=SIZE_MAX;
+        if (result==HENKA_SUCCESS)
+        {
+            /* Optional spatial index allocation can fall back to exact scanning. */
+            assert(decoded.binding && decoded.rig.count==1U && decoded.slots==2U && decoded.clips[1]);
+            assert(henka_skeletal_clip_get_key_count(decoded.clips[1])==1U);
+            henka_settings* verification=NULL;
+            assert(sandbox3d_scene_metadata_encode_rig(&decoded.recipe,&decoded.paint,NULL,NULL,NULL,
+                &decoded.rig,&verification)==HENKA_SUCCESS);
+            assert(sandbox3d_scene_metadata_attach_binding(verification,decoded.binding)==HENKA_SUCCESS);
+            assert(sandbox3d_scene_metadata_attach_clips(verification,decoded.clips,decoded.slots,decoded.active_slot)==HENKA_SUCCESS);
+            assert(henka_settings_equal(bound_settings,verification));
+            henka_settings_destroy(verification);
+            ++fallback_count;
+            sandbox3d_scene_metadata_destroy(&decoded);
+        }
+        else assert(!decoded.binding && !decoded.rig.bones && !decoded.clips && !decoded.paint.layers);
+        assert(henka_memory_get_allocation_count()==before);
+    }
+    printf("Animated metadata boundaries: %zu, complete fallback results: %zu\n",animated_boundaries,fallback_count);
+#endif
     henka_skin_binding_destroy(binding);
     henka_skeleton_destroy(&rig);
     const sandbox3d_project_native_geometry bound_source={first,box,bound_settings};
@@ -464,6 +505,9 @@ int main(void)
     assert(henka_scene_document_get_object(disk,first,&object)==HENKA_SUCCESS);
     assert(sandbox3d_scene_metadata_load(root,&object,&bound_settings,&decoded)==HENKA_SUCCESS);
     assert(decoded.binding && decoded.rig.count==1 && decoded.paint.image.pixel[0][0]==7U);
+    assert(decoded.slots==2U && !decoded.clips[0] && decoded.active_slot==1U);
+    assert(henka_skeletal_clip_get_key(decoded.clips[1],0U,&sample)==HENKA_SUCCESS);
+    assert(sample.tick==10U && sample.local.position.y==2.0f);
     assert(henka_authoring_mesh_get_counts(henka_skin_binding_get_rest_mesh(decoded.binding)).vertices==8U);
     sandbox3d_scene_metadata_destroy(&decoded);
     henka_settings_destroy(bound_settings);

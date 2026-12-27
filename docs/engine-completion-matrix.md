@@ -441,8 +441,9 @@ for file-backed basic-lit native material definitions; Scene Open reconstructs
 that texture and definition before renderer binding. Version-3 metadata embeds
 the existing material schema for basic-lit runtime definitions with durable
 texture dependencies, keeping base and instance overrides distinct. Unsupported
-shader/texture authorities, rigs, clips and live preview state fail closed. Full
-material/rig/animation scene serialization remains open. The
+shader and texture authorities and live previews fail closed. Later metadata
+versions below add rigs, committed weights and authored clip slots. Runtime
+playback restoration and rendered acceptance remain open. The
 coordinator and editable-source regressions cover rollback and ownership. Real
 Windows graphical and Play acceptance, broader terrain-inclusive structural
 reload and full native content authoring remain open.
@@ -459,8 +460,12 @@ One selected object, active layer and tile are supported. Same face samples inte
 
 ### Editable scene rest rigs
 
-Scene metadata version 4 embeds the existing skeleton settings codec and the prior material payload. Older versions are retained for objects without a rig. Focused sanitizer checks restored a two joint hierarchy with modifier and hidden overlay, rejected corrupt bone counts, and preserved the previous owner. The material plus rig decode passed 308 injected allocation failures. Live pose, skin binding and animation slots are separate contracts. The viewport input harness on 372cb1e8 checked release, camera changes, bounds changes, lost frames and capture loss with the native camera and viewport code, simulated frame counter and renderer seam.
+Scene metadata version 4 embeds the existing skeleton settings codec and the prior material payload. Older versions are retained for objects without a rig. Focused sanitizer checks restored a two joint hierarchy with modifier and hidden overlay, rejected corrupt bone counts, and preserved the previous owner. The material plus rig decode passed 308 injected allocation failures. Live pose remains transient. Later versions extend this format with binding and animation data. The viewport input harness on 372cb1e8 checked release, camera changes, bounds changes, lost frames and capture loss with the native camera and viewport code, simulated frame counter and renderer seam.
 
 ### Bound scene metadata
 
 Version 5 uses the HAMS rest mesh and existing skeleton codec, with the HSKN row reader and writer shared by file and scene storage. Indexed chunks carry exact binary32 values across settings boundaries. Active weight edits and stale bindings cannot publish. Editor reopen transfers a validated independent binding without auto weighting. Focused GCC sanitizer tests passed the skin suite including 64 influences and 20 decode allocation failures, manual 0.125/0.875 weight restoration, corrupt row rejection and a file backed HSCN transaction. Real Play and visible deformed scene acceptance remain open.
+
+### Animation scene metadata
+
+Version 6 preserves selected and empty slots, duration, sparse keys and interpolation alongside a validated rest rig and optional bound weights. The editor harness reopened nine slots, checked a midpoint pose and rejected a missing key without replacing the live owner. Skeletal animation and player suites passed under GCC ASan/UBSan. The native HSCN transaction reopened a bound clip from published files. Of 225 injected decoder allocation failures, 224 rejected publication and one optional index fallback reencoded to exactly equal settings. No claims of real GPU, terrain plus animation, Play or cross platform closure follow from these tests.

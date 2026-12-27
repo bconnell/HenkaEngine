@@ -2800,8 +2800,16 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
         (object->skin_binding && (!sandbox3d_authoring_object_skin_binding_is_current(object) ||
             henka_skin_binding_weight_edit_active(object->skin_binding))))
         return HENKA_ERROR_INVALID_STATE;
+    if (object->animation_player.playing || object->animation_player.incoming)
+        return HENKA_ERROR_INVALID_STATE;
+    bool store_slots=object->animation_slot_count!=8U || object->animation_slot!=0U;
     for (size_t i=0;i<object->animation_slot_count;++i)
-        if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
+    {
+        if (!object->animation_clips[i]) continue;
+        if (!henka_skeletal_rigs_match(&object->rig,henka_skeletal_clip_get_skeleton(object->animation_clips[i])))
+            return HENKA_ERROR_INVALID_STATE;
+        store_slots=true;
+    }
     sandbox3d_tile applied_tile={0};
     bool applied=false;
     henka_settings* definition=NULL;
@@ -2809,7 +2817,7 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     henka_result material_result=sandbox3d_capture_scene_material(object->engine,object->scene,object->entity,&applied,&applied_tile,
         &definition,definition_identity,sizeof(definition_identity));
     if (material_result!=HENKA_SUCCESS) return material_result;
-    bool rich=object->rig.count || definition || applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
+    bool rich=store_slots || object->rig.count || definition || applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
         document_object->source.native_metadata_path[0];
     for (size_t y=0;!rich && y<SANDBOX3D_TILE;++y)
         for (size_t x=0;x<SANDBOX3D_TILE;++x)
@@ -2821,6 +2829,8 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
             definition,definition?definition_identity:NULL,&object->rig,&metadata);
         henka_settings_destroy(definition);
         if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(metadata,object->skin_binding);
+        if (r==HENKA_SUCCESS && store_slots) r=sandbox3d_scene_metadata_attach_clips(
+            metadata,object->animation_clips,object->animation_slot_count,object->animation_slot);
         if (r!=HENKA_SUCCESS) {henka_settings_destroy(metadata);return r;}
     }
     if (!force && document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
@@ -2948,6 +2958,16 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
                 (*out_object)->skin_binding=decoded.binding;
                 (*out_object)->skin_bind_revision=(*out_object)->geometry_revision;
                 decoded.binding=NULL;
+            }
+            if (decoded.clips)
+            {
+                henka_free((*out_object)->animation_clips);
+                (*out_object)->animation_clips=decoded.clips;
+                (*out_object)->animation_slot_count=decoded.slots;
+                (*out_object)->animation_slot_capacity=decoded.slots;
+                (*out_object)->animation_slot=decoded.active_slot;
+                decoded.clips=NULL;
+                decoded.slots=0;
             }
             (*out_object)->modifier_recipe=decoded.recipe;
             (*out_object)->paint=decoded.paint;

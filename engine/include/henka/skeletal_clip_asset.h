@@ -2,6 +2,13 @@
 #define HENKA_SKELETAL_CLIP_ASSET_H
 
 #include <henka/skeletal_animation.h>
+#include <henka/persistence.h>
+
+/* Embedded track records use the native clip codec and the enclosing rest rig. */
+henka_result henka_skeletal_clip_write_slot(const henka_skeletal_clip* clip,
+    size_t slot,henka_settings* settings);
+henka_result henka_skeletal_clip_read_slot(const henka_settings* settings,
+    size_t slot,const henka_skeleton* rig,henka_skeletal_clip** out);
 
 /* Native clips preserve exact binary32 hexadecimal fields and a complete
  * rest skeleton. Small clips retain v1 settings compatibility; large clips

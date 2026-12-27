@@ -6,6 +6,7 @@
 #include <henka/scene_document.h>
 #include <henka/skeleton_asset.h>
 #include <henka/skin_binding.h>
+#include <henka/skeletal_clip_asset.h>
 
 /* The applied texture belongs to the material, not the editable layer stack.
  * Both share the existing indexed-tile codec; a later paint edit must not
@@ -16,6 +17,8 @@ typedef struct sandbox3d_native_scene_metadata
     sandbox3d_paint paint;
     henka_skeleton rig;
     henka_skin_binding* binding;
+    henka_skeletal_clip** clips;
+    size_t slots,active_slot;
     bool applied;
     sandbox3d_tile applied_tile;
     henka_settings* definition;
@@ -56,6 +59,8 @@ static inline bool sandbox3d_scene_runtime_material_path(const char* path)
 static inline void sandbox3d_scene_metadata_destroy(sandbox3d_native_scene_metadata* data)
 {
     if (!data) return;
+    for (size_t i=0;i<data->slots;++i) henka_skeletal_clip_destroy(data->clips[i]);
+    henka_free(data->clips);
     henka_skin_binding_destroy(data->binding);
     henka_skeleton_destroy(&data->rig);
     sandbox3d_paint_destroy(&data->paint);
@@ -144,6 +149,44 @@ static inline henka_result sandbox3d_scene_metadata_attach_binding(
     return result;
 }
 
+static inline henka_result sandbox3d_scene_metadata_attach_clips(
+    henka_settings* settings,henka_skeletal_clip* const* clips,size_t slots,size_t active)
+{
+    if (!slots) return HENKA_SUCCESS;
+    if (!clips || active>=slots) return HENKA_ERROR_INVALID_ARGUMENT;
+    const int base=henka_settings_get_int(settings,"native_scene.version",0);
+    henka_result r=henka_settings_set_int(settings,"animation.base",base);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_int(settings,"native_scene.version",6);
+    char number[32];
+    (void)snprintf(number,sizeof(number),"%zu",slots);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_string(settings,"animation.slots",number);
+    (void)snprintf(number,sizeof(number),"%zu",active);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_string(settings,"animation.active",number);
+    for (size_t i=0;i<slots && r==HENKA_SUCCESS;++i)
+        r=henka_skeletal_clip_write_slot(clips[i],i,settings);
+    return r;
+}
+
+static inline henka_result sandbox3d_scene_metadata_read_clips(
+    const henka_settings* settings,sandbox3d_native_scene_metadata* next)
+{
+    size_t slots=0,active=0;
+    if (!sandbox3d_paint_index(henka_settings_get_string(settings,"animation.slots",NULL),&slots) ||
+        !sandbox3d_paint_index(henka_settings_get_string(settings,"animation.active",NULL),&active) ||
+        active>=slots || slots>henka_settings_get_entry_count(settings) ||
+        slots>SIZE_MAX/sizeof(*next->clips)) return HENKA_ERROR_ASSET_SOURCE;
+    next->clips=henka_calloc(slots,sizeof(*next->clips));
+    if (!next->clips) return HENKA_ERROR_OUT_OF_MEMORY;
+    next->slots=slots;
+    next->active_slot=active;
+    for (size_t i=0;i<slots;++i)
+    {
+        henka_result r=henka_skeletal_clip_read_slot(settings,i,&next->rig,&next->clips[i]);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    return HENKA_SUCCESS;
+}
+
 /* Output is newly owned and must be zero-initialized. Failure leaves it
  * unchanged. Exact round-trip rejects unknown fields and lossy migration. */
 static inline henka_result sandbox3d_scene_metadata_decode_mesh(
@@ -152,6 +195,8 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
+    const bool animated = version == 6;
+    if (animated) version = henka_settings_get_int(settings,"animation.base",0);
     const bool bound = version == 5;
     if (bound && !source) return HENKA_ERROR_ASSET_SOURCE;
     const bool has_rig = version == 4 || bound;
@@ -187,10 +232,13 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (r==HENKA_SUCCESS && has_rig) r=henka_skeleton_read_settings(settings,&next.rig);
     if (r==HENKA_SUCCESS && bound)
         r=henka_skin_binding_read_weights(settings,source,&next.rig,&next.binding);
+    if (r==HENKA_SUCCESS && animated) r=sandbox3d_scene_metadata_read_clips(settings,&next);
     henka_settings* canonical=NULL;
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_rig(&next.recipe,&next.paint,
         next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&next.rig,&canonical);
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(canonical,next.binding);
+    if (r==HENKA_SUCCESS && animated)
+        r=sandbox3d_scene_metadata_attach_clips(canonical,next.clips,next.slots,next.active_slot);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
     if (r==HENKA_SUCCESS) *output=next;
@@ -268,7 +316,8 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh(
     if (r==HENKA_SUCCESS)
     {
         henka_authoring_mesh* owned=NULL;
-        if (!source && henka_settings_get_int(*output,"native_scene.version",0)==5)
+        const int format=henka_settings_get_int(*output,"native_scene.version",0);
+        if (!source && (format==5 || (format==6 && henka_settings_get_int(*output,"animation.base",0)==5)))
         {
             r=sandbox3d_project_path_get_file_state(mesh_path,&exists,&regular);
             if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
