@@ -456,3 +456,7 @@ Cloud GCC ASan/UBSan passed the settings suite and the object harness (renderer 
 ### Projected paint strokes
 
 One selected object, active layer and tile are supported. Same face samples interpolate, missed rays break continuity, and release produces one history record. The ASan/UBSan object harness checked a 17 texel segment, undo, redo, stale edit rejection, a miss and failed history allocation. Graphical drag, multi-object occlusion, continuity over adjacent faces and physically rendered base color acceptance remain open.
+
+### Editable scene rest rigs
+
+Scene metadata version 4 embeds the existing skeleton settings codec and the prior material payload. Older versions are retained for objects without a rig. Focused sanitizer checks restored a two joint hierarchy with modifier and hidden overlay, rejected corrupt bone counts, and preserved the previous owner. The material plus rig decode passed 308 injected allocation failures. Live pose, skin binding and animation slots are separate contracts. The viewport input harness on 372cb1e8 checked release, camera changes, bounds changes, lost frames and capture loss with the native camera and viewport code, simulated frame counter and renderer seam.

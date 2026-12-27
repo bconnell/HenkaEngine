@@ -365,6 +365,39 @@ int main(void)
     printf("Runtime definition metadata decode allocation boundaries: %zu\n",definition_boundaries);
 #endif
     henka_settings_destroy(rendered_metadata);
+    rendered_metadata=NULL;
+    henka_skeleton rig={0};
+    henka_skeleton_bone joint={0};
+    joint.parent=HENKA_SKELETON_NO_PARENT;
+    joint.rest=henka_transform_identity();
+    joint.length=1.0f;
+    memcpy(joint.name,"root",sizeof("root"));
+    uint32_t joint_id;
+    assert(henka_skeleton_append(&rig,&joint,&joint_id)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_encode_rig(&recipe,&working,&applied,definition,
+        definition_identity,&rig,&rendered_metadata)==HENKA_SUCCESS);
+    henka_skeleton_destroy(&rig);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    fault_calls=0;
+#endif
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_SUCCESS);
+    assert(decoded.rig.count==1 && !strcmp(decoded.rig.bones[0].name,"root"));
+    assert(henka_settings_equal(definition,decoded.definition) && decoded.applied && decoded.applied_tile.pixel[0][0]==9U);
+    sandbox3d_scene_metadata_destroy(&decoded);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    const size_t rig_boundaries=fault_calls;
+    for (size_t i=0;i<rig_boundaries;++i)
+    {
+        const size_t before=henka_memory_get_allocation_count();
+        fault_calls=0;fault_index=i;
+        const henka_result result=sandbox3d_scene_metadata_decode(rendered_metadata,&decoded);
+        fault_index=SIZE_MAX;
+        assert(result!=HENKA_SUCCESS && !decoded.rig.bones && !decoded.definition && !decoded.paint.layers);
+        assert(henka_memory_get_allocation_count()==before);
+    }
+    printf("Rig metadata decode allocation boundaries: %zu\n",rig_boundaries);
+#endif
+    henka_settings_destroy(rendered_metadata);
     henka_settings_destroy(definition);
     const sandbox3d_project_native_geometry rich_source={first,box,metadata};
     assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,

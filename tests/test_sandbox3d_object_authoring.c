@@ -7357,6 +7357,43 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
         henka_settings_destroy(metadata);metadata=NULL;
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_scene_checkpoint_matches(rich,"build/test_tmp",&doc,&checkpoint_matches)==HENKA_SUCCESS && checkpoint_matches);
 
+        henka_skeleton saved_rig={0};
+        henka_skeleton_bone joint={0};
+        joint.parent=HENKA_SKELETON_NO_PARENT;
+        joint.rest=henka_transform_identity();
+        joint.length=1.25f;
+        (void)snprintf(joint.name,sizeof(joint.name),"root");
+        uint32_t joint_index=0;
+        HENKA_TEST_ASSERT(henka_skeleton_append(&saved_rig,&joint,&joint_index)==HENKA_SUCCESS);
+        joint.parent=joint_index;
+        joint.rest.position.y=joint.length;
+        (void)snprintf(joint.name,sizeof(joint.name),"tip");
+        HENKA_TEST_ASSERT(henka_skeleton_append(&saved_rig,&joint,&joint_index)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(rich,&saved_rig)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rich,&doc,false,
+            &checkpoint_mesh,&metadata)==HENKA_SUCCESS && checkpoint_mesh && metadata);
+        henka_scene_document_object rig_doc=doc;
+        const char* rig_file="build/test_tmp/native-scene-rig.hmeta";
+        (void)snprintf(rig_doc.source.native_metadata_path,sizeof(rig_doc.source.native_metadata_path),"native-scene-rig.hmeta");
+        HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rig_file)==HENKA_SUCCESS);
+        const henka_entity rig_entity=henka_scene_create_entity_named(scene,"Rig reopen");
+        sandbox3d_authoring_object* rig_copy=NULL;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,rig_entity,
+            "build/test_tmp",&rig_doc,8U,&rig_copy)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_skeletal_rigs_match(&saved_rig,sandbox3d_authoring_object_get_rig(rig_copy)));
+        HENKA_TEST_ASSERT(sandbox3d_layer_hidden(sandbox3d_authoring_paint(rig_copy),1U));
+        HENKA_TEST_ASSERT(henka_settings_set_string(metadata,"skeleton.count","ffffffff")==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rig_file)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,rig_entity,
+            "build/test_tmp",&rig_doc,8U,&rejected)!=HENKA_SUCCESS && !rejected);
+        HENKA_TEST_ASSERT(henka_skeletal_rigs_match(&saved_rig,sandbox3d_authoring_object_get_rig(rig_copy)));
+        henka_settings_destroy(metadata);metadata=NULL;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rig_copy,&rig_doc,false,
+            &checkpoint_mesh,&metadata)==HENKA_SUCCESS && !checkpoint_mesh && !metadata);
+        sandbox3d_authoring_object_destroy(rig_copy);
+        henka_skeleton_destroy(&saved_rig);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(rich,&saved_rig)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(remove(rig_file)==0);
         sandbox3d_active_tile(sandbox3d_authoring_paint(rich))->pixel[1][2]=8U;
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rich,&doc,false,
             &checkpoint_mesh,&metadata)==HENKA_SUCCESS && checkpoint_mesh && metadata);

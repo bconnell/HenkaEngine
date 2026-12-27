@@ -2796,7 +2796,7 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     *out_mesh=NULL;
     if (!object || !object->mesh || !document_object || !document_object->id)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (object->preview_active || object->preview_is_skin || object->rig.count || object->skin_binding)
+    if (object->preview_active || object->preview_is_skin || object->skin_binding)
         return HENKA_ERROR_INVALID_STATE;
     for (size_t i=0;i<object->animation_slot_count;++i)
         if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
@@ -2807,7 +2807,7 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     henka_result material_result=sandbox3d_capture_scene_material(object->engine,object->scene,object->entity,&applied,&applied_tile,
         &definition,definition_identity,sizeof(definition_identity));
     if (material_result!=HENKA_SUCCESS) return material_result;
-    bool rich=definition || applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
+    bool rich=object->rig.count || definition || applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
         document_object->source.native_metadata_path[0];
     for (size_t y=0;!rich && y<SANDBOX3D_TILE;++y)
         for (size_t x=0;x<SANDBOX3D_TILE;++x)
@@ -2815,8 +2815,8 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     henka_settings* metadata=NULL;
     if (rich)
     {
-        henka_result r=sandbox3d_scene_metadata_encode_full(&object->modifier_recipe,&object->paint,applied?&applied_tile:NULL,
-            definition,definition?definition_identity:NULL,&metadata);
+        henka_result r=sandbox3d_scene_metadata_encode_rig(&object->modifier_recipe,&object->paint,applied?&applied_tile:NULL,
+            definition,definition?definition_identity:NULL,&object->rig,&metadata);
         henka_settings_destroy(definition);
         if (r!=HENKA_SUCCESS) return r;
     }
@@ -2938,6 +2938,8 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
         source=NULL; /* create consumes mesh on every path */
         if (r==HENKA_SUCCESS)
         {
+            (*out_object)->rig=decoded.rig;
+            decoded.rig=(henka_skeleton){0};
             (*out_object)->modifier_recipe=decoded.recipe;
             (*out_object)->paint=decoded.paint;
             decoded.paint=(sandbox3d_paint){0};

@@ -4,6 +4,7 @@
 #include "uv_paint.h"
 #include <henka/authoring_modifiers.h>
 #include <henka/scene_document.h>
+#include <henka/skeleton_asset.h>
 
 /* The applied texture belongs to the material, not the editable layer stack.
  * Both share the existing indexed-tile codec; a later paint edit must not
@@ -12,6 +13,7 @@ typedef struct sandbox3d_native_scene_metadata
 {
     henka_authoring_modifier_recipe recipe;
     sandbox3d_paint paint;
+    henka_skeleton rig;
     bool applied;
     sandbox3d_tile applied_tile;
     henka_settings* definition;
@@ -52,6 +54,7 @@ static inline bool sandbox3d_scene_runtime_material_path(const char* path)
 static inline void sandbox3d_scene_metadata_destroy(sandbox3d_native_scene_metadata* data)
 {
     if (!data) return;
+    henka_skeleton_destroy(&data->rig);
     sandbox3d_paint_destroy(&data->paint);
     henka_settings_destroy(data->definition);
     *data=(sandbox3d_native_scene_metadata){0};
@@ -96,6 +99,29 @@ static inline henka_result sandbox3d_scene_metadata_encode_full(
     return r;
 }
 
+/* Version four carries an editable rest hierarchy alongside the same
+ * material and paint payload. Older readers reject it instead of silently
+ * discarding bones. Binding weights and animation are separate owners. */
+static inline henka_result sandbox3d_scene_metadata_encode_rig(
+    const henka_authoring_modifier_recipe* recipe, const sandbox3d_paint* paint,
+    const sandbox3d_tile* applied, const henka_settings* definition,
+    const char* definition_identity, const henka_skeleton* rig, henka_settings** output)
+{
+    henka_result result = sandbox3d_scene_metadata_encode_full(recipe,paint,applied,
+        definition,definition_identity,output);
+    if (result != HENKA_SUCCESS || !rig || !rig->count) return result;
+    const int payload = henka_settings_get_int(*output,"native_scene.version",0);
+    result = henka_settings_set_int(*output,"native_scene.payload",payload);
+    if (result == HENKA_SUCCESS) result = henka_settings_set_int(*output,"native_scene.version",4);
+    if (result == HENKA_SUCCESS) result = henka_skeleton_write_settings(rig,*output);
+    if (result != HENKA_SUCCESS)
+    {
+        henka_settings_destroy(*output);
+        *output = NULL;
+    }
+    return result;
+}
+
 static inline henka_result sandbox3d_scene_metadata_encode(
     const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
     const sandbox3d_tile* applied,henka_settings** output)
@@ -111,6 +137,8 @@ static inline henka_result sandbox3d_scene_metadata_decode(
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
+    const bool has_rig = version == 4;
+    if (has_rig) version = henka_settings_get_int(settings,"native_scene.payload",0);
     if (version<1 || version>3) return HENKA_ERROR_ASSET_SOURCE;
     henka_result r=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&next.recipe);
     if (r==HENKA_SUCCESS)
@@ -139,9 +167,10 @@ static inline henka_result sandbox3d_scene_metadata_decode(
                 r=henka_settings_set_string(next.definition,key+sizeof(SANDBOX3D_NATIVE_DEFINITION_PREFIX)-1U,value);
         }
     }
+    if (r==HENKA_SUCCESS && has_rig) r=henka_skeleton_read_settings(settings,&next.rig);
     henka_settings* canonical=NULL;
-    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_full(&next.recipe,&next.paint,
-        next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&canonical);
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_rig(&next.recipe,&next.paint,
+        next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&next.rig,&canonical);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
     if (r==HENKA_SUCCESS) *output=next;
