@@ -7312,6 +7312,29 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
             sandbox3d_layer_hidden(sandbox3d_authoring_paint(rich),1U));
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rich,&doc,false,
             &checkpoint_mesh,&metadata)==HENKA_SUCCESS && !checkpoint_mesh && !metadata);
+        bool checkpoint_matches=false;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_scene_checkpoint_matches(rich,"build/test_tmp",&doc,&checkpoint_matches)==HENKA_SUCCESS && checkpoint_matches);
+        /* A valid external edit to the old immutable metadata is not a
+         * reason to reuse that changed file silently. The live owner retains
+         * its original checkpoint and the altered bytes remain untouched. */
+        henka_settings* altered=NULL;
+        HENKA_TEST_ASSERT(henka_settings_create(&altered)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_load_file(altered,rich_meta_path)==HENKA_SUCCESS);
+        const char* original_row=henka_settings_get_string(altered,"paint64.row0",NULL);
+        char changed_row[SANDBOX3D_TILE+1];
+        HENKA_TEST_ASSERT(original_row && strlen(original_row)==SANDBOX3D_TILE);
+        memcpy(changed_row,original_row,sizeof(changed_row));changed_row[0]='2';
+        HENKA_TEST_ASSERT(henka_settings_set_string(altered,"paint64.row0",changed_row)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_save_file(altered,rich_meta_path)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_scene_checkpoint_matches(rich,"build/test_tmp",&doc,&checkpoint_matches)==HENKA_SUCCESS && !checkpoint_matches);
+        HENKA_TEST_ASSERT(henka_settings_load_file(altered,rich_meta_path)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!strcmp(henka_settings_get_string(altered,"paint64.row0",""),changed_row));
+        henka_settings_destroy(altered);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rich,&doc,true,&checkpoint_mesh,&metadata)==HENKA_SUCCESS && checkpoint_mesh && metadata);
+        HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rich_meta_path)==HENKA_SUCCESS);
+        henka_settings_destroy(metadata);metadata=NULL;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_scene_checkpoint_matches(rich,"build/test_tmp",&doc,&checkpoint_matches)==HENKA_SUCCESS && checkpoint_matches);
+
         sandbox3d_active_tile(sandbox3d_authoring_paint(rich))->pixel[1][2]=8U;
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rich,&doc,false,
             &checkpoint_mesh,&metadata)==HENKA_SUCCESS && checkpoint_mesh && metadata);

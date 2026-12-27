@@ -4135,14 +4135,50 @@ henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* his
         history->undo, &history->redo_count, &history->undo_count);
 }
 
-static bool authoring_write_u32(FILE* file, uint32_t value)
+typedef struct authoring_binary_sink
+{
+    FILE* file;
+    bool compare;
+    bool mismatch;
+} authoring_binary_sink;
+
+/* The canonical HAMS encoder can emit bytes or compare them against an
+ * existing file in one pass. No second mesh, temporary file or digest
+ * collision is required to validate an unchanged checkpoint. */
+static bool authoring_sink_bytes(authoring_binary_sink* sink,const void* bytes,size_t count)
+{
+    if (!count) return true;
+    if (!bytes || !sink || !sink->file) return false;
+    if (!sink->compare) return fwrite(bytes,1U,count,sink->file)==count;
+    const unsigned char* expected=bytes;
+    unsigned char buffer[256];
+    while (count)
+    {
+        size_t n=count<sizeof(buffer)?count:sizeof(buffer);
+        if (fread(buffer,1U,n,sink->file)!=n || memcmp(buffer,expected,n))
+        {
+            sink->mismatch=true;
+            return false;
+        }
+        count-=n;expected+=n;
+    }
+    return true;
+}
+
+static bool authoring_sink_u32(authoring_binary_sink* sink,uint32_t value)
 {
     const unsigned char bytes[sizeof(value)] = {
         (unsigned char)(value & 0xffU),
         (unsigned char)((value >> 8U) & 0xffU),
         (unsigned char)((value >> 16U) & 0xffU),
         (unsigned char)((value >> 24U) & 0xffU)};
-    return fwrite(bytes, sizeof(bytes), 1U, file) == 1U;
+    return authoring_sink_bytes(sink,bytes,sizeof(bytes));
+}
+
+static bool authoring_write_u32(FILE* file,uint32_t value)
+{
+    authoring_binary_sink sink={file,false,false};
+    return authoring_sink_u32(&sink,value);
 }
 
 static bool authoring_read_u32(FILE* file, uint32_t* out_value)
@@ -4159,11 +4195,17 @@ static bool authoring_read_u32(FILE* file, uint32_t* out_value)
     return true;
 }
 
-static bool authoring_write_f32(FILE* file, float value)
+static bool authoring_sink_f32(authoring_binary_sink* sink,float value)
 {
     uint32_t bits;
-    memcpy(&bits, &value, sizeof(bits));
-    return authoring_write_u32(file, bits);
+    memcpy(&bits,&value,sizeof(bits));
+    return authoring_sink_u32(sink,bits);
+}
+
+static bool authoring_write_f32(FILE* file,float value)
+{
+    authoring_binary_sink sink={file,false,false};
+    return authoring_sink_f32(&sink,value);
 }
 
 static bool authoring_read_f32(FILE* file, float* out_value)
@@ -4177,20 +4219,14 @@ static bool authoring_read_f32(FILE* file, float* out_value)
     return true;
 }
 
-static bool authoring_write_byte(FILE* file, unsigned char value)
+static bool authoring_sink_byte(authoring_binary_sink* sink,unsigned char value)
 {
-    return fwrite(&value, sizeof(value), 1U, file) == 1U;
+    return authoring_sink_bytes(sink,&value,sizeof(value));
 }
 
 static bool authoring_read_byte(FILE* file, unsigned char* out_value)
 {
     return out_value != NULL && fread(out_value, sizeof(*out_value), 1U, file) == 1U;
-}
-
-static bool authoring_write_bytes(FILE* file, const void* bytes, size_t count)
-{
-    return count == 0U ||
-        (bytes != NULL && fwrite(bytes, 1U, count, file) == count);
 }
 
 static bool authoring_read_bytes(FILE* file, void* bytes, size_t count)
@@ -4316,30 +4352,40 @@ static bool authoring_read_vec2(FILE* file, henka_vec2* out_value)
     return out_value != NULL && authoring_read_f32(file, &out_value->x) && authoring_read_f32(file, &out_value->y);
 }
 
-henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh, FILE* file)
+static bool authoring_sink_vec2(authoring_binary_sink* sink,henka_vec2 value)
 {
-    if (!file || !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
+    return authoring_sink_f32(sink,value.x) && authoring_sink_f32(sink,value.y);
+}
+
+static bool authoring_sink_vec3(authoring_binary_sink* sink,henka_vec3 value)
+{
+    return authoring_sink_f32(sink,value.x) && authoring_sink_f32(sink,value.y) && authoring_sink_f32(sink,value.z);
+}
+
+static henka_result authoring_mesh_encode(const henka_authoring_mesh* mesh,authoring_binary_sink* sink)
+{
+    if (!sink || !sink->file || !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
     size_t index;
     bool ok;
-    ok = fwrite("HAMS", 4U, 1U, file) == 1U && authoring_write_u32(file, HENKA_AUTHORING_MESH_FILE_VERSION) &&
-        authoring_write_u32(file, (uint32_t)mesh->desc.max_vertices) &&
-        authoring_write_u32(file, (uint32_t)mesh->desc.max_edges) &&
-        authoring_write_u32(file, (uint32_t)mesh->desc.max_faces) &&
-        authoring_write_u32(file, (uint32_t)mesh->desc.max_face_corners) &&
-        authoring_write_u32(file, (uint32_t)mesh->active_vertices) &&
-        authoring_write_u32(file, (uint32_t)mesh->active_edges) &&
-        authoring_write_u32(file, (uint32_t)mesh->active_faces) &&
-        authoring_write_u32(file, mesh->next_vertex_id) &&
-        authoring_write_u32(file, mesh->next_edge_id) &&
-        authoring_write_u32(file, mesh->next_face_id);
+    ok = authoring_sink_bytes(sink,"HAMS",4U) && authoring_sink_u32(sink, HENKA_AUTHORING_MESH_FILE_VERSION) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->desc.max_vertices) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->desc.max_edges) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->desc.max_faces) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->desc.max_face_corners) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->active_vertices) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->active_edges) &&
+        authoring_sink_u32(sink, (uint32_t)mesh->active_faces) &&
+        authoring_sink_u32(sink, mesh->next_vertex_id) &&
+        authoring_sink_u32(sink, mesh->next_edge_id) &&
+        authoring_sink_u32(sink, mesh->next_face_id);
     for (index = 0U; ok && index < mesh->desc.max_vertices; ++index)
     {
         const henka_authoring_vertex* vertex = &mesh->vertices[index];
         if (vertex->active)
         {
-            ok = authoring_write_u32(file, vertex->id) &&
-                authoring_write_vec3(file, vertex->position) && authoring_write_vec2(file, vertex->uv) &&
-                authoring_write_u32(file, vertex->material_region);
+            ok = authoring_sink_u32(sink, vertex->id) &&
+                authoring_sink_vec3(sink, vertex->position) && authoring_sink_vec2(sink, vertex->uv) &&
+                authoring_sink_u32(sink, vertex->material_region);
         }
     }
     for (index = 0U; ok && index < mesh->desc.max_edges; ++index)
@@ -4347,12 +4393,12 @@ henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,
         const henka_authoring_edge* edge = &mesh->edges[index];
         if (edge->active)
         {
-            ok = authoring_write_u32(file, edge->id) &&
-                authoring_write_u32(file, edge->vertices[0]) && authoring_write_u32(file, edge->vertices[1]) &&
-                authoring_write_u32(file, edge->faces[0]) && authoring_write_u32(file, edge->faces[1]) &&
-                authoring_write_u32(file, (uint32_t)edge->face_count) &&
-                authoring_write_byte(file, edge->hard ? 1U : 0U) &&
-                authoring_write_byte(file, edge->seam ? 1U : 0U);
+            ok = authoring_sink_u32(sink, edge->id) &&
+                authoring_sink_u32(sink, edge->vertices[0]) && authoring_sink_u32(sink, edge->vertices[1]) &&
+                authoring_sink_u32(sink, edge->faces[0]) && authoring_sink_u32(sink, edge->faces[1]) &&
+                authoring_sink_u32(sink, (uint32_t)edge->face_count) &&
+                authoring_sink_byte(sink, edge->hard ? 1U : 0U) &&
+                authoring_sink_byte(sink, edge->seam ? 1U : 0U);
         }
     }
     for (index = 0U; ok && index < mesh->desc.max_faces; ++index)
@@ -4361,28 +4407,28 @@ henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,
         size_t corner;
         if (face->active)
         {
-            ok = authoring_write_u32(file, face->id) &&
-                authoring_write_u32(file, (uint32_t)face->corner_count) &&
-                authoring_write_u32(file, face->material_region) && authoring_write_byte(file, face->smooth ? 1U : 0U);
+            ok = authoring_sink_u32(sink, face->id) &&
+                authoring_sink_u32(sink, (uint32_t)face->corner_count) &&
+                authoring_sink_u32(sink, face->material_region) && authoring_sink_byte(sink, face->smooth ? 1U : 0U);
             for (corner = 0U; ok && corner < face->corner_count; ++corner)
             {
-                ok = authoring_write_u32(file, face->vertices[corner]);
+                ok = authoring_sink_u32(sink, face->vertices[corner]);
             }
             for (corner = 0U; ok && corner < face->corner_count; ++corner)
             {
-                ok = authoring_write_vec2(file, face->uvs[corner]);
+                ok = authoring_sink_vec2(sink, face->uvs[corner]);
             }
             for (corner = 0U; ok && corner < face->corner_count; ++corner)
             {
-                ok = authoring_write_u32(file, face->edges[corner]);
+                ok = authoring_sink_u32(sink, face->edges[corner]);
             }
         }
     }
     if (ok)
     {
-        ok = authoring_write_u32(file, (uint32_t)mesh->material_slot_count) &&
-            authoring_write_u32(file, (uint32_t)mesh->region_material_binding_count) &&
-            authoring_write_u32(file, mesh->next_material_slot_id);
+        ok = authoring_sink_u32(sink, (uint32_t)mesh->material_slot_count) &&
+            authoring_sink_u32(sink, (uint32_t)mesh->region_material_binding_count) &&
+            authoring_sink_u32(sink, mesh->next_material_slot_id);
     }
     for (index = 0U; ok && index < mesh->material_slot_count; ++index)
     {
@@ -4390,18 +4436,41 @@ henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,
         const size_t path_length = slot->asset_path != NULL
             ? strlen(slot->asset_path) : 0U;
         ok = path_length < HENKA_AUTHORING_MATERIAL_ASSET_PATH_BYTES &&
-            authoring_write_u32(file, slot->id) &&
-            authoring_write_u32(file, (uint32_t)path_length) &&
-            authoring_write_bytes(file, slot->asset_path, path_length);
+            authoring_sink_u32(sink, slot->id) &&
+            authoring_sink_u32(sink, (uint32_t)path_length) &&
+            authoring_sink_bytes(sink, slot->asset_path, path_length);
     }
     for (index = 0U; ok && index < mesh->region_material_binding_count; ++index)
     {
         const authoring_region_material_binding* binding =
             &mesh->region_material_bindings[index];
-        ok = authoring_write_u32(file, binding->region_id) &&
-            authoring_write_u32(file, binding->slot_id);
+        ok = authoring_sink_u32(sink, binding->region_id) &&
+            authoring_sink_u32(sink, binding->slot_id);
     }
     return ok ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
+}
+
+henka_result henka_authoring_mesh_write_stream(const henka_authoring_mesh* mesh,FILE* file)
+{
+    authoring_binary_sink sink={file,false,false};
+    return authoring_mesh_encode(mesh,&sink);
+}
+
+henka_result henka_authoring_mesh_matches_file(const henka_authoring_mesh* mesh,const char* path,bool* out_matches)
+{
+    if (!mesh || !path || !path[0] || !out_matches) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_matches=false;
+    FILE* file=authoring_open_file(path,"rb");
+    if (!file) return HENKA_ERROR_ASSET_SOURCE;
+    authoring_binary_sink sink={file,true,false};
+    henka_result r=authoring_mesh_encode(mesh,&sink);
+    if (r==HENKA_SUCCESS)
+        *out_matches=fgetc(file)==EOF && !ferror(file);
+    else if (sink.mismatch && !ferror(file)) r=HENKA_SUCCESS;
+    if (ferror(file)) r=HENKA_ERROR_ASSET_SOURCE;
+    if (fclose(file)!=0) r=HENKA_ERROR_ASSET_SOURCE;
+    if (r!=HENKA_SUCCESS) *out_matches=false;
+    return r;
 }
 
 typedef struct authoring_image

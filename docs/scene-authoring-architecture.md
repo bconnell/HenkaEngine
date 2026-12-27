@@ -288,7 +288,10 @@ its authoritative geometry source. Metadata does not replace the HAMS mesh and
 is absent when reading v1-v27. Normal Save and Save As stage the optional
 metadata generation together with committed geometry; Open restores the stored
 modifier recipe and working paint layers before publishing the editable owner.
-Unchanged geometry and metadata retain their exact source identities. Missing,
+Unchanged geometry and metadata retain their exact source identities only
+when the disk HAMS canonical bytes and metadata map still match the owner
+checkpoint. Changed or missing generations are replaced by new immutable
+references without clobbering the old files. Missing,
 aliased or malformed metadata blocks restoration rather than discarding edits.
 The version-2 metadata contract also separates an applied indexed paint tile
 from the working layers. For a native file-backed basic-lit material definition,

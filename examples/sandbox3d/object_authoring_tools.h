@@ -149,6 +149,12 @@ henka_result sandbox3d_authoring_object_get_scene_geometry(
 henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
     bool force,const henka_authoring_mesh** out_mesh,henka_settings** out_metadata);
+/* Before reusing a saved generation, prove its exact HAMS bytes and
+ * decoded settings still equal the editor checkpoint. A missing or changed
+ * source requests a fresh immutable generation; existing bytes stay intact. */
+henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
+    const sandbox3d_authoring_object* object,const char* root,
+    const henka_scene_document_object* document_object,bool* out_matches);
 void sandbox3d_authoring_object_mark_scene_source_saved(
     sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
     henka_settings** owned_metadata);

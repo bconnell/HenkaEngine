@@ -152,6 +152,26 @@ int main(void)
     verify_source(root,disk,first,8,6,old_wall,sizeof(old_wall));
     verify_source(root,disk,second,4,1,old_floor,sizeof(old_floor));
     assert(strcmp(old_wall,old_floor)!=0);
+    bool mesh_matches=false;
+    assert(henka_authoring_mesh_matches_file(box,old_wall,&mesh_matches)==HENKA_SUCCESS && mesh_matches);
+    assert(henka_authoring_mesh_matches_file(plane,old_wall,&mesh_matches)==HENKA_SUCCESS && !mesh_matches);
+    henka_authoring_mesh* same_mesh=NULL;
+    assert(henka_authoring_mesh_load_file_new(old_wall,&same_mesh)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_matches_file(same_mesh,old_wall,&mesh_matches)==HENKA_SUCCESS && mesh_matches);
+    henka_authoring_mesh_destroy(same_mesh);
+    char compare_path[256];
+    assert(snprintf(compare_path,sizeof(compare_path),"%s/compare.hams",root)>0);
+    assert(henka_authoring_mesh_save_file_new(box,compare_path)==HENKA_SUCCESS);
+    FILE* trailing=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&trailing,compare_path,"ab")==0 && trailing);
+#else
+    trailing=fopen(compare_path,"ab");assert(trailing);
+#endif
+    assert(fputc(7,trailing)!=EOF && fclose(trailing)==0);
+    assert(henka_authoring_mesh_matches_file(box,compare_path,&mesh_matches)==HENKA_SUCCESS && !mesh_matches);
+    assert(remove(compare_path)==0);
+
     assert(henka_scene_document_save_file(saved,root,"legacy.hscene")==HENKA_SUCCESS);
     rewrite_scene_version_27(root,"legacy.hscene");
     assert(henka_scene_document_load_file(disk,root,"legacy.hscene")==HENKA_SUCCESS);

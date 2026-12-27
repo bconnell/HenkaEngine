@@ -31624,22 +31624,9 @@ static henka_result sandbox3d_save_game_authoring_scene(
         }
         if (!mesh)
         {
-            const char* paths[]={document_object.source.path,document_object.source.native_metadata_path};
-            bool force=false;
-            for (size_t k=0;k<sizeof(paths)/sizeof(paths[0]);++k)
-            {
-                if (!paths[k][0]) continue;
-                char* path=NULL;
-                bool exists=false,regular=false;
-                r=sandbox3d_project_path_validate_no_reparse_ancestors(root,paths[k]);
-                if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,paths[k],&path);
-                if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(path,&exists,&regular);
-                henka_free(path);
-                if (r!=HENKA_SUCCESS) break;
-                if (!exists || !regular) force=true;
-            }
-            if (r!=HENKA_SUCCESS) break;
-            if (force)
+            bool matches=false;
+            r=sandbox3d_authoring_object_scene_checkpoint_matches(object,root,&document_object,&matches);
+            if (r==HENKA_SUCCESS && !matches)
                 r=sandbox3d_authoring_object_get_scene_source_snapshot(object,&document_object,true,&mesh,&metadata[count]);
             if (r!=HENKA_SUCCESS) break;
         }

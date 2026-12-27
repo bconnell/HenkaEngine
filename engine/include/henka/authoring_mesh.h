@@ -288,6 +288,9 @@ henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* his
 henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path);
 /* Publish a closed HAMS file at a new path without replacing an existing file. */
 henka_result henka_authoring_mesh_save_file_new(const henka_authoring_mesh* mesh, const char* path);
+/* Compare current-format canonical HAMS bytes using bounded streaming I/O.
+ * Older or modified bytes yield matches=false, while I/O errors fail closed. */
+henka_result henka_authoring_mesh_matches_file(const henka_authoring_mesh* mesh,const char* path,bool* out_matches);
 /* Writes the supported geometry/UV subset of an authored mesh as OBJ. Face
  * corner UVs are emitted independently, and standalone face-less edges are
  * emitted as OBJ line primitives. Henka-only IDs, material regions, hard-edge

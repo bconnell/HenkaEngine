@@ -2801,6 +2801,49 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
+    const sandbox3d_authoring_object* object,const char* root,
+    const henka_scene_document_object* document_object,bool* out_matches)
+{
+    if (!object || !root || !document_object || !out_matches) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_matches=false;
+    if (document_object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+        document_object->id!=object->scene_saved_geometry_id ||
+        object->geometry_revision!=object->scene_saved_geometry_revision ||
+        strcmp(document_object->source.path,object->scene_saved_geometry_path) ||
+        strcmp(document_object->source.native_metadata_path,object->scene_saved_metadata_path)) return HENKA_SUCCESS;
+    char *mesh_path=NULL,*metadata_path=NULL;
+    bool exists=false,regular=false;
+    henka_result r=sandbox3d_project_path_validate_no_reparse_ancestors(root,document_object->source.path);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,document_object->source.path,&mesh_path);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(mesh_path,&exists,&regular);
+    bool matches=false;
+    if (r==HENKA_SUCCESS && exists && regular) r=henka_authoring_mesh_matches_file(object->mesh,mesh_path,&matches);
+    /* A changed or missing mesh cannot be reused. Metadata need not be
+     * parsed in that case because both sources will be newly staged. */
+    if (r==HENKA_SUCCESS && matches && document_object->source.native_metadata_path[0])
+    {
+        r=sandbox3d_project_path_validate_no_reparse_ancestors(root,document_object->source.native_metadata_path);
+        if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,document_object->source.native_metadata_path,&metadata_path);
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_distinct_destinations(mesh_path,metadata_path);
+        exists=false;regular=false;
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(metadata_path,&exists,&regular);
+        matches=false;
+        if (r==HENKA_SUCCESS && exists && regular)
+        {
+            henka_settings* disk=NULL;
+            r=henka_settings_create(&disk);
+            if (r==HENKA_SUCCESS) r=henka_settings_load_file(disk,metadata_path);
+            if (r==HENKA_SUCCESS) matches=henka_settings_equal(disk,object->scene_saved_metadata);
+            else if (r==HENKA_ERROR_ASSET_SOURCE) r=HENKA_SUCCESS;
+            henka_settings_destroy(disk);
+        }
+    }
+    if (r==HENKA_SUCCESS) *out_matches=matches;
+    henka_free(mesh_path);henka_free(metadata_path);
+    return r;
+}
+
 void sandbox3d_authoring_object_mark_scene_geometry_saved(
     sandbox3d_authoring_object* object,
     const henka_scene_document_object* document_object)
