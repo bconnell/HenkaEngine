@@ -77,6 +77,7 @@ bool henka_settings_has_key(const henka_settings* settings, const char* key);
 const char* henka_settings_get_string(const henka_settings* settings, const char* key, const char* default_value);
 int henka_settings_get_int(const henka_settings* settings, const char* key, int default_value);
 float henka_settings_get_float(const henka_settings* settings, const char* key, float default_value);
+bool henka_settings_try_get_bool(const henka_settings* settings, const char* key, bool* out_value);
 bool henka_settings_get_bool(const henka_settings* settings, const char* key, bool default_value);
 
 henka_result henka_settings_set_string(henka_settings* settings, const char* key, const char* value);

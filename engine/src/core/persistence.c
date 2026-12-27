@@ -1610,12 +1610,15 @@ float henka_settings_get_float(const henka_settings* settings, const char* key, 
     return parsed;
 }
 
+bool henka_settings_try_get_bool(const henka_settings* settings, const char* key, bool* out_value)
+{
+    return henka_parse_bool_value(henka_settings_get_string(settings, key, NULL), out_value);
+}
+
 bool henka_settings_get_bool(const henka_settings* settings, const char* key, bool default_value)
 {
     bool parsed;
-    const char* value = henka_settings_get_string(settings, key, NULL);
-
-    return henka_parse_bool_value(value, &parsed) ? parsed : default_value;
+    return henka_settings_try_get_bool(settings, key, &parsed) ? parsed : default_value;
 }
 
 henka_result henka_settings_set_string(henka_settings* settings, const char* key, const char* value)

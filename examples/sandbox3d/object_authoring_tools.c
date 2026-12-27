@@ -10195,12 +10195,13 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
         transform.scale.x = henka_settings_get_float(settings, "transform.scale.x", NAN);
         transform.scale.y = henka_settings_get_float(settings, "transform.scale.y", NAN);
         transform.scale.z = henka_settings_get_float(settings, "transform.scale.z", NAN);
-        visible = henka_settings_get_bool(settings, "entity.visible", false);
+        if (!henka_settings_try_get_bool(settings, "entity.visible", &visible))
+            result = HENKA_ERROR_ASSET_SOURCE;
         if (!sandbox3d_authoring_finite_vec3(transform.position) ||
             !sandbox3d_authoring_finite_vec3(transform.scale) ||
             !isfinite(transform.rotation.x) || !isfinite(transform.rotation.y) ||
             !isfinite(transform.rotation.z) || !isfinite(transform.rotation.w) ||
-            transform.scale.x <= 0.0f || transform.scale.y <= 0.0f || transform.scale.z <= 0.0f)
+            transform.scale.x == 0.0f || transform.scale.y == 0.0f || transform.scale.z == 0.0f)
         {
             result = HENKA_ERROR_INVALID_ARGUMENT;
         }

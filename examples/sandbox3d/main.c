@@ -4585,21 +4585,23 @@ static henka_result sandbox3d_load_native_authoring_material(
                 &candidate, HENKA_MATERIAL_INSTANCE_ATTENUATION_COLOR, attenuation_color);
             if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_vec3(
                 &candidate, HENKA_MATERIAL_INSTANCE_SUBSURFACE_COLOR, subsurface_color);
-            if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_bool(
-                &candidate, HENKA_MATERIAL_INSTANCE_USE_LIGHTING,
-                henka_settings_get_bool(settings, "use_lighting", candidate.material.use_lighting));
-            if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_bool(
-                &candidate, HENKA_MATERIAL_INSTANCE_DEPTH_TEST,
-                henka_settings_get_bool(settings, "depth_test", candidate.material.depth_test));
-            if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_bool(
-                &candidate, HENKA_MATERIAL_INSTANCE_DOUBLE_SIDED,
-                henka_settings_get_bool(settings, "double_sided", candidate.material.double_sided));
-            if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_bool(
-                &candidate, HENKA_MATERIAL_INSTANCE_CAST_SHADOWS,
-                henka_settings_get_bool(settings, "cast_shadows", candidate.material.cast_shadows));
-            if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_bool(
-                &candidate, HENKA_MATERIAL_INSTANCE_RECEIVE_SHADOWS,
-                henka_settings_get_bool(settings, "receive_shadows", candidate.material.receive_shadows));
+            static const struct {
+                const char* key;
+                henka_material_instance_parameter parameter;
+            } flags[] = {
+                {"use_lighting", HENKA_MATERIAL_INSTANCE_USE_LIGHTING},
+                {"depth_test", HENKA_MATERIAL_INSTANCE_DEPTH_TEST},
+                {"double_sided", HENKA_MATERIAL_INSTANCE_DOUBLE_SIDED},
+                {"cast_shadows", HENKA_MATERIAL_INSTANCE_CAST_SHADOWS},
+                {"receive_shadows", HENKA_MATERIAL_INSTANCE_RECEIVE_SHADOWS}
+            };
+            for (size_t i=0; result == HENKA_SUCCESS && i < sizeof(flags)/sizeof(flags[0]); ++i)
+            {
+                bool value;
+                if (!henka_settings_try_get_bool(settings, flags[i].key, &value))
+                    result = HENKA_ERROR_ASSET_SOURCE;
+                else result = henka_assets_material_instance_set_bool(&candidate, flags[i].parameter, value);
+            }
             if (result == HENKA_SUCCESS) result = henka_assets_material_instance_set_alpha_mode(
                 &candidate, (henka_material_alpha_mode)alpha_mode);
         }

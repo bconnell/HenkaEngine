@@ -293,6 +293,18 @@ int main(void)
     applied.pixel[0][0]=9U;
     henka_settings* rendered_metadata=NULL;
     sandbox3d_native_scene_metadata decoded={0};
+    /* A damaged mode flag must never silently flatten a hidden layer. */
+    working.base_hidden=true;
+    assert(sandbox3d_scene_metadata_encode(&recipe,&working,NULL,&rendered_metadata)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(rendered_metadata,"native_scene.layered","invalid")==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_set_bool(rendered_metadata,"native_scene.layered",false)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_remove(rendered_metadata,"native_scene.layered")==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    henka_settings_destroy(rendered_metadata);
+    rendered_metadata=NULL;
+    working.base_hidden=false;
     assert(sandbox3d_scene_metadata_encode(&recipe,&working,&applied,&rendered_metadata)==HENKA_SUCCESS);
     assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_SUCCESS);
     assert(decoded.paint.image.pixel[0][0]==7U && decoded.applied_tile.pixel[0][0]==9U && decoded.applied);
@@ -320,6 +332,11 @@ int main(void)
     rendered_metadata=NULL;
     const char definition_identity[]="runtime/native-authoring/fixture/material";
     assert(sandbox3d_scene_metadata_encode_full(&recipe,&working,&applied,definition,definition_identity,&rendered_metadata)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(rendered_metadata,"native_scene.applied","invalid")==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_set_bool(rendered_metadata,"native_scene.applied",false)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_set_bool(rendered_metadata,"native_scene.applied",true)==HENKA_SUCCESS);
 #if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
     fault_calls=0;
 #endif

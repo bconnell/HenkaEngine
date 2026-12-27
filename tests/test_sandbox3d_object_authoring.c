@@ -7619,10 +7619,17 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     HENKA_TEST_ASSERT(sandbox3d_paint_commit(layers,&overlay)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_VISIBILITY)==HENKA_SUCCESS);
     const char* layered = "build/test_tmp/authoring_layered.henka";
+    henka_transform mirrored = project_transform;
+    mirrored.scale.z = -1.5f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, entity, mirrored)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_project(object,layered,
         "build/test_tmp/authoring_layered.hams")==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_layer_change(layers,SANDBOX3D_LAYER_DELETE)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,layered)==HENKA_SUCCESS);
+    henka_transform reopened;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&reopened)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(reopened.scale.z,-1.5f,1e-6f);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,project_transform)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(layers->extra==1 && layers->active==1 && layers->layers[0]->hidden);
     HENKA_TEST_ASSERT(layers->layers[0]->image.pixel[5][7]==14 && layers->image.pixel[12][21]==4);
     HENKA_TEST_ASSERT(!layers->undo && !layers->redo);
@@ -7693,6 +7700,16 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     const char* fixture="build/test_tmp/authoring_project_compat.henka";
     HENKA_TEST_ASSERT(henka_settings_create(&project_settings)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_load_file(project_settings,"build/test_tmp/authoring_project.henka")==HENKA_SUCCESS);
+    const uint64_t before_invalid = henka_scene_get_render_revision(scene);
+    HENKA_TEST_ASSERT(henka_settings_set_string(project_settings,"entity.visible","damaged")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==before_invalid);
+    HENKA_TEST_ASSERT(henka_settings_remove(project_settings,"entity.visible")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==before_invalid);
+    HENKA_TEST_ASSERT(henka_settings_load_file(project_settings,manifest)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_set_string(project_settings,"paint64.row63","broken")==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_ERROR_ASSET_SOURCE);

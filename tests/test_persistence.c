@@ -184,8 +184,13 @@ void henka_test_persistence(void)
             const bool expected = index < 4U;
             HENKA_TEST_ASSERT(henka_settings_set_string(settings, "bool_alias", accepted[index]) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(henka_settings_get_bool(settings, "bool_alias", !expected) == expected);
+            bool parsed = !expected;
+            HENKA_TEST_ASSERT(henka_settings_try_get_bool(settings,"bool_alias",&parsed) && parsed == expected);
         }
         HENKA_TEST_ASSERT(henka_settings_set_string(settings, "bool_alias", "invalid") == HENKA_SUCCESS);
+        bool preserved = true;
+        HENKA_TEST_ASSERT(!henka_settings_try_get_bool(settings,"bool_alias",&preserved) && preserved);
+        HENKA_TEST_ASSERT(!henka_settings_try_get_bool(settings,"missing_bool",&preserved) && preserved);
         HENKA_TEST_ASSERT(henka_settings_get_bool(settings, "bool_alias", true));
         HENKA_TEST_ASSERT(!henka_settings_get_bool(settings, "bool_alias", false));
         HENKA_TEST_ASSERT(henka_settings_remove(settings, "bool_alias") == HENKA_SUCCESS);
