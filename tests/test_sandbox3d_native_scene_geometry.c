@@ -280,7 +280,7 @@ int main(void)
     assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)!=HENKA_SUCCESS);
     renderer.material_override=true;
     renderer.texture_override_mask=HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR;
-    strcpy(renderer.material_path,"fixture.material");
+    memcpy(renderer.material_path,"fixture.material",sizeof("fixture.material"));
     sandbox3d_paint_identity(&applied,renderer.base_color_texture_path,sizeof(renderer.base_color_texture_path));
     assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)==HENKA_SUCCESS);
     renderer.base_color_texture_path[strlen(renderer.base_color_texture_path)-1U]='z';
