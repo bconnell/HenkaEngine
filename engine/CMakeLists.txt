@@ -110,6 +110,11 @@ target_include_directories(henka_runtime
 target_compile_definitions(henka_runtime PRIVATE HENKA_RUNTIME_HEADLESS=1)
 target_compile_definitions(henka_runtime PRIVATE HENKA_ENABLE_LUA=$<BOOL:${HENKA_ENABLE_LUA}>)
 target_link_libraries(henka_runtime PRIVATE henka_audio_decoder)
+# The Linux C library exposes the runtime's math functions via libm.
+# Carry the dependency through the static runtime target to all consumers.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(henka_runtime PRIVATE m)
+endif()
 henka_enable_project_warnings(henka_runtime)
 
 if(HENKA_BUILD_CLIENT)
