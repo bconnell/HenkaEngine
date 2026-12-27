@@ -1387,7 +1387,7 @@ henka_result henka_settings_load_file(henka_settings* settings, const char* path
     return HENKA_SUCCESS;
 }
 
-henka_result henka_settings_save_file(const henka_settings* settings, const char* path)
+static henka_result henka_settings_save_file_internal(const henka_settings* settings,const char* path,bool replace)
 {
     char* directory_path;
     FILE* file;
@@ -1456,16 +1456,26 @@ henka_result henka_settings_save_file(const henka_settings* settings, const char
 
     if (result == HENKA_SUCCESS)
     {
-        result = henka_file_atomic_replace(temp_path, path);
+        result = replace ? henka_file_atomic_replace(temp_path,path) : henka_file_publish_new(temp_path,path);
     }
 
-    if (result != HENKA_SUCCESS)
+    if (result != HENKA_SUCCESS || !replace)
     {
         remove(temp_path);
     }
 
     henka_free(temp_path);
     return result;
+}
+
+henka_result henka_settings_save_file(const henka_settings* settings,const char* path)
+{
+    return henka_settings_save_file_internal(settings,path,true);
+}
+
+henka_result henka_settings_save_file_new(const henka_settings* settings,const char* path)
+{
+    return henka_settings_save_file_internal(settings,path,false);
 }
 
 henka_result henka_settings_update_ints_and_save_file(
@@ -1530,6 +1540,18 @@ henka_result henka_settings_update_ints_and_save_file(
 size_t henka_settings_get_entry_count(const henka_settings* settings)
 {
     return settings == NULL ? 0U : settings->count;
+}
+
+bool henka_settings_equal(const henka_settings* left, const henka_settings* right)
+{
+    if (left == right) return true;
+    if (!left || !right || left->count != right->count) return false;
+    for (size_t i = 0; i < left->count; ++i)
+    {
+        const henka_settings_entry* other = henka_settings_find_entry(right,left->entries[i].key);
+        if (!other || strcmp(left->entries[i].value,other->value)) return false;
+    }
+    return true;
 }
 
 bool henka_settings_has_key(const henka_settings* settings, const char* key)

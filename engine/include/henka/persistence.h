@@ -39,6 +39,8 @@ void henka_settings_destroy(henka_settings* settings);
 /* Loads are transactional. Saves replace the destination only after success. */
 henka_result henka_settings_load_file(henka_settings* settings, const char* path);
 henka_result henka_settings_save_file(const henka_settings* settings, const char* path);
+/* Immutable settings generation; never replace an existing destination. */
+henka_result henka_settings_save_file_new(const henka_settings* settings,const char* path);
 /*
  * Atomically moves a prepared file over its destination. Both paths must be
  * on the same filesystem; the source path is consumed only on success.
@@ -66,6 +68,8 @@ henka_result henka_settings_update_ints_and_save_file(
 
 /* Number of distinct stored keys, not the number of source file lines. */
 size_t henka_settings_get_entry_count(const henka_settings* settings);
+/* Compare exact key/value content, independent of insertion order. */
+bool henka_settings_equal(const henka_settings* left, const henka_settings* right);
 bool henka_settings_has_key(const henka_settings* settings, const char* key);
 const char* henka_settings_get_string(const henka_settings* settings, const char* key, const char* default_value);
 int henka_settings_get_int(const henka_settings* settings, const char* key, int default_value);

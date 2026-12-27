@@ -46,7 +46,7 @@ int main(void)
     assert(sandbox3d_game_authoring_register_entity(coordinator,floor,&floor_id)==HENKA_SUCCESS);
     assert(henka_authoring_mesh_create_box(&desc,2,3,4,&box)==HENKA_SUCCESS);
     assert(henka_authoring_mesh_create_plane(&desc,5,6,&plane)==HENKA_SUCCESS);
-    const sandbox3d_project_native_geometry sources[]={{wall_id,box},{floor_id,plane}};
+    const sandbox3d_project_native_geometry sources[]={{wall_id,box,NULL},{floor_id,plane,NULL}};
     assert(sandbox3d_game_authoring_save_as_native_geometry(coordinator,root,"scene.hscene",sources,2)==HENKA_SUCCESS);
     bool dirty=true;
     assert(sandbox3d_game_authoring_has_unsaved_changes(coordinator,&dirty)==HENKA_SUCCESS && !dirty);
@@ -60,7 +60,7 @@ int main(void)
     assert(henka_path_resolve_confined(root,old_wall.source.path,&old_wall_path)==HENKA_SUCCESS);
     assert(henka_path_resolve_confined(root,old_floor.source.path,&old_floor_path)==HENKA_SUCCESS);
     /* Save As collision must restore the live document and saved snapshot. */
-    const sandbox3d_project_native_geometry change={wall_id,plane};
+    const sandbox3d_project_native_geometry change={wall_id,plane,NULL};
     assert(sandbox3d_game_authoring_save_as_native_geometry(coordinator,root,"scene.hscene",&change,1)!=HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,wall,&wall_id,&current)==HENKA_SUCCESS);
     assert(strcmp(current.source.path,old_wall.source.path)==0);

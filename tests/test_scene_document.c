@@ -323,7 +323,7 @@ static bool test_scene_document_name_api(void)
         strcmp(name, "Highlands Workshop 03") != 0 ||
         henka_scene_document_format_inspection(
             copied, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=27 name=Highlands Workshop 03") == NULL ||
+        strstr(inspection, "HSCN version=28 name=Highlands Workshop 03") == NULL ||
         henka_scene_document_clear(document) != HENKA_SUCCESS ||
         henka_scene_document_get_name(document, name, sizeof(name)) != HENKA_SUCCESS ||
         strcmp(name, HENKA_SCENE_DOCUMENT_DEFAULT_NAME) != 0)
@@ -793,6 +793,7 @@ static bool test_scene_document_read_name_extension_size(
         return true;
     }
     if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+         format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION &&
@@ -2815,7 +2816,7 @@ int main(void)
     if (henka_scene_document_format_inspection(
             document, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
         inspection_size == 0U ||
-        strstr(inspection, "HSCN version=27 name=Untitled Scene objects=257") == NULL)
+        strstr(inspection, "HSCN version=28 name=Untitled Scene objects=257") == NULL)
     {
         fprintf(stderr, "scene document test failed inspecting saved document metadata\n");
         goto cleanup;
@@ -3267,7 +3268,7 @@ int main(void)
         !loaded_object.audio.streaming ||
         henka_scene_document_format_inspection(
             loaded, inspection, sizeof(inspection), &inspection_size) != HENKA_SUCCESS ||
-        strstr(inspection, "HSCN version=27 name=Untitled Scene") == NULL)
+        strstr(inspection, "HSCN version=28 name=Untitled Scene") == NULL)
     {
         fprintf(stderr, "scene document test failed during streamed audio v7 round-trip\n");
         goto cleanup;

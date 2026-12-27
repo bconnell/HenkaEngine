@@ -663,10 +663,12 @@ henka_result sandbox3d_project_save_transaction(
 typedef struct sandbox3d_native_geometry_generation
 {
     char* path;
+    char* metadata_path;
     henka_scene_document_id id;
     char relative[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
-    sandbox3d_project_file_identity identity;
-    bool owned;
+    char metadata_relative[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    sandbox3d_project_file_identity identity,metadata_identity;
+    bool owned,metadata_owned;
 } sandbox3d_native_geometry_generation;
 
 struct sandbox3d_project_native_geometry_stage
@@ -692,6 +694,10 @@ void sandbox3d_project_destroy_native_geometry_stage(
             if (!stage->retain_files && g->owned &&
                 sandbox3d_project_path_remove_file_if_identity_matches(g->path,&g->identity)!=HENKA_SUCCESS)
                 (void)fprintf(stderr,"Unpublished native generation retained after cleanup refusal.\n");
+            if (!stage->retain_files && g->metadata_owned &&
+                sandbox3d_project_path_remove_file_if_identity_matches(g->metadata_path,&g->metadata_identity)!=HENKA_SUCCESS)
+                (void)fprintf(stderr,"Unpublished native metadata generation retained after cleanup refusal.\n");
+            henka_free(g->metadata_path);
             henka_free(g->path);
         }
         henka_free(stage->generations);
@@ -702,10 +708,11 @@ void sandbox3d_project_destroy_native_geometry_stage(
 /* A generation is owned only after no-clobber publication and identity capture.
  * Existing paths are never overwritten. A failed identity lookup leaves the
  * new file intact rather than claiming authority to remove a replacement. */
-static henka_result sandbox3d_project_stage_geometry(
-    const char* root, const char* scene_path, const char* manifest_path,
-    const henka_authoring_mesh* mesh, uint32_t* token, sandbox3d_native_geometry_generation* generation,
-    henka_scene_document_source* out_source)
+static henka_result sandbox3d_project_stage_native_file(
+    const char* root,const char* scene_path,const char* manifest_path,
+    const henka_authoring_mesh* mesh,const henka_settings* metadata,uint32_t* token,
+    char** out_absolute,sandbox3d_project_file_identity* identity,bool* owned,
+    char out_relative[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES])
 {
     for (uint32_t attempt = 0U; attempt < SANDBOX3D_PROJECT_SAVE_STAGE_ATTEMPTS; ++attempt)
     {
@@ -714,8 +721,8 @@ static henka_result sandbox3d_project_stage_geometry(
         bool exists = false, regular = false;
         *token += UINT32_C(0x9e3779b9);
         henka_result r = sandbox3d_project_save_make_sibling_relative_path(
-            scene_path, "henka_native_", *token, ".hams", &relative);
-        if (r == HENKA_SUCCESS && strlen(relative) >= sizeof(out_source->path))
+            scene_path, "henka_native_", *token, mesh ? ".hams" : ".hmeta", &relative);
+        if (r == HENKA_SUCCESS && strlen(relative) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
             r = HENKA_ERROR_LIMIT;
         if (r == HENKA_SUCCESS)
             r = sandbox3d_project_path_validate_no_reparse_ancestors(root, relative);
@@ -731,18 +738,17 @@ static henka_result sandbox3d_project_stage_geometry(
             continue;
         }
         if (r == HENKA_SUCCESS)
-            r = henka_authoring_mesh_save_file_new(mesh, absolute);
+            r = mesh ? henka_authoring_mesh_save_file_new(mesh, absolute) :
+                henka_settings_save_file_new(metadata,absolute);
         if (r == HENKA_SUCCESS)
         {
-            r = sandbox3d_project_path_get_file_identity(absolute, &generation->identity);
-            generation->owned = r == HENKA_SUCCESS;
-            if (generation->owned)
+            r = sandbox3d_project_path_get_file_identity(absolute,identity);
+            *owned = r == HENKA_SUCCESS;
+            if (*owned)
             {
-                generation->path = absolute;
-                absolute = NULL;
-                *out_source = henka_scene_document_object_default().source;
-                out_source->kind = HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
-                memcpy(out_source->path, relative, strlen(relative) + 1U);
+                *out_absolute=absolute;
+                absolute=NULL;
+                memcpy(out_relative,relative,strlen(relative)+1U);
             }
         }
         henka_free(absolute); henka_free(relative);
@@ -779,7 +785,8 @@ henka_result sandbox3d_project_prepare_native_geometry(
         henka_scene_document_object object;
         if (!sources[i].mesh ||
             henka_scene_document_get_object(candidate_scene,sources[i].id,&object)!=HENKA_SUCCESS ||
-            object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_ASSET || object.sprite2d.enabled || object.tilemap2d.enabled)
+            object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_ASSET || object.sprite2d.enabled || object.tilemap2d.enabled ||
+            (object.source.native_metadata_path[0] && !sources[i].metadata))
             return HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t j=0; j<i; ++j)
             if (sources[j].id==sources[i].id) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -813,12 +820,18 @@ henka_result sandbox3d_project_prepare_native_geometry(
         henka_scene_document_object object;
         sandbox3d_native_geometry_generation* g=&stage->generations[i];
         r=henka_scene_document_get_object(prepared,sources[i].id,&object);
-        if (r==HENKA_SUCCESS) r=sandbox3d_project_stage_geometry(project_root,scene_relative_path,manifest_path,
-            sources[i].mesh,&token,g,&object.source);
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_stage_native_file(project_root,scene_relative_path,manifest_path,
+            sources[i].mesh,NULL,&token,&g->path,&g->identity,&g->owned,g->relative);
+        if (r==HENKA_SUCCESS && sources[i].metadata)
+            r=sandbox3d_project_stage_native_file(project_root,scene_relative_path,manifest_path,
+                NULL,sources[i].metadata,&token,&g->metadata_path,&g->metadata_identity,&g->metadata_owned,g->metadata_relative);
         if (r==HENKA_SUCCESS)
         {
             g->id=sources[i].id;
-            memcpy(g->relative,object.source.path,strlen(object.source.path)+1U);
+            object.source=henka_scene_document_object_default().source;
+            object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+            memcpy(object.source.path,g->relative,strlen(g->relative)+1U);
+            memcpy(object.source.native_metadata_path,g->metadata_relative,strlen(g->metadata_relative)+1U);
             r=henka_scene_document_set_object(prepared,&object);
         }
     }
@@ -851,7 +864,12 @@ henka_result sandbox3d_project_publish_native_geometry(
         if (!g->owned || henka_scene_document_get_object(prepared_scene,g->id,&object)!=HENKA_SUCCESS ||
             object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH || strcmp(object.source.path,g->relative)!=0 ||
             sandbox3d_project_path_get_file_identity(g->path,&observed)!=HENKA_SUCCESS ||
-            observed.file_id!=g->identity.file_id || observed.volume_id!=g->identity.volume_id)
+            observed.file_id!=g->identity.file_id || observed.volume_id!=g->identity.volume_id ||
+            strcmp(object.source.native_metadata_path,g->metadata_relative)!=0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if (g->metadata_owned &&
+            (sandbox3d_project_path_get_file_identity(g->metadata_path,&observed)!=HENKA_SUCCESS ||
+             observed.file_id!=g->metadata_identity.file_id || observed.volume_id!=g->metadata_identity.volume_id))
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
     stage->publication_attempted=true;

@@ -283,7 +283,17 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v27 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v28 persists an optional confined native authoring metadata reference alongside
+its authoritative geometry source. Metadata does not replace the HAMS mesh and
+is absent when reading v1-v27. Normal Save and Save As stage the optional
+metadata generation together with committed geometry; Open restores the stored
+modifier recipe and working paint layers before publishing the editable owner.
+Unchanged geometry and metadata retain their exact source identities. Missing,
+aliased or malformed metadata blocks restoration rather than discarding edits.
+Applied runtime textures, rigs, animation clips and persistent undo history
+remain outside this scene metadata contract.
+
+HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -292,7 +302,7 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v27 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v28 and applies defaults
 for fields absent from older versions without rewriting the source file.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.

@@ -22,18 +22,20 @@ henka_result sandbox3d_project_save_transaction(
     const char* manifest_relative_path,
     bool allow_scene_replace);
 
-/* Geometry-only source extension of the existing project transaction. Each
+/* Native source extension of the existing project transaction. Each
  * input is a committed native mesh, keyed by its existing Scene Document ID.
  * Unlisted document sources are preserved. No live ownership is transferred.
  * Stages immutable confined HAMS generations in the inspected scene directory
  * (creating missing confined parents) before committing the scene and manifest. On success returns a newly owned document with exact source paths;
  * the input remains unchanged. On failure the output remains NULL and only
- * unpublished, identity-verified generations are retired. This is not a
- * serialization of editor-only recipes, layered paint, rigs or history. */
+ * unpublished, identity-verified generations are retired. Optional metadata accompanies the committed mesh; rigs and history
+ * are not represented by this transaction. */
 typedef struct sandbox3d_project_native_geometry
 {
     henka_scene_document_id id;
     const henka_authoring_mesh* mesh;
+    /* Optional prepared metadata, borrowed for the synchronous transaction. */
+    const henka_settings* metadata;
 } sandbox3d_project_native_geometry;
 
 /* Explicit prepare/publish lifecycle for the editor's existing reversible

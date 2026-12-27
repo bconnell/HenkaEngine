@@ -143,6 +143,15 @@ henka_result sandbox3d_authoring_object_get_scene_geometry(
     const sandbox3d_authoring_object* object,
     const henka_scene_document_object* document_object,
     const henka_authoring_mesh** out_mesh);
+/* Committed HAMS and optional editable recipe/working-paint metadata.
+ * Caller owns the returned settings; NULL mesh means both checkpoints match.
+ * force requests a fresh generation if either prior file has disappeared. */
+henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
+    const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    bool force,const henka_authoring_mesh** out_mesh,henka_settings** out_metadata);
+void sandbox3d_authoring_object_mark_scene_source_saved(
+    sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    henka_settings** owned_metadata);
 void sandbox3d_authoring_object_mark_scene_geometry_saved(
     sandbox3d_authoring_object* object,
     const henka_scene_document_object* document_object);

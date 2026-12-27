@@ -46,6 +46,8 @@ struct sandbox3d_authoring_object
     uint64_t scene_saved_geometry_revision;
     henka_scene_document_id scene_saved_geometry_id;
     char scene_saved_geometry_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char scene_saved_metadata_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    henka_settings* scene_saved_metadata;
     henka_mesh* previous_scene_mesh;
     bool had_previous_bounds;
     henka_bounds previous_bounds;
@@ -2672,6 +2674,7 @@ void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object)
     henka_free(object->component_selection_history);
     henka_free(object->selection_history);
     sandbox3d_paint_destroy(&object->paint);
+    henka_settings_destroy(object->scene_saved_metadata);
     henka_free(object->source_path);
     henka_free(object);
 }
@@ -2750,6 +2753,71 @@ henka_result sandbox3d_authoring_object_get_scene_geometry(
     return HENKA_SUCCESS;
 }
 
+/* Share the existing modifier and layered paint codecs. Metadata is separate
+ * from the committed source, never implicitly re-evaluated or flattened. */
+static henka_result sandbox3d_scene_metadata_encode(
+    const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
+    henka_settings** output)
+{
+    henka_result r=henka_settings_create(output);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_int(*output,"native_scene.version",1);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_bool(*output,"native_scene.layered",paint->extra || paint->base_hidden);
+    if (r==HENKA_SUCCESS) r=henka_authoring_modifier_recipe_write_settings(recipe,*output,"project.modifiers");
+    if (r==HENKA_SUCCESS) r=sandbox3d_paint_write(paint,*output);
+    if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output); *output=NULL;}
+    return r;
+}
+
+henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
+    const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    bool force,const henka_authoring_mesh** out_mesh,henka_settings** out_metadata)
+{
+    if (!out_mesh || !out_metadata || *out_metadata) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_mesh=NULL;
+    if (!object || !object->mesh || !document_object || !document_object->id)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || object->preview_is_skin || object->rig.count || object->skin_binding)
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<object->animation_slot_count;++i)
+        if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
+    /* Applied runtime paint has its own material texture identity. Do not
+     * claim the working-layer sidecar reconstructs that independent asset. */
+    henka_material material;
+    if (henka_scene_get_entity_material(object->scene,object->entity,&material)==HENKA_SUCCESS &&
+        material.base_color_texture)
+    {
+        henka_asset_metadata metadata;
+        if (henka_assets_get_texture_metadata(henka_engine_get_asset_manager(object->engine),
+            material.base_color_texture,&metadata)==HENKA_SUCCESS && metadata.source_path &&
+            !strncmp(metadata.source_path,SANDBOX3D_PAINT_PREFIX,sizeof(SANDBOX3D_PAINT_PREFIX)-1U))
+            return HENKA_ERROR_INVALID_STATE;
+    }
+    bool rich=object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
+        document_object->source.native_metadata_path[0];
+    for (size_t y=0;!rich && y<SANDBOX3D_TILE;++y)
+        for (size_t x=0;x<SANDBOX3D_TILE;++x)
+            if (object->paint.image.pixel[y][x]) {rich=true;break;}
+    henka_settings* metadata=NULL;
+    if (rich)
+    {
+        henka_result r=sandbox3d_scene_metadata_encode(&object->modifier_recipe,&object->paint,&metadata);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    if (!force && document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
+        document_object->id==object->scene_saved_geometry_id &&
+        object->geometry_revision==object->scene_saved_geometry_revision &&
+        !strcmp(document_object->source.path,object->scene_saved_geometry_path) &&
+        !strcmp(document_object->source.native_metadata_path,object->scene_saved_metadata_path) &&
+        henka_settings_equal(metadata,object->scene_saved_metadata))
+    {
+        henka_settings_destroy(metadata);
+        return HENKA_SUCCESS;
+    }
+    *out_metadata=metadata;
+    *out_mesh=object->mesh;
+    return HENKA_SUCCESS;
+}
+
 void sandbox3d_authoring_object_mark_scene_geometry_saved(
     sandbox3d_authoring_object* object,
     const henka_scene_document_object* document_object)
@@ -2761,6 +2829,22 @@ void sandbox3d_authoring_object_mark_scene_geometry_saved(
     object->scene_saved_geometry_revision=object->geometry_revision;
     memcpy(object->scene_saved_geometry_path,document_object->source.path,
         sizeof(object->scene_saved_geometry_path));
+}
+
+void sandbox3d_authoring_object_mark_scene_source_saved(
+    sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    henka_settings** owned_metadata)
+{
+    if (!object || !document_object || !owned_metadata || !document_object->id ||
+        document_object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+        !document_object->source.path[0] ||
+        (!!document_object->source.native_metadata_path[0] != !!*owned_metadata)) return;
+    sandbox3d_authoring_object_mark_scene_geometry_saved(object,document_object);
+    memcpy(object->scene_saved_metadata_path,document_object->source.native_metadata_path,
+        sizeof(object->scene_saved_metadata_path));
+    henka_settings_destroy(object->scene_saved_metadata);
+    object->scene_saved_metadata=*owned_metadata;
+    *owned_metadata=NULL;
 }
 
 henka_result sandbox3d_authoring_object_restore_scene_geometry(
@@ -2783,10 +2867,50 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
         if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
     }
     if (r==HENKA_SUCCESS) r=henka_authoring_mesh_load_file_new(path,&source);
+    henka_settings* metadata=NULL;
+    henka_authoring_modifier_recipe recipe={0};
+    sandbox3d_paint paint={0};
+    if (r==HENKA_SUCCESS && document_object->source.native_metadata_path[0])
+    {
+        char* metadata_path=NULL;
+        r=sandbox3d_project_path_validate_no_reparse_ancestors(project_root,document_object->source.native_metadata_path);
+        if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(project_root,document_object->source.native_metadata_path,&metadata_path);
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_distinct_destinations(path,metadata_path);
+        bool exists=false,regular=false;
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(metadata_path,&exists,&regular);
+        if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
+        if (r==HENKA_SUCCESS) r=henka_settings_create(&metadata);
+        if (r==HENKA_SUCCESS) r=henka_settings_load_file(metadata,metadata_path);
+        henka_free(metadata_path);
+        if (r==HENKA_SUCCESS && henka_settings_get_int(metadata,"native_scene.version",0)!=1)
+            r=HENKA_ERROR_ASSET_SOURCE;
+        if (r==HENKA_SUCCESS) r=henka_authoring_modifier_recipe_read_settings(metadata,"project.modifiers",&recipe);
+        if (r==HENKA_SUCCESS)
+            r=henka_settings_get_bool(metadata,"native_scene.layered",false)
+                ? sandbox3d_paint_read(&paint,metadata) : sandbox3d_tile_read(&paint.image,metadata);
+        /* Reject noncanonical or unknown fields rather than accepting data
+         * that a following save would silently discard. */
+        henka_settings* canonical=NULL;
+        if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode(&recipe,&paint,&canonical);
+        if (r==HENKA_SUCCESS && !henka_settings_equal(metadata,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
+        henka_settings_destroy(canonical);
+    }
     henka_free(path);
-    if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(source); return r;}
-    r=sandbox3d_authoring_object_create_from_owned_mesh(engine,scene,entity,source,history_steps,out_object);
-    if (r==HENKA_SUCCESS) sandbox3d_authoring_object_mark_scene_geometry_saved(*out_object,document_object);
+    if (r==HENKA_SUCCESS)
+    {
+        r=sandbox3d_authoring_object_create_from_owned_mesh(engine,scene,entity,source,history_steps,out_object);
+        source=NULL; /* create consumes mesh on every path */
+        if (r==HENKA_SUCCESS)
+        {
+            (*out_object)->modifier_recipe=recipe;
+            (*out_object)->paint=paint;
+            paint=(sandbox3d_paint){0};
+            sandbox3d_authoring_object_mark_scene_source_saved(*out_object,document_object,&metadata);
+        }
+    }
+    henka_authoring_mesh_destroy(source);
+    sandbox3d_paint_destroy(&paint);
+    henka_settings_destroy(metadata);
     return r;
 }
 

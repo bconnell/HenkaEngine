@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v27, applying versioned defaults for fields absent from HSCN v1-v26 files. Current saves use v27 format.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v28, applying versioned defaults for fields absent from HSCN v1-v27 files. Current saves use v28 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v27 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -1053,7 +1053,7 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 > **Status:** Foundation
 
-Henka 2D remains at Foundation maturity. Its bounded runtime includes canonical XY transforms and camera helpers, scene-owned sprites and ordered rendering, sparse tile layers and tileset metadata, terrain variants, bounded cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, and a separate convex rigid-body world with joints and checkpoints. HSCN v27 persists supported planar sprite, tile-layer, player, camera, lighting, particle, animation, and physics authoring data. Optional preview, workbench, and Play tools are separate from the standard editor. Integrated 2D authoring, full Game Authoring Play orchestration, general 2D/3D composition, and complete external-project/package acceptance remain open.
+Henka 2D remains at Foundation maturity. Its bounded runtime includes canonical XY transforms and camera helpers, scene-owned sprites and ordered rendering, sparse tile layers and tileset metadata, terrain variants, bounded cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, and a separate convex rigid-body world with joints and checkpoints. HSCN v28 persists supported planar sprite, tile-layer, player, camera, lighting, particle, animation, and physics authoring data. Optional preview, workbench, and Play tools are separate from the standard editor. Integrated 2D authoring, full Game Authoring Play orchestration, general 2D/3D composition, and complete external-project/package acceptance remain open.
 
 
 See [2D foundations](2d-foundation.md) and [animation assets](animation2d-asset.md).
@@ -1091,7 +1091,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v27 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v27 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v28 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 
@@ -1230,7 +1230,7 @@ Major open areas include:
 
 The Giraffe and Rocket are deterministic imported/generated reference assets maintained by the repository. They exercise current import, material, editing, persistence, packaging, and rendering workflows when explicitly loaded by showcase or regression paths. They are not ordinary startup content and do not establish complete arbitrary production-asset authoring coverage. See [showcase-assets.md](showcase-assets.md).
 
-The HSCN v27 2D presentation API projects supported file-backed planar content into an independent canonical scene, resolving managed atlas identities and project-root tile/animation assets. It rejects unsupported components. The projection is not a complete 2D editor or normal Game Authoring Play workflow.
+The HSCN v28 2D presentation API projects supported file-backed planar content into an independent canonical scene, resolving managed atlas identities and project-root tile/animation assets. It rejects unsupported components. The projection is not a complete 2D editor or normal Game Authoring Play workflow.
 
 ### Staged production primitive expansion
 

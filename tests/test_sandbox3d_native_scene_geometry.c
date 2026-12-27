@@ -48,7 +48,7 @@ static size_t count_native_files(const char* root)
 #ifdef _WIN32
     char pattern[256];
     WIN32_FIND_DATAA data;
-    assert(snprintf(pattern,sizeof(pattern),"%s/henka_native_*.hams",root)>0);
+    assert(snprintf(pattern,sizeof(pattern),"%s/henka_native_*.*",root)>0);
     HANDLE search=FindFirstFileA(pattern,&data);
     if (search==INVALID_HANDLE_VALUE) return 0;
     do { ++count; } while (FindNextFileA(search,&data));
@@ -58,7 +58,7 @@ static size_t count_native_files(const char* root)
     assert(directory);
     struct dirent* entry;
     while ((entry=readdir(directory))!=NULL)
-        if (strncmp(entry->d_name,"henka_native_",13)==0 && strstr(entry->d_name,".hams")) ++count;
+        if (strncmp(entry->d_name,"henka_native_",13)==0 ) ++count;
     assert(closedir(directory)==0);
 #endif
     return count;
@@ -81,6 +81,20 @@ static void verify_source(const char* root,const henka_scene_document* doc,
     memcpy(path,resolved,strlen(resolved)+1U);
     henka_authoring_mesh_destroy(mesh);
     henka_free(resolved);
+}
+
+static void rewrite_scene_version_27(const char* root,const char* relative)
+{
+    char* path=NULL; FILE* file=NULL;
+    const unsigned char version[4]={27U,0U,0U,0U};
+    assert(henka_path_resolve_confined(root,relative,&path)==HENKA_SUCCESS);
+#ifdef _WIN32
+    assert(fopen_s(&file,path,"r+b")==0 && file);
+#else
+    file=fopen(path,"r+b");assert(file);
+#endif
+    assert(fseek(file,4L,SEEK_SET)==0 && fwrite(version,1,4,file)==4 && fclose(file)==0);
+    henka_free(path);
 }
 
 int main(void)
@@ -112,7 +126,7 @@ int main(void)
     memcpy(object.name,"Floor",6);
     object.transform.position.x=4;
     assert(henka_scene_document_add_object(input,&object,&second)==HENKA_SUCCESS);
-    const sandbox3d_project_native_geometry source[]={{first,box},{second,plane}};
+    const sandbox3d_project_native_geometry source[]={{first,box,NULL},{second,plane,NULL}};
     /* Existing asset ownership must not silently become a native source. */
     henka_scene_document_object prior;
     assert(henka_scene_document_get_object(input,first,&prior)==HENKA_SUCCESS);
@@ -137,6 +151,14 @@ int main(void)
     verify_source(root,disk,first,8,6,old_wall,sizeof(old_wall));
     verify_source(root,disk,second,4,1,old_floor,sizeof(old_floor));
     assert(strcmp(old_wall,old_floor)!=0);
+    assert(henka_scene_document_save_file(saved,root,"legacy.hscene")==HENKA_SUCCESS);
+    rewrite_scene_version_27(root,"legacy.hscene");
+    assert(henka_scene_document_load_file(disk,root,"legacy.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(disk,first,&object)==HENKA_SUCCESS && !object.source.native_metadata_path[0]);
+    assert(henka_scene_document_content_equal(saved,disk,&equal)==HENKA_SUCCESS && equal);
+    char legacy_path[256];assert(snprintf(legacy_path,sizeof(legacy_path),"%s/legacy.hscene",root)>0);
+    assert(remove(legacy_path)==0);
+
     assert(henka_scene_document_get_object(disk,second,&object)==HENKA_SUCCESS);
     assert(object.transform.position.x==4);
     /* A manifest alias must not overwrite the authoritative scene. */
@@ -179,7 +201,7 @@ int main(void)
     assert(!next && count_native_files(root)==2);
     assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(saved,disk,&equal)==HENKA_SUCCESS && equal);
-    const sandbox3d_project_native_geometry duplicate[]={{first,box},{first,plane}};
+    const sandbox3d_project_native_geometry duplicate[]={{first,box,NULL},{first,plane,NULL}};
     assert(sandbox3d_project_save_native_geometry_transaction(saved,manifest,root,
         "scene.hscene","henka.project",true,duplicate,2,&next)!=HENKA_SUCCESS);
     assert(!next && count_native_files(root)==2);
@@ -208,7 +230,7 @@ int main(void)
     assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(saved,disk,&equal)==HENKA_SUCCESS && equal);
     /* Change one object; preserve the other source and both previous files. */
-    const sandbox3d_project_native_geometry changed={first,plane};
+    const sandbox3d_project_native_geometry changed={first,plane,NULL};
     assert(sandbox3d_project_save_native_geometry_transaction(saved,manifest,root,
         "scene.hscene","henka.project",true,&changed,1,&next)==HENKA_SUCCESS);
     assert(count_native_files(root)==3);
@@ -234,7 +256,67 @@ int main(void)
     assert(remove(nested_path)==0);
     assert(snprintf(nested_path,sizeof(nested_path),"%s/nested",root)>0);
     assert(REMOVE_DIRECTORY(nested_path)==0);
-    henka_scene_document_destroy(nested);
+    henka_scene_document_destroy(nested);nested=NULL;
+    /* Optional metadata is a distinct immutable generation bound to the same
+     * HAMS source by HSCN v28. A geometry-only replacement must not drop it. */
+    henka_settings* metadata=NULL;
+    henka_settings* loaded_metadata=NULL;
+    henka_scene_document* rich=NULL;
+    assert(henka_settings_create(&metadata)==HENKA_SUCCESS);
+    assert(henka_settings_create(&loaded_metadata)==HENKA_SUCCESS);
+    assert(henka_settings_set_int(metadata,"native_scene.version",1)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(metadata,"example.state","editable-paint-recipe")==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry rich_source={first,box,metadata};
+    assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,
+        "scene.hscene","henka.project",true,&rich_source,1,&rich)==HENKA_SUCCESS);
+    assert(count_native_files(root)==5);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    fault_calls=0;
+#endif
+    assert(sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
+        "scene.hscene","henka.project",false,&rich_source,1,&nested)!=HENKA_SUCCESS && !nested);
+    assert(count_native_files(root)==5);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    const size_t rich_boundaries=fault_calls;
+    for (size_t i=0;i<rich_boundaries;++i)
+    {
+        const size_t before=henka_memory_get_allocation_count();
+        fault_calls=0;fault_index=i;
+        const henka_result result=sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
+            "scene.hscene","henka.project",false,&rich_source,1,&nested);
+        fault_index=SIZE_MAX;
+        assert(result!=HENKA_SUCCESS && !nested && count_native_files(root)==5);
+        assert(henka_memory_get_allocation_count()==before);
+        assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
+        assert(henka_scene_document_content_equal(rich,disk,&equal)==HENKA_SUCCESS && equal);
+    }
+    printf("Rich metadata fault injection boundaries: %zu\n",rich_boundaries);
+#endif
+    assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(disk,first,&object)==HENKA_SUCCESS);
+    char* metadata_path=NULL;
+    assert(object.source.native_metadata_path[0] && strcmp(object.source.native_metadata_path,object.source.path)!=0);
+    assert(henka_path_resolve_confined(root,object.source.native_metadata_path,&metadata_path)==HENKA_SUCCESS);
+    assert(henka_settings_load_file(loaded_metadata,metadata_path)==HENKA_SUCCESS);
+    assert(strcmp(henka_settings_get_string(loaded_metadata,"example.state",""),"editable-paint-recipe")==0);
+    assert(henka_settings_set_string(metadata,"example.state","do not clobber")==HENKA_SUCCESS);
+    assert(henka_settings_save_file_new(metadata,metadata_path)!=HENKA_SUCCESS);
+    assert(henka_settings_load_file(loaded_metadata,metadata_path)==HENKA_SUCCESS);
+    assert(strcmp(henka_settings_get_string(loaded_metadata,"example.state",""),"editable-paint-recipe")==0);
+    assert(sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
+        "scene.hscene","henka.project",true,&changed,1,&nested)!=HENKA_SUCCESS && !nested);
+    assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_content_equal(rich,disk,&equal)==HENKA_SUCCESS && equal);
+    assert(henka_scene_document_save_file(rich,root,"legacy.hscene")==HENKA_SUCCESS);
+    rewrite_scene_version_27(root,"legacy.hscene");
+    assert(henka_scene_document_load_file(disk,root,"legacy.hscene")!=HENKA_SUCCESS);
+    assert(henka_scene_document_content_equal(rich,disk,&equal)==HENKA_SUCCESS && equal);
+    assert(remove(legacy_path)==0);
+    char rich_mesh[1024];verify_source(root,disk,first,8,6,rich_mesh,sizeof(rich_mesh));
+    assert(remove(rich_mesh)==0 && remove(metadata_path)==0);
+    henka_free(metadata_path);
+    henka_settings_destroy(loaded_metadata);henka_settings_destroy(metadata);
+    henka_scene_document_destroy(rich);
     assert(remove(old_wall)==0 && remove(old_floor)==0 && remove(new_wall)==0);
     char path[256];
     assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0); assert(remove(path)==0);
