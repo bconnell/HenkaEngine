@@ -211,20 +211,35 @@ if(HENKA_ENABLE_NETWORK)
             cmake_policy(POP)
         endif()
     endif()
-    add_library(henka_enet STATIC
-        ${enet_SOURCE_DIR}/callbacks.c
-        ${enet_SOURCE_DIR}/compress.c
-        ${enet_SOURCE_DIR}/host.c
-        ${enet_SOURCE_DIR}/list.c
-        ${enet_SOURCE_DIR}/packet.c
-        ${enet_SOURCE_DIR}/peer.c
-        ${enet_SOURCE_DIR}/protocol.c
-        ${enet_SOURCE_DIR}/unix.c
-        ${enet_SOURCE_DIR}/win32.c
-    )
-    target_include_directories(henka_enet PRIVATE ${enet_SOURCE_DIR}/include)
-    if(WIN32)
-        target_link_libraries(henka_enet PRIVATE winmm ws2_32)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The pinned Unix backend requires ENet's own platform capability
+        # checks, including recvmsg truncation detection, inet conversion,
+        # and socket types. Reuse its configured static target rather than
+        # guessing HAS_* macros or modifying dependency sources.
+        add_subdirectory("${enet_SOURCE_DIR}" "${enet_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        # ENet's Unix C implementation expects its platform declarations.
+        # Keep its own C extensions local; Henka still uses strict C17.
+        set_target_properties(enet PROPERTIES C_EXTENSIONS ON)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(enet PRIVATE -Werror=implicit-function-declaration)
+        endif()
+        add_library(henka_enet ALIAS enet)
+    else()
+        add_library(henka_enet STATIC
+            ${enet_SOURCE_DIR}/callbacks.c
+            ${enet_SOURCE_DIR}/compress.c
+            ${enet_SOURCE_DIR}/host.c
+            ${enet_SOURCE_DIR}/list.c
+            ${enet_SOURCE_DIR}/packet.c
+            ${enet_SOURCE_DIR}/peer.c
+            ${enet_SOURCE_DIR}/protocol.c
+            ${enet_SOURCE_DIR}/unix.c
+            ${enet_SOURCE_DIR}/win32.c
+        )
+        target_include_directories(henka_enet PRIVATE ${enet_SOURCE_DIR}/include)
+        if(WIN32)
+            target_link_libraries(henka_enet PRIVATE winmm ws2_32)
+        endif()
     endif()
 endif()
 
