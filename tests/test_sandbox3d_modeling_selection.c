@@ -82,8 +82,36 @@ static void test_numeric_uv_fields(void)
     HENKA_TEST_ASSERT(v.scale.x == -2 && v.pivot.y == 4);
 }
 
+static void test_paint_octants(void)
+{
+    /* A 3:1 slope has no midpoint ties. Check every texel against nearest
+       integer interpolation, independently of the incremental rasterizer. */
+    for (int axis = 0; axis < 2; ++axis)
+    for (int sx = -1; sx <= 1; sx += 2)
+    for (int sy = -1; sy <= 1; sy += 2)
+    {
+        sandbox3d_tile actual = {0}, expected = {0};
+        const int x = sx > 0 ? 0 : 63;
+        const int y = sy > 0 ? 0 : 63;
+        const int u = x + sx * (axis ? 21 : 63);
+        const int v = y + sy * (axis ? 63 : 21);
+        for (int i = 0; i <= 63; ++i)
+        {
+            const int j = (i + 1) / 3;
+            expected.pixel[y + sy * (axis ? i : j)][x + sx * (axis ? j : i)] = 9;
+        }
+        HENKA_TEST_ASSERT(sandbox3d_paint_line(&actual, x, y, u, v, 9));
+        HENKA_TEST_ASSERT(!sandbox3d_paint_line(&actual, x, y, u, -1, 0));
+        HENKA_TEST_ASSERT(memcmp(&actual, &expected, sizeof(actual)) == 0);
+        HENKA_TEST_ASSERT(sandbox3d_paint_line(&actual, u, v, x, y, 0));
+        memset(&expected, 0, sizeof(expected));
+        HENKA_TEST_ASSERT(memcmp(&actual, &expected, sizeof(actual)) == 0);
+    }
+}
+
 void henka_test_sandbox3d_modeling_selection(void)
 {
+    test_paint_octants();
     test_numeric_uv_fields();
     sandbox3d_sculpt_capture stroke={0};
     stroke.active=true;
@@ -116,6 +144,17 @@ void henka_test_sandbox3d_modeling_selection(void)
     loaded.pixel[0][0]=7;
     HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded,settings)==HENKA_ERROR_ASSET_SOURCE);
     HENKA_TEST_ASSERT(loaded.pixel[0][0]==7);
+    const sandbox3d_tile before = loaded;
+    char damaged[SANDBOX3D_TILE + 1];
+    memset(damaged, 'f', SANDBOX3D_TILE);
+    damaged[SANDBOX3D_TILE - 1] = 'g';
+    damaged[SANDBOX3D_TILE] = 0;
+    HENKA_TEST_ASSERT(henka_settings_set_string(settings, "paint64.row63", damaged) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded, settings) == HENKA_ERROR_ASSET_SOURCE);
+    HENKA_TEST_ASSERT(memcmp(&loaded, &before, sizeof(before)) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_tile_write(&tile.image, settings) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded, settings) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&loaded, &tile.image, sizeof(loaded)) == 0);
     henka_settings_destroy(settings);
     test_uv_drag();
     sandbox3d_modeling_selection_session session;
