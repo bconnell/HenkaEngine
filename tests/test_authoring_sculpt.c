@@ -1,5 +1,7 @@
 #include <henka/authoring_sculpt.h>
 
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,7 +177,49 @@ static bool test_sparse_reserve_invariance(void)
     return true;
 }
 
+/* Inject failure at each successive allocation until the same two-dab edit
+ * succeeds. Every retry reads the same source mesh and stable handles. */
+static bool test_sculpt_allocation_recovery(void)
+{
+    const size_t initial=henka_memory_get_allocation_count();
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[5];
+    CHECK(create_fan(&mesh,ids));
+    const size_t live=henka_memory_get_allocation_count();
+    const henka_authoring_sculpt_dab path[]={
+        {HENKA_AUTHORING_SCULPT_GRAB,{0,0,0},0.25f,1,{0,0,0.125f},false},
+        {HENKA_AUTHORING_SCULPT_GRAB,{1,1,0},0.25f,1,{0,0,0.25f},false}};
+    size_t budget=0;
+    for (;;)
+    {
+        henka_authoring_sculpt_report report={1,1};
+        henka_memory_test_fail_after(budget);
+        const henka_result result=henka_authoring_mesh_sculpt_stroke(mesh,path,2,&report);
+        henka_memory_test_disable_failures();
+        CHECK(henka_authoring_mesh_validate(mesh));
+        CHECK(henka_memory_get_allocation_count()==live);
+        for (size_t i=0;i<5;++i)
+        {
+            const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,ids[i]);
+            CHECK(v && v->material_region==7 && v->uv.x==0.25f && v->uv.y==0.75f);
+            const float height=i==0?0.125f:(i==3?0.25f:0.0f);
+            CHECK(v->position.z==(result==HENKA_SUCCESS?height:0.0f));
+        }
+        if (result==HENKA_SUCCESS)
+        {
+            CHECK(budget>0 && report.applied_dabs==2 && report.changed_vertices==2);
+            break;
+        }
+        CHECK(result==HENKA_ERROR_OUT_OF_MEMORY);
+        CHECK(report.applied_dabs==0 && report.changed_vertices==0);
+        ++budget;
+    }
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==initial);
+    return true;
+}
+
 int main(void)
 {
-    return test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
 }
