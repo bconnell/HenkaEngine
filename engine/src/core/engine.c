@@ -280,6 +280,7 @@ static void henka_engine_initialize_action_bindings(henka_engine* engine)
     engine->action_key_bindings[HENKA_INPUT_ACTION_MOVE_RIGHT][0] = HENKA_KEY_D;
     engine->action_key_bindings[HENKA_INPUT_ACTION_MOVE_UP][0] = HENKA_KEY_E;
     engine->action_key_bindings[HENKA_INPUT_ACTION_MOVE_DOWN][0] = HENKA_KEY_Q;
+    engine->action_key_bindings[HENKA_INPUT_ACTION_INTERACT][0] = HENKA_KEY_F;
     engine->action_key_bindings[HENKA_INPUT_ACTION_OPEN_PANELS][0] = HENKA_KEY_F4;
     engine->action_key_bindings[HENKA_INPUT_ACTION_CHANGE_LAYOUT][0] = HENKA_KEY_F5;
     engine->action_key_bindings[HENKA_INPUT_ACTION_TOGGLE_MOUSE_CAPTURE][0] = HENKA_KEY_TAB;

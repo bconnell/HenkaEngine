@@ -105,6 +105,24 @@ henka_result sandbox3d_play_session_set_input_context(
     sandbox3d_play_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* One targeted game interaction. Camera-only observers explicitly use an
+ * invalid actor ID (zero), never an invented player entity. When an actor is
+ * supplied, eligibility uses that actor's live world position and excludes
+ * its own bounds. The result contains only a validated available target. */
+typedef struct sandbox3d_play_interaction_target
+{
+    henka_interaction_result result;
+    henka_scene_document_id document_id;
+    henka_entity runtime_entity;
+} sandbox3d_play_interaction_target;
+henka_result sandbox3d_play_session_query_interaction(
+    const sandbox3d_play_session* session, henka_ray ray,
+    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+/* Dispatch one explicit press command to only the resolved Play target.
+ * No eligible target is a successful no-op. No dispatch outside Running. */
+henka_result sandbox3d_play_session_interact(
+    sandbox3d_play_session* session, henka_ray ray,
+    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
 /* Installs or replaces one bounded runtime controller override while stopped.
  * The document ID must resolve to a live bridge binding. When no override is
  * installed, Play consumes the value-owned controller configuration authored

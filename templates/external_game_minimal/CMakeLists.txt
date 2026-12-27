@@ -30,6 +30,8 @@ add_subdirectory("${HENKA_ENGINE_DIR}" "${CMAKE_BINARY_DIR}/henka-engine")
 
 add_executable(external_game_minimal
     src/main.c
+    src/native_interaction_workflow.c
+    src/native_rig_render_workflow.c
 )
 
 # Give both single- and multi-config generators one explicit runtime directory
