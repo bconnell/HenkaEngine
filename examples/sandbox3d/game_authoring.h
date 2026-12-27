@@ -196,8 +196,16 @@ henka_result sandbox3d_game_authoring_get_object_for_entity(
     henka_entity entity,
     henka_scene_document_id* out_document_id,
     henka_scene_document_object* out_object);
+/* Enumerates canonical authored records and their live generation-checked
+ * entities in document order; editor-only runtime helpers are not records.
+ * The object output is unchanged on error and entity is invalidated. */
+henka_result sandbox3d_game_authoring_get_object_at(
+    const sandbox3d_game_authoring* authoring,size_t index,
+    henka_entity* out_entity,henka_scene_document_object* out_object);
 size_t sandbox3d_game_authoring_get_object_count(
     const sandbox3d_game_authoring* authoring);
+/* True only for an explicitly authored camera, not a runtime fallback. */
+bool sandbox3d_game_authoring_has_authored_camera(const sandbox3d_game_authoring* authoring);
 /* Scene identity is canonical Scene Document metadata, separate from entity
  * names. Renames participate in the coordinator's bounded undo/redo history. */
 henka_result sandbox3d_game_authoring_get_scene_name(

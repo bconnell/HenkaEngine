@@ -4508,12 +4508,40 @@ henka_result sandbox3d_game_authoring_get_object_for_entity(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_game_authoring_get_object_at(
+    const sandbox3d_game_authoring* authoring,size_t index,
+    henka_entity* out_entity,henka_scene_document_object* out_object)
+{
+    henka_scene_document_object object;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    uint32_t flags=0U;
+    if (out_entity) *out_entity=HENKA_INVALID_ENTITY;
+    if (!authoring || !authoring->document || !out_entity || !out_object)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_scene_document_get_object_at(authoring->document,index,&object);
+    if (r==HENKA_SUCCESS) r=sandbox3d_game_authoring_get_entity_for_document_id(authoring,object.id,&entity);
+    if (r==HENKA_SUCCESS) r=henka_scene_get_entity_flags(authoring->scene,entity,&flags);
+    if (r==HENKA_SUCCESS && (flags&HENKA_SCENE_ENTITY_FLAG_HELPER)!=0U)
+        r=HENKA_ERROR_INVALID_STATE;
+    if (r==HENKA_SUCCESS)
+    {
+        *out_entity=entity;
+        *out_object=object;
+    }
+    return r;
+}
+
 size_t sandbox3d_game_authoring_get_object_count(
     const sandbox3d_game_authoring* authoring)
 {
     return authoring == NULL || authoring->document == NULL
         ? 0U
         : henka_scene_document_get_object_count(authoring->document);
+}
+
+bool sandbox3d_game_authoring_has_authored_camera(const sandbox3d_game_authoring* authoring)
+{
+    return authoring && authoring->document && henka_scene_document_has_camera(authoring->document);
 }
 
 henka_result sandbox3d_game_authoring_get_scene_name(

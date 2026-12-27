@@ -6147,14 +6147,20 @@ static henka_result sandbox3d_replace_scene_document(
         candidate_gizmo_state->physics.world=candidate_physics;
         memset(candidate_gizmo_state->physics.authoring_bindings,0,
             sizeof(candidate_gizmo_state->physics.authoring_bindings));
-        const size_t entity_count=henka_scene_get_entity_count(candidate_scene);
-        for (size_t native_index=0;native_index<entity_count && result==HENKA_SUCCESS;++native_index)
+        /* The candidate now also owns renderer/editor gizmo helpers. These
+         * are not authored objects. Enumerate persistent records via the
+         * coordinator rather than guessing ownership from runtime ordinals. */
+        const size_t authored_count=sandbox3d_game_authoring_get_object_count(candidate_authoring);
+        for (size_t native_index=0;native_index<authored_count && result==HENKA_SUCCESS;++native_index)
         {
-            const henka_entity entity=henka_scene_get_entity_at_index(candidate_scene,native_index);
-            henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+            henka_entity entity=HENKA_INVALID_ENTITY;
             henka_scene_document_object saved_object;
-            result=sandbox3d_game_authoring_get_object_for_entity(candidate_authoring,entity,&id,&saved_object);
-            if (result!=HENKA_SUCCESS) break;
+            result=sandbox3d_game_authoring_get_object_at(candidate_authoring,native_index,&entity,&saved_object);
+            if (result!=HENKA_SUCCESS)
+            {
+                HENKA_LOG_ERROR("Native scene restore authored binding lookup failed: ordinal=%zu result=%s",native_index,henka_result_to_string(result));
+                break;
+            }
             if (saved_object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH) continue;
             if (candidate_native_count==SANDBOX3D_MAX_AUTHORING_OBJECTS)
             {result=HENKA_ERROR_LIMIT;break;}
@@ -17987,6 +17993,7 @@ static henka_result sandbox3d_mcp_observe(
     sandbox3d_mcp_json_writer writer;
     henka_action_scene_summary summary;
     henka_viewport viewport;
+    henka_camera scene_camera;
     int framebuffer_width;
     int framebuffer_height;
     size_t scene_index;
@@ -18000,6 +18007,8 @@ static henka_result sandbox3d_mcp_observe(
     if (state == NULL || state->scene == NULL || state->actions == NULL ||
         state->game_authoring == NULL || state->engine == NULL ||
         henka_action_get_scene_summary(state->actions, &summary) != HENKA_SUCCESS ||
+        henka_scene_get_camera(state->scene,&scene_camera)!=HENKA_SUCCESS ||
+        !henka_camera_is_valid(&scene_camera) ||
         henka_engine_get_framebuffer_size(
             state->engine, &framebuffer_width, &framebuffer_height) != HENKA_SUCCESS ||
         henka_engine_get_scene_viewport(state->engine, &viewport) != HENKA_SUCCESS)
@@ -18021,7 +18030,10 @@ static henka_result sandbox3d_mcp_observe(
             &writer,
             henka_viewport_shading_mode_get_setting_value(
                 henka_engine_get_viewport_shading_mode(state->engine))) ||
-        !sandbox3d_mcp_json_append(&writer, ",\"selected_runtime_entity\":"))
+        !sandbox3d_mcp_json_append(&writer,
+            ",\"camera\":{\"x\":%.9g,\"y\":%.9g,\"z\":%.9g,\"yaw\":%.9g,\"pitch\":%.9g,\"roll\":%.9g},\"selected_runtime_entity\":",
+            (double)scene_camera.position.x,(double)scene_camera.position.y,(double)scene_camera.position.z,
+            (double)scene_camera.yaw_radians,(double)scene_camera.pitch_radians,(double)scene_camera.roll_radians))
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -49013,7 +49025,16 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
     {
         const henka_result startup_result=sandbox3d_replace_scene_document(engine,state,state->native_startup_scene_path);
         if (startup_result!=HENKA_SUCCESS)
-            sandbox3d_set_status(state,true,"Saved native startup scene could not be restored; default scene retained.");
+        {
+            HENKA_LOG_ERROR("Saved native startup scene restore failed: %s",henka_result_to_string(startup_result));
+            sandbox3d_set_statusf(state,true,false,"Saved native startup scene could not be restored: %s. Default scene retained.",henka_result_to_string(startup_result));
+        }
+        else if (sandbox3d_game_authoring_has_authored_camera(state->game_authoring))
+        {
+            /* First-frame fallback framing is for scenes without a camera.
+             * An explicitly saved camera is already restored by the bridge. */
+            state->startup_frame_pending=false;
+        }
         state->native_startup_scene_path[0]='\0';
     }
     sandbox3d_print_help(state);
@@ -53503,10 +53524,9 @@ int main(int argc, char** argv)
             return 2;
         }
         config.user_data_base_path = automation_user_data_base_path;
-        fprintf(
-            stdout,
-            "HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated\n");
-        fflush(stdout);
+        FILE* diagnostic_stream=mcp_stdio?stderr:stdout;
+        fprintf(diagnostic_stream,"HENKA_AUTOMATION_DIAGNOSTIC user_data_base_path=isolated\n");
+        fflush(diagnostic_stream);
     }
     else
     {

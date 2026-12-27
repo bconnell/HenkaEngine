@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$SandboxPath,
     [string]$CandidateIdentity = "mcp-local-smoke",
+    [string]$NativeMarketFixtureExecutable,
     [ValidateRange(5, 300)]
     [int]$HardTimeoutSeconds = 45
 )
@@ -39,6 +40,8 @@ $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $failure = $null
 $stderr_task = $null
 $stderr_text = ""
+$started = $false
+$marketRoot = $null
 
 function Get-RemainingMilliseconds
 {
@@ -110,6 +113,21 @@ function Assert-McpSuccess($response, [int]$expected_id, [string]$label)
 
 try
 {
+    if (-not [string]::IsNullOrWhiteSpace($NativeMarketFixtureExecutable)) {
+        $fixture = (Resolve-Path -LiteralPath $NativeMarketFixtureExecutable).Path
+        $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
+        $marketRoot = New-HenkaTemporaryDirectory -RepositoryRoot $repoRoot -Purpose "mcp-kiln-court"
+        $marketProject = Join-Path $marketRoot "project"
+        Invoke-HenkaNative -FilePath $fixture -Arguments @('--retain-market',$marketProject) `
+            -WorkingDirectory $marketRoot -Label 'Generate owned native market fixture' -TimeoutMilliseconds 15000
+        $eventPath = Join-Path $marketRoot "events.txt"
+        [IO.File]::WriteAllBytes($eventPath,[byte[]]@())
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_OWNED'] = '1'
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_FILE'] = $eventPath
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_USER_DATA_BASE_PATH'] = $marketProject
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '0'
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_START_HIDDEN'] = '1'
+    }
     $started = $process.Start()
     if (-not $started)
     {
@@ -166,6 +184,28 @@ try
         throw "henka.observe did not expose a real default scene object."
     }
     $first_object = @($observe_state.objects)[0]
+    if ($null -ne $marketRoot) {
+        $marketObjects = @($observe_state.objects)
+        $expected = @('Courtyard','West display','East display','Cobalt pot','Celadon bowl','Ochre pot',
+            'Clay planter','Salt bowl','Sunshade mast','Sunshade','Cash desk','Card reader',
+            'Courtyard pine','Pine crown','Entry marker')
+        if ([int]$observe_state.object_count -ne $expected.Count -or $marketObjects.Count -ne $expected.Count) {
+            throw "Native market scene did not open with exactly 15 authored records."
+        }
+        foreach ($name in $expected) {
+            $matching = @($marketObjects | Where-Object { $_.name -ceq $name })
+            if ($matching.Count -ne 1 -or $null -eq $matching[0].authoring -or
+                    [int]$matching[0].authoring.topology.faces -lt 1) {
+                throw "Native market object missing or not independently editable: $name"
+            }
+        }
+        if ($null -eq $observe_state.camera -or [Math]::Abs([double]$observe_state.camera.x - 9.0) -gt 0.0001 -or
+            [Math]::Abs([double]$observe_state.camera.y - 7.0) -gt 0.0001 -or
+            [Math]::Abs([double]$observe_state.camera.z - 10.0) -gt 0.0001) {
+            throw "Native market startup discarded the explicitly saved camera pose."
+        }
+        $first_object = $marketObjects | Where-Object { $_.name -ceq 'Cobalt pot' } | Select-Object -First 1
+    }
     $document_id = [UInt64]$first_object.document_id
     if ($document_id -eq 0)
     {
@@ -331,7 +371,7 @@ finally
 {
     if ($null -ne $process)
     {
-        if (-not $process.HasExited)
+        if ($started -and -not $process.HasExited)
         {
             try { $process.StandardInput.Close() } catch {}
             if (-not $process.WaitForExit(2000))
@@ -345,6 +385,9 @@ finally
             $stderr_text = $stderr_task.Result
         }
         $process.Dispose()
+    }
+    if ($null -ne $marketRoot -and (Test-Path -LiteralPath $marketRoot -PathType Container)) {
+        Remove-Item -LiteralPath $marketRoot -Recurse -Force
     }
 }
 

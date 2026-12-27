@@ -62,7 +62,7 @@ Reads authoritative live state, including:
 
 - render revision;
 - framebuffer and scene-viewport dimensions;
-- active shading mode;
+- active shading mode and authoritative runtime camera position/orientation;
 - persistent Scene Document IDs and live runtime entities;
 - object names, visibility, and selection state;
 - authoring geometry revision, selection mode, selected-component count, and

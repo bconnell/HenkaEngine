@@ -189,7 +189,7 @@ static void market_check_offsets(henka_scene* scene,const market_part* parts,
     }
 }
 
-static void verify_market(const char* root)
+static void verify_market(const char* root,bool retain)
 {
     static const market_part parts[]={
         {"Courtyard",-1,COURT_SLAB,{0,-0.1f,0},{12,0.2f,10},0xb4a490,NULL},
@@ -217,6 +217,10 @@ static void verify_market(const char* root)
     assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
     assert(henka_scene_document_create(&reopened)==HENKA_SUCCESS);
     assert(henka_scene_document_set_name(doc,"Kiln Court")==HENKA_SUCCESS);
+    henka_camera camera=henka_camera_create_perspective(1.04719755f,16.0f/9.0f,0.05f,100.0f);
+    camera.position=(henka_vec3){9,7,10};
+    assert(henka_camera_look_at(&camera,(henka_vec3){0,0.8f,0}));
+    assert(henka_scene_document_set_camera(doc,&camera)==HENKA_SUCCESS);
     assert(henka_settings_create(&manifest)==HENKA_SUCCESS);
     assert(henka_settings_set_int(manifest,"schema_version",1)==HENKA_SUCCESS);
     assert(henka_settings_set_string(manifest,"startup_scene","court.hscene")==HENKA_SUCCESS);
@@ -334,13 +338,13 @@ static void verify_market(const char* root)
     for (size_t i=0;i<part_count;++i)
     {
         assert(henka_authoring_mesh_matches_file(meshes[i],paths[i],&same)==HENKA_SUCCESS && same);
-        assert(remove(paths[i])==0);
+        if (!retain) assert(remove(paths[i])==0);
         henka_free(paths[i]);
         henka_authoring_mesh_destroy(meshes[i]);
     }
     char path[256];
-    assert(snprintf(path,sizeof(path),"%s/court.hscene",root)>0 && remove(path)==0);
-    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0 && remove(path)==0);
+    if (!retain) assert(snprintf(path,sizeof(path),"%s/court.hscene",root)>0 && remove(path)==0);
+    if (!retain) assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0 && remove(path)==0);
     henka_scene_document_destroy(changed);
     henka_scene_document_destroy(reopened);
     henka_scene_document_destroy(published);
@@ -350,8 +354,17 @@ static void verify_market(const char* root)
     puts("Kiln Court native scene round trip PASS");
 }
 
-int main(void)
+int main(int argc,char** argv)
 {
+    /* Test-only explicit export into a new caller-owned directory. Never
+     * replace an existing project when generating the public fixture. */
+    if (argc==3 && strcmp(argv[1],"--retain-market")==0)
+    {
+        if (CREATE_DIRECTORY(argv[2])!=0) return 1;
+        verify_market(argv[2],true);
+        return 0;
+    }
+    if (argc!=1) return 1;
     const size_t baseline=henka_memory_get_allocation_count();
     char root[96];
     unsigned int attempt=0;
@@ -361,7 +374,7 @@ int main(void)
         if (CREATE_DIRECTORY(root)==0) break;
     }
     assert(attempt<128U);
-    verify_market(root);
+    verify_market(root,false);
     henka_scene_document *input=NULL,*saved=NULL,*disk=NULL,*next=NULL;
     henka_settings* manifest=NULL;
     henka_authoring_mesh *box=NULL,*plane=NULL;
