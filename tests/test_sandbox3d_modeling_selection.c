@@ -1,4 +1,5 @@
 #include "test_suite.h"
+#include "../engine/src/core/memory_internal.h"
 #include "../examples/sandbox3d/uv_paint.h"
 #include "../examples/sandbox3d/sculpt_capture.h"
 #include "../examples/sandbox3d/uv_drag.h"
@@ -109,8 +110,59 @@ static void test_paint_octants(void)
     }
 }
 
+static void test_paint_transactions(void)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    sandbox3d_paint paint = {0};
+    sandbox3d_tile first = {0}, second = {0}, third = {0};
+    first.pixel[63][63] = 15;
+    for (unsigned y = 0; y < 64; ++y)
+        for (unsigned x = 0; x < 64; ++x)
+            second.pixel[y][x] = (unsigned char)((x + y) % 16);
+    third.pixel[0][0] = 1;
+    HENKA_TEST_ASSERT(!sandbox3d_paint_move_history(&paint, true));
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint, &first) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint, &second) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, true));
+    HENKA_TEST_ASSERT(memcmp(&paint.image, &first, sizeof(first)) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint, &first) == HENKA_SUCCESS);
+    henka_memory_test_fail_after(0);
+    const henka_result failed = sandbox3d_paint_commit(&paint, &third);
+    const bool redo = sandbox3d_paint_move_history(&paint, false);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed == HENKA_ERROR_OUT_OF_MEMORY && redo);
+    HENKA_TEST_ASSERT(memcmp(&paint.image, &second, sizeof(second)) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, true));
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, true));
+    const sandbox3d_tile blank = {0};
+    HENKA_TEST_ASSERT(memcmp(&paint.image, &blank, sizeof(blank)) == 0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, false));
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint, &third) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_paint_move_history(&paint, false));
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, true));
+    HENKA_TEST_ASSERT(memcmp(&paint.image, &first, sizeof(first)) == 0);
+    third.pixel[63][63] = 16;
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint, &third) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(sandbox3d_tile_export(&third, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint, false));
+    HENKA_TEST_ASSERT(paint.image.pixel[0][0] == 1 && paint.image.pixel[63][63] == 0);
+    sandbox3d_paint_clear_history(&paint);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
 void henka_test_sandbox3d_modeling_selection(void)
 {
+    test_paint_transactions();
+    sandbox3d_tile bucket = {0};
+    HENKA_TEST_ASSERT(!sandbox3d_paint_fill(&bucket, 64, 0, 1));
+    HENKA_TEST_ASSERT(!sandbox3d_paint_fill(&bucket, 0, 0, 16));
+    HENKA_TEST_ASSERT(sandbox3d_paint_fill(&bucket, 63, 63, 12));
+    HENKA_TEST_ASSERT(sandbox3d_paint_line(&bucket, 0, 0, 63, 63, 5));
+    HENKA_TEST_ASSERT(sandbox3d_paint_fill(&bucket, 0, 63, 0));
+    HENKA_TEST_ASSERT(sandbox3d_paint_fill(&bucket, 0, 63, 0));
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            HENKA_TEST_ASSERT(bucket.pixel[y][x] == (x == y ? 5 : x < y ? 0 : 12));
     test_paint_octants();
     test_numeric_uv_fields();
     sandbox3d_sculpt_capture stroke={0};
@@ -130,10 +182,14 @@ void henka_test_sandbox3d_modeling_selection(void)
         HENKA_TEST_ASSERT(tile.image.pixel[k][63-k]==15);
     HENKA_TEST_ASSERT(!sandbox3d_paint_line(&tile.image,0,0,64,0,1));
     HENKA_TEST_ASSERT(!sandbox3d_paint_line(&tile.image,0,0,1,1,16));
-    tile.history=true;
-    sandbox3d_paint_swap(&tile);
+    const sandbox3d_tile diagonal = tile.image;
+    memset(&tile.image, 0, sizeof(tile.image));
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&tile, &diagonal) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&tile, true));
     HENKA_TEST_ASSERT(tile.image.pixel[0][63]==0);
-    sandbox3d_paint_swap(&tile);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&tile, false));
+    HENKA_TEST_ASSERT(memcmp(&tile.image, &diagonal, sizeof(diagonal)) == 0);
+    sandbox3d_paint_clear_history(&tile);
     henka_settings* settings=NULL;
     HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_tile_write(&tile.image,settings)==HENKA_SUCCESS);

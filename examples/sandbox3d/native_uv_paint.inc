@@ -7,25 +7,37 @@ static henka_vec4 sandbox3d_ink_color(unsigned ink)
 static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewport)
 {
     henka_ui_rect row;
-    if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
-        sandbox3d_model_button(state,"uv_paint_mode",row,state->painting?"Paint 64: On":"Paint 64: Off"))
+    sandbox3d_paint* paint=sandbox3d_authoring_paint(state->authoring_object);
+    if (sandbox3d_details_flow_next_row(state, viewport, 28, 1, &row))
     {
-        state->painting=!state->painting;
-        state->paint_drag.captured=state->uv_drag.captured=false;
-        if (!state->ink) state->ink=2;
+        const float width = (row.width - 4) * 0.5f;
+        if (sandbox3d_model_button(state, "uv_paint_mode",
+            (henka_ui_rect){row.x,row.y,width,24}, state->painting ? "Paint: On" : "Paint: Off"))
+        {
+            state->painting = !state->painting;
+            state->paint_drag.captured = state->uv_drag.captured = false;
+            if (!state->ink) state->ink = 2;
+        }
+        if (state->painting && sandbox3d_model_button(state, "uv_fill",
+            (henka_ui_rect){row.x+width+4,row.y,width,24}, paint->fill_mode ? "Tool: Fill" : "Tool: Brush"))
+        {
+            state->paint_drag.captured = false;
+            paint->fill_mode = !paint->fill_mode;
+        }
     }
     if (!state->painting) return;
-    sandbox3d_paint* paint=sandbox3d_authoring_paint(state->authoring_object);
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
-        const float w=(row.width-8)/3;
+        const float w=(row.width-12)/4;
         if (sandbox3d_model_button(state,"uv_ink",(henka_ui_rect){row.x,row.y,w,24},
             state->ink?"Ink":"Erase")) state->ink=(state->ink+1U)%16U;
         if (state->ink) (void)henka_ui_overlay_rect(state->ui,
             (henka_ui_rect){row.x+w-12,row.y+6,10,12},sandbox3d_ink_color(state->ink));
-        if (sandbox3d_model_button(state,"uv_undo",(henka_ui_rect){row.x+w+4,row.y,w,24},"Undo/Redo"))
-            sandbox3d_paint_swap(paint);
-        if (sandbox3d_model_button(state,"uv_tga",(henka_ui_rect){row.x+2*w+8,row.y,w,24},"TGA"))
+        if (sandbox3d_model_button(state,"uv_undo",(henka_ui_rect){row.x+w+4,row.y,w,24},"Undo"))
+            (void)sandbox3d_paint_move_history(paint,true);
+        if (sandbox3d_model_button(state,"uv_redo",(henka_ui_rect){row.x+2*w+8,row.y,w,24},"Redo"))
+            (void)sandbox3d_paint_move_history(paint,false);
+        if (sandbox3d_model_button(state,"uv_tga",(henka_ui_rect){row.x+3*w+12,row.y,w,24},"TGA"))
         {
             char* path=NULL;
             henka_result r=sandbox3d_resolve_authoring_geometry_path(state->engine,state,
@@ -46,7 +58,7 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
     const sandbox3d_uv_drag now={.frame=henka_engine_get_frame_index(state->engine),
         .owner=sandbox3d_authoring_object_get_entity(state->authoring_object),
         .revision=sandbox3d_authoring_object_get_geometry_revision(state->authoring_object),
-        .mode=state->ink,.hit=0,.rect=rect,.start=mouse};
+        .mode=state->ink + (paint->fill_mode ? 16U : 0U),.hit=0,.rect=rect,.start=mouse};
     henka_vec2 unused;
     const sandbox3d_uv_gesture g=sandbox3d_uv_drag_step(drag,now,interaction,
         inside && !henka_input_was_key_pressed(state->engine,HENKA_KEY_ESCAPE),&unused);
@@ -63,7 +75,11 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
             state->paint_x=x;
             state->paint_y=y;
         }
-        if (!sandbox3d_paint_line(&state->paint_candidate,state->paint_x,state->paint_y,x,y,state->ink))
+        /* Fill stays anchored to the pressed texel even if release crosses a boundary. */
+        const bool valid = paint->fill_mode
+            ? (!interaction.pressed || sandbox3d_paint_fill(&state->paint_candidate, x, y, state->ink))
+            : sandbox3d_paint_line(&state->paint_candidate,state->paint_x,state->paint_y,x,y,state->ink);
+        if (!valid)
         {drag->captured=false;return false;}
         state->paint_x=x;
         state->paint_y=y;
@@ -81,11 +97,11 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
         {drag->captured=false;return false;}
         x=end;
     }
-    if (commit && memcmp(view,&paint->image,sizeof(*view))!=0)
+    if (commit)
     {
-        paint->previous=paint->image;
-        paint->image=*view;
-        paint->history=true;
+        const henka_result result = sandbox3d_paint_commit(paint, view);
+        if (result != HENKA_SUCCESS)
+            sandbox3d_set_statusf(state, true, false, "Stroke discarded: %s", henka_result_to_string(result));
     }
     return true;
 }

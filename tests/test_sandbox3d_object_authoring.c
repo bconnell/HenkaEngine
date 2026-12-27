@@ -7507,7 +7507,8 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(remove(manifest_snapshot)==0);
     HENKA_TEST_ASSERT(remove(source_snapshot)==0);
-    sandbox3d_authoring_paint(object)->image.pixel[12][21]=0;
+    sandbox3d_tile empty_tile = {0};
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(sandbox3d_authoring_paint(object), &empty_tile) == HENKA_SUCCESS);
     saved_recipe.count=0;
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
     project_transform.position.x = 42.0f;
@@ -7516,6 +7517,9 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
         object, "build/test_tmp/authoring_project.henka") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_modifier_recipe(object,&saved_recipe)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21]==4);
+    HENKA_TEST_ASSERT(!sandbox3d_paint_move_history(sandbox3d_authoring_paint(object), true));
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(sandbox3d_authoring_paint(object), &empty_tile) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(sandbox3d_authoring_paint(object), true));
     HENKA_TEST_ASSERT(saved_recipe.count==1 && saved_recipe.items[0].type==HENKA_AUTHORING_MODIFIER_REFINE &&
         saved_recipe.items[0].amount==0.125f);
     henka_settings* project_settings=NULL;
@@ -7526,6 +7530,9 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
     HENKA_TEST_ASSERT(henka_settings_save_file(project_settings,fixture)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(object,fixture)==HENKA_ERROR_ASSET_SOURCE);
     HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21]==4);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(sandbox3d_authoring_paint(object), false));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_paint(object)->image.pixel[12][21] == 0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(sandbox3d_authoring_paint(object), true));
     HENKA_TEST_ASSERT(henka_settings_load_file(project_settings,manifest)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_set_string(project_settings,"project.source_path",
         "build/test_tmp/authoring_project_missing_source_regression.hams")==HENKA_SUCCESS);

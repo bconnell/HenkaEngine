@@ -292,8 +292,20 @@ $painted = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($painted.Paint -eq $canvas.Paint) { throw 'No committed paint.' }
 Assert-ModelSource $painted $stroke.View
 Save-ModelFrame 'paint'
+$null = Invoke-ModelControl uv_fill
+$fillCanvas = Find-ModelControl atlas_canvas
+$fillRect = $fillCanvas.Controls['atlas_canvas']
+Send-HenkaAutomationClick -EventPath $automationInputPath -X ($fillRect.X+$fillRect.W/4) -Y ($fillRect.Y-$fillRect.H/4)
+$filled = Read-ModelFrame -After (Read-ModelFrame).Frame
+if ($filled.Paint -eq $painted.Paint) { throw 'Region fill did not commit.' }
+Assert-ModelSource $filled $stroke.View
+Save-ModelFrame 'region-fill'
+if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Fill undo failed.' }
 if ((Invoke-ModelControl uv_undo).Paint -ne $canvas.Paint) { throw 'Texture undo failed.' }
-if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Texture redo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Texture redo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $filled.Paint) { throw 'Fill redo failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Export image mismatch.' }
+$null = Invoke-ModelControl uv_fill
 $null = Invoke-ModelControl uv_tga
 $null = Invoke-ModelControl native_uv_atlas_expand
 Write-Host '[pass] UV rotate preview and cancellation, texture drag and history.'

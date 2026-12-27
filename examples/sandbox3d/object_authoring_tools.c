@@ -2668,6 +2668,7 @@ void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object)
     sandbox3d_authoring_clear_component_selection_history(object);
     henka_free(object->component_selection_history);
     henka_free(object->selection_history);
+    sandbox3d_paint_clear_history(&object->paint);
     henka_free(object->source_path);
     henka_free(object);
 }
@@ -9890,7 +9891,8 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
         object->source_path = source_path_copy;
         source_path_copy = NULL;
         object->modifier_recipe=restored;
-        object->paint=(sandbox3d_paint){.image=texture};
+        sandbox3d_paint_clear_history(&object->paint);
+        object->paint.image = texture;
     }
     henka_authoring_mesh_destroy(candidate);
     henka_free(source_path_copy);
