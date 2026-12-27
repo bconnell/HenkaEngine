@@ -130,6 +130,50 @@ $ownerId = $original.Owner
 Write-Host "Initial $($original.Line)"
 Save-ModelFrame 'initial'
 $null = Invoke-ModelControl native_modifier_expand
+# A sheared cube has an improving diagonal on one of the two opposite
+# XY faces. All operations here go through the visible editor controls.
+function Select-ModelModifier([int]$Kind) {
+    $visited = @{}
+    $observed = Read-ModelFrame
+    while ($observed.Kind -ne $Kind) {
+        if ($visited.ContainsKey($observed.Kind)) { throw "Modifier $Kind unreachable." }
+        $visited[$observed.Kind] = $true
+        $observed = Invoke-ModelControl native_modifier_type
+    }
+}
+Select-ModelModifier 2
+$null = Invoke-ModelControl native_modifier_add
+Select-ModelModifier 6
+$setup = Invoke-ModelControl native_modifier_add
+if ($setup.Count -ne 2) { throw 'Missing shear or triangulation.' }
+$prepared = Invoke-ModelControl native_modifier_preview
+Assert-ModelPreview $prepared $original.Source
+$skewed = Invoke-ModelControl native_modifier_apply
+Assert-ModelSource $skewed $prepared.View
+$null = Invoke-ModelControl authoring_priority_mode_face
+$regionFaces = Invoke-ModelControl authoring_select_all_top
+if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection is incomplete.' }
+Select-ModelModifier 15
+$localPass = Invoke-ModelControl native_region_preview
+Assert-ModelPreview $localPass $skewed.Source
+$beforeParts = $skewed.Source.Split(',')
+$afterParts = $localPass.View.Split(',')
+for ($field=0; $field -lt 5; ++$field) {
+    if ($beforeParts[$field] -ne $afterParts[$field]) { throw 'Region changed counts or positions.' }
+}
+if ($beforeParts[5] -eq $afterParts[5]) { throw 'No diagonal replacement observed.' }
+Save-ModelFrame 'region-preview'
+Assert-ModelSource (Invoke-ModelControl native_region_cancel) $skewed.Source
+$repeatRegion = Invoke-ModelControl native_region_preview
+Assert-ModelPreview $repeatRegion $skewed.Source
+if ($repeatRegion.View -ne $localPass.View) { throw 'Region changed after cancellation.' }
+Assert-ModelSource (Invoke-ModelControl native_region_apply) $localPass.View
+Assert-ModelSource (Invoke-ModelControl authoring_undo) $skewed.Source
+Assert-ModelSource (Invoke-ModelControl authoring_redo) $localPass.View
+Assert-ModelSource (Invoke-ModelControl authoring_undo) $skewed.Source
+Assert-ModelSource (Invoke-ModelControl authoring_undo) $original.Source
+Write-Host '[pass] Selected face retopology preview, cancellation, application and history.'
+
 $stack = Invoke-ModelControl native_refine_smooth
 if ($stack.Count -ne 2) { throw 'Expected triangulation followed by Loop.' }
 $trial = Invoke-ModelControl native_modifier_preview

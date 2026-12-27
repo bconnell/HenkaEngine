@@ -1,6 +1,9 @@
 #include <henka/authoring_modeling.h>
 #include <henka/authoring_modifiers.h>
 #include <henka/authoring_topology.h>
+#include <henka/authoring_sculpt.h>
+#include <henka/memory.h>
+#include <time.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -826,8 +829,63 @@ static bool test_retopology_duplicate_diagonal(void)
     return true;
 }
 
+/* Exercise the same native stack and regional evaluator as the visible
+ * editor. Timings are observations, never a reason to skip geometry. */
+static bool test_modeling_workload(unsigned levels)
+{
+    size_t faces=12;
+    for (unsigned i=0;i<levels;++i) faces*=4;
+    const size_t edges=faces*3/2,vertices=faces/2+2;
+    const henka_authoring_mesh_desc desc={vertices,edges,faces,4};
+    henka_authoring_mesh *source=NULL,*mesh=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&desc,2,2,2,&source)==HENKA_SUCCESS);
+    const henka_authoring_modifier setup[]={
+        {.enabled=true,.type=HENKA_AUTHORING_MODIFIER_SHEAR,.amount=0.25f},
+        {.enabled=true,.type=HENKA_AUTHORING_MODIFIER_TRIANGULATE}};
+    CHECK(henka_authoring_modifier_stack_evaluate(source,setup,2,&mesh,NULL)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(source);
+    const henka_authoring_modifier refine={.enabled=true,.type=HENKA_AUTHORING_MODIFIER_LOOP};
+    for (unsigned i=0;i<levels;++i)
+    {
+        CHECK(henka_authoring_modifier_stack_evaluate(mesh,&refine,1,&out,NULL)==HENKA_SUCCESS);
+        henka_authoring_mesh_destroy(mesh);
+        mesh=out;
+        out=NULL;
+    }
+    CHECK(check_surface(mesh,vertices,edges,faces,0));
+    henka_authoring_face_id* ids=henka_calloc(faces,sizeof(*ids));
+    CHECK(ids!=NULL);
+    for (size_t i=0;i<faces;++i)
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&ids[i])==HENKA_SUCCESS);
+    const henka_authoring_modifier improve={.enabled=true,.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE};
+    size_t flips=0;
+    const clock_t begin=clock();
+    CHECK(henka_authoring_retopology_region_evaluate(mesh,&improve,ids,faces,&out,&flips)==HENKA_SUCCESS);
+    const clock_t evaluated=clock();
+    CHECK(flips>0 && check_surface(out,vertices,edges,faces,0));
+    henka_free(ids);
+    henka_authoring_sculpt_dab dabs[8]={0};
+    for (size_t i=0;i<8;++i)
+        dabs[i]=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_GRAB,
+            {-1.0f+0.25f*(float)i,-0.25f,1},0.45f,0.2f,{0,0,0.01f},false};
+    henka_authoring_sculpt_report report={0};
+    const clock_t start=clock();
+    CHECK(henka_authoring_mesh_sculpt_stroke(out,dabs,8,&report)==HENKA_SUCCESS);
+    const clock_t end=clock();
+    CHECK(report.applied_dabs==8 && check_surface(out,vertices,edges,faces,0));
+    if (levels) CHECK(report.changed_vertices>0);
+    CHECK(begin!=(clock_t)-1 && evaluated>=begin && start>=evaluated && end>=start);
+    printf("HENKA_MODEL_SAMPLE faces=%zu vertices=%zu flips=%zu changed=%zu retopo_ms=%.3f sculpt_ms=%.3f\n",
+        faces,vertices,flips,report.changed_vertices,1000.0*(double)(evaluated-begin)/CLOCKS_PER_SEC,
+        1000.0*(double)(end-start)/CLOCKS_PER_SEC);
+    henka_authoring_mesh_destroy(out);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_retopology_duplicate_diagonal() && test_retopology_fan() && test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
+    return test_modeling_workload(0) && test_modeling_workload(4) && test_modeling_workload(5) &&
+        test_retopology_duplicate_diagonal() && test_retopology_fan() && test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

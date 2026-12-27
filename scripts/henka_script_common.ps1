@@ -2583,7 +2583,25 @@ function Invoke-HenkaNativeCapture {
             -StderrPath $stderrPath `
             -CreateNoWindow
 
-        if (-not $capturedProcess.WaitForExit($TimeoutMilliseconds)) {
+        # Publish progress from the existing capture without executing test
+        # output as workflow commands. Keep the original absolute timeout.
+        $remaining = $TimeoutMilliseconds
+        if (!$Quiet -and $env:GITHUB_ACTIONS -eq 'true' -and
+            [IO.Path]::GetFileNameWithoutExtension($FilePath) -eq 'ctest') {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            while ($remaining -gt 15000) {
+                if ($capturedProcess.WaitForExit(15000)) { break }
+                $progress = Read-HenkaSharedText -Path $stdoutPath
+                $starts = [regex]::Matches($progress, '(?m)^\s*Start\s+(\d+):\s+([A-Za-z0-9_.-]+)')
+                if ($starts.Count) {
+                    $last = $starts[$starts.Count - 1]
+                    Write-Host ("CTest elapsed {0:N0}s, last started {1} {2}" -f
+                        $watch.Elapsed.TotalSeconds,$last.Groups[1].Value,$last.Groups[2].Value)
+                }
+                $remaining = [Math]::Max(0, $TimeoutMilliseconds - [int]$watch.ElapsedMilliseconds)
+            }
+        }
+        if (-not $capturedProcess.WaitForExit($remaining)) {
             Stop-HenkaProcessTree -ProcessId $capturedProcess.Process.Id
             # Wait for redirected async output callbacks to drain before
             # snapshotting timeout diagnostics. Without this bounded flush, a

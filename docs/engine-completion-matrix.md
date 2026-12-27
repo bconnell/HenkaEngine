@@ -513,3 +513,9 @@ A 125 pixel move over the test triangle produced only two dabs. Sampling the vis
 ### Sculpt frame admission
 
 With admission set to one dab in the viewport harness, a second frame previously discarded the gesture even when each frame contained one dab. The same case now passes with two accumulated dabs. A 256 frame regression reuses one sample slot, checks spacing across frames and still rejects excess work within each frame. GCC strict syntax, focused ASan/UBSan selection and object runs and both viewport harnesses passed. One held 125 pixel move again produced 13 dabs. The per-frame topology budget and full cancellation on overflow remain in effect. No dense scene frame time or physical graphics claim.
+
+### Hosted region acceptance and workload measurement
+
+The #235 head efb24ec06cee40b6727e54b29222c740e3c96aa5 contained all 48 branch heads checked by comparison. Run 52156878414 passed the sanitizer job. Release job 161280495324 reached CTest at 19:18:22 UTC and the combined configure, build and test step timed out at 19:29:24. No final test result was available. The preceding #234 Release took 1,061 seconds including 621 seconds of testing. Hosted Release now requests processor parallelism for build targets only. CTest remains sequential with its original limits and reports the last started test during long runs.
+
+New checks pending execution include visible Shear, Triangulate, Face selection, regional preview, cancellation, apply and history. The modifier suite records clock timings for regional evaluation and eight sculpt dabs on 12, 3072 and 12288 triangles. These observations do not establish an interactive frame budget or GPU performance.
