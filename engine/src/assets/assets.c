@@ -1456,6 +1456,7 @@ void henka_asset_manager_destroy(
         henka_free(manager->material_entries[index]->source_path);
         henka_free(manager->material_entries[index]->resolved_path);
         henka_free(manager->material_entries[index]->display_name);
+        henka_free(manager->material_entries[index]->owned_runtime_name);
         henka_free(manager->material_entries[index]);
     }
 
@@ -2685,7 +2686,8 @@ henka_result henka_assets_set_texture_residency_progression_mode(
     henka_asset_manager* manager,
     henka_texture_residency_progression_mode mode)
 {
-    if (manager == NULL || mode > HENKA_TEXTURE_RESIDENCY_PROGRESS_ASYNCHRONOUS_IO)
+    if (manager == NULL || (mode != HENKA_TEXTURE_RESIDENCY_PROGRESS_SYNCHRONOUS_MAIN_THREAD &&
+        mode != HENKA_TEXTURE_RESIDENCY_PROGRESS_ASYNCHRONOUS_IO))
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (manager->texture_residency_progression_mode == mode)
         return HENKA_SUCCESS;
@@ -2694,6 +2696,8 @@ henka_result henka_assets_set_texture_residency_progression_mode(
 #if !defined(_WIN32)
     if (mode == HENKA_TEXTURE_RESIDENCY_PROGRESS_ASYNCHRONOUS_IO)
         return HENKA_ERROR_PLATFORM;
+    manager->texture_residency_progression_mode=mode;
+    return HENKA_SUCCESS;
 #else
     if (manager->texture_residency_worker_lock != NULL)
     {
@@ -3163,6 +3167,7 @@ henka_result henka_assets_cancel_texture_residency_requests(
     return HENKA_SUCCESS;
 }
 
+#if defined(_WIN32)
 static henka_result henka_assets_commit_texture_residency_candidate(
     henka_asset_manager* manager,
     henka_texture* texture,
@@ -3235,6 +3240,8 @@ static henka_result henka_assets_commit_texture_residency_candidate(
         *out_info = replacement_info;
     return HENKA_SUCCESS;
 }
+
+#endif
 
 henka_result henka_assets_set_texture_resident_mips(
     henka_asset_manager* manager,
@@ -4379,6 +4386,25 @@ static bool henka_assets_resolved_paths_equal(
 #endif
 }
 
+henka_result henka_assets_decode_native_material_settings(
+    henka_asset_manager* manager,const henka_settings* settings,
+    const henka_material* material_template,henka_material* out_material)
+{
+    if (!manager || !settings || !material_template || !out_material) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t initial_count=manager->texture_count;
+    const uint64_t initial_resident=manager->texture_resident_bytes;
+    const uint64_t initial_uploaded=manager->texture_uploaded_bytes;
+    henka_material candidate={0};
+    henka_result result=henka_material_asset_settings_decode(manager,settings,material_template,&candidate);
+    henka_settings* canonical=NULL;
+    if (result==HENKA_SUCCESS) result=henka_assets_encode_native_material_settings(manager,&candidate,&canonical);
+    if (result==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) result=HENKA_ERROR_ASSET_SOURCE;
+    henka_settings_destroy(canonical);
+    if (result!=HENKA_SUCCESS) henka_assets_rollback_texture_transaction(manager,initial_count,initial_resident,initial_uploaded);
+    else *out_material=candidate;
+    return result;
+}
+
 henka_result henka_assets_save_native_material_file(
     henka_asset_manager* manager,
     const char* root_path,
@@ -4613,11 +4639,23 @@ henka_result henka_assets_adopt_runtime_material(
         henka_free(source_path);
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
+    /* Scene material names are borrowed by the input and may be freed when
+     * that entity changes material. A runtime definition outlives the entity. */
+    if (material->name)
+    {
+        asset->owned_runtime_name=henka_duplicate_string(material->name);
+        if (!asset->owned_runtime_name)
+        {
+            henka_free(asset);henka_free(display_name);henka_free(key);henka_free(source_path);
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        }
+    }
     if (manager->material_count == manager->material_capacity)
     {
         result = henka_asset_manager_grow_materials(manager);
         if (result != HENKA_SUCCESS)
         {
+            henka_free(asset->owned_runtime_name);
             henka_free(asset);
             henka_free(display_name);
             henka_free(key);
@@ -4629,6 +4667,7 @@ henka_result henka_assets_adopt_runtime_material(
     asset->source_path = source_path;
     asset->display_name = display_name;
     asset->material = *material;
+    asset->material.name=asset->owned_runtime_name;
     asset->source_kind = HENKA_MATERIAL_ASSET_SOURCE_RUNTIME;
     asset->revision = 1U;
     asset->metadata.type = HENKA_ASSET_TYPE_MATERIAL;
@@ -4893,6 +4932,109 @@ henka_result henka_assets_create_material_instance(
     out_instance->definition = asset;
     out_instance->material = asset->material;
     out_instance->definition_revision = asset->revision;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_capture_material_instance(
+    const henka_scene* scene,henka_entity entity,henka_material_instance* out_instance)
+{
+    const henka_material_asset* asset=NULL;
+    henka_material current;
+    uint64_t revision=0U;
+    bool overridden=false;
+    henka_material_instance candidate;
+    if (!scene || !out_instance ||
+        henka_scene_get_entity_material_asset(scene,entity,&asset)!=HENKA_SUCCESS || !asset ||
+        henka_scene_get_entity_material_asset_state(scene,entity,&revision,&overridden)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_material(scene,entity,&current)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_assets_create_material_instance(asset,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!overridden) { *out_instance=candidate; return HENKA_SUCCESS; }
+    const henka_material* base=&asset->material;
+    /* These fields do not have an instance override bit. Never silently
+     * substitute the base for a scene that uses a distinct authority. */
+    if (strcmp(current.name && current.name[0]?current.name:"Material",
+            base->name && base->name[0]?base->name:"Material") ||
+        current.shader!=base->shader || current.type!=base->type ||
+        current.base_color_uv_set!=base->base_color_uv_set ||
+        current.normal_uv_set!=base->normal_uv_set ||
+        current.metallic_roughness_uv_set!=base->metallic_roughness_uv_set ||
+        current.occlusion_uv_set!=base->occlusion_uv_set || current.emissive_uv_set!=base->emissive_uv_set ||
+        current.transmission_uv_set!=base->transmission_uv_set || current.thickness_uv_set!=base->thickness_uv_set ||
+        current.terrain_layers_enabled!=base->terrain_layers_enabled) return HENKA_ERROR_INVALID_STATE;
+    if (current.terrain_layers_enabled)
+        for (size_t k=0;k<HENKA_MATERIAL_TERRAIN_LAYER_COUNT;++k)
+        {
+            const henka_material_layer* a=&current.terrain_layers[k],*b=&base->terrain_layers[k];
+            if (a->base_color_texture!=b->base_color_texture || a->normal_texture!=b->normal_texture ||
+                a->metallic_roughness_texture!=b->metallic_roughness_texture ||
+                a->base_color.x!=b->base_color.x || a->base_color.y!=b->base_color.y ||
+                a->base_color.z!=b->base_color.z || a->base_color.w!=b->base_color.w ||
+                a->metallic!=b->metallic || a->roughness!=b->roughness ||
+                a->texture_scale_meters!=b->texture_scale_meters || a->normal_scale!=b->normal_scale)
+                return HENKA_ERROR_INVALID_STATE;
+        }
+#define HENKA_CAPTURE_OVERRIDE(bit,field) do { if (current.field!=base->field) { \
+    candidate.override_mask|=(bit);candidate.material.field=current.field; } } while(0)
+#define HENKA_CAPTURE_VECTOR(bit,field,neq) do { if (neq) { \
+    candidate.override_mask|=(bit);candidate.material.field=current.field; } } while(0)
+#define HENKA_CAPTURE_VEC3(bit,field) HENKA_CAPTURE_VECTOR(bit,field, \
+    current.field.x!=base->field.x || current.field.y!=base->field.y || current.field.z!=base->field.z)
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_METALLIC,metallic);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_ROUGHNESS,roughness);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_SPECULAR_FACTOR,specular_factor);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_IOR,ior);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_TRANSMISSION,transmission);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_NORMAL_SCALE,normal_scale);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_OCCLUSION_STRENGTH,occlusion_strength);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_EMISSIVE_STRENGTH,emissive_strength);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_CLEARCOAT,clearcoat);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_CLEARCOAT_ROUGHNESS,clearcoat_roughness);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_ALPHA_CUTOFF,alpha_cutoff);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_SHEEN_ROUGHNESS,sheen_roughness);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_USE_LIGHTING,use_lighting);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_DEPTH_TEST,depth_test);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_DOUBLE_SIDED,double_sided);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_CAST_SHADOWS,cast_shadows);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_RECEIVE_SHADOWS,receive_shadows);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_ALPHA_MODE,alpha_mode);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_THICKNESS,thickness);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_ATTENUATION_DISTANCE,attenuation_distance);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_NORMAL_TEXTURE,normal_texture);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_METALLIC_ROUGHNESS_TEXTURE,metallic_roughness_texture);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_OCCLUSION_TEXTURE,occlusion_texture);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_EMISSIVE_TEXTURE,emissive_texture);
+    HENKA_CAPTURE_OVERRIDE(HENKA_MATERIAL_OVERRIDE_SUBSURFACE,subsurface);
+    HENKA_CAPTURE_VEC3(HENKA_MATERIAL_OVERRIDE_EMISSIVE_COLOR,emissive_color);
+    HENKA_CAPTURE_VEC3(HENKA_MATERIAL_OVERRIDE_SPECULAR_COLOR,specular_color);
+    HENKA_CAPTURE_VEC3(HENKA_MATERIAL_OVERRIDE_SHEEN_COLOR,sheen_color);
+    HENKA_CAPTURE_VEC3(HENKA_MATERIAL_OVERRIDE_ATTENUATION_COLOR,attenuation_color);
+    HENKA_CAPTURE_VEC3(HENKA_MATERIAL_OVERRIDE_SUBSURFACE_COLOR,subsurface_color);
+    HENKA_CAPTURE_VECTOR(HENKA_MATERIAL_OVERRIDE_BASE_COLOR,base_color,
+        current.base_color.x!=base->base_color.x || current.base_color.y!=base->base_color.y ||
+        current.base_color.z!=base->base_color.z || current.base_color.w!=base->base_color.w);
+#undef HENKA_CAPTURE_VEC3
+#undef HENKA_CAPTURE_VECTOR
+#undef HENKA_CAPTURE_OVERRIDE
+    if (current.base_color_texture!=base->base_color_texture || current.use_texture!=base->use_texture)
+    {
+        candidate.override_mask|=HENKA_MATERIAL_OVERRIDE_BASE_COLOR_TEXTURE;
+        candidate.material.base_color_texture=current.base_color_texture;
+        candidate.material.use_texture=current.use_texture;
+    }
+    if (current.transmission_texture!=base->transmission_texture)
+    {
+        candidate.texture_override_mask|=HENKA_MATERIAL_TEXTURE_OVERRIDE_TRANSMISSION;
+        candidate.material.transmission_texture=current.transmission_texture;
+    }
+    if (current.thickness_texture!=base->thickness_texture)
+    {
+        candidate.texture_override_mask|=HENKA_MATERIAL_TEXTURE_OVERRIDE_THICKNESS;
+        candidate.material.thickness_texture=current.thickness_texture;
+    }
+    if (henka_material_validate(&candidate.material)!=HENKA_SUCCESS) return HENKA_ERROR_ASSET_SOURCE;
+    *out_instance=candidate;
     return HENKA_SUCCESS;
 }
 

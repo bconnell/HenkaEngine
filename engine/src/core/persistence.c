@@ -1542,6 +1542,16 @@ size_t henka_settings_get_entry_count(const henka_settings* settings)
     return settings == NULL ? 0U : settings->count;
 }
 
+henka_result henka_settings_get_entry_at(const henka_settings* settings,size_t index,
+    const char** out_key,const char** out_value)
+{
+    if (!settings || !out_key || !out_value || out_key==out_value || index>=settings->count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_key=settings->entries[index].key;
+    *out_value=settings->entries[index].value;
+    return HENKA_SUCCESS;
+}
+
 bool henka_settings_equal(const henka_settings* left, const henka_settings* right)
 {
     if (left == right) return true;

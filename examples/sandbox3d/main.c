@@ -18691,9 +18691,7 @@ static bool sandbox3d_promote_authoring_material(
 {
     const henka_material_asset* previous_asset = NULL;
     henka_material_asset* native_asset = NULL;
-    henka_material_instance instance;
     henka_material material;
-    char identity[96];
 
     if (engine == NULL || state == NULL || state->scene == NULL ||
         entity == HENKA_INVALID_ENTITY ||
@@ -18707,26 +18705,18 @@ static bool sandbox3d_promote_authoring_material(
     {
         return true;
     }
-    snprintf(
-        identity,
-        sizeof(identity),
-        "runtime/native-authoring/%llu/material",
-        (unsigned long long)entity);
-    if (henka_assets_adopt_runtime_material(
-            henka_engine_get_asset_manager(engine),
-            identity,
-            &material,
-            &native_asset) != HENKA_SUCCESS ||
-        native_asset == NULL ||
-        henka_assets_create_material_instance(native_asset, &instance) != HENKA_SUCCESS ||
-        henka_assets_apply_material_instance_to_entity(
-            &instance, state->scene, entity) != HENKA_SUCCESS ||
-        henka_scene_set_entity_material_asset(state->scene, entity, native_asset) != HENKA_SUCCESS)
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_asset_metadata existing={0};
+    if (previous_asset && henka_assets_get_material_metadata(assets,previous_asset,&existing)==HENKA_SUCCESS &&
+        !existing.reload_supported && sandbox3d_scene_runtime_material_path(existing.source_path))
     {
-        (void)henka_scene_set_entity_material_asset(state->scene, entity, previous_asset);
-        (void)henka_scene_set_entity_material(state->scene, entity, material);
-        return false;
+        /* An opened native scene already has its original definition and
+         * instance overrides. Never promote the effective value over it. */
+        native_asset=(henka_material_asset*)previous_asset;
     }
+    else if (sandbox3d_adopt_scene_editable_material(assets,&material,entity,&native_asset)!=HENKA_SUCCESS ||
+        !native_asset || henka_scene_set_entity_material_asset(state->scene,entity,native_asset)!=HENKA_SUCCESS)
+        return false;
     state->native_authoring_material_asset = native_asset;
     state->native_authoring_material_entity = entity;
     state->native_authoring_material_editor_reported = false;
@@ -31629,7 +31619,7 @@ static henka_result sandbox3d_save_game_authoring_scene(
         if (r!=HENKA_SUCCESS)
         {
             sandbox3d_set_status(state,true,
-                "Scene save blocked: resolve previews, transient materials or unsupported character assets.");
+                "Scene save blocked: resolve previews, unsupported material resources or character assets.");
             break;
         }
         if (!mesh)

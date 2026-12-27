@@ -10,6 +10,7 @@
 #include <henka/scene.h>
 #include <henka/shader.h>
 #include <henka/texture.h>
+#include <henka/persistence.h>
 
 typedef struct henka_asset_manager henka_asset_manager;
 typedef struct henka_engine henka_engine;
@@ -424,7 +425,7 @@ henka_result henka_assets_get_material_metadata(
     const henka_material_asset* asset,
     henka_asset_metadata* out_metadata);
 /* Adopts a validated runtime material definition under a stable confined
- * identity. The manager owns the definition and its identity; textures and
+ * identity. The manager owns the definition, name and identity; textures and
  * shader pointers remain borrowed manager-owned dependencies. Runtime
  * definitions have no source-file reload path and identity collisions are
  * rejected without changing the existing entry. The output slot must be empty;
@@ -434,6 +435,14 @@ henka_result henka_assets_adopt_runtime_material(
     const char* identity,
     const henka_material* material,
     henka_material_asset** out_asset);
+/* The exact native .material schema as owned settings, for transactional
+ * embedding in a scene checkpoint. Definitions must use durable texture
+ * dependencies. The decode template supplies shader/name as for file load. */
+henka_result henka_assets_encode_native_material_settings(
+    henka_asset_manager* manager,const henka_material* material,henka_settings** out_settings);
+henka_result henka_assets_decode_native_material_settings(
+    henka_asset_manager* manager,const henka_settings* settings,
+    const henka_material* material_template,henka_material* out_material);
 /* Saves a validated material to a .material file confined beneath root_path.
  * path is relative to that root. The file preserves the existing material
  * sidecar schema; shader and material name remain runtime authorities. Texture
@@ -478,6 +487,11 @@ henka_result henka_assets_get_material_instance_dependencies(
 henka_result henka_assets_create_material_instance(
     const henka_material_asset* asset,
     henka_material_instance* out_instance);
+/* Reconstruct editable differences from an existing scene's effective
+ * material without resetting it to the shared definition. Unsupported
+ * definition-only fields fail closed; the scene is never mutated. */
+henka_result henka_assets_capture_material_instance(
+    const henka_scene* scene,henka_entity entity,henka_material_instance* out_instance);
 henka_result henka_assets_refresh_material_instance(
     henka_material_instance* instance);
 henka_result henka_assets_get_material_instance_material(

@@ -2768,9 +2768,12 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
         if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
     sandbox3d_tile applied_tile={0};
     bool applied=false;
-    henka_result material_result=sandbox3d_capture_scene_applied_paint(object->engine,object->scene,object->entity,&applied,&applied_tile);
+    henka_settings* definition=NULL;
+    char definition_identity[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    henka_result material_result=sandbox3d_capture_scene_material(object->engine,object->scene,object->entity,&applied,&applied_tile,
+        &definition,definition_identity,sizeof(definition_identity));
     if (material_result!=HENKA_SUCCESS) return material_result;
-    bool rich=applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
+    bool rich=definition || applied || object->modifier_recipe.count || object->paint.extra || object->paint.base_hidden ||
         document_object->source.native_metadata_path[0];
     for (size_t y=0;!rich && y<SANDBOX3D_TILE;++y)
         for (size_t x=0;x<SANDBOX3D_TILE;++x)
@@ -2778,7 +2781,9 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     henka_settings* metadata=NULL;
     if (rich)
     {
-        henka_result r=sandbox3d_scene_metadata_encode(&object->modifier_recipe,&object->paint,applied?&applied_tile:NULL,&metadata);
+        henka_result r=sandbox3d_scene_metadata_encode_full(&object->modifier_recipe,&object->paint,applied?&applied_tile:NULL,
+            definition,definition?definition_identity:NULL,&metadata);
+        henka_settings_destroy(definition);
         if (r!=HENKA_SUCCESS) return r;
     }
     if (!force && document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
@@ -2863,7 +2868,7 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
         }
     }
     henka_authoring_mesh_destroy(source);
-    sandbox3d_paint_destroy(&decoded.paint);
+    sandbox3d_scene_metadata_destroy(&decoded);
     henka_settings_destroy(metadata);
     return r;
 }

@@ -500,15 +500,13 @@ static henka_result henka_material_file_load_texture(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_material_asset_file_save(
-    henka_asset_manager* manager,
-    const char* resolved_path,
-    const henka_material* material)
+henka_result henka_assets_encode_native_material_settings(
+    henka_asset_manager* manager,const henka_material* material,henka_settings** out_settings)
 {
     henka_settings* settings = NULL;
     henka_result result;
 
-    if (manager == NULL || resolved_path == NULL || material == NULL ||
+    if (manager == NULL || material == NULL || !out_settings || *out_settings ||
         material->terrain_layers_enabled ||
         henka_material_validate(material) != HENKA_SUCCESS)
     {
@@ -596,14 +594,19 @@ henka_result henka_material_asset_file_save(
     HENKA_MATERIAL_FILE_WRITE_TEXTURE("material.thickness_texture", material->thickness_texture);
 #undef HENKA_MATERIAL_FILE_WRITE_TEXTURE
 
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_path_ensure_parent_directory(resolved_path);
-    }
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_settings_save_file(settings, resolved_path);
-    }
+    if (result==HENKA_SUCCESS) { *out_settings=settings; settings=NULL; }
+    henka_settings_destroy(settings);
+    return result;
+}
+
+henka_result henka_material_asset_file_save(
+    henka_asset_manager* manager,const char* resolved_path,const henka_material* material)
+{
+    if (!resolved_path) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result result=henka_assets_encode_native_material_settings(manager,material,&settings);
+    if (result==HENKA_SUCCESS) result=henka_path_ensure_parent_directory(resolved_path);
+    if (result==HENKA_SUCCESS) result=henka_settings_save_file(settings,resolved_path);
     henka_settings_destroy(settings);
     return result;
 }
@@ -668,13 +671,12 @@ static henka_result henka_material_file_check_size(const char* path)
     return result;
 }
 
-henka_result henka_material_asset_file_load(
+henka_result henka_material_asset_settings_decode(
     henka_asset_manager* manager,
-    const char* resolved_path,
+    const henka_settings* settings,
     const henka_material* material_template,
     henka_material* out_material)
 {
-    henka_settings* settings = NULL;
     henka_material candidate;
     const char* file_version_text;
     int file_version;
@@ -695,38 +697,21 @@ henka_result henka_material_asset_file_load(
     bool receive_shadows;
     henka_result result;
 
-    if (manager == NULL || resolved_path == NULL || material_template == NULL ||
+    if (manager == NULL || settings == NULL || material_template == NULL ||
         material_template->shader == NULL || out_material == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = henka_material_file_check_size(resolved_path);
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_settings_create(&settings);
-    }
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_settings_load_file(settings, resolved_path);
-    }
-    if (result != HENKA_SUCCESS)
-    {
-        henka_settings_destroy(settings);
-        return result;
-    }
-
     file_version = 0;
     file_version_text = henka_settings_get_string(
         settings, "material.file_version", NULL);
     if (file_version_text != NULL &&
         !henka_material_file_parse_int(file_version_text, &file_version))
     {
-        henka_settings_destroy(settings);
         return HENKA_ERROR_ASSET_SOURCE;
     }
     if (file_version < 0 || file_version > HENKA_MATERIAL_FILE_VERSION)
     {
-        henka_settings_destroy(settings);
         return HENKA_ERROR_ASSET_SOURCE;
     }
     candidate = henka_material_default();
@@ -736,7 +721,7 @@ henka_result henka_material_asset_file_load(
 
 #define HENKA_MATERIAL_FILE_READ_FLOAT(field, value) do { \
     if (!henka_material_file_get_float(settings, field, &value)) { \
-        henka_settings_destroy(settings); return HENKA_ERROR_ASSET_SOURCE; \
+        return HENKA_ERROR_ASSET_SOURCE; \
     } \
 } while (0)
     HENKA_MATERIAL_FILE_READ_FLOAT("material.base_color.x", candidate.base_color.x);
@@ -797,7 +782,6 @@ henka_result henka_material_asset_file_load(
         occlusion_uv_set < 0 || occlusion_uv_set > 1 || emissive_uv_set < 0 || emissive_uv_set > 1 ||
         transmission_uv_set < 0 || transmission_uv_set > 1 || thickness_uv_set < 0 || thickness_uv_set > 1)
     {
-        henka_settings_destroy(settings);
         return HENKA_ERROR_ASSET_SOURCE;
     }
     candidate.type = (henka_material_type)type;
@@ -820,7 +804,7 @@ henka_result henka_material_asset_file_load(
 #define HENKA_MATERIAL_FILE_READ_TEXTURE(field, slot, target) do { \
         result = henka_material_file_load_texture( \
             manager, settings, field, slot, file_version, &candidate.target); \
-    if (result != HENKA_SUCCESS) { henka_settings_destroy(settings); return result; } \
+    if (result != HENKA_SUCCESS) { return result; } \
 } while (0)
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.base_color_texture", HENKA_MATERIAL_TEXTURE_SLOT_BASE_COLOR, base_color_texture);
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.normal_texture", HENKA_MATERIAL_TEXTURE_SLOT_NORMAL, normal_texture);
@@ -831,11 +815,26 @@ henka_result henka_material_asset_file_load(
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.thickness_texture", HENKA_MATERIAL_TEXTURE_SLOT_THICKNESS, thickness_texture);
 #undef HENKA_MATERIAL_FILE_READ_TEXTURE
 
-    henka_settings_destroy(settings);
     if (henka_material_validate(&candidate) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }
     *out_material = candidate;
     return HENKA_SUCCESS;
+}
+
+
+henka_result henka_material_asset_file_load(
+    henka_asset_manager* manager,const char* resolved_path,
+    const henka_material* material_template,henka_material* out_material)
+{
+    if (!manager || !resolved_path || !material_template || !material_template->shader || !out_material)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_settings* settings=NULL;
+    henka_result result=henka_material_file_check_size(resolved_path);
+    if (result==HENKA_SUCCESS) result=henka_settings_create(&settings);
+    if (result==HENKA_SUCCESS) result=henka_settings_load_file(settings,resolved_path);
+    if (result==HENKA_SUCCESS) result=henka_material_asset_settings_decode(manager,settings,material_template,out_material);
+    henka_settings_destroy(settings);
+    return result;
 }

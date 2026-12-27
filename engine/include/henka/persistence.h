@@ -68,6 +68,9 @@ henka_result henka_settings_update_ints_and_save_file(
 
 /* Number of distinct stored keys, not the number of source file lines. */
 size_t henka_settings_get_entry_count(const henka_settings* settings);
+/* Borrowed entries in insertion order, valid until settings mutation. */
+henka_result henka_settings_get_entry_at(const henka_settings* settings,size_t index,
+    const char** out_key,const char** out_value);
 /* Compare exact key/value content, independent of insertion order. */
 bool henka_settings_equal(const henka_settings* left, const henka_settings* right);
 bool henka_settings_has_key(const henka_settings* settings, const char* key);

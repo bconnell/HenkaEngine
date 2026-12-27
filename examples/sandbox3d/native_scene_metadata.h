@@ -14,6 +14,8 @@ typedef struct sandbox3d_native_scene_metadata
     sandbox3d_paint paint;
     bool applied;
     sandbox3d_tile applied_tile;
+    henka_settings* definition;
+    char definition_identity[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
 } sandbox3d_native_scene_metadata;
 
 static inline bool sandbox3d_is_paint_path(const char* path)
@@ -38,19 +40,67 @@ static inline bool sandbox3d_scene_metadata_is_native_material(const char* path)
     return true;
 }
 
-static inline henka_result sandbox3d_scene_metadata_encode(
-    const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
-    const sandbox3d_tile* applied,henka_settings** output)
+static inline bool sandbox3d_scene_runtime_material_path(const char* path)
 {
-    if (!output || *output || !recipe || !paint) return HENKA_ERROR_INVALID_ARGUMENT;
+    static const char prefix[]="runtime/native-authoring/",suffix[]="/material";
+    size_t n=path?strlen(path):0U;
+    return n>sizeof(prefix)+sizeof(suffix)-2U &&
+        !strncmp(path,prefix,sizeof(prefix)-1U) &&
+        !strcmp(path+n-(sizeof(suffix)-1U),suffix);
+}
+
+static inline void sandbox3d_scene_metadata_destroy(sandbox3d_native_scene_metadata* data)
+{
+    if (!data) return;
+    sandbox3d_paint_destroy(&data->paint);
+    henka_settings_destroy(data->definition);
+    *data=(sandbox3d_native_scene_metadata){0};
+}
+
+/* Material settings use the exact existing native material schema. Embed
+ * without inventing an additional scalar/texture serializer. */
+#define SANDBOX3D_NATIVE_DEFINITION_PREFIX "native_definition."
+static inline henka_result sandbox3d_scene_metadata_encode_full(
+    const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
+    const sandbox3d_tile* applied,const henka_settings* definition,
+    const char* definition_identity,henka_settings** output)
+{
+    if (!output || *output || !recipe || !paint ||
+        (!!definition!=!!definition_identity) ||
+        (definition && (!sandbox3d_scene_runtime_material_path(definition_identity) ||
+        henka_settings_get_int(definition,"material.file_version",0)!=2))) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r=henka_settings_create(output);
-    if (r==HENKA_SUCCESS) r=henka_settings_set_int(*output,"native_scene.version",applied?2:1);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_int(*output,"native_scene.version",definition?3:(applied?2:1));
     if (r==HENKA_SUCCESS) r=henka_settings_set_bool(*output,"native_scene.layered",paint->extra || paint->base_hidden);
     if (r==HENKA_SUCCESS) r=henka_authoring_modifier_recipe_write_settings(recipe,*output,"project.modifiers");
     if (r==HENKA_SUCCESS) r=sandbox3d_paint_write(paint,*output);
     if (r==HENKA_SUCCESS && applied) r=sandbox3d_tile_write_index(applied,*output,SIZE_MAX);
+    if (r==HENKA_SUCCESS && definition)
+    {
+        r=henka_settings_set_bool(*output,"native_scene.applied",applied!=NULL);
+        if (r==HENKA_SUCCESS) r=henka_settings_set_string(*output,"native_scene.definition_identity",definition_identity);
+        for (size_t i=0;r==HENKA_SUCCESS && i<henka_settings_get_entry_count(definition);++i)
+        {
+            const char *key=NULL,*value=NULL;
+            char composite[128];
+            r=henka_settings_get_entry_at(definition,i,&key,&value);
+            if (r==HENKA_SUCCESS)
+            {
+                const int n=snprintf(composite,sizeof(composite),SANDBOX3D_NATIVE_DEFINITION_PREFIX "%s",key);
+                if (n<0 || (size_t)n>=sizeof(composite)) r=HENKA_ERROR_LIMIT;
+                else r=henka_settings_set_string(*output,composite,value);
+            }
+        }
+    }
     if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output); *output=NULL;}
     return r;
+}
+
+static inline henka_result sandbox3d_scene_metadata_encode(
+    const henka_authoring_modifier_recipe* recipe,const sandbox3d_paint* paint,
+    const sandbox3d_tile* applied,henka_settings** output)
+{
+    return sandbox3d_scene_metadata_encode_full(recipe,paint,applied,NULL,NULL,output);
 }
 
 /* Output is newly owned and must be zero-initialized. Failure leaves it
@@ -61,23 +111,41 @@ static inline henka_result sandbox3d_scene_metadata_decode(
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
-    if (version!=1 && version!=2) return HENKA_ERROR_ASSET_SOURCE;
+    if (version<1 || version>3) return HENKA_ERROR_ASSET_SOURCE;
     henka_result r=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&next.recipe);
     if (r==HENKA_SUCCESS)
         r=henka_settings_get_bool(settings,"native_scene.layered",false)
             ? sandbox3d_paint_read(&next.paint,settings) : sandbox3d_tile_read(&next.paint.image,settings);
-    if (r==HENKA_SUCCESS && version==2)
+    if (r==HENKA_SUCCESS && (version==2 || (version==3 && henka_settings_get_bool(settings,"native_scene.applied",false))))
     {
         r=sandbox3d_tile_read_index(&next.applied_tile,settings,SIZE_MAX);
         next.applied=r==HENKA_SUCCESS;
     }
+    if (r==HENKA_SUCCESS && version==3)
+    {
+        const char* identity=henka_settings_get_string(settings,"native_scene.definition_identity",NULL);
+        if (!sandbox3d_scene_runtime_material_path(identity) || strlen(identity)>=sizeof(next.definition_identity))
+            r=HENKA_ERROR_ASSET_SOURCE;
+        else
+        {
+            memcpy(next.definition_identity,identity,strlen(identity)+1U);
+            r=henka_settings_create(&next.definition);
+        }
+        for (size_t i=0;r==HENKA_SUCCESS && i<henka_settings_get_entry_count(settings);++i)
+        {
+            const char *key=NULL,*value=NULL;
+            r=henka_settings_get_entry_at(settings,i,&key,&value);
+            if (r==HENKA_SUCCESS && !strncmp(key,SANDBOX3D_NATIVE_DEFINITION_PREFIX,sizeof(SANDBOX3D_NATIVE_DEFINITION_PREFIX)-1U))
+                r=henka_settings_set_string(next.definition,key+sizeof(SANDBOX3D_NATIVE_DEFINITION_PREFIX)-1U,value);
+        }
+    }
     henka_settings* canonical=NULL;
-    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode(&next.recipe,&next.paint,
-        next.applied?&next.applied_tile:NULL,&canonical);
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_full(&next.recipe,&next.paint,
+        next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&canonical);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
     if (r==HENKA_SUCCESS) *output=next;
-    else sandbox3d_paint_destroy(&next.paint);
+    else sandbox3d_scene_metadata_destroy(&next);
     return r;
 }
 
@@ -89,10 +157,13 @@ static inline henka_result sandbox3d_scene_metadata_validate_renderer(
     if (!decoded || !renderer) return HENKA_ERROR_INVALID_ARGUMENT;
     static const char runtime_prefix[]="runtime/native-authoring/";
     bool referenced=sandbox3d_is_paint_path(renderer->base_color_texture_path);
-    const char* other_paths[]={renderer->material_path,renderer->normal_texture_path,
+    const char* other_paths[]={renderer->normal_texture_path,
         renderer->metallic_roughness_texture_path,renderer->occlusion_texture_path,
         renderer->emissive_texture_path,renderer->transmission_texture_path,renderer->thickness_texture_path};
-    if (referenced!=decoded->applied ||
+    if (sandbox3d_scene_runtime_material_path(renderer->material_path)!=!!decoded->definition ||
+        (decoded->definition && strcmp(decoded->definition_identity,renderer->material_path)) ||
+        (!decoded->definition && !strncmp(renderer->material_path,runtime_prefix,sizeof(runtime_prefix)-1U)) ||
+        referenced!=decoded->applied ||
         (!referenced && !strncmp(renderer->base_color_texture_path,runtime_prefix,sizeof(runtime_prefix)-1U)))
         return HENKA_ERROR_ASSET_SOURCE;
     for (size_t i=0;i<sizeof(other_paths)/sizeof(other_paths[0]);++i)
@@ -102,7 +173,7 @@ static inline henka_result sandbox3d_scene_metadata_validate_renderer(
         char identity[96];
         sandbox3d_paint_identity(&decoded->applied_tile,identity,sizeof(identity));
         if (!(renderer->texture_override_mask&HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR) ||
-            !renderer->material_override || !sandbox3d_scene_metadata_is_native_material(renderer->material_path) ||
+            !renderer->material_override || (!decoded->definition && !sandbox3d_scene_metadata_is_native_material(renderer->material_path)) ||
             strcmp(identity,renderer->base_color_texture_path)) return HENKA_ERROR_ASSET_SOURCE;
     }
     return HENKA_SUCCESS;
@@ -111,7 +182,7 @@ static inline henka_result sandbox3d_scene_metadata_validate_renderer(
 static inline henka_result sandbox3d_scene_metadata_validate_material_file(
     const char* root,const sandbox3d_native_scene_metadata* decoded,const henka_scene_document_renderer* renderer)
 {
-    if (!decoded->applied) return HENKA_SUCCESS;
+    if (!decoded->applied || decoded->definition) return HENKA_SUCCESS;
     char* path=NULL;bool exists=false,regular=false;
     henka_result r=sandbox3d_project_path_validate_no_reparse_ancestors(root,renderer->material_path);
     if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,renderer->material_path,&path);
@@ -145,7 +216,7 @@ static inline henka_result sandbox3d_scene_metadata_load(
         {
             r=sandbox3d_scene_metadata_validate_renderer(decoded,&object->renderer);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(root,decoded,&object->renderer);
-            if (r!=HENKA_SUCCESS) {sandbox3d_paint_destroy(&decoded->paint); *decoded=(sandbox3d_native_scene_metadata){0};}
+            if (r!=HENKA_SUCCESS) sandbox3d_scene_metadata_destroy(decoded);
         }
     }
     if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output);*output=NULL;}

@@ -795,7 +795,7 @@ henka_result sandbox3d_project_prepare_native_geometry(
             r=sandbox3d_scene_metadata_decode(sources[i].metadata,&decoded);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_renderer(&decoded,&object.renderer);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(project_root,&decoded,&object.renderer);
-            sandbox3d_paint_destroy(&decoded.paint);
+            sandbox3d_scene_metadata_destroy(&decoded);
             if (r!=HENKA_SUCCESS) return r;
         }
         else

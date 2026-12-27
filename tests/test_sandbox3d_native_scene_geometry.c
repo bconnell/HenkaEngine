@@ -285,8 +285,50 @@ int main(void)
     assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)==HENKA_SUCCESS);
     renderer.base_color_texture_path[strlen(renderer.base_color_texture_path)-1U]='z';
     assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)!=HENKA_SUCCESS);
-    sandbox3d_paint_destroy(&decoded.paint);
+    sandbox3d_scene_metadata_destroy(&decoded);
     henka_settings_destroy(rendered_metadata);
+    /* HMeta v3 preserves the native material codec's entries as a separate
+     * definition map; this headless test is structural, not GPU acceptance. */
+    henka_settings* definition=NULL;
+    assert(henka_settings_create(&definition)==HENKA_SUCCESS);
+    assert(henka_settings_set_int(definition,"material.file_version",2)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(definition,"part.0.material.roughness","0.25")==HENKA_SUCCESS);
+    const char *definition_key=NULL,*definition_value=NULL;
+    assert(henka_settings_get_entry_at(definition,1U,&definition_key,&definition_value)==HENKA_SUCCESS);
+    assert(!strcmp(definition_key,"part.0.material.roughness") && !strcmp(definition_value,"0.25"));
+    assert(henka_settings_get_entry_at(definition,2U,&definition_key,&definition_value)!=HENKA_SUCCESS);
+    rendered_metadata=NULL;
+    const char definition_identity[]="runtime/native-authoring/fixture/material";
+    assert(sandbox3d_scene_metadata_encode_full(&recipe,&working,&applied,definition,definition_identity,&rendered_metadata)==HENKA_SUCCESS);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    fault_calls=0;
+#endif
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_SUCCESS);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    const size_t definition_boundaries=fault_calls;
+#endif
+    assert(henka_settings_equal(definition,decoded.definition) && decoded.applied && decoded.applied_tile.pixel[0][0]==9U);
+    memcpy(renderer.material_path,definition_identity,sizeof(definition_identity));
+    sandbox3d_paint_identity(&applied,renderer.base_color_texture_path,sizeof(renderer.base_color_texture_path));
+    assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_validate_material_file(root,&decoded,&renderer)==HENKA_SUCCESS);
+    renderer.material_path[sizeof(definition_identity)-3U]='x';
+    assert(sandbox3d_scene_metadata_validate_renderer(&decoded,&renderer)!=HENKA_SUCCESS);
+    sandbox3d_scene_metadata_destroy(&decoded);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    for (size_t i=0;i<definition_boundaries;++i)
+    {
+        const size_t before=henka_memory_get_allocation_count();
+        fault_calls=0;fault_index=i;
+        const henka_result result=sandbox3d_scene_metadata_decode(rendered_metadata,&decoded);
+        fault_index=SIZE_MAX;
+        assert(result!=HENKA_SUCCESS && !decoded.definition && !decoded.paint.layers);
+        assert(henka_memory_get_allocation_count()==before);
+    }
+    printf("Runtime definition metadata decode allocation boundaries: %zu\n",definition_boundaries);
+#endif
+    henka_settings_destroy(rendered_metadata);
+    henka_settings_destroy(definition);
     const sandbox3d_project_native_geometry rich_source={first,box,metadata};
     assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,
         "scene.hscene","henka.project",true,&rich_source,1,&rich)==HENKA_SUCCESS);

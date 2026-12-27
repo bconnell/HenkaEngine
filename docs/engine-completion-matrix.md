@@ -434,8 +434,10 @@ references immutable metadata generations containing stored modifier recipes
 and working indexed paint layers, visibility and active layer through the
 existing codecs. Applied paint has a separate immutable indexed-tile recipe
 for file-backed basic-lit native material definitions; Scene Open reconstructs
-that texture and definition before renderer binding. Unsupported transient
-material definitions, rigs, clips and live preview state fail closed. Full
+that texture and definition before renderer binding. Version-3 metadata embeds
+the existing material schema for basic-lit runtime definitions with durable
+texture dependencies, keeping base and instance overrides distinct. Unsupported
+shader/texture authorities, rigs, clips and live preview state fail closed. Full
 material/rig/animation scene serialization remains open. The
 coordinator and editable-source regressions cover rollback and ownership. Real
 Windows graphical and Play acceptance, terrain-inclusive scene restoration and

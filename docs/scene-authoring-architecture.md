@@ -293,8 +293,15 @@ aliased or malformed metadata blocks restoration rather than discarding edits.
 The version-2 metadata contract also separates an applied indexed paint tile
 from the working layers. For a native file-backed basic-lit material definition,
 Open reconstructs the definition and applied texture through existing asset
-loaders. Mismatched runtime paint identities and transient material definitions
-are refused. Rigs, animation clips and persistent undo history remain outside
+loaders. Version-3 metadata embeds the existing native material definition schema
+for basic-lit runtime definitions with durable texture dependencies, distinct
+from instance overrides. Fresh asset managers reconstruct the exact base and
+reject identity collisions without changing existing definitions. Recreated
+editor bindings derive effective differences from the restored base rather
+than resetting visible paint; an override equal to the base is not separately
+encoded. Unsupported
+shader/texture authorities and mismatched paint recipes are refused. Rigs,
+animation clips and persistent undo history remain outside
 this scene metadata contract.
 
 HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an

@@ -1744,7 +1744,7 @@ static henka_result sandbox3d_game_authoring_prepare_native_metadata(
     henka_result r=object->source.native_metadata_path[0]
         ? sandbox3d_scene_metadata_load(root,object,&metadata,&decoded)
         : sandbox3d_scene_metadata_validate_renderer(&decoded,&object->renderer);
-    if (r==HENKA_SUCCESS && decoded.applied)
+    if (r==HENKA_SUCCESS && (decoded.applied || decoded.definition))
     {
         henka_texture* texture=NULL;
         henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
@@ -1753,10 +1753,13 @@ static henka_result sandbox3d_game_authoring_prepare_native_metadata(
         if (!assets) r=HENKA_ERROR_INVALID_STATE;
         if (r==HENKA_SUCCESS) r=henka_assets_load_shader(assets,"assets/shaders/basic_lit.vert",
             "assets/shaders/basic_lit.frag",&material.shader);
-        if (r==HENKA_SUCCESS) r=henka_assets_load_native_material_asset(assets,root,object->renderer.material_path,&material,&definition);
-        if (r==HENKA_SUCCESS) r=sandbox3d_paint_texture(engine,&decoded.applied_tile,object->renderer.base_color_texture_path,&texture);
+        if (r==HENKA_SUCCESS)
+            r=decoded.definition?sandbox3d_restore_scene_material_definition(assets,&decoded,&material):
+                henka_assets_load_native_material_asset(assets,root,object->renderer.material_path,&material,&definition);
+        if (r==HENKA_SUCCESS && decoded.applied)
+            r=sandbox3d_paint_texture(engine,&decoded.applied_tile,object->renderer.base_color_texture_path,&texture);
     }
-    sandbox3d_paint_destroy(&decoded.paint);
+    sandbox3d_scene_metadata_destroy(&decoded);
     henka_settings_destroy(metadata);
     return r;
 }
@@ -6281,18 +6284,25 @@ static henka_result sandbox3d_game_authoring_save_to_path(
             result=object.source.native_metadata_path[0]
                 ? sandbox3d_scene_metadata_load(project_root,&object,&metadata,&decoded)
                 : sandbox3d_scene_metadata_validate_renderer(&decoded,&object.renderer);
-        if (result==HENKA_SUCCESS && decoded.applied)
+        if (result==HENKA_SUCCESS && (decoded.applied || decoded.definition))
         {
             bool applied=false;
             sandbox3d_tile live_tile={0};
+            henka_settings* definition=NULL;
+            char identity[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
             henka_entity entity=HENKA_INVALID_ENTITY;
             result=sandbox3d_scene_document_bridge_get_entity(authoring->bridge,object.id,&entity);
             if (result==HENKA_SUCCESS)
-                result=sandbox3d_capture_scene_applied_paint(authoring->project_engine,authoring->scene,entity,&applied,&live_tile);
-            if (result==HENKA_SUCCESS && (!applied || memcmp(&live_tile,&decoded.applied_tile,sizeof(live_tile))))
+                result=sandbox3d_capture_scene_material(authoring->project_engine,authoring->scene,entity,&applied,&live_tile,
+                    &definition,identity,sizeof(identity));
+            if (result==HENKA_SUCCESS && (applied!=decoded.applied ||
+                (applied && memcmp(&live_tile,&decoded.applied_tile,sizeof(live_tile))) ||
+                !henka_settings_equal(definition,decoded.definition) ||
+                (definition && strcmp(identity,decoded.definition_identity))))
                 result=HENKA_ERROR_ASSET_SOURCE;
+            henka_settings_destroy(definition);
         }
-        sandbox3d_paint_destroy(&decoded.paint);
+        sandbox3d_scene_metadata_destroy(&decoded);
         henka_settings_destroy(metadata);
         if (result!=HENKA_SUCCESS) goto cleanup;
     }
