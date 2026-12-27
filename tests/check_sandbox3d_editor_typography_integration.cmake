@@ -54,7 +54,7 @@ endif()
 string(FIND "${script_editor_source}"
     "static henka_result sandbox3d_script_editor_draw_tokenized_line(" token_draw_start)
 string(FIND "${script_editor_source}"
-    "static size_t sandbox3d_script_editor_previous_boundary(" token_draw_end)
+    "static henka_result sandbox3d_script_editor_draw_caret(" token_draw_end)
 if(token_draw_start LESS 0 OR token_draw_end LESS token_draw_start)
     list(APPEND violations "syntax-highlighted script line drawing must have an identifiable token-layout owner")
 else()
