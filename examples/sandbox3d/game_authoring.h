@@ -16,6 +16,7 @@
 #include <henka/script_source.h>
 
 #include "play_session.h"
+#include <henka/skeletal_player.h>
 
 typedef struct sandbox3d_game_authoring sandbox3d_game_authoring;
 typedef sandbox3d_play_input_query sandbox3d_game_authoring_input_query;
@@ -445,6 +446,15 @@ henka_result sandbox3d_game_authoring_query_interaction(
 henka_result sandbox3d_game_authoring_interact(
     sandbox3d_game_authoring* authoring, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+/* Explicitly activates a saved clip slot in the independent Play scene.
+ * Never auto-plays the editor's current slot or mutates the authored files.
+ * A failed request retains the preceding runtime animation and geometry. */
+henka_result sandbox3d_game_authoring_play_native_clip(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t slot,henka_skeletal_playback mode);
+henka_result sandbox3d_game_authoring_get_native_clip_state(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t* out_slot,uint64_t* out_phase,bool* out_playing);
 henka_result sandbox3d_game_authoring_tick_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_step_play(

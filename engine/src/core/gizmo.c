@@ -1213,6 +1213,15 @@ henka_result henka_gizmo_apply_drag_to_transform(
     }
 
     transform = drag->drag_start_transform;
+    /* A press/release at the visible handle is not a transform. In
+     * particular, uniform-scale's minimum reference radius must not turn a
+     * zero-motion click into a destructive shrink or snap. */
+    if (current_mouse_local.x == drag->drag_start_mouse_local.x &&
+        current_mouse_local.y == drag->drag_start_mouse_local.y)
+    {
+        *out_transform = transform;
+        return HENKA_SUCCESS;
+    }
     switch (drag->active_mode)
     {
         case HENKA_GIZMO_MODE_MOVE:
@@ -1340,7 +1349,15 @@ henka_result henka_gizmo_apply_drag_to_transform(
             }
             current_from_center = henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_center_screen);
             current_projection = henka_gizmo_vec2_dot(current_from_center, drag->drag_axis_screen_direction);
-            scale_factor = current_projection / drag->drag_start_projection;
+            /* Uniform scale may begin at the very center. Its reference
+             * radius is deliberately bounded for stable sensitivity; measure
+             * displacement from the actual press, rather than treating
+             * that artificial radius as the original pointer position. */
+            scale_factor = affected_scale == NULL
+                ? 1.0f + henka_gizmo_vec2_dot(
+                    henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local),
+                    drag->drag_axis_screen_direction) / drag->drag_start_projection
+                : current_projection / drag->drag_start_projection;
             if (!isfinite(scale_factor))
             {
                 return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1381,19 +1398,21 @@ henka_result henka_gizmo_apply_drag_to_transform(
                 }
                 else
                 {
+                    /* Snap one common multiplier, not the X extent into
+                     * all three extents. Nonuniform and mirrored objects
+                     * retain their original proportions and handedness. */
                     snap_result = henka_gizmo_snap_scale(
-                        transform.scale.x,
+                        scale_factor,
                         snap_settings->scale_snap_increment,
-                        minimum_scale,
+                        0.05f,
                         &snapped_value);
                     if (snap_result != HENKA_SUCCESS)
                     {
                         return snap_result;
                     }
 
-                    transform.scale.x = snapped_value;
-                    transform.scale.y = snapped_value;
-                    transform.scale.z = snapped_value;
+                    transform.scale = henka_vec3_scale(
+                        drag->drag_start_transform.scale, snapped_value);
                 }
             }
             else if (affected_scale != NULL && fabsf(*affected_scale) < minimum_scale)

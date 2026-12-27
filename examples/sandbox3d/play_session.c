@@ -1746,6 +1746,17 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
     return result;
 }
 
+void sandbox3d_play_session_pause_for_failure(sandbox3d_play_session* session,henka_result failure)
+{
+    if (!session || failure==HENKA_SUCCESS ||
+        (session->state!=SANDBOX3D_PLAY_SESSION_RUNNING &&
+         session->state!=SANDBOX3D_PLAY_SESSION_PAUSED &&
+         session->state!=SANDBOX3D_PLAY_SESSION_PAUSED_ERROR)) return;
+    (void)sandbox3d_play_session_set_audio_paused(session,true);
+    session->state=SANDBOX3D_PLAY_SESSION_PAUSED_ERROR;
+    session->last_error=failure;
+}
+
 henka_result sandbox3d_play_session_tick(sandbox3d_play_session* session)
 {
     if (session == NULL || session->state != SANDBOX3D_PLAY_SESSION_RUNNING)

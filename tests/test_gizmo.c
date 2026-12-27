@@ -341,6 +341,36 @@ void henka_test_gizmo(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[0].center.x, model.handles[handle_index].screen_center.x, 0.001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[0].half_extents.y, model.handles[handle_index].screen_half_extents.y, 0.001f);
     HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+    /* Clicking the exact center and releasing cannot shrink the selected
+     * geometry; moving a snapped uniform handle preserves all proportions. */
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+        &drag, drag.drag_start_mouse_local, &snap, &transformed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, transform.scale.x, 0.001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, transform.scale.y, 0.001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, transform.scale.z, 0.001f);
+    {
+        const henka_vec2 center = model.mouse_local;
+        henka_gizmo_model nonuniform_model = model;
+        henka_gizmo_drag_state nonuniform_drag;
+        nonuniform_model.target_transform.scale = (henka_vec3){2.0f, 3.0f, -4.0f};
+        nonuniform_model.mouse_local = (henka_vec2){center.x + 2.0f, center.y};
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&nonuniform_model, &hit) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&nonuniform_model, &hit, &nonuniform_drag) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &nonuniform_drag, nonuniform_drag.drag_start_mouse_local, &snap, &transformed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, 2.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, 3.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, -4.0f, 0.001f);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&nonuniform_drag,
+            (henka_vec2){nonuniform_drag.drag_start_mouse_local.x + 14.0f,
+                         nonuniform_drag.drag_start_mouse_local.y},
+            &snap, &transformed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, 4.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, 6.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, -8.0f, 0.001f);
+    }
+
     HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
         &drag,
         (henka_vec2){

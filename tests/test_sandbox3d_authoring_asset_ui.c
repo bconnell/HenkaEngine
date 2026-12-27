@@ -6,6 +6,78 @@
 #include "../examples/sandbox3d/authoring_asset_controller.h"
 #include "../examples/sandbox3d/authoring_asset_ui.h"
 
+/* Audit original authored faces, never the renderer's triangulated index
+ * buffer. Fire two rays into opposite fan triangles of a single quad;
+ * native face picking must return the same logical face ID. */
+static henka_vec3 audit_world_point(henka_transform t,henka_vec3 p)
+{
+    p.x*=t.scale.x;p.y*=t.scale.y;p.z*=t.scale.z;
+    return henka_vec3_add(t.position,henka_quat_rotate_vec3(t.rotation,p));
+}
+static bool audit_quad_hit(sandbox3d_authoring_object* object,henka_scene* scene)
+{
+    const henka_authoring_mesh* mesh=sandbox3d_authoring_object_get_mesh(object);
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
+    henka_transform transform;
+    if(henka_scene_get_entity_world_transform(scene,sandbox3d_authoring_object_get_entity(object),&transform)!=HENKA_SUCCESS)return false;
+    const sandbox3d_authoring_selection_mode previous=sandbox3d_authoring_object_get_selection_mode(object);
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    for(size_t i=0U;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;bool matched=true;
+        if(henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS)continue;
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        if(!face||face->corner_count!=4U)continue;
+        henka_vec3 p[4];
+        for(size_t j=0U;j<4U;++j)
+        {
+            const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,face->vertices[j]);
+            if(!v){sandbox3d_authoring_object_set_selection_mode(object,previous);return false;}
+            p[j]=audit_world_point(transform,v->position);
+        }
+        for(size_t j=1U;j<=2U;++j)
+        {
+            const henka_vec3 centroid=henka_vec3_scale(henka_vec3_add(henka_vec3_add(p[0],p[j]),p[j+1U]),1.0f/3.0f);
+            const henka_vec3 delta_a=henka_vec3_subtract(p[j],p[0]),delta_b=henka_vec3_subtract(p[j+1U],p[0]);
+            const henka_vec3 normal=henka_vec3_normalize(henka_vec3_cross(delta_a,delta_b));
+            const henka_ray ray={henka_vec3_add(centroid,henka_vec3_scale(normal,.001f)),henka_vec3_scale(normal,-1)};
+            uint32_t hit=0;
+            if(sandbox3d_authoring_object_find_component(object,ray,.002f,&hit)!=HENKA_SUCCESS||hit!=id){matched=false;break;}
+        }
+        if(matched){sandbox3d_authoring_object_set_selection_mode(object,previous);return true;}
+    }
+    sandbox3d_authoring_object_set_selection_mode(object,previous);
+    return false;
+}
+
+static bool audit_primitive_faces(sandbox3d_authoring_object* object,henka_scene* scene,
+    sandbox3d_authoring_primitive_kind kind)
+{
+    const henka_authoring_mesh* mesh=sandbox3d_authoring_object_get_mesh(object);
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
+    size_t tri=0U,quad=0U,ngon=0U;
+    for(size_t i=0U;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS)continue;
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        if(!face)return false;
+        if(face->corner_count==3U)++tri;
+        else if(face->corner_count==4U)++quad;
+        else if(face->corner_count>4U)++ngon;
+        else return false;
+    }
+    fprintf(stderr,"Native primitive %d topology: triangles=%zu quads=%zu ngons=%zu\n",(int)kind,tri,quad,ngon);
+    if(!quad)return false;
+    if(kind==SANDBOX3D_AUTHORING_PRIMITIVE_CYLINDER)
+        return tri==0U&&ngon==2U&&audit_quad_hit(object,scene);
+    if(kind==SANDBOX3D_AUTHORING_PRIMITIVE_CONE ||
+       kind==SANDBOX3D_AUTHORING_PRIMITIVE_UV_SPHERE ||
+       kind==SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE)
+        return tri>0U&&quad>tri&&ngon==0U&&audit_quad_hit(object,scene);
+    return tri==0U&&ngon==0U&&audit_quad_hit(object,scene);
+}
+
 void henka_test_sandbox3d_authoring_asset_ui(void)
 {
     henka_engine_config config = {0};
@@ -60,6 +132,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_asset_ui_execute(
         &ui, engine, scene, &request) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_asset_ui_get_active_part(&ui) != NULL);
+    HENKA_TEST_ASSERT(audit_primitive_faces(sandbox3d_authoring_asset_ui_get_active_part(&ui),scene,
+        SANDBOX3D_AUTHORING_PRIMITIVE_CYLINDER));
     HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(
         sandbox3d_authoring_asset_ui_get_document(&ui)) == 1U);
 
@@ -83,6 +157,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
         "box",
         &part_index) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(part_index == 0U);
+    HENKA_TEST_ASSERT(audit_primitive_faces(sandbox3d_authoring_asset_ui_get_active_part(&ui),scene,
+        SANDBOX3D_AUTHORING_PRIMITIVE_BOX));
     HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(
         sandbox3d_authoring_asset_ui_get_document(&ui)) == 1U);
 
@@ -115,6 +191,7 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             quad_sphere,
             &kind) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(kind == SANDBOX3D_AUTHORING_PRIMITIVE_QUAD_SPHERE);
+        HENKA_TEST_ASSERT(audit_primitive_faces(quad_sphere,scene,kind));
     }
 
     {
@@ -159,6 +236,7 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
                 part,
                 &kind) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(kind == expected_kinds[index]);
+            HENKA_TEST_ASSERT(audit_primitive_faces(part,scene,kind));
         }
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(
             sandbox3d_authoring_asset_ui_get_document(&ui)) == 5U);
@@ -326,6 +404,7 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
                 sandbox3d_authoring_asset_controller_get_document(controller),index);
             HENKA_TEST_ASSERT(part!=NULL);
             before[i]=henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(part));
+            HENKA_TEST_ASSERT(audit_primitive_faces(part,scene,kinds[i]));
             henka_authoring_modifier_recipe recipe={0};
             recipe.count=2;
             recipe.items[0].type=HENKA_AUTHORING_MODIFIER_ARRAY;
@@ -365,6 +444,7 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
                 sandbox3d_authoring_object_get_mesh(part));
             HENKA_TEST_ASSERT(after.vertices==before[i].vertices && after.edges==before[i].edges &&
                 after.faces==before[i].faces);
+            HENKA_TEST_ASSERT(audit_primitive_faces(part,scene,kinds[i]));
         }
         sandbox3d_authoring_asset_controller_destroy(controller);
     }

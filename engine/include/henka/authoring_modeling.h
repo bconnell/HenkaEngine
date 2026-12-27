@@ -52,6 +52,12 @@ henka_result henka_authoring_mesh_create_cone(
     float height,
     size_t segments,
     henka_authoring_mesh** out_mesh);
+/* Editable cone with longitudinal quad bands, a real shared apex,
+ * and quad-dominant planar base. Rings count side intervals, including
+ * the final triangular apex interval. Legacy minimal cone is unchanged. */
+henka_result henka_authoring_mesh_create_cone_rings(
+    const henka_authoring_mesh_desc* desc,float radius,float height,
+    size_t segments,size_t rings,henka_authoring_mesh** out_mesh);
 henka_result henka_authoring_mesh_create_uv_sphere(
     const henka_authoring_mesh_desc* desc,
     float radius,

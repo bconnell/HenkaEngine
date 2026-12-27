@@ -388,11 +388,9 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
     }
 
     mesh_desc = henka_authoring_mesh_desc_default();
-    /* Cylinders and cones encode their cap as one polygon. Keep the per-face
-     * descriptor limit aligned with the requested segment count; the constructor
-     * then enforces the mesh's configured resource capacities. */
-    if ((kind == SANDBOX3D_AUTHORING_PRIMITIVE_CYLINDER ||
-         kind == SANDBOX3D_AUTHORING_PRIMITIVE_CONE) &&
+    /* Cylinders retain a single authored polygon cap; cone rings use
+     * true quad-dominant caps and do not need a larger face-corner bound. */
+    if (kind == SANDBOX3D_AUTHORING_PRIMITIVE_CYLINDER &&
         desc->segments > mesh_desc.max_face_corners)
     {
         mesh_desc.max_face_corners = desc->segments;
@@ -412,8 +410,9 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
                 &mesh_desc, desc->radius, desc->height, desc->segments, &mesh);
             break;
         case SANDBOX3D_AUTHORING_PRIMITIVE_CONE:
-            result = henka_authoring_mesh_create_cone(
-                &mesh_desc, desc->radius, desc->height, desc->segments, &mesh);
+            result = henka_authoring_mesh_create_cone_rings(
+                &mesh_desc, desc->radius, desc->height, desc->segments,
+                desc->subdivisions?desc->subdivisions:4U,&mesh);
             break;
         case SANDBOX3D_AUTHORING_PRIMITIVE_UV_SPHERE:
             result = henka_authoring_mesh_create_uv_sphere(
