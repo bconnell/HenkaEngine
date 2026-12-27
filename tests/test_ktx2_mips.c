@@ -50,8 +50,13 @@ int main(void)
     henka_texture* tex=NULL;
     const henka_texture_descriptor desc=henka_texture_descriptor_default_color();
     assert(henka_texture_create_from_ktx2_memory(engine,mips,sizeof(mips),&desc,&tex)==HENKA_SUCCESS);
-    henka_texture_info info;
-    assert(tex && henka_texture_get_info(tex,&info)==HENKA_SUCCESS);
+    henka_texture_info info={0};
+    if (!tex || henka_texture_get_info(tex,&info)!=HENKA_SUCCESS) {
+        fputs("KTX2 mip texture info unavailable\n",stderr);
+        if (tex) henka_texture_destroy(tex);
+        henka_engine_destroy(engine);
+        return 1;
+    }
     assert(info.width==4 && info.height==4 && info.source_byte_size==sizeof(mips) && info.backend_ready);
     henka_texture_destroy(tex);
     unsigned char malformed[sizeof(mips)];
