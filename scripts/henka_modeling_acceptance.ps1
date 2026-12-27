@@ -330,6 +330,12 @@ $layerRect = $layerCanvas.Controls['atlas_canvas']
 Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
 $overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
+if ((Invoke-ModelControl uv_layer_duplicate).Paint -ne $overlay.Paint) { throw 'Duplicate changed the composite.' }
+if ((Invoke-ModelControl uv_layer_hide).Paint -ne $overlay.Paint) { throw 'Copy replaced the original.' }
+$null = Invoke-ModelControl uv_undo
+$null = Invoke-ModelControl uv_undo
+if ((Invoke-ModelControl uv_layer_merge).Paint -ne $overlay.Paint) { throw 'Merge changed the composite.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Merge undo changed the composite.' }
 if (!$overlay.Owned) {
     $ownedFrame = Invoke-ModelControl authoring_own_material
     if (!$ownedFrame.Owned) { throw 'Native material ownership failed.' }

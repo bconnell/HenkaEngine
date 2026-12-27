@@ -110,6 +110,63 @@ static void test_paint_octants(void)
     }
 }
 
+static void test_layer_merge(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    sandbox3d_paint paint={0}, loaded={0};
+    paint.image.pixel[0][0]=3;
+    paint.image.pixel[1][1]=4;
+    const sandbox3d_tile original=paint.image;
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_MERGE_DOWN)==HENKA_ERROR_INVALID_STATE);
+    for (size_t budget=0;budget<3;++budget)
+    {
+        henka_memory_test_fail_after(budget);
+        const henka_result r=sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_DUPLICATE);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY && !paint.extra && !paint.undo);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
+    }
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_DUPLICATE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!memcmp(sandbox3d_active_tile(&paint),&original,sizeof(original)));
+    sandbox3d_tile upper={0}, expected={0};
+    upper.pixel[0][0]=9;
+    upper.pixel[63][63]=6;
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint,&upper)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!memcmp(&paint.image,&original,sizeof(original)));
+    sandbox3d_paint_composite(&paint,NULL,&expected);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_VISIBILITY)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_MERGE_DOWN)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,true));
+    henka_memory_test_fail_after(0);
+    const henka_result failed=sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_MERGE_DOWN);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed==HENKA_ERROR_OUT_OF_MEMORY && paint.redo && paint.extra==1);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_MERGE_DOWN)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!paint.active && !paint.extra && !paint.redo && !memcmp(&paint.image,&expected,sizeof(expected)));
+    for (int i=0;i<3;++i)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,true));
+        HENKA_TEST_ASSERT(paint.active==1 && !memcmp(&paint.image,&original,sizeof(original)));
+        HENKA_TEST_ASSERT(!memcmp(sandbox3d_active_tile(&paint),&upper,sizeof(upper)));
+        HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,false));
+        HENKA_TEST_ASSERT(!memcmp(&paint.image,&expected,sizeof(expected)));
+    }
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,true));
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_DUPLICATE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(paint.active==2 && paint.layers[0]!=paint.layers[1]);
+    henka_settings* settings=NULL;
+    HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_write(&paint,settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_read(&loaded,settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(loaded.active==2 && loaded.extra==2 && !memcmp(sandbox3d_active_tile(&loaded),&upper,sizeof(upper)));
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&loaded,SANDBOX3D_LAYER_MERGE_DOWN)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(loaded.active==1 && !memcmp(sandbox3d_active_tile(&loaded),&upper,sizeof(upper)));
+    henka_settings_destroy(settings);
+    sandbox3d_paint_destroy(&paint);
+    sandbox3d_paint_destroy(&loaded);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
+}
+
 static void test_paint_layers(void)
 {
     const size_t baseline = henka_memory_get_allocation_count();
@@ -225,6 +282,7 @@ static void test_paint_transactions(void)
 void henka_test_sandbox3d_modeling_selection(void)
 {
     test_paint_transactions();
+    test_layer_merge();
     test_paint_layers();
     sandbox3d_tile bucket = {0};
     HENKA_TEST_ASSERT(!sandbox3d_paint_fill(&bucket, 64, 0, 1));

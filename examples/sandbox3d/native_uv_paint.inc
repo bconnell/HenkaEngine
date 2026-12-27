@@ -69,6 +69,16 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
             sandbox3d_layer_hidden(paint,paint->active) ? "Show" : "Hide"))
             sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_VISIBILITY);
     }
+    if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
+    {
+        const float w = (row.width-4)/2;
+        if (sandbox3d_model_button(state,"uv_layer_duplicate",(henka_ui_rect){row.x,row.y,w,24},"Duplicate"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_DUPLICATE);
+        if (paint->active && !sandbox3d_layer_hidden(paint,paint->active) &&
+            !sandbox3d_layer_hidden(paint,paint->active-1) &&
+            sandbox3d_model_button(state,"uv_layer_merge",(henka_ui_rect){row.x+w+4,row.y,w,24},"Merge Down"))
+            sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_MERGE_DOWN);
+    }
     if (paint->active && sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
         const float w = (row.width-8)/3;

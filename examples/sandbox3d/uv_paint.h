@@ -20,7 +20,8 @@ typedef struct sandbox3d_layer
 typedef enum sandbox3d_paint_action
 {
     SANDBOX3D_LAYER_PIXELS, SANDBOX3D_LAYER_ADD, SANDBOX3D_LAYER_DELETE,
-    SANDBOX3D_LAYER_VISIBILITY, SANDBOX3D_LAYER_RAISE, SANDBOX3D_LAYER_LOWER
+    SANDBOX3D_LAYER_VISIBILITY, SANDBOX3D_LAYER_RAISE, SANDBOX3D_LAYER_LOWER,
+    SANDBOX3D_LAYER_DUPLICATE, SANDBOX3D_LAYER_MERGE_DOWN
 } sandbox3d_paint_action;
 
 /* Each edit owns one reversible difference. Sparse records store a 12-bit
@@ -115,6 +116,24 @@ static inline henka_result sandbox3d_layer_reserve(sandbox3d_paint* paint, size_
 static inline void sandbox3d_layer_replay(sandbox3d_paint* paint, sandbox3d_paint_edit* edit, bool undo)
 {
     const size_t index = edit->index;
+    if (edit->kind == SANDBOX3D_LAYER_MERGE_DOWN)
+    {
+        /* Swap opaque texels with the lower image. The detached layer
+         * holds displaced values, including zero. A bit per texel records
+         * coverage so the same swap restores both images on undo. */
+        const unsigned char* mask = (const unsigned char*)(edit+1);
+        sandbox3d_layer* upper = undo ? edit->detached : paint->layers[index-1];
+        unsigned char* src = (unsigned char*)&upper->image.pixel;
+        sandbox3d_tile* lower = index==1 ? &paint->image : &paint->layers[index-2]->image;
+        unsigned char* dst = (unsigned char*)&lower->pixel;
+        for (size_t i=0;i<sizeof(upper->image.pixel);++i)
+            if (mask[i/8] & (1U << (i%8)))
+            {
+                const unsigned char value=src[i];
+                src[i]=dst[i];
+                dst[i]=value;
+            }
+    }
     if (edit->kind == SANDBOX3D_LAYER_VISIBILITY)
     {
         bool* hidden = index ? &paint->layers[index-1]->hidden : &paint->base_hidden;
@@ -150,17 +169,28 @@ static inline void sandbox3d_layer_replay(sandbox3d_paint* paint, sandbox3d_pain
 
 static inline henka_result sandbox3d_layer_change(sandbox3d_paint* paint, sandbox3d_paint_action action)
 {
-    if (!paint || action < SANDBOX3D_LAYER_ADD || action > SANDBOX3D_LAYER_LOWER)
+    if (!paint || action < SANDBOX3D_LAYER_ADD || action > SANDBOX3D_LAYER_MERGE_DOWN)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if ((action == SANDBOX3D_LAYER_DELETE && !paint->active) ||
         (action == SANDBOX3D_LAYER_LOWER && paint->active < 2) ||
         (action == SANDBOX3D_LAYER_RAISE && (!paint->active || paint->active == paint->extra)))
         return HENKA_ERROR_INVALID_STATE;
-    sandbox3d_paint_edit* edit = henka_calloc(1,sizeof(*edit));
+    const bool merge = action == SANDBOX3D_LAYER_MERGE_DOWN;
+    if (merge && (!paint->active || sandbox3d_layer_hidden(paint,paint->active) ||
+        sandbox3d_layer_hidden(paint,paint->active-1))) return HENKA_ERROR_INVALID_STATE;
+    const size_t mask_bytes = merge ? (sizeof(paint->image.pixel)+7)/8 : 0;
+    sandbox3d_paint_edit* edit = henka_calloc(1,sizeof(*edit)+mask_bytes);
     if (!edit) return HENKA_ERROR_OUT_OF_MEMORY;
     edit->kind = action;
     edit->index = paint->active;
-    if (action == SANDBOX3D_LAYER_ADD)
+    if (merge)
+    {
+        unsigned char* mask = (unsigned char*)(edit+1);
+        const unsigned char* src = (const unsigned char*)&sandbox3d_active_tile(paint)->pixel;
+        for (size_t i=0;i<sizeof(paint->image.pixel);++i)
+            if (src[i]) mask[i/8] |= (unsigned char)(1U << (i%8));
+    }
+    if (action == SANDBOX3D_LAYER_ADD || action == SANDBOX3D_LAYER_DUPLICATE)
     {
         edit->detached = henka_calloc(1,sizeof(*edit->detached));
         const henka_result result = edit->detached
@@ -170,6 +200,11 @@ static inline henka_result sandbox3d_layer_change(sandbox3d_paint* paint, sandbo
             henka_free(edit->detached);
             henka_free(edit);
             return result;
+        }
+        if (action == SANDBOX3D_LAYER_DUPLICATE)
+        {
+            edit->detached->image = *sandbox3d_active_tile(paint);
+            edit->detached->hidden = sandbox3d_layer_hidden(paint,paint->active);
         }
         ++edit->index;
     }
