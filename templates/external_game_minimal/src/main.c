@@ -1122,10 +1122,15 @@ static henka_result external_authoring_initialize(
         printf("External authoring failure: evaluate renderer mesh (%s).\n", henka_result_to_string(result));
         return result;
     }
-    result = henka_shader_create_from_files(
+    /* A material shader needs the material uniform contract. The minimal
+     * geometry contract can submit draw calls while leaving lit pixels absent. */
+    const henka_shader_contract_desc material_contract =
+        henka_shader_contract_desc_default(HENKA_SHADER_CONTRACT_MATERIAL);
+    result = henka_shader_create_from_files_with_contract(
         engine,
         "assets/shaders/basic_lit.vert",
         "assets/shaders/basic_lit.frag",
+        &material_contract,
         &state->authored_shader);
     if (result != HENKA_SUCCESS)
     {
@@ -1895,8 +1900,21 @@ cleanup:
     henka_scene_destroy(source_scene);
     (void)remove(relative_path);
     return success;
-}int main(void)
+}
+
+/* Public consumer-only acceptance, separate from the ordinary template smoke. */
+int external_native_interaction_workflow(bool resume);
+int external_native_rig_render_workflow(void);
+
+int main(int argc, char** argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--native-interaction-create") == 0)
+        return external_native_interaction_workflow(false);
+    if (argc == 2 && strcmp(argv[1], "--native-interaction-resume") == 0)
+        return external_native_interaction_workflow(true);
+    if (argc == 2 && strcmp(argv[1], "--native-rig-render") == 0)
+        return external_native_rig_render_workflow();
+    if (argc != 1) return 1;
     if (!external_terrain_workflow() ||
         !external_graphical_terrain_workflow() ||
         !external_audio_workflow() ||

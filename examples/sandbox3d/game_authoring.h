@@ -438,6 +438,13 @@ henka_result sandbox3d_game_authoring_pause_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_resume_play(
     sandbox3d_game_authoring* authoring);
+/* Query/dispatch only against the isolated active Play scene, never Edit. */
+henka_result sandbox3d_game_authoring_query_interaction(
+    const sandbox3d_game_authoring* authoring, henka_ray ray,
+    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+henka_result sandbox3d_game_authoring_interact(
+    sandbox3d_game_authoring* authoring, henka_ray ray,
+    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
 henka_result sandbox3d_game_authoring_tick_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_step_play(

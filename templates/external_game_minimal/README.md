@@ -57,6 +57,16 @@ saves and reloads its authored Audio configuration, verifies object and
 listener spatial movement through the deterministic mixer, and confirms
 stale-entity cleanup. It uses only public Henka APIs.
 
+The external validation runner also exercises the public native target resolver
+and actual Lua interaction against real saved scene and script state files
+through two separate processes. The explicit native-interaction acceptance
+flags are intended only for the runner-owned fixture, not an existing game
+project. The separate mixed-language host test still exercises its mock host
+contract. The runner also renders an independently owned runtime scene clone
+from persisted skin and clip assets, checks actual animated framebuffer
+pixels and verifies that the authored rest source is unchanged. The native
+rig test is a generic two-joint prop, not a complete character pipeline.
+
 ## Template notes
 
 - `src/main.c` is intentionally small and exercises a reusable runtime-facing

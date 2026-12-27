@@ -562,6 +562,105 @@ static bool test_write_audio_fixture(const char* path)
     return success;
 }
 
+static bool test_native_interaction_signal(void)
+{
+    henka_scene_document* doc=NULL;
+    henka_scene* scene=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;
+    henka_physics_world* world=NULL;
+    sandbox3d_play_session* session=NULL;
+    henka_script_state_store* store=NULL;
+    henka_scene_document_id ids[3]={0};
+    henka_entity entities[3]={0};
+    henka_scene_document_behavior_id behavior_id=0;
+    henka_script_state_value value={0};
+    sandbox3d_play_interaction_target target;
+    const henka_ray ray={{0,0,0},{0,0,1}};
+    const henka_bounds bounds={{0,0,0},{0.2f,0.2f,0.2f}};
+    bool present=false,success=false;
+    const char* phase="setup";
+    #define VERIFY(v) do {if (!(v)) goto cleanup;} while (0)
+    VERIFY(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    VERIFY(henka_scene_create(&scene)==HENKA_SUCCESS);
+    VERIFY(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    VERIFY(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    const char* names[]={"Actor","Target","Occluder"};
+    for (size_t i=0;i<3;++i)
+    {
+        henka_scene_document_object o=henka_scene_document_object_default();
+        snprintf(o.name,sizeof(o.name),"%s",names[i]);
+        o.transform.position.z=i==1?2.0f:(i==2?1.0f:0.0f);
+        o.visible=i!=2;
+        if(i==1){o.interaction.enabled=true;o.interaction.max_distance=3.0f;memcpy(o.interaction.prompt,"Use target",sizeof("Use target"));}
+        VERIFY(henka_scene_document_add_object(doc,&o,&ids[i])==HENKA_SUCCESS);
+        entities[i]=henka_scene_create_entity_named(scene,names[i]);
+        VERIFY(entities[i]!=HENKA_INVALID_ENTITY);
+    }
+    henka_scene_document_behavior b=henka_scene_document_behavior_default();
+    b.language=HENKA_SCRIPT_LANGUAGE_LUA;
+    memcpy(b.asset_path,"tests/fixtures/scripts/interaction_signal.lua",sizeof("tests/fixtures/scripts/interaction_signal.lua"));
+    VERIFY(henka_scene_document_add_behavior(doc,ids[1],&b,&behavior_id)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    for(size_t i=0;i<3;++i)
+    {
+        VERIFY(sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS);
+        VERIFY(sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
+        VERIFY(henka_scene_set_entity_local_bounds(scene,entities[i],bounds)==HENKA_SUCCESS);
+    }
+    /* A visible editor helper must not swallow a real gameplay ray. */
+    {
+        henka_entity helper=henka_scene_create_entity_named(scene,"Editor-only helper");
+        henka_transform t=henka_transform_identity();t.position.z=0.5f;
+        VERIFY(helper!=HENKA_INVALID_ENTITY);
+        VERIFY(henka_scene_set_entity_transform(scene,helper,t)==HENKA_SUCCESS);
+        VERIFY(henka_scene_set_entity_local_bounds(scene,helper,bounds)==HENKA_SUCCESS);
+        VERIFY(henka_scene_set_entity_flags(scene,helper,HENKA_SCENE_ENTITY_FLAG_HELPER)==HENKA_SUCCESS);
+    }
+    VERIFY(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_set_script_state_store(session,store)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    phase="actor and target";
+    VERIFY(sandbox3d_play_session_query_interaction(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE && target.document_id==ids[1]);
+    VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_SUCCESS);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==1);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},202U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==HENKA_INTERACTION_RESULT_AVAILABLE);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},203U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==(int32_t)ids[0]);
+    phase="occlusion and absent actor";
+    VERIFY(henka_scene_set_entity_visible(scene,entities[2],true)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_DISABLED && target.document_id==0);
+    VERIFY(henka_scene_set_entity_visible(scene,entities[2],false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_visible(scene,entities[0],false)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,-5})==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_OUT_OF_RANGE && target.document_id==0);
+    VERIFY(sandbox3d_play_session_interact(session,ray,999U,&target)==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(sandbox3d_play_session_query_interaction(session,(henka_ray){{0,0,0},{0,0,0}},0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_UNAVAILABLE && target.document_id==0);
+    VERIFY(sandbox3d_play_session_query_interaction(session,(henka_ray){{0,0,0},{0,0,-1}},0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_UNAVAILABLE && target.document_id==0);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==1);
+    VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_pause(session)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(sandbox3d_play_session_resume(session)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==2);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},203U,&value,&present)==HENKA_SUCCESS && value.as.i32==0);
+    VERIFY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    VERIFY(henka_scene_is_entity_visible(scene,entities[0]));
+    VERIFY(!henka_scene_is_entity_visible(scene,entities[2]));
+    success=true;
+cleanup:
+    if (!success) fprintf(stderr,"native interaction test failed: %s\n",phase);
+    sandbox3d_play_session_destroy(session);
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);
+    henka_script_state_store_destroy(store);
+    henka_scene_destroy(scene);
+    henka_scene_document_destroy(doc);
+    #undef VERIFY
+    return success;
+}
+
 int main(void)
 {
     const char* audio_path = "build/test_tmp/play_session_audio.wav";
@@ -591,6 +690,8 @@ int main(void)
     henka_result tick_result = HENKA_SUCCESS;
     size_t tick_count;
     int exit_code = 1;
+
+    if (!test_native_interaction_signal()) return 1;
 
     if (!test_authored_capsule_persistence_and_play())
     {

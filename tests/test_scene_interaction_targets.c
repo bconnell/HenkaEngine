@@ -1,0 +1,57 @@
+#include <henka/scene.h>
+#include <henka/memory.h>
+#include <math.h>
+#include <stdio.h>
+
+#define VERIFY(v) do {if (!(v)) {fprintf(stderr,"interaction target regression %d: %s\n",__LINE__,#v);goto cleanup;}} while(0)
+
+int main(void)
+{
+    henka_scene* scene = NULL;
+    henka_entity actor=0,parent=0,target=0,blocker=0,helper=0,hit=0;
+    const henka_bounds bounds={{0,0,0},{0.2f,0.2f,0.2f}};
+    const henka_ray ray={{0,0,0},{0,0,1}};
+    const henka_vec3 near={0,0,0},far={0,0,-3};
+    henka_transform t=henka_transform_identity();
+    const size_t baseline=henka_memory_get_allocation_count();
+    bool success=false;
+    VERIFY(henka_scene_create(&scene)==HENKA_SUCCESS);
+    VERIFY((actor=henka_scene_create_entity_named(scene,"Actor"))!=0);
+    VERIFY((parent=henka_scene_create_entity_named(scene,"Parent"))!=0);
+    VERIFY((target=henka_scene_create_entity_named(scene,"Child target"))!=0);
+    VERIFY((blocker=henka_scene_create_entity_named(scene,"Opaque prop"))!=0);
+    VERIFY((helper=henka_scene_create_entity_named(scene,"Editor helper"))!=0);
+    t.position.z=4;VERIFY(henka_scene_set_entity_transform(scene,parent,t)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_parent(scene,target,parent,HENKA_SCENE_PARENT_KEEP_LOCAL)==HENKA_SUCCESS);
+    t.position.z=-2;VERIFY(henka_scene_set_entity_local_transform(scene,target,t)==HENKA_SUCCESS);
+    t.position.z=1;VERIFY(henka_scene_set_entity_transform(scene,blocker,t)==HENKA_SUCCESS);
+    t.position.z=.5f;VERIFY(henka_scene_set_entity_transform(scene,helper,t)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_bounds(scene,actor,bounds)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_bounds(scene,target,bounds)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_bounds(scene,blocker,bounds)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_bounds(scene,helper,bounds)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_flags(scene,helper,HENKA_SCENE_ENTITY_FLAG_HELPER)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_interaction(scene,target,&(henka_interaction_desc){true,3.0f,"Inspect child"})==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_visible(scene,blocker,false)==HENKA_SUCCESS);
+    /* Existing unfiltered picker still selects actor at the ray origin. New
+     * interaction resolver excludes only the explicit actor and helpers. */
+    VERIFY(henka_scene_pick_entity(scene,ray,&hit,NULL)==HENKA_SUCCESS&&hit==actor);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE&&hit==target);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,far,&hit)==HENKA_INTERACTION_RESULT_OUT_OF_RANGE&&hit==0);
+    VERIFY(henka_scene_set_entity_visible(scene,blocker,true)==HENKA_SUCCESS);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_DISABLED&&hit==0);
+    VERIFY(henka_scene_set_entity_visible(scene,blocker,false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_visible(scene,target,false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);
+    VERIFY(henka_scene_set_entity_visible(scene,target,true)==HENKA_SUCCESS);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,(henka_vec3){NAN,0,0},&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);
+    VERIFY(henka_scene_query_interaction(scene,(henka_ray){{0,0,0},{0,0,0}},actor,near,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);
+    henka_scene_destroy_entity(scene,actor);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);
+    VERIFY(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,near,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE&&hit==target);
+    success=true;
+cleanup:
+    henka_scene_destroy(scene);
+    if(henka_memory_get_allocation_count()!=baseline)return 2;
+    return success?0:1;
+}

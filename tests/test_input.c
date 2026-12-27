@@ -9,6 +9,30 @@
 
 #include "../engine/src/henka_internal.h"
 
+static void test_default_interaction_binding(void)
+{
+    henka_engine* engine = NULL;
+    henka_engine_config config = {0};
+    bool passed = false;
+    config.application_name = "Henka interaction binding test";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.window_start_hidden = true;
+    config.user_data_base_path = "build/test_tmp";
+    if (henka_engine_create(&config, &engine) == HENKA_SUCCESS)
+    {
+        passed = henka_input_get_action_key_binding_count(engine, HENKA_INPUT_ACTION_INTERACT) == 1U &&
+            henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_INTERACT, 0U) == HENKA_KEY_F &&
+            henka_input_bind_action_key(engine, HENKA_INPUT_ACTION_INTERACT, HENKA_KEY_ENTER) == HENKA_SUCCESS &&
+            henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_INTERACT, 0U) == HENKA_KEY_ENTER &&
+            henka_input_clear_action_bindings(engine, HENKA_INPUT_ACTION_INTERACT) == HENKA_SUCCESS &&
+            henka_input_get_action_key_binding_count(engine, HENKA_INPUT_ACTION_INTERACT) == 0U &&
+            henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_MOVE_UP, 0U) == HENKA_KEY_E;
+    }
+    henka_engine_destroy(engine);
+    HENKA_TEST_ASSERT(passed);
+}
+
 void henka_test_input(void)
 {
     volatile henka_key key_f = HENKA_KEY_F;
@@ -303,4 +327,5 @@ void henka_test_input(void)
         &input,
         "move 1.0 1.0"));
     HENKA_TEST_ASSERT(remove(automation_path) == 0);
+    test_default_interaction_binding();
 }

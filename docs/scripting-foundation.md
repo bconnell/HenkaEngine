@@ -170,7 +170,10 @@ HenkaScript also provides:
 - `input_is_action_down(action_id)`;
 - `interaction_try(entity)`.
 
-`input_is_action_down` returns a checked boolean.
+`input_is_action_down` returns a checked boolean. The default Interact action (ID 7)
+is bound to F; developers can rebind it using the existing Input API. The
+Sandbox editor frames its selection with F only outside an isolated Play
+session.
 
 `interaction_try` returns the stable numeric interaction result:
 
@@ -180,6 +183,23 @@ HenkaScript also provides:
 | `1` | Disabled |
 | `2` | Out of range |
 | `3` | Available |
+
+`Interaction.Try` remains an eligibility query, not an event emitter. Sandbox
+Play also resolves a camera-center ray to the nearest visible non-helper
+world bounds, rejects nearer occluders and out-of-range or disabled hits,
+displays the authored prompt, and dispatches `OnInteract(other_entity,
+event_type)` to the selected authored target once per real Interact press.
+The event reports `AVAILABLE` (3). In camera-observer Sandbox Play,
+`other_entity` is explicitly 0: no actor entity was authored. A game invoking
+the Play coordinator's interaction command with a real actor document ID
+uses that actor's live position for range, excludes its own bounds, and
+reports the actor's persistent identity. Paused/failed Play cannot dispatch
+this command, and the editor's panel-focused keyboard does not route it.
+Bounds picking is conservative AABB selection; it does not claim triangle
+precision. OnInteract affects the isolated Play state, not the authoring
+document. The existing script input/eligibility APIs remain available for
+custom developer interactions.
+
 
 ### Audio host operations
 

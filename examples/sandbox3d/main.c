@@ -937,6 +937,7 @@ typedef struct sandbox3d_state
     henka_entity realism_entities[SANDBOX3D_REALISM_ENTITY_COUNT];
     sandbox3d_object_descriptor descriptors[SANDBOX3D_OBJECT_COUNT];
     sandbox3d_game_authoring* game_authoring;
+    henka_scene_document_id play_prompt_target;
     sandbox3d_scene_name_editor scene_name_editor;
     sandbox3d_scene_path_editor scene_path_editor;
     sandbox3d_scene_transition_confirmation scene_transition_confirmation;
@@ -13489,7 +13490,7 @@ static void sandbox3d_print_help(const sandbox3d_state* state)
     printf("  F3               Show or hide the debug grid\n");
     printf("  F4               Show or hide the sandbox panels\n");
     printf("  F5               Switch Standard and Focus Viewport layouts\n");
-    printf("  F                Frame the selected object\n");
+    printf("  F                Frame selected object (Edit); Interact (Play, default binding)\n");
     printf("  H                Print controls and the scene legend again\n");
     printf("  Home             Reset the camera view\n");
     printf("  M / G            Move selected object\n");
@@ -14088,6 +14089,26 @@ static void sandbox3d_update_game_authoring(
         SANDBOX3D_PLAY_SESSION_RUNNING)
     {
         return;
+    }
+    /* An actual key/mouse press, not a held-state poll, owns the native
+     * interaction command. The camera observer has no invented actor ID.
+     * Do not route an editor panel's keyboard focus into Play. */
+    if (henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT) &&
+        (state->ui == NULL || !henka_ui_is_visible(state->ui) ||
+         state->workspace.model.keyboard_focus_panel == SANDBOX3D_WORKSPACE_PANEL_NONE))
+    {
+        sandbox3d_play_interaction_target target;
+        const henka_ray ray = {state->camera.position,henka_camera_get_forward(&state->camera)};
+        const henka_result interaction = sandbox3d_game_authoring_interact(
+            state->game_authoring,ray,HENKA_INVALID_SCENE_DOCUMENT_ID,&target);
+        if (sandbox3d_automation_input_is_owned())
+            printf("HENKA_AUTOMATION_DIAGNOSTIC play_interact result=%d eligibility=%d document_id=%llu.\n",
+                (int)interaction,(int)target.result,(unsigned long long)target.document_id);
+        if (interaction != HENKA_SUCCESS)
+        {
+            sandbox3d_set_status(state,true,"Play interaction failed; Stop remains available.");
+            return;
+        }
     }
     if (sandbox3d_game_authoring_tick_play(state->game_authoring) != HENKA_SUCCESS)
     {
@@ -18066,6 +18087,15 @@ static henka_result sandbox3d_mcp_observe(
     {
         return HENKA_ERROR_LIMIT;
     }
+    /* Expose the actual active Play scene and its input routing independently
+     * of the edit-scene selection/authoring owner. */
+    if (!sandbox3d_mcp_json_append(&writer,
+            ",\"play_state\":%d,\"play_scene_active\":%s,\"interact_key_bindings\":%zu,\"interact_mouse_bindings\":%zu",
+            (int)sandbox3d_game_authoring_get_play_state(state->game_authoring),
+            state->scene == sandbox3d_game_authoring_get_play_scene(state->game_authoring) ? "true" : "false",
+            henka_input_get_action_key_binding_count(state->engine,HENKA_INPUT_ACTION_INTERACT),
+            henka_input_get_action_mouse_button_binding_count(state->engine,HENKA_INPUT_ACTION_INTERACT)))
+        return HENKA_ERROR_LIMIT;
     if (!sandbox3d_mcp_json_append(&writer, ",\"objects\":["))
     {
         return HENKA_ERROR_LIMIT;
@@ -18109,7 +18139,10 @@ static henka_result sandbox3d_mcp_observe(
             !sandbox3d_mcp_json_append(
                 &writer,
                 ",\"selected\":%s",
-                entity == summary.selected_entity ? "true" : "false"))
+                entity == summary.selected_entity ? "true" : "false") ||
+            !sandbox3d_mcp_json_append(&writer,
+                ",\"world_position\":{\"x\":%.9g,\"y\":%.9g,\"z\":%.9g}",
+                (double)info.transform.position.x,(double)info.transform.position.y,(double)info.transform.position.z))
         {
             return HENKA_ERROR_LIMIT;
         }
@@ -27142,6 +27175,48 @@ static void sandbox3d_draw_viewport_debug_strip(
             sandbox3d_debug_action_color(workspace_action));
     }
 }
+/* In-Play hint is derived directly from the same runtime target resolver as
+ * the press command. It never retains a borrowed prompt or authored pointer. */
+static void sandbox3d_draw_play_interaction_hint(henka_engine* engine,
+    sandbox3d_state* state,henka_viewport viewport)
+{
+    sandbox3d_play_interaction_target target;
+    henka_scene_document_id displayed = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    if (state->game_authoring != NULL && !state->capture_mode_requested &&
+        sandbox3d_game_authoring_get_play_state(state->game_authoring) == SANDBOX3D_PLAY_SESSION_RUNNING)
+    {
+        const henka_ray ray = {state->camera.position,henka_camera_get_forward(&state->camera)};
+        henka_interaction_desc interaction;
+        if (sandbox3d_game_authoring_query_interaction(state->game_authoring,ray,
+                HENKA_INVALID_SCENE_DOCUMENT_ID,&target) == HENKA_SUCCESS &&
+            target.result == HENKA_INTERACTION_RESULT_AVAILABLE &&
+            henka_scene_get_entity_interaction(state->scene,target.runtime_entity,&interaction) == HENKA_SUCCESS &&
+            viewport.width > 72 && viewport.height > 84)
+        {
+            const float width = fminf((float)viewport.width-24.0f,360.0f);
+            henka_ui_rect bounds = {(float)viewport.x+((float)viewport.width-width)*0.5f,
+                (float)(viewport.y+viewport.height)-68.0f,width,44.0f};
+            const char* key = NULL;
+            char binding[64];
+            if (henka_input_get_action_key_binding_count(engine,HENKA_INPUT_ACTION_INTERACT) != 0U)
+                key = henka_input_key_get_name(henka_input_get_action_key_binding(engine,HENKA_INPUT_ACTION_INTERACT,0U));
+            else if (henka_input_get_action_mouse_button_binding_count(engine,HENKA_INPUT_ACTION_INTERACT) != 0U)
+                key = henka_input_mouse_button_get_name(henka_input_get_action_mouse_button_binding(engine,HENKA_INPUT_ACTION_INTERACT,0U));
+            snprintf(binding,sizeof(binding),"%s%s",key ? "Interact: " : "",key ? key : "Interact (unbound)");
+            if (henka_ui_overlay_hint(state->ui,bounds,
+                    interaction.prompt != NULL && interaction.prompt[0] != '\0' ? interaction.prompt : "Interact",binding) == HENKA_SUCCESS)
+                displayed = target.document_id;
+        }
+    }
+    if (displayed != state->play_prompt_target)
+    {
+        state->play_prompt_target = displayed;
+        if (sandbox3d_automation_input_is_owned())
+            printf("HENKA_AUTOMATION_DIAGNOSTIC play_prompt document_id=%llu visible=%u.\n",
+                (unsigned long long)displayed,displayed != HENKA_INVALID_SCENE_DOCUMENT_ID ? 1U : 0U);
+    }
+}
+
 static void sandbox3d_draw_panel_recall_hint(henka_ui_context* ui, henka_viewport viewport)
 {
     henka_ui_rect bounds;
@@ -46819,6 +46894,8 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         }
     }
 
+    sandbox3d_draw_play_interaction_hint(engine,state,layout.scene_viewport);
+
     if (henka_ui_end_frame(state->ui) == HENKA_SUCCESS)
     {
         const unsigned int navigation_mask =
@@ -51573,7 +51650,12 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         sandbox3d_set_statusf(state, false, false, "Reset view.");
     }
 
-    if (henka_input_was_key_pressed(engine, HENKA_KEY_F))
+    /* F is the configurable default gameplay Interact action. Editor-only
+     * camera framing must not consume or act on it during an isolated Play
+     * session, including paused/failed Play states. */
+    if (henka_input_was_key_pressed(engine, HENKA_KEY_F) &&
+        (state->game_authoring == NULL ||
+         !sandbox3d_game_authoring_is_play_locked(state->game_authoring)))
     {
         sandbox3d_frame_selected_object(state, true);
     }

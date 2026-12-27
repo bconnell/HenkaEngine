@@ -4244,7 +4244,8 @@ henka_interaction_result henka_scene_can_interact(const henka_scene* scene, henk
     return HENKA_INTERACTION_RESULT_AVAILABLE;
 }
 
-henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray, henka_entity* out_entity, float* out_distance)
+static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, henka_ray ray,
+    henka_entity excluded, henka_entity* out_entity, float* out_distance)
 {
     float best_distance;
     size_t index;
@@ -4282,7 +4283,8 @@ henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray, he
         float distance;
         const henka_scene_entity_record* record = &scene->entities[index];
 
-        if (!record->active || !record->visible || !record->has_local_bounds || (record->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U)
+        if (!record->active || !record->visible || !record->has_local_bounds || (record->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U ||
+            henka_scene_make_entity(index, record->generation) == excluded)
         {
             continue;
         }
@@ -4314,6 +4316,29 @@ henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray, he
     }
 
     return HENKA_SUCCESS;
+}
+
+
+henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray,
+    henka_entity* out_entity, float* out_distance)
+{
+    return henka_scene_pick_entity_excluding(scene, ray, HENKA_INVALID_ENTITY, out_entity, out_distance);
+}
+
+henka_interaction_result henka_scene_query_interaction(
+    const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,
+    henka_vec3 observer_position, henka_entity* out_target)
+{
+    henka_entity hit = HENKA_INVALID_ENTITY;
+    if (out_target == NULL) return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+    *out_target = HENKA_INVALID_ENTITY;
+    if (scene == NULL || !henka_scene_vec3_is_finite(observer_position) ||
+        (excluded_actor != HENKA_INVALID_ENTITY && !henka_scene_is_entity_valid(scene, excluded_actor)) ||
+        henka_scene_pick_entity_excluding(scene, ray, excluded_actor, &hit, NULL) != HENKA_SUCCESS)
+        return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+    const henka_interaction_result result = henka_scene_can_interact(scene, hit, observer_position);
+    if (result == HENKA_INTERACTION_RESULT_AVAILABLE) *out_target = hit;
+    return result;
 }
 
 henka_result henka_scene_set_camera(henka_scene* scene, const henka_camera* camera)
