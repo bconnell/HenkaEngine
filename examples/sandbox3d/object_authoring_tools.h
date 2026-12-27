@@ -261,7 +261,7 @@ typedef struct sandbox3d_projection_stroke
     henka_entity owner;
     uint64_t revision;
     size_t layer;
-    unsigned ink;
+    unsigned ink, radius;
     bool active, connected, fill;
     henka_authoring_face_id face;
     henka_vec2 uv;

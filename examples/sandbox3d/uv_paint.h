@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
 /* A pixel art texture. Rows run top to bottom, as in the atlas viewport.
  * Palette index zero erases to transparent black. */
@@ -44,6 +45,7 @@ typedef struct sandbox3d_paint
     bool base_hidden;
     sandbox3d_paint_edit* undo;
     sandbox3d_paint_edit* redo;
+    unsigned radius;
     bool fill_mode; /* Per-object tool preference, outside the image history. */
 } sandbox3d_paint;
 
@@ -307,20 +309,46 @@ static inline uint32_t sandbox3d_ink(unsigned index)
     return colors[index%16U];
 }
 
-static inline bool sandbox3d_paint_line(sandbox3d_tile* image,int x,int y,int u,int v,unsigned ink)
+/* A disk reaching the opposite corner already covers the entire tile. */
+static inline unsigned sandbox3d_paint_full_radius(void)
+{
+    return (unsigned)ceil(hypot(SANDBOX3D_TILE-1,SANDBOX3D_TILE-1));
+}
+
+static inline bool sandbox3d_paint_brush(sandbox3d_tile* image,int x,int y,int u,int v,
+    unsigned ink,unsigned radius)
 {
     if (!image || ink>=16U || (unsigned)x>=SANDBOX3D_TILE || (unsigned)y>=SANDBOX3D_TILE ||
         (unsigned)u>=SANDBOX3D_TILE || (unsigned)v>=SANDBOX3D_TILE) return false;
+    if (radius>=sandbox3d_paint_full_radius())
+    {
+        memset(image->pixel,(int)ink,sizeof(image->pixel));
+        return true;
+    }
+    const int r=(int)radius;
     const int dx=abs(u-x),dy=-abs(v-y),sx=x<u?1:-1,sy=y<v?1:-1;
     int error=dx+dy;
     for (;;)
     {
-        image->pixel[y][x]=(unsigned char)ink;
+        if (!r) image->pixel[y][x]=(unsigned char)ink;
+        else for (int row=y>r ? y-r : 0;row<=y+r && row<SANDBOX3D_TILE;++row)
+        {
+            const int offset=row-y;
+            const int span=(int)sqrt((double)(r*r-offset*offset));
+            const int left=x>span ? x-span : 0;
+            const int right=x+span<SANDBOX3D_TILE ? x+span : SANDBOX3D_TILE-1;
+            memset(&image->pixel[row][left],(int)ink,(size_t)(right-left+1));
+        }
         if (x==u && y==v) return true;
         const int twice=2*error;
         if (twice>=dy) {error+=dy;x+=sx;}
         if (twice<=dx) {error+=dx;y+=sy;}
     }
+}
+
+static inline bool sandbox3d_paint_line(sandbox3d_tile* image,int x,int y,int u,int v,unsigned ink)
+{
+    return sandbox3d_paint_brush(image,x,y,u,v,ink,0U);
 }
 
 /* Four-connected bucket. Enqueue each texel once by marking it on entry.

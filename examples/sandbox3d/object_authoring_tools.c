@@ -4720,7 +4720,7 @@ static bool sandbox3d_projection_matches(const sandbox3d_projection_stroke* stro
     return paint && !sandbox3d_authoring_object_has_preview(object) &&
         stroke->owner == sandbox3d_authoring_object_get_entity(object) &&
         stroke->revision == sandbox3d_authoring_object_get_geometry_revision(object) &&
-        paint->active == stroke->layer && paint->fill_mode == stroke->fill &&
+        paint->active == stroke->layer && paint->fill_mode == stroke->fill && paint->radius == stroke->radius &&
         !sandbox3d_layer_hidden(paint, paint->active) &&
         memcmp(&stroke->initial, sandbox3d_active_tile(paint), sizeof(stroke->initial)) == 0;
 }
@@ -4753,6 +4753,7 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
         stroke->layer = paint->active;
         stroke->ink = ink;
         stroke->fill = paint->fill_mode;
+        stroke->radius = paint->radius;
         stroke->connected = false;
     }
     /* Repeat in texture space before flipping the atlas row. Use double
@@ -4767,8 +4768,8 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
         floorf(stroke->uv.x) == floorf(uv.x) && floorf(stroke->uv.y) == floorf(uv.y);
     const bool valid = stroke->fill
         ? sandbox3d_paint_fill(&stroke->candidate, column, row, ink)
-        : sandbox3d_paint_line(&stroke->candidate, join ? stroke->column : column,
-            join ? stroke->row : row, column, row, ink);
+        : sandbox3d_paint_brush(&stroke->candidate, join ? stroke->column : column,
+            join ? stroke->row : row, column, row, ink, stroke->radius);
     if (!valid) return HENKA_ERROR_INVALID_STATE;
     stroke->column = column;
     stroke->row = row;

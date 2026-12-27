@@ -43,6 +43,18 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
         sandbox3d_set_status(state,false,"Drag on the selected surface. Release to paint. Escape cancels.");
     }
     if (!state->painting) return;
+    if (!paint->fill_mode && sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
+    {
+        const float w=(row.width-8)/3;
+        char label[32];
+        (void)snprintf(label,sizeof(label),"Radius %u",paint->radius);
+        if (paint->radius && sandbox3d_model_button(state,"uv_smaller",
+            (henka_ui_rect){row.x,row.y,w,24},"Smaller")) --paint->radius;
+        if (sandbox3d_model_button(state,"uv_radius_reset",
+            (henka_ui_rect){row.x+w+4,row.y,w,24},label)) paint->radius=0;
+        if (paint->radius<sandbox3d_paint_full_radius() && sandbox3d_model_button(state,"uv_larger",
+            (henka_ui_rect){row.x+2*w+8,row.y,w,24},"Larger")) ++paint->radius;
+    }
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
         sandbox3d_model_button(state,"uv_apply_color",row,"Apply Paint to Base Color"))
     {
@@ -128,7 +140,7 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
     const sandbox3d_uv_drag now={.frame=henka_engine_get_frame_index(state->engine),
         .owner=sandbox3d_authoring_object_get_entity(state->authoring_object),
         .revision=sandbox3d_authoring_object_get_geometry_revision(state->authoring_object),
-        .mode=state->ink + (paint->fill_mode ? 16U : 0U),.hit=0,.corner=paint->active,.rect=rect,.start=mouse};
+        .mode=state->ink + (paint->fill_mode ? 16U : 0U) + 32U*paint->radius,.hit=0,.corner=paint->active,.rect=rect,.start=mouse};
     henka_vec2 unused;
     const sandbox3d_uv_gesture g=sandbox3d_uv_drag_step(drag,now,interaction,
         inside && !sandbox3d_layer_hidden(paint,paint->active) && !henka_input_was_key_pressed(state->engine,HENKA_KEY_ESCAPE),&unused);
@@ -148,7 +160,7 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
         /* Fill stays anchored to the pressed texel even if release crosses a boundary. */
         const bool valid = paint->fill_mode
             ? (!interaction.pressed || sandbox3d_paint_fill(&state->paint_candidate, x, y, state->ink))
-            : sandbox3d_paint_line(&state->paint_candidate,state->paint_x,state->paint_y,x,y,state->ink);
+            : sandbox3d_paint_brush(&state->paint_candidate,state->paint_x,state->paint_y,x,y,state->ink,paint->radius);
         if (!valid)
         {drag->captured=false;return false;}
         state->paint_x=x;

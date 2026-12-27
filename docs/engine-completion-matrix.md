@@ -489,3 +489,7 @@ A 150 pixel viewport move ending off the triangle missed a covered texel in the 
 ### Layer editing and recovery
 
 Duplicate and Merge Down reuse the existing object paint stack and settings format. Merge retains displaced colors in the detached layer and stores one coverage bit per texel. Focused GCC ASan/UBSan modeling selection checks passed with zero tracked live allocations, including repeated merge replay, copy independence, visibility rejection, allocation failure, redo preservation and settings round trip. Windows control interaction and arbitrary resolution with continuous alpha remain open.
+
+### Round texture brush
+
+The atlas and surface projection share a clipped disk rasterizer. GCC C17 strict syntax passed. Focused ASan/UBSan checks passed for every integer radius through full corner coverage, horizontal stroke and erasure, projected radius changes, undo, viewport drag and capture cancellation, with zero tracked live allocations. Editor control acceptance, seam masks, opacity and arbitrary resolution remain open.

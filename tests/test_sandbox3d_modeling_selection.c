@@ -110,6 +110,29 @@ static void test_paint_octants(void)
     }
 }
 
+static void test_paint_radius(void)
+{
+    for (unsigned radius=0;radius<=sandbox3d_paint_full_radius();++radius)
+    {
+        sandbox3d_tile image={0};
+        HENKA_TEST_ASSERT(sandbox3d_paint_brush(&image,0,0,0,0,4,radius));
+        for (unsigned y=0;y<SANDBOX3D_TILE;++y)
+            for (unsigned x=0;x<SANDBOX3D_TILE;++x)
+                HENKA_TEST_ASSERT(image.pixel[y][x]==(x*x+y*y<=radius*radius ? 4 : 0));
+    }
+    sandbox3d_tile stroke={0};
+    HENKA_TEST_ASSERT(sandbox3d_paint_brush(&stroke,5,10,20,10,6,3));
+    for (int y=0;y<SANDBOX3D_TILE;++y)
+        for (int x=0;x<SANDBOX3D_TILE;++x)
+        {
+            const int dx=x<5 ? 5-x : x>20 ? x-20 : 0;
+            const int dy=y-10;
+            HENKA_TEST_ASSERT(stroke.pixel[y][x]==(dx*dx+dy*dy<=9 ? 6 : 0));
+        }
+    HENKA_TEST_ASSERT(sandbox3d_paint_brush(&stroke,5,10,20,10,0,2));
+    HENKA_TEST_ASSERT(!stroke.pixel[12][11] && stroke.pixel[13][11]==6);
+}
+
 static void test_layer_merge(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -282,6 +305,7 @@ static void test_paint_transactions(void)
 void henka_test_sandbox3d_modeling_selection(void)
 {
     test_paint_transactions();
+    test_paint_radius();
     test_layer_merge();
     test_paint_layers();
     sandbox3d_tile bucket = {0};

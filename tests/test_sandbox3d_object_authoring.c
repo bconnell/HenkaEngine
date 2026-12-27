@@ -5372,6 +5372,16 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(surface->image.pixel[47][16]==7 && surface->image.pixel[47][15]==0);
     surface->fill_mode=false;
     sandbox3d_projection_stroke stroke={0};
+    surface->radius=2;
+    HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stroke,object,ray,2,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stroke.candidate.pixel[45][16]==5 && stroke.candidate.pixel[45][17]==0);
+    surface->radius=1;
+    HENKA_TEST_ASSERT(sandbox3d_projection_commit(&stroke,object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(surface->image.pixel[45][16]==0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_project_ink(object,ray,2,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(surface->image.pixel[46][16]==5 && surface->image.pixel[45][16]==0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(surface,true));
+    surface->radius=0;
     henka_camera brush=henka_camera_create_perspective(1.0f,320.f/240.f,.01f,100.f);
     brush.position=(henka_vec3){.25f,.25f,1};
     HENKA_TEST_ASSERT(henka_camera_look_at(&brush,(henka_vec3){.25f,.25f,0}));
