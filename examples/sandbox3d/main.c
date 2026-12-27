@@ -30129,29 +30129,34 @@ static void sandbox3d_draw_scene_objects_panel(
      * viewport as the original buttons. The row count feeds the
      * following asset controls and the existing scroll content bound. */
     {
-        const char* labels[] = {"Grid", "Tube", "Torus", "Capsule", "Tree", "Grass"};
+        const char* labels[] = {"Grid", "Tube", "Torus", "Capsule", "Tree", "Grass", "Vessel"};
         const char* ids[] = {"scene_object_add_grid", "scene_object_add_tube",
             "scene_object_add_torus", "scene_object_add_capsule",
-                "scene_object_add_tree", "scene_object_add_grass"};
-        const char* prefixes[] = {"grid", "tube", "torus", "capsule", "tree", "grass"};
+                "scene_object_add_tree", "scene_object_add_grass", "scene_object_add_vessel"};
+        const char* prefixes[] = {"grid", "tube", "torus", "capsule", "tree", "grass", "vessel"};
         const sandbox3d_authoring_asset_ui_action actions[] = {
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRID,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TUBE,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TORUS,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
                 SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
-                SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS};
-        henka_ui_rect rects[6] = {0};
+                SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
+                SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL};
+        enum { control_count = sizeof(labels)/sizeof(labels[0]) };
+        _Static_assert(sizeof(ids)/sizeof(ids[0])==control_count &&
+            sizeof(actions)/sizeof(actions[0])==control_count &&
+            sizeof(prefixes)/sizeof(prefixes[0])==control_count,"Primitive controls must match");
+        henka_ui_rect rects[control_count] = {0};
         size_t rows = 0U;
         if (sandbox3d_editor_layout_text_control_grid_for_context(
                 state->ui,
                 (henka_ui_rect){actions_viewport.x,
                     sphere_action_y + (float)sphere_row_count * 30.0f,
-                    actions_viewport.width, 174.0f},
-                labels, 6U, 1.0f, 0.0f, 12.0f, 6.0f, 24.0f, 6.0f,
-                rects, 6U, &rows) == HENKA_SUCCESS)
+                    actions_viewport.width, 30.0f * control_count - 6.0f},
+                labels, control_count, 1.0f, 0.0f, 12.0f, 6.0f, 24.0f, 6.0f,
+                rects, control_count, &rows) == HENKA_SUCCESS)
         {
-            for (size_t index=0U;index<6U;++index)
+            for (size_t index=0U;index<control_count;++index)
             {
                 if (sandbox3d_scene_objects_control_fits_viewport(actions_viewport,rects[index]) &&
                     henka_ui_primary_button(state->ui,ids[index],rects[index],labels[index]) &&

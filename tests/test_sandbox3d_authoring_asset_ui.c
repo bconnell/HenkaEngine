@@ -282,21 +282,26 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TORUS,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
-            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS};
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL};
         const sandbox3d_authoring_primitive_kind kinds[] = {
             SANDBOX3D_AUTHORING_PRIMITIVE_GRID,
             SANDBOX3D_AUTHORING_PRIMITIVE_TUBE,
             SANDBOX3D_AUTHORING_PRIMITIVE_TORUS,
             SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
             SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
-            SANDBOX3D_AUTHORING_PRIMITIVE_GRASS};
-        const char* names[] = {"grid","tube","torus","capsule","tree","grass"};
+            SANDBOX3D_AUTHORING_PRIMITIVE_GRASS,
+            SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL};
+        const char* names[] = {"grid","tube","torus","capsule","tree","grass","vessel"};
         sandbox3d_authoring_asset_controller* controller=NULL;
-        henka_authoring_mesh_counts before[6];
+        enum { count=sizeof(actions)/sizeof(actions[0]) };
+        _Static_assert(count==7 && sizeof(kinds)/sizeof(kinds[0])==count &&
+            sizeof(names)/sizeof(names[0])==count,"All production primitives must round trip");
+        henka_authoring_mesh_counts before[count];
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_create(&controller)==HENKA_SUCCESS);
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_new_asset(
             controller,engine,scene,"production_primitives")==HENKA_SUCCESS);
-        for (size_t i=0;i<6U;++i)
+        for (size_t i=0;i<count;++i)
         {
             size_t index=SIZE_MAX;
             const henka_result create_result =
@@ -342,8 +347,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_load(controller,engine,scene,
             "production_primitives",NULL)==HENKA_SUCCESS);
         const sandbox3d_authoring_asset_document* loaded=sandbox3d_authoring_asset_controller_get_document(controller);
-        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(loaded)==6U);
-        for (size_t i=0;i<6U;++i)
+        HENKA_TEST_ASSERT(sandbox3d_authoring_asset_document_get_part_count(loaded)==count);
+        for (size_t i=0;i<count;++i)
         {
             sandbox3d_authoring_object* part=sandbox3d_authoring_asset_document_get_part(
                 (sandbox3d_authoring_asset_document*)loaded,i);

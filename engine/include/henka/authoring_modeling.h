@@ -72,6 +72,11 @@ henka_result henka_authoring_mesh_create_quad_sphere(
 henka_result henka_authoring_mesh_create_grid(
     const henka_authoring_mesh_desc* desc,float width,float depth,
     size_t columns,size_t rows,henka_authoring_mesh** out_mesh);
+/* Open mouth with a closed floor. Thickness is radial along the tapered
+ * wall and vertical at the floor. The outer height is centered on Y. */
+henka_result henka_authoring_mesh_create_vessel(const henka_authoring_mesh_desc* desc,
+    float foot_radius,float rim_radius,float height,float thickness,size_t segments,
+    henka_authoring_mesh** out);
 henka_result henka_authoring_mesh_create_tube(
     const henka_authoring_mesh_desc* desc,float outer_radius,float inner_radius,
     float height,size_t segments,henka_authoring_mesh** out_mesh);

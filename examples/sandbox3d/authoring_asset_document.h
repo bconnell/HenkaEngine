@@ -33,7 +33,8 @@ typedef enum sandbox3d_authoring_primitive_kind
     SANDBOX3D_AUTHORING_PRIMITIVE_TORUS,
     SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
     SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
-    SANDBOX3D_AUTHORING_PRIMITIVE_GRASS
+    SANDBOX3D_AUTHORING_PRIMITIVE_GRASS,
+    SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL
 } sandbox3d_authoring_primitive_kind;
 
 typedef struct sandbox3d_authoring_primitive_desc

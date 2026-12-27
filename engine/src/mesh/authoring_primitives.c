@@ -150,8 +150,8 @@ static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
             const henka_vec2 uv0[3]={{(u+u1)*0.5f,0},{u,profile[0].v},{u1,profile[0].v}};
             const henka_authoring_vertex_id upper[3]={ids[(rings-1U)*segments+i],high,ids[(rings-1U)*segments+next]};
             const henka_vec2 uv1[3]={{u,profile[rings-1U].v},{(u+u1)*0.5f,1},{u1,profile[rings-1U].v}};
-            r=primitive_face(mesh,lower,uv0,3U,true);
-            if (r==HENKA_SUCCESS) r=primitive_face(mesh,upper,uv1,3U,true);
+            r=primitive_face(mesh,lower,uv0,3U,!tube);
+            if (r==HENKA_SUCCESS) r=primitive_face(mesh,upper,uv1,3U,!tube);
         }
     }
     /* Persist explicit seam and hard-edge intent. Geometry remains shared. */
@@ -179,6 +179,33 @@ static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
     }
     henka_free(ids);
     return primitive_finish(mesh,r,out);
+}
+
+henka_result henka_authoring_mesh_create_vessel(const henka_authoring_mesh_desc* desc,
+    float foot_radius,float rim_radius,float height,float thickness,size_t segments,
+    henka_authoring_mesh** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    if (!primitive_positive(foot_radius) || !primitive_positive(rim_radius) ||
+        !primitive_positive(height) || !primitive_positive(thickness) ||
+        thickness>=height || thickness>=foot_radius || thickness>=rim_radius || segments<3U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const float half=height*0.5f;
+    const float floor_y=thickness-half;
+    const float inside_rim=rim_radius-thickness;
+    if (!(floor_y>-half && floor_y<half && inside_rim<rim_radius))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    const double fraction=((double)floor_y+half)/(2.0*(double)half);
+    const double outside=(1.0-fraction)*foot_radius+fraction*rim_radius;
+    const float inside_foot=(float)(outside-thickness);
+    if (!(inside_foot>0 && inside_foot<outside)) return HENKA_ERROR_NUMERIC_RANGE;
+    /* Follow the cross section from the underside across the lip and back
+     * down into the cavity. The two axis poles are separated by the floor. */
+    const primitive_profile_point profile[]={
+        {foot_radius,-half,0.125f},{rim_radius,half,0.4375f},
+        {inside_rim,half,0.5625f},{inside_foot,floor_y,0.875f}};
+    return primitive_revolve(desc,profile,4U,segments,false,true,-half,floor_y,out);
 }
 
 henka_result henka_authoring_mesh_create_tube(const henka_authoring_mesh_desc* desc,

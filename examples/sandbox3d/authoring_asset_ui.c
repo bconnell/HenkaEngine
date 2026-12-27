@@ -47,6 +47,9 @@ static henka_result sandbox3d_authoring_asset_ui_action_to_primitive_kind(
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_TREE;
             return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL;
+            return HENKA_SUCCESS;
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_GRASS;
             return HENKA_SUCCESS;

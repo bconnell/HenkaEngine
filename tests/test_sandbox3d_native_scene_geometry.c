@@ -98,6 +98,167 @@ static void rewrite_scene_version_27(const char* root,const char* relative)
     henka_free(path);
 }
 
+/* A public outdoor ceramic stall. Local child offsets keep the merchandise
+ * on its display when the entire stand moves. Dimensions are in metres. */
+typedef enum market_shape { COURT_SLAB, COURT_VESSEL, COURT_CANOPY, COURT_POST, COURT_FOLIAGE } market_shape;
+typedef struct market_part
+{
+    const char* name;
+    int parent;
+    market_shape shape;
+    henka_vec3 position, size;
+    unsigned rgb;
+    const char* prompt;
+} market_part;
+
+static henka_authoring_mesh* market_source(const market_part* part)
+{
+    const henka_authoring_mesh_desc desc={256,512,256,16};
+    henka_authoring_mesh* mesh=NULL;
+    const henka_vec3 d=part->size;
+    switch (part->shape)
+    {
+        case COURT_SLAB:
+            assert(henka_authoring_mesh_create_box(&desc,d.x,d.y,d.z,&mesh)==HENKA_SUCCESS);
+            break;
+        case COURT_POST:
+            assert(henka_authoring_mesh_create_cylinder(&desc,d.x/2,d.y,12,&mesh)==HENKA_SUCCESS);
+            break;
+        case COURT_CANOPY:
+        case COURT_FOLIAGE:
+            assert(henka_authoring_mesh_create_cone(&desc,d.x/2,d.y,16,&mesh)==HENKA_SUCCESS);
+            break;
+        case COURT_VESSEL:
+            assert(henka_authoring_mesh_create_vessel(&desc,d.x*0.315f,d.x/2,d.y,0.015f,16,&mesh)==HENKA_SUCCESS);
+            break;
+    }
+    assert(mesh && henka_authoring_mesh_validate(mesh));
+    return mesh;
+}
+
+static void verify_market(const char* root)
+{
+    static const market_part parts[]={
+        {"Courtyard",-1,COURT_SLAB,{0,-0.1f,0},{12,0.2f,10},0xb4a490,NULL},
+        {"West display",-1,COURT_SLAB,{-1.6f,0.42f,0},{1.2f,0.84f,3},0x634336,NULL},
+        {"East display",-1,COURT_SLAB,{1.6f,0.42f,0},{1.2f,0.84f,3},0x634336,NULL},
+        {"Cobalt pot",1,COURT_VESSEL,{0,0.6f,0.9f},{0.36f,0.36f,0.36f},0x164ca4,"Inspect cobalt glaze"},
+        {"Celadon bowl",1,COURT_VESSEL,{0,0.5f,0},{0.42f,0.16f,0.42f},0x72b9a0,"Inspect celadon bowl"},
+        {"Ochre pot",1,COURT_VESSEL,{0,0.56f,-0.9f},{0.28f,0.28f,0.28f},0xd58134,"Inspect ochre pot"},
+        {"Clay planter",2,COURT_VESSEL,{0,0.62f,0.8f},{0.5f,0.4f,0.5f},0xa84d35,"Inspect planter"},
+        {"Salt bowl",2,COURT_VESSEL,{0,0.49f,-0.8f},{0.38f,0.14f,0.38f},0xe8d8bb,"Inspect salt bowl"},
+        {"Sunshade mast",2,COURT_POST,{0,1.42f,0},{0.09f,2,0.09f},0x624731,NULL},
+        {"Sunshade",8,COURT_CANOPY,{0,1.25f,0},{3,0.5f,3},0xd56342,NULL},
+        {"Cash desk",-1,COURT_SLAB,{0,0.5f,-3},{2,1,0.8f},0x38546e,"Pay for ceramics"},
+        {"Card reader",10,COURT_SLAB,{0.55f,0.55f,0.18f},{0.18f,0.1f,0.25f},0x21262d,NULL},
+        {"Courtyard pine",-1,COURT_POST,{-4,1.1f,2},{0.32f,2.2f,0.32f},0x694a31,NULL},
+        {"Pine crown",12,COURT_FOLIAGE,{0,1.65f,0},{2.5f,3.4f,2.5f},0x225d43,NULL},
+        {"Entry marker",-1,COURT_SLAB,{2.8f,1,3},{1.1f,2,0.12f},0x176062,"Read market hours"}
+    };
+    enum { part_count=sizeof(parts)/sizeof(parts[0]) };
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document *doc=NULL,*published=NULL,*reopened=NULL,*changed=NULL;
+    henka_settings* manifest=NULL;
+    henka_authoring_mesh* meshes[part_count]={0};
+    sandbox3d_project_native_geometry sources[part_count]={0};
+    assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&reopened)==HENKA_SUCCESS);
+    assert(henka_scene_document_set_name(doc,"Kiln Court")==HENKA_SUCCESS);
+    assert(henka_settings_create(&manifest)==HENKA_SUCCESS);
+    assert(henka_settings_set_int(manifest,"schema_version",1)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(manifest,"startup_scene","court.hscene")==HENKA_SUCCESS);
+    for (size_t i=0;i<part_count;++i)
+    {
+        const market_part* part=&parts[i];
+        henka_scene_document_object o=henka_scene_document_object_default();
+        assert(strlen(part->name)<sizeof(o.name));
+        memcpy(o.name,part->name,strlen(part->name)+1);
+        if (part->parent>=0)
+        {
+            assert((size_t)part->parent<i);
+            o.parent_id=sources[part->parent].id;
+        }
+        o.transform.position=part->position;
+        o.visible=true;
+        o.renderer.enabled=true;
+        o.renderer.material_override=true;
+        o.renderer.base_color=(henka_vec4){(float)(part->rgb>>16)/255.0f,
+            (float)((part->rgb>>8)&255U)/255.0f,(float)(part->rgb&255U)/255.0f,1};
+        o.renderer.roughness=part->shape==COURT_VESSEL ? 0.19f : 0.78f;
+        if (part->shape==COURT_SLAB && part->parent<0)
+        {
+            o.physics.enabled=true;
+            o.physics.body_type=HENKA_PHYSICS_BODY_STATIC;
+            o.physics.shape=HENKA_PHYSICS_SHAPE_BOX;
+            o.physics.box_half_extents=(henka_vec3){part->size.x/2,part->size.y/2,part->size.z/2};
+        }
+        if (part->prompt)
+        {
+            o.interaction.enabled=true;
+            o.interaction.max_distance=2.0f;
+            assert(strlen(part->prompt)<sizeof(o.interaction.prompt));
+            memcpy(o.interaction.prompt,part->prompt,strlen(part->prompt)+1);
+        }
+        assert(henka_scene_document_add_object(doc,&o,&sources[i].id)==HENKA_SUCCESS);
+        meshes[i]=market_source(part);
+        sources[i].mesh=meshes[i];
+    }
+    assert(sandbox3d_project_save_native_geometry_transaction(doc,manifest,root,
+        "court.hscene","henka.project",false,sources,part_count,&published)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(reopened,root,"court.hscene")==HENKA_SUCCESS);
+    bool same=false;
+    assert(henka_scene_document_content_equal(reopened,published,&same)==HENKA_SUCCESS && same);
+    assert(henka_scene_document_get_object_count(reopened)==part_count);
+    assert(count_native_files(root)==part_count);
+    char* paths[part_count]={0};
+    for (size_t i=0;i<part_count;++i)
+    {
+        henka_scene_document_object o;
+        assert(henka_scene_document_get_object(reopened,sources[i].id,&o)==HENKA_SUCCESS);
+        assert(!strcmp(o.name,parts[i].name));
+        if (parts[i].parent>=0) assert(o.parent_id==sources[parts[i].parent].id);
+        if (parts[i].prompt) assert(o.interaction.enabled && !strcmp(o.interaction.prompt,parts[i].prompt));
+        assert(henka_path_resolve_confined(root,o.source.path,&paths[i])==HENKA_SUCCESS);
+        for (size_t k=0;k<i;++k) assert(strcmp(paths[k],paths[i]));
+        assert(henka_authoring_mesh_matches_file(meshes[i],paths[i],&same)==HENKA_SUCCESS && same);
+    }
+    /* Move an entire display. Reject ambiguous ownership before writing,
+     * verify the previous scene, then publish just the transform change. */
+    henka_scene_document_object stand;
+    assert(henka_scene_document_get_object(reopened,sources[1].id,&stand)==HENKA_SUCCESS);
+    stand.transform.position.x-=0.5f;
+    assert(henka_scene_document_set_object(reopened,&stand)==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry bad[]={sources[3],sources[3]};
+    assert(sandbox3d_project_save_native_geometry_transaction(reopened,manifest,root,
+        "court.hscene","henka.project",true,bad,2,&changed)!=HENKA_SUCCESS);
+    assert(!changed && count_native_files(root)==part_count);
+    assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_content_equal(doc,published,&same)==HENKA_SUCCESS && same);
+    assert(sandbox3d_project_save_native_geometry_transaction(reopened,manifest,root,
+        "court.hscene","henka.project",true,NULL,0,&changed)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_content_equal(doc,reopened,&same)==HENKA_SUCCESS && same);
+    assert(henka_scene_document_content_equal(doc,published,&same)==HENKA_SUCCESS && !same);
+    assert(count_native_files(root)==part_count);
+    for (size_t i=0;i<part_count;++i)
+    {
+        assert(henka_authoring_mesh_matches_file(meshes[i],paths[i],&same)==HENKA_SUCCESS && same);
+        assert(remove(paths[i])==0);
+        henka_free(paths[i]);
+        henka_authoring_mesh_destroy(meshes[i]);
+    }
+    char path[256];
+    assert(snprintf(path,sizeof(path),"%s/court.hscene",root)>0 && remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0 && remove(path)==0);
+    henka_scene_document_destroy(changed);
+    henka_scene_document_destroy(reopened);
+    henka_scene_document_destroy(published);
+    henka_scene_document_destroy(doc);
+    henka_settings_destroy(manifest);
+    assert(henka_memory_get_allocation_count()==baseline);
+    puts("Kiln Court native scene round trip PASS");
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -109,6 +270,7 @@ int main(void)
         if (CREATE_DIRECTORY(root)==0) break;
     }
     assert(attempt<128U);
+    verify_market(root);
     henka_scene_document *input=NULL,*saved=NULL,*disk=NULL,*next=NULL;
     henka_settings* manifest=NULL;
     henka_authoring_mesh *box=NULL,*plane=NULL;

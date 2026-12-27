@@ -59,6 +59,27 @@ static bool run(void)
     CHECK(henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS);
     CHECK(report.hard_edge_count==32U);
     henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,0.25f,8,&mesh)==HENKA_SUCCESS);
+    CHECK(check_mesh(mesh,34,72,40,0,true));
+    CHECK(henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS);
+    CHECK(report.hard_edge_count==32);
+    size_t poles=0;
+    for (size_t i=0;i<desc.max_vertices;++i)
+    {
+        henka_authoring_vertex_id id;
+        if (henka_authoring_mesh_get_vertex_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_vec3 point=henka_authoring_mesh_get_vertex(mesh,id)->position;
+        if (point.x==0 && point.z==0)
+        {
+            CHECK(point.y==-2 || point.y==-1.75f);
+            ++poles;
+        }
+    }
+    CHECK(poles==2);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,1,8,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,NAN,8,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,0.25f,SIZE_MAX,&mesh)==HENKA_ERROR_LIMIT && !mesh);
     CHECK(henka_authoring_mesh_create_torus(&desc,2,0.5f,8U,8U,&mesh)==HENKA_SUCCESS);
     CHECK(check_mesh(mesh,64U,128U,64U,0U,true));
     henka_authoring_mesh_destroy(mesh);

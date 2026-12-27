@@ -519,3 +519,9 @@ With admission set to one dab in the viewport harness, a second frame previously
 The #235 head efb24ec06cee40b6727e54b29222c740e3c96aa5 contained all 48 branch heads checked by comparison. Run 52156878414 passed the sanitizer job. Release job 161280495324 reached CTest at 19:18:22 UTC and the combined configure, build and test step timed out at 19:29:24. No final test result was available. The preceding #234 Release took 1,061 seconds including 621 seconds of testing. Hosted Release now requests processor parallelism for build targets only. CTest remains sequential with its original limits and reports the last started test during long runs.
 
 New checks pending execution include visible Shear, Triangulate, Face selection, regional preview, cancellation, apply and history. The modifier suite records clock timings for regional evaluation and eight sculpt dabs on 12, 3072 and 12288 triangles. These observations do not establish an interactive frame budget or GPU performance.
+
+### Kiln Court scene and editable vessel
+
+Candidate based on 8055c57f346c0ac829d51f70205643d4634a191b. Added a tapered vessel through the native revolution builder and Scene Objects command. The asset controller regression includes its recipe, geometry counts and part kind on reopen. The original Kiln Court fixture assembles 15 native meshes with two merchandise displays, nested shade, courtyard, tree, checkout, inspection prompts, static collision and material overrides. Its transaction test requires distinct geometry ownership, exact scene and mesh reload, rejection of conflicting sources, preservation of the prior scene, and a display move without rewriting assets.
+
+Pending hosted compilation and execution. The fixture is generated inside the test directory and is not a shipped game scene. Rendering, walking the route, interactive purchasing, runtime transitions and dense performance acceptance remain open.
