@@ -24,7 +24,12 @@ static bool sandbox3d_object_details_write_file(
     size_t written;
 
     if (path == NULL || data == NULL || size == 0U) return false;
+#if defined(_MSC_VER)
     if (fopen_s(&file, path, "wb") != 0 || file == NULL) return false;
+#else
+    file = fopen(path,"wb");
+    if (!file) return false;
+#endif
     written = fwrite(data, 1U, size, file);
     if (fclose(file) != 0) return false;
     return written == size;

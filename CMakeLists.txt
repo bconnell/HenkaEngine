@@ -189,6 +189,14 @@ if(HENKA_BUILD_CLIENT AND HENKA_ENABLE_KTX2_TRANSCODER)
         GIT_SUBMODULES_RECURSE FALSE
     )
     FetchContent_MakeAvailable(KTXSoftware)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The pinned KTX writer uses POSIX strnlen. Keep its platform C
+        # declarations available without changing Henka's strict C17 mode.
+        set_target_properties(ktx PROPERTIES C_EXTENSIONS ON)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(ktx PRIVATE $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>)
+        endif()
+    endif()
 endif()
 
 if(HENKA_ENABLE_NETWORK)

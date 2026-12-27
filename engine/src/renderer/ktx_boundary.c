@@ -8,6 +8,7 @@
 #include <henka/memory.h>
 
 #include "../core/checked.h"
+#include "ktx2_header.h"
 
 static bool henka_ktx_checked_rgba8_size(int width, int height, size_t* out_size)
 {
@@ -214,6 +215,30 @@ static bool henka_ktx_select_transcode_target(
     return false;
 }
 
+/* Admit bounded file metadata and inflation before asking libktx to
+ * allocate image buffers. Keep libktx as format/DFD authority. */
+static bool henka_ktx_create_bounded_texture(
+    const unsigned char* data,size_t data_size,ktxTexture2** out_texture)
+{
+    ktxTexture2* texture=NULL;
+    if (!out_texture || !henka_ktx2_preflight(data,data_size,NULL)) return false;
+    *out_texture=NULL;
+    if (ktxTexture2_CreateFromMemory(data,(ktx_size_t)data_size,
+        KTX_TEXTURE_CREATE_SKIP_KVDATA_BIT,&texture)!=KTX_SUCCESS || !texture)
+        return false;
+    ktxTexture* base=ktxTexture(texture);
+    const ktx_size_t inflated=ktxTexture_GetDataSizeUncompressed(base);
+    if (!inflated || inflated>HENKA_MAX_TEXTURE_DECODED_BYTES ||
+        base->dataSize>data_size ||
+        ktxTexture_LoadImageData(base,NULL,0U)!=KTX_SUCCESS)
+    {
+        ktxTexture_Destroy(base);
+        return false;
+    }
+    *out_texture=texture;
+    return true;
+}
+
 void henka_ktx2_upload_dispose(henka_ktx2_upload* upload)
 {
     if (upload == NULL)
@@ -251,11 +276,7 @@ henka_result henka_ktx2_prepare_upload_with_mip_limit(
     if (data == NULL || data_size == 0U || data_size > HENKA_MAX_TEXTURE_ENCODED_BYTES ||
         out_upload == NULL || usage > HENKA_TEXTURE_USAGE_UI ||
         color_space > HENKA_TEXTURE_COLOR_SPACE_LINEAR ||
-        ktxTexture2_CreateFromMemory(
-            data,
-            (ktx_size_t)data_size,
-            KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT | KTX_TEXTURE_CREATE_SKIP_KVDATA_BIT,
-            &texture) != KTX_SUCCESS || texture == NULL)
+        !henka_ktx_create_bounded_texture(data,data_size,&texture))
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }
@@ -427,11 +448,7 @@ henka_result henka_ktx2_decode_rgba8(
         out_pixels == NULL || out_pixel_size == NULL || out_width == NULL || out_height == NULL ||
         out_is_srgb == NULL ||
         data_size > (size_t)UINT64_MAX ||
-        ktxTexture2_CreateFromMemory(
-            data,
-            (ktx_size_t)data_size,
-            KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT | KTX_TEXTURE_CREATE_SKIP_KVDATA_BIT,
-            &texture) != KTX_SUCCESS || texture == NULL)
+        !henka_ktx_create_bounded_texture(data,data_size,&texture))
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }

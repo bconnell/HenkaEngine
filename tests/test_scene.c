@@ -613,12 +613,12 @@ static void henka_test_presentation_update_compatibility(void)
     HENKA_TEST_ASSERT(entity != HENKA_INVALID_ENTITY);
     HENKA_TEST_ASSERT(henka_scene_set_entity_renderer_enabled(scene, entity, false) == HENKA_SUCCESS);
     legacy_update = (henka_scene_entity_presentation_update){
-        "Presentation Compatibility Updated",
-        henka_transform_identity(),
-        true,
-        {false, 0.0f, NULL},
-        false,
-        material};
+        .name="Presentation Compatibility Updated",
+        .transform=henka_transform_identity(),
+        .visible=true,
+        .interaction={false, 0.0f, NULL},
+        .apply_material=false,
+        .material=material};
     HENKA_TEST_ASSERT(henka_scene_apply_entity_presentation(
         scene, entity, &legacy_update) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(strcmp(
@@ -1294,6 +1294,7 @@ static void henka_test_prefab_instance_refresh_preserves_overrides(void)
 
     HENKA_TEST_ASSERT(henka_prefab_instance_clear_local_transform_override(
         instance, child_source_id) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_prefab_revision(instance)==instance_revision);
     HENKA_TEST_ASSERT(henka_scene_get_entity_local_transform(
         target, instance_child, &current_transform) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(current_transform.position.x, 9.0f, 0.0001f);
@@ -1313,6 +1314,8 @@ static void henka_test_prefab_instance_refresh_preserves_overrides(void)
         prefab, source, source_root) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(
         henka_prefab_instance_refresh(instance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_prefab_revision(instance)>instance_revision);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_prefab_revision(instance)==henka_prefab_get_revision(prefab));
 
     HENKA_TEST_ASSERT(
         henka_scene_get_entity_tag(target, instance_child) == NULL);
@@ -2840,10 +2843,10 @@ void henka_test_scene(void)
     HENKA_TEST_ASSERT(read_environment.moon.enabled);
     HENKA_TEST_ASSERT(read_environment.stars.enabled);
     environment = (henka_scene_environment_desc){
-        (henka_vec3){0.02f, 0.03f, 0.05f},
-        (henka_vec3){0.14f, 0.18f, 0.24f},
-        (henka_vec3){0.06f, 0.09f, 0.16f},
-        2.0f};
+        .ground_color={0.02f, 0.03f, 0.05f},
+        .horizon_color={0.14f, 0.18f, 0.24f},
+        .zenith_color={0.06f, 0.09f, 0.16f},
+        .intensity=2.0f};
     HENKA_TEST_ASSERT(henka_scene_set_environment(scene, environment) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.horizon_color.y, 0.18f, 0.0001f);
@@ -3278,7 +3281,8 @@ void henka_test_scene(void)
 
     interaction = (henka_interaction_desc){true, 3.5f, interaction_prompt};
     HENKA_TEST_ASSERT(henka_scene_set_entity_interaction(scene, second, &interaction) == HENKA_SUCCESS);
-    strcpy_s(interaction_prompt, sizeof(interaction_prompt), "Changed prompt");
+    _Static_assert(sizeof(interaction_prompt)>=sizeof("Changed prompt"),"fixture buffer");
+    memcpy(interaction_prompt,"Changed prompt",sizeof("Changed prompt"));
     HENKA_TEST_ASSERT(henka_scene_get_entity_interaction(scene, second, &read_interaction) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(read_interaction.enabled);
     HENKA_TEST_ASSERT(strcmp(read_interaction.prompt, "Inspect sample") == 0);
