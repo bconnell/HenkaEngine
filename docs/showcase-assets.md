@@ -322,6 +322,18 @@ The primitive-gallery cube texture is not used by these showcase materials.
 
 The generated glTF files, sibling binary buffers, and texture sidecars are copied beside the executable.
 
+Showcase generation uses one lossless RGBA8 PNG encoder through the platform's
+PowerShell host (Windows PowerShell on Windows, PowerShell 7 on POSIX). The
+geometry, color, normal and metallic/roughness calculations remain in the
+existing generator; the encoder only publishes their exact channel bytes.
+The generator rejects output links and directory collisions beneath the
+canonical project-owned storage root before generation. Encoder and publisher
+source hashes participate in the verified output-cache fingerprint and are
+declared build dependencies; a cache hit does not rewrite the assets.
+Portable asset generation is not evidence of full non-Windows product
+packaging or of artistic authorship of the imported/generated references.
+
+
 Packaged execution therefore resolves showcase data from package-owned files without repository-root or runtime authoring dependencies.
 
 These two models form the public visual reference set and should be regenerated and manually reviewed after relevant material, lighting, geometry, and shading changes.

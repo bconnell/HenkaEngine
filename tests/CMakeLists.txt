@@ -42,6 +42,17 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
 endif()
 
 if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
+    if(CMAKE_HOST_WIN32)
+        set(HENKA_PNG_TEST_POWERSHELL powershell.exe)
+    else()
+        find_program(HENKA_PNG_TEST_POWERSHELL NAMES pwsh)
+    endif()
+    if(HENKA_PNG_TEST_POWERSHELL)
+        add_test(NAME henka_showcase_png_writer_tests
+            COMMAND "${HENKA_PNG_TEST_POWERSHELL}" -NoProfile -File
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_showcase_png_writer.ps1"
+                -RepositoryRoot "${CMAKE_SOURCE_DIR}")
+    endif()
     add_test(
         NAME henka_sandbox3d_authoring_diagnostics_tests
         COMMAND ${CMAKE_COMMAND}

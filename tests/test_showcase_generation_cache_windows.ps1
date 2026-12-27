@@ -32,7 +32,10 @@ try {
     $generatorPath = Join-Path $repositoryRoot "scripts\generate_showcase_assets.ps1"
     $pathHelperPath = Join-Path $repositoryRoot "scripts\henka_script_common.ps1"
     $cacheHelperPath = Join-Path $repositoryRoot "scripts\showcase_generation_cache.ps1"
-    Add-Type -AssemblyName System.Drawing
+    $pngWriterSource = Join-Path $repositoryRoot "scripts/showcase_png_writer.cs"
+    $pngWriterPath = Join-Path $scratchPath "png-writer-input.cs"
+    Copy-Item -LiteralPath $pngWriterSource -Destination $pngWriterPath
+    $pngPublisherPath = Join-Path $repositoryRoot "scripts/showcase_png_writer.ps1"
     Copy-Item -LiteralPath $generatorPath -Destination $generatorInputPath
     [IO.File]::WriteAllText($outputPath, "stable generated payload", [Text.UTF8Encoding]::new($false))
 
@@ -44,7 +47,8 @@ try {
         "cache-helper=$(Get-ShowcaseCacheSha256 -Path $cacheHelperPath)",
         "powershell=$($PSVersionTable.PSVersion.ToString())",
         "platform=$([Environment]::OSVersion.VersionString)",
-        "drawing=$([System.Drawing.Bitmap].Assembly.GetName().Version.ToString())",
+        "png-writer=$(Get-ShowcaseCacheSha256 -Path $pngWriterPath)",
+        "png-publisher=$(Get-ShowcaseCacheSha256 -Path $pngPublisherPath)",
         "outputs=$($outputNames -join ',')")
     $fingerprint = Get-ShowcaseGenerationFingerprint -Inputs $fingerprintInputs
     $manifest = [ordered]@{
@@ -69,6 +73,19 @@ try {
     }
     Write-Output "[pass] Unchanged source inputs and output hashes reuse the verified cache."
 
+    [IO.File]::AppendAllText($pngWriterPath, [Environment]::NewLine + "// encoder revision control")
+    $writerChangedInputs = @($fingerprintInputs | ForEach-Object {
+        if ($_ -like "png-writer=*") { "png-writer=$(Get-ShowcaseCacheSha256 -Path $pngWriterPath)" } else { $_ }
+    })
+    $writerChanged = Test-ShowcaseGenerationCache -ManifestPath $manifestPath -OutputDirectory $outputDirectory `
+        -InputFingerprint (Get-ShowcaseGenerationFingerprint -Inputs $writerChangedInputs) -OutputNames $outputNames
+    if ($writerChanged.CacheHit -or $writerChanged.Reason -cne "fingerprint-changed" -or
+        (Get-ShowcaseCacheSha256 -Path $outputPath) -cne $beforeOutputHash) {
+        throw "Changing the encoder source did not invalidate the cache without modifying outputs."
+    }
+    Copy-Item -LiteralPath $pngWriterSource -Destination $pngWriterPath -Force
+    Write-Output "[pass] Changing the portable PNG encoder invalidates dependent outputs."
+
     [IO.File]::AppendAllText($generatorInputPath, "`n# harmless source revision change`n", [Text.UTF8Encoding]::new($false))
     $changedInputs = @(
         "format=1",
@@ -77,7 +94,8 @@ try {
         "cache-helper=$(Get-ShowcaseCacheSha256 -Path $cacheHelperPath)",
         "powershell=$($PSVersionTable.PSVersion.ToString())",
         "platform=$([Environment]::OSVersion.VersionString)",
-        "drawing=$([System.Drawing.Bitmap].Assembly.GetName().Version.ToString())",
+        "png-writer=$(Get-ShowcaseCacheSha256 -Path $pngWriterPath)",
+        "png-publisher=$(Get-ShowcaseCacheSha256 -Path $pngPublisherPath)",
         "outputs=$($outputNames -join ',')")
     $changedFingerprint = Get-ShowcaseGenerationFingerprint -Inputs $changedInputs
     $changed = Test-ShowcaseGenerationCache `

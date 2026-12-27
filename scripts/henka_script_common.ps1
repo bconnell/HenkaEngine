@@ -12,13 +12,22 @@ function Get-HenkaRepoRoot {
     return (Resolve-Path (Join-Path $ScriptDirectory "..")).Path
 }
 
+# Windows folds path identity; POSIX must not accept a case-distinct sibling
+# as part of the authorized repository/local root.
+function Get-HenkaPathComparison {
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]92) {
+        return [System.StringComparison]::OrdinalIgnoreCase
+    }
+    return [System.StringComparison]::Ordinal
+}
+
 function Get-HenkaCanonicalRepositoryRoot {
     param(
         [Parameter(Mandatory = $true)]
         [string]$RepositoryRoot
     )
 
-    $repository = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd("\", "/")
+    $repository = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     if (-not (Test-Path -LiteralPath $repository -PathType Container)) {
         throw "Henka repository root does not exist: $repository"
     }
@@ -31,11 +40,11 @@ function Get-HenkaCanonicalRepositoryRoot {
     if (-not [System.IO.Path]::IsPathRooted($commonDirectory)) {
         $commonDirectory = Join-Path $repository $commonDirectory
     }
-    $commonDirectory = [System.IO.Path]::GetFullPath($commonDirectory).TrimEnd("\", "/")
-    if (-not [string]::Equals((Split-Path -Leaf $commonDirectory), ".git", [System.StringComparison]::OrdinalIgnoreCase)) {
+    $commonDirectory = [System.IO.Path]::GetFullPath($commonDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if (-not [string]::Equals((Split-Path -Leaf $commonDirectory), ".git", (Get-HenkaPathComparison))) {
         throw "Henka storage placement requires a non-bare repository with a .git common directory: $commonDirectory"
     }
-    return [System.IO.Path]::GetFullPath((Split-Path -Parent $commonDirectory)).TrimEnd("\", "/")
+    return [System.IO.Path]::GetFullPath((Split-Path -Parent $commonDirectory)).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 }
 
 function Get-HenkaLocalRoot {
@@ -44,7 +53,7 @@ function Get-HenkaLocalRoot {
         [string]$RepositoryRoot
     )
 
-    $repository = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd("\", "/")
+    $repository = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     if (-not (Test-Path -LiteralPath $repository -PathType Container)) {
         throw "Henka repository root does not exist: $repository"
     }
@@ -55,7 +64,7 @@ function Get-HenkaLocalRoot {
     if ([string]::IsNullOrWhiteSpace($projectRoot)) {
         throw "Could not determine the Henka project-owned storage parent from $canonicalRepository"
     }
-    $localRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot "_local")).TrimEnd("\", "/")
+    $localRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot "_local")).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
 
     $requestedCanonicalRepository = $null
     try {
@@ -68,15 +77,15 @@ function Get-HenkaLocalRoot {
     $repositoryIsInsideLocalRoot = [string]::Equals(
         $repository,
         $localRoot,
-        [System.StringComparison]::OrdinalIgnoreCase) -or
+        (Get-HenkaPathComparison)) -or
         $repository.StartsWith(
             $localRoot + [System.IO.Path]::DirectorySeparatorChar,
-            [System.StringComparison]::OrdinalIgnoreCase)
+            (Get-HenkaPathComparison))
     $repositorySharesHenkaGitAuthority = $null -ne $requestedCanonicalRepository -and
         [string]::Equals(
-            [System.IO.Path]::GetFullPath($requestedCanonicalRepository).TrimEnd("\", "/"),
-            [System.IO.Path]::GetFullPath($canonicalRepository).TrimEnd("\", "/"),
-            [System.StringComparison]::OrdinalIgnoreCase)
+            [System.IO.Path]::GetFullPath($requestedCanonicalRepository).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar),
+            [System.IO.Path]::GetFullPath($canonicalRepository).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar),
+            (Get-HenkaPathComparison))
 
     if (-not $repositoryIsInsideLocalRoot -and -not $repositorySharesHenkaGitAuthority) {
         throw "Repository does not share Henka's canonical Git authority: $repository"
@@ -95,20 +104,24 @@ function Resolve-HenkaLocalPath {
         throw "Henka generated path cannot be empty."
     }
 
-    $localRoot = [System.IO.Path]::GetFullPath((Get-HenkaLocalRoot -RepositoryRoot $RepositoryRoot)).TrimEnd("\", "/")
+    $localRoot = [System.IO.Path]::GetFullPath((Get-HenkaLocalRoot -RepositoryRoot $RepositoryRoot)).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $fullPath = if ([System.IO.Path]::IsPathRooted($Path)) {
         [System.IO.Path]::GetFullPath($Path)
     } else {
         [System.IO.Path]::GetFullPath((Join-Path $localRoot $Path))
     }
-    $fullPath = $fullPath.TrimEnd("\", "/")
-    $insideRoot = [string]::Equals($fullPath, $localRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
-        $fullPath.StartsWith($localRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
+    $fullPath = $fullPath.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if ([IO.Path]::DirectorySeparatorChar -ne [char]92 -and
+        ($fullPath.Contains([char]92) -or $localRoot.Contains([char]92))) {
+        throw "Generated Henka paths must not contain a literal backslash on POSIX: $fullPath"
+    }
+    $insideRoot = [string]::Equals($fullPath, $localRoot, (Get-HenkaPathComparison)) -or
+        $fullPath.StartsWith($localRoot + [System.IO.Path]::DirectorySeparatorChar, (Get-HenkaPathComparison))
     if (-not $insideRoot) {
         throw "Generated Henka path is outside the canonical project-owned _local root: $fullPath"
     }
 
-    $relative = $fullPath.Substring($localRoot.Length).TrimStart("\", "/")
+    $relative = $fullPath.Substring($localRoot.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $current = $localRoot
     $rootItem = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
     if ($null -ne $rootItem) {
@@ -482,15 +495,15 @@ function Resolve-HenkaRepositoryPath {
         throw "Henka repository path cannot be empty."
     }
 
-    $root = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+    $root = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     if ([System.IO.Path]::IsPathRooted($Path)) {
         return [System.IO.Path]::GetFullPath($Path)
     }
 
     $resolved = [System.IO.Path]::GetFullPath((Join-Path $root $Path))
     $rootPrefix = $root + [System.IO.Path]::DirectorySeparatorChar
-    $insideRoot = $resolved.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or
-        $resolved.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    $insideRoot = $resolved.Equals($root, (Get-HenkaPathComparison)) -or
+        $resolved.StartsWith($rootPrefix, (Get-HenkaPathComparison))
     if (-not $insideRoot) {
         throw "Relative Henka repository path escapes the repository root: $Path"
     }
