@@ -2,6 +2,8 @@
 #include <henka/authoring_modeling.h>
 #include <henka/memory.h>
 #include <henka/persistence.h>
+#include <henka/scene.h>
+#include <math.h>
 #include "../examples/sandbox3d/project_save_transaction.h"
 #include <assert.h>
 #include <stdio.h>
@@ -136,6 +138,57 @@ static henka_authoring_mesh* market_source(const market_part* part)
     return mesh;
 }
 
+/* A Scene Document stores world transforms. Reconstruct the authored
+ * transforms in the real native runtime using the bridge's KEEP_WORLD
+ * semantics, then check child offsets and a translation of the west display. */
+static henka_scene* market_materialize(const henka_scene_document* document,
+    const market_part* parts,const sandbox3d_project_native_geometry* sources,
+    size_t count,henka_entity* entities)
+{
+    henka_scene* scene=NULL;
+    assert(henka_scene_create(&scene)==HENKA_SUCCESS);
+    for (size_t i=0;i<count;++i)
+    {
+        henka_scene_document_object object;
+        assert(henka_scene_document_get_object(document,sources[i].id,&object)==HENKA_SUCCESS);
+        entities[i]=henka_scene_create_entity_named(scene,object.name);
+        assert(entities[i]!=HENKA_INVALID_ENTITY);
+        assert(henka_scene_set_entity_transform(scene,entities[i],object.transform)==HENKA_SUCCESS);
+        if (parts[i].parent>=0)
+            assert(henka_scene_set_entity_parent(scene,entities[i],entities[parts[i].parent],
+                HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    }
+    return scene;
+}
+
+static void market_check_offsets(henka_scene* scene,const market_part* parts,
+    const henka_entity* entities,size_t count,float west_translation)
+{
+    for (size_t i=0;i<count;++i)
+    {
+        henka_transform local,world;
+        henka_entity parent=HENKA_INVALID_ENTITY;
+        assert(henka_scene_get_entity_local_transform(scene,entities[i],&local)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_world_transform(scene,entities[i],&world)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_parent(scene,entities[i],&parent)==HENKA_SUCCESS);
+        henka_vec3 expected=parts[i].position;
+        if (i==1U) expected.x+=west_translation;
+        assert(fabsf(local.position.x-expected.x)<1e-5f &&
+            fabsf(local.position.y-expected.y)<1e-5f &&
+            fabsf(local.position.z-expected.z)<1e-5f);
+        assert(parent==(parts[i].parent<0?HENKA_INVALID_ENTITY:entities[parts[i].parent]));
+        for (int p=parts[i].parent;p>=0;p=parts[p].parent)
+        {
+            expected.x+=parts[p].position.x+(p==1?west_translation:0);
+            expected.y+=parts[p].position.y;
+            expected.z+=parts[p].position.z;
+        }
+        assert(fabsf(world.position.x-expected.x)<1e-5f &&
+            fabsf(world.position.y-expected.y)<1e-5f &&
+            fabsf(world.position.z-expected.z)<1e-5f);
+    }
+}
+
 static void verify_market(const char* root)
 {
     static const market_part parts[]={
@@ -178,7 +231,17 @@ static void verify_market(const char* root)
             assert((size_t)part->parent<i);
             o.parent_id=sources[part->parent].id;
         }
+        /* The manifest is world-space; the fixture's dimensions are local
+         * translations with identity rotation and scale. */
         o.transform.position=part->position;
+        if (part->parent>=0)
+        {
+            henka_scene_document_object parent;
+            assert(henka_scene_document_get_object(doc,o.parent_id,&parent)==HENKA_SUCCESS);
+            o.transform.position.x+=parent.transform.position.x;
+            o.transform.position.y+=parent.transform.position.y;
+            o.transform.position.z+=parent.transform.position.z;
+        }
         o.visible=true;
         o.renderer.enabled=true;
         o.renderer.material_override=true;
@@ -210,6 +273,9 @@ static void verify_market(const char* root)
     assert(henka_scene_document_content_equal(reopened,published,&same)==HENKA_SUCCESS && same);
     assert(henka_scene_document_get_object_count(reopened)==part_count);
     assert(count_native_files(root)==part_count);
+    henka_entity entities[part_count]={0};
+    henka_scene* runtime=market_materialize(reopened,parts,sources,part_count,entities);
+    market_check_offsets(runtime,parts,entities,part_count,0);
     char* paths[part_count]={0};
     for (size_t i=0;i<part_count;++i)
     {
@@ -224,21 +290,46 @@ static void verify_market(const char* root)
     }
     /* Move an entire display. Reject ambiguous ownership before writing,
      * verify the previous scene, then publish just the transform change. */
-    henka_scene_document_object stand;
-    assert(henka_scene_document_get_object(reopened,sources[1].id,&stand)==HENKA_SUCCESS);
-    stand.transform.position.x-=0.5f;
-    assert(henka_scene_document_set_object(reopened,&stand)==HENKA_SUCCESS);
+    /* Move the runtime root; capture the actual world transforms of its
+     * descendants, rather than updating the parent record alone. This is
+     * the same transform authority used by the scene document bridge. */
+    henka_transform stand;
+    assert(henka_scene_get_entity_local_transform(runtime,entities[1],&stand)==HENKA_SUCCESS);
+    stand.position.x-=0.5f;
+    assert(henka_scene_set_entity_local_transform(runtime,entities[1],stand)==HENKA_SUCCESS);
+    market_check_offsets(runtime,parts,entities,part_count,-0.5f);
+    for (size_t i=0;i<part_count;++i)
+    {
+        henka_scene_document_object object;
+        assert(henka_scene_document_get_object(reopened,sources[i].id,&object)==HENKA_SUCCESS);
+        /* Persist every descendant of West display, not just direct children. */
+        bool moved=i==1U;
+        for (int p=parts[i].parent;p>=0;p=parts[p].parent)
+            if (p==1) moved=true;
+        if (moved)
+        {
+            assert(henka_scene_get_entity_world_transform(runtime,entities[i],&object.transform)==HENKA_SUCCESS);
+            assert(henka_scene_document_set_object(reopened,&object)==HENKA_SUCCESS);
+        }
+    }
+    henka_scene_destroy(runtime);
     const sandbox3d_project_native_geometry bad[]={sources[3],sources[3]};
     assert(sandbox3d_project_save_native_geometry_transaction(reopened,manifest,root,
         "court.hscene","henka.project",true,bad,2,&changed)!=HENKA_SUCCESS);
     assert(!changed && count_native_files(root)==part_count);
     assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(doc,published,&same)==HENKA_SUCCESS && same);
+    runtime=market_materialize(doc,parts,sources,part_count,entities);
+    market_check_offsets(runtime,parts,entities,part_count,0);
+    henka_scene_destroy(runtime);
     assert(sandbox3d_project_save_native_geometry_transaction(reopened,manifest,root,
         "court.hscene","henka.project",true,NULL,0,&changed)==HENKA_SUCCESS);
     assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(doc,reopened,&same)==HENKA_SUCCESS && same);
     assert(henka_scene_document_content_equal(doc,published,&same)==HENKA_SUCCESS && !same);
+    runtime=market_materialize(doc,parts,sources,part_count,entities);
+    market_check_offsets(runtime,parts,entities,part_count,-0.5f);
+    henka_scene_destroy(runtime);
     assert(count_native_files(root)==part_count);
     for (size_t i=0;i<part_count;++i)
     {

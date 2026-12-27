@@ -232,7 +232,47 @@ static bool test_sculpt_allocation_recovery(void)
     return true;
 }
 
+/* A mixed brush stroke must match independent committed dabs exactly. The
+ * surface becomes nonplanar after the first dab: later normal-dependent and
+ * neighborhood-dependent brushes must see the new authoritative geometry. */
+static bool test_mixed_stroke_equivalence(void)
+{
+    const size_t initial=henka_memory_get_allocation_count();
+    henka_authoring_mesh *batch=NULL,*single=NULL;
+    henka_authoring_vertex_id ids[5],other[5];
+    CHECK(create_fan(&batch,ids));
+    CHECK(create_fan(&single,other));
+    const henka_authoring_sculpt_dab dabs[]={
+        {HENKA_AUTHORING_SCULPT_INFLATE,{0,0,0},1,0.12f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_GRAB,{0,0,0},1,0.5f,{0.08f,0.02f,0.01f},true},
+        {HENKA_AUTHORING_SCULPT_SMOOTH,{0,0,0},1,0.3f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_RIDGE,{0,0,0},1,0.1f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_TWIST,{0,0,0},1,0.1f,{0,0,1},true},
+        {HENKA_AUTHORING_SCULPT_POLISH,{0,0,0},1,0.3f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_RELAX,{0,0,0},1,0.1f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_FLATTEN,{0,0,0},1,0.1f,{0,0,1},true}};
+    const size_t count=sizeof(dabs)/sizeof(dabs[0]);
+    henka_authoring_sculpt_report report;
+    CHECK(henka_authoring_mesh_sculpt_stroke(batch,dabs,count,&report)==HENKA_SUCCESS);
+    CHECK(report.applied_dabs==count && report.changed_vertices==1);
+    for (size_t i=0;i<count;++i)
+        CHECK(henka_authoring_mesh_sculpt_stroke(single,dabs+i,1,&report)==HENKA_SUCCESS);
+    for (size_t i=0;i<5;++i)
+    {
+        const henka_authoring_vertex *a=henka_authoring_mesh_get_vertex(batch,ids[i]),
+            *b=henka_authoring_mesh_get_vertex(single,other[i]);
+        CHECK(a && b && a->position.x==b->position.x && a->position.y==b->position.y &&
+            a->position.z==b->position.z && a->uv.x==b->uv.x && a->uv.y==b->uv.y &&
+            a->material_region==b->material_region);
+    }
+    CHECK(henka_authoring_mesh_validate(batch) && henka_authoring_mesh_validate(single));
+    henka_authoring_mesh_destroy(batch);
+    henka_authoring_mesh_destroy(single);
+    CHECK(henka_memory_get_allocation_count()==initial);
+    return true;
+}
+
 int main(void)
 {
-    return test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_mixed_stroke_equivalence() && test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
 }

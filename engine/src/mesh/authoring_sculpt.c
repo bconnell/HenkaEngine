@@ -181,37 +181,54 @@ static bool sculpt_prepare(const henka_authoring_mesh* mesh,
 
 static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     const henka_authoring_mesh_counts* counts, const henka_authoring_sculpt_dab* dab,
-    sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces)
+    sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces,bool first)
 {
     const sculpt_vec center=sculpt_from_vec3(dab->center);
     sculpt_vec direction=sculpt_from_vec3(dab->direction);
     if (sculpt_uses_axis(dab->mode))
         direction=sculpt_scale(direction,1.0/sculpt_length(direction));
-    for (size_t i=0U;i<counts->vertices;++i)
-    {
-        const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,vertices[i].id);
-        if (!v) return HENKA_ERROR_INVALID_ARGUMENT;
-        vertices[i].position=sculpt_from_vec3(v->position);
-        vertices[i].normal=(sculpt_vec){0};
-        vertices[i].neighbor_sum=(sculpt_vec){0};
-    }
-    for (size_t i=0U;i<counts->faces;++i)
-    {
-        if (!sculpt_triangle(vertices,&faces[i],&faces[i].normal))
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        for (size_t j=0U;j<3U;++j)
+    const bool needs_normal=dab->mode==HENKA_AUTHORING_SCULPT_INFLATE ||
+        dab->mode==HENKA_AUTHORING_SCULPT_PINCH || dab->mode==HENKA_AUTHORING_SCULPT_SPREAD ||
+        dab->mode==HENKA_AUTHORING_SCULPT_RELAX || dab->mode==HENKA_AUTHORING_SCULPT_POLISH ||
+        dab->mode==HENKA_AUTHORING_SCULPT_CREASE || dab->mode==HENKA_AUTHORING_SCULPT_RIDGE;
+    const bool needs_neighbors=dab->mode==HENKA_AUTHORING_SCULPT_SMOOTH ||
+        dab->mode==HENKA_AUTHORING_SCULPT_RELAX || dab->mode==HENKA_AUTHORING_SCULPT_POLISH;
+    /* Initial positions are from the private candidate. Only this stroke
+     * mutates it, and accepted writes update the mirror from the exact
+     * stored float position. The previous dab's validation produces the
+     * next dab's baseline face normals with the same arithmetic. */
+    if (first || needs_normal || needs_neighbors)
+        for (size_t i=0U;i<counts->vertices;++i)
         {
-            sculpt_vertex* v=&vertices[faces[i].v[j]];
-            v->normal=sculpt_add(v->normal,faces[i].normal);
+            if (first)
+            {
+                const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,vertices[i].id);
+                if (!v) return HENKA_ERROR_INVALID_ARGUMENT;
+                vertices[i].position=sculpt_from_vec3(v->position);
+            }
+            if (needs_normal) vertices[i].normal=(sculpt_vec){0};
+            if (needs_neighbors) vertices[i].neighbor_sum=(sculpt_vec){0};
         }
-    }
-    for (size_t i=0U;i<counts->edges;++i)
-    {
-        if (!edges[i].surface) continue;
-        const size_t a=edges[i].a,b=edges[i].b;
-        vertices[a].neighbor_sum=sculpt_add(vertices[a].neighbor_sum,vertices[b].position);
-        vertices[b].neighbor_sum=sculpt_add(vertices[b].neighbor_sum,vertices[a].position);
-    }
+    if (first || needs_normal)
+        for (size_t i=0U;i<counts->faces;++i)
+        {
+            if (first && !sculpt_triangle(vertices,&faces[i],&faces[i].normal))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            if (needs_normal)
+                for (size_t j=0U;j<3U;++j)
+                {
+                    sculpt_vertex* v=&vertices[faces[i].v[j]];
+                    v->normal=sculpt_add(v->normal,faces[i].normal);
+                }
+        }
+    if (needs_neighbors)
+        for (size_t i=0U;i<counts->edges;++i)
+        {
+            if (!edges[i].surface) continue;
+            const size_t a=edges[i].a,b=edges[i].b;
+            vertices[a].neighbor_sum=sculpt_add(vertices[a].neighbor_sum,vertices[b].position);
+            vertices[b].neighbor_sum=sculpt_add(vertices[b].neighbor_sum,vertices[a].position);
+        }
     for (size_t i=0U;i<counts->vertices;++i)
     {
         sculpt_vertex* v=&vertices[i];
@@ -320,6 +337,7 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
         if (new_length<old_length*1e-6 ||
             sculpt_dot(faces[i].normal,normal)<=0.0)
             return HENKA_ERROR_INVALID_ARGUMENT;
+        faces[i].normal=normal;
     }
     return HENKA_SUCCESS;
 }
@@ -359,7 +377,7 @@ henka_result henka_authoring_mesh_sculpt_stroke(
             ? henka_authoring_mesh_clone(mesh,&candidate) : HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t i=0U;i<dab_count && result==HENKA_SUCCESS;++i)
         {
-            result=sculpt_apply_dab(candidate,&counts,&dabs[i],vertices,edges,faces);
+            result=sculpt_apply_dab(candidate,&counts,&dabs[i],vertices,edges,faces,i==0U);
             if (result==HENKA_SUCCESS) ++report.applied_dabs;
         }
         if (result==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate))
