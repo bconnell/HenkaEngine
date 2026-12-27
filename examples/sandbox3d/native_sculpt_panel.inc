@@ -54,7 +54,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
             stroke->viewport ? "Brush: Viewport" : "Brush: Selection"))
     {
         stroke->viewport=!stroke->viewport;
-        stroke->armed=stroke->active=false;
+        sandbox3d_sculpt_finish(stroke);
     }
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+5.0f,0.8f,
@@ -153,6 +153,8 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 dab.direction=henka_vec3_scale(dab.direction,radius);
             if (stroke->viewport)
             {
+                sandbox3d_sculpt_finish(stroke);
+                stroke->admitted = henka_authoring_mesh_sculpt_capacity(sandbox3d_authoring_object_get_mesh(object));
                 stroke->owner=sandbox3d_authoring_object_get_entity(object);
                 stroke->revision=sandbox3d_authoring_object_get_geometry_revision(object);
                 stroke->brush=dab;

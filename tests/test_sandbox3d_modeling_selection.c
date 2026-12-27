@@ -166,6 +166,8 @@ void henka_test_sandbox3d_modeling_selection(void)
     test_paint_octants();
     test_numeric_uv_fields();
     sandbox3d_sculpt_capture stroke={0};
+    const size_t live_before_stroke = henka_memory_get_allocation_count();
+    stroke.admitted = 129;
     stroke.active=true;
     stroke.brush.radius=1;
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0},false)==HENKA_SUCCESS);
@@ -174,8 +176,22 @@ void henka_test_sandbox3d_modeling_selection(void)
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0.1f,0,0},true)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stroke.count==2);
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){NAN,0,0},true)==HENKA_ERROR_INVALID_ARGUMENT);
-    stroke.count=HENKA_AUTHORING_SCULPT_MAX_DABS;
+    for (int i = 2; i < 64; ++i)
+        HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke, (henka_vec3){(float)i,0,0}, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stroke.count == 64 && stroke.capacity == 64);
+    henka_memory_test_fail_after(0);
+    const henka_result growth = sandbox3d_sculpt_sample(&stroke, (henka_vec3){64,0,0}, false);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(growth == HENKA_ERROR_OUT_OF_MEMORY && stroke.count == 64);
+    HENKA_TEST_ASSERT(stroke.samples[63].center.x == 63.0f);
+    for (int i = 64; i < 129; ++i)
+        HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke, (henka_vec3){(float)i,0,0}, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stroke.count == 129 && stroke.samples[128].center.x == 128.0f);
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){1,0,0},true)==HENKA_ERROR_LIMIT);
+    sandbox3d_sculpt_finish(&stroke);
+    sandbox3d_sculpt_finish(&stroke);
+    HENKA_TEST_ASSERT(!stroke.active && !stroke.samples && !stroke.count);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == live_before_stroke);
     sandbox3d_paint tile={0};
     HENKA_TEST_ASSERT(sandbox3d_paint_line(&tile.image,63,0,0,63,15));
     for (unsigned k=0;k<64;++k)

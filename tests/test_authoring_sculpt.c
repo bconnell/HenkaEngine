@@ -172,6 +172,19 @@ static bool test_sparse_reserve_invariance(void)
         CHECK(x.x==y.x && x.y==y.y && x.z==y.z);
     }
     CHECK(henka_authoring_mesh_validate(small) && henka_authoring_mesh_validate(large));
+    CHECK(henka_authoring_mesh_sculpt_capacity(small) == henka_authoring_mesh_sculpt_capacity(large));
+    henka_authoring_sculpt_dab extended[129];
+    for (size_t i = 0; i < 129; ++i) extended[i] = dabs[0];
+    CHECK(henka_authoring_mesh_sculpt_stroke(large, extended, 129, &ra) == HENKA_SUCCESS);
+    CHECK(ra.applied_dabs == 129 && ra.changed_vertices == 1);
+    for (size_t i = 0; i < 129; ++i)
+        CHECK(henka_authoring_mesh_sculpt_stroke(small, extended + i, 1, &rb) == HENKA_SUCCESS);
+    for (size_t i = 0; i < 5; ++i)
+    {
+        const henka_vec3 x = henka_authoring_mesh_get_vertex(small, a[i])->position;
+        const henka_vec3 y = henka_authoring_mesh_get_vertex(large, b[i])->position;
+        CHECK(x.x == y.x && x.y == y.y && x.z == y.z);
+    }
     henka_authoring_mesh_destroy(large);
     henka_authoring_mesh_destroy(small);
     return true;

@@ -49982,7 +49982,7 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
             !sandbox3d_skin_same_transform(transform,stroke->transform))))
     {
         const bool consumed=stroke->active;
-        stroke->active=stroke->armed=false;
+        sandbox3d_sculpt_finish(stroke);
         sandbox3d_set_status(state,false,"Sculpt stroke cancelled. Source retained.");
         return consumed;
     }
@@ -50007,10 +50007,10 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     if (r==HENKA_SUCCESS) r=sandbox3d_sculpt_sample(stroke,center,released);
     if (r!=HENKA_SUCCESS || released)
     {
-        stroke->active=stroke->armed=false;
         henka_authoring_sculpt_report report={0};
         if (r==HENKA_SUCCESS)
             r=sandbox3d_authoring_object_preview_sculpt(object,stroke->samples,stroke->count,&report);
+        sandbox3d_sculpt_finish(stroke);
         if (r!=HENKA_SUCCESS)
             sandbox3d_set_statusf(state,true,false,"Stroke discarded: %s. Stay on the mesh and try a shorter stroke.",
                 henka_result_to_string(r));
@@ -50123,7 +50123,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
             state->scene_path_editor.delete_confirmation_active))
         {
-            state->sculpt_capture.armed=state->sculpt_capture.active=false;
+            sandbox3d_sculpt_finish(&state->sculpt_capture);
             if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
         }
         if (state->native_rig_drag_active &&
@@ -52148,6 +52148,7 @@ static void sandbox3d_shutdown(henka_engine* engine, void* user_data)
     sandbox3d_state* state;
 
     state = (sandbox3d_state*)user_data;
+    sandbox3d_sculpt_finish(&state->sculpt_capture);
     sandbox3d_automation_frame_capture_destroy(state->automation_frame_capture);
     state->automation_frame_capture = NULL;
     if (!state->smoke_test && !state->physics_smoke_test && !state->capture_mode_requested)

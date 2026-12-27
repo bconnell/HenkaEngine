@@ -3,7 +3,11 @@
 
 #include <henka/authoring_mesh.h>
 
+/* Legacy batch size for source compatibility. Admission depends on live topology. */
 #define HENKA_AUTHORING_SCULPT_MAX_DABS 64U
+
+/* Number of dabs admitted by the synchronous work budget. Zero for no surface. */
+size_t henka_authoring_mesh_sculpt_capacity(const henka_authoring_mesh* mesh);
 
 typedef enum henka_authoring_sculpt_mode
 {

@@ -5,6 +5,7 @@
 #include <henka/core.h>
 #include <henka/scene.h>
 #include <math.h>
+#include <henka/memory.h>
 
 typedef struct sandbox3d_sculpt_capture
 {
@@ -15,9 +16,17 @@ typedef struct sandbox3d_sculpt_capture
     henka_transform transform;
     henka_viewport bounds;
     henka_authoring_sculpt_dab brush;
-    henka_authoring_sculpt_dab samples[HENKA_AUTHORING_SCULPT_MAX_DABS];
-    size_t count;
+    henka_authoring_sculpt_dab* samples;
+    size_t count, capacity, admitted;
 } sandbox3d_sculpt_capture;
+
+static inline void sandbox3d_sculpt_finish(sandbox3d_sculpt_capture* stroke)
+{
+    henka_free(stroke->samples);
+    stroke->samples = NULL;
+    stroke->count = stroke->capacity = stroke->admitted = 0;
+    stroke->armed = stroke->active = false;
+}
 
 /* Each center must be a real surface hit. Never bridge empty space by
  * interpolating a straight line through the interior of the mesh. */
@@ -34,7 +43,19 @@ static inline henka_result sandbox3d_sculpt_sample(sandbox3d_sculpt_capture* str
         const double distance=hypot(hypot(x,y),z);
         if (distance==0 || (!final && distance<0.25*stroke->brush.radius)) return HENKA_SUCCESS;
     }
-    if (stroke->count>=HENKA_AUTHORING_SCULPT_MAX_DABS) return HENKA_ERROR_LIMIT;
+    if (stroke->count >= stroke->admitted) return HENKA_ERROR_LIMIT;
+    if (stroke->count == stroke->capacity)
+    {
+        const size_t maximum = SIZE_MAX / sizeof(*stroke->samples);
+        if (stroke->count >= maximum) return HENKA_ERROR_LIMIT;
+        size_t next = stroke->capacity ? stroke->capacity * 2U : 8U;
+        if (next > maximum) next = maximum;
+        if (next > stroke->admitted) next = stroke->admitted;
+        henka_authoring_sculpt_dab* samples = henka_realloc(stroke->samples, next * sizeof(*samples));
+        if (!samples) return HENKA_ERROR_OUT_OF_MEMORY;
+        stroke->samples = samples;
+        stroke->capacity = next;
+    }
     stroke->samples[stroke->count]=stroke->brush;
     stroke->samples[stroke->count++].center=point;
     return HENKA_SUCCESS;

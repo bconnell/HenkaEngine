@@ -385,3 +385,13 @@ Source implementation: the engine services its expandable pending queue and resi
 ### Staged triangle refinement, capture and pixel tile persistence
 
 Length-threshold triangle refinement, captured viewport sculpt strokes and 64 by 64 UV tile painting are implemented in the existing native editor. Modeling project v2/v3 persists the committed tile and stored recipe; HAMS stays geometry-only. Version 3 publishes an immutable geometry generation and commits the project manifest as one authority. Coarsening, general retopology, live stroke deformation, layered/arbitrary-resolution painting, material projection and full-scene atomic persistence remain open. Separately validated modeling-branch Windows suites passed; individual graphical acceptance and integrated-candidate validation remain required. See [native authoring](authoring-mesh.md).
+
+### Native modeling candidate verification
+
+| Contract | Scoped evidence | Remaining acceptance |
+| --- | --- | --- |
+| Sculpt capture and selection | Dynamic sample storage and shared live topology admission. A 129 dab evaluation matches separate ordered edits. Growth failure preserves prior samples. | Windows viewport and selection preview, cancellation and scene history. The synchronous visit budget remains in force. |
+| UV paint | Brush and four connected Fill share object history. Sparse and packed differences support allocation free Undo and Redo. Invalid ink is rejected before export. | Hosted interaction, TGA parity, successful and failed project reopen. Session history is intentionally cleared on successful reload. |
+| Geometry and interchange | Shared midpoint with separate corner UVs, HAMS to PLY edge attributes, allocation rollback and skin weight persistence have focused native tests. | Combined editor, rig, material restoration, render and lifecycle checks on this exact candidate. |
+
+This scope does not close the wider modeling or engine matrix. Keep the outstanding items above open until their own acceptance evidence exists.

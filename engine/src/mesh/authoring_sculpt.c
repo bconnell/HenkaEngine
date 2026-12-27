@@ -324,21 +324,28 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     return HENKA_SUCCESS;
 }
 
+size_t henka_authoring_mesh_sculpt_capacity(const henka_authoring_mesh* mesh)
+{
+    if (!mesh) return 0;
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(mesh);
+    const size_t budget = SCULPT_MAX_SLOT_VISITS / 2U;
+    if (!counts.faces || counts.vertices > budget || counts.faces > budget - counts.vertices ||
+        counts.edges > budget - counts.vertices - counts.faces) return 0;
+    return budget / (counts.vertices + counts.faces + counts.edges);
+}
+
 henka_result henka_authoring_mesh_sculpt_stroke(
     henka_authoring_mesh* mesh,const henka_authoring_sculpt_dab* dabs,
     size_t dab_count,henka_authoring_sculpt_report* out_report)
 {
     henka_authoring_sculpt_report report={0};
     if (out_report) *out_report=report;
-    if (!mesh || !dabs || !dab_count || dab_count>HENKA_AUTHORING_SCULPT_MAX_DABS ||
+    if (!mesh || !dabs || !dab_count ||
         !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
     const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
     if (!counts.faces) return HENKA_ERROR_INVALID_ARGUMENT;
-    /* Preserve the work budget, charging actual live topology rather than reserve. */
-    const size_t budget=SCULPT_MAX_SLOT_VISITS/dab_count/2U;
-    if (counts.vertices>budget || counts.faces>budget-counts.vertices ||
-        counts.edges>budget-counts.vertices-counts.faces) return HENKA_ERROR_LIMIT;
+    if (dab_count > henka_authoring_mesh_sculpt_capacity(mesh)) return HENKA_ERROR_LIMIT;
     for (size_t i=0U;i<dab_count;++i)
         if (!sculpt_valid_dab(&dabs[i])) return HENKA_ERROR_INVALID_ARGUMENT;
     sculpt_vertex* vertices=henka_calloc(counts.vertices,sizeof(*vertices));
