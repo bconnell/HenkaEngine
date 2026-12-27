@@ -111,6 +111,9 @@ int main(void)
     henka_engine_config config={0};
     config.application_name="Native scene geometry materialization";
     config.window_width=320;config.window_height=240;config.enable_vsync=false;
+    /* CTest runs from the canonical build root, with assets staged there.
+     * Do not resolve from the test executable's per-config directory. */
+    config.asset_base_path=".";
     henka_engine* engine=NULL;
     henka_scene* reopened_scene=NULL;
     sandbox3d_game_authoring* reopened=NULL;
