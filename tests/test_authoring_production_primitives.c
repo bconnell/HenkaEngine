@@ -60,7 +60,7 @@ static bool run(void)
     CHECK(report.hard_edge_count==32U);
     henka_authoring_mesh_destroy(mesh);
     CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,0.25f,8,&mesh)==HENKA_SUCCESS);
-    CHECK(check_mesh(mesh,34,72,40,0,true));
+    CHECK(check_mesh(mesh,34,64,32,0,true));
     CHECK(henka_authoring_topology_analyze(mesh,&options,&report)==HENKA_SUCCESS);
     CHECK(report.hard_edge_count==32);
     size_t poles=0;
@@ -76,6 +76,12 @@ static bool run(void)
         }
     }
     CHECK(poles==2);
+    for (size_t i=0U;i<henka_authoring_mesh_get_counts(mesh).faces;++i)
+    {
+        henka_authoring_face_id id;
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_get_face(mesh,id)->corner_count==4U);
+    }
     henka_authoring_mesh_destroy(mesh);
     CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,1,8,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
     CHECK(henka_authoring_mesh_create_vessel(&desc,1,2,4,NAN,8,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
@@ -89,6 +95,24 @@ static bool run(void)
     CHECK(fabsf(center.y)<0.0001f && fabsf(extents.y-1.5f)<0.0001f);
     henka_authoring_mesh_destroy(mesh);
     mesh=NULL;
+    CHECK(henka_authoring_mesh_create_cone_rings(&desc,1,2,8U,3U,&mesh)==HENKA_SUCCESS);
+    CHECK(check_mesh(mesh,26U,52U,28U,0U,true));
+    size_t quads=0U,triangles=0U;
+    for(size_t i=0U;i<henka_authoring_mesh_get_counts(mesh).faces;++i)
+    {
+        henka_authoring_face_id id;
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,id);
+        CHECK(f);
+        if(f->corner_count==4U)++quads;
+        else{CHECK(f->corner_count==3U&&f->smooth);++triangles;}
+    }
+    CHECK(quads==20U && triangles==8U);
+    CHECK(henka_authoring_mesh_get_bounds(mesh,&center,&extents)==HENKA_SUCCESS);
+    CHECK(fabsf(center.y)<0.0001f && fabsf(extents.y-1.0f)<0.0001f);
+    henka_authoring_mesh_destroy(mesh);mesh=NULL;
+    CHECK(henka_authoring_mesh_create_cone_rings(&desc,1,2,8U,SIZE_MAX,&mesh)==HENKA_ERROR_LIMIT && !mesh);
+    CHECK(henka_authoring_mesh_create_cone_rings(&desc,1,2,8U,0U,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
     CHECK(henka_authoring_mesh_create_grid(&desc,1,1,SIZE_MAX,2U,&mesh)==HENKA_ERROR_LIMIT && !mesh);
     CHECK(henka_authoring_mesh_create_tube(&desc,1,2,1,8U,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
     CHECK(henka_authoring_mesh_create_torus(&desc,1,0.25f,64U,64U,&mesh)==HENKA_ERROR_LIMIT && !mesh);

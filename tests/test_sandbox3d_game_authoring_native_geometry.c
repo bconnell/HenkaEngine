@@ -14,6 +14,7 @@
 #include <string.h>
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
 #include "../engine/src/henka_internal.h"
+#include "../engine/src/core/memory_internal.h"
 #endif
 #ifdef _WIN32
 #include <direct.h>
@@ -144,7 +145,7 @@ static uint32_t fixture_bmp_u32(const unsigned char* b)
 {
     return (uint32_t)b[0]|((uint32_t)b[1]<<8U)|((uint32_t)b[2]<<16U)|((uint32_t)b[3]<<24U);
 }
-static unsigned char* fixture_read_capture(const char* path,size_t* size)
+static unsigned char* fixture_read_bytes(const char* path,size_t* size)
 {
     FILE* file=NULL;
 #ifdef _WIN32
@@ -154,11 +155,17 @@ static unsigned char* fixture_read_capture(const char* path,size_t* size)
 #endif
     assert(file && fseek(file,0L,SEEK_END)==0);
     const long length=ftell(file);
-    assert(length>=54L && fseek(file,0L,SEEK_SET)==0);
+    assert(length>0L && fseek(file,0L,SEEK_SET)==0);
     *size=(size_t)length;
     unsigned char* bytes=henka_malloc(*size);
     assert(bytes && fread(bytes,1U,*size,file)==*size && fclose(file)==0);
-    assert(bytes[0]=='B' && bytes[1]=='M');
+    return bytes;
+}
+
+static unsigned char* fixture_read_capture(const char* path,size_t* size)
+{
+    unsigned char* bytes=fixture_read_bytes(path,size);
+    assert(*size>=54U && bytes[0]=='B' && bytes[1]=='M');
     assert((size_t)fixture_bmp_u32(bytes+2U)==*size &&
         fixture_bmp_u32(bytes+10U)==54U && fixture_bmp_u32(bytes+28U)==24U);
     const uint32_t width=fixture_bmp_u32(bytes+18U);
@@ -347,6 +354,192 @@ static void test_native_terrain_reload(henka_engine* engine,const char* parent,c
 }
 #endif
 
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+static double fixture_cyan_upper_centroid(const char* path)
+{
+    size_t size=0U;unsigned char* bytes=fixture_read_capture(path,&size);
+    const uint32_t width=fixture_bmp_u32(bytes+18U),height=(uint32_t)(-(int32_t)fixture_bmp_u32(bytes+22U));
+    const size_t stride=(size_t)(((uint64_t)width*3U+3U)&~UINT64_C(3));
+    size_t count=0U;double sum=0.0;
+    for (uint32_t y=height/5U;y<height/2U;++y)
+        for (uint32_t x=width/8U;x<width*7U/8U;++x)
+        {
+            const size_t at=54U+(size_t)y*stride+(size_t)x*3U;
+            const int red=bytes[at+2U];
+            if ((int)bytes[at]-red>35 && (int)bytes[at+1U]-red>35)
+            {++count;sum+=(double)x;}
+        }
+    henka_free(bytes);
+    assert(count>100U);
+    return sum/(double)count/(double)width;
+}
+
+static void test_native_play_animation(henka_engine* engine,const char* parent)
+{
+    char root[256],path[512],captures[3][512];
+    assert(snprintf(root,sizeof(root),"%s/rig-play",parent)>0 && CREATE_DIRECTORY(root)==0);
+    henka_scene* authored=NULL;
+    sandbox3d_game_authoring* coordinator=NULL;
+    henka_authoring_mesh* mesh=NULL;
+    henka_skeleton rig={0};
+    henka_skin_binding* binding=NULL;
+    henka_skeletal_clip* slots[2]={NULL,NULL};
+    henka_settings* metadata=NULL;
+    sandbox3d_paint paint={0};
+    henka_authoring_modifier_recipe recipe={0};
+    const henka_authoring_mesh_desc desc={16,32,16,4};
+    const henka_camera initial_camera=henka_camera_create_perspective(1.0f,4.0f/3.0f,0.1f,100.0f);
+    henka_camera camera=initial_camera;
+    camera.position=(henka_vec3){0,0,6};
+    assert(henka_camera_look_at(&camera,(henka_vec3){0,0,0}));
+    assert(henka_scene_create(&authored)==HENKA_SUCCESS);
+    assert(henka_scene_set_camera(authored,&camera)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_create(authored,"",&coordinator)==HENKA_SUCCESS);
+    henka_entity entities[2]={henka_scene_create_entity_named(authored,"Cyan rig"),
+        henka_scene_create_entity_named(authored,"Red rig")};
+    henka_scene_document_id ids[2]={0,0};
+    henka_material material=henka_material_default();
+    assert(henka_assets_load_shader(henka_engine_get_asset_manager(engine),
+        "assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&material.shader)==HENKA_SUCCESS);
+    for (size_t i=0U;i<2U;++i)
+    {
+        assert(entities[i]!=0U);
+        henka_transform t=henka_transform_identity();t.position.x=i?1.3f:-0.7f;
+        material.base_color=i?(henka_vec4){.8f,.10f,.06f,1.0f}:(henka_vec4){.15f,.75f,.9f,1.0f};
+        assert(henka_scene_set_entity_transform(authored,entities[i],t)==HENKA_SUCCESS);
+        assert(henka_scene_set_entity_material(authored,entities[i],material)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_register_entity(coordinator,entities[i],&ids[i])==HENKA_SUCCESS);
+    }
+    assert(henka_authoring_mesh_create_box(&desc,.55f,2,.4f,&mesh)==HENKA_SUCCESS);
+    henka_skeleton_bone root_bone={0},flex={0};uint32_t id=0U;
+    assert(snprintf(root_bone.name,sizeof(root_bone.name),"root")>0);
+    root_bone.parent=HENKA_SKELETON_NO_PARENT;root_bone.rest=henka_transform_identity();
+    root_bone.rest.position.y=-1.0f;root_bone.length=1.0f;
+    assert(snprintf(flex.name,sizeof(flex.name),"flex")>0);
+    flex.parent=0U;flex.rest=henka_transform_identity();flex.rest.position.y=1.0f;flex.length=1.0f;
+    assert(henka_skeleton_append(&rig,&root_bone,&id)==HENKA_SUCCESS && id==0U);
+    assert(henka_skeleton_append(&rig,&flex,&id)==HENKA_SUCCESS && id==1U);
+    assert(henka_skin_binding_create(mesh,&rig,2U,&binding)==HENKA_SUCCESS);
+    size_t vertices=0U;
+    for (size_t i=0U;i<desc.max_vertices;++i)
+    {
+        henka_authoring_vertex_id vertex;
+        if (henka_authoring_mesh_get_vertex_id_at(mesh,i,&vertex)!=HENKA_SUCCESS) continue;
+        const henka_authoring_vertex* value=henka_authoring_mesh_get_vertex(mesh,vertex);
+        assert(value);
+        const henka_skin_influence influence={value->position.y>0.0f?1U:0U,1.0f};
+        const henka_skin_weights weights={1U,&influence};
+        assert(henka_skin_binding_set_weights(binding,vertex,&weights)==HENKA_SUCCESS);
+        ++vertices;
+    }
+    assert(vertices==8U);
+    assert(henka_skeletal_clip_create(&rig,1000U,&slots[1])==HENKA_SUCCESS);
+    henka_skeletal_key key={1U,0U,flex.rest,HENKA_SKELETAL_LINEAR};
+    assert(henka_skeletal_clip_set_key(slots[1],&key)==HENKA_SUCCESS);
+    key.tick=1000U;key.local.rotation=henka_quat_from_axis_angle((henka_vec3){0,0,1},-.7853981634f);
+    assert(henka_skeletal_clip_set_key(slots[1],&key)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_encode_rig(&recipe,&paint,NULL,NULL,NULL,&rig,&metadata)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_binding(metadata,binding)==HENKA_SUCCESS);
+    // Selected editor slot zero is deliberately empty. Gameplay activation is explicit.
+    assert(sandbox3d_scene_metadata_attach_clips(metadata,slots,2U,0U)==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry sources[]={{ids[0],mesh,metadata},{ids[1],mesh,metadata}};
+    assert(sandbox3d_game_authoring_save_as_native_geometry(coordinator,root,"scene.hscene",sources,2U)==HENKA_SUCCESS);
+    char* asset_paths[4]={NULL,NULL,NULL,NULL};
+    unsigned char* original[5]={NULL,NULL,NULL,NULL,NULL};size_t lengths[5]={0,0,0,0,0};
+    for (size_t i=0U;i<2U;++i)
+    {
+        henka_scene_document_object object;
+        assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,entities[i],&ids[i],&object)==HENKA_SUCCESS);
+        assert(henka_path_resolve_confined(root,object.source.path,&asset_paths[i*2U])==HENKA_SUCCESS);
+        assert(henka_path_resolve_confined(root,object.source.native_metadata_path,&asset_paths[i*2U+1U])==HENKA_SUCCESS);
+        original[i*2U]=fixture_read_bytes(asset_paths[i*2U],&lengths[i*2U]);
+        original[i*2U+1U]=fixture_read_bytes(asset_paths[i*2U+1U],&lengths[i*2U+1U]);
+    }
+    assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0);
+    original[4]=fixture_read_bytes(path,&lengths[4]);
+    sandbox3d_game_authoring_destroy(coordinator);coordinator=NULL;
+    henka_scene_destroy(authored);authored=NULL;
+    henka_settings_destroy(metadata);henka_skin_binding_destroy(binding);henka_skeletal_clip_destroy(slots[1]);
+    henka_skeleton_destroy(&rig);henka_authoring_mesh_destroy(mesh);
+
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&authored,&coordinator)==HENKA_SUCCESS);
+    henka_mesh* rest[2]={NULL,NULL},*runtime[2]={NULL,NULL};
+    for (size_t i=0U;i<2U;++i)
+    {
+        assert(sandbox3d_game_authoring_get_entity_for_document_id(coordinator,ids[i],&entities[i])==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(authored,entities[i],&rest[i])==HENKA_SUCCESS && rest[i]);
+    }
+    assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],1U,HENKA_SKELETAL_CLAMP)==HENKA_ERROR_INVALID_STATE);
+    assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(coordinator);
+    assert(play && play!=authored);
+    assert(henka_scene_get_entity_mesh(play,entities[0],&runtime[0])==HENKA_SUCCESS && runtime[0]==rest[0]);
+    assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],0U,HENKA_SKELETAL_CLAMP)!=HENKA_SUCCESS);
+    assert(henka_scene_get_entity_mesh(play,entities[0],&runtime[0])==HENKA_SUCCESS && runtime[0]==rest[0]);
+    assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],1U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[1],1U,HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+    for (size_t i=0U;i<2U;++i)
+        assert(henka_scene_get_entity_mesh(play,entities[i],&runtime[i])==HENKA_SUCCESS && runtime[i]!=rest[i]);
+    assert(runtime[0]!=runtime[1]);
+    assert(henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)==HENKA_SUCCESS);
+    for (size_t i=0U;i<3U;++i)
+        assert(snprintf(captures[i],sizeof(captures[i]),"%s/pose-%zu.bmp",root,i)>0);
+    assert(fixture_render_capture(engine,play,captures[0])==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_pause_play(coordinator)==HENKA_SUCCESS);
+    size_t slot=0U;uint64_t phase=UINT64_MAX;bool playing=false;
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS &&
+        slot==1U && phase==0U && playing);
+    assert(sandbox3d_game_authoring_tick_play(coordinator)!=HENKA_SUCCESS);
+    for (size_t i=0U;i<30U;++i) assert(sandbox3d_game_authoring_step_play(coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS && phase==500U && playing);
+    assert(fixture_render_capture(engine,play,captures[1])==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_resume_play(coordinator)==HENKA_SUCCESS);
+    for (size_t i=0U;i<30U;++i) assert(sandbox3d_game_authoring_tick_play(coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS && phase==1000U && !playing);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS && phase==0U && playing);
+    assert(fixture_render_capture(engine,play,captures[2])==HENKA_SUCCESS);
+    double x[3]={fixture_cyan_upper_centroid(captures[0]),fixture_cyan_upper_centroid(captures[1]),fixture_cyan_upper_centroid(captures[2])};
+    printf("Native Play rendered joint movement %.5f -> %.5f -> %.5f\n",x[0],x[1],x[2]);
+    assert(x[1]-x[0]>0.012 && x[2]-x[1]>0.008);
+    for (size_t i=0U;i<2U;++i)
+    {
+        henka_mesh* actual=NULL;
+        assert(henka_scene_get_entity_mesh(authored,entities[i],&actual)==HENKA_SUCCESS && actual==rest[i]);
+        assert(henka_scene_get_entity_mesh(play,entities[i],&runtime[i])==HENKA_SUCCESS && runtime[i]!=rest[i]);
+    }
+    assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],1U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_mesh(play,entities[0],&runtime[0])==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    const henka_result failed=sandbox3d_game_authoring_tick_play(coordinator);
+    henka_memory_test_disable_failures();
+    assert(failed!=HENKA_SUCCESS && sandbox3d_game_authoring_get_play_state(coordinator)==SANDBOX3D_PLAY_SESSION_PAUSED_ERROR);
+    for (size_t i=0U;i<2U;++i)
+    {
+        henka_mesh* actual=NULL;
+        assert(henka_scene_get_entity_mesh(play,entities[i],&actual)==HENKA_SUCCESS && actual==runtime[i]);
+        assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[i],&slot,&phase,&playing)==HENKA_SUCCESS && phase==0U);
+    }
+    assert(sandbox3d_game_authoring_stop_play(coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)!=HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(coordinator)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(coordinator);henka_scene_destroy(authored);
+    for (size_t i=0U;i<5U;++i)
+    {
+        const char* source=i<4U?asset_paths[i]:path;
+        size_t length=0U;unsigned char* after=fixture_read_bytes(source,&length);
+        assert(length==lengths[i] && !memcmp(after,original[i],length));
+        henka_free(after);henka_free(original[i]);
+    }
+    for (size_t i=0U;i<4U;++i){assert(remove(asset_paths[i])==0);henka_free(asset_paths[i]);}
+    for (size_t i=0U;i<3U;++i)assert(remove(captures[i])==0);
+    assert(remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0 && remove(path)==0);
+    assert(REMOVE_DIRECTORY(root)==0);
+    puts("Native authored Play rig: explicit slots, pause/step, loop/clamp, frame pixels, rollback, authored bytes PASS");
+}
+#endif
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -449,6 +642,7 @@ int main(void)
     sandbox3d_game_authoring* reopened=NULL;
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     test_native_terrain_reload(engine,root,box);
+    test_native_play_animation(engine,root);
     assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,
         &reopened_scene,&reopened)==HENKA_SUCCESS);
     henka_entity reopened_wall=HENKA_INVALID_ENTITY,reopened_floor=HENKA_INVALID_ENTITY;

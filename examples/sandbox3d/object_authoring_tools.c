@@ -4146,13 +4146,29 @@ void sandbox3d_authoring_object_set_selection_mode(
     {
         return;
     }
+    if (object->selection_mode == mode)
+    {
+        return;
+    }
     object->selection_mode = mode;
+    /* Geometry may have been edited while this domain was inactive. Rebuild
+     * its membership bits from surviving logical IDs before exposing its
+     * cached selection to the editor or any subsequent modeling operation. */
+    object->active_component_id = mode == SANDBOX3D_AUTHORING_SELECTION_FACE
+        ? object->selected_face : HENKA_AUTHORING_INVALID_ID;
+    sandbox3d_authoring_remove_invalid_component_selection(object);
+    if (!sandbox3d_authoring_current_selection_contains(
+            object, object->active_component_id))
     {
         size_t count = 0U;
         const uint32_t* ids = sandbox3d_authoring_selected_ids_const(object, &count);
         object->active_component_id = count > 0U && ids != NULL
             ? ids[0U]
             : HENKA_AUTHORING_INVALID_ID;
+    }
+    if (mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
+    {
+        object->selected_face = (henka_authoring_face_id)object->active_component_id;
     }
 }
 
@@ -7702,6 +7718,170 @@ static henka_result sandbox3d_authoring_get_orientation_axis(
     return sandbox3d_authoring_finite_vec3(*out_axis)
         ? HENKA_SUCCESS
         : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+static henka_vec3 sandbox3d_authoring_gizmo_local_to_world(
+    henka_transform world, henka_vec3 point)
+{
+    return henka_vec3_add(world.position, henka_quat_rotate_vec3(world.rotation,
+        (henka_vec3){point.x * world.scale.x, point.y * world.scale.y, point.z * world.scale.z}));
+}
+
+static henka_quat sandbox3d_authoring_gizmo_inverse_rotation(henka_quat q)
+{
+    return (henka_quat){-q.x, -q.y, -q.z, q.w};
+}
+
+static henka_result sandbox3d_authoring_gizmo_world_transform(
+    const sandbox3d_authoring_object* object, henka_transform* out)
+{
+    if (!object || !out ||
+        henka_scene_get_entity_world_transform(object->scene, object->entity, out) != HENKA_SUCCESS ||
+        !sandbox3d_authoring_finite_vec3(out->position) ||
+        !sandbox3d_authoring_finite_vec3(out->scale) ||
+        fabsf(out->scale.x) <= 0.000001f || fabsf(out->scale.y) <= 0.000001f ||
+        fabsf(out->scale.z) <= 0.000001f)
+        return HENKA_ERROR_INVALID_STATE;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_get_component_gizmo_frame(
+    const sandbox3d_authoring_object* object,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    sandbox3d_authoring_orientation_mode orientation_mode,
+    henka_vec3* out_world_pivot,
+    henka_quat* out_world_basis)
+{
+    henka_transform world;
+    uint32_t* vertices = NULL;
+    size_t count = 0U;
+    henka_vec3 pivot;
+    henka_result result = sandbox3d_authoring_gizmo_world_transform(object, &world);
+    if (result != HENKA_SUCCESS || !out_world_pivot || !out_world_basis ||
+        orientation_mode < SANDBOX3D_AUTHORING_ORIENTATION_WORLD ||
+        orientation_mode > SANDBOX3D_AUTHORING_ORIENTATION_NORMAL ||
+        (pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL &&
+         object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    result = sandbox3d_authoring_collect_selected_vertices(object, &vertices, &count);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_authoring_get_component_pivot(object, vertices, count,
+            pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL ?
+            SANDBOX3D_AUTHORING_PIVOT_MEDIAN : pivot_mode, &pivot);
+    henka_free(vertices);
+    if (result != HENKA_SUCCESS) return result;
+    *out_world_pivot = sandbox3d_authoring_gizmo_local_to_world(world, pivot);
+    *out_world_basis = henka_quat_identity();
+    if (orientation_mode == SANDBOX3D_AUTHORING_ORIENTATION_LOCAL)
+        *out_world_basis = world.rotation;
+    else if (orientation_mode == SANDBOX3D_AUTHORING_ORIENTATION_NORMAL)
+    {
+        henka_vec3 normal;
+        result = sandbox3d_authoring_get_orientation_axis(object,
+            (henka_vec3){0,0,1}, SANDBOX3D_AUTHORING_ORIENTATION_NORMAL, &normal);
+        if (result != HENKA_SUCCESS) return result;
+        normal = henka_vec3_normalize(henka_quat_rotate_vec3(world.rotation,
+            (henka_vec3){normal.x/world.scale.x, normal.y/world.scale.y, normal.z/world.scale.z}));
+        const float cosine = fmaxf(-1.0f, fminf(1.0f, normal.z));
+        if (cosine < -0.999999f)
+            *out_world_basis = henka_quat_from_axis_angle((henka_vec3){1,0,0}, HENKA_PI);
+        else if (cosine < 0.999999f)
+            *out_world_basis = henka_quat_from_axis_angle(
+                henka_vec3_normalize(henka_vec3_cross((henka_vec3){0,0,1}, normal)), acosf(cosine));
+    }
+    return sandbox3d_authoring_finite_vec3(*out_world_pivot) ? HENKA_SUCCESS : HENKA_ERROR_NUMERIC_RANGE;
+}
+
+static henka_result sandbox3d_authoring_gizmo_transform_vertex(
+    const sandbox3d_authoring_object* object, henka_authoring_mesh* candidate,
+    uint32_t id, henka_transform world, henka_vec3 pivot,
+    henka_quat basis, henka_vec3 translation, henka_quat rotation, henka_vec3 scale)
+{
+    const henka_authoring_vertex* vertex = henka_authoring_mesh_get_vertex(object->mesh, id);
+    if (!vertex) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec3 point = sandbox3d_authoring_gizmo_local_to_world(world, vertex->position);
+    henka_vec3 relative = henka_quat_rotate_vec3(sandbox3d_authoring_gizmo_inverse_rotation(basis),
+        henka_vec3_subtract(point, pivot));
+    relative = henka_quat_rotate_vec3(rotation,
+        (henka_vec3){relative.x*scale.x, relative.y*scale.y, relative.z*scale.z});
+    const henka_vec3 changed_world = henka_vec3_add(pivot, henka_quat_rotate_vec3(basis,
+        henka_vec3_add(relative, translation)));
+    henka_vec3 local = henka_quat_rotate_vec3(sandbox3d_authoring_gizmo_inverse_rotation(world.rotation),
+        henka_vec3_subtract(changed_world, world.position));
+    local = (henka_vec3){local.x/world.scale.x, local.y/world.scale.y, local.z/world.scale.z};
+    return henka_authoring_mesh_set_vertex_position(candidate, id, local);
+}
+
+henka_result sandbox3d_authoring_object_preview_component_gizmo(
+    sandbox3d_authoring_object* object,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    henka_quat world_basis,
+    henka_vec3 basis_translation,
+    henka_quat basis_rotation,
+    henka_vec3 basis_scale)
+{
+    henka_transform world;
+    henka_authoring_mesh* candidate = NULL;
+    uint32_t* vertices = NULL;
+    size_t count = 0U;
+    henka_vec3 pivot;
+    henka_result result = sandbox3d_authoring_gizmo_world_transform(object, &world);
+    if (result != HENKA_SUCCESS || !sandbox3d_authoring_finite_vec3(basis_translation) ||
+        !sandbox3d_authoring_finite_vec3(basis_scale) ||
+        basis_scale.x <= 0.0f || basis_scale.y <= 0.0f || basis_scale.z <= 0.0f ||
+        !isfinite(world_basis.x) || !isfinite(world_basis.y) || !isfinite(world_basis.z) || !isfinite(world_basis.w) ||
+        !isfinite(basis_rotation.x) || !isfinite(basis_rotation.y) || !isfinite(basis_rotation.z) || !isfinite(basis_rotation.w))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    world_basis = henka_quat_normalize(world_basis);
+    basis_rotation = henka_quat_normalize(basis_rotation);
+    result = sandbox3d_authoring_collect_selected_vertices(object, &vertices, &count);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result == HENKA_SUCCESS && pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL)
+    {
+        /* Independent face origins are ambiguous for a shared vertex.
+         * Reject rather than write it twice around inconsistent pivots. */
+        size_t face_count = 0U, corner_total = 0U;
+        const uint32_t* face_ids = sandbox3d_authoring_selected_ids_const(object, &face_count);
+        if (object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE)
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t i=0U; result==HENKA_SUCCESS && i<face_count; ++i)
+        {
+            const henka_authoring_face* face = henka_authoring_mesh_get_face(object->mesh, face_ids[i]);
+            if (!face || face->corner_count > count-corner_total)
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+            else corner_total += face->corner_count;
+        }
+        if (result == HENKA_SUCCESS && corner_total != count)
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t i=0U; result==HENKA_SUCCESS && i<face_count; ++i)
+        {
+            const henka_authoring_face* face=henka_authoring_mesh_get_face(object->mesh, face_ids[i]);
+            result = sandbox3d_authoring_get_face_centroid(object->mesh, face->id, &pivot);
+            if (result != HENKA_SUCCESS) break;
+            pivot = sandbox3d_authoring_gizmo_local_to_world(world,pivot);
+            for (size_t j=0U; result==HENKA_SUCCESS && j<face->corner_count; ++j)
+                result = sandbox3d_authoring_gizmo_transform_vertex(object,candidate,face->vertices[j],
+                    world,pivot,world_basis,basis_translation,basis_rotation,basis_scale);
+        }
+    }
+    else if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_authoring_get_component_pivot(object, vertices, count, pivot_mode, &pivot);
+        if (result == HENKA_SUCCESS)
+        {
+            pivot = sandbox3d_authoring_gizmo_local_to_world(world, pivot);
+            for (size_t i=0U; result==HENKA_SUCCESS && i<count; ++i)
+                result = sandbox3d_authoring_gizmo_transform_vertex(object,candidate,vertices[i],
+                    world,pivot,world_basis,basis_translation,basis_rotation,basis_scale);
+        }
+    }
+    henka_free(vertices);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_authoring_object_preview_candidate(object,candidate);
+    if (result != HENKA_SUCCESS)
+        henka_authoring_mesh_destroy(candidate);
+    return result;
 }
 
 static henka_vec3 sandbox3d_authoring_apply_component_transform(

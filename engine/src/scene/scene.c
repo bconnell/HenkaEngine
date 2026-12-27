@@ -3793,6 +3793,36 @@ henka_result henka_scene_set_entity_mesh(henka_scene* scene, henka_entity entity
     return HENKA_SUCCESS;
 }
 
+henka_result henka_scene_set_geometry_batch(henka_scene* scene,
+    const henka_scene_geometry_change* changes, size_t count)
+{
+    if (scene == NULL || scene->destroyed || count > scene->entity_count ||
+        (count != 0U && changes == NULL)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (count == 0U) return HENKA_SUCCESS;
+    /* Validate the entire ordered set before publishing a single field. */
+    for (size_t i = 0U; i < count; ++i)
+    {
+        const henka_scene_geometry_change* change = &changes[i];
+        const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene, change->entity);
+        henka_bounds world_bounds;
+        if (record == NULL || change->mesh == NULL ||
+            (i != 0U && changes[i-1U].entity >= change->entity) ||
+            !henka_scene_bounds_are_valid(change->bounds) ||
+            !henka_scene_try_transform_bounds(change->bounds, record->transform, &world_bounds))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        henka_scene_entity_record* record=henka_scene_get_entity_record(scene, changes[i].entity);
+        record->mesh=changes[i].mesh;
+        record->local_bounds=changes[i].bounds;
+        record->has_local_bounds=true;
+    }
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_scene_clear_entity_mesh(henka_scene* scene, henka_entity entity)
 {
     henka_scene_entity_record* record;

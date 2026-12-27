@@ -1,5 +1,6 @@
 #include "modeling_selection_scene.h"
 
+#include <math.h>
 #include <stdint.h>
 
 #include <henka/authoring_mesh.h>
@@ -44,9 +45,6 @@ static bool sandbox3d_modeling_selection_face_sample(
 {
     const henka_authoring_face* face;
     henka_vec3 center = {0.0f, 0.0f, 0.0f};
-    henka_vec3 first;
-    henka_vec3 second;
-    henka_vec3 third;
     henka_vec3 normal;
     size_t corner;
 
@@ -71,18 +69,27 @@ static bool sandbox3d_modeling_selection_face_sample(
                 transform, vertex->position));
     }
     center = henka_vec3_scale(center, 1.0f / (float)face->corner_count);
-    first = sandbox3d_modeling_selection_transform_point(
-        transform,
-        henka_authoring_mesh_get_vertex(mesh, face->vertices[0])->position);
-    second = sandbox3d_modeling_selection_transform_point(
-        transform,
-        henka_authoring_mesh_get_vertex(mesh, face->vertices[1])->position);
-    third = sandbox3d_modeling_selection_transform_point(
-        transform,
-        henka_authoring_mesh_get_vertex(mesh, face->vertices[2])->position);
-    normal = henka_vec3_cross(
-        henka_vec3_subtract(second, first),
-        henka_vec3_subtract(third, first));
+    /* Use the authoritative winding-oriented polygon normal, not the first
+     * three corners: a valid n-gon can begin with collinear corners. Transform
+     * with the scale cofactor (including reflection) then rotate, preserving
+     * its winding even under nonuniform and mirrored transforms. Normalize
+     * scale products in double precision before converting back to float. */
+    if (henka_authoring_mesh_get_face_normal(mesh, face_id, &normal) != HENKA_SUCCESS)
+    {
+        return false;
+    }
+    {
+        const double x = (double)normal.x * transform.scale.y * transform.scale.z;
+        const double y = (double)normal.y * transform.scale.z * transform.scale.x;
+        const double z = (double)normal.z * transform.scale.x * transform.scale.y;
+        const double length = hypot(hypot(x, y), z);
+        if (!isfinite(length) || length <= 0.0)
+        {
+            return false;
+        }
+        normal = henka_quat_rotate_vec3(transform.rotation,
+            (henka_vec3){(float)(x / length), (float)(y / length), (float)(z / length)});
+    }
     *out_center = center;
     *out_front_facing = henka_vec3_dot(
         normal,

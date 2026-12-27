@@ -13,30 +13,26 @@ static bool check_render_mesh(const henka_authoring_mesh* mesh)
     henka_authoring_render_data render = {0};
     bool passed = false;
 
-    if (counts.faces == 0U ||
-        counts.faces > SIZE_MAX / 3U)
-        return false;
-
-    const size_t count = counts.faces * 3U;
-
-    if (count > SIZE_MAX / sizeof(*render.vertices) ||
-        count > SIZE_MAX / sizeof(*render.indices))
-        return false;
-
-    render.vertices = malloc(count * sizeof(*render.vertices));
-    render.indices = malloc(count * sizeof(*render.indices));
-    render.vertex_capacity = count;
-    render.index_capacity = count;
-
-    if (!render.vertices || !render.indices)
-        goto cleanup;
-
+    if (counts.faces == 0U || counts.faces > SIZE_MAX / 6U) return false;
+    size_t corners=0U,indices=0U;
+    for(size_t i=0U;i<counts.faces;++i)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS)return false;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,id);
+        if(!f || f->corner_count<3U || f->corner_count>4U)return false;
+        corners+=f->corner_count;indices+=(f->corner_count-2U)*3U;
+    }
+    if (corners > SIZE_MAX / sizeof(*render.vertices) ||
+        indices > SIZE_MAX / sizeof(*render.indices)) return false;
+    render.vertices = malloc(corners * sizeof(*render.vertices));
+    render.indices = malloc(indices * sizeof(*render.indices));
+    render.vertex_capacity = corners;
+    render.index_capacity = indices;
+    if (!render.vertices || !render.indices) goto cleanup;
     if (henka_authoring_mesh_evaluate(mesh, &render) != HENKA_SUCCESS ||
-        render.vertex_count != count ||
-        render.index_count != count)
-        goto cleanup;
-
-    for (size_t i = 0U; i < count; ++i)
+        render.vertex_count != corners || render.index_count != indices) goto cleanup;
+    for (size_t i = 0U; i < corners; ++i)
     {
         const henka_vec3 n = render.vertices[i].normal;
         const double length = sqrt(
@@ -45,11 +41,11 @@ static bool check_render_mesh(const henka_authoring_mesh* mesh)
             (double)n.z * n.z);
 
         if (!isfinite(length) ||
-            fabs(length - 1.0) > 0.0001 ||
-            render.indices[i] >= count)
+            fabs(length - 1.0) > 0.0001)
             goto cleanup;
     }
 
+    for(size_t i=0U;i<indices;++i)if(render.indices[i]>=corners)goto cleanup;
     passed = true;
 
 cleanup:
@@ -59,13 +55,13 @@ cleanup:
 }
 
 static bool check_mesh(const henka_authoring_mesh* mesh,size_t vertices,size_t edges,
-    size_t faces,bool tree)
+    size_t faces,bool tree,size_t triangles)
 {
     const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
     CHECK(counts.vertices==vertices && counts.edges==edges && counts.faces==faces);
     CHECK(henka_authoring_mesh_validate(mesh));
     CHECK(check_render_mesh(mesh));
-    size_t seams=0U,wood=0U,leaf=0U;
+    size_t seams=0U,wood=0U,leaf=0U,tris=0U;
     double volume6=0.0;
     for (size_t i=0U;i<edges;++i)
     {
@@ -80,19 +76,24 @@ static bool check_mesh(const henka_authoring_mesh* mesh,size_t vertices,size_t e
         henka_authoring_face_id id;
         CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
         const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,id);
-        CHECK(f && f->corner_count==3U);
+        CHECK(f && (f->corner_count==3U||f->corner_count==4U));
+        if(f->corner_count==3U){++tris;CHECK(!f->smooth);}
         CHECK(f->material_region<=1U);
         if (f->material_region==0U) ++wood; else ++leaf;
-        for (size_t j=0U;j<3U;++j)
+        for (size_t j=0U;j<f->corner_count;++j)
             CHECK(isfinite(f->uvs[j].x) && f->uvs[j].x>=0 && f->uvs[j].x<=1 &&
                 isfinite(f->uvs[j].y) && f->uvs[j].y>=0 && f->uvs[j].y<=1);
         const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,f->vertices[0])->position;
-        const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,f->vertices[1])->position;
-        const henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,f->vertices[2])->position;
-        volume6+=(double)a.x*((double)b.y*c.z-(double)b.z*c.y)+
-            (double)a.y*((double)b.z*c.x-(double)b.x*c.z)+
-            (double)a.z*((double)b.x*c.y-(double)b.y*c.x);
+        for(size_t j=1U;j+1U<f->corner_count;++j)
+        {
+            const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,f->vertices[j])->position;
+            const henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,f->vertices[j+1U])->position;
+            volume6+=(double)a.x*((double)b.y*c.z-(double)b.z*c.y)+
+                (double)a.y*((double)b.z*c.x-(double)b.x*c.z)+
+                (double)a.z*((double)b.x*c.y-(double)b.y*c.x);
+        }
     }
+    CHECK(tris==triangles);
     CHECK(seams>0U && wood>0U && (tree?leaf>0U:leaf==0U));
     CHECK(isfinite(volume6) && volume6>0.0);
     return true;
@@ -123,7 +124,7 @@ static bool test_tree(void)
     henka_authoring_tree_desc desc={4.0f,0.2f,1.5f,4U,6U,12U};
     henka_authoring_mesh* a=NULL,*b=NULL,*c=NULL;
     CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_SUCCESS);
-    CHECK(check_mesh(a,212U,576U,384U,true));
+    CHECK(check_mesh(a,212U,384U,192U,true,0U));
     CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&b)==HENKA_SUCCESS);
     CHECK(check_seed(a,b,true));
     desc.seed=13U;
@@ -137,6 +138,10 @@ static bool test_tree(void)
     CHECK(henka_authoring_mesh_create_tree(&tiny,&desc,&a)==HENKA_ERROR_LIMIT && !a);
     desc.branches=25U;
     CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_ERROR_INVALID_ARGUMENT && !a);
+    desc.branches=1U;desc.radial_segments=5U;
+    CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_SUCCESS);
+    CHECK(check_mesh(a,78U,144U,74U,true,8U));
+    henka_authoring_mesh_destroy(a);
     return true;
 }
 
@@ -146,7 +151,7 @@ static bool test_grass(void)
     henka_authoring_grass_desc desc={0.7f,0.07f,0.3f,8U,42U};
     henka_authoring_mesh* a=NULL,*b=NULL,*c=NULL;
     CHECK(henka_authoring_mesh_create_grass(&capacity,&desc,&a)==HENKA_SUCCESS);
-    CHECK(check_mesh(a,112U,288U,192U,false));
+    CHECK(check_mesh(a,96U,160U,80U,false,0U));
     CHECK(henka_authoring_mesh_create_grass(&capacity,&desc,&b)==HENKA_SUCCESS);
     CHECK(check_seed(a,b,true));
     desc.seed=43U;
@@ -163,7 +168,7 @@ static bool test_grass(void)
 
     desc=(henka_authoring_grass_desc){0.65f,0.07f,0.32f,16U,42U};
     CHECK(henka_authoring_mesh_create_grass(&capacity,&desc,&a)==HENKA_SUCCESS);
-    const bool rendered=check_mesh(a,224U,576U,384U,false);
+    const bool rendered=check_mesh(a,192U,320U,160U,false,0U);
     henka_authoring_mesh_destroy(a);
     CHECK(rendered);
     return true;

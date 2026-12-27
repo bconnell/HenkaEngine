@@ -547,6 +547,19 @@ henka_result henka_scene_translate_entity(henka_scene* scene, henka_entity entit
 henka_result henka_scene_rotate_entity(henka_scene* scene, henka_entity entity, henka_quat delta_rotation);
 henka_result henka_scene_scale_entity(henka_scene* scene, henka_entity entity, henka_vec3 scale_multiplier);
 henka_result henka_scene_set_entity_mesh(henka_scene* scene, henka_entity entity, henka_mesh* mesh);
+/* Atomic publication of caller-owned render meshes and their matching local
+ * bounds. Changes must be in ascending unique live entity-ID order; this
+ * permits allocation-free linear preflight. No mesh ownership is transferred.
+ * All geometry and revisions remain unchanged if any change is invalid.
+ * A nonempty successful batch advances scene/content revision once. */
+typedef struct henka_scene_geometry_change
+{
+    henka_entity entity;
+    henka_mesh* mesh;
+    henka_bounds bounds;
+} henka_scene_geometry_change;
+henka_result henka_scene_set_geometry_batch(henka_scene* scene,
+    const henka_scene_geometry_change* changes, size_t count);
 henka_result henka_scene_clear_entity_mesh(henka_scene* scene, henka_entity entity);
 henka_result henka_scene_set_entity_material(henka_scene* scene, henka_entity entity, henka_material material);
 /* Associates a borrowed manager-owned definition with the entity. Passing

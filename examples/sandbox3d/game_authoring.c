@@ -17,6 +17,7 @@
 #include <henka/persistence.h>
 #include <henka/prefab.h>
 #include <henka/script_asset.h>
+#include <henka/skeletal_player.h>
 
 #define SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
 #define SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES
@@ -46,6 +47,23 @@ typedef struct sandbox3d_game_authoring_history_entry
     char scene_name_after[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES];
 } sandbox3d_game_authoring_history_entry;
 
+/* Per-Play ownership; authored mesh, rig and clip files are never changed.
+ * Candidate meshes and cursors are staged across every active instance before
+ * the corresponding fixed simulation tick and atomically published afterward. */
+typedef struct sandbox3d_native_play_animation
+{
+    henka_entity entity;
+    henka_scene_document_id document_id;
+    size_t slot;
+    henka_skin_binding* binding;
+    henka_skeletal_clip* clip;
+    henka_skeletal_player player;
+    henka_skeletal_player candidate_player;
+    henka_skeleton_pose scratch;
+    henka_mesh* mesh;
+    henka_mesh* candidate_mesh;
+} sandbox3d_native_play_animation;
+
 struct sandbox3d_game_authoring
 {
     henka_scene* scene;
@@ -61,6 +79,10 @@ struct sandbox3d_game_authoring
     henka_scene* play_scene;
     sandbox3d_scene_document_bridge* play_bridge;
     sandbox3d_play_session* play_session;
+    sandbox3d_native_play_animation* native_play;
+    henka_scene_geometry_change* native_play_changes;
+    size_t native_play_count,native_play_capacity;
+    uint32_t native_play_remainder;
     henka_audio_system* audio_system;
     henka_asset_manager* audio_asset_manager;
     sandbox3d_game_authoring_input_query play_input_query;
@@ -100,6 +122,111 @@ struct sandbox3d_game_authoring
     size_t history_applied_count;
     bool history_replaying;
 };
+
+static void sandbox3d_native_play_release(sandbox3d_native_play_animation* entry)
+{
+    henka_mesh_destroy(entry->candidate_mesh);
+    henka_mesh_destroy(entry->mesh);
+    henka_skeleton_pose_destroy(&entry->scratch);
+    henka_skeletal_clip_destroy(entry->clip);
+    henka_skin_binding_destroy(entry->binding);
+    *entry=(sandbox3d_native_play_animation){0};
+}
+
+/* Call only after the Play scene owning the borrowed references is gone. */
+static void sandbox3d_game_authoring_clear_native_play(sandbox3d_game_authoring* authoring)
+{
+    for (size_t i=0U;i<authoring->native_play_count;++i)
+        sandbox3d_native_play_release(&authoring->native_play[i]);
+    henka_free(authoring->native_play);
+    henka_free(authoring->native_play_changes);
+    authoring->native_play=NULL;
+    authoring->native_play_changes=NULL;
+    authoring->native_play_count=authoring->native_play_capacity=0U;
+    authoring->native_play_remainder=0U;
+}
+
+static henka_result sandbox3d_native_play_reserve(sandbox3d_game_authoring* authoring,size_t count)
+{
+    if (count<=authoring->native_play_capacity) return HENKA_SUCCESS;
+    if (count>authoring->binding_count ||
+        count>SIZE_MAX/sizeof(*authoring->native_play) ||
+        count>SIZE_MAX/sizeof(*authoring->native_play_changes)) return HENKA_ERROR_LIMIT;
+    size_t capacity=authoring->native_play_capacity;
+    if (capacity<4U) capacity=4U;
+    else if (capacity<=SIZE_MAX/2U) capacity*=2U;
+    if (capacity<count) capacity=count;
+    if (capacity>authoring->binding_count) capacity=authoring->binding_count;
+    if (capacity>SIZE_MAX/sizeof(*authoring->native_play) ||
+        capacity>SIZE_MAX/sizeof(*authoring->native_play_changes)) capacity=count;
+    sandbox3d_native_play_animation* entries=henka_calloc(capacity,sizeof(*entries));
+    henka_scene_geometry_change* changes=henka_calloc(capacity,sizeof(*changes));
+    if (!entries || !changes)
+    {
+        henka_free(entries);henka_free(changes);return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    if (authoring->native_play_count)
+        memcpy(entries,authoring->native_play,authoring->native_play_count*sizeof(*entries));
+    henka_free(authoring->native_play);
+    henka_free(authoring->native_play_changes);
+    authoring->native_play=entries;authoring->native_play_changes=changes;
+    authoring->native_play_capacity=capacity;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_native_play_prepare_mesh(henka_engine* engine,
+    sandbox3d_native_play_animation* entry,henka_scene_geometry_change* change)
+{
+    henka_authoring_mesh* evaluated=NULL;
+    henka_result r=henka_skin_binding_evaluate(entry->binding,&entry->scratch,&evaluated);
+    if (r==HENKA_SUCCESS)
+        r=henka_authoring_mesh_get_bounds(evaluated,&change->bounds.center,&change->bounds.extents);
+    if (r==HENKA_SUCCESS)
+        r=henka_mesh_create_from_authoring_mesh(engine,evaluated,&entry->candidate_mesh);
+    henka_authoring_mesh_destroy(evaluated);
+    if (r==HENKA_SUCCESS)
+    {
+        change->entity=entry->entity;
+        change->mesh=entry->candidate_mesh;
+    }
+    return r;
+}
+
+static void sandbox3d_native_play_discard_candidates(sandbox3d_game_authoring* authoring)
+{
+    for (size_t i=0U;i<authoring->native_play_count;++i)
+    {
+        henka_mesh_destroy(authoring->native_play[i].candidate_mesh);
+        authoring->native_play[i].candidate_mesh=NULL;
+    }
+}
+
+static henka_result sandbox3d_native_play_prepare_tick(sandbox3d_game_authoring* authoring,
+    size_t* count,uint32_t* remainder)
+{
+    /* Skeletal clip ticks are milliseconds. Carry the exact 1000/60 fraction
+     * across fixed simulation ticks, never use wall-clock/frame duration. */
+    const uint32_t numerator=authoring->native_play_remainder+HENKA_SKELETAL_TICKS_PER_SECOND;
+    const uint32_t ticks=numerator/60U;
+    *count=0U;*remainder=numerator%60U;
+    for (size_t i=0U;i<authoring->native_play_count;++i)
+    {
+        sandbox3d_native_play_animation* entry=&authoring->native_play[i];
+        if (!entry->player.playing) continue;
+        entry->candidate_player=entry->player;
+        henka_result r=henka_skeletal_player_advance(&entry->candidate_player,ticks,&entry->scratch);
+        if (r==HENKA_SUCCESS)
+            r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,entry,
+                &authoring->native_play_changes[*count]);
+        if (r!=HENKA_SUCCESS)
+        {
+            sandbox3d_native_play_discard_candidates(authoring);
+            return r;
+        }
+        ++*count;
+    }
+    return HENKA_SUCCESS;
+}
 
 static void sandbox3d_game_authoring_clear_history(
     sandbox3d_game_authoring* authoring)
@@ -3185,6 +3312,7 @@ void sandbox3d_game_authoring_destroy(
     sandbox3d_play_session_destroy(authoring->play_session);
     sandbox3d_scene_document_bridge_destroy(authoring->play_bridge);
     henka_scene_destroy(authoring->play_scene);
+    sandbox3d_game_authoring_clear_native_play(authoring);
     henka_physics_world_destroy(authoring->play_world);
     henka_script_state_store_destroy(authoring->play_script_state_store);
     henka_script_state_store_destroy(authoring->script_state_store);
@@ -7227,24 +7355,130 @@ henka_result sandbox3d_game_authoring_interact(
         authoring == NULL ? NULL : authoring->play_session,ray,actor_id,out_target);
 }
 
-henka_result sandbox3d_game_authoring_tick_play(
-    sandbox3d_game_authoring* authoring)
+henka_result sandbox3d_game_authoring_play_native_clip(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t slot,henka_skeletal_playback mode)
 {
-    return authoring == NULL
-        ? HENKA_ERROR_INVALID_ARGUMENT
-        : authoring->play_session == NULL
-            ? HENKA_ERROR_INVALID_ARGUMENT
-            : sandbox3d_play_session_tick(authoring->play_session);
+    if (!authoring || !authoring->play_scene || !authoring->play_bridge || !authoring->project_engine ||
+        (sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING &&
+         sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_PAUSED))
+        return HENKA_ERROR_INVALID_STATE;
+    if (mode < HENKA_SKELETAL_CLAMP || mode > HENKA_SKELETAL_PING_PONG)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    sandbox3d_native_play_animation candidate={0};
+    sandbox3d_native_scene_metadata decoded={0};
+    henka_settings* metadata=NULL;
+    henka_scene_document_object object;
+    henka_scene_geometry_change change={0};
+    henka_result r=henka_scene_document_get_object(authoring->document,document_id,&object);
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_scene_document_bridge_get_entity(authoring->play_bridge,document_id,&candidate.entity);
+    if (r==HENKA_SUCCESS && !henka_scene_is_entity_valid(authoring->play_scene,candidate.entity))
+        r=HENKA_ERROR_INVALID_ARGUMENT;
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_scene_metadata_load(authoring->project_root,&object,&metadata,&decoded);
+    if (r==HENKA_SUCCESS && (!decoded.binding || slot>=decoded.slots || !decoded.clips[slot]))
+        r=HENKA_ERROR_ASSET_SOURCE;
+
+    size_t position=0U;
+    while (position<authoring->native_play_count &&
+        authoring->native_play[position].entity<candidate.entity) ++position;
+    const bool replacing=position<authoring->native_play_count &&
+        authoring->native_play[position].entity==candidate.entity;
+    if (r==HENKA_SUCCESS && !replacing)
+        r=sandbox3d_native_play_reserve(authoring,authoring->native_play_count+1U);
+    if (r==HENKA_SUCCESS)
+    {
+        candidate.document_id=document_id;candidate.slot=slot;
+        candidate.binding=decoded.binding;decoded.binding=NULL;
+        candidate.clip=decoded.clips[slot];decoded.clips[slot]=NULL;
+        r=henka_skeletal_player_start(&candidate.player,candidate.clip,mode,0U,true,&candidate.scratch);
+    }
+    if (r==HENKA_SUCCESS)
+        r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,&candidate,&change);
+    if (r==HENKA_SUCCESS)
+        r=henka_scene_set_geometry_batch(authoring->play_scene,&change,1U);
+    if (r==HENKA_SUCCESS)
+    {
+        candidate.mesh=candidate.candidate_mesh;candidate.candidate_mesh=NULL;
+        if (replacing)
+            sandbox3d_native_play_release(&authoring->native_play[position]);
+        else
+        {
+            memmove(&authoring->native_play[position+1U],&authoring->native_play[position],
+                (authoring->native_play_count-position)*sizeof(*authoring->native_play));
+            ++authoring->native_play_count;
+        }
+        authoring->native_play[position]=candidate;
+        candidate=(sandbox3d_native_play_animation){0};
+    }
+    sandbox3d_native_play_release(&candidate);
+    sandbox3d_scene_metadata_destroy(&decoded);
+    henka_settings_destroy(metadata);
+    return r;
 }
 
-henka_result sandbox3d_game_authoring_step_play(
-    sandbox3d_game_authoring* authoring)
+henka_result sandbox3d_game_authoring_get_native_clip_state(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t* out_slot,uint64_t* out_phase,bool* out_playing)
 {
-    return authoring == NULL
-        ? HENKA_ERROR_INVALID_ARGUMENT
-        : authoring->play_session == NULL
-            ? HENKA_ERROR_INVALID_ARGUMENT
-            : sandbox3d_play_session_step_fixed(authoring->play_session);
+    if (!out_slot || !out_phase || !out_playing) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_slot=0U;*out_phase=0U;*out_playing=false;
+    if (!authoring || !authoring->play_scene) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<authoring->native_play_count;++i)
+    {
+        const sandbox3d_native_play_animation* entry=&authoring->native_play[i];
+        if (entry->document_id!=document_id) continue;
+        *out_slot=entry->slot;*out_phase=entry->player.active_phase;
+        *out_playing=entry->player.playing;
+        return HENKA_SUCCESS;
+    }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+static henka_result sandbox3d_game_authoring_tick_native_play(
+    sandbox3d_game_authoring* authoring,bool manual)
+{
+    if (!authoring || !authoring->play_session ||
+        sandbox3d_game_authoring_get_play_state(authoring)!=(manual?
+            SANDBOX3D_PLAY_SESSION_PAUSED:SANDBOX3D_PLAY_SESSION_RUNNING))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t count=0U;uint32_t remainder=0U;
+    henka_result r=sandbox3d_native_play_prepare_tick(authoring,&count,&remainder);
+    if (r==HENKA_SUCCESS)
+        r=manual?sandbox3d_play_session_step_fixed(authoring->play_session):
+            sandbox3d_play_session_tick(authoring->play_session);
+    if (r==HENKA_SUCCESS && count)
+        r=henka_scene_set_geometry_batch(authoring->play_scene,authoring->native_play_changes,count);
+    if (r==HENKA_SUCCESS)
+    {
+        for (size_t i=0U;i<authoring->native_play_count;++i)
+        {
+            sandbox3d_native_play_animation* entry=&authoring->native_play[i];
+            if (!entry->candidate_mesh) continue;
+            henka_mesh_destroy(entry->mesh);
+            entry->mesh=entry->candidate_mesh;entry->candidate_mesh=NULL;
+            entry->player=entry->candidate_player;
+        }
+        authoring->native_play_remainder=remainder;
+    }
+    else
+    {
+        sandbox3d_native_play_discard_candidates(authoring);
+        sandbox3d_play_session_pause_for_failure(authoring->play_session,r);
+    }
+    return r;
+}
+
+henka_result sandbox3d_game_authoring_tick_play(sandbox3d_game_authoring* authoring)
+{
+    return sandbox3d_game_authoring_tick_native_play(authoring,false);
+}
+
+henka_result sandbox3d_game_authoring_step_play(sandbox3d_game_authoring* authoring)
+{
+    return sandbox3d_game_authoring_tick_native_play(authoring,true);
 }
 
 henka_result sandbox3d_game_authoring_stop_play(
@@ -7263,6 +7497,7 @@ henka_result sandbox3d_game_authoring_stop_play(
     authoring->play_bridge = NULL;
     henka_scene_destroy(authoring->play_scene);
     authoring->play_scene = NULL;
+    sandbox3d_game_authoring_clear_native_play(authoring);
     return result;
 }
 

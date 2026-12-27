@@ -157,6 +157,9 @@ henka_script_host* sandbox3d_play_session_get_script_host(
 henka_result sandbox3d_play_session_start(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_pause(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_resume(sandbox3d_play_session* session);
+/* Coordinator failure after or before a fixed tick leaves Play paused in
+ * error; the caller can stop and restore the untouched authored world. */
+void sandbox3d_play_session_pause_for_failure(sandbox3d_play_session* session,henka_result failure);
 henka_result sandbox3d_play_session_tick(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_step_fixed(sandbox3d_play_session* session);
 /* Reloads one persisted behavior while Play is running or paused. Candidate
