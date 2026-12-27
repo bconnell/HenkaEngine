@@ -5,6 +5,7 @@
 #include <henka/memory.h>
 #include <henka/scene_document.h>
 #include <henka/script_asset.h>
+#include <henka/script_backends.h>
 
 struct sandbox3d_script_editor_model
 {
@@ -405,36 +406,109 @@ henka_result sandbox3d_script_editor_model_set_caret_position(
         model, line_start + column);
 }
 
+static henka_result sandbox3d_script_editor_model_replace_range(
+    sandbox3d_script_editor_model* model,
+    size_t start,size_t end,const char* replacement,size_t replacement_size)
+{
+    const henka_result result=henka_script_source_replace_range(
+        model->document,start,end-start,replacement,replacement_size);
+    if (result==HENKA_SUCCESS)
+    {
+        model->caret_offset=start+replacement_size;
+        model->anchor_offset=model->caret_offset;
+        model->has_vertical_column=false;
+    }
+    return result;
+}
+
 henka_result sandbox3d_script_editor_model_replace_selection(
     sandbox3d_script_editor_model* model,
     const char* replacement,
     size_t replacement_size)
 {
-    size_t start;
-    size_t end;
-    henka_result result;
     if (model == NULL || model->play_active ||
         (replacement == NULL && replacement_size != 0U))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    start = sandbox3d_script_editor_model_min(
-        model->anchor_offset, model->caret_offset);
-    end = sandbox3d_script_editor_model_max(
-        model->anchor_offset, model->caret_offset);
-    result = henka_script_source_replace_range(
-        model->document,
-        start,
-        end - start,
-        replacement,
-        replacement_size);
-    if (result == HENKA_SUCCESS)
+    const size_t start=sandbox3d_script_editor_model_min(
+        model->anchor_offset,model->caret_offset);
+    const size_t end=sandbox3d_script_editor_model_max(
+        model->anchor_offset,model->caret_offset);
+    return sandbox3d_script_editor_model_replace_range(
+        model,start,end,replacement,replacement_size);
+}
+
+henka_result sandbox3d_script_editor_model_insert_newline(
+    sandbox3d_script_editor_model* model)
+{
+    const char* source=NULL;
+    size_t source_size=0U,line_index=0U,column=0U,token_count=0U;
+    uint32_t indent_level=0U;
+    henka_result result=HENKA_ERROR_INVALID_ARGUMENT;
+    char replacement[SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES+2U];
+    if (!model || model->play_active) return HENKA_ERROR_INVALID_ARGUMENT;
+    result=sandbox3d_script_editor_model_get_source(model,&source,&source_size);
+    if (result!=HENKA_SUCCESS) return result;
+    const size_t offset=sandbox3d_script_editor_model_min(model->anchor_offset,model->caret_offset);
+    if (!sandbox3d_script_editor_model_offset_location(source,source_size,offset,&line_index,&column) ||
+        line_index>=UINT32_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t source_line=(uint32_t)line_index+1U;
+    const henka_script_language language=sandbox3d_script_editor_model_get_language(model);
+    /* Input events can change text and offsets in a single frame. Lex only
+     * when Enter is pressed, from this current authoritative buffer. */
+    if (language==HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
     {
-        model->caret_offset = start + replacement_size;
-        model->anchor_offset = model->caret_offset;
-        model->has_vertical_column = false;
+        henka_hks_token* tokens=henka_calloc(HENKA_HKS_MAX_TOKENS,sizeof(*tokens));
+        if (tokens)
+        {
+            result=henka_hks_lex(source,source_size,tokens,HENKA_HKS_MAX_TOKENS,&token_count,NULL);
+            if (result==HENKA_SUCCESS)
+                result=henka_hks_token_stream_get_indent_level(tokens,token_count,offset,source_line,&indent_level);
+            henka_free(tokens);
+        }
+        else result=HENKA_ERROR_OUT_OF_MEMORY;
     }
-    return result;
+    else if (language==HENKA_SCRIPT_LANGUAGE_LUA)
+    {
+        henka_lua_token* tokens=henka_calloc(HENKA_LUA_MAX_TOKENS,sizeof(*tokens));
+        if (tokens)
+        {
+            result=henka_lua_lex(source,source_size,tokens,HENKA_LUA_MAX_TOKENS,&token_count,NULL);
+            if (result==HENKA_SUCCESS)
+                result=henka_lua_token_stream_get_indent_level(source,source_size,tokens,token_count,offset,source_line,&indent_level);
+            henka_free(tokens);
+        }
+        else result=HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    else return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t length=result==HENKA_SUCCESS ? sandbox3d_script_editor_model_indent_text(
+        indent_level,replacement,sizeof(replacement)) : 0U;
+    return sandbox3d_script_editor_model_replace_selection(
+        model,length ? replacement : "\n",length ? length : 1U);
+}
+
+henka_result sandbox3d_script_editor_model_backspace(
+    sandbox3d_script_editor_model* model)
+{
+    const char* source=NULL;
+    size_t source_size=0U;
+    if (!model || model->play_active) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (model->anchor_offset!=model->caret_offset)
+        return sandbox3d_script_editor_model_replace_selection(model,NULL,0U);
+    const size_t caret=model->caret_offset;
+    if (!caret) return HENKA_SUCCESS;
+    const henka_result result=sandbox3d_script_editor_model_get_source(model,&source,&source_size);
+    if (result!=HENKA_SUCCESS) return result;
+    if (caret>source_size) return HENKA_ERROR_INVALID_STATE;
+    size_t previous=caret-1U;
+    if (source[previous]=='\n' && previous>0U && source[previous-1U]=='\r')
+        --previous;
+    else
+        while (previous>0U && ((unsigned char)source[previous]&0xC0U)==0x80U)
+            --previous;
+    /* Do not publish a new selection before the edit succeeds. */
+    return sandbox3d_script_editor_model_replace_range(model,previous,caret,NULL,0U);
 }
 
 henka_result sandbox3d_script_editor_model_move_vertical(

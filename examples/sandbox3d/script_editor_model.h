@@ -70,6 +70,14 @@ henka_result sandbox3d_script_editor_model_replace_selection(
     sandbox3d_script_editor_model* model,
     const char* replacement,
     size_t replacement_size);
+/* Editing commands use the current working source and preserve the model's
+ * selection transaction. Newline uses the active language lexer; malformed
+ * source falls back to a plain newline. Backspace removes a selected range,
+ * otherwise one UTF-8 codepoint or an entire CRLF line ending. */
+henka_result sandbox3d_script_editor_model_insert_newline(
+    sandbox3d_script_editor_model* model);
+henka_result sandbox3d_script_editor_model_backspace(
+    sandbox3d_script_editor_model* model);
 henka_result sandbox3d_script_editor_model_move_vertical(
     sandbox3d_script_editor_model* model,
     int direction);
