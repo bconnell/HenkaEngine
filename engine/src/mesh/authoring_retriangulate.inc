@@ -145,11 +145,23 @@ static bool retopo_pair(const henka_authoring_mesh* mesh, const henka_authoring_
     return true;
 }
 
-static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain,float tolerance)
+static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain,float tolerance,
+    const henka_authoring_face_id* region,size_t region_count,size_t* changed)
 {
     surface_analysis a;
     henka_result r = surface_analyze(mesh,&a);
     if (r != HENKA_SUCCESS) return r;
+    for (size_t i=0;i<region_count;++i)
+    {
+        size_t slot=0;
+        if (henka_authoring_mesh_get_face_slot(mesh,region[i],&slot)!=HENKA_SUCCESS ||
+            slot>=a.d.max_faces || a.faces[slot].in_region)
+        {
+            surface_release(&a);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        a.faces[slot].in_region=true;
+    }
     uint64_t* keys = henka_calloc(a.c.edges,sizeof(*keys));
     retopo_triangle* triangles = henka_calloc(a.c.faces,sizeof(*triangles));
     henka_authoring_face_loop_update* updates = henka_calloc(a.c.faces,sizeof(*updates));
@@ -167,6 +179,7 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
     {
         const surface_edge* pair = &a.edges[i];
         if (pair->count != 2 || a.faces[pair->faces[0]].paired || a.faces[pair->faces[1]].paired) continue;
+        if (region && (!a.faces[pair->faces[0]].in_region || !a.faces[pair->faces[1]].in_region)) continue;
         henka_authoring_edge_id id;
         r = henka_authoring_mesh_get_edge_id_at(mesh,i,&id);
         if (r != HENKA_SUCCESS) break;
@@ -208,6 +221,7 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
         }
         if (r==HENKA_SUCCESS)
             r=henka_authoring_mesh_apply_face_loop_updates_internal(mesh,updates,accepted);
+        if (r==HENKA_SUCCESS && changed) *changed=accepted/2;
     }
     henka_free(updates);
     henka_free(triangles);

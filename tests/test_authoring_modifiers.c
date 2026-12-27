@@ -767,6 +767,22 @@ static bool test_retopology_fan(void)
         CHECK(!henka_authoring_mesh_get_edge(out,right));
         CHECK(henka_authoring_mesh_get_edge(mesh,left) && henka_authoring_mesh_get_edge(mesh,right));
         henka_authoring_mesh_destroy(out);
+        out=NULL;
+        size_t flips=0;
+        CHECK(henka_authoring_retopology_region_evaluate(mesh,&op,ids,3,&out,&flips)==HENKA_SUCCESS);
+        CHECK(flips==1 && !henka_authoring_mesh_get_edge(out,left) && henka_authoring_mesh_get_edge(out,right));
+        CHECK(check_surface(out,6,9,4,6));
+        henka_authoring_mesh_destroy(out);
+        out=NULL;
+        const henka_authoring_face_id repeated[]={ids[2],ids[2]};
+        CHECK(henka_authoring_retopology_region_evaluate(mesh,&op,repeated,2,&out,&flips)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(!out && !flips);
+        const henka_authoring_face_id stale[]={ids[0],HENKA_AUTHORING_INVALID_ID};
+        CHECK(henka_authoring_retopology_region_evaluate(mesh,&op,stale,2,&out,&flips)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(!out && !flips);
+        CHECK(henka_authoring_retopology_region_evaluate(mesh,&op,ids+2,2,&out,&flips)==HENKA_SUCCESS);
+        CHECK(flips==1 && henka_authoring_mesh_get_edge(out,left) && !henka_authoring_mesh_get_edge(out,right));
+        henka_authoring_mesh_destroy(out);
     }
     henka_authoring_mesh_destroy(mesh);
     return true;

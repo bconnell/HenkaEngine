@@ -14476,6 +14476,66 @@ static void henka_test_sandbox3d_object_authoring_quad_recovery_workflow(void)
             8U,
             &object) == HENKA_SUCCESS);
 
+    /* The square has no strict gain. Preview must leave its owner alone. */
+    const henka_authoring_modifier regional={.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE,.enabled=true};
+    size_t flips=0;
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_all_components(object)==HENKA_SUCCESS);
+    const uint64_t original_revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(object,&regional,&flips)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!flips && !sandbox3d_authoring_object_has_preview(object) &&
+        sandbox3d_authoring_object_get_geometry_revision(object)==original_revision);
+    henka_authoring_mesh* patch=NULL;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_clone(source,&patch)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_set_vertex_position(patch,vertices[3],(henka_vec3){-1,0,0})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_set_face_corner_uv(patch,face_id,2,(henka_vec2){0,0.5f})==HENKA_SUCCESS);
+    const uint32_t old_edge=henka_authoring_mesh_get_face(patch,face_id)->edges[0];
+    sandbox3d_authoring_object* region=NULL;
+    const henka_entity patch_entity=henka_scene_create_entity_named(scene,"Region preview");
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,patch_entity,patch,8,&region)==HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(region,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_all_components(region)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0);
+    const henka_result rejected=sandbox3d_authoring_object_preview_retopology_region(region,&regional,&flips);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(rejected==HENKA_ERROR_OUT_OF_MEMORY && !flips && !sandbox3d_authoring_object_has_preview(region));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(region,&regional,&flips)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(flips==1 && sandbox3d_authoring_object_has_region_preview(region));
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(region),old_edge));
+    HENKA_TEST_ASSERT(!henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_display_mesh(region),old_edge));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(region)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_has_region_preview(region));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(region,&regional,&flips)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(region)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!sandbox3d_authoring_object_has_region_preview(region));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(region)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(region),old_edge));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(region)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(region),old_edge));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_component_count(region)==2);
+    const char* region_path="henka_selected_retopology.hams";
+    FILE* reservation=NULL;
+#ifdef _WIN32
+    HENKA_TEST_ASSERT(fopen_s(&reservation,region_path,"wbx")==0);
+#else
+    reservation=fopen(region_path,"wbx");
+#endif
+    HENKA_TEST_ASSERT(reservation!=NULL);
+    HENKA_TEST_ASSERT(fclose(reservation)==0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_source(region,region_path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(region)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_reload_source(region,region_path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(remove(region_path)==0);
+    const henka_authoring_mesh* reopened=sandbox3d_authoring_object_get_mesh(region);
+    const henka_authoring_face* restored_pair=henka_authoring_mesh_get_face(reopened,face_id);
+    HENKA_TEST_ASSERT(restored_pair && restored_pair->corner_count==3);
+    size_t endpoints=0;
+    for (size_t k=0;k<3;++k)
+        if (restored_pair->vertices[k]==vertices[1] || restored_pair->vertices[k]==vertices[3]) ++endpoints;
+    HENKA_TEST_ASSERT(endpoints==2);
+    sandbox3d_authoring_object_destroy(region);
+    henka_authoring_mesh_destroy(patch);
+
     const henka_authoring_modifier retopo[] = {
         {.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE,.enabled=true},
         {.type=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS,.amount=1.1f,.enabled=true}

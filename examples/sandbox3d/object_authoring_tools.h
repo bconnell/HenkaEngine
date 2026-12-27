@@ -334,6 +334,10 @@ henka_result sandbox3d_authoring_object_pause_animation(sandbox3d_authoring_obje
 /* Bounded frame interval in [0,60] seconds; preserves fractional ms and
  * commits the clock only after the actual scene preview succeeds. */
 henka_result sandbox3d_authoring_object_tick_animation(sandbox3d_authoring_object* object,double seconds);
+/* Selection is captured at evaluation. Success with zero flips creates no preview. */
+bool sandbox3d_authoring_object_has_region_preview(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_preview_retopology_region(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* operation,size_t* out_flips);
 /* Evaluate a modifier stack from the committed source and publish only
  * its preview. An unrelated active modeling preview is never replaced. */
 henka_result sandbox3d_authoring_object_preview_modifiers(

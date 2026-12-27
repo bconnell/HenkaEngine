@@ -38337,6 +38337,7 @@ details_group_authoring:
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_region_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_skin_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)
@@ -39696,6 +39697,7 @@ details_group_authoring:
             if (state->authoring_object != NULL &&
                 sandbox3d_authoring_object_has_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_modifier_preview(state->authoring_object) &&
+                !sandbox3d_authoring_object_has_region_preview(state->authoring_object) &&
                 !sandbox3d_authoring_object_has_skin_preview(state->authoring_object) &&
                 sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
                 row.width >= 260.0f)

@@ -501,3 +501,7 @@ Strict GCC C17 syntax and focused ASan/UBSan modeling selection passed with zero
 ### Retopology fan correction
 
 The adjacent trapezoid regression reproduced a missing right diagonal replacement. Planar and curved passes now accept separate spokes sharing one endpoint. A closed fan test confirms that only one identical pole pair is created, and protecting the first candidate admits the second. GCC strict optimized modifier, topology, quad recovery (25 rollback boundaries), sculpt and automatic UV tests passed. The ASan/UBSan modifier suite passed. Full guided retopology, performance on dense scenes and Windows acceptance remain open.
+
+### Selected retopology regions
+
+The shared planar and curved evaluator accepts an explicit set of source face IDs for a single pass. GCC optimized geometry suites (modifier, topology, quad recovery, sculpt and automatic UV) and focused ASan/UBSan modifier and object tests passed. Coverage includes duplicate and missing IDs, boundary isolation, no gain, allocation failure, cancel, apply, undo, redo, retained selection and HAMS reopen. The object harness used a renderer seam and ended with zero tracked live allocations. Windows interaction with these controls, freeform guides and reference surface snapping remain open.

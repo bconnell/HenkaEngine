@@ -285,9 +285,10 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
 #include "authoring_retriangulate.inc"
 #include "authoring_boolean_modifiers.inc"
 
-henka_result henka_authoring_modifier_stack_evaluate(
+static henka_result modifier_evaluate(
     const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
-    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report)
+    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report,
+    const henka_authoring_face_id* region,size_t region_count,size_t* flips)
 {
     if (out_mesh) *out_mesh=NULL;
     if (out_report) *out_report=(henka_authoring_modifier_report){0};
@@ -334,8 +335,8 @@ henka_result henka_authoring_modifier_stack_evaluate(
             size_t merged = 0;
             r = henka_authoring_mesh_recover_quads(current, 1.0f, m->amount, 0.0f, &merged);
         }
-        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount,0);
-        else if (m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) r=surface_retriangulate(current,0,m->amount);
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount,0,region,region_count,flips);
+        else if (m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) r=surface_retriangulate(current,0,m->amount,region,region_count,flips);
         else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
         const bool nonlinear=m->amount!=0 && (m->type==HENKA_AUTHORING_MODIFIER_TAPER ||
@@ -349,4 +350,29 @@ henka_result henka_authoring_modifier_stack_evaluate(
             henka_authoring_mesh_get_counts(current)};
     *out_mesh=current;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_modifier_stack_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report)
+{
+    return modifier_evaluate(source,modifiers,count,out_mesh,out_report,NULL,0,NULL);
+}
+
+henka_result henka_authoring_retopology_region_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* operation,
+    const henka_authoring_face_id* faces,size_t face_count,
+    henka_authoring_mesh** out_mesh,size_t* out_flips)
+{
+    if (out_mesh) *out_mesh=NULL;
+    if (out_flips) *out_flips=0;
+    if (!source || !operation || !operation->enabled || !faces || !face_count ||
+        face_count>henka_authoring_mesh_get_counts(source).faces ||
+        (operation->type!=HENKA_AUTHORING_MODIFIER_RETRIANGULATE &&
+         operation->type!=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t flips=0;
+    const henka_result result=modifier_evaluate(source,operation,1,out_mesh,NULL,faces,face_count,&flips);
+    if (result==HENKA_SUCCESS && out_flips) *out_flips=flips;
+    return result;
 }

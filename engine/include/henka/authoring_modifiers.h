@@ -124,4 +124,12 @@ henka_result henka_authoring_modifier_stack_evaluate(
     const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report);
 
+/* One enabled planar or curved pass on unique source face IDs. Both faces
+ * of a flip must be selected. The caller owns the evaluated clone, including
+ * when no pair qualifies. Selection is transient and never enters a recipe. */
+henka_result henka_authoring_retopology_region_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* operation,
+    const henka_authoring_face_id* faces,size_t face_count,
+    henka_authoring_mesh** out_mesh,size_t* out_flips);
+
 #endif

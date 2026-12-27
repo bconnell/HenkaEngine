@@ -119,6 +119,27 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         (void)snprintf(state->native_boolean_center,sizeof(state->native_boolean_center),"0,0,0");
         (void)snprintf(state->native_boolean_extents,sizeof(state->native_boolean_extents),"0.25,0.25,1");
     }
+    if (sandbox3d_authoring_object_has_region_preview(object))
+    {
+        henka_ui_rect controls;
+        if (sandbox3d_details_flow_next_row(state,viewport,28,1,&controls))
+        {
+            const float w=(controls.width-4)/2;
+            const bool apply=sandbox3d_model_button(state,"native_region_apply",
+                (henka_ui_rect){controls.x,controls.y,w,24},"Apply Region");
+            const bool cancel=sandbox3d_model_button(state,"native_region_cancel",
+                (henka_ui_rect){controls.x+w+4,controls.y,w,24},"Cancel");
+            if (apply || cancel)
+            {
+                const henka_result r=apply ? sandbox3d_authoring_object_commit_preview(object)
+                    : sandbox3d_authoring_object_cancel_preview(object);
+                if (apply && r==HENKA_SUCCESS) sandbox3d_mark_generic_modeling_applied(state,entity);
+                sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,"Region %s: %s",
+                    apply?"apply":"cancel",henka_result_to_string(r));
+            }
+        }
+        return;
+    }
     const bool preview=sandbox3d_authoring_object_has_modifier_preview(object);
     const bool busy=state->modeling_operator.active ||
         (sandbox3d_authoring_object_has_preview(object) && !preview);
@@ -272,6 +293,24 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         for (size_t i = 0; i < sizeof(stages)/sizeof(stages[0]) && result == HENKA_SUCCESS; ++i)
             result = henka_authoring_modifier_recipe_insert(&recipe, recipe.count, &stages[i]);
         sandbox3d_native_modifier_publish_list(state, &recipe, result);
+    }
+    if (editable && !preview && !state->native_modifier_count &&
+        (state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE ||
+         state->native_modifier_type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) &&
+        sandbox3d_authoring_object_get_selection_mode(object)==SANDBOX3D_AUTHORING_SELECTION_FACE &&
+        sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
+        sandbox3d_model_button(state,"native_region_preview",row,"Preview on Selected Faces"))
+    {
+        henka_authoring_modifier op={0};
+        size_t flips=0;
+        const henka_result r=sandbox3d_native_modifier_read_form(state,&op)
+            ? sandbox3d_authoring_object_preview_retopology_region(object,&op,&flips)
+            : HENKA_ERROR_INVALID_ARGUMENT;
+        if (r!=HENKA_SUCCESS)
+            sandbox3d_set_statusf(state,true,false,"Select adjoining triangles and check the amount. %s",
+                henka_result_to_string(r));
+        else sandbox3d_set_statusf(state,false,false,"Selected region: %zu improving flips.",flips);
+        return;
     }
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {

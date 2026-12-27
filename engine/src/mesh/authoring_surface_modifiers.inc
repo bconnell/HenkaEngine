@@ -19,7 +19,7 @@ typedef struct surface_edge
 typedef struct surface_face
 {
     size_t start,count;
-    bool paired,diagonal_claimed;
+    bool paired,diagonal_claimed,in_region;
     double center[3];
     henka_vec2 uv;
     henka_authoring_vertex_id generated;

@@ -54,6 +54,7 @@ struct sandbox3d_authoring_object
     henka_bounds previous_bounds;
     bool preview_active;
     bool preview_is_modifier;
+    bool preview_is_region;
     bool preview_is_sculpt;
     bool preview_is_skin;
     henka_skeleton rig;
@@ -1947,6 +1948,7 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     henka_mesh_destroy(object->preview_render_mesh);
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_is_skin = false;
@@ -3062,6 +3064,40 @@ static henka_result sandbox3d_authoring_preview_modifier_stack(
     return r;
 }
 
+bool sandbox3d_authoring_object_has_region_preview(const sandbox3d_authoring_object* object)
+{
+    return object && object->preview_active && object->preview_is_region;
+}
+
+henka_result sandbox3d_authoring_object_preview_retopology_region(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* operation,size_t* out_flips)
+{
+    if (out_flips) *out_flips=0;
+    if (!object || !operation) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (object->preview_active || object->selection_mode!=SANDBOX3D_AUTHORING_SELECTION_FACE ||
+        object->selected_face_count<2) return HENKA_ERROR_INVALID_STATE;
+    henka_authoring_mesh* candidate=NULL;
+    size_t flips=0;
+    henka_result r=henka_authoring_retopology_region_evaluate(object->mesh,operation,
+        object->selected_faces,object->selected_face_count,&candidate,&flips);
+    if (r!=HENKA_SUCCESS) return r;
+    /* A valid region may have no improving pair. Do not create history
+     * or stale a skin binding for an unchanged mesh. */
+    if (!flips)
+    {
+        henka_authoring_mesh_destroy(candidate);
+        return HENKA_SUCCESS;
+    }
+    r=sandbox3d_authoring_object_preview_candidate(object,candidate);
+    if (r!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
+    else
+    {
+        object->preview_is_region=true;
+        if (out_flips) *out_flips=flips;
+    }
+    return r;
+}
+
 henka_result sandbox3d_authoring_object_preview_modifiers(
     sandbox3d_authoring_object* object,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_modifier_report* out_report)
@@ -3281,6 +3317,7 @@ static henka_result sandbox3d_authoring_preview_candidate_internal(
     }
     object->preview_active = true;
     object->preview_is_modifier = false;
+    object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_is_skin = false;
@@ -3923,6 +3960,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->geometry_revision = next_geometry_revision;
     object->preview_active = false;
     object->preview_is_modifier = false;
+    object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
     object->preview_is_skin = false;
