@@ -37,8 +37,62 @@ static double retopo_quality(henka_vec3 a, henka_vec3 b, henka_vec3 c,
     return sum > 0 ? 2.0*sqrt(3.0)*(*area)/sum : 0;
 }
 
+static double retopo_uv_area(henka_vec2 a,henka_vec2 b,henka_vec2 c)
+{
+    return ((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
+}
+
+/* A common convex UV quadrilateral parameterizes both triangulations. Their
+ * difference is affine on each of the four triangles cut by the diagonals.
+ * It vanishes on the perimeter, so its maximum norm occurs at the crossing.
+ * For a constant UV use the projection onto the average tangent plane. */
+static bool retopo_bounded_flip(const henka_vec3 p[4],const henka_vec2 uv[4],
+    const double n[3],const double other[3],double tolerance)
+{
+    if (!(n[0]*other[0]+n[1]*other[1]+n[2]*other[2]>0.0)) return false;
+    const unsigned char loops[4][3]={{0,1,2},{1,0,3},{2,0,3},{2,3,1}};
+    double area[4],quality[4];
+    bool constant=true;
+    for (size_t i=1;i<4;++i)
+        if (uv[i].x!=uv[0].x || uv[i].y!=uv[0].y) constant=false;
+    for (size_t i=0;i<4;++i)
+    {
+        const size_t a=loops[i][0],b=loops[i][1],c=loops[i][2];
+        double u[3],v[3],sum=0;
+        for (size_t k=0;k<3;++k)
+        {
+            u[k]=modifier_coord(p[b],k)-modifier_coord(p[a],k);
+            v[k]=modifier_coord(p[c],k)-modifier_coord(p[a],k);
+            const double delta=u[k]-v[k];
+            sum+=u[k]*u[k]+v[k]*v[k]+delta*delta;
+        }
+        const double cross[3]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+        double first=0,second=0,length2=0;
+        for (size_t k=0;k<3;++k)
+        {
+            first+=cross[k]*n[k];
+            second+=cross[k]*other[k];
+            length2+=cross[k]*cross[k];
+        }
+        if (!(first>0 && second>0 && sum>0)) return false;
+        quality[i]=2.0*sqrt(3.0)*sqrt(length2)/sum;
+        area[i]=constant ? first+second : retopo_uv_area(uv[a],uv[b],uv[c]);
+        if (!isfinite(area[i]) || area[i]==0 || (area[i]<0)!=(area[0]<0)) return false;
+    }
+    if (!(fmin(quality[2],quality[3])>fmin(quality[0],quality[1])+64.0*DBL_EPSILON)) return false;
+    const double t=area[2]/(area[2]+area[3]),s=area[0]/(area[0]+area[1]);
+    double error2=0;
+    for (size_t k=0;k<3;++k)
+    {
+        const double a=modifier_coord(p[0],k),c=modifier_coord(p[2],k);
+        const double delta=(a-c)+t*(modifier_coord(p[1],k)-a)-s*(modifier_coord(p[3],k)-c);
+        error2+=delta*delta;
+    }
+    return error2<=tolerance*tolerance;
+}
+
 static bool retopo_pair(const henka_authoring_mesh* mesh, const henka_authoring_edge* edge,
-    const uint64_t* keys, size_t key_count, double gain, retopo_triangle* out)
+    const uint64_t* keys, size_t key_count, double gain, double tolerance, retopo_triangle* out)
 {
     const henka_authoring_face* f = henka_authoring_mesh_get_face(mesh,edge->faces[0]);
     const henka_authoring_face* g = henka_authoring_mesh_get_face(mesh,edge->faces[1]);
@@ -58,33 +112,40 @@ static bool retopo_pair(const henka_authoring_mesh* mesh, const henka_authoring_
     if (bsearch(&key, keys, key_count, sizeof(key), retopo_compare)) return false;
     double n[3], other[3];
     if (!surface_face_normal(mesh,f,n) || !surface_face_normal(mesh,g,other)) return false;
-    for (size_t k = 0; k < 3; ++k)
-        if (fabs(n[k]-other[k]) > 64.0*DBL_EPSILON) return false;
     henka_vec3 p[4] = {0};
     for (size_t k = 0; k < 4; ++k) p[k] = henka_authoring_mesh_get_vertex(mesh,id[k])->position;
-    double abc, bad, cad, cdb;
-    const double old_a = retopo_quality(p[0],p[1],p[2],n,&abc);
-    const double old_b = retopo_quality(p[1],p[0],p[3],n,&bad);
-    const double new_a = retopo_quality(p[2],p[0],p[3],n,&cad);
-    const double new_b = retopo_quality(p[2],p[3],p[1],n,&cdb);
-    if (!(fmin(new_a,new_b) > fmin(old_a,old_b) + gain + 64.0*DBL_EPSILON)) return false;
-
-    /* Both diagonals must interpolate the same UV at their intersection.
-     * With fixed boundary values this preserves the entire piecewise map. */
-    for (size_t k = 0; k < 2; ++k)
+    if (tolerance>0)
     {
-        const double a = k ? uv[0].y : uv[0].x, b = k ? uv[1].y : uv[1].x;
-        const double c = k ? uv[2].y : uv[2].x, d = k ? uv[3].y : uv[3].x;
-        const double lhs = cdb*a + cad*b, rhs = bad*c + abc*d;
-        const double scale = fabs(cdb*a) + fabs(cad*b) + fabs(bad*c) + fabs(abc*d);
-        if (fabs(lhs-rhs) > 64.0*DBL_EPSILON*scale) return false;
+        if (!retopo_bounded_flip(p,uv,n,other,tolerance)) return false;
+    }
+    else
+    {
+        for (size_t k = 0; k < 3; ++k)
+            if (fabs(n[k]-other[k]) > 64.0*DBL_EPSILON) return false;
+        double abc, bad, cad, cdb;
+        const double old_a = retopo_quality(p[0],p[1],p[2],n,&abc);
+        const double old_b = retopo_quality(p[1],p[0],p[3],n,&bad);
+        const double new_a = retopo_quality(p[2],p[0],p[3],n,&cad);
+        const double new_b = retopo_quality(p[2],p[3],p[1],n,&cdb);
+        if (!(fmin(new_a,new_b) > fmin(old_a,old_b) + gain + 64.0*DBL_EPSILON)) return false;
+
+        /* Both diagonals must interpolate the same UV at their intersection.
+         * With fixed boundary values this preserves the entire piecewise map. */
+        for (size_t k = 0; k < 2; ++k)
+        {
+            const double a = k ? uv[0].y : uv[0].x, b = k ? uv[1].y : uv[1].x;
+            const double c = k ? uv[2].y : uv[2].x, d = k ? uv[3].y : uv[3].x;
+            const double lhs = cdb*a + cad*b, rhs = bad*c + abc*d;
+            const double scale = fabs(cdb*a) + fabs(cad*b) + fabs(bad*c) + fabs(abc*d);
+            if (fabs(lhs-rhs) > 64.0*DBL_EPSILON*scale) return false;
+        }
     }
     out[0] = (retopo_triangle){{id[2],id[0],id[3]}, {uv[2],uv[0],uv[3]}};
     out[1] = (retopo_triangle){{id[2],id[3],id[1]}, {uv[2],uv[3],uv[1]}};
     return true;
 }
 
-static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain)
+static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain,float tolerance)
 {
     surface_analysis a;
     henka_result r = surface_analyze(mesh,&a);
@@ -110,7 +171,7 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
         r = henka_authoring_mesh_get_edge_id_at(mesh,i,&id);
         if (r != HENKA_SUCCESS) break;
         const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(mesh,id);
-        if (edge->hard || edge->seam || !retopo_pair(mesh,edge,keys,count,gain,&triangles[used])) continue;
+        if (edge->hard || edge->seam || !retopo_pair(mesh,edge,keys,count,gain,tolerance,&triangles[used])) continue;
         /* Avoid duplicate new diagonals even on overlapping charts. */
         size_t left = SIZE_MAX, right = SIZE_MAX;
         r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[0],&left);

@@ -14460,6 +14460,25 @@ static void henka_test_sandbox3d_object_authoring_quad_recovery_workflow(void)
     HENKA_TEST_ASSERT(counts.edges == 4U);
 
     sandbox3d_authoring_object_destroy(object);
+    object=NULL;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_set_vertex_position(source,vertices[3],
+        (henka_vec3){-1.0f,0.25f,0.0f})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_set_face_corner_uv(source,face_id,2U,
+        (henka_vec2){0.0f,0.5f})==HENKA_SUCCESS);
+    const henka_authoring_edge_id shared=henka_authoring_mesh_get_face(source,face_id)->edges[0];
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    const henka_authoring_modifier curved={.type=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY,
+        .enabled=true,.amount=0.167f};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(object,&curved,1,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_display_mesh(object),shared));
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(object),shared));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(object),shared));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(object),shared));
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_authoring_mesh_get_edge(sandbox3d_authoring_object_get_mesh(object),shared));
+    sandbox3d_authoring_object_destroy(object);
     henka_authoring_mesh_destroy(source);
     henka_mesh_destroy(previous_mesh);
     henka_scene_destroy(scene);

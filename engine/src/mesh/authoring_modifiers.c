@@ -37,7 +37,7 @@ static bool modifier_valid(const henka_authoring_modifier* m)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
     if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE || henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
-    if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS) return m->amount>0;
+    if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS || m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) return m->amount>0;
     if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m->type==HENKA_AUTHORING_MODIFIER_REFINE) return m->amount>0;
     return true;
 }
@@ -112,6 +112,7 @@ static henka_result modifier_duplicate_capacity(const henka_authoring_mesh* sour
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(source);
     const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(source);
     *copies=m->type==HENKA_AUTHORING_MODIFIER_ARRAY?m->copies:2U;
+    if (!c.vertices) { *copies=1U; return HENKA_SUCCESS; }
     size_t v,e,f;
     if (!henka_checked_size_multiply(c.vertices,*copies,&v) ||
         !henka_checked_size_multiply(c.edges,*copies,&e) ||
@@ -292,7 +293,7 @@ henka_result henka_authoring_modifier_stack_evaluate(
     if (out_report) *out_report=(henka_authoring_modifier_report){0};
     if (!source || !out_mesh || (count && !modifiers) || !henka_authoring_mesh_validate(source))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (count>HENKA_AUTHORING_MAX_MODIFIERS) return HENKA_ERROR_LIMIT;
+    if (count>SIZE_MAX/sizeof(*modifiers)) return HENKA_ERROR_LIMIT;
     for (size_t i=0;i<count;++i)
         if (modifiers[i].enabled && !modifier_valid(&modifiers[i])) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_authoring_mesh* current=NULL;
@@ -333,7 +334,8 @@ henka_result henka_authoring_modifier_stack_evaluate(
             size_t merged = 0;
             r = henka_authoring_mesh_recover_quads(current, 1.0f, m->amount, 0.0f, &merged);
         }
-        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount);
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount,0);
+        else if (m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) r=surface_retriangulate(current,0,m->amount);
         else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
         const bool nonlinear=m->amount!=0 && (m->type==HENKA_AUTHORING_MODIFIER_TAPER ||

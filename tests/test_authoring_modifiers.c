@@ -44,6 +44,43 @@ static bool test_duplicate(void)
     return true;
 }
 
+static bool test_array_admission(void)
+{
+    const henka_authoring_mesh_desc d={264U,396U,198U,4U};
+    henka_authoring_mesh *mesh=NULL,*out=NULL;
+    CHECK(henka_authoring_mesh_create_box(&d,1,1,1,&mesh)==HENKA_SUCCESS);
+    henka_authoring_modifier_recipe recipe={.count=2,.items={
+        {.type=HENKA_AUTHORING_MODIFIER_ARRAY,.copies=33U,.offset={2,0,0},.enabled=true},
+        {.type=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY,.amount=0.167f,.enabled=true}}};
+    henka_settings* settings=NULL;
+    henka_authoring_modifier_recipe loaded={0};
+    CHECK(henka_settings_create(&settings)==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_write_settings(&recipe,settings,"expanded")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"expanded",&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.count==2 && loaded.items[0].copies==33 && loaded.items[1].amount==0.167f &&
+        loaded.items[1].type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY);
+    henka_settings_destroy(settings);
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,loaded.items,1,&out,NULL)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_get_counts(out).vertices==264U && henka_authoring_mesh_get_counts(out).faces==198U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    henka_authoring_modifier many[HENKA_AUTHORING_MAX_MODIFIERS+1U]={0};
+    const size_t length=sizeof(many)/sizeof(many[0]);
+    for (size_t i=0;i<length;++i)
+        many[i]=(henka_authoring_modifier){.type=HENKA_AUTHORING_MODIFIER_SHEAR,.enabled=true,.amount=0.01f};
+    henka_authoring_modifier_report report={0};
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,many,length,&out,&report)==HENKA_SUCCESS);
+    CHECK(report.applied==length && report.evaluated.faces==6U);
+    henka_authoring_mesh_destroy(out);out=NULL;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,many,SIZE_MAX,&out,NULL)==HENKA_ERROR_LIMIT && !out);
+    loaded.items[0].copies=34U;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,loaded.items,1,&out,NULL)==HENKA_ERROR_LIMIT && !out);
+    loaded.items[0].copies=UINT32_MAX;
+    CHECK(henka_authoring_modifier_stack_evaluate(mesh,loaded.items,1,&out,NULL)==HENKA_ERROR_LIMIT && !out);
+    CHECK(henka_authoring_mesh_get_counts(mesh).vertices==8U);
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 static bool test_weld(void)
 {
     const henka_authoring_mesh_desc d={16U,32U,16U,4U};
@@ -680,6 +717,22 @@ static bool test_retriangulate(void)
             CHECK(ends==(barrier?1U:2U));
         }
         henka_authoring_mesh_destroy(out);
+        /* At the old and new UV diagonal intersection the lifted corner
+         * contributes 2/3 of 0.25, hence a maximum displacement of 1/6. */
+        for (int pass=0;pass<2;++pass)
+        {
+            out=NULL;
+            const henka_authoring_modifier curved={
+                .type=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY,.enabled=true,
+                .amount=pass ? 0.167f : 0.166f};
+            CHECK(henka_authoring_modifier_stack_evaluate(mesh,&curved,1,&out,NULL)==HENKA_SUCCESS);
+            const bool flipped=barrier==0 || barrier==7 || (barrier==6 && pass);
+            CHECK((henka_authoring_mesh_get_edge(out,old)==NULL)==flipped);
+            CHECK(check_surface(out,4,5,2,4));
+            CHECK(henka_authoring_mesh_get_edge(out,outer)->hard);
+            CHECK(henka_authoring_mesh_get_edge(mesh,old)->face_count==2);
+            henka_authoring_mesh_destroy(out);
+        }
         henka_authoring_mesh_destroy(mesh);
     }
     return true;
@@ -687,6 +740,6 @@ static bool test_retriangulate(void)
 
 int main(void)
 {
-    return test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
+    return test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

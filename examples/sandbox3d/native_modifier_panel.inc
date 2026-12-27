@@ -75,8 +75,9 @@ static bool sandbox3d_native_modifier_read_form(const sandbox3d_state* state,
     if (m.type==HENKA_AUTHORING_MODIFIER_ARRAY)
     {
         errno=0;
-        const unsigned long copies=strtoul(state->native_modifier_copies,&end,10);
-        valid=valid && end!=state->native_modifier_copies && end && *end=='\0' &&
+        const unsigned long long copies=strtoull(state->native_modifier_copies,&end,10);
+        valid=valid && state->native_modifier_copies[0]>='0' && state->native_modifier_copies[0]<='9' &&
+            end!=state->native_modifier_copies && end && *end=='\0' &&
             errno!=ERANGE && copies>=1UL && copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (copies==1UL || value!=0.0f);
         m.copies=(size_t)copies;
@@ -137,7 +138,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         !preview)
         state->native_modifier_expanded=!state->native_modifier_expanded;
     if (!state->native_modifier_expanded && !preview) return;
-    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify","Box Union","Box Difference","Box Intersection","Loop","Relax","Refine","Retriangulate","Recover Quads"};
+    const char* types[]={"Mirror","Array","Shear","Taper","Twist","Bend","Triangulate","Subdivision","Solidify","Box Union","Box Difference","Box Intersection","Loop","Relax","Refine","Retriangulate","Recover Quads","Curved Retopo"};
     const char* axes[]={"X","Y","Z"};
     if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
     {
@@ -152,6 +153,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
                     state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"2":
                     state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RELAX?"0.5":
                     state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE?"0":
+                    state->native_modifier_type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY?"0.01":
                     state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS?"1.1":
                     henka_authoring_modifier_uses_smoothing(state->native_modifier_type)?"1":"0.25");
         }
@@ -169,6 +171,7 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_ARRAY?"Spacing":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_REFINE?"Length":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE?"Min gain":
+            state->native_modifier_type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY?"Max error":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS?"Diagonal":
             state->native_modifier_type==HENKA_AUTHORING_MODIFIER_SOLIDIFY?"Thickness":
             henka_authoring_modifier_uses_smoothing(state->native_modifier_type)?"Smooth":

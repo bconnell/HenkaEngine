@@ -5,7 +5,8 @@
 #include <henka/persistence.h>
 
 #define HENKA_AUTHORING_MAX_MODIFIERS 16U
-#define HENKA_AUTHORING_MAX_ARRAY_COPIES 32U
+/* Serialized count width. Actual admission uses the mesh descriptor and live counts. */
+#define HENKA_AUTHORING_MAX_ARRAY_COPIES UINT32_MAX
 
 typedef enum henka_authoring_modifier_type
 {
@@ -26,6 +27,7 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_REFINE, /* Split triangle edges longer than amount once. */
     HENKA_AUTHORING_MODIFIER_RETRIANGULATE, /* Minimum triangle quality gain, 0..1. */
     HENKA_AUTHORING_MODIFIER_RECOVER_QUADS, /* Minimum shared diagonal / mean perimeter edge. */
+    HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY, /* Maximum local-space displacement. */
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
 

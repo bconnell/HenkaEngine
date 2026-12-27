@@ -141,8 +141,7 @@ static bool recipe_decode(const char* record,henka_authoring_modifier* out)
     for (size_t i=0;i<MODIFIER_RECIPE_WORDS;++i)
         if (!recipe_decode_word(record+i*8U,&words[i])) return false;
     if (words[0]>=(uint32_t)HENKA_AUTHORING_MODIFIER_COUNT ||
-        words[1]>(uint32_t)HENKA_AUTHORING_MODIFIER_Z || words[2]>1U || words[3]>1U ||
-        words[10]>HENKA_AUTHORING_MAX_ARRAY_COPIES) return false;
+        words[1]>(uint32_t)HENKA_AUTHORING_MODIFIER_Z || words[2]>1U || words[3]>1U) return false;
     *out=(henka_authoring_modifier){0};
     out->type=(henka_authoring_modifier_type)words[0];out->axis=(henka_authoring_modifier_axis)words[1];
     out->enabled=words[2]!=0U;out->weld=words[3]!=0U;
