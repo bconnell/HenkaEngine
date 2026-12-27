@@ -307,6 +307,16 @@ shader/texture authorities and mismatched paint recipes are refused. Rigs,
 animation clips and persistent undo history remain outside
 this scene metadata contract.
 
+Terrain-inclusive Reload retains the same live scene/world addresses and
+terrain rollback owner. It stages replacement native editable owners in the
+coordinator's cloned scene, preflights the same registered owner set and
+contact-free static box bodies, then publishes scene, document, box state and
+owners without allocating in the final body/owner phase. A failed prepare or
+publish restores the prior scene, document, terrain samples and history.
+New/remapped owners, active edit gestures, unsupported bodies, contacts,
+joints or transforms/bounds changed on an unlisted linked body are rejected
+before publication. Broader structural and contact reconciliation remain open.
+
 HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,

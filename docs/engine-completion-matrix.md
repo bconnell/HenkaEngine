@@ -428,8 +428,12 @@ source identity track dirty state without rewriting unchanged generations. A
 new project-relative directory is admitted only after ancestor inspection.
 Open Scene and deferred native startup prepare editable HAMS owners and their
 ordinary editor physics bindings before publishing the candidate. Native Reload without terrain uses
-the isolated Open path; a combined terrain/native reload remains open and
-fails closed rather than invalidating the terrain rollback owner. HSCN v28
+the isolated Open path. Terrain-inclusive Reload supports the existing
+same-ID editable owner set with contact-free static box bodies; it prepares
+new owners in the existing cloned-scene transaction, validates all body
+checkpoints, and swaps ownership without replacing the terrain world or
+committing terrain history early. Remapped/new owners, active gestures,
+contacts, joints or unsupported body changes fail closed. HSCN v28
 references immutable metadata generations containing stored modifier recipes
 and working indexed paint layers, visibility and active layer through the
 existing codecs. Applied paint has a separate immutable indexed-tile recipe
@@ -440,5 +444,5 @@ texture dependencies, keeping base and instance overrides distinct. Unsupported
 shader/texture authorities, rigs, clips and live preview state fail closed. Full
 material/rig/animation scene serialization remains open. The
 coordinator and editable-source regressions cover rollback and ownership. Real
-Windows graphical and Play acceptance, terrain-inclusive scene restoration and
-full native content authoring remain open.
+Windows graphical and Play acceptance, broader terrain-inclusive structural
+reload and full native content authoring remain open.

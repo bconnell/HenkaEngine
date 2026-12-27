@@ -128,6 +128,20 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
     size_t history_steps,
     sandbox3d_authoring_object** out_object);
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
+/* In-place scene publication keeps the scene address stable but moves
+ * its contents. Validate every owner against its destination before any
+ * retarget; commit only after this preflight in the synchronous swap. */
+/* Borrowed scene mesh restored when the editable owner is retired. */
+const henka_mesh* sandbox3d_authoring_object_get_previous_scene_mesh(const sandbox3d_authoring_object* object);
+bool sandbox3d_authoring_object_can_retarget_scene(
+    const sandbox3d_authoring_object* object,const henka_scene* destination);
+void sandbox3d_authoring_object_retarget_scene_prevalidated(
+    sandbox3d_authoring_object* object,henka_scene* destination);
+/* Borrow a body that a separate validated editor-box checkpoint will update.
+ * This prepare step does not change any physics state. */
+henka_result sandbox3d_authoring_object_prepare_existing_box_binding(
+    sandbox3d_authoring_object* object,henka_physics_world* world,
+    henka_physics_body_id body,const henka_scene* linked_scene);
 henka_entity sandbox3d_authoring_object_get_entity(const sandbox3d_authoring_object* object);
 const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_authoring_object* object);
 /* Borrowed visible geometry, including an active preview. Never use as committed source. */

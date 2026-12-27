@@ -51,6 +51,7 @@
 #include "modeling_selection_scene.h"
 #include "modeling_toolbar.h"
 #include "object_authoring_tools.h"
+#include "native_scene_reload.h"
 #include "object_details_tools.h"
 #include "interaction_tools.h"
 #include "terrain_autosave.h"
@@ -31515,6 +31516,9 @@ typedef struct sandbox3d_scene_reload_context
 {
     henka_engine* engine;
     sandbox3d_state* state;
+    sandbox3d_native_reload_slot native[SANDBOX3D_MAX_AUTHORING_OBJECTS];
+    henka_physics_editor_box_checkpoint boxes[SANDBOX3D_MAX_AUTHORING_OBJECTS];
+    size_t native_count;
 } sandbox3d_scene_reload_context;
 
 static henka_result sandbox3d_load_terrain_transition_baseline(
@@ -31683,6 +31687,129 @@ static henka_result sandbox3d_scene_has_unsaved_native_geometry(
     return HENKA_SUCCESS;
 }
 
+/* Same-ID editor reload preserves the terrain world and history. Scope:
+ * existing native owners linked to contact-free static boxes; new/remapped
+ * owners, dynamic contacts and active asset documents fail closed. */
+static void sandbox3d_discard_native_reload(void* user_data)
+{
+    sandbox3d_scene_reload_context* context=user_data;
+    sandbox3d_native_reload_discard_owners(context->native,context->native_count);
+    context->native_count=0U;
+}
+
+static henka_result sandbox3d_prepare_native_reload(
+    void* user_data,const sandbox3d_game_authoring* authoring,henka_scene* candidate_scene,
+    const henka_scene_document* candidate_document)
+{
+    sandbox3d_scene_reload_context* context=user_data;
+    sandbox3d_state* state=context->state;
+    const char* root=henka_engine_get_user_data_base_path(context->engine);
+    if (!root || !state->physics.world || state->modeling_operator.active ||
+        state->transform_session.active || state->gizmo.drag.dragging ||
+        state->native_rig_drag_active || state->uv_drag.captured || state->paint_drag.captured ||
+        state->painting || state->modeling_selection.active || state->closed_authoring_document || sandbox3d_authoring_asset_controller_get_document(state->authoring_asset_controller))
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<henka_scene_document_get_object_count(candidate_document);++i)
+    {
+        henka_scene_document_object document_object;
+        henka_entity entity=HENKA_INVALID_ENTITY;
+        henka_result r=henka_scene_document_get_object_at(candidate_document,i,&document_object);
+        if (r!=HENKA_SUCCESS) return r;
+        if (document_object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH) continue;
+        r=sandbox3d_game_authoring_get_entity_for_document_id(authoring,document_object.id,&entity);
+        if (r!=HENKA_SUCCESS) return r;
+        sandbox3d_authoring_object* old=sandbox3d_find_authoring_object(state,entity);
+        if (!old || sandbox3d_authoring_object_has_preview(old) || context->native_count>=SANDBOX3D_MAX_AUTHORING_OBJECTS)
+            return HENKA_ERROR_INVALID_STATE;
+        size_t object_index=SANDBOX3D_MAX_AUTHORING_OBJECTS,physics_index=SANDBOX3D_MAX_AUTHORING_OBJECTS;
+        for (size_t j=0;j<SANDBOX3D_MAX_AUTHORING_OBJECTS;++j)
+        {
+            if (state->authoring_objects[j]==old) object_index=j;
+            if (state->physics.authoring_bindings[j].object==old) physics_index=j;
+        }
+        if (object_index==SANDBOX3D_MAX_AUTHORING_OBJECTS || physics_index==SANDBOX3D_MAX_AUTHORING_OBJECTS)
+            return HENKA_ERROR_INVALID_STATE;
+        const size_t slot=context->native_count++;
+        context->native[slot].previous=old;
+        context->native[slot].object_index=object_index;context->native[slot].physics_index=physics_index;
+        r=sandbox3d_native_reload_prepare_owner(context->engine,state->scene,candidate_scene,state->physics.world,
+            root,&document_object,state->physics.authoring_bindings[physics_index].body,
+            &context->native[slot],&context->boxes[slot]);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    /* Never leave an old document owner bound to replaced geometry. */
+    for (size_t i=0;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+    {
+        sandbox3d_authoring_object* old=state->authoring_objects[i];
+        if (!old) continue;
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object object;
+        if (sandbox3d_game_authoring_get_object_for_entity(authoring,sandbox3d_authoring_object_get_entity(old),&id,&object)!=HENKA_SUCCESS)
+            continue;
+        bool found=false;
+        for (size_t j=0;j<context->native_count;++j)
+            if (context->native[j].previous==old) {found=true;break;}
+        if (!found) return HENKA_ERROR_INVALID_STATE;
+    }
+    return henka_physics_world_validate_editor_box_checkpoints(state->physics.world,state->scene,candidate_scene,
+        context->boxes,context->native_count);
+}
+
+static bool sandbox3d_native_reload_retains_mesh(void* user_data,const henka_mesh* mesh)
+{
+    const sandbox3d_scene_reload_context* context=user_data;
+    for (size_t i=0;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+    {
+        const sandbox3d_authoring_object* object=context->state->authoring_objects[i];
+        if (!object || sandbox3d_authoring_object_get_previous_scene_mesh(object)!=mesh) continue;
+        bool replaced=false;
+        for (size_t j=0;j<context->native_count;++j)
+            if (context->native[j].previous==object) {replaced=true;break;}
+        if (!replaced) return true;
+    }
+    return false;
+}
+
+static henka_result sandbox3d_publish_native_reload(void* user_data,henka_scene* live_scene,henka_scene* retired_scene)
+{
+    sandbox3d_scene_reload_context* context=user_data;
+    sandbox3d_state* state=context->state;
+    /* Preflight every pointer before physics or owner mutation. If this
+     * rejects, the coordinator reverses its scene and document swaps. */
+    if (live_scene!=state->scene) return HENKA_ERROR_INVALID_STATE;
+    henka_result r=sandbox3d_native_reload_publish_owners(state->physics.world,live_scene,retired_scene,
+        context->native,context->boxes,context->native_count);
+    if (r!=HENKA_SUCCESS) return r;
+    /* Everything below is allocation-free ownership publication. Retire old
+     * native render meshes against the old scene, never the live scene. */
+    for (size_t i=0;i<context->native_count;++i)
+    {
+        sandbox3d_authoring_object* previous=context->native[i].previous;
+        sandbox3d_authoring_object* prepared=context->native[i].prepared;
+        const henka_entity entity=context->boxes[i].entity;
+        state->authoring_objects[context->native[i].object_index]=prepared;
+        state->physics.authoring_bindings[context->native[i].physics_index].object=prepared;
+        if (state->authoring_object==previous) state->authoring_object=prepared;
+        if (state->native_rig_object==previous) {state->native_rig_object=NULL;state->native_rig_initialized=false;}
+        if (state->native_authoring_material_entity==entity)
+        {
+            state->native_authoring_material_entity=HENKA_INVALID_ENTITY;
+            state->native_authoring_material_asset=NULL;
+        }
+        for (size_t j=0;j<SANDBOX3D_MAX_MATERIAL_EDITOR_BINDINGS;++j)
+            if (state->material_editor_bindings[j].valid && state->material_editor_bindings[j].entity==entity)
+                sandbox3d_destroy_material_editor_bindings(&state->material_editor_bindings[j],1U);
+        sandbox3d_authoring_object_destroy(previous);
+        context->native[i].previous=NULL;context->native[i].prepared=NULL;
+    }
+    context->native_count=0U;
+    state->native_authoring_component_pick_pending=false;state->native_authoring_component_pick_frame=0U;
+    state->native_authoring_hovered_component_id=0U;
+    state->project_ink=false;state->project_owner=HENKA_INVALID_ENTITY;state->project_revision=0U;
+    state->native_uv_numeric_initialized=false;state->native_clip_confirm_discard=false;
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_reload_scene_document_for_transition(
     void* user_data)
 {
@@ -31708,12 +31835,27 @@ static henka_result sandbox3d_reload_scene_document_for_transition(
     }
     henka_scene_document_destroy(saved);
     if (result!=HENKA_SUCCESS) return result;
+    /* A live unsaved authoring owner may need retirement even when the saved
+     * document's source is a primitive. Never let generic reload replace its
+     * render mesh while keeping its stale editable geometry. */
+    for (size_t i=0;!native && i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+    {
+        sandbox3d_authoring_object* object=state->authoring_objects[i];
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object current;
+        if (object && sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
+            sandbox3d_authoring_object_get_entity(object),&id,&current)==HENKA_SUCCESS)
+            native=true;
+    }
     if (!native) return sandbox3d_game_authoring_reload(state->game_authoring,root);
-    /* Terrain rollback owns the current world and history. Replacing that
-     * world inside its callback would invalidate its borrowed pointers. Keep
-     * the prior scene intact until the combined native/terrain reload closes. */
+    /* Terrain rollback owns this world and history. Publish native owners
+     * in place through the coordinator rather than replace those authorities. */
     if (state->terrain_world || state->terrain_edit_history)
-        return HENKA_ERROR_INVALID_STATE;
+    {
+        const sandbox3d_game_authoring_reload_hooks hooks={context,
+            sandbox3d_prepare_native_reload,sandbox3d_publish_native_reload,sandbox3d_discard_native_reload,sandbox3d_native_reload_retains_mesh};
+        return sandbox3d_game_authoring_reload_with_hooks(state->game_authoring,root,&hooks);
+    }
     char target[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     memcpy(target,relative,strlen(relative)+1U);
     henka_scene_document_id selected=HENKA_INVALID_SCENE_DOCUMENT_ID;
@@ -31868,7 +32010,7 @@ static henka_result sandbox3d_execute_scene_transition(
     char target_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES] = {0};
     henka_result result = HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_terrain_transition_reload_report terrain_reload_report = {0};
-    sandbox3d_scene_reload_context reload_context = {engine, state};
+    sandbox3d_scene_reload_context reload_context = {.engine=engine,.state=state};
     uint64_t terrain_hash_before = 0U;
     bool terrain_hash_before_valid = false;
 

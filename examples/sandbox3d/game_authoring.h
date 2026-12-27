@@ -371,6 +371,25 @@ henka_result sandbox3d_game_authoring_load(
 henka_result sandbox3d_game_authoring_reload(
     sandbox3d_game_authoring* authoring,
     const char* project_root);
+/* Extend the existing in-place reload transaction with an editor-owner
+ * candidate. prepare may only modify the isolated scene and owned staging
+ * state; discard runs on every failure after prepare is entered. publish
+ * runs after both scene/document swaps, before old meshes retire. It may
+ * reject only before mutating live external state; on rejection both swaps
+ * are reversed and discard retires its candidate. */
+typedef struct sandbox3d_game_authoring_reload_hooks
+{
+    void* user_data;
+    henka_result (*prepare)(void*,const sandbox3d_game_authoring*,henka_scene*,const henka_scene_document*);
+    henka_result (*publish)(void*,henka_scene*,henka_scene*);
+    void (*discard)(void*);
+    /* Optional: identify an old coordinator mesh still borrowed by a
+     * non-replaced editor owner even when it is not the visible scene mesh. */
+    bool (*retains_mesh)(void*,const henka_mesh*);
+} sandbox3d_game_authoring_reload_hooks;
+henka_result sandbox3d_game_authoring_reload_with_hooks(
+    sandbox3d_game_authoring* authoring,const char* project_root,
+    const sandbox3d_game_authoring_reload_hooks* hooks);
 henka_result sandbox3d_game_authoring_save_play_state(
     sandbox3d_game_authoring* authoring,
     const char* project_root);

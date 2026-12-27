@@ -2715,6 +2715,40 @@ void sandbox3d_authoring_object_unbind_physics(sandbox3d_authoring_object* objec
     }
 }
 
+const henka_mesh* sandbox3d_authoring_object_get_previous_scene_mesh(const sandbox3d_authoring_object* object)
+{
+    return object?object->previous_scene_mesh:NULL;
+}
+
+bool sandbox3d_authoring_object_can_retarget_scene(
+    const sandbox3d_authoring_object* object,const henka_scene* destination)
+{
+    henka_mesh* mesh=NULL;
+    return object && destination && !object->preview_active &&
+        henka_scene_get_entity_mesh(destination,object->entity,&mesh)==HENKA_SUCCESS &&
+        mesh==object->render_mesh;
+}
+
+void sandbox3d_authoring_object_retarget_scene_prevalidated(
+    sandbox3d_authoring_object* object,henka_scene* destination)
+{
+    if (object) object->scene=destination;
+}
+
+henka_result sandbox3d_authoring_object_prepare_existing_box_binding(
+    sandbox3d_authoring_object* object,henka_physics_world* world,
+    henka_physics_body_id body,const henka_scene* linked_scene)
+{
+    henka_physics_body_state state;
+    if (!object || !world || !linked_scene || object->physics_world ||
+        henka_physics_body_get_state(world,body,&state)!=HENKA_SUCCESS ||
+        state.linked_scene!=linked_scene || state.linked_entity!=object->entity ||
+        state.type!=HENKA_PHYSICS_BODY_STATIC || state.collider.shape!=HENKA_PHYSICS_SHAPE_BOX)
+        return HENKA_ERROR_INVALID_STATE;
+    object->physics_world=world;object->physics_body=body;
+    return HENKA_SUCCESS;
+}
+
 henka_entity sandbox3d_authoring_object_get_entity(const sandbox3d_authoring_object* object)
 {
     return object == NULL ? HENKA_INVALID_ENTITY : object->entity;
