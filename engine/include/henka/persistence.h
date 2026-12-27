@@ -28,6 +28,15 @@ henka_result henka_path_resolve(const char* base_path, const char* relative_path
  * the root and enforce any required symlink/reparse-point policy separately.
  */
 henka_result henka_path_resolve_confined(const char* base_path, const char* relative_path, char** out_path);
+/* Confined regular-file path for runtime asset I/O. Existing descendants of
+ * the caller-trusted root must be real directories, and the final file must
+ * be regular, not a symlink/reparse point. allow_missing supports new files
+ * and directories. This is a preflight on the current filesystem, not a
+ * sandbox against concurrent path replacement; the caller must own the root.
+ * On success returns a caller-owned normalized path, otherwise NULL. */
+henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
+    bool allow_missing, char** out_path);
+
 /* Preserves a filesystem root as the parent of its direct children. */
 henka_result henka_path_parent_directory(const char* path, char** out_parent_directory);
 /* Creates the parent directory tree when a path has one. */

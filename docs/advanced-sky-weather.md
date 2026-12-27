@@ -137,7 +137,7 @@ Create-only publication refuses an existing destination and requires same-filesy
 
 The optional headless importer accepts the exact header `id,ra_degrees,dec_degrees,magnitude`. Source coordinates must already use the J2000 mean equator/equinox and apparent magnitude; the importer does not convert arbitrary epochs or ICRS coordinates. It accepts an optional UTF-8 BOM, LF or CRLF line endings, decimal/exponent values, and an unterminated final record. It rejects quoting, embedded NUL, malformed or non-finite values, duplicate or invalid identifiers, out-of-range coordinates, and lines longer than 256 bytes. Input is limited to 65,536 records and sorted by unique identifier.
 
-Input and output paths are confined to the supplied trusted project root. By default the importer creates a new HSTR file and refuses to overwrite an existing destination. The `--replace` option explicitly requests atomic replacement. No external catalog is bundled; users remain responsible for source provenance and data-use rights.
+Input and output paths are relative to the supplied trusted project root. Existing descendant symlink/reparse points and nonregular files are rejected before runtime asset I/O; this preflight does not isolate the root against concurrent path replacement. By default the importer creates a new HSTR file and refuses to overwrite an existing destination. The `--replace` option explicitly requests atomic replacement. No external catalog is bundled; users remain responsible for source provenance and data-use rights.
 
 ## HDR catalog raster
 

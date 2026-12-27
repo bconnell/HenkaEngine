@@ -730,6 +730,63 @@ bool henka_persistence_ranges_overlap(const void* a, size_t n, const void* b, si
     return n && m && (x <= y ? y - x < n : x - y < m);
 }
 
+/* Inspect paths using the same native path encoding as runtime file I/O.
+ * The supplied root is trusted; only relative descendants are inspected.
+ * Keep the normalized string intact after each component check. */
+static henka_result henka_confined_file_check(char* path, size_t relative_length, bool allow_missing)
+{
+    const size_t length = strlen(path);
+    if (relative_length == 0U || relative_length > length)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = length - relative_length; i <= length; ++i)
+    {
+        if (path[i] != '/' && path[i] != '\0') continue;
+        const bool final = i == length;
+        const char saved = path[i];
+        bool missing = false, valid = false;
+        path[i] = '\0';
+#ifdef _WIN32
+        const DWORD attributes = GetFileAttributesA(path);
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+        {
+            const DWORD error = GetLastError();
+            missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        }
+        else
+        {
+            valid = (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) == 0U &&
+                ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) != final;
+        }
+#else
+        struct stat information;
+        if (lstat(path, &information) != 0)
+            missing = errno == ENOENT;
+        else
+            valid = final ? S_ISREG(information.st_mode) : S_ISDIR(information.st_mode);
+#endif
+        path[i] = saved;
+        if (!valid && !(allow_missing && missing))
+            return HENKA_ERROR_PLATFORM;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
+    bool allow_missing, char** out_path)
+{
+    if (!out_path) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_path = NULL;
+    if (!root || !*root || !relative || !*relative)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char* path = NULL;
+    henka_result r = henka_path_resolve_confined(root, relative, &path);
+    if (r == HENKA_SUCCESS)
+        r = henka_confined_file_check(path, strlen(relative), allow_missing);
+    if (r == HENKA_SUCCESS) *out_path = path;
+    else henka_free(path);
+    return r;
+}
+
 henka_result henka_persistence_read_confined_bytes(const char* root, const char* relative,
     void* bytes, size_t limit, size_t* out_size)
 {
@@ -737,7 +794,7 @@ henka_result henka_persistence_read_confined_bytes(const char* root, const char*
         henka_persistence_ranges_overlap(bytes, limit, out_size, sizeof(*out_size)))
         return HENKA_ERROR_INVALID_ARGUMENT;
     char* path = NULL;
-    henka_result r = henka_path_resolve_confined(root, relative, &path);
+    henka_result r = henka_path_resolve_confined_file(root, relative, false, &path);
     if (r != HENKA_SUCCESS) { henka_free(path); return r; }
     FILE* file = henka_persistence_open_file(path, "rb");
     henka_free(path);
@@ -760,7 +817,7 @@ henka_result henka_persistence_write_confined_asset(const char* root, const char
     bool owns = false;
     if (!root || !relative || !*relative || !suffix || !*suffix || !bytes || !capacity || !encode)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_result r = henka_path_resolve_confined(root, relative, &path);
+    henka_result r = henka_path_resolve_confined_file(root, relative, true, &path);
     if (r != HENKA_SUCCESS) goto cleanup;
     length = strlen(relative);
     suffix_length = strlen(suffix);
@@ -771,12 +828,14 @@ henka_result henka_persistence_write_confined_asset(const char* root, const char
     if (!relative_temp) { r = HENKA_ERROR_OUT_OF_MEMORY; goto cleanup; }
     memcpy(relative_temp, relative, length);
     memcpy(relative_temp + length, suffix, suffix_length + 1U);
-    r = henka_path_resolve_confined(root, relative_temp, &temporary);
+    r = henka_path_resolve_confined_file(root, relative_temp, true, &temporary);
     if (r != HENKA_SUCCESS) goto cleanup;
     r = encode(source, bytes, capacity, &size);
     if (r != HENKA_SUCCESS) goto cleanup;
     if (size > capacity) { r = HENKA_ERROR_INVALID_STATE; goto cleanup; }
     r = henka_path_ensure_parent_directory(path);
+    if (r == HENKA_SUCCESS) r = henka_confined_file_check(path, length, true);
+    if (r == HENKA_SUCCESS) r = henka_confined_file_check(temporary, total - 1U, true);
     if (r != HENKA_SUCCESS) goto cleanup;
     file = henka_persistence_open_file(temporary, "wbx");
     if (!file) { r = HENKA_ERROR_PLATFORM; goto cleanup; }

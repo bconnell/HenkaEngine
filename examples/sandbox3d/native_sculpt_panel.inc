@@ -160,7 +160,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 stroke->brush=dab;
                 stroke->armed=true;
                 stroke->active=false;
-                sandbox3d_set_status(state,false,"Select tool: drag on the triangle mesh. Release to preview.");
+                sandbox3d_set_status(state,false,"Select tool: drag for live preview. Release, then Apply or Cancel.");
                 return;
             }
             henka_authoring_sculpt_report report;

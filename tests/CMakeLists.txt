@@ -234,6 +234,22 @@ endif()
 henka_enable_project_warnings(henka_star_catalog_asset_tests)
 add_test(NAME henka_star_catalog_asset_tests COMMAND henka_star_catalog_asset_tests)
 
+add_executable(henka_confined_asset_paths_tests test_confined_asset_paths.c)
+target_link_libraries(henka_confined_asset_paths_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_confined_asset_paths_tests)
+set(confined_asset_importer_arg)
+if(TARGET henka_star_catalog_import)
+    set(confined_asset_importer_arg "-DIMPORTER=$<TARGET_FILE:henka_star_catalog_import>")
+endif()
+add_test(NAME henka_confined_asset_paths_tests
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPROBE=$<TARGET_FILE:henka_confined_asset_paths_tests>"
+        "-DROOT=${CMAKE_BINARY_DIR}"
+        ${confined_asset_importer_arg}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_confined_asset_paths.cmake")
+set_tests_properties(henka_confined_asset_paths_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: native symbolic link privilege unavailable")
+
+
 add_executable(henka_star_catalog_tests test_star_catalog.c)
 target_link_libraries(henka_star_catalog_tests PRIVATE henka_runtime)
 if(NOT MSVC)

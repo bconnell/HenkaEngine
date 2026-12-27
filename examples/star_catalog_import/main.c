@@ -36,7 +36,7 @@ int main(int argc,char** argv)
     henka_star_catalog_entry* entries=NULL;
     void* scratch=NULL;
     size_t count=0,line=0,size=0;
-    henka_result r=henka_path_resolve_confined(argv[1],argv[2],&path);
+    henka_result r=henka_path_resolve_confined_file(argv[1],argv[2],false,&path);
     if (r!=HENKA_SUCCESS) goto cleanup;
     file=open_input(path);
     if (!file) {r=HENKA_ERROR_PLATFORM;goto cleanup;}
