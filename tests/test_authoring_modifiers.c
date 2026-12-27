@@ -535,8 +535,86 @@ static bool test_recipe_edits(void)
     return true;
 }
 
+/* A square with a discontinuous UV chart along its only long edge.
+ * The split has a single geometric midpoint but two independent corner UVs. */
+static bool test_refine_shared_seam(void)
+{
+    const henka_vec3 p[]={{0,0,0},{1,0,0},{1,1,0},{0,1,0}};
+    const henka_authoring_modifier op={.type=HENKA_AUTHORING_MODIFIER_REFINE,
+        .enabled=true,.amount=1.0f};
+    for (unsigned shortage=0;shortage<4;++shortage)
+    {
+        const henka_authoring_mesh_desc d={5U-(shortage==1),8U-(shortage==2),4U-(shortage==3),3};
+        henka_authoring_mesh *source=NULL,*out=NULL;
+        CHECK(henka_authoring_mesh_create(&d,&source)==HENKA_SUCCESS);
+        henka_authoring_vertex_id v[4];
+        for (size_t i=0;i<4;++i)
+            CHECK(henka_authoring_mesh_add_vertex(source,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+        henka_authoring_face_id a,b;
+        const henka_authoring_vertex_id first[]={v[0],v[1],v[2]},second[]={v[0],v[2],v[3]};
+        CHECK(henka_authoring_mesh_add_face(source,first,3,3,false,&a)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_add_face(source,second,3,5,true,&b)==HENKA_SUCCESS);
+        for (size_t i=0;i<3;++i)
+        {
+            const henka_vec3 pos=henka_authoring_mesh_get_vertex(source,second[i])->position;
+            CHECK(henka_authoring_mesh_set_face_corner_uv(source,b,i,(henka_vec2){pos.x+2,pos.y})==HENKA_SUCCESS);
+        }
+        const henka_authoring_edge_id diagonal=henka_authoring_mesh_get_face(source,a)->edges[2];
+        CHECK(henka_authoring_mesh_set_edge_hard(source,diagonal,true)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_set_edge_seam(source,diagonal,true)==HENKA_SUCCESS);
+        henka_authoring_modifier_report report={0};
+        report.applied=1;
+        const henka_result result=henka_authoring_modifier_stack_evaluate(source,&op,1,&out,&report);
+        CHECK(check_surface(source,4,5,2,4));
+        CHECK(henka_authoring_mesh_get_face(source,b)->uvs[0].x==2);
+        CHECK(henka_authoring_mesh_get_edge(source,diagonal)->hard);
+        if (shortage)
+        {
+            CHECK(result==HENKA_ERROR_LIMIT && !out && !report.applied);
+            henka_authoring_mesh_destroy(source);
+            continue;
+        }
+        CHECK(result==HENKA_SUCCESS && report.applied==1 && check_surface(out,5,8,4,4));
+        henka_authoring_vertex_id mid=HENKA_AUTHORING_INVALID_ID;
+        unsigned sides[2]={0},marked=0;
+        for (size_t i=0;i<4;++i)
+        {
+            henka_authoring_face_id id;
+            CHECK(henka_authoring_mesh_get_face_id_at(out,i,&id)==HENKA_SUCCESS);
+            const henka_authoring_face* f=henka_authoring_mesh_get_face(out,id);
+            CHECK(f && f->corner_count==3 && f->material_region==(f->smooth?5U:3U));
+            for (size_t k=0;k<3;++k)
+            {
+                const henka_vec3 q=henka_authoring_mesh_get_vertex(out,f->vertices[k])->position;
+                CHECK(f->uvs[k].x==q.x+(f->smooth?2.0f:0.0f) && f->uvs[k].y==q.y);
+                if (q.x==0.5f && q.y==0.5f)
+                {
+                    if (mid==HENKA_AUTHORING_INVALID_ID) mid=f->vertices[k];
+                    CHECK(mid==f->vertices[k]);
+                    ++sides[f->smooth?1:0];
+                }
+            }
+        }
+        CHECK(sides[0]==2 && sides[1]==2);
+        for (size_t i=0;i<8;++i)
+        {
+            henka_authoring_edge_id id;
+            CHECK(henka_authoring_mesh_get_edge_id_at(out,i,&id)==HENKA_SUCCESS);
+            const henka_authoring_edge* e=henka_authoring_mesh_get_edge(out,id);
+            CHECK(e->hard==e->seam);
+            if (!e->seam) continue;
+            CHECK(e->face_count==2 && (e->vertices[0]==mid || e->vertices[1]==mid));
+            ++marked;
+        }
+        CHECK(marked==2);
+        henka_authoring_mesh_destroy(out);
+        henka_authoring_mesh_destroy(source);
+    }
+    return true;
+}
+
 int main(void)
 {
-    return test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
+    return test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

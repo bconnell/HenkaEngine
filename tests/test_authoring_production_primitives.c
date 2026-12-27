@@ -124,6 +124,25 @@ static bool test_binary_exports(void)
         CHECK(dot==1 && length2==1 && triangle[48]==0 && triangle[49]==0);
     }
     CHECK(henka_authoring_mesh_get_counts(mesh).faces==6);
+    /* Carry marks and an independent chart through the editable format
+     * before inspecting the external records. */
+    henka_authoring_face_id chart;
+    CHECK(henka_authoring_mesh_get_face_id_at(mesh,0,&chart)==HENKA_SUCCESS);
+    const henka_authoring_face* original=henka_authoring_mesh_get_face(mesh,chart);
+    const henka_authoring_edge_id seam=original->edges[0],hard=original->edges[1];
+    CHECK(henka_authoring_mesh_set_edge_seam(mesh,seam,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_edge_hard(mesh,hard,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,chart,0,(henka_vec2){-0.125f,1.25f})==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_face_smoothing(mesh,chart,true)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_save_file(mesh,path)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(mesh);
+    mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_load_file(mesh,path)==HENKA_SUCCESS);
+    const henka_authoring_face* reloaded=henka_authoring_mesh_get_face(mesh,chart);
+    CHECK(reloaded && reloaded->smooth && reloaded->uvs[0].x==-0.125f && reloaded->uvs[0].y==1.25f);
+    CHECK(reloaded->edges[0]==seam && reloaded->edges[1]==hard);
+    CHECK(henka_authoring_mesh_get_edge(mesh,seam)->seam && henka_authoring_mesh_get_edge(mesh,hard)->hard);
     CHECK(henka_authoring_mesh_save_ply(mesh,path)==HENKA_SUCCESS);
     file=export_test_open(path,"rb");
     CHECK(file);
@@ -138,6 +157,25 @@ static bool test_binary_exports(void)
     CHECK(end);
     const size_t start=(size_t)(end-header)+11U;
     CHECK(size==start+8*12+6*61+12*10);
+    henka_authoring_vertex_id vertices[8];
+    for (size_t i=0;i<8;++i)
+    {
+        CHECK(henka_authoring_mesh_get_vertex_id_at(mesh,i,&vertices[i])==HENKA_SUCCESS);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(mesh,vertices[i])->position;
+        const unsigned char* record=bytes+start+12*i;
+        CHECK(export_float(record)==p.x && export_float(record+4)==p.y && export_float(record+8)==p.z);
+    }
+    for (size_t i=0;i<12;++i)
+    {
+        const unsigned char* record=bytes+start+96+6*61+10*i;
+        const uint32_t x=export_u32(record),y=export_u32(record+4);
+        CHECK(x<8 && y<8 && x!=y);
+        henka_authoring_edge_id edge;
+        CHECK(henka_authoring_mesh_get_edge_id_at(mesh,i,&edge)==HENKA_SUCCESS);
+        const henka_authoring_edge* e=henka_authoring_mesh_get_edge(mesh,edge);
+        CHECK(e && e->vertices[0]==vertices[x] && e->vertices[1]==vertices[y]);
+        CHECK(record[8]==(edge==hard) && record[9]==(edge==seam));
+    }
     for (size_t i=0;i<6;++i)
     {
         const unsigned char* f=bytes+start+96+61*i;
@@ -145,9 +183,11 @@ static bool test_binary_exports(void)
         henka_authoring_face_id id;
         CHECK(henka_authoring_mesh_get_face_id_at(mesh,i,&id)==HENKA_SUCCESS);
         const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        CHECK(export_u32(f+56)==face->material_region && f[60]==(id==chart));
         for (size_t j=0;j<4;++j)
         {
             CHECK(export_u32(f+4+j*4)<8);
+            CHECK(vertices[export_u32(f+4+j*4)]==face->vertices[j]);
             CHECK(export_float(f+24+j*8)==face->uvs[j].x);
             CHECK(export_float(f+28+j*8)==face->uvs[j].y);
         }
