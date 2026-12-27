@@ -6,7 +6,7 @@ $py = [double]$panel.Groups['y'].Value
 $pw = [double]$panel.Groups['width'].Value
 $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
-$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+)\r?$'
+$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)\r?$'
 
 # Read only the most recent complete layouts. Grow the window if even one
 # submitted frame spans the initial read buffer. Never truncate the evidence log.
@@ -67,6 +67,7 @@ function Read-ModelFrame([long]$After = -1) {
                     Owned=[int]$m.Groups[11].Value;Applied=$m.Groups[12].Value
                     Bones=[int]$m.Groups[13].Value;Bound=[int]$m.Groups[14].Value
                     Slot=[long]$m.Groups[15].Value;Slots=[long]$m.Groups[16].Value;KeyCount=[long]$m.Groups[17].Value
+                    Coverage=[int]$m.Groups[18].Value;Layers=[long]$m.Groups[19].Value;Layer=[long]$m.Groups[20].Value
                     Controls=$controls;Line=$m.Value}
             }
         }
@@ -303,6 +304,15 @@ foreach ($kind in @('corner','edge')) {
 $null = Invoke-ModelControl uv_atlas_component_mode
 Write-Host '[pass] Atlas drag guide, isolation, release, cancellation and component modes.'
 $null = Invoke-ModelControl uv_paint_mode
+$null = Invoke-ModelControl uv_larger
+$diskCanvas = Find-ModelControl atlas_canvas
+if ($diskCanvas.Coverage -ne 0) { throw 'Expected a clean paint fixture.' }
+$diskRect = $diskCanvas.Controls['atlas_canvas']
+Send-HenkaAutomationClick -EventPath $automationInputPath -X $diskRect.X -Y $diskRect.Y
+$disk = Read-ModelFrame -After (Read-ModelFrame).Frame
+if ($disk.Coverage -ne 5) { throw 'Radius one should paint exactly five texels.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $diskCanvas.Paint) { throw 'Brush footprint undo failed.' }
+$null = Invoke-ModelControl uv_radius_reset
 $canvas = Find-ModelControl atlas_canvas
 $tile = $canvas.Controls['atlas_canvas']
 Send-HenkaAutomationUiDrag -EventPath $automationInputPath -StartX ($tile.X-$tile.W/4) -StartY ($tile.Y-$tile.H/4) -EndX ($tile.X+$tile.W/4) -EndY ($tile.Y+$tile.H/4) -EditorScalePercent 100
@@ -330,11 +340,13 @@ $layerRect = $layerCanvas.Controls['atlas_canvas']
 Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
 $overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
-if ((Invoke-ModelControl uv_layer_duplicate).Paint -ne $overlay.Paint) { throw 'Duplicate changed the composite.' }
+$copyFrame = Invoke-ModelControl uv_layer_duplicate
+if ($copyFrame.Layers -ne 3 -or $copyFrame.Layer -ne 2 -or $copyFrame.Paint -ne $overlay.Paint) { throw 'Duplicate changed the composite.' }
 if ((Invoke-ModelControl uv_layer_hide).Paint -ne $overlay.Paint) { throw 'Copy replaced the original.' }
 $null = Invoke-ModelControl uv_undo
 $null = Invoke-ModelControl uv_undo
-if ((Invoke-ModelControl uv_layer_merge).Paint -ne $overlay.Paint) { throw 'Merge changed the composite.' }
+$mergeFrame = Invoke-ModelControl uv_layer_merge
+if ($mergeFrame.Layers -ne 1 -or $mergeFrame.Layer -ne 0 -or $mergeFrame.Paint -ne $overlay.Paint) { throw 'Merge changed the composite.' }
 if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Merge undo changed the composite.' }
 if (!$overlay.Owned) {
     $ownedFrame = Invoke-ModelControl authoring_own_material
@@ -409,7 +421,7 @@ $changed = Invoke-ModelControl authoring_undo
 if ($changed.Source -eq $stroke.View) { throw 'No difference before reload.' }
 $restored = Invoke-ModelControl authoring_reload_project_footer
 Assert-ModelSource $restored $stroke.View
-if ($restored.Paint -ne $painted.Paint) { throw 'Texture was not restored.' }
+if ($restored.Layers -ne 2 -or $restored.Layer -ne 1 -or $restored.Paint -ne $painted.Paint) { throw 'Texture was not restored.' }
 if (!$restored.Owned -or $restored.Applied -ne $overlay.Paint) { throw 'Saved material overlay was not restored independently.' }
 Save-ModelFrame 'reload'
 Write-Host '[pass] HAMS export, PLY and STL parity, modeling project reload.'
