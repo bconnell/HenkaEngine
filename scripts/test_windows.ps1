@@ -228,32 +228,7 @@ $testStopwatch.Stop()
 if ($env:GITHUB_ACTIONS -eq 'true') {
     $lastLog = Join-Path $buildRoot 'Testing\Temporary\LastTest.log'
     if (Test-Path -LiteralPath $lastLog -PathType Leaf) {
-        Select-String -LiteralPath $lastLog -Pattern '^HENKA_MODEL_SAMPLE [a-z0-9_=. ]+ = $testStopwatch.Elapsed.TotalSeconds
-
-$totalStopwatch.Stop()
-Write-Host ("VALIDATION_TIMING_SECONDS configure={0:N3} build={1:N3} test={2:N3} total={3:N3}" -f `
-    $configureSeconds, $buildSeconds, $testSeconds, $totalStopwatch.Elapsed.TotalSeconds)
-
-$buildStateLock = Enter-HenkaBuildStateLock
-try {
-    $executablePath = $validationPlan.Artifact.Path
-    Invoke-HenkaNative `
-        -FilePath "powershell.exe" `
-        -Arguments @(
-            "-NoProfile",
-            "-File", $provenanceScript,
-            "-RepoRoot", $repoRoot,
-            "-BuildRoot", $buildRoot,
-            "-Configuration", $Configuration,
-            "-ExecutablePath", $executablePath,
-            "-CMakePath", $cmake) `
-        -WorkingDirectory $repoRoot `
-        -Label "Record build provenance" `
-        -TimeoutMilliseconds $commandTimeoutMilliseconds
-} finally {
-    Exit-HenkaBuildStateLock -Lock $buildStateLock
-}
- |
+        Select-String -LiteralPath $lastLog -Pattern '^HENKA_MODEL_SAMPLE [a-z0-9_=. ]+$' |
             ForEach-Object { Write-Host $_.Line }
     }
 }
