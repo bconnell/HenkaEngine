@@ -74,6 +74,32 @@ int main(void)
         goto cleanup;
     }
 
+    {
+        henka_entity helper=henka_scene_create_entity_named(scene,"Editor-only helper");
+        henka_entity enumerated=HENKA_INVALID_ENTITY;
+        henka_scene_document_object record={0};
+        const size_t authored=sandbox3d_game_authoring_get_object_count(authoring);
+        bool saw_parent=false,saw_child=false;
+        if (helper==HENKA_INVALID_ENTITY ||
+            henka_scene_set_entity_flags(scene,helper,HENKA_SCENE_ENTITY_FLAG_HELPER)!=HENKA_SUCCESS ||
+            authored!=2U || sandbox3d_game_authoring_has_authored_camera(authoring))
+            goto cleanup;
+        for (size_t i=0;i<authored;++i)
+        {
+            if (sandbox3d_game_authoring_get_object_at(authoring,i,&enumerated,&record)!=HENKA_SUCCESS ||
+                enumerated==helper)
+                goto cleanup;
+            if (enumerated==parent && record.id==parent_id) saw_parent=true;
+            if (enumerated==child && record.id==child_id) saw_child=true;
+        }
+        const henka_scene_document_id previous=record.id;
+        if (!saw_parent || !saw_child ||
+            sandbox3d_game_authoring_get_object_at(authoring,authored,&enumerated,&record)==HENKA_SUCCESS ||
+            enumerated!=HENKA_INVALID_ENTITY || record.id!=previous)
+            goto cleanup;
+        henka_scene_destroy_entity(scene,helper);
+    }
+
     if (sandbox3d_game_authoring_register_entity(
             authoring, parent, &duplicate_parent_id) != HENKA_SUCCESS ||
         duplicate_parent_id != parent_id ||

@@ -7,7 +7,7 @@ static bool sandbox3d_authoring_asset_commands_is_primitive_action(
     sandbox3d_authoring_asset_ui_action action)
 {
     return action >= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_BOX &&
-        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS;
+        action <= SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL;
 }
 
 henka_result sandbox3d_authoring_asset_commands_get_manifest_path(
@@ -152,6 +152,13 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
         request.primitive.width = 3.2f;
         request.primitive.segments = 8U;
         request.primitive.subdivisions = 7U;
+    }
+    else if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL)
+    {
+        request.primitive.width = 0.32f;
+        request.primitive.radius = 0.25f;
+        request.primitive.height = 0.4f;
+        request.primitive.minor_radius = 0.02f;
     }
     else if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS)
     {

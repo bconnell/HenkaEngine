@@ -17,9 +17,6 @@
 #define SANDBOX3D_SCRIPT_EDITOR_HEADER_HEIGHT 22.0f
 #define SANDBOX3D_SCRIPT_EDITOR_LINE_HEIGHT 15.0f
 #define SANDBOX3D_SCRIPT_EDITOR_TEXT_SCALE 0.72f
-#define SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES 4U
-#define SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES \
-    (HENKA_HKS_MAX_TOKENS * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
 #define SANDBOX3D_SCRIPT_EDITOR_MAX_LINE_SEGMENTS \
     (SANDBOX3D_SCRIPT_EDITOR_MAX_LINE_BYTES * 2U + 1U)
 
@@ -442,106 +439,6 @@ static henka_result sandbox3d_script_editor_draw_tokenized_line(
     return HENKA_SUCCESS;
 }
 
-static size_t sandbox3d_script_editor_previous_boundary(
-    const char* source,
-    size_t offset)
-{
-    if (source == NULL || offset == 0U)
-    {
-        return offset;
-    }
-    --offset;
-    while (offset > 0U &&
-        ((unsigned char)source[offset] & 0xC0U) == 0x80U)
-    {
-        --offset;
-    }
-    return offset;
-}
-
-static size_t sandbox3d_script_editor_indent_replacement(
-    const henka_hks_token* tokens,
-    size_t token_count,
-    size_t source_offset,
-    uint32_t source_line,
-    char* out_replacement,
-    size_t replacement_capacity)
-{
-    uint32_t indent_level = 0U;
-    size_t indent_spaces;
-    size_t index;
-
-    if (out_replacement == NULL || replacement_capacity == 0U)
-    {
-        return 0U;
-    }
-    out_replacement[0] = '\0';
-    if (henka_hks_token_stream_get_indent_level(
-            tokens,
-            token_count,
-            source_offset,
-            source_line,
-            &indent_level) != HENKA_SUCCESS ||
-        indent_level > SIZE_MAX / SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
-    {
-        return 0U;
-    }
-    indent_spaces = (size_t)indent_level * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES;
-    if (indent_spaces > SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES ||
-        indent_spaces + 1U > replacement_capacity)
-    {
-        return 0U;
-    }
-    out_replacement[0] = '\n';
-    for (index = 0U; index < indent_spaces; ++index)
-    {
-        out_replacement[index + 1U] = ' ';
-    }
-    out_replacement[indent_spaces + 1U] = '\0';
-    return indent_spaces + 1U;
-}
-
-static size_t sandbox3d_script_editor_lua_indent_replacement(
-    const char* source,
-    size_t source_size,
-    const henka_lua_token* tokens,
-    size_t token_count,
-    size_t source_offset,
-    uint32_t source_line,
-    char* out_replacement,
-    size_t replacement_capacity)
-{
-    uint32_t indent_level = 0U;
-    size_t indent_spaces;
-    size_t index;
-    if (out_replacement == NULL || replacement_capacity == 0U ||
-        henka_lua_token_stream_get_indent_level(
-            source,
-            source_size,
-            tokens,
-            token_count,
-            source_offset,
-            source_line,
-            &indent_level) != HENKA_SUCCESS ||
-        indent_level > SIZE_MAX / SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
-    {
-        return 0U;
-    }
-    indent_spaces = (size_t)indent_level * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES;
-    if (indent_spaces > SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES ||
-        indent_spaces + 1U > replacement_capacity)
-    {
-        return 0U;
-    }
-    out_replacement[0] = '\n';
-    for (index = 0U; index < indent_spaces; ++index)
-    {
-        out_replacement[index + 1U] = ' ';
-    }
-    out_replacement[indent_spaces + 1U] = '\0';
-    return indent_spaces + 1U;
-}
-
 static henka_result sandbox3d_script_editor_draw_caret(
     henka_ui_context* ui,
     henka_ui_rect bounds,
@@ -619,7 +516,10 @@ henka_result sandbox3d_script_editor_draw_preview(
     henka_ui_rect code_bounds;
     henka_vec2 mouse_position;
     char status_text[128];
-    char diagnostic_text[192];
+    /* Include the entire bounded backend diagnostic and the largest
+     * possible uint32 line/column prefix, including the terminator. */
+    char diagnostic_text[HENKA_SCRIPT_SOURCE_MAX_DIAGNOSTIC_BYTES +
+        sizeof("Line 4294967295, column 4294967295: ") - 1U];
     size_t text_input_size = 0U;
     const char* text_input;
     henka_result result = HENKA_SUCCESS;
@@ -633,7 +533,6 @@ henka_result sandbox3d_script_editor_draw_preview(
     bool reload_clicked;
     henka_result reload_result = HENKA_SUCCESS;
     henka_script_source_diagnostic reload_diagnostic;
-    char indent_replacement[SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES + 2U];
     sandbox3d_script_editor_model* model;
     henka_script_language active_language;
     bool source_switch_blocked = false;
@@ -723,31 +622,6 @@ henka_result sandbox3d_script_editor_draw_preview(
         return result;
     }
     active_language = sandbox3d_script_editor_model_get_language(model);
-    presentation_tokens = (sandbox3d_script_editor_token_span*)henka_calloc(
-        HENKA_HKS_MAX_TOKENS,
-        sizeof(*presentation_tokens));
-    if (active_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
-    {
-        hks_tokens = (henka_hks_token*)henka_calloc(
-            HENKA_HKS_MAX_TOKENS,
-            sizeof(*hks_tokens));
-    }
-    else if (active_language == HENKA_SCRIPT_LANGUAGE_LUA)
-    {
-        lua_tokens = (henka_lua_token*)henka_calloc(
-            HENKA_LUA_MAX_TOKENS,
-            sizeof(*lua_tokens));
-    }
-    tokenized = sandbox3d_script_editor_tokenize(
-        active_language,
-        source,
-        source_size,
-        hks_tokens,
-        lua_tokens,
-        presentation_tokens,
-        &token_count,
-        &diagnostic,
-        &lua_diagnostic);
     code_bounds = sandbox3d_script_editor_get_code_bounds(bounds);
     mouse_position = henka_ui_get_mouse_position(ui);
     result = henka_ui_custom_interaction(
@@ -817,42 +691,7 @@ henka_result sandbox3d_script_editor_draw_preview(
         }
         if (henka_input_was_key_pressed(engine, HENKA_KEY_ENTER))
         {
-            size_t replacement_size = 0U;
-            if (tokenized)
-            {
-                if (active_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
-                {
-                    replacement_size = sandbox3d_script_editor_indent_replacement(
-                        hks_tokens,
-                        token_count,
-                        sandbox3d_script_editor_model_get_caret_offset(model),
-                        (uint32_t)sandbox3d_script_editor_model_get_caret_line(model) + 1U,
-                        indent_replacement,
-                        sizeof(indent_replacement));
-                }
-                else
-                {
-                    replacement_size = sandbox3d_script_editor_lua_indent_replacement(
-                        source,
-                        source_size,
-                        lua_tokens,
-                        token_count,
-                        sandbox3d_script_editor_model_get_caret_offset(model),
-                        (uint32_t)sandbox3d_script_editor_model_get_caret_line(model) + 1U,
-                        indent_replacement,
-                        sizeof(indent_replacement));
-                }
-            }
-            if (replacement_size == 0U)
-            {
-                indent_replacement[0] = '\n';
-                indent_replacement[1] = '\0';
-                replacement_size = 1U;
-            }
-            (void)sandbox3d_script_editor_model_replace_selection(
-                model,
-                indent_replacement,
-                replacement_size);
+            (void)sandbox3d_script_editor_model_insert_newline(model);
             henka_input_consume_key_press(engine, HENKA_KEY_ENTER);
         }
         else if (henka_input_was_key_pressed(engine, HENKA_KEY_TAB))
@@ -863,17 +702,7 @@ henka_result sandbox3d_script_editor_draw_preview(
         }
         else if (henka_input_was_key_pressed(engine, HENKA_KEY_BACKSPACE))
         {
-            const size_t caret =
-                sandbox3d_script_editor_model_get_caret_offset(model);
-            if (caret > 0U)
-            {
-                const size_t previous =
-                    sandbox3d_script_editor_previous_boundary(source, caret);
-                (void)sandbox3d_script_editor_model_set_selection(
-                    model, previous, caret);
-                (void)sandbox3d_script_editor_model_replace_selection(
-                    model, NULL, 0U);
-            }
+            (void)sandbox3d_script_editor_model_backspace(model);
             henka_input_consume_key_press(engine, HENKA_KEY_BACKSPACE);
         }
         else if (henka_input_was_key_pressed(engine, HENKA_KEY_UP))
@@ -1045,6 +874,21 @@ henka_result sandbox3d_script_editor_draw_preview(
             validation_result == HENKA_SUCCESS && reload_result == HENKA_SUCCESS
                 ? HENKA_UI_COLOR_SUCCESS
                 : HENKA_UI_COLOR_WARNING);
+    presentation_tokens = (sandbox3d_script_editor_token_span*)henka_calloc(
+        active_language == HENKA_SCRIPT_LANGUAGE_LUA ? HENKA_LUA_MAX_TOKENS : HENKA_HKS_MAX_TOKENS,
+        sizeof(*presentation_tokens));
+    if (active_language == HENKA_SCRIPT_LANGUAGE_HENKASCRIPT)
+    {
+        hks_tokens = (henka_hks_token*)henka_calloc(
+            HENKA_HKS_MAX_TOKENS,
+            sizeof(*hks_tokens));
+    }
+    else if (active_language == HENKA_SCRIPT_LANGUAGE_LUA)
+    {
+        lua_tokens = (henka_lua_token*)henka_calloc(
+            HENKA_LUA_MAX_TOKENS,
+            sizeof(*lua_tokens));
+    }
     tokenized = sandbox3d_script_editor_tokenize(
         active_language,
         source,

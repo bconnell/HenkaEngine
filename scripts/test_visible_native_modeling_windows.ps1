@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$ExecutablePath = "",
-    [string]$OutputDirectory = ""
+    [string]$OutputDirectory = "",
+    [switch]$FocusedModeling
 )
 
 Set-StrictMode -Version Latest
@@ -43,6 +44,8 @@ $assetName = "VisibleModel_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12)
 $expectedQuadSphereFaceId = 394
 $capturedProcess = $null
 $validationPassed = $false
+$priorExport = $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR
+$priorObservation = $env:HENKA_MODELING_OBSERVE
 $previousAutomationOwned = $env:HENKA_AUTOMATION_INPUT_OWNED
 $previousAutomationFile = $env:HENKA_AUTOMATION_INPUT_FILE
 $previousAutomationDiagnostics = $env:HENKA_AUTOMATION_DIAGNOSTICS
@@ -347,6 +350,7 @@ function Save-ProbeWindowScreenshot {
     $escapedLabel = [Regex]::Escape($label)
     $requestPattern = "(?m)^HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested sequence=(?<sequence>\d+) label=$escapedLabel\s*$"
     $logBefore = Read-SharedLogText -Path $stdoutPath
+    [string]$stderrBefore = Read-SharedLogText -Path $stderrPath
     $requestCountBefore = [Regex]::Matches($logBefore, $requestPattern).Count
     if (Test-Path -LiteralPath $automationCaptureRequestPath -PathType Leaf) {
         throw "A previous product framebuffer request is still pending."
@@ -354,6 +358,8 @@ function Save-ProbeWindowScreenshot {
 
     $temporaryRequestPath = $automationCaptureRequestPath + ".tmp"
     $framePath = $null
+    $candidateFramePath = $null
+    $lastCaptureReadError = $null
     $image = $null
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     try {
@@ -400,6 +406,7 @@ function Save-ProbeWindowScreenshot {
                         if ($_.Exception.Message -like "The product framebuffer capture is blank*") {
                             throw
                         }
+                        $lastCaptureReadError = $_.Exception.Message
                         if ($null -ne $image) {
                             $image.Dispose()
                             $image = $null
@@ -419,10 +426,29 @@ function Save-ProbeWindowScreenshot {
             Start-Sleep -Milliseconds 100
         }
         if ($null -eq $framePath) {
-            $stderrText = Read-SharedLogText -Path $stderrPath
+            [string]$stderrText = Read-SharedLogText -Path $stderrPath
+            [string]$stdoutText = Read-SharedLogText -Path $stdoutPath
+            $newStderr = if ($stderrText.StartsWith($stderrBefore, [StringComparison]::Ordinal)) {
+                $stderrText.Substring($stderrBefore.Length)
+            } else { $stderrText }
+            $newStdout = if ($stdoutText.StartsWith($logBefore, [StringComparison]::Ordinal)) {
+                $stdoutText.Substring($logBefore.Length)
+            } else { $stdoutText }
+            $newDiagnostics = $newStdout + [Environment]::NewLine + $newStderr
             $failure = [Regex]::Match(
-                $stderrText,
-                'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=request_failed[^\r\n]*')
+                $newDiagnostics,
+                '(?:HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=request_failed|application-owned frame capture (?:failed|rejected|could not allocate))[^\r\n]*')
+            $requested = [Regex]::Matches($stdoutText, $requestPattern).Count -gt $requestCountBefore
+            $requestPending = Test-Path -LiteralPath $automationCaptureRequestPath -PathType Leaf
+            $captureBytes = 0
+            if ($null -ne $candidateFramePath -and (Test-Path -LiteralPath $candidateFramePath -PathType Leaf)) {
+                $captureBytes = (Get-Item -LiteralPath $candidateFramePath).Length
+            }
+            Write-Output "[diagnostic] Frame capture '$label': requested=$requested request_pending=$requestPending capture_bytes=$captureBytes last_decode_error=$lastCaptureReadError"
+            $recentFrameDiagnostics = @($newDiagnostics -split '\r?\n' |
+                Where-Object { $_ -match 'HENKA_AUTOMATION_DIAGNOSTIC (frame seq=|app_frame_capture)|application-owned frame capture|renderer end frame failed' } |
+                Select-Object -Last 12)
+            foreach ($line in $recentFrameDiagnostics) { Write-Output "  $line" }
             if ($failure.Success) {
                 throw "The product-owned framebuffer capture failed: $($failure.Value)"
             }
@@ -937,6 +963,10 @@ try {
     New-Item -ItemType File -Path $automationInputPath -Force | Out-Null
     $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $automationCaptureDirectory
 
+    if ($FocusedModeling) {
+        $env:HENKA_MODELING_OBSERVE = "1"
+        $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR = $runtimeDirectory
+    }
     $env:HENKA_AUTOMATION_INPUT_OWNED = "1"
     $env:HENKA_AUTOMATION_INPUT_FILE = $automationInputPath
     $env:HENKA_AUTOMATION_DIAGNOSTICS = "1"
@@ -1343,8 +1373,9 @@ try {
     # Start with one Quad Sphere so the visible workflow proves the generic
     # all-quad primitive path. All subsequent changes are normal editor actions
     # against the selected component source, not fixture construction.
+    $primitiveControl = if ($FocusedModeling) { "add_cube" } else { "quad_sphere" }
     $quadSphereTarget = Get-SceneObjectsControlTarget `
-        -Path $stdoutPath -Id "quad_sphere" -ExpectedAssetOpen $true `
+        -Path $stdoutPath -Id $primitiveControl -ExpectedAssetOpen $true `
         -AfterLogIndex $assetCreationTransition.LogIndex `
         -StateWaitTimeoutMilliseconds 5000 `
         -SceneObjects $sceneObjectsPanel `
@@ -1420,6 +1451,13 @@ try {
     Start-Sleep -Milliseconds 450
     $initialPickX = [double]($viewportX + $viewportWidth * 0.5)
     $initialPickY = [double]($viewportY + $viewportHeight * 0.5)
+
+    if ($FocusedModeling) {
+        . (Join-Path $PSScriptRoot "henka_modeling_acceptance.ps1")
+        $validationPassed = $true
+        Write-Output "[pass] Focused modeling evidence retained in $runtimeDirectory"
+        return
+    }
 
     # A completed product layout is the only authority for topology buttons.
     # The row may move or disappear without a wheel event after Smooth Apply.
@@ -2747,6 +2785,16 @@ try {
     $validationPassed = $true
 }
 finally {
+    if ($null -eq $priorExport) {
+        Remove-Item Env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR -ErrorAction SilentlyContinue
+    } else {
+        $env:HENKA_SANDBOX_AUTHORING_EXPORT_DIR = $priorExport
+    }
+    if ($null -eq $priorObservation) {
+        Remove-Item Env:HENKA_MODELING_OBSERVE -ErrorAction SilentlyContinue
+    } else {
+        $env:HENKA_MODELING_OBSERVE = $priorObservation
+    }
     if ($null -eq $previousAutomationOwned) {
         Remove-Item Env:HENKA_AUTOMATION_INPUT_OWNED -ErrorAction SilentlyContinue
     }
@@ -2790,3 +2838,8 @@ finally {
 Write-Output "[pass] Product-native workflow: in-panel Asset Browser Retry failure/recovery, explicit primitive-gallery startup, authored mesh editing/history/persistence, and slot-targeted texture picker Apply completed."
 Write-Output "[pass] Evidence scope: PRODUCT_NATIVE_GENERIC; the bounded --primitive-gallery fixture supplied the texture sample, with no Giraffe/Rocket showcase dependency."
 Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
+
+# Keep the baseline and the focused checks in separate product processes and user roots.
+if (!$FocusedModeling) {
+    & $PSCommandPath -ExecutablePath $executable -OutputDirectory $outputRoot -FocusedModeling
+}

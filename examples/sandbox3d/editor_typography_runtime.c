@@ -406,39 +406,6 @@ static size_t sandbox3d_typography_collect_active_bindings(
     return count;
 }
 
-static henka_result sandbox3d_typography_update_live_contexts(
-    sandbox3d_editor_typography_runtime* runtime)
-{
-    henka_ui_font_context_scale_binding bindings[
-        HENKA_MAX_TOOL_WINDOWS + 1U];
-    henka_engine_ui_font_resource_update* update = NULL;
-    size_t binding_count;
-    henka_result result;
-
-    if (runtime == NULL || runtime->engine == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    binding_count = sandbox3d_typography_collect_active_bindings(
-        runtime, NULL, bindings, sizeof(bindings) / sizeof(bindings[0]));
-    if (binding_count == 0U)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    result = henka_engine_ui_font_resource_update_prepare(
-        runtime->engine,
-        bindings,
-        binding_count,
-        (uint16_t)runtime->preferences.scale_percent,
-        &update);
-    if (result != HENKA_SUCCESS)
-    {
-        return result;
-    }
-    henka_engine_ui_font_resource_update_publish(runtime->engine, update);
-    return HENKA_SUCCESS;
-}
-
 static henka_result sandbox3d_typography_get_display_scale(
     const sandbox3d_editor_typography_runtime* runtime,
     size_t slot,

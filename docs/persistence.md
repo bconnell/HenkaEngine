@@ -74,7 +74,7 @@ The key/value settings and save-slot layer is distinct from the versioned binary
 
 | Format | Current writer | Authority and supported boundary |
 | --- | --- | --- |
-| `.hscene` / HSCN | v26 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v26. |
+| `.hscene` / HSCN | v28 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v28; optional native geometry metadata references were added in v28. |
 | HAMS | v8 | [Authoring Mesh](authoring-mesh.md); editable mesh topology, UV seams, capacities and material bindings. Reads supported v2-v8. |
 | `.hprefab` | Versioned | [Current Capabilities](current-capabilities.md#prefabs--reusable-scene-objects); reusable source snapshot and provenance. |
 | H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |
@@ -108,3 +108,5 @@ External games should define their own save policy, migration strategy, backup b
 HSCN saves now require exclusive creation of the existing sibling `.tmp` path. A pre-existing temporary causes failure without modifying it or the saved document. This mirrors HAG2, H2PW and H2TM temporary ownership; it is not a general multiwriter transaction lock. The native Scene Document regression covers collision, baseline preservation and successful retry after the fixture owner removes its temporary.
 
 The shared create-only publication primitive publishes an already complete, closed, caller-owned regular file by a same-filesystem hard link. A pre-existing destination is never replaced. The prepared name remains caller-owned and is removed by the caller; after publication its content must not be modified. Filesystems without hard-link support fail closed. This protects visibility of complete files, not power-loss durability or untrusted-root symlink confinement. A cleanup failure can leave the owned temporary name; existing temporary collision guards prevent unsafe retry. The actual POSIX primitive and exclusive publication regression were executed under GCC C17 strict warnings, ASan and UBSan; Windows Debug and Release execution of the native create-only publication regression also passes.
+
+Directory creation verifies that preexisting path components are directories. A regular file cannot be accepted as a storage root. Animation and tileset asset file operations share bounded file I/O and exclusive sibling-temporary publication; format-specific validation and create-versus-replace semantics remain independent.

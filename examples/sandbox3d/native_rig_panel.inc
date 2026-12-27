@@ -118,7 +118,7 @@ static bool sandbox3d_rig_button(sandbox3d_state* state,henka_ui_rect viewport,
 {
     henka_ui_rect row;
     return sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) &&
-        henka_ui_button(state->ui,id,(henka_ui_rect){row.x,row.y,row.width,24.0f},label);
+        sandbox3d_model_button(state,id,(henka_ui_rect){row.x,row.y,row.width,24.0f},label);
 }
 
 static void sandbox3d_rig_result(sandbox3d_state* state,const char* action,henka_result result)

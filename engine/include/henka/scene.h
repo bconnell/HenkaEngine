@@ -526,16 +526,18 @@ henka_result henka_scene_apply_entity_presentation(
     henka_scene* scene,
     henka_entity entity,
     const henka_scene_entity_presentation_update* update);
-/* Applies a bounded set of presentation updates as one scene transaction.
- * Every fallible allocation is completed before the first entity or revision
- * is changed; a failure therefore leaves the scene untouched. */
+/* Applies a set of presentation updates as one scene transaction.
+ * Each supplied world transform is relative to the simultaneous candidate
+ * hierarchy, irrespective of input order. Unlisted descendants retain local
+ * transforms. Every fallible allocation and component validation precedes
+ * publication; a failure leaves the scene untouched. */
 henka_result henka_scene_apply_entity_presentation_batch(
     henka_scene* scene,
     const henka_entity* entities,
     const henka_scene_entity_presentation_update* updates,
     size_t update_count);
 /* Applies the same preflighted presentation transaction when each input
- * transform is local to its entity's current parent. */
+ * transform is local to its entity's candidate parent. */
 henka_result henka_scene_apply_entity_local_presentation_batch(
     henka_scene* scene,
     const henka_entity* entities,

@@ -5,8 +5,18 @@
 #include <stddef.h>
 
 #include <henka/script_source.h>
+#include <henka/henkascript.h>
 
 typedef struct sandbox3d_script_editor_model sandbox3d_script_editor_model;
+
+#define SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES 4U
+#define SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES \
+    (HENKA_HKS_MAX_TOKENS * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
+
+/* Produce one newline and the existing bounded indent, including room for
+ * the terminator. Shared by the HKS and Lua editor paths. Zero is rejection. */
+size_t sandbox3d_script_editor_model_indent_text(
+    uint32_t indent_level, char* output, size_t capacity);
 
 henka_result sandbox3d_script_editor_model_create(
     henka_script_language language,
@@ -60,6 +70,14 @@ henka_result sandbox3d_script_editor_model_replace_selection(
     sandbox3d_script_editor_model* model,
     const char* replacement,
     size_t replacement_size);
+/* Editing commands use the current working source and preserve the model's
+ * selection transaction. Newline uses the active language lexer; malformed
+ * source falls back to a plain newline. Backspace removes a selected range,
+ * otherwise one UTF-8 codepoint or an entire CRLF line ending. */
+henka_result sandbox3d_script_editor_model_insert_newline(
+    sandbox3d_script_editor_model* model);
+henka_result sandbox3d_script_editor_model_backspace(
+    sandbox3d_script_editor_model* model);
 henka_result sandbox3d_script_editor_model_move_vertical(
     sandbox3d_script_editor_model* model,
     int direction);

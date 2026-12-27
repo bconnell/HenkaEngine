@@ -257,6 +257,11 @@ static void henka_test_material_load_does_not_populate_mesh_cache(void)
         "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
         "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}";
     const char* path = "build/test_tmp/material-only.gltf";
+#if defined(_WIN32)
+    const char* alias_path = "BUILD\\TEST_TMP\\MATERIAL-ONLY.GLTF";
+#else
+    const char* alias_path = "build\\test_tmp\\.\\material-only.gltf";
+#endif
     henka_asset_manager manager;
     henka_engine engine;
     henka_material_asset* asset = NULL;
@@ -289,7 +294,7 @@ static void henka_test_material_load_does_not_populate_mesh_cache(void)
     memset(&metadata, 0x5a, sizeof(metadata));
     HENKA_TEST_ASSERT(henka_assets_get_material_metadata_for_path(
         &manager,
-        "BUILD\\TEST_TMP\\MATERIAL-ONLY.GLTF",
+        alias_path,
         &metadata) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(metadata.type == HENKA_ASSET_TYPE_MATERIAL);
     HENKA_TEST_ASSERT(metadata.loaded && !metadata.fallback && metadata.reload_supported);
@@ -307,9 +312,15 @@ static void henka_test_material_load_does_not_populate_mesh_cache(void)
     path_asset = (const henka_material_asset*)1;
     HENKA_TEST_ASSERT(henka_assets_get_material_asset_for_path(
         &manager,
-        "BUILD\\TEST_TMP\\MATERIAL-ONLY.GLTF",
+        alias_path,
         &path_asset) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(path_asset == asset);
+#if !defined(_WIN32)
+    path_asset = (const henka_material_asset*)1;
+    HENKA_TEST_ASSERT(henka_assets_get_material_asset_for_path(
+        &manager,"BUILD\\TEST_TMP\\MATERIAL-ONLY.GLTF",&path_asset) == HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(path_asset == NULL && manager.material_count == 1U);
+#endif
 
     path_asset = (const henka_material_asset*)1;
     HENKA_TEST_ASSERT(henka_assets_get_material_asset_for_path(
@@ -463,7 +474,11 @@ static void henka_test_native_material_file_authority_and_reload(void)
     };
     static const char* legacy_path = "build/test_tmp/native-material-legacy.material";
     static const char* malformed_text = "not a Henka material document\n";
+#if defined(_WIN32)
     static const char* alias_path = "BUILD\\TEST_TMP\\NATIVE-MATERIAL-AUTHORITY.MATERIAL";
+#else
+    static const char* alias_path = "build\\test_tmp\\.\\native-material-authority.material";
+#endif
     henka_engine engine;
     henka_asset_manager* manager = NULL;
     henka_shader shader;
@@ -3720,6 +3735,28 @@ void henka_test_assets(void)
     runtime_texture.backend_data = NULL;
     runtime_texture.owns_backend = false;
     runtime_texture.asset_manager_owned = false;
+    henka_free(runtime_entries[0].key);
+    henka_free(runtime_entries[0].source_path);
+    henka_free(runtime_entries[0].display_name);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before_runtime);
+
+    runtime_manager.texture_count = 0;
+    runtime_manager.texture_resident_bytes = 0;
+    runtime_manager.texture_residency_budget_bytes = 0;
+    runtime_texture.backend_data = (void*)5;
+    runtime_texture.owns_backend = true;
+    unsigned char recipe[] = {1, 2, 3};
+    const void* saved_recipe = NULL;
+    size_t saved_size = 0;
+    HENKA_TEST_ASSERT(henka_assets_adopt_runtime_texture_with_recipe(
+        &runtime_manager, "runtime/paint", &runtime_texture, recipe, sizeof(recipe),
+        &adopted_runtime_texture) == HENKA_SUCCESS);
+    recipe[1] = 0;
+    HENKA_TEST_ASSERT(henka_assets_get_runtime_texture_recipe(
+        &runtime_manager, &runtime_texture, &saved_recipe, &saved_size) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(saved_recipe && saved_size == sizeof(recipe) &&
+        ((const unsigned char*)saved_recipe)[1] == 2);
+    henka_free(runtime_entries[0].runtime_recipe);
     henka_free(runtime_entries[0].key);
     henka_free(runtime_entries[0].source_path);
     henka_free(runtime_entries[0].display_name);

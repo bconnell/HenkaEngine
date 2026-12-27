@@ -1,6 +1,7 @@
 #include "temporal_camera_policy.h"
 
 #include <math.h>
+#include <stddef.h>
 
 #include <henka/core.h>
 

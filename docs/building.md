@@ -163,6 +163,8 @@ The dedicated server is a renderer-free C17 network host. It includes bounded co
 
 ENet is fetched at the pinned commit recorded in [architecture.md](architecture.md). Its license is included at `third_party/licenses/enet.txt`.
 
+For Linux development builds, the pinned ENet dependency uses its upstream platform configuration, including receive-message truncation detection. Its Unix implementation uses the dependency-local C extension mode; Henka and its tests retain strict C17. The Linux-only `henka_enet_transport_boundary_tests` uses an ephemeral loopback socket to reject an oversized datagram and verify that a subsequent valid datagram still arrives intact. This is a scoped development regression, not a Linux packaging or release-support claim.
+
 ### Create the deployment package
 
 ```powershell

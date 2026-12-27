@@ -1,3 +1,9 @@
+/* POSIX filesystem contracts used below require their declarations when
+ * compiling in strict ISO C mode, independently of caller flags. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "project_path.h"
 
 #include <errno.h>
@@ -304,6 +310,115 @@ henka_result sandbox3d_project_path_get_file_identity(
 #endif
 }
 
+static const char* sandbox3d_project_path_leaf(const char* path)
+{
+    const char* leaf = path;
+    for (const char* p = path; *p != '\0'; ++p)
+    {
+#if defined(_WIN32)
+        if (*p == '/' || *p == '\\') leaf = p + 1;
+#else
+        if (*p == '/') leaf = p + 1;
+#endif
+    }
+    return leaf;
+}
+
+static henka_result sandbox3d_project_directory_identity(
+    const char* path, sandbox3d_project_file_identity* out)
+{
+    char* parent = NULL;
+    const char* leaf = sandbox3d_project_path_leaf(path);
+    henka_result result = HENKA_SUCCESS;
+    if (leaf != path)
+        result = henka_path_parent_directory(path, &parent);
+    if (result != HENKA_SUCCESS) return result;
+    const char* directory = parent == NULL ? "." : parent;
+#if defined(_WIN32)
+    wchar_t wide[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    result = sandbox3d_project_path_to_wide(directory, wide, HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES);
+    if (result == HENKA_SUCCESS)
+    {
+        HANDLE file = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (file == INVALID_HANDLE_VALUE) result = HENKA_ERROR_PLATFORM;
+        else
+        {
+            BY_HANDLE_FILE_INFORMATION info;
+            if (!GetFileInformationByHandle(file, &info) ||
+                (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U)
+                result = HENKA_ERROR_PLATFORM;
+            else
+            {
+                out->volume_id = (uint64_t)info.dwVolumeSerialNumber;
+                out->file_id = ((uint64_t)info.nFileIndexHigh << 32U) | (uint64_t)info.nFileIndexLow;
+            }
+            if (!CloseHandle(file) && result == HENKA_SUCCESS) result = HENKA_ERROR_PLATFORM;
+        }
+    }
+#else
+    struct stat info;
+    if (stat(directory, &info) != 0 || !S_ISDIR(info.st_mode)) result = HENKA_ERROR_PLATFORM;
+    else
+    {
+        out->volume_id = (uint64_t)info.st_dev;
+        out->file_id = (uint64_t)info.st_ino;
+    }
+#endif
+    henka_free(parent);
+    return result;
+}
+
+henka_result sandbox3d_project_path_validate_distinct_destinations(
+    const char* left, const char* right)
+{
+    bool equal = false, left_exists = false, right_exists = false;
+    bool left_regular = false, right_regular = false;
+    sandbox3d_project_file_identity a = {0};
+    sandbox3d_project_file_identity b = {0};
+    if (!left || !*left || !right || !*right) return HENKA_ERROR_INVALID_ARGUMENT;
+#if defined(_WIN32)
+    /* Win32 normalizes trailing periods/spaces and interprets colons in a
+     * filename as alternate streams. Never accept those ambiguous targets. */
+    const char* leaves[2] = {sandbox3d_project_path_leaf(left), sandbox3d_project_path_leaf(right)};
+    for (size_t i = 0U; i < 2U; ++i)
+    {
+        const size_t length = strlen(leaves[i]);
+        if (length == 0U || leaves[i][length-1U] == '.' ||
+            leaves[i][length-1U] == ' ' || strchr(leaves[i], ':') != NULL)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+#endif
+    henka_result r = sandbox3d_project_path_equal(left, right, &equal);
+    if (r != HENKA_SUCCESS) return r;
+    if (equal) return HENKA_ERROR_INVALID_ARGUMENT;
+    r = sandbox3d_project_path_get_file_state(left, &left_exists, &left_regular);
+    if (r == HENKA_SUCCESS)
+        r = sandbox3d_project_path_get_file_state(right, &right_exists, &right_regular);
+    if (r != HENKA_SUCCESS) return r;
+    if ((left_exists && !left_regular) || (right_exists && !right_regular))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (left_exists && right_exists)
+    {
+        r = sandbox3d_project_path_get_file_identity(left, &a);
+        if (r == HENKA_SUCCESS) r = sandbox3d_project_path_get_file_identity(right, &b);
+        if (r != HENKA_SUCCESS) return r;
+        if (a.volume_id == b.volume_id && a.file_id == b.file_id) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    r = sandbox3d_project_path_equal(sandbox3d_project_path_leaf(left),
+        sandbox3d_project_path_leaf(right), &equal);
+    if (r != HENKA_SUCCESS || !equal) return r;
+    /* Absent files with the same leaf can still alias through . or a
+     * symlink/junction parent. Resolve the directory identity, not spelling.
+     * If either parent cannot be inspected, do not guess. */
+    r = sandbox3d_project_directory_identity(left, &a);
+    if (r == HENKA_SUCCESS) r = sandbox3d_project_directory_identity(right, &b);
+    if (r != HENKA_SUCCESS) return r;
+    return a.volume_id == b.volume_id && a.file_id == b.file_id
+        ? HENKA_ERROR_INVALID_ARGUMENT : HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_project_path_remove_file_if_identity_matches(
     const char* path,
     const sandbox3d_project_file_identity* expected_identity)
@@ -408,9 +523,9 @@ henka_result sandbox3d_project_path_remove_file_if_identity_matches(
 #endif
 }
 
-henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
+static henka_result sandbox3d_project_path_validate_ancestors(
     const char* project_root,
-    const char* relative_path)
+    const char* relative_path, bool allow_missing)
 {
     char prefix[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     size_t index;
@@ -441,6 +556,13 @@ henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
         prefix[index] = '\0';
         result = henka_path_resolve_confined(
             project_root, prefix, &absolute_path);
+        if (result == HENKA_SUCCESS && allow_missing)
+        {
+            bool exists=false,regular=false;
+            result=sandbox3d_project_path_get_file_state(absolute_path,&exists,&regular);
+            if (result==HENKA_SUCCESS && !exists)
+            {henka_free(absolute_path);continue;}
+        }
         if (result == HENKA_SUCCESS)
         {
             result = sandbox3d_project_path_is_reparse_point(
@@ -457,6 +579,24 @@ henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
         }
     }
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
+    const char* project_root,const char* relative_path)
+{
+    return sandbox3d_project_path_validate_ancestors(project_root,relative_path,false);
+}
+
+henka_result sandbox3d_project_path_prepare_parent_directory(
+    const char* project_root,const char* relative_path)
+{
+    char* absolute=NULL;
+    henka_result r=sandbox3d_project_path_validate_ancestors(project_root,relative_path,true);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(project_root,relative_path,&absolute);
+    if (r==HENKA_SUCCESS) r=henka_path_ensure_parent_directory(absolute);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_ancestors(project_root,relative_path,false);
+    henka_free(absolute);
+    return r;
 }
 
 henka_result sandbox3d_project_path_move_no_replace(

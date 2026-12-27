@@ -151,7 +151,7 @@ static void test_lua_lifecycle_adapter(void)
         true,
         128U,
         henka_lua_behavior_backend_callback,
-        backend};
+        backend, NULL, 0U};
     assert(henka_script_behavior_runtime_add(runtime, &desc, &behavior) == HENKA_SUCCESS);
     assert(henka_script_behavior_runtime_dispatch(
                runtime, behavior, HENKA_SCRIPT_LIFECYCLE_CREATE, 0.0f, 1U, &report) == HENKA_SUCCESS);
@@ -195,7 +195,7 @@ static void test_lua_budget_and_sandbox(void)
         HENKA_SCRIPT_LIFECYCLE_CREATE,
         0.0f,
         1U,
-        64U};
+        64U, NULL, 0U, 0U, 0U, 0U, 0U};
     assert(henka_lua_behavior_backend_callback(
                &context, backend, &used) == HENKA_SCRIPT_CALLBACK_COMPLETED);
     assert(used == 0U);
@@ -268,7 +268,7 @@ static void test_lua_shared_host_api(void)
     assert(henka_script_host_set_dispatcher(host, lua_host_dispatch, &fixture) == HENKA_SUCCESS);
     context = (henka_script_behavior_context){
         1U, 9U, HENKA_SCRIPT_LANGUAGE_LUA, HENKA_SCRIPT_LIFECYCLE_UPDATE,
-        0.016f, 3U, 128U, host};
+        0.016f, 3U, 128U, host, 0U, 0U, 0U, 0U, 0U};
     assert(henka_lua_behavior_backend_callback(
                &context, backend, &used) == HENKA_SCRIPT_CALLBACK_COMPLETED);
     assert(used > 0U && fixture.calls == 19U);
@@ -316,7 +316,7 @@ static void test_lua_shared_state_api(void)
                host, (henka_script_state_identity){4U, 40U}) == HENKA_SUCCESS);
     context = (henka_script_behavior_context){
         1U, 4U, HENKA_SCRIPT_LANGUAGE_LUA, HENKA_SCRIPT_LIFECYCLE_UPDATE,
-        0.016f, 3U, 128U, host, 40U};
+        0.016f, 3U, 128U, host, 40U, 0U, 0U, 0U, 0U};
     assert(henka_lua_behavior_backend_callback(
                &context, backend, &used) == HENKA_SCRIPT_CALLBACK_COMPLETED);
     assert(used > 0U);

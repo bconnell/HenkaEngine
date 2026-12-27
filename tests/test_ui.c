@@ -750,7 +750,8 @@ void henka_test_ui(void)
     HENKA_TEST_ASSERT(henka_ui_button(ui, "button", (henka_ui_rect){40.0f, 40.0f, 120.0f, 28.0f}, "Click") == true);
     HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
 
-    strcpy_s(mutable_id, sizeof(mutable_id), "mutable_button");
+    _Static_assert(sizeof(mutable_id)>=sizeof("mutable_button"),"fixture buffer");
+    memcpy(mutable_id,"mutable_button",sizeof("mutable_button"));
     frame_desc.mouse_left_down = true;
     frame_desc.mouse_left_pressed = true;
     frame_desc.mouse_left_released = false;
@@ -760,7 +761,8 @@ void henka_test_ui(void)
         mutable_id,
         (henka_ui_rect){40.0f, 40.0f, 120.0f, 28.0f},
         "Mutable") == false);
-    strcpy_s(mutable_id, sizeof(mutable_id), "changed_button");
+    _Static_assert(sizeof(mutable_id)>=sizeof("changed_button"),"fixture buffer");
+    memcpy(mutable_id,"changed_button",sizeof("changed_button"));
     HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
 
     frame_desc.mouse_left_down = false;

@@ -97,7 +97,7 @@ The Sandbox uses this path for its ten-second normal-editor autosave. Failed aut
 
 ## Streaming
 
-The Windows runtime exposes a bounded worker-backed stream queue through `<henka/terrain_streaming.h>`.
+The Windows and Linux runtime implementations share a bounded worker-backed stream queue through `<henka/terrain_streaming.h>`, with native Win32 and POSIX synchronization respectively. Other platforms still return an unsupported-platform result.
 
 ### Worker boundary
 

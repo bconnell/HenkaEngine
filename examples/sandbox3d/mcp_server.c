@@ -20,6 +20,12 @@ struct sandbox3d_mcp_server
 {
     sandbox3d_mcp_host host;
     char candidate_identity[SANDBOX3D_MCP_MAX_CANDIDATE_ID_BYTES];
+    char frame[SANDBOX3D_MCP_MAX_REQUEST_BYTES+1U];
+    size_t frame_length;
+    bool frame_rejected;
+    unsigned char pending[SANDBOX3D_MCP_MAX_REQUEST_BYTES+1U];
+    size_t pending_offset,pending_length;
+    bool stdin_closed;
 };
 
 typedef struct sandbox3d_mcp_writer
@@ -123,213 +129,279 @@ static void sandbox3d_mcp_writer_json_string(
     sandbox3d_mcp_writer_char(writer, '"');
 }
 
+/* This adapter intentionally accepts only the advertised request envelope,
+ * params object, and flat tool arguments. The input byte limit is the existing
+ * transport bound; nested schema depth is determined by the actual contract. */
+typedef struct sandbox3d_mcp_span
+{
+    const char* begin;
+    const char* end;
+} sandbox3d_mcp_span;
+
+typedef enum sandbox3d_mcp_field_kind
+{
+    MCP_STRING, MCP_NUMBER, MCP_ID, MCP_OBJECT, MCP_METADATA
+} sandbox3d_mcp_field_kind;
+
+typedef struct sandbox3d_mcp_field
+{
+    const char* name;
+    sandbox3d_mcp_field_kind kind;
+    sandbox3d_mcp_span value;
+    struct sandbox3d_mcp_field* members;
+    size_t member_count;
+} sandbox3d_mcp_field;
+
 static const char* sandbox3d_mcp_skip_space(const char* cursor)
 {
-    while (cursor != NULL && *cursor != '\0' && isspace((unsigned char)*cursor))
-    {
-        ++cursor;
-    }
+    while (*cursor==' ' || *cursor=='\t' || *cursor=='\r' || *cursor=='\n') ++cursor;
     return cursor;
 }
 
-static const char* sandbox3d_mcp_find_field(
-    const char* json,
-    const char* field)
-{
-    char needle[64];
-    int written;
-    if (json == NULL || field == NULL)
-    {
-        return NULL;
-    }
-    written = snprintf(needle, sizeof(needle), "\"%s\"", field);
-    if (written < 0 || (size_t)written >= sizeof(needle))
-    {
-        return NULL;
-    }
-    return strstr(json, needle);
-}
+static bool sandbox3d_mcp_digit(char c) {return c>='0' && c<='9';}
 
-static bool sandbox3d_mcp_parse_string_at(
-    const char* field_start,
-    char* out_value,
-    size_t out_capacity)
+static bool sandbox3d_mcp_read_number(const char** cursor)
 {
-    const char* cursor;
-    size_t length = 0U;
-    if (field_start == NULL || out_value == NULL || out_capacity == 0U)
-    {
-        return false;
-    }
-    cursor = strchr(field_start, ':');
-    if (cursor == NULL)
-    {
-        return false;
-    }
-    cursor = sandbox3d_mcp_skip_space(cursor + 1);
-    if (cursor == NULL || *cursor != '"')
-    {
-        return false;
-    }
-    ++cursor;
-    while (cursor[length] != '\0' && cursor[length] != '"')
-    {
-        if (cursor[length] == '\\' || length + 1U >= out_capacity)
-        {
-            return false;
-        }
-        out_value[length] = cursor[length];
-        ++length;
-    }
-    if (cursor[length] != '"')
-    {
-        return false;
-    }
-    out_value[length] = '\0';
-    return true;
-}
-
-static bool sandbox3d_mcp_parse_uint64_at(
-    const char* field_start,
-    uint64_t* out_value)
-{
-    const char* cursor;
-    uint64_t value = 0U;
-    bool has_digit = false;
-    if (field_start == NULL || out_value == NULL)
-    {
-        return false;
-    }
-    cursor = strchr(field_start, ':');
-    if (cursor == NULL)
-    {
-        return false;
-    }
-    cursor = sandbox3d_mcp_skip_space(cursor + 1);
-    if (cursor == NULL || *cursor == '-')
-    {
-        return false;
-    }
-    while (cursor != NULL && *cursor >= '0' && *cursor <= '9')
-    {
-        const uint64_t digit = (uint64_t)(*cursor - '0');
-        if (value > (UINT64_MAX - digit) / 10U)
-        {
-            return false;
-        }
-        value = value * 10U + digit;
-        has_digit = true;
-        ++cursor;
-    }
-    if (!has_digit)
-    {
-        return false;
-    }
-    *out_value = value;
-    return true;
-}
-
-static bool sandbox3d_mcp_parse_float_at(
-    const char* field_start,
-    float* out_value)
-{
-    const char* cursor;
-    char* end = NULL;
-    float value;
-
-    if (field_start == NULL || out_value == NULL)
-    {
-        return false;
-    }
-    cursor = strchr(field_start, ':');
-    if (cursor == NULL)
-    {
-        return false;
-    }
-    cursor = sandbox3d_mcp_skip_space(cursor + 1);
-    if (cursor == NULL || *cursor == '\0')
-    {
-        return false;
-    }
-    errno = 0;
-    value = strtof(cursor, &end);
-    if (end == cursor || errno == ERANGE || !isfinite(value))
-    {
-        return false;
-    }
-    end = (char*)sandbox3d_mcp_skip_space(end);
-    if (*end != '\0' && *end != ',' && *end != '}' && *end != ']')
-    {
-        return false;
-    }
-    *out_value = value;
-    return true;
-}
-
-static bool sandbox3d_mcp_parse_id(
-    const char* json,
-    char* out_id,
-    size_t out_id_capacity)
-{
-    const char* field;
-    const char* cursor;
-    size_t length = 0U;
-    if (json == NULL || out_id == NULL || out_id_capacity == 0U)
-    {
-        return false;
-    }
-    field = sandbox3d_mcp_find_field(json, "id");
-    if (field == NULL)
-    {
-        return false;
-    }
-    cursor = strchr(field, ':');
-    if (cursor == NULL)
-    {
-        return false;
-    }
-    cursor = sandbox3d_mcp_skip_space(cursor + 1);
-    if (cursor == NULL || *cursor == '\0')
-    {
-        return false;
-    }
-    if (*cursor == '"')
-    {
-        ++cursor;
-        while (cursor[length] != '\0' && cursor[length] != '"')
-        {
-            if (cursor[length] == '\\' || length + 1U >= out_id_capacity)
-            {
-                return false;
-            }
-            out_id[length] = cursor[length];
-            ++length;
-        }
-        if (cursor[length] != '"')
-        {
-            return false;
-        }
-    }
+    const char* p=*cursor;
+    if (*p=='-') ++p;
+    if (*p=='0') ++p;
     else
     {
-        while (cursor[length] != '\0' &&
-            cursor[length] != ',' && cursor[length] != '}' &&
-            !isspace((unsigned char)cursor[length]))
-        {
-            if (length + 1U >= out_id_capacity)
-            {
-                return false;
-            }
-            out_id[length] = cursor[length];
-            ++length;
-        }
+        if (*p<'1' || *p>'9') return false;
+        do {++p;} while (sandbox3d_mcp_digit(*p));
     }
-    if (length == 0U)
+    if (*p=='.')
     {
-        return false;
+        ++p;
+        if (!sandbox3d_mcp_digit(*p)) return false;
+        do {++p;} while (sandbox3d_mcp_digit(*p));
     }
-    out_id[length] = '\0';
+    if (*p=='e' || *p=='E')
+    {
+        ++p;
+        if (*p=='+' || *p=='-') ++p;
+        if (!sandbox3d_mcp_digit(*p)) return false;
+        do {++p;} while (sandbox3d_mcp_digit(*p));
+    }
+    *cursor=p;
     return true;
+}
+
+/* Validate raw UTF-8 rather than allowing invalid bytes into a response ID. */
+static bool sandbox3d_mcp_read_utf8(const char** cursor)
+{
+    const unsigned char* p=(const unsigned char*)*cursor;
+    size_t length;
+    unsigned int scalar;
+    if (*p<0x80U) {*cursor+=1;return true;}
+    if (*p>=0xc2U && *p<=0xdfU) {length=2U;scalar=*p&0x1fU;}
+    else if (*p>=0xe0U && *p<=0xefU) {length=3U;scalar=*p&0x0fU;}
+    else if (*p>=0xf0U && *p<=0xf4U) {length=4U;scalar=*p&0x07U;}
+    else return false;
+    for(size_t i=1U;i<length;++i)
+    {
+        if (p[i]<0x80U || p[i]>0xbfU) return false;
+        scalar=(scalar<<6U)|(p[i]&0x3fU);
+    }
+    if ((length==3U && scalar<0x800U) || (length==4U && scalar<0x10000U) ||
+        (scalar>=0xd800U && scalar<=0xdfffU) || scalar>0x10ffffU) return false;
+    *cursor+=length;
+    return true;
+}
+
+static int sandbox3d_mcp_hex(char c)
+{
+    if (c>='0' && c<='9') return c-'0';
+    if (c>='a' && c<='f') return c-'a'+10;
+    if (c>='A' && c<='F') return c-'A'+10;
+    return -1;
+}
+
+static bool sandbox3d_mcp_read_hex4(const char** cursor,unsigned int* value)
+{
+    *value=0U;
+    for(size_t i=0U;i<4U;++i)
+    {
+        const int d=sandbox3d_mcp_hex(**cursor);
+        if (d<0) return false;
+        *value=(*value<<4U)|(unsigned int)d;
+        ++*cursor;
+    }
+    return true;
+}
+
+static bool sandbox3d_mcp_read_string(const char** cursor,bool allow_escapes)
+{
+    const char* p=*cursor;
+    if (*p!='"') return false;
+    ++p;
+    while (*p!='"')
+    {
+        if ((unsigned char)*p<0x20U) return false;
+        if (*p=='\\')
+        {
+            if (!allow_escapes) return false;
+            ++p;
+            if (*p=='u')
+            {
+                unsigned int scalar,low;
+                ++p;
+                if (!sandbox3d_mcp_read_hex4(&p,&scalar)) return false;
+                if (scalar>=0xd800U && scalar<=0xdbffU)
+                {
+                    if (*p!='\\') return false;
+                    ++p;
+                    if (*p!='u') return false;
+                    ++p;
+                    if (!sandbox3d_mcp_read_hex4(&p,&low) || low<0xdc00U || low>0xdfffU) return false;
+                }
+                else if (scalar>=0xdc00U && scalar<=0xdfffU) return false;
+            }
+            else
+            {
+                if (!*p || !strchr("\"\\/bfnrt",*p)) return false;
+                ++p;
+            }
+        }
+        else if (!sandbox3d_mcp_read_utf8(&p)) return false;
+    }
+    *cursor=p+1;
+    return true;
+}
+
+/* Protocol metadata is inert and may contain arbitrary JSON. Validate its
+ * complete object/array grammar iteratively, then ignore it. Nesting storage
+ * derives from the existing request byte limit, not a new depth ceiling. */
+static bool sandbox3d_mcp_read_metadata(const char** cursor)
+{
+    enum { META_OBJECT_FIRST,META_OBJECT_KEY,META_OBJECT_COLON,META_OBJECT_NEXT,
+           META_ARRAY_FIRST,META_ARRAY_VALUE,META_ARRAY_NEXT };
+    unsigned char stack[SANDBOX3D_MCP_MAX_REQUEST_BYTES/2U+1U];
+    size_t depth=1U;
+    const char* p=*cursor;
+    if (*p!='{') return false;
+    stack[0]=META_OBJECT_FIRST;++p;
+    while(depth)
+    {
+        p=sandbox3d_mcp_skip_space(p);
+        unsigned char* state=&stack[depth-1U];
+        switch(*state)
+        {
+            case META_OBJECT_FIRST:
+                if (*p=='}') {++p;--depth;continue;}
+                *state=META_OBJECT_KEY;
+                /* fall through */
+            case META_OBJECT_KEY:
+                if (!sandbox3d_mcp_read_string(&p,true)) return false;
+                *state=META_OBJECT_COLON;continue;
+            case META_OBJECT_COLON:
+                if (*p!=':') return false;
+                ++p;*state=META_OBJECT_NEXT;break;
+            case META_OBJECT_NEXT:
+                if (*p=='}') {++p;--depth;continue;}
+                if (*p!=',') return false;
+                ++p;*state=META_OBJECT_KEY;continue;
+            case META_ARRAY_FIRST:
+                if (*p==']') {++p;--depth;continue;}
+                /* fall through */
+            case META_ARRAY_VALUE:
+                *state=META_ARRAY_NEXT;break;
+            case META_ARRAY_NEXT:
+                if (*p==']') {++p;--depth;continue;}
+                if (*p!=',') return false;
+                ++p;*state=META_ARRAY_VALUE;continue;
+            default: return false;
+        }
+        p=sandbox3d_mcp_skip_space(p);
+        if (*p=='{' || *p=='[')
+        {
+            if (depth>=sizeof(stack)) return false;
+            stack[depth++]=*p=='{'?META_OBJECT_FIRST:META_ARRAY_FIRST;
+            ++p;
+        }
+        else if (*p=='"') {if (!sandbox3d_mcp_read_string(&p,true)) return false;}
+        else if (strncmp(p,"true",4U)==0) p+=4;
+        else if (strncmp(p,"false",5U)==0) p+=5;
+        else if (strncmp(p,"null",4U)==0) p+=4;
+        else if (!sandbox3d_mcp_read_number(&p)) return false;
+    }
+    *cursor=p;return true;
+}
+
+static bool sandbox3d_mcp_read_members(const char** cursor,sandbox3d_mcp_field* fields,size_t count)
+{
+    const char* p=sandbox3d_mcp_skip_space(*cursor);
+    if (*p!='{') return false;
+    p=sandbox3d_mcp_skip_space(p+1);
+    if (*p=='}') {*cursor=p+1;return true;}
+    for (;;)
+    {
+        const char* key=p;
+        if (!sandbox3d_mcp_read_string(&p,false)) return false;
+        const size_t key_length=(size_t)(p-key)-2U;
+        sandbox3d_mcp_field* field=NULL;
+        for(size_t i=0U;i<count;++i)
+            if (strlen(fields[i].name)==key_length && memcmp(key+1,fields[i].name,key_length)==0)
+            {field=&fields[i];break;}
+        if (!field || field->value.begin) return false; /* unknown or duplicate */
+        p=sandbox3d_mcp_skip_space(p);
+        if (*p!=':') return false;
+        p=sandbox3d_mcp_skip_space(p+1);
+        field->value.begin=p;
+        switch(field->kind)
+        {
+            case MCP_STRING: if (!sandbox3d_mcp_read_string(&p,false)) return false; break;
+            case MCP_NUMBER: if (!sandbox3d_mcp_read_number(&p)) return false; break;
+            case MCP_ID:
+                if (*p=='"') {if (!sandbox3d_mcp_read_string(&p,true)) return false;}
+                else if (!sandbox3d_mcp_read_number(&p)) return false;
+                break;
+            case MCP_OBJECT:
+                if (!sandbox3d_mcp_read_members(&p,field->members,field->member_count)) return false;
+                break;
+            case MCP_METADATA: if (!sandbox3d_mcp_read_metadata(&p)) return false; break;
+            default: return false;
+        }
+        field->value.end=p;
+        p=sandbox3d_mcp_skip_space(p);
+        if (*p=='}') {*cursor=p+1;return true;}
+        if (*p!=',') return false;
+        p=sandbox3d_mcp_skip_space(p+1);
+    }
+}
+
+static bool sandbox3d_mcp_copy_span(sandbox3d_mcp_span value,char* out,size_t capacity,bool string_content)
+{
+    if (!value.begin || !value.end || !out || capacity==0U) return false;
+    if (string_content) {++value.begin;--value.end;}
+    const size_t length=(size_t)(value.end-value.begin);
+    if (length>=capacity) return false;
+    memcpy(out,value.begin,length);out[length]='\0';
+    return true;
+}
+
+static bool sandbox3d_mcp_parse_uint64(sandbox3d_mcp_span span,uint64_t* out_value)
+{
+    if (!span.begin || span.begin==span.end) return false;
+    uint64_t value=0U;
+    for(const char* p=span.begin;p<span.end;++p)
+    {
+        if (!sandbox3d_mcp_digit(*p)) return false;
+        const uint64_t digit=(uint64_t)(*p-'0');
+        if (value>(UINT64_MAX-digit)/10U) return false;
+        value=value*10U+digit;
+    }
+    *out_value=value;return true;
+}
+
+static bool sandbox3d_mcp_parse_float(sandbox3d_mcp_span span,float* out_value)
+{
+    if (!span.begin) return false;
+    char* end=NULL;
+    errno=0;
+    const float value=strtof(span.begin,&end);
+    if (end!=span.end || errno==ERANGE || !isfinite(value)) return false;
+    *out_value=value;return true;
 }
 
 static void sandbox3d_mcp_write_semantic_result(
@@ -518,32 +590,74 @@ henka_result sandbox3d_mcp_server_process_line(
         sandbox3d_mcp_write_error("null", -32600, "Request is missing or exceeds the bounded MCP input size.", out_response, out_response_capacity);
         return HENKA_ERROR_LIMIT;
     }
-    if (!sandbox3d_mcp_parse_id(line, request_id, sizeof(request_id)) ||
-        !sandbox3d_mcp_parse_string_at(
-            sandbox3d_mcp_find_field(line, "method"), method, sizeof(method)))
+    enum { ARG_DOCUMENT,ARG_FACE,ARG_MODE,ARG_DISTANCE,ARG_COUNT };
+    sandbox3d_mcp_field args[ARG_COUNT]={
+        {"document_id",MCP_NUMBER,{0},NULL,0U},
+        {"face_id",MCP_NUMBER,{0},NULL,0U},
+        {"mode",MCP_STRING,{0},NULL,0U},
+        {"distance",MCP_NUMBER,{0},NULL,0U}};
+    sandbox3d_mcp_field params[]={
+        {"name",MCP_STRING,{0},NULL,0U},
+        {"arguments",MCP_OBJECT,{0},args,ARG_COUNT},
+        {"_meta",MCP_METADATA,{0},NULL,0U}};
+    sandbox3d_mcp_field root[]={
+        {"jsonrpc",MCP_STRING,{0},NULL,0U},
+        {"id",MCP_ID,{0},NULL,0U},
+        {"method",MCP_STRING,{0},NULL,0U},
+        {"params",MCP_OBJECT,{0},params,sizeof(params)/sizeof(params[0])}};
+    const char* cursor=line;
+    char version[8];
+    if (!sandbox3d_mcp_read_members(&cursor,root,sizeof(root)/sizeof(root[0])) ||
+        *sandbox3d_mcp_skip_space(cursor)!='\0' ||
+        !sandbox3d_mcp_copy_span(root[0].value,version,sizeof(version),true) || strcmp(version,"2.0")!=0 ||
+        !sandbox3d_mcp_copy_span(root[1].value,request_id,sizeof(request_id),false) ||
+        !sandbox3d_mcp_copy_span(root[2].value,method,sizeof(method),true))
     {
-        sandbox3d_mcp_write_error("null", -32600, "A non-notification JSON-RPC method and id are required.", out_response, out_response_capacity);
+        sandbox3d_mcp_write_error("null",-32600,"A canonical JSON-RPC 2.0 request with unique scoped fields and id is required.",out_response,out_response_capacity);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (strcmp(method, "server/discover") == 0)
+    if (request_id[0]!='"' && (strchr(request_id,'.') || strchr(request_id,'e') || strchr(request_id,'E')))
     {
-        sandbox3d_mcp_write_discovery(server, request_id, out_response, out_response_capacity);
+        sandbox3d_mcp_write_error("null",-32600,"Numeric request ids must be integers.",out_response,out_response_capacity);
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (strcmp(method,"server/discover")==0 || strcmp(method,"tools/list")==0)
+    {
+        if (params[0].value.begin || params[1].value.begin)
+        {
+            sandbox3d_mcp_write_error(request_id,-32602,"Discovery takes no tool arguments.",out_response,out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (strcmp(method,"server/discover")==0)
+            sandbox3d_mcp_write_discovery(server,request_id,out_response,out_response_capacity);
+        else sandbox3d_mcp_write_tools(server,request_id,out_response,out_response_capacity);
         return HENKA_SUCCESS;
     }
-    if (strcmp(method, "tools/list") == 0)
+    if (strcmp(method,"tools/call")!=0)
     {
-        sandbox3d_mcp_write_tools(server, request_id, out_response, out_response_capacity);
-        return HENKA_SUCCESS;
-    }
-    if (strcmp(method, "tools/call") != 0)
-    {
-        sandbox3d_mcp_write_error(request_id, -32601, "MCP method is not supported.", out_response, out_response_capacity);
+        sandbox3d_mcp_write_error(request_id,-32601,"MCP method is not supported.",out_response,out_response_capacity);
         return HENKA_ERROR_UNKNOWN;
     }
-    if (!sandbox3d_mcp_parse_string_at(
-            sandbox3d_mcp_find_field(line, "name"), tool_name, sizeof(tool_name)))
+    if (!sandbox3d_mcp_copy_span(params[0].value,tool_name,sizeof(tool_name),true))
     {
-        sandbox3d_mcp_write_error(request_id, -32602, "tools/call requires a bounded tool name.", out_response, out_response_capacity);
+        sandbox3d_mcp_write_error(request_id,-32602,"tools/call requires a bounded tool name.",out_response,out_response_capacity);
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    unsigned int present=0U,expected=0U;
+    for(size_t i=0U;i<ARG_COUNT;++i) if (args[i].value.begin) present|=1U<<(unsigned int)i;
+    if (strcmp(tool_name,"henka.select_object")==0 || strcmp(tool_name,"henka.authoring_undo")==0 ||
+        strcmp(tool_name,"henka.authoring_redo")==0) expected=1U<<ARG_DOCUMENT;
+    else if (strcmp(tool_name,"henka.authoring_set_selection_mode")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_MODE);
+    else if (strcmp(tool_name,"henka.authoring_select_face")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_FACE);
+    else if (strcmp(tool_name,"henka.authoring_extrude_faces")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_DISTANCE);
+    else if (strcmp(tool_name,"henka.observe")!=0 && strcmp(tool_name,"henka.exit")!=0)
+    {
+        sandbox3d_mcp_write_error(request_id,-32601,"Henka MCP tool is not advertised by this candidate.",out_response,out_response_capacity);
+        return HENKA_ERROR_UNKNOWN;
+    }
+    if (present!=expected)
+    {
+        sandbox3d_mcp_write_error(request_id,-32602,"Tool arguments do not match the advertised schema.",out_response,out_response_capacity);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     state_json[0] = '\0';
@@ -565,8 +679,8 @@ henka_result sandbox3d_mcp_server_process_line(
     }
     if (strcmp(tool_name, "henka.select_object") == 0)
     {
-        const char* document_field = sandbox3d_mcp_find_field(line, "document_id");
-        if (!sandbox3d_mcp_parse_uint64_at(document_field, &document_id) || document_id == 0U)
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U)
         {
             sandbox3d_mcp_write_error(request_id, -32602, "henka.select_object requires a positive document_id.", out_response, out_response_capacity);
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -588,10 +702,10 @@ henka_result sandbox3d_mcp_server_process_line(
     }
     if (strcmp(tool_name, "henka.authoring_set_selection_mode") == 0)
     {
-        const char* document_field = sandbox3d_mcp_find_field(line, "document_id");
-        if (!sandbox3d_mcp_parse_uint64_at(document_field, &document_id) || document_id == 0U ||
-            !sandbox3d_mcp_parse_string_at(
-                sandbox3d_mcp_find_field(line, "mode"), mode, sizeof(mode)))
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U ||
+            !sandbox3d_mcp_copy_span(args[ARG_MODE].value,mode,sizeof(mode),true) ||
+            (strcmp(mode,"vertex")!=0 && strcmp(mode,"edge")!=0 && strcmp(mode,"face")!=0))
         {
             sandbox3d_mcp_write_error(request_id, -32602, "henka.authoring_set_selection_mode requires document_id and mode.", out_response, out_response_capacity);
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -614,10 +728,10 @@ henka_result sandbox3d_mcp_server_process_line(
     }
     if (strcmp(tool_name, "henka.authoring_select_face") == 0)
     {
-        const char* document_field = sandbox3d_mcp_find_field(line, "document_id");
-        const char* face_field = sandbox3d_mcp_find_field(line, "face_id");
-        if (!sandbox3d_mcp_parse_uint64_at(document_field, &document_id) || document_id == 0U ||
-            !sandbox3d_mcp_parse_uint64_at(face_field, &face_id) || face_id == 0U ||
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        const sandbox3d_mcp_span face_field=args[ARG_FACE].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U ||
+            !sandbox3d_mcp_parse_uint64(face_field, &face_id) || face_id == 0U ||
             face_id > UINT32_MAX)
         {
             sandbox3d_mcp_write_error(request_id, -32602, "henka.authoring_select_face requires positive bounded document_id and face_id.", out_response, out_response_capacity);
@@ -641,10 +755,10 @@ henka_result sandbox3d_mcp_server_process_line(
     }
     if (strcmp(tool_name, "henka.authoring_extrude_faces") == 0)
     {
-        const char* document_field = sandbox3d_mcp_find_field(line, "document_id");
-        if (!sandbox3d_mcp_parse_uint64_at(document_field, &document_id) || document_id == 0U ||
-            !sandbox3d_mcp_parse_float_at(
-                sandbox3d_mcp_find_field(line, "distance"), &distance))
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U ||
+            !sandbox3d_mcp_parse_float(args[ARG_DISTANCE].value,&distance) ||
+            distance < -1000000.0f || distance > 1000000.0f)
         {
             sandbox3d_mcp_write_error(request_id, -32602, "henka.authoring_extrude_faces requires document_id and finite distance.", out_response, out_response_capacity);
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -668,8 +782,8 @@ henka_result sandbox3d_mcp_server_process_line(
     if (strcmp(tool_name, "henka.authoring_undo") == 0 ||
         strcmp(tool_name, "henka.authoring_redo") == 0)
     {
-        const char* document_field = sandbox3d_mcp_find_field(line, "document_id");
-        if (!sandbox3d_mcp_parse_uint64_at(document_field, &document_id) || document_id == 0U)
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U)
         {
             sandbox3d_mcp_write_error(
                 request_id,
@@ -726,54 +840,96 @@ henka_result sandbox3d_mcp_server_process_line(
     return HENKA_ERROR_UNKNOWN;
 }
 
-static bool sandbox3d_mcp_stdin_ready(void)
+bool sandbox3d_mcp_server_consume_bytes(
+    sandbox3d_mcp_server* server,const unsigned char* bytes,size_t byte_count,
+    size_t* out_consumed,char* out_response,size_t out_response_capacity)
+{
+    if (out_consumed) *out_consumed=0U;
+    if (out_response && out_response_capacity) out_response[0]='\0';
+    if (!server || (!bytes && byte_count) || !out_consumed || !out_response || !out_response_capacity)
+        return false;
+    for(size_t i=0U;i<byte_count;++i)
+    {
+        const unsigned char c=bytes[i];
+        *out_consumed=i+1U;
+        if (c=='\n')
+        {
+            if (server->frame_rejected)
+                sandbox3d_mcp_write_error("null",-32600,"MCP frame exceeds the input limit or contains a NUL byte.",out_response,out_response_capacity);
+            else
+            {
+                server->frame[server->frame_length]='\0';
+                (void)sandbox3d_mcp_server_process_line(server,server->frame,out_response,out_response_capacity);
+            }
+            server->frame_length=0U;server->frame_rejected=false;
+            return true;
+        }
+        if (server->frame_rejected) continue;
+        if (!c || server->frame_length>=SANDBOX3D_MCP_MAX_REQUEST_BYTES)
+        {
+            server->frame_rejected=true;
+            continue;
+        }
+        server->frame[server->frame_length++]=(char)c;
+    }
+    return false;
+}
+
+/* Do not use fgets after select/PeekNamedPipe: a partial line can block the
+ * render thread, and libc can buffer later requests invisible to the OS
+ * readiness check. Read only available pipe bytes into owned pending storage. */
+static size_t sandbox3d_mcp_read_available(sandbox3d_mcp_server* server)
 {
 #if defined(_WIN32)
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD available = 0U;
-    if (input == NULL || input == INVALID_HANDLE_VALUE ||
-        GetFileType(input) != FILE_TYPE_PIPE)
-    {
-        return false;
-    }
-    return PeekNamedPipe(input, NULL, 0U, NULL, &available, NULL) != 0 && available > 0U;
+    HANDLE input=GetStdHandle(STD_INPUT_HANDLE);
+    DWORD available=0U,received=0U;
+    if (input==NULL || input==INVALID_HANDLE_VALUE || GetFileType(input)!=FILE_TYPE_PIPE)
+    {server->stdin_closed=true;return 0U;}
+    if (!PeekNamedPipe(input,NULL,0U,NULL,&available,NULL))
+    {server->stdin_closed=true;return 0U;}
+    if (!available) return 0U;
+    const DWORD capacity=(DWORD)sizeof(server->pending);
+    if (!ReadFile(input,server->pending,available<capacity?available:capacity,&received,NULL))
+    {server->stdin_closed=true;return 0U;}
+    if (!received) server->stdin_closed=true;
+    return (size_t)received;
 #else
     fd_set read_set;
-    struct timeval timeout = {0, 0};
-    FD_ZERO(&read_set);
-    FD_SET(STDIN_FILENO, &read_set);
-    return select(STDIN_FILENO + 1, &read_set, NULL, NULL, &timeout) > 0;
+    struct timeval timeout={0,0};
+    FD_ZERO(&read_set);FD_SET(STDIN_FILENO,&read_set);
+    const int ready=select(STDIN_FILENO+1,&read_set,NULL,NULL,&timeout);
+    if (ready<0 && errno!=EINTR) server->stdin_closed=true;
+    if (ready<=0) return 0U;
+    const ssize_t received=read(STDIN_FILENO,server->pending,sizeof(server->pending));
+    if (received<0)
+    {
+        if (errno!=EINTR && errno!=EAGAIN && errno!=EWOULDBLOCK) server->stdin_closed=true;
+        return 0U;
+    }
+    if (!received) server->stdin_closed=true;
+    return (size_t)received;
 #endif
 }
 
 bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server)
 {
-    char line[SANDBOX3D_MCP_MAX_REQUEST_BYTES + 2U];
+    if (!server) return false;
+    if (server->pending_offset==server->pending_length)
+    {
+        if (server->stdin_closed) return false;
+        server->pending_offset=0U;
+        server->pending_length=sandbox3d_mcp_read_available(server);
+        if (!server->pending_length) return false;
+    }
     char response[SANDBOX3D_MCP_MAX_RESPONSE_BYTES];
-    size_t line_length;
-    if (server == NULL || !sandbox3d_mcp_stdin_ready())
+    size_t consumed=0U;
+    const bool completed=sandbox3d_mcp_server_consume_bytes(server,
+        server->pending+server->pending_offset,server->pending_length-server->pending_offset,
+        &consumed,response,sizeof(response));
+    server->pending_offset+=consumed;
+    if (completed && response[0])
     {
-        return false;
+        fputs(response,stdout);fputc('\n',stdout);fflush(stdout);
     }
-    if (fgets(line, sizeof(line), stdin) == NULL)
-    {
-        return false;
-    }
-    line_length = strlen(line);
-    if (line_length > 0U && line[line_length - 1U] == '\n')
-    {
-        line[line_length - 1U] = '\0';
-    }
-    (void)sandbox3d_mcp_server_process_line(
-        server,
-        line,
-        response,
-        sizeof(response));
-    if (response[0] != '\0')
-    {
-        fputs(response, stdout);
-        fputc('\n', stdout);
-        fflush(stdout);
-    }
-    return true;
+    return completed;
 }

@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v27, applying versioned defaults for fields absent from HSCN v1-v26 files. Current saves use v27 format.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v28, applying versioned defaults for fields absent from HSCN v1-v27 files. Current saves use v28 format.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v27 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -694,11 +694,18 @@ record layout and expands configured face-corner capacity beyond 32, up to the
 hard vertex bound. HAMS v8 retains those fields and adds material slots and region-to-slot bindings. Legacy files are migrated in memory only and are not
 silently rewritten.
 
-Native authoring sources can also be exported as bounded OBJ geometry with
-face-corner UVs. OBJ export uses atomic replacement, emits standalone
-face-less edges as line records, and preserves the complete authoring metadata
-only in HAMS. The Sandbox exposes separate Export HAMS and Export OBJ actions;
-OBJ export does not change the canonical HAMS source path.
+Native authoring sources can also be exported as OBJ, binary little-endian PLY,
+and binary STL. OBJ writes face-corner UVs and standalone wire edges as line
+records. PLY retains indexed polygons, per-corner UVs, material region numbers,
+smooth-face flags, and an edge table with hard/seam flags; external readers may
+ignore optional properties. STL writes oriented triangles and facet normals
+only, without units or material bindings, and rejects unsupported surfaces.
+Each export publishes a completed temporary file atomically. The editor exposes
+separate Export HAMS, Export OBJ, Export PLY, and Export STL actions; HAMS remains
+the authoritative editable source. Binary export runtime tests cover output
+structure and failure paths. PLY and STL are export-only in the current
+asset-loading scope; native editable reload uses HAMS. Individual editor export
+and independent reader acceptance remain outstanding. See [native authoring mesh](authoring-mesh.md#binary-geometry-export).
 
 ### Imported-object authoring
 
@@ -820,11 +827,12 @@ scope:
 - broader topology tooling and generalized branching or batch split workflows;
 - broader automatic UV unwrap beyond bounded planar charts, cylindrical side
   surfaces, and spherical/ellipsoidal surfaces;
-- texture painting;
+- texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
 - rigging;
 - skinning;
 - animation authoring;
-- source export beyond HAMS and bounded OBJ geometry/UV output;
+- source export beyond HAMS, OBJ, binary PLY, and binary STL, and broader
+  interchange guarantees beyond their documented representation limits;
 - production-quality showcase anatomy/mechanical topology.
 
 ## Scripting / Behaviors
@@ -1045,7 +1053,7 @@ Current 2.5D foundations are camera presets, orthographic framing/zoom, stable v
 
 > **Status:** Foundation
 
-Henka 2D remains at Foundation maturity. Its bounded runtime includes canonical XY transforms and camera helpers, scene-owned sprites and ordered rendering, sparse tile layers and tileset metadata, terrain variants, bounded cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, and a separate convex rigid-body world with joints and checkpoints. HSCN v27 persists supported planar sprite, tile-layer, player, camera, lighting, particle, animation, and physics authoring data. Optional preview, workbench, and Play tools are separate from the standard editor. Integrated 2D authoring, full Game Authoring Play orchestration, general 2D/3D composition, and complete external-project/package acceptance remain open.
+Henka 2D remains at Foundation maturity. Its bounded runtime includes canonical XY transforms and camera helpers, scene-owned sprites and ordered rendering, sparse tile layers and tileset metadata, terrain variants, bounded cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, and a separate convex rigid-body world with joints and checkpoints. HSCN v28 persists supported planar sprite, tile-layer, player, camera, lighting, particle, animation, and physics authoring data. Optional preview, workbench, and Play tools are separate from the standard editor. Integrated 2D authoring, full Game Authoring Play orchestration, general 2D/3D composition, and complete external-project/package acceptance remain open.
 
 
 See [2D foundations](2d-foundation.md) and [animation assets](animation2d-asset.md).
@@ -1083,7 +1091,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v27 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v27 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v28 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 
@@ -1214,7 +1222,7 @@ Major open areas include:
 - advanced asset authoring;
 - hierarchy and prefab authoring;
 - animation and rigging;
-- texture painting;
+- texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
 - broader automatic UV unwrap beyond bounded planar charts, cylindrical side
   surfaces, and spherical/ellipsoidal surfaces;
 - complete scene serialization;
@@ -1222,7 +1230,7 @@ Major open areas include:
 
 The Giraffe and Rocket are deterministic imported/generated reference assets maintained by the repository. They exercise current import, material, editing, persistence, packaging, and rendering workflows when explicitly loaded by showcase or regression paths. They are not ordinary startup content and do not establish complete arbitrary production-asset authoring coverage. See [showcase-assets.md](showcase-assets.md).
 
-The HSCN v27 2D presentation API projects supported file-backed planar content into an independent canonical scene, resolving managed atlas identities and project-root tile/animation assets. It rejects unsupported components. The projection is not a complete 2D editor or normal Game Authoring Play workflow.
+The HSCN v28 2D presentation API projects supported file-backed planar content into an independent canonical scene, resolving managed atlas identities and project-root tile/animation assets. It rejects unsupported components. The projection is not a complete 2D editor or normal Game Authoring Play workflow.
 
 ### Staged production primitive expansion
 
@@ -1230,4 +1238,9 @@ Native editable grid, hollow tube, torus and upright capsule constructors use sh
 
 ### Staged surface modifier expansion
 
-The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls and corner UVs. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and persistent live stack integration remain outstanding.
+The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls and corner UVs. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and a continuously evaluated dependency graph remain outstanding.
+
+
+### Additional bounded modeling controls
+
+The native editor includes positive length-threshold triangle refinement, viewport sculpt capture with release-to-preview, and UV Atlas Paint 64 with transparency, single-stroke undo/redo and TGA export. Modeling projects versions 2 and 3 store the committed tile and stored modifier recipe; version 1 loads empty defaults. Version 3 publishes an immutable mesh generation and then commits its manifest with editor metadata. Standalone HAMS does not store these project-level fields. See [native authoring](authoring-mesh.md) for scope and limitations. Individual graphical acceptance and integrated-candidate validation remain open.

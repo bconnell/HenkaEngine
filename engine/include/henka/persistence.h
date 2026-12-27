@@ -16,15 +16,28 @@ typedef struct henka_settings_int_update
     int value;
 } henka_settings_int_update;
 
-/* Generic joining preserves absolute inputs for trusted callers. */
+/* Generic joining preserves absolute inputs and absolute base roots.
+ * Success returns a caller-owned path; allocation failure returns NULL. */
 henka_result henka_path_resolve(const char* base_path, const char* relative_path, char** out_path);
 
 /*
  * Confined resolution accepts only safe relative segments and normalizes
  * separators to '/'. It rejects absolute paths, traversal, reserved device
  * names, control characters, and invalid Windows path characters.
+ * This is lexical confinement, not a filesystem sandbox: callers must trust
+ * the root and enforce any required symlink/reparse-point policy separately.
  */
 henka_result henka_path_resolve_confined(const char* base_path, const char* relative_path, char** out_path);
+/* Confined regular-file path for runtime asset I/O. Existing descendants of
+ * the caller-trusted root must be real directories, and the final file must
+ * be regular, not a symlink/reparse point. allow_missing supports new files
+ * and directories. This is a preflight on the current filesystem, not a
+ * sandbox against concurrent path replacement; the caller must own the root.
+ * On success returns a caller-owned normalized path, otherwise NULL. */
+henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
+    bool allow_missing, char** out_path);
+
+/* Preserves a filesystem root as the parent of its direct children. */
 henka_result henka_path_parent_directory(const char* path, char** out_parent_directory);
 /* Creates the parent directory tree when a path has one. */
 henka_result henka_path_ensure_parent_directory(const char* path);
@@ -35,6 +48,8 @@ void henka_settings_destroy(henka_settings* settings);
 /* Loads are transactional. Saves replace the destination only after success. */
 henka_result henka_settings_load_file(henka_settings* settings, const char* path);
 henka_result henka_settings_save_file(const henka_settings* settings, const char* path);
+/* Immutable settings generation; never replace an existing destination. */
+henka_result henka_settings_save_file_new(const henka_settings* settings,const char* path);
 /*
  * Atomically moves a prepared file over its destination. Both paths must be
  * on the same filesystem; the source path is consumed only on success.
@@ -62,10 +77,16 @@ henka_result henka_settings_update_ints_and_save_file(
 
 /* Number of distinct stored keys, not the number of source file lines. */
 size_t henka_settings_get_entry_count(const henka_settings* settings);
+/* Borrowed entries in insertion order, valid until settings mutation. */
+henka_result henka_settings_get_entry_at(const henka_settings* settings,size_t index,
+    const char** out_key,const char** out_value);
+/* Compare exact key/value content, independent of insertion order. */
+bool henka_settings_equal(const henka_settings* left, const henka_settings* right);
 bool henka_settings_has_key(const henka_settings* settings, const char* key);
 const char* henka_settings_get_string(const henka_settings* settings, const char* key, const char* default_value);
 int henka_settings_get_int(const henka_settings* settings, const char* key, int default_value);
 float henka_settings_get_float(const henka_settings* settings, const char* key, float default_value);
+bool henka_settings_try_get_bool(const henka_settings* settings, const char* key, bool* out_value);
 bool henka_settings_get_bool(const henka_settings* settings, const char* key, bool default_value);
 
 henka_result henka_settings_set_string(henka_settings* settings, const char* key, const char* value);

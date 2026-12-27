@@ -130,6 +130,9 @@ henka_texture_descriptor henka_texture_descriptor_default_color(void);
 henka_texture_descriptor henka_texture_descriptor_default_data(void);
 henka_texture_descriptor henka_texture_descriptor_default_normal(void);
 henka_result henka_texture_descriptor_validate(const henka_texture_descriptor* descriptor);
+/* Exact descriptor-value equality, independent of normalization. */
+bool henka_texture_descriptor_equal(const henka_texture_descriptor* left,
+    const henka_texture_descriptor* right);
 /* Pure headless validation and canonical asset-cache representation. Clamp
  * anisotropy to 16, round to thousandths and normalize signed zero. Input
  * and output may alias; invalid input leaves output unchanged. */

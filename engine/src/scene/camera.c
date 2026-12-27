@@ -1366,3 +1366,24 @@ void henka_camera_move_fly(henka_camera* camera, const struct henka_engine* engi
     }
 #endif
 }
+
+bool henka_camera_equal(
+    const henka_camera* left,
+    const henka_camera* right)
+{
+    return left != NULL && right != NULL &&
+        left->position.x == right->position.x &&
+        left->position.y == right->position.y &&
+        left->position.z == right->position.z &&
+        left->yaw_radians == right->yaw_radians &&
+        left->pitch_radians == right->pitch_radians &&
+        left->roll_radians == right->roll_radians &&
+        left->projection_mode == right->projection_mode &&
+        left->field_of_view_radians == right->field_of_view_radians &&
+        left->orthographic_height == right->orthographic_height &&
+        left->near_plane == right->near_plane &&
+        left->far_plane == right->far_plane &&
+        left->aspect_ratio == right->aspect_ratio &&
+        left->movement_speed == right->movement_speed &&
+        left->fast_movement_multiplier == right->fast_movement_multiplier;
+}

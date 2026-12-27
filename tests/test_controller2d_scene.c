@@ -99,12 +99,43 @@ int main(void)
         CHECK(henka_scene_get_render_revision(scene)==revision);
         CHECK(henka_scene_get_entity_sprite2d(scene,entity,&read)==HENKA_SUCCESS && read.region.width==16);
         {
-            henka_transform nonplanar=henka_transform_identity();
-            nonplanar.scale.z=2;
-            CHECK(henka_scene_set_entity_local_transform(scene,entity,nonplanar)==HENKA_SUCCESS);
+            henka_transform nonplanar=henka_transform_identity(), local_before, world_before;
+            henka_transform local_after, world_after;
+            const uint64_t before_revision=henka_scene_get_render_revision(scene);
+            henka_scene_entity_record* sprite_record=NULL;
+            nonplanar.scale.z=2.0f;
+            CHECK(henka_scene_get_entity_local_transform(scene,entity,&local_before)==HENKA_SUCCESS);
+            CHECK(henka_scene_get_entity_world_transform(scene,entity,&world_before)==HENKA_SUCCESS);
+            CHECK(henka_scene_set_entity_local_transform(scene,entity,nonplanar)==HENKA_ERROR_INVALID_ARGUMENT);
+            CHECK(henka_scene_get_render_revision(scene)==before_revision);
+            CHECK(henka_scene_get_entity_local_transform(scene,entity,&local_after)==HENKA_SUCCESS);
+            CHECK(henka_scene_get_entity_world_transform(scene,entity,&world_after)==HENKA_SUCCESS);
+#define SAME_POSE(a,b) ((a).position.x==(b).position.x && (a).position.y==(b).position.y && (a).position.z==(b).position.z && \
+    (a).rotation.x==(b).rotation.x && (a).rotation.y==(b).rotation.y && (a).rotation.z==(b).rotation.z && (a).rotation.w==(b).rotation.w && \
+    (a).scale.x==(b).scale.x && (a).scale.y==(b).scale.y && (a).scale.z==(b).scale.z)
+            CHECK(SAME_POSE(local_before,local_after) && SAME_POSE(world_before,world_after));
+#undef SAME_POSE
+            CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && n==1U);
+            /* Malformed internal state is fixture-only. Preserve the independent
+             * rejection and unchanged-output oracle without publishing bad state
+             * through the now-transactional public transform API. */
+            for(size_t slot=0U;slot<scene->entity_capacity;++slot)
+            {
+                if(scene->entities[slot].active && scene->entities[slot].has_sprite2d)
+                {
+                    CHECK(sprite_record==NULL);
+                    sprite_record=&scene->entities[slot];
+                }
+            }
+            CHECK(sprite_record!=NULL);
+            const henka_transform saved_world=sprite_record->transform;
+            sprite_record->transform=nonplanar;
             memcpy(saved_items,items,sizeof(items));
-            CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_ERROR_INVALID_ARGUMENT);
+            const henka_result malformed_result=henka_scene_collect_sprite2d(scene,items,2,&n);
+            sprite_record->transform=saved_world;
+            CHECK(malformed_result==HENKA_ERROR_INVALID_ARGUMENT);
             CHECK(memcmp(items,saved_items,sizeof(items))==0);
+            CHECK(henka_scene_collect_sprite2d(scene,items,2,&n)==HENKA_SUCCESS && n==1U);
         }
         henka_scene_destroy_entity(scene,entity);
         CHECK(!henka_scene_has_entity_sprite2d(scene,entity));

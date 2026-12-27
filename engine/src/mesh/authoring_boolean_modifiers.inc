@@ -95,7 +95,7 @@ static bool boolean_rectangle(const henka_authoring_mesh* source,const henka_aut
         if ((x!=modifier_coord(next,u))==(y!=modifier_coord(next,v))) return false;
     }
     double normal[3];
-    if (!surface_face_normal(source,f,normal) || fabs(normal[*axis])<1-1e-12) return false;
+    if (!henka_authoring_mesh_face_normal_area_internal(source,f,normal) || fabs(normal[*axis])<1-1e-12) return false;
     *sign=normal[*axis]>0?1:-1;
     return seen==15U;
 }

@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -16,15 +20,7 @@
 
 #include <henka/audio.h>
 
-static const char test_compressed_ogg_base64[] =
-#include "fixtures/audio_fixture_ogg.b64"
-;
-static const char test_compressed_mp3_base64[] =
-#include "fixtures/audio_fixture_mp3.b64"
-;
-static const char test_compressed_flac_base64[] =
-#include "fixtures/audio_fixture_flac.b64"
-;
+#include "audio_fixture_chars.h"
 
 #define HENKA_TEST_ASSERT(condition) \
     do \

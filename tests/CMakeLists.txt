@@ -42,6 +42,17 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
 endif()
 
 if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
+    if(CMAKE_HOST_WIN32)
+        set(HENKA_PNG_TEST_POWERSHELL powershell.exe)
+    else()
+        find_program(HENKA_PNG_TEST_POWERSHELL NAMES pwsh)
+    endif()
+    if(HENKA_PNG_TEST_POWERSHELL)
+        add_test(NAME henka_showcase_png_writer_tests
+            COMMAND "${HENKA_PNG_TEST_POWERSHELL}" -NoProfile -File
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_showcase_png_writer.ps1"
+                -RepositoryRoot "${CMAKE_SOURCE_DIR}")
+    endif()
     add_test(
         NAME henka_sandbox3d_authoring_diagnostics_tests
         COMMAND ${CMAKE_COMMAND}
@@ -75,6 +86,14 @@ if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sandbox3d_editor_typography_integration.cmake)
 endif()
 
+add_executable(henka_sandbox3d_native_scene_geometry_tests
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_native_scene_geometry.c)
+target_link_libraries(henka_sandbox3d_native_scene_geometry_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_native_scene_geometry_tests)
+add_test(NAME henka_sandbox3d_native_scene_geometry_tests COMMAND henka_sandbox3d_native_scene_geometry_tests)
+
 add_executable(henka_headless_runtime_tests
     test_headless_runtime.c
 )
@@ -88,10 +107,54 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+add_executable(henka_system_integrity_tests test_system_integrity.c)
+target_link_libraries(henka_system_integrity_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_system_integrity_tests)
+add_test(NAME henka_system_integrity_tests COMMAND henka_system_integrity_tests)
+
+# Standalone independent oracles for shared allocation, path and size contracts.
+add_executable(henka_contract_boundary_tests test_contract_boundaries.c)
+target_link_libraries(henka_contract_boundary_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_contract_boundary_tests)
+add_test(NAME henka_contract_boundary_tests COMMAND henka_contract_boundary_tests)
+
 add_executable(henka_resource_tests test_resources.c)
 target_link_libraries(henka_resource_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_resource_tests)
 add_test(NAME henka_resource_tests COMMAND henka_resource_tests)
+
+# Reuse the exact package Base64 sources without requiring a compiler to accept
+# a string literal beyond C17's minimum supported translation length. Generate
+# a test-only character array in the build tree; the fixtures stay authoritative.
+set(henka_audio_fixture_header "#ifndef HENKA_TEST_AUDIO_FIXTURE_CHARS_H\n#define HENKA_TEST_AUDIO_FIXTURE_CHARS_H\n")
+foreach(audio_format IN ITEMS ogg mp3 flac)
+    set(fixture_path "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/audio_fixture_${audio_format}.b64")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fixture_path}")
+    file(READ "${fixture_path}" fixture_quoted)
+    string(STRIP "${fixture_quoted}" fixture_quoted)
+    if(NOT fixture_quoted MATCHES "^\"[A-Za-z0-9+/]+=?=?\"$")
+        message(FATAL_ERROR "Invalid quoted audio fixture: ${fixture_path}")
+    endif()
+    string(LENGTH "${fixture_quoted}" fixture_length)
+    math(EXPR fixture_length "${fixture_length} - 2")
+    math(EXPR fixture_remainder "${fixture_length} % 4")
+    if(NOT fixture_remainder EQUAL 0)
+        message(FATAL_ERROR "Invalid Base64 audio fixture length: ${fixture_path}")
+    endif()
+    string(SUBSTRING "${fixture_quoted}" 1 ${fixture_length} fixture_encoded)
+    string(APPEND henka_audio_fixture_header "static const char test_compressed_${audio_format}_base64[] = {\n")
+    set(fixture_offset 0)
+    while(fixture_offset LESS fixture_length)
+        string(SUBSTRING "${fixture_encoded}" ${fixture_offset} 64 fixture_row)
+        string(REGEX REPLACE "(.)" "'\\1', " fixture_row "${fixture_row}")
+        string(APPEND henka_audio_fixture_header "    ${fixture_row}\n")
+        math(EXPR fixture_offset "${fixture_offset} + 64")
+    endwhile()
+    string(APPEND henka_audio_fixture_header "    0\n};\n")
+endforeach()
+string(APPEND henka_audio_fixture_header "#endif\n")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/audio_fixture_chars.h"
+    CONTENT "${henka_audio_fixture_header}" @ONLY)
 
 add_executable(henka_audio_tests
     test_audio.c
@@ -102,6 +165,7 @@ target_link_libraries(henka_audio_tests
         henka_runtime
 )
 
+target_include_directories(henka_audio_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 henka_enable_project_warnings(henka_audio_tests)
 
 add_test(NAME henka_audio_tests COMMAND henka_audio_tests)
@@ -169,6 +233,22 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_star_catalog_asset_tests)
 add_test(NAME henka_star_catalog_asset_tests COMMAND henka_star_catalog_asset_tests)
+
+add_executable(henka_confined_asset_paths_tests test_confined_asset_paths.c)
+target_link_libraries(henka_confined_asset_paths_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_confined_asset_paths_tests)
+set(confined_asset_importer_arg)
+if(TARGET henka_star_catalog_import)
+    set(confined_asset_importer_arg "-DIMPORTER=$<TARGET_FILE:henka_star_catalog_import>")
+endif()
+add_test(NAME henka_confined_asset_paths_tests
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPROBE=$<TARGET_FILE:henka_confined_asset_paths_tests>"
+        "-DROOT=${CMAKE_BINARY_DIR}"
+        ${confined_asset_importer_arg}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_confined_asset_paths.cmake")
+set_tests_properties(henka_confined_asset_paths_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: native symbolic link privilege unavailable")
+
 
 add_executable(henka_star_catalog_tests test_star_catalog.c)
 target_link_libraries(henka_star_catalog_tests PRIVATE henka_runtime)
@@ -305,6 +385,11 @@ target_link_libraries(henka_script_asset_tests
 henka_enable_project_warnings(henka_script_asset_tests)
 
 add_test(NAME henka_script_asset_tests COMMAND henka_script_asset_tests)
+add_executable(henka_script_save_contract_tests test_script_save_contract.c)
+target_link_libraries(henka_script_save_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_script_save_contract_tests)
+add_test(NAME henka_script_save_contract_tests COMMAND henka_script_save_contract_tests)
+
 
 add_executable(henka_script_source_tests
     test_script_source.c
@@ -421,6 +506,19 @@ add_test(
     NAME henka_sandbox3d_play_session_tests
     COMMAND henka_sandbox3d_play_session_tests
 )
+
+add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
+    ../examples/sandbox3d/object_authoring_tools.c
+    ../examples/sandbox3d/terrain_scene_transition.c
+    ../examples/sandbox3d/scene_document_bridge.c
+    ../examples/sandbox3d/play_session.c
+    ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_game_authoring_native_geometry.c)
+target_link_libraries(henka_sandbox3d_game_authoring_native_geometry_tests PRIVATE henka)
+henka_enable_project_warnings(henka_sandbox3d_game_authoring_native_geometry_tests)
+add_test(NAME henka_sandbox3d_game_authoring_native_geometry_tests COMMAND henka_sandbox3d_game_authoring_native_geometry_tests)
 
 add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/document_transition.c
@@ -605,6 +703,7 @@ if(HENKA_BUILD_CLIENT)
             henka
     )
 
+    target_include_directories(henka_sandbox3d_audio_runtime_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     henka_enable_project_warnings(henka_sandbox3d_audio_runtime_tests)
 
     add_test(
@@ -1294,6 +1393,17 @@ target_link_libraries(henka_network_tests
 henka_enable_project_warnings(henka_network_tests)
 
 add_test(NAME henka_network_tests COMMAND henka_network_tests)
+add_executable(henka_network_codec_contract_tests test_network_codec_contract.c)
+target_link_libraries(henka_network_codec_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_network_codec_contract_tests)
+add_test(NAME henka_network_codec_contract_tests COMMAND henka_network_codec_contract_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(henka_enet_transport_boundary_tests test_enet_transport_boundary.c)
+    target_include_directories(henka_enet_transport_boundary_tests PRIVATE "${enet_SOURCE_DIR}/include")
+    target_link_libraries(henka_enet_transport_boundary_tests PRIVATE henka_enet)
+    henka_enable_project_warnings(henka_enet_transport_boundary_tests)
+    add_test(NAME henka_enet_transport_boundary_tests COMMAND henka_enet_transport_boundary_tests)
+endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
@@ -1312,6 +1422,7 @@ add_executable(henka_tests
     ../examples/sandbox3d/authoring_asset_commands.c
     ../examples/sandbox3d/authoring_asset_ui.c
     ../examples/sandbox3d/object_authoring_tools.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/modeling_operator.c
     ../examples/sandbox3d/modeling_selection.c
     ../examples/sandbox3d/modeling_selection_commands.c
@@ -1391,6 +1502,15 @@ target_compile_definitions(henka_tests
 if(HENKA_ENABLE_KTX2_TRANSCODER)
     target_compile_definitions(henka_tests PRIVATE HENKA_WITH_KTX2_TRANSCODER=1)
     target_include_directories(henka_tests PRIVATE ${ktxsoftware_SOURCE_DIR}/include)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        add_executable(henka_ktx2_admission_tests test_ktx2_admission.c)
+        target_compile_definitions(henka_ktx2_admission_tests PRIVATE HENKA_WITH_KTX2_TRANSCODER=1 KHRONOS_STATIC)
+        target_include_directories(henka_ktx2_admission_tests PRIVATE "${ktxsoftware_SOURCE_DIR}/include")
+        target_link_libraries(henka_ktx2_admission_tests PRIVATE henka)
+        target_link_options(henka_ktx2_admission_tests PRIVATE -Wl,--wrap=malloc)
+        henka_enable_project_warnings(henka_ktx2_admission_tests)
+        add_test(NAME henka_ktx2_admission_tests COMMAND henka_ktx2_admission_tests)
+    endif()
     get_target_property(henka_test_ktx_library_type ktx TYPE)
     if(henka_test_ktx_library_type STREQUAL "STATIC_LIBRARY")
         set_property(SOURCE test_assets.c APPEND
@@ -1401,6 +1521,10 @@ endif()
 henka_enable_project_warnings(henka_tests)
 
 add_test(NAME henka_tests COMMAND henka_tests)
+add_executable(henka_ktx2_mips_tests test_ktx2_mips.c)
+target_link_libraries(henka_ktx2_mips_tests PRIVATE henka)
+henka_enable_project_warnings(henka_ktx2_mips_tests)
+add_test(NAME henka_ktx2_mips_tests COMMAND henka_ktx2_mips_tests)
 add_test(NAME henka_character_controller_tests COMMAND henka_tests --group character_controller)
 add_test(NAME henka_sandbox3d_object_authoring_tests COMMAND henka_tests --group sandbox3d_object_authoring)
 add_test(NAME henka_gizmo_tests COMMAND henka_tests --group gizmo)
@@ -1441,6 +1565,11 @@ target_include_directories(henka_sandbox3d_realism_detail_tests
         ../examples/sandbox3d
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # This standalone numerical fixture does not link henka_runtime.
+    target_link_libraries(henka_sandbox3d_realism_detail_tests PRIVATE m)
+endif()
+
 henka_enable_project_warnings(henka_sandbox3d_realism_detail_tests)
 
 add_test(
@@ -1461,6 +1590,14 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
             -SandboxPath $<TARGET_FILE:henka_sandbox3d>
             -CandidateIdentity mcp-ctest-candidate)
+
+    add_test(
+        NAME henka_sandbox3d_native_market_startup_smoke
+        COMMAND powershell.exe -NoProfile -File
+            ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
+            -SandboxPath $<TARGET_FILE:henka_sandbox3d>
+            -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
+            -CandidateIdentity market-ctest-candidate)
 
     add_test(
         NAME henka_sandbox3d_fixture_scope_tests

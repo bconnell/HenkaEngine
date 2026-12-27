@@ -46,6 +46,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_PASSIVE_ANIMATION2D UINT32_C(1048576)
 #define HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD UINT32_C(2097152)
 #define HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D UINT32_C(4194304)
+#define HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA UINT32_C(8388608)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_BYTES 88U
 #define HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES 44U
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FIXED_BYTES 56U
@@ -80,7 +81,7 @@
     HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D | \
     HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D | HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D | HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D | \
     HENKA_SCENE_DOCUMENT_FLAG_LIGHT2D | HENKA_SCENE_DOCUMENT_FLAG_PARTICLE2D | HENKA_SCENE_DOCUMENT_FLAG_PASSIVE_ANIMATION2D | \
-    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D)
+    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D | HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -707,6 +708,23 @@ static henka_result henka_scene_document_validate_particle2d(const henka_scene_d
     return henka_particle2d_validate_source(&o->particle2d,&source,&maximum);
 }
 
+const char* henka_scene_document_renderer_texture_path(
+    const henka_scene_document_renderer* renderer, uint32_t bit)
+{
+    if (renderer == NULL) return NULL;
+    switch (bit)
+    {
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR: return renderer->base_color_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL: return renderer->normal_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_METALLIC_ROUGHNESS: return renderer->metallic_roughness_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_OCCLUSION: return renderer->occlusion_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE: return renderer->emissive_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_TRANSMISSION: return renderer->transmission_texture_path;
+        case HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS: return renderer->thickness_texture_path;
+        default: return NULL;
+    }
+}
+
 static henka_result henka_scene_document_validate_object(
     const henka_scene_document_object* object)
 {
@@ -762,6 +780,11 @@ static henka_result henka_scene_document_validate_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (henka_scene_document_validate_path(source->native_metadata_path,true)!=HENKA_SUCCESS ||
+        (source->native_metadata_path[0] &&
+            (source->kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+             strcmp(source->path,source->native_metadata_path)==0)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     if (source->kind == HENKA_SCENE_DOCUMENT_SOURCE_ASSET &&
         (source->path[0] == '\0' || source->asset_kind == HENKA_SCENE_DOCUMENT_ASSET_UNKNOWN))
     {
@@ -855,24 +878,6 @@ static henka_result henka_scene_document_validate_object(
     }
 
     {
-        const uint32_t texture_override_bits[] = {
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_METALLIC_ROUGHNESS,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_OCCLUSION,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_TRANSMISSION,
-            HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS};
-        const char* texture_paths[] = {
-            renderer->base_color_texture_path,
-            renderer->normal_texture_path,
-            renderer->metallic_roughness_texture_path,
-            renderer->occlusion_texture_path,
-            renderer->emissive_texture_path,
-            renderer->transmission_texture_path,
-            renderer->thickness_texture_path};
-        size_t texture_index;
-
         if ((renderer->texture_override_mask &
                 ~HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_KNOWN_MASK) != 0U ||
             (renderer->texture_override_mask != 0U &&
@@ -880,19 +885,13 @@ static henka_result henka_scene_document_validate_object(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        for (texture_index = 0U;
-             texture_index < sizeof(texture_paths) / sizeof(texture_paths[0]);
-             ++texture_index)
+        for (uint32_t bit = HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR;
+             bit <= HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS; bit <<= 1U)
         {
-            if (henka_scene_document_validate_path(
-                    texture_paths[texture_index],
-                    true) != HENKA_SUCCESS ||
-                (texture_paths[texture_index][0] != '\0' &&
-                    (renderer->texture_override_mask &
-                        texture_override_bits[texture_index]) == 0U))
-            {
+            const char* path = henka_scene_document_renderer_texture_path(renderer, bit);
+            if (path == NULL || henka_scene_document_validate_path(path, true) != HENKA_SUCCESS ||
+                (path[0] != '\0' && (renderer->texture_override_mask & bit) == 0U))
                 return HENKA_ERROR_INVALID_ARGUMENT;
-            }
         }
     }
 
@@ -2341,6 +2340,8 @@ static bool henka_scene_document_payload_size(
         if (object->player2d.enabled && object->player2d.physics_world_path[0] &&
             !henka_scene_document_size_add(&size,10U+strlen(object->player2d.physics_world_path))) return false;
         if (object->controller2d.enabled && !henka_scene_document_size_add(&size,52U)) return false;
+        if (object->source.native_metadata_path[0] &&
+            !henka_scene_document_size_add(&size,2U+strlen(object->source.native_metadata_path))) return false;
         for (size_t behavior_index = 0U;
              behavior_index < object->behavior_count;
              ++behavior_index)
@@ -2560,6 +2561,7 @@ static void henka_scene_document_encode_object(
     if (object->animation2d_enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_PASSIVE_ANIMATION2D;
     if (object->player2d.enabled && object->player2d.physics_world_path[0]) flags |= HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD;
     if (object->controller2d.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D;
+    if (object->source.native_metadata_path[0]) flags |= HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA;
     if (object->parallax2d_enabled)
     {
         flags |= HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D;
@@ -2801,6 +2803,8 @@ static void henka_scene_document_encode_object(
         henka_scene_document_writer_u32(writer,object->controller2d.collision_layer);
         henka_scene_document_writer_float(writer,object->controller2d.collision_friction);
     }
+    if (flags&HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA)
+        henka_scene_document_writer_string(writer,object->source.native_metadata_path);
 }
 
 static void henka_scene_document_encode_environment(
@@ -3406,6 +3410,8 @@ static bool henka_scene_document_decode_object(
             !henka_scene_document_reader_u64(reader, &object->parent_id)) ||
         !henka_scene_document_reader_u32(reader, &flags) ||
         (flags & ~HENKA_SCENE_DOCUMENT_KNOWN_FLAGS) != 0U ||
+        (format_version<HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
+            (flags&HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA)!=0U) ||
         (format_version<HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
             (flags & (HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD|HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D))!=0U) ||
         ((flags & HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD)!=0U && (flags & HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D)==0U) ||
@@ -3796,6 +3802,13 @@ static bool henka_scene_document_decode_object(
             !henka_scene_document_reader_u32(reader,&a->collision_layer) || !henka_scene_document_reader_float(reader,&a->collision_friction)) return false;
         c->mode=(henka_controller2d_mode)mode;a->enabled=true;
     }
+    if (flags&HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA)
+    {
+        const size_t start=reader->position;
+        if (!henka_scene_document_reader_string(reader,object->source.native_metadata_path,
+                sizeof(object->source.native_metadata_path)) || !object->source.native_metadata_path[0] ||
+            strlen(object->source.native_metadata_path)!=reader->position-start-2U) return false;
+    }
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;
 }
 
@@ -4148,6 +4161,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_CAMERA_PRESENTATION2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)

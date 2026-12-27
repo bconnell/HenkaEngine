@@ -257,3 +257,67 @@ henka_result henka_skeletal_clip_load_file(const char* path,henka_skeletal_clip*
     else henka_skeletal_clip_destroy(candidate);
     return result;
 }
+
+henka_result henka_skeletal_clip_write_slot(const henka_skeletal_clip* clip,
+    size_t slot,henka_settings* settings)
+{
+    if (!settings || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    char name[80],header[25];
+    (void)snprintf(name,sizeof(name),"animation.slot.%zu",slot);
+    if (!clip) return henka_settings_set_string(settings,name,"empty");
+    const uint64_t count=(uint64_t)henka_skeletal_clip_get_key_count(clip);
+    clip_hex(header,henka_skeletal_clip_get_duration(clip));
+    clip_hex(header+8U,(uint32_t)(count>>32U));
+    clip_hex(header+16U,(uint32_t)count);
+    header[24]=0;
+    henka_result r=henka_settings_set_string(settings,name,header);
+    for (size_t i=0;r==HENKA_SUCCESS && i<(size_t)count;++i)
+    {
+        henka_skeletal_key key;
+        char record[CLIP_RECORD_BYTES];
+        r=henka_skeletal_clip_get_key(clip,i,&key);
+        if (r!=HENKA_SUCCESS) break;
+        clip_pack(&key,record);
+        (void)snprintf(name,sizeof(name),"animation.slot.%zu.key.%zu",slot,i);
+        r=henka_settings_set_string(settings,name,record);
+    }
+    return r;
+}
+
+henka_result henka_skeletal_clip_read_slot(const henka_settings* settings,
+    size_t slot,const henka_skeleton* rig,henka_skeletal_clip** out)
+{
+    if (!settings || !rig || !out || *out || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
+    char name[80];
+    (void)snprintf(name,sizeof(name),"animation.slot.%zu",slot);
+    const char* header=henka_settings_get_string(settings,name,NULL);
+    if (!header) return HENKA_ERROR_ASSET_SOURCE;
+    if (!strcmp(header,"empty")) return HENKA_SUCCESS;
+    uint32_t duration,high,low;
+    if (!rig->count || strlen(header)!=24U || !clip_unhex(header,&duration) || !duration ||
+        !clip_unhex(header+8U,&high) || !clip_unhex(header+16U,&low))
+        return HENKA_ERROR_ASSET_SOURCE;
+    const uint64_t count=((uint64_t)high<<32U)|low;
+    if (count>henka_settings_get_entry_count(settings)) return HENKA_ERROR_ASSET_SOURCE;
+    henka_skeletal_clip* candidate=NULL;
+    henka_result r=henka_skeletal_clip_create(rig,duration,&candidate);
+    uint32_t last_bone=0,last_tick=0;
+    for (size_t i=0;r==HENKA_SUCCESS && i<(size_t)count;++i)
+    {
+        henka_skeletal_key key;
+        (void)snprintf(name,sizeof(name),"animation.slot.%zu.key.%zu",slot,i);
+        if (!clip_unpack(henka_settings_get_string(settings,name,NULL),&key) ||
+            key.bone>=rig->count || key.tick>duration ||
+            (i && (key.bone<last_bone || (key.bone==last_bone && key.tick<=last_tick))))
+        {
+            r=HENKA_ERROR_ASSET_SOURCE;
+            break;
+        }
+        r=henka_skeletal_clip_set_key(candidate,&key);
+        last_bone=key.bone;
+        last_tick=key.tick;
+    }
+    if (r!=HENKA_SUCCESS) henka_skeletal_clip_destroy(candidate);
+    else *out=candidate;
+    return r;
+}

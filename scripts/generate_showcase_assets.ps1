@@ -12,7 +12,9 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 . (Join-Path $PSScriptRoot "showcase_generation_cache.ps1")
 $repositoryRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
-Add-Type -AssemblyName System.Drawing
+. (Join-Path $PSScriptRoot "showcase_png_writer.ps1")
+$pngWriterSource = Join-Path $PSScriptRoot "showcase_png_writer.cs"
+$pngWriterHash = Get-ShowcaseCacheSha256 -Path $pngWriterSource
 
 function New-Part {
     param([int]$Material)
@@ -875,7 +877,7 @@ function Write-ShowcaseTexture {
         [Parameter(Mandatory = $true)][ValidateSet("giraffe", "rocket")][string]$Subject
     )
     $size = if ($Kind -eq "base_color") { 256 } else { 64 }
-    $bitmap = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $rgba = New-Object byte[] ($size * $size * 4)
     $giraffeSeeds = @(
         [pscustomobject]@{ U = 0.08; V = 0.11; Ru = 0.075; Rv = 0.055; Angle = 0.30 },
         [pscustomobject]@{ U = 0.26; V = 0.07; Ru = 0.100; Rv = 0.070; Angle = -0.25 },
@@ -1009,20 +1011,18 @@ function Write-ShowcaseTexture {
                     $green = [int][Math]::Round($roughness)
                     $blue = if ($Subject -eq "giraffe") { 0 } else { 190 }
                 }
-                $bitmap.SetPixel(
-                    $x,
-                    $y,
-                    [System.Drawing.Color]::FromArgb(
-                        255,
-                        [Math]::Max(0, [Math]::Min(255, $red)),
-                        [Math]::Max(0, [Math]::Min(255, $green)),
-                        [Math]::Max(0, [Math]::Min(255, $blue))))
+                $offset = (($y * $size) + $x) * 4
+                $rgba[$offset] = [byte][Math]::Max(0, [Math]::Min(255, $red))
+                $rgba[$offset + 1] = [byte][Math]::Max(0, [Math]::Min(255, $green))
+                $rgba[$offset + 2] = [byte][Math]::Max(0, [Math]::Min(255, $blue))
+                $rgba[$offset + 3] = 255
             }
         }
-        $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-ShowcasePngFile -Path $Path -Width $size -Height $size -Rgba $rgba -WriterType $pngWriter.Type
     }
     finally {
-        $bitmap.Dispose()
+        # The only retained texture authority is the generated file.
+        $rgba = $null
     }
 }
 
@@ -1558,6 +1558,16 @@ $showcaseFileNames = @(
     "rocket_detail_normal.png",
     "rocket_metallic_roughness.png")
 
+# Validate every existing output, not just the containing directory. In
+# particular an output symlink/reparse point is not a cache hit or a write
+# destination; reject before generating or hashing any output.
+foreach ($showcaseFile in $showcaseFileNames) {
+    $outputPath = Resolve-HenkaLocalPath -RepositoryRoot $repositoryRoot -Path (Join-Path $OutputDirectory $showcaseFile)
+    if (Test-Path -LiteralPath $outputPath -PathType Container) {
+        throw "Showcase output exists as a directory: $outputPath"
+    }
+}
+
 $generationFingerprint = $null
 if ($ReuseVerifiedOutput) {
     if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
@@ -1567,7 +1577,7 @@ if ($ReuseVerifiedOutput) {
     $manifestDirectory = Split-Path -Parent $ManifestPath
     $null = New-HenkaLocalDirectory -RepositoryRoot $repositoryRoot -Path $manifestDirectory
     $outputPrefix = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-    if ([IO.Path]::GetFullPath($ManifestPath).StartsWith($outputPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    if ([IO.Path]::GetFullPath($ManifestPath).StartsWith($outputPrefix, (Get-HenkaPathComparison))) {
         throw "The Showcase generation manifest must remain outside the runtime asset-copy directory."
     }
     if (Test-Path -LiteralPath $ManifestPath -PathType Container) {
@@ -1581,7 +1591,8 @@ if ($ReuseVerifiedOutput) {
         "cache-helper=$(Get-ShowcaseCacheSha256 -Path (Join-Path $PSScriptRoot 'showcase_generation_cache.ps1'))",
         "powershell=$($PSVersionTable.PSVersion.ToString())",
         "platform=$([Environment]::OSVersion.VersionString)",
-        "drawing=$([System.Drawing.Bitmap].Assembly.GetName().Version.ToString())",
+        "png-writer=$pngWriterHash",
+        "png-publisher=$(Get-ShowcaseCacheSha256 -Path (Join-Path $PSScriptRoot 'showcase_png_writer.ps1'))",
         "outputs=$($showcaseFileNames -join ',')")
     $generationFingerprint = Get-ShowcaseGenerationFingerprint -Inputs $fingerprintInputs
     $cacheStatus = Test-ShowcaseGenerationCache `
@@ -1599,6 +1610,10 @@ if ($ReuseVerifiedOutput) {
     Write-Output "[cache-miss] $($cacheStatus.Reason)$missDetails"
 }
 
+$pngWriter = Get-ShowcasePngWriterType -SourcePath $pngWriterSource
+if ($pngWriter.Sha256 -cne $pngWriterHash) {
+    throw "Showcase PNG writer changed after its fingerprint was read."
+}
 $giraffe = New-Giraffe
 $giraffeTextures = New-ShowcaseTextureDefinitions -OutputDirectory $OutputDirectory -Subject "giraffe" -IncludeBaseColor
 Write-Gltf (Join-Path $OutputDirectory "cheeky_giraffe.gltf") "Anatomical Giraffe Study" $giraffe.Parts $giraffe.Materials @(-2.15, 0.0, -1.7) $giraffeTextures

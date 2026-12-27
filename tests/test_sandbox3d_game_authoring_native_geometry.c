@@ -1,0 +1,624 @@
+/* Coordinator integration: no render substitutes in the hosted client lane. */
+#include <henka/authoring_modeling.h>
+#include <henka/engine.h>
+#include <henka/memory.h>
+#include <henka/persistence.h>
+#include "../examples/sandbox3d/game_authoring.h"
+#include "../examples/sandbox3d/native_paint_texture.h"
+#include "../examples/sandbox3d/native_scene_reload.h"
+#include "../examples/sandbox3d/terrain_scene_transition.h"
+#include <henka/terrain_edit_history.h>
+#include <henka/terrain_physics.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+#include "../engine/src/henka_internal.h"
+#endif
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define CREATE_DIRECTORY(p) _mkdir(p)
+#define REMOVE_DIRECTORY(p) _rmdir(p)
+#define PROCESS_ID() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define CREATE_DIRECTORY(p) mkdir(p,0700)
+#define REMOVE_DIRECTORY(p) rmdir(p)
+#define PROCESS_ID() getpid()
+#endif
+#if !defined(HENKA_HEADLESS_COORDINATOR_PROBE) || defined(HENKA_HEADLESS_NATIVE_TERRAIN_PROBE)
+typedef struct native_terrain_fixture
+{
+    henka_engine* engine;
+    henka_scene* scene;
+    sandbox3d_game_authoring* authoring;
+    henka_physics_world* physics;
+    henka_physics_body_id body;
+    henka_scene_document_id id;
+    sandbox3d_authoring_object* owner;
+    sandbox3d_native_reload_slot slot;
+    henka_physics_editor_box_checkpoint box;
+    const char* root;
+    henka_terrain_world* terrain;
+    henka_terrain_physics* terrain_physics;
+    henka_terrain_edit_history* history;
+    henka_terrain_region_storage_info baseline;
+    henka_terrain_sample* samples;
+    size_t sample_count;
+    bool reject_prepare,reject_publish;
+} native_terrain_fixture;
+
+static henka_result fixture_prepare(void* user,const sandbox3d_game_authoring* authoring,
+    henka_scene* candidate,const henka_scene_document* document)
+{
+    native_terrain_fixture* f=user;
+    henka_scene_document_object object;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    henka_result r=henka_scene_document_get_object(document,f->id,&object);
+    if (r==HENKA_SUCCESS) r=sandbox3d_game_authoring_get_entity_for_document_id(authoring,f->id,&entity);
+    if (r==HENKA_SUCCESS && entity!=sandbox3d_authoring_object_get_entity(f->owner)) r=HENKA_ERROR_INVALID_STATE;
+    f->slot.previous=f->owner;
+    if (r==HENKA_SUCCESS) r=sandbox3d_native_reload_prepare_owner(f->engine,f->scene,candidate,f->physics,f->root,
+        &object,f->body,&f->slot,&f->box);
+    if (r==HENKA_SUCCESS) r=henka_physics_world_validate_editor_box_checkpoints(f->physics,f->scene,candidate,&f->box,1U);
+    return r==HENKA_SUCCESS && f->reject_prepare?HENKA_ERROR_OUT_OF_MEMORY:r;
+}
+
+static henka_result fixture_publish(void* user,henka_scene* live,henka_scene* retired)
+{
+    native_terrain_fixture* f=user;
+    if (f->reject_publish) return HENKA_ERROR_INVALID_STATE;
+    henka_result r=sandbox3d_native_reload_publish_owners(f->physics,live,retired,&f->slot,&f->box,1U);
+    if (r==HENKA_SUCCESS)
+    {
+        f->owner=f->slot.prepared;
+        sandbox3d_authoring_object_destroy(f->slot.previous);
+        f->slot=(sandbox3d_native_reload_slot){0};
+    }
+    return r;
+}
+
+static void fixture_discard(void* user)
+{
+    native_terrain_fixture* f=user;
+    sandbox3d_native_reload_discard_owners(&f->slot,1U);
+}
+
+static henka_result fixture_reload(void* user)
+{
+    native_terrain_fixture* f=user;
+    const sandbox3d_game_authoring_reload_hooks hooks={f,fixture_prepare,fixture_publish,fixture_discard,NULL};
+    return sandbox3d_game_authoring_reload_with_hooks(f->authoring,f->root,&hooks);
+}
+
+static henka_result fixture_baseline(void* user,henka_terrain_region_id id,
+    henka_terrain_region_storage_info* out_info,henka_terrain_sample* samples,size_t count)
+{
+    native_terrain_fixture* f=user;
+    if (!henka_terrain_region_id_equal(id,f->baseline.id) || count!=f->sample_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_info=f->baseline;memcpy(samples,f->samples,count*sizeof(*samples));
+    return HENKA_SUCCESS;
+}
+
+/* Rebuild the real terrain collision patch on the existing world. The terrain
+ * render refresh is an explicit seam; the native model uses the real client
+ * mesh in the registered graphics test. */
+static henka_result fixture_refresh_collision(void* user)
+{
+    native_terrain_fixture* f=user;
+    int32_t heights[HENKA_TERRAIN_COLLISION_PATCH_SAMPLES];
+    henka_terrain_collision_patch patch={0};
+    henka_terrain_world_desc desc={0};
+    henka_result r=henka_terrain_world_get_desc(f->terrain,&desc);
+    if (r==HENKA_SUCCESS) r=henka_terrain_world_build_collision_patch(f->terrain,
+        (henka_terrain_chunk_id){0,0},heights,HENKA_TERRAIN_COLLISION_PATCH_SAMPLES,&patch);
+    if (r==HENKA_SUCCESS) r=henka_terrain_physics_replace_patch(f->terrain_physics,
+        &(henka_terrain_physics_patch_desc){patch,(float)desc.base_sample_spacing_meters,0.0f,0.0f});
+    return r;
+}
+static henka_result fixture_refresh(void* user)
+{
+    return user?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+static henka_result fixture_render_capture(henka_engine* engine,henka_scene* scene,const char* path)
+{
+    henka_result r=henka_engine_request_frame_capture(engine,path);
+    if (r==HENKA_SUCCESS) r=henka_renderer_begin_frame(engine->renderer);
+    if (r!=HENKA_SUCCESS) return r;
+    henka_renderer_clear_frame(engine->renderer);
+    r=henka_renderer_draw_scene(engine->renderer,scene);
+    if (r==HENKA_SUCCESS) r=henka_renderer_end_frame(engine->renderer);
+    if (r!=HENKA_SUCCESS)
+    {
+        /* Match the application-owned engine frame abort contract. */
+        assert(henka_renderer_abort_frame(engine->renderer)==HENKA_SUCCESS);
+    }
+    return r;
+}
+
+static uint32_t fixture_bmp_u32(const unsigned char* b)
+{
+    return (uint32_t)b[0]|((uint32_t)b[1]<<8U)|((uint32_t)b[2]<<16U)|((uint32_t)b[3]<<24U);
+}
+static unsigned char* fixture_read_capture(const char* path,size_t* size)
+{
+    FILE* file=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&file,path,"rb")==0);
+#else
+    file=fopen(path,"rb");
+#endif
+    assert(file && fseek(file,0L,SEEK_END)==0);
+    const long length=ftell(file);
+    assert(length>=54L && fseek(file,0L,SEEK_SET)==0);
+    *size=(size_t)length;
+    unsigned char* bytes=henka_malloc(*size);
+    assert(bytes && fread(bytes,1U,*size,file)==*size && fclose(file)==0);
+    assert(bytes[0]=='B' && bytes[1]=='M');
+    assert((size_t)fixture_bmp_u32(bytes+2U)==*size &&
+        fixture_bmp_u32(bytes+10U)==54U && fixture_bmp_u32(bytes+28U)==24U);
+    const uint32_t width=fixture_bmp_u32(bytes+18U);
+    const int32_t signed_height=(int32_t)fixture_bmp_u32(bytes+22U);
+    assert(width>0U && signed_height<0 && signed_height!=INT32_MIN);
+    const uint64_t stride=((uint64_t)width*3U+3U)&~UINT64_C(3);
+    assert((uint64_t)*size==54U+stride*(uint64_t)(-signed_height));
+    return bytes;
+}
+
+static void fixture_render_restored_model(native_terrain_fixture* fixture,henka_entity entity)
+{
+    henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,4.0f/3.0f,0.1f,100.0f);
+    camera.position=(henka_vec3){6.0f,12.0f,8.0f};
+    assert(henka_camera_look_at(&camera,(henka_vec3){0.0f,8.0f,0.0f}));
+    assert(henka_scene_set_camera(fixture->scene,&camera)==HENKA_SUCCESS);
+    henka_material material=henka_material_default();
+    assert(henka_assets_load_shader(henka_engine_get_asset_manager(fixture->engine),
+        "assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&material.shader)==HENKA_SUCCESS);
+    material.base_color=(henka_vec4){0.8f,0.12f,0.06f,1.0f};
+    assert(henka_scene_set_entity_material(fixture->scene,entity,material)==HENKA_SUCCESS);
+    assert(henka_engine_set_viewport_shading_mode(fixture->engine,HENKA_VIEWPORT_SHADING_MATERIAL_PREVIEW)==HENKA_SUCCESS);
+    char path[512],temporary_path[544];
+    assert(snprintf(path,sizeof(path),"%s/restored-model.bmp",fixture->root)>0);
+    assert(snprintf(temporary_path,sizeof(temporary_path),"%s.capture-tmp",path)>0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)==HENKA_SUCCESS);
+    size_t original_size=0U,after_size=0U;
+    unsigned char* original=fixture_read_capture(path,&original_size);
+    /* Distinct framebuffer colors, including a nontrivial number of pixels
+     * dominated by the assigned red material. Do not accept a clear buffer. */
+    size_t red_pixels=0U;
+    const uint32_t width=fixture_bmp_u32(original+18U);
+    const uint32_t height=(uint32_t)(-(int32_t)fixture_bmp_u32(original+22U));
+    const size_t stride=(size_t)(((uint64_t)width*3U+3U)&~UINT64_C(3));
+    for(uint32_t y=0U;y<height;++y)
+        for(uint32_t x=0U;x<width;++x)
+        {
+            const size_t i=54U+(size_t)y*stride+(size_t)x*3U;
+            if ((unsigned int)original[i+2U]>(unsigned int)original[i]+30U &&
+                (unsigned int)original[i+2U]>(unsigned int)original[i+1U]+30U) ++red_pixels;
+        }
+    assert(red_pixels>100U);
+    FILE* reservation=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&reservation,temporary_path,"wbx")==0);
+#else
+    reservation=fopen(temporary_path,"wbx");
+#endif
+    assert(reservation && fwrite("owned sentinel",1U,14U,reservation)==14U && fclose(reservation)==0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)!=HENKA_SUCCESS);
+    unsigned char* after=fixture_read_capture(path,&after_size);
+    assert(after_size==original_size && memcmp(original,after,original_size)==0);
+    henka_free(after);henka_free(original);
+#ifdef _WIN32
+    assert(fopen_s(&reservation,temporary_path,"rb")==0);
+#else
+    reservation=fopen(temporary_path,"rb");
+#endif
+    char sentinel[15]={0};
+    assert(reservation && fread(sentinel,1U,14U,reservation)==14U && fclose(reservation)==0 &&
+        strcmp(sentinel,"owned sentinel")==0);
+    assert(remove(temporary_path)==0);
+    assert(fixture_render_capture(fixture->engine,fixture->scene,path)==HENKA_SUCCESS);
+    after=fixture_read_capture(path,&after_size);henka_free(after);
+    assert(remove(path)==0);
+    puts("Real material-preview framebuffer and atomic capture rollback PASS");
+}
+#endif
+
+static void test_native_terrain_reload(henka_engine* engine,const char* parent,const henka_authoring_mesh* box)
+{
+    char root[256];
+    assert(snprintf(root,sizeof(root),"%s/terrain-native",parent)>0 && CREATE_DIRECTORY(root)==0);
+    native_terrain_fixture f={0};f.engine=engine;f.root=root;
+    assert(henka_scene_create(&f.scene)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_create(f.scene,"",&f.authoring)==HENKA_SUCCESS);
+    henka_entity entity=henka_scene_create_entity_named(f.scene,"Terrain native model");
+    henka_transform saved=henka_transform_identity();saved.position=(henka_vec3){0,8,0};
+    assert(henka_scene_set_entity_transform(f.scene,entity,saved)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_register_entity(f.authoring,entity,&f.id)==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry source={f.id,box,NULL};
+    assert(sandbox3d_game_authoring_save_as_native_geometry(f.authoring,root,"scene.hscene",&source,1U)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(f.authoring);henka_scene_destroy(f.scene);
+    f.scene=NULL;f.authoring=NULL;
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&f.scene,&f.authoring)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(f.authoring,f.id,&entity)==HENKA_SUCCESS);
+    henka_scene_document_object object;
+    assert(sandbox3d_game_authoring_get_object_for_entity(f.authoring,entity,&f.id,&object)==HENKA_SUCCESS);
+    char* source_path=NULL;
+    assert(henka_path_resolve_confined(root,object.source.path,&source_path)==HENKA_SUCCESS);
+    henka_mesh* borrowed_coordinator_mesh=NULL;
+    assert(henka_scene_get_entity_mesh(f.scene,entity,&borrowed_coordinator_mesh)==HENKA_SUCCESS && borrowed_coordinator_mesh);
+    henka_entity outside=henka_scene_create_entity_named(f.scene,"Outside-document mesh borrower");
+    assert(outside!=HENKA_INVALID_ENTITY);
+    assert(henka_scene_set_entity_mesh(f.scene,outside,borrowed_coordinator_mesh)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_restore_scene_geometry(engine,f.scene,entity,root,&object,8U,&f.owner)==HENKA_SUCCESS);
+    assert(henka_physics_world_create(&f.physics)==HENKA_SUCCESS);
+    henka_bounds bounds;
+    assert(henka_scene_get_entity_local_bounds(f.scene,entity,&bounds)==HENKA_SUCCESS);
+    henka_physics_body_desc body={0};body.type=HENKA_PHYSICS_BODY_STATIC;
+    body.transform=saved;body.material=henka_physics_material_default();
+    body.collider=henka_physics_collider_box(bounds.extents);body.collider.offset=bounds.center;
+    body.linked_scene=f.scene;body.linked_entity=entity;
+    assert(henka_physics_body_create(f.physics,&body,&f.body)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_bind_physics(f.owner,f.physics,f.body)==HENKA_SUCCESS);
+    henka_terrain_world_desc world_desc=henka_terrain_world_desc_default();
+    world_desc.max_resident_regions=2U;henka_terrain_layout layout;
+    assert(henka_terrain_world_desc_get_layout(&world_desc,&layout)==HENKA_SUCCESS);
+    assert(henka_terrain_world_create(&world_desc,&f.terrain)==HENKA_SUCCESS);
+    const henka_terrain_physics_desc terrain_physics_desc=henka_terrain_physics_desc_default();
+    assert(henka_terrain_physics_create(&terrain_physics_desc,&f.terrain_physics)==HENKA_SUCCESS);
+    assert(henka_terrain_world_reserve_region(f.terrain,(henka_terrain_region_id){0,0})==HENKA_SUCCESS);
+    f.sample_count=layout.samples_per_region;
+    f.samples=henka_calloc(f.sample_count,sizeof(*f.samples));assert(f.samples);
+    for (size_t i=0;i<f.sample_count;++i){f.samples[i].height_millimeters=125;f.samples[i].material_weights[0]=255U;}
+    f.baseline=(henka_terrain_region_storage_info){{0,0},4U,2U};
+    assert(henka_terrain_world_apply_region_snapshot(f.terrain,f.baseline,f.samples,f.sample_count)==HENKA_SUCCESS);
+    assert(henka_terrain_world_set_region_residency(f.terrain,(henka_terrain_region_id){0,0},true,false,false)==HENKA_SUCCESS);
+    assert(henka_terrain_edit_history_create(f.terrain,NULL,&f.history)==HENKA_SUCCESS);
+    henka_terrain_edit_command edit=henka_terrain_edit_command_default();
+    edit.operation=HENKA_TERRAIN_EDIT_RAISE;edit.center_sample_x=24;edit.center_sample_z=24;edit.radius_samples=4;edit.value_millimeters=800;
+    assert(henka_terrain_edit_history_apply(f.history,&edit,5U)==HENKA_SUCCESS);
+    assert(fixture_refresh_collision(&f)==HENKA_SUCCESS);
+    const float sample_position=24.0f*(float)world_desc.base_sample_spacing_meters;
+    henka_terrain_physics_hit dirty_hit,terrain_hit;
+    assert(henka_terrain_physics_sample(f.terrain_physics,sample_position,sample_position,&dirty_hit)==HENKA_SUCCESS &&
+        dirty_hit.hit && dirty_hit.height_meters>0.125f);
+    henka_authoring_face_id face=HENKA_AUTHORING_INVALID_ID;
+    assert(henka_authoring_mesh_get_face_id_at(sandbox3d_authoring_object_get_mesh(f.owner),0,&face)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_select_component(f.owner,face,false)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_extrude_selected_face(f.owner,0.25f)==HENKA_SUCCESS);
+    henka_transform moved=saved;moved.position.y=15;
+    assert(henka_physics_body_set_transform(f.physics,f.body,moved,true)==HENKA_SUCCESS);
+    sandbox3d_authoring_object* original=f.owner;
+    henka_physics_body_state before,after;
+    henka_mesh* visible=NULL,*after_mesh=NULL;
+    assert(henka_physics_body_get_state(f.physics,f.body,&before)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_mesh(f.scene,entity,&visible)==HENKA_SUCCESS);
+    henka_terrain_edit_history* previous_history=f.history;
+    henka_terrain_world* previous_world=f.terrain;
+    sandbox3d_terrain_transition_reload_desc reload={f.terrain,&f.history,fixture_baseline,
+        fixture_refresh_collision,fixture_refresh,fixture_reload,&f};
+    sandbox3d_terrain_transition_reload_report report;
+    f.reject_prepare=true;
+    assert(sandbox3d_terrain_scene_transition_reload_discard(&reload,&report)!=HENKA_SUCCESS);
+    assert(report.rollback_attempted && report.rollback_succeeded && !f.slot.prepared &&
+        f.owner==original && f.history==previous_history && f.terrain==previous_world);
+    assert(henka_scene_get_entity_mesh(f.scene,entity,&after_mesh)==HENKA_SUCCESS && visible==after_mesh);
+    assert(henka_terrain_physics_sample(f.terrain_physics,sample_position,sample_position,&terrain_hit)==HENKA_SUCCESS &&
+        terrain_hit.hit && terrain_hit.height_meters==dirty_hit.height_meters);
+    f.reject_prepare=false;
+    f.reject_publish=true;
+    assert(sandbox3d_terrain_scene_transition_reload_discard(&reload,&report)!=HENKA_SUCCESS);
+    assert(report.rollback_attempted && report.rollback_succeeded && f.owner==original && f.history==previous_history && f.terrain==previous_world);
+    assert(henka_physics_body_get_state(f.physics,f.body,&after)==HENKA_SUCCESS && after.transform.position.y==before.transform.position.y &&
+        after.collider.data.box.half_extents.x==before.collider.data.box.half_extents.x);
+    assert(henka_scene_get_entity_mesh(f.scene,entity,&after_mesh)==HENKA_SUCCESS && visible==after_mesh);
+    assert(henka_terrain_physics_sample(f.terrain_physics,sample_position,sample_position,&terrain_hit)==HENKA_SUCCESS &&
+        terrain_hit.hit && terrain_hit.height_meters==dirty_hit.height_meters);
+    f.reject_publish=false;
+    assert(sandbox3d_terrain_scene_transition_reload_discard(&reload,&report)==HENKA_SUCCESS);
+    assert(report.restored_region_count==1U && f.terrain==previous_world);
+    assert(henka_terrain_physics_sample(f.terrain_physics,sample_position,sample_position,&terrain_hit)==HENKA_SUCCESS &&
+        terrain_hit.hit && terrain_hit.height_meters==0.125f);
+    assert(sandbox3d_authoring_object_get_entity(f.owner)==entity);
+    henka_mesh* borrowed_after=NULL;
+    assert(henka_scene_get_entity_mesh(f.scene,outside,&borrowed_after)==HENKA_SUCCESS && borrowed_after==borrowed_coordinator_mesh);
+
+    assert(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(f.owner)).vertices==8U);
+    assert(henka_physics_body_get_state(f.physics,f.body,&after)==HENKA_SUCCESS &&
+        after.linked_scene==f.scene && after.linked_entity==entity && after.transform.position.y==saved.position.y &&
+        after.initial_transform.position.y==saved.position.y && after.collider.data.box.half_extents.x==bounds.extents.x);
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    fixture_render_restored_model(&f,entity);
+#endif
+    sandbox3d_authoring_object_unbind_physics(f.owner);sandbox3d_authoring_object_destroy(f.owner);
+    henka_physics_world_destroy(f.physics);sandbox3d_game_authoring_destroy(f.authoring);henka_scene_destroy(f.scene);
+    henka_terrain_physics_destroy(f.terrain_physics);
+    henka_terrain_edit_history_destroy(f.history);henka_terrain_world_destroy(f.terrain);henka_free(f.samples);
+    assert(remove(source_path)==0);henka_free(source_path);
+    char path[512];
+    assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0 && remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0 && remove(path)==0);
+    assert(REMOVE_DIRECTORY(root)==0);
+    puts("Native editor + terrain history rollback and same-world reload PASS");
+}
+#endif
+
+int main(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    char root[96];
+    unsigned int attempt=0;
+    for (;attempt<128U;++attempt)
+    {
+        assert(snprintf(root,sizeof(root),"game-native-scene-%lu-%u",(unsigned long)PROCESS_ID(),attempt)>0);
+        if (CREATE_DIRECTORY(root)==0) break;
+    }
+    assert(attempt<128U);
+    henka_scene* scene=NULL;
+    sandbox3d_game_authoring* coordinator=NULL;
+    henka_authoring_mesh *box=NULL,*plane=NULL;
+    henka_scene_document* disk=NULL;
+    const henka_authoring_mesh_desc desc={16,32,16,4};
+    assert(henka_scene_create(&scene)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_create(scene,"",&coordinator)==HENKA_SUCCESS);
+    const henka_entity wall=henka_scene_create_entity_named(scene,"Wall");
+    const henka_entity floor=henka_scene_create_entity_named(scene,"Floor");
+    henka_scene_document_id wall_id=0,floor_id=0;
+    assert(wall!=HENKA_INVALID_ENTITY && floor!=HENKA_INVALID_ENTITY);
+    assert(sandbox3d_game_authoring_register_entity(coordinator,wall,&wall_id)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_register_entity(coordinator,floor,&floor_id)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_create_box(&desc,2,3,4,&box)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_create_plane(&desc,5,6,&plane)==HENKA_SUCCESS);
+#if defined(HENKA_HEADLESS_NATIVE_TERRAIN_PROBE)
+    int graphics_owner=0;
+    test_native_terrain_reload((henka_engine*)&graphics_owner,root,box);
+#endif
+    const sandbox3d_project_native_geometry sources[]={{wall_id,box,NULL},{floor_id,plane,NULL}};
+    assert(sandbox3d_game_authoring_save_as_native_geometry(coordinator,root,"scene.hscene",sources,2)==HENKA_SUCCESS);
+    bool dirty=true;
+    assert(sandbox3d_game_authoring_has_unsaved_changes(coordinator,&dirty)==HENKA_SUCCESS && !dirty);
+    henka_scene_document_object old_wall,old_floor,current;
+    assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,wall,&wall_id,&old_wall)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,floor,&floor_id,&old_floor)==HENKA_SUCCESS);
+    assert(old_wall.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
+    assert(old_floor.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
+    char* old_wall_path=NULL;
+    char* old_floor_path=NULL;
+    assert(henka_path_resolve_confined(root,old_wall.source.path,&old_wall_path)==HENKA_SUCCESS);
+    assert(henka_path_resolve_confined(root,old_floor.source.path,&old_floor_path)==HENKA_SUCCESS);
+    /* Save As collision must restore the live document and saved snapshot. */
+    henka_authoring_modifier_recipe working_recipe={0};
+    sandbox3d_paint working_paint={0};
+    working_paint.image.pixel[0][0]=7U;
+    henka_settings* working_metadata=NULL;
+    assert(sandbox3d_scene_metadata_encode(&working_recipe,&working_paint,NULL,&working_metadata)==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry change={wall_id,plane,working_metadata};
+    assert(sandbox3d_game_authoring_save_as_native_geometry(coordinator,root,"scene.hscene",&change,1)!=HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,wall,&wall_id,&current)==HENKA_SUCCESS);
+    assert(strcmp(current.source.path,old_wall.source.path)==0);
+    assert(sandbox3d_game_authoring_has_unsaved_changes(coordinator,&dirty)==HENKA_SUCCESS && !dirty);
+    assert(sandbox3d_game_authoring_save_native_geometry(coordinator,root,&change,1)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_has_unsaved_changes(coordinator,&dirty)==HENKA_SUCCESS && !dirty);
+    assert(sandbox3d_game_authoring_get_object_for_entity(coordinator,wall,&wall_id,&current)==HENKA_SUCCESS);
+    assert(strcmp(current.source.path,old_wall.source.path)!=0);
+    char* new_wall_path=NULL;
+    assert(henka_path_resolve_confined(root,current.source.path,&new_wall_path)==HENKA_SUCCESS);
+    char* new_metadata_path=NULL;
+    assert(henka_path_resolve_confined(root,current.source.native_metadata_path,&new_metadata_path)==HENKA_SUCCESS);
+    /* Unchanged source must not re-publish an externally corrupted sidecar. */
+    henka_settings* corrupted=NULL;
+    assert(henka_settings_create(&corrupted)==HENKA_SUCCESS);
+    assert(henka_settings_load_file(corrupted,new_metadata_path)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(corrupted,"unknown.field","invalid")==HENKA_SUCCESS);
+    assert(henka_settings_save_file(corrupted,new_metadata_path)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_save(coordinator,root)!=HENKA_SUCCESS);
+    henka_settings_destroy(corrupted);
+    assert(henka_settings_save_file(working_metadata,new_metadata_path)==HENKA_SUCCESS);
+    henka_settings_destroy(working_metadata);
+    assert(sandbox3d_game_authoring_save(coordinator,root)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&disk)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
+    henka_scene_document_object actual;
+    assert(henka_scene_document_get_object(disk,wall_id,&actual)==HENKA_SUCCESS);
+    assert(strcmp(actual.source.path,current.source.path)==0);
+    assert(henka_scene_document_get_object(disk,floor_id,&actual)==HENKA_SUCCESS);
+    assert(strcmp(actual.source.path,old_floor.source.path)==0);
+    henka_authoring_mesh *restored=NULL;
+    assert(henka_authoring_mesh_load_file_new(new_wall_path,&restored)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_get_counts(restored).vertices==4);
+    henka_authoring_mesh_destroy(restored); restored=NULL;
+    assert(henka_authoring_mesh_load_file_new(old_wall_path,&restored)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_get_counts(restored).vertices==8);
+    henka_authoring_mesh_destroy(restored);
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    /* Hosted client lane rematerializes real render assets, then exercises
+     * the actual Play clone. This is runtime ownership proof, not a visual
+     * quality judgment or a complete game. */
+    henka_engine_config config={0};
+    config.application_name="Native scene geometry materialization";
+    config.window_width=320;config.window_height=240;config.enable_vsync=false;
+    /* CTest runs from the canonical build root, with assets staged there.
+     * Do not resolve from the test executable's per-config directory. */
+    config.asset_base_path=".";
+    henka_engine* engine=NULL;
+    henka_scene* reopened_scene=NULL;
+    sandbox3d_game_authoring* reopened=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    test_native_terrain_reload(engine,root,box);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,
+        &reopened_scene,&reopened)==HENKA_SUCCESS);
+    henka_entity reopened_wall=HENKA_INVALID_ENTITY,reopened_floor=HENKA_INVALID_ENTITY;
+    henka_mesh *wall_render=NULL,*floor_render=NULL;
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(reopened,wall_id,&reopened_wall)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(reopened,floor_id,&reopened_floor)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_mesh(reopened_scene,reopened_wall,&wall_render)==HENKA_SUCCESS && wall_render);
+    assert(henka_scene_get_entity_mesh(reopened_scene,reopened_floor,&floor_render)==HENKA_SUCCESS && floor_render);
+    assert(sandbox3d_game_authoring_start_play(reopened)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(reopened);
+    henka_mesh* play_wall=NULL;
+    assert(play && play!=reopened_scene);
+    assert(henka_scene_get_entity_mesh(play,reopened_wall,&play_wall)==HENKA_SUCCESS && play_wall==wall_render);
+    assert(sandbox3d_game_authoring_stop_play(reopened)==HENKA_SUCCESS);
+    /* Use a durable file-backed material definition and an immutable
+     * independent applied tile. Reopen with a fresh asset manager. */
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_material material=henka_material_default();
+    assert(henka_assets_load_shader(assets,"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&material.shader)==HENKA_SUCCESS);
+    assert(henka_assets_save_native_material_file(assets,root,"native.material",&material)==HENKA_SUCCESS);
+    henka_material_asset* material_asset=NULL;
+    assert(henka_assets_load_native_material_asset(assets,root,"native.material",&material,&material_asset)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_material_asset(reopened_scene,reopened_wall,material_asset)==HENKA_SUCCESS);
+    sandbox3d_tile painted={0};
+    painted.pixel[0][0]=9U;
+    henka_texture* texture=NULL;
+    assert(sandbox3d_paint_texture(engine,&painted,NULL,&texture)==HENKA_SUCCESS);
+    henka_material effective=material;
+    effective.base_color_texture=texture;
+    effective.use_texture=true;
+    assert(henka_scene_apply_material_asset_override(reopened_scene,reopened_wall,material_asset,effective)==HENKA_SUCCESS);
+    sandbox3d_paint editable={0};
+    editable.image.pixel[0][0]=7U;
+    henka_authoring_modifier_recipe recipe={0};
+    henka_settings* metadata=NULL;
+    assert(sandbox3d_scene_metadata_encode(&recipe,&editable,&painted,&metadata)==HENKA_SUCCESS);
+    const sandbox3d_project_native_geometry painted_source={wall_id,plane,metadata};
+    assert(sandbox3d_game_authoring_save_native_geometry(reopened,root,&painted_source,1)==HENKA_SUCCESS);
+    henka_settings_destroy(metadata);
+    henka_scene_document_object painted_doc;
+    assert(sandbox3d_game_authoring_get_object_for_entity(reopened,reopened_wall,&wall_id,&painted_doc)==HENKA_SUCCESS);
+    char *painted_mesh_path=NULL,*painted_metadata_path=NULL;
+    assert(henka_path_resolve_confined(root,painted_doc.source.path,&painted_mesh_path)==HENKA_SUCCESS);
+    assert(henka_path_resolve_confined(root,painted_doc.source.native_metadata_path,&painted_metadata_path)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(reopened);
+    henka_scene_destroy(reopened_scene);
+    henka_engine_destroy(engine);
+    engine=NULL;reopened=NULL;reopened_scene=NULL;material_asset=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assets=henka_engine_get_asset_manager(engine);
+    const henka_material_asset* absent_material=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,"native.material",&absent_material)!=HENKA_SUCCESS);
+    henka_asset_metadata absent={0};
+    assert(henka_assets_get_texture_metadata_for_path(assets,painted_doc.renderer.base_color_texture_path,&absent)!=HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&reopened_scene,&reopened)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(reopened,wall_id,&reopened_wall)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_material(reopened_scene,reopened_wall,&effective)==HENKA_SUCCESS && effective.base_color_texture);
+    const void* restored_tile=NULL;size_t tile_bytes=0;
+    assert(henka_assets_get_runtime_texture_recipe(assets,effective.base_color_texture,&restored_tile,&tile_bytes)==HENKA_SUCCESS);
+    assert(tile_bytes==sizeof(painted) && memcmp(restored_tile,&painted,sizeof(painted))==0);
+    assert(sandbox3d_game_authoring_start_play(reopened)==HENKA_SUCCESS);
+    play=sandbox3d_game_authoring_get_play_scene(reopened);
+    assert(henka_scene_get_entity_material(play,reopened_wall,&material)==HENKA_SUCCESS);
+    assert(material.base_color_texture==effective.base_color_texture);
+    assert(sandbox3d_game_authoring_stop_play(reopened)==HENKA_SUCCESS);
+    /* Runtime definitions are separate from instance overrides. Save exact
+     * base schema + applied paint and reopen with no cached definition. */
+    const henka_material_asset* previous_definition=NULL;
+    assert(henka_scene_get_entity_material_asset(reopened_scene,reopened_wall,&previous_definition)==HENKA_SUCCESS && previous_definition);
+    henka_material runtime_base={0};
+    assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS);
+    runtime_base.roughness=0.25f;
+    char temporary_name[]="Material";
+    runtime_base.name=temporary_name;
+    const char runtime_identity[]="runtime/native-authoring/fixture/material";
+    henka_material_asset* runtime_asset=NULL;
+    assert(henka_assets_adopt_runtime_material(assets,runtime_identity,&runtime_base,&runtime_asset)==HENKA_SUCCESS);
+    temporary_name[0]='X';
+    assert(henka_assets_get_material_asset_material(runtime_asset,&runtime_base)==HENKA_SUCCESS && !strcmp(runtime_base.name,"Material"));
+    henka_material runtime_override=runtime_base;
+    runtime_override.roughness=0.75f;
+    runtime_override.base_color_texture=effective.base_color_texture;
+    runtime_override.use_texture=true;
+    assert(henka_scene_apply_material_asset_override(reopened_scene,reopened_wall,runtime_asset,runtime_override)==HENKA_SUCCESS);
+    bool applied_runtime=false;
+    sandbox3d_tile applied_runtime_tile={0};
+    henka_settings* definition_settings=NULL;
+    char identity[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    assert(sandbox3d_capture_scene_material(engine,reopened_scene,reopened_wall,&applied_runtime,&applied_runtime_tile,
+        &definition_settings,identity,sizeof(identity))==HENKA_SUCCESS);
+    assert(applied_runtime && definition_settings && !strcmp(identity,runtime_identity));
+    henka_material decoded_base={0};
+    assert(henka_assets_decode_native_material_settings(assets,definition_settings,&runtime_base,&decoded_base)==HENKA_SUCCESS);
+    assert(decoded_base.roughness==0.25f && !decoded_base.base_color_texture);
+    assert(henka_settings_set_string(definition_settings,"unknown.key","loss")==HENKA_SUCCESS);
+    assert(henka_assets_decode_native_material_settings(assets,definition_settings,&runtime_base,&decoded_base)!=HENKA_SUCCESS);
+    assert(decoded_base.roughness==0.25f);
+    assert(henka_settings_remove(definition_settings,"unknown.key")==HENKA_SUCCESS);
+    metadata=NULL;
+    assert(sandbox3d_scene_metadata_encode_full(&recipe,&editable,&applied_runtime_tile,definition_settings,identity,&metadata)==HENKA_SUCCESS);
+    henka_settings_destroy(definition_settings);
+    const sandbox3d_project_native_geometry runtime_source={wall_id,plane,metadata};
+    assert(sandbox3d_game_authoring_save_native_geometry(reopened,root,&runtime_source,1)==HENKA_SUCCESS);
+    henka_settings_destroy(metadata);
+    henka_scene_document_object runtime_doc;
+    assert(sandbox3d_game_authoring_get_object_for_entity(reopened,reopened_wall,&wall_id,&runtime_doc)==HENKA_SUCCESS);
+    char *runtime_mesh_path=NULL,*runtime_metadata_path=NULL;
+    assert(henka_path_resolve_confined(root,runtime_doc.source.path,&runtime_mesh_path)==HENKA_SUCCESS);
+    assert(henka_path_resolve_confined(root,runtime_doc.source.native_metadata_path,&runtime_metadata_path)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(reopened);
+    henka_scene_destroy(reopened_scene);
+    henka_engine_destroy(engine);
+    engine=NULL;reopened=NULL;reopened_scene=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assets=henka_engine_get_asset_manager(engine);
+    absent_material=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,runtime_identity,&absent_material)!=HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&reopened_scene,&reopened)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(reopened,wall_id,&reopened_wall)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_material_asset(reopened_scene,reopened_wall,&previous_definition)==HENKA_SUCCESS && previous_definition);
+    assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS);
+    assert(henka_scene_get_entity_material(reopened_scene,reopened_wall,&runtime_override)==HENKA_SUCCESS);
+    assert(runtime_base.roughness==0.25f && !runtime_base.base_color_texture &&
+        runtime_override.roughness==0.75f && runtime_override.base_color_texture);
+    assert(henka_assets_get_runtime_texture_recipe(assets,runtime_override.base_color_texture,&restored_tile,&tile_bytes)==HENKA_SUCCESS);
+    assert(tile_bytes==sizeof(painted) && !memcmp(restored_tile,&painted,sizeof(painted)));
+    henka_material_instance reopened_instance;
+    assert(henka_assets_capture_material_instance(reopened_scene,reopened_wall,&reopened_instance)==HENKA_SUCCESS);
+    assert(reopened_instance.material.roughness==0.75f && reopened_instance.material.base_color_texture==runtime_override.base_color_texture);
+    assert(henka_assets_material_instance_set_float(&reopened_instance,HENKA_MATERIAL_INSTANCE_METALLIC,0.5f)==HENKA_SUCCESS);
+    assert(reopened_instance.material.roughness==0.75f && reopened_instance.material.base_color_texture==runtime_override.base_color_texture);
+    assert(henka_assets_material_instance_reset_override(&reopened_instance,HENKA_MATERIAL_INSTANCE_ROUGHNESS)==HENKA_SUCCESS);
+    assert(reopened_instance.material.roughness==0.25f && reopened_instance.material.base_color_texture==runtime_override.base_color_texture);
+    /* A conflicting checkpoint may not replace a cached definition. */
+    sandbox3d_native_scene_metadata conflict={0};
+    henka_settings* runtime_settings=NULL;
+    assert(sandbox3d_scene_metadata_load(root,&runtime_doc,&runtime_settings,&conflict)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(conflict.definition,"part.0.material.roughness","0.5")==HENKA_SUCCESS);
+    assert(sandbox3d_restore_scene_material_definition(assets,&conflict,&runtime_base)!=HENKA_SUCCESS);
+    assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS && runtime_base.roughness==0.25f);
+    sandbox3d_scene_metadata_destroy(&conflict);henka_settings_destroy(runtime_settings);
+    /* Entity identifiers can repeat across scenes. Content-derived definition
+     * indexes reuse only exact base settings, independent of entity ID. */
+    henka_material_asset *content_a=NULL,*content_b=NULL,*content_c=NULL;
+    assert(sandbox3d_adopt_scene_editable_material(assets,&runtime_base,reopened_wall,&content_a)==HENKA_SUCCESS);
+    assert(sandbox3d_adopt_scene_editable_material(assets,&runtime_base,reopened_floor,&content_b)==HENKA_SUCCESS && content_a==content_b);
+    runtime_base.roughness=0.5f;
+    assert(sandbox3d_adopt_scene_editable_material(assets,&runtime_base,reopened_wall,&content_c)==HENKA_SUCCESS && content_c!=content_a);
+    assert(remove(runtime_mesh_path)==0 && remove(runtime_metadata_path)==0);
+    henka_free(runtime_mesh_path);henka_free(runtime_metadata_path);
+    assert(remove(painted_mesh_path)==0 && remove(painted_metadata_path)==0);
+    henka_free(painted_mesh_path);henka_free(painted_metadata_path);
+    char material_path[256];assert(snprintf(material_path,sizeof(material_path),"%s/native.material",root)>0);
+    assert(remove(material_path)==0);
+    sandbox3d_game_authoring_destroy(reopened);
+    henka_scene_destroy(reopened_scene);
+    henka_engine_destroy(engine);
+#endif
+    assert(remove(old_wall_path)==0 && remove(old_floor_path)==0 && remove(new_wall_path)==0 && remove(new_metadata_path)==0);
+    henka_free(new_metadata_path);
+    henka_free(old_wall_path);henka_free(old_floor_path);henka_free(new_wall_path);
+    char path[256];
+    assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0);assert(remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0);assert(remove(path)==0);
+    assert(REMOVE_DIRECTORY(root)==0);
+    henka_scene_document_destroy(disk);
+    sandbox3d_game_authoring_destroy(coordinator);
+    henka_scene_destroy(scene);
+    henka_authoring_mesh_destroy(box);henka_authoring_mesh_destroy(plane);
+    assert(henka_memory_get_allocation_count()==baseline);
+    puts("Game Authoring native geometry save and rollback PASS");
+    return 0;
+}

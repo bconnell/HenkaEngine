@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include <henka/authoring_mesh.h>
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
 
 #define HENKA_TEST_ASSERT(condition) \
     do \
@@ -225,6 +227,65 @@ static void test_preserves_uv_seam(void)
     henka_authoring_mesh_destroy(mesh);
 }
 
+static void test_quad_rollback(void)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    henka_authoring_mesh* mesh = NULL;
+    HENKA_TEST_ASSERT(make_two_triangle_quad(false,&mesh)==HENKA_SUCCESS);
+    const size_t live = henka_memory_get_allocation_count();
+    for (size_t budget = 0; ; ++budget)
+    {
+        size_t pairs = 99;
+        henka_memory_test_fail_after(budget);
+        const henka_result r = henka_authoring_mesh_recover_quads(mesh,0.94f,1.1f,0.0001f,&pairs);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(henka_authoring_mesh_validate(mesh));
+        if (r == HENKA_SUCCESS)
+        {
+            HENKA_TEST_ASSERT(pairs == 1);
+            printf("Quad recovery rollback boundaries: %zu\n",budget);
+            break;
+        }
+        HENKA_TEST_ASSERT(r == HENKA_ERROR_OUT_OF_MEMORY && pairs == 0);
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(mesh).faces == 2);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == live);
+    }
+    henka_authoring_mesh_destroy(mesh);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == baseline);
+}
+
+static void test_quad_protected_edges(void)
+{
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        henka_authoring_mesh* mesh = NULL;
+        HENKA_TEST_ASSERT(make_two_triangle_quad(false,&mesh)==HENKA_SUCCESS);
+        henka_authoring_face_id id;
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_id_at(mesh,0,&id)==HENKA_SUCCESS);
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh,id);
+        henka_authoring_edge_id edge = face->edges[mode ? 0 : 2];
+        const henka_authoring_vertex_id start = face->vertices[0];
+        if (mode == 2)
+        {
+            henka_authoring_vertex_id end;
+            HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){3,4,5},
+                (henka_vec2){0},0,&end)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_authoring_mesh_add_edge(mesh,start,end,true,&edge)==HENKA_SUCCESS);
+        }
+        HENKA_TEST_ASSERT(henka_authoring_mesh_set_edge_seam(mesh,edge,true)==HENKA_SUCCESS);
+        size_t merged = 0;
+        HENKA_TEST_ASSERT(henka_authoring_mesh_recover_quads(mesh,0.94f,1.10f,0.0001f,&merged)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(merged==(mode ? 1U : 0U));
+        HENKA_TEST_ASSERT(henka_authoring_mesh_validate(mesh));
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(mesh).edges==(mode==1 ? 4U : 5U));
+        const henka_authoring_edge* retained = henka_authoring_mesh_get_edge(mesh,edge);
+        HENKA_TEST_ASSERT(retained && retained->seam && retained->face_count==(size_t)(2-mode));
+        HENKA_TEST_ASSERT(retained->vertices[0]==start || retained->vertices[1]==start);
+        if (mode==2) HENKA_TEST_ASSERT(retained->hard);
+        henka_authoring_mesh_destroy(mesh);
+    }
+}
+
 static int run_probe(const char* path)
 {
     henka_authoring_mesh* mesh = NULL;
@@ -345,6 +406,8 @@ int main(int argc, char** argv)
     }
 
     test_recovers_square_quad();
+    test_quad_protected_edges();
+    test_quad_rollback();
     test_preserves_uv_seam();
 
     puts("authoring quad recovery tests passed");

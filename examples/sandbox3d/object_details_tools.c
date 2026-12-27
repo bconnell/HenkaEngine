@@ -123,8 +123,8 @@ henka_result sandbox3d_prepare_material_editor_binding(
             sandbox3d_clear_material_editor_binding(binding);
             return HENKA_ERROR_OUT_OF_MEMORY;
         }
-        result = henka_assets_create_material_instance(
-            scene_asset, &binding->owned_instance);
+        result = henka_assets_capture_material_instance(
+            scene, entity, &binding->owned_instance);
         if (result != HENKA_SUCCESS)
         {
             sandbox3d_clear_material_editor_binding(binding);
@@ -141,8 +141,8 @@ henka_result sandbox3d_prepare_material_editor_binding(
     {
         henka_material_instance candidate;
 
-        result = henka_assets_create_material_instance(
-            scene_asset, &candidate);
+        result = henka_assets_capture_material_instance(
+            scene, entity, &candidate);
         if (result != HENKA_SUCCESS)
         {
             return result;

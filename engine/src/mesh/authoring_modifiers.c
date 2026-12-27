@@ -1,8 +1,10 @@
 #include <henka/authoring_modifiers.h>
+#include "authoring_mesh_internal.h"
 #include <henka/authoring_modeling.h>
 
 #include <float.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <henka/memory.h>
@@ -34,14 +36,15 @@ static bool modifier_valid(const henka_authoring_modifier* m)
     if (m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
-    if (m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION) return m->amount>=0 && m->amount<=1;
-    if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY) return m->amount>0;
+    if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE || henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
+    if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS || m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) return m->amount>0;
+    if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m->type==HENKA_AUTHORING_MODIFIER_REFINE) return m->amount>0;
     return true;
 }
 
 /* Geometry checks supplement the source topology validator. A modifier
  * must not collapse an edge or a polygon's area through float rounding. */
-static bool modifier_geometry_valid(const henka_authoring_mesh* mesh)
+static bool modifier_geometry_valid(const henka_authoring_mesh* mesh, bool nonlinear)
 {
     if (!henka_authoring_mesh_validate(mesh)) return false;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(mesh);
@@ -74,6 +77,31 @@ static bool modifier_geometry_valid(const henka_authoring_mesh* mesh)
         }
         const double area=hypot(hypot(n[0],n[1]),n[2]);
         if (!(extent>0) || !isfinite(area) || area<=extent*extent*1e-10) return false;
+        if (!nonlinear || f->corner_count==3U) continue;
+        /* Test stored positions, including binary32 rounding. Require strict left
+         * turns and positive fan triangles from p. Keeping every fan ray
+         * in the first edge's left half plane prevents multiple windings. */
+        double first_inward[3]={0};
+        for (size_t j=0;j<f->corner_count;++j)
+        {
+            const size_t next=(j+1U)%f->corner_count;
+            const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,f->vertices[j])->position;
+            const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,f->vertices[next])->position;
+            const double distance=n[0]*((double)a.x-p.x)+n[1]*((double)a.y-p.y)+n[2]*((double)a.z-p.z);
+            if (fabs(distance)>8.0*FLT_EPSILON*extent*area) return false;
+            const double x=(double)b.x-a.x,y=(double)b.y-a.y,z=(double)b.z-a.z;
+            const double inward[3]={n[1]*z-n[2]*y,n[2]*x-n[0]*z,n[0]*y-n[1]*x};
+            const double tolerance=area*extent*extent*1e-10;
+            if (j==0U) memcpy(first_inward,inward,sizeof(inward));
+            if (j>1U && first_inward[0]*((double)a.x-p.x)+first_inward[1]*((double)a.y-p.y)+
+                first_inward[2]*((double)a.z-p.z)<=tolerance) return false;
+            if (j && next && inward[0]*((double)p.x-a.x)+inward[1]*((double)p.y-a.y)+
+                inward[2]*((double)p.z-a.z)<=tolerance) return false;
+            const size_t third=(next+1U)%f->corner_count;
+            const henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,f->vertices[third])->position;
+            if (inward[0]*((double)c.x-a.x)+inward[1]*((double)c.y-a.y)+
+                inward[2]*((double)c.z-a.z)<=tolerance) return false;
+        }
     }
     return true;
 }
@@ -84,6 +112,7 @@ static henka_result modifier_duplicate_capacity(const henka_authoring_mesh* sour
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(source);
     const henka_authoring_mesh_counts c=henka_authoring_mesh_get_counts(source);
     *copies=m->type==HENKA_AUTHORING_MODIFIER_ARRAY?m->copies:2U;
+    if (!c.vertices) { *copies=1U; return HENKA_SUCCESS; }
     size_t v,e,f;
     if (!henka_checked_size_multiply(c.vertices,*copies,&v) ||
         !henka_checked_size_multiply(c.edges,*copies,&e) ||
@@ -212,14 +241,6 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
 {
     if (m->amount==0) return HENKA_SUCCESS;
     const henka_authoring_mesh_desc d=henka_authoring_mesh_get_desc(target);
-    if (m->type!=HENKA_AUTHORING_MODIFIER_SHEAR)
-        for (size_t i=0;i<d.max_faces;++i)
-        {
-            henka_authoring_face_id id;
-            if (henka_authoring_mesh_get_face_id_at(target,i,&id)==HENKA_SUCCESS &&
-                henka_authoring_mesh_get_face(target,id)->corner_count!=3U)
-                return HENKA_ERROR_INVALID_ARGUMENT;
-        }
     const size_t q=(size_t)m->axis,u=(q+1U)%3U,v=(q+2U)%3U;
     for (size_t i=0;i<d.max_vertices;++i)
     {
@@ -261,17 +282,19 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
 
 #include "authoring_modifier_recipe.inc"
 #include "authoring_surface_modifiers.inc"
+#include "authoring_retriangulate.inc"
 #include "authoring_boolean_modifiers.inc"
 
-henka_result henka_authoring_modifier_stack_evaluate(
+static henka_result modifier_evaluate(
     const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
-    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report)
+    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report,
+    const henka_authoring_face_id* region,size_t region_count,size_t* flips)
 {
     if (out_mesh) *out_mesh=NULL;
     if (out_report) *out_report=(henka_authoring_modifier_report){0};
     if (!source || !out_mesh || (count && !modifiers) || !henka_authoring_mesh_validate(source))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (count>HENKA_AUTHORING_MAX_MODIFIERS) return HENKA_ERROR_LIMIT;
+    if (count>SIZE_MAX/sizeof(*modifiers)) return HENKA_ERROR_LIMIT;
     for (size_t i=0;i<count;++i)
         if (modifiers[i].enabled && !modifier_valid(&modifiers[i])) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_authoring_mesh* current=NULL;
@@ -283,18 +306,23 @@ henka_result henka_authoring_modifier_stack_evaluate(
         const henka_authoring_modifier* m=&modifiers[i];
         if (!m->enabled) continue;
         if (m->type==HENKA_AUTHORING_MODIFIER_MIRROR || m->type==HENKA_AUTHORING_MODIFIER_ARRAY ||
-            m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION || m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY ||
-            m->type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
+            henka_authoring_modifier_uses_smoothing(m->type) || m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY ||
+            m->type==HENKA_AUTHORING_MODIFIER_REFINE ||
+            henka_authoring_modifier_is_boolean(m->type))
         {
             henka_authoring_mesh* next=NULL;
             r=henka_authoring_mesh_clone(current,&next);
             if (r==HENKA_SUCCESS)
             {
-                if (m->type==HENKA_AUTHORING_MODIFIER_SUBDIVISION)
-                    r=surface_subdivide(current,next,m->amount);
+                if (m->type==HENKA_AUTHORING_MODIFIER_RELAX)
+                    r=surface_relax(current,next,m->amount);
+                else if (henka_authoring_modifier_uses_smoothing(m->type))
+                    r=surface_subdivide(current,next,m->amount,m->type==HENKA_AUTHORING_MODIFIER_LOOP);
+                else if (m->type==HENKA_AUTHORING_MODIFIER_REFINE)
+                    r=surface_refine(current,next,m->amount);
                 else if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY)
                     r=surface_solidify(current,next,m->amount);
-                else if (m->type>=HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION)
+                else if (henka_authoring_modifier_is_boolean(m->type))
                     r=boolean_apply(current,next,m);
                 else r=modifier_duplicate(current,next,m);
             }
@@ -302,9 +330,18 @@ henka_result henka_authoring_modifier_stack_evaluate(
             {henka_authoring_mesh_destroy(current);current=next;}
             else henka_authoring_mesh_destroy(next);
         }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS)
+        {
+            size_t merged = 0;
+            r = henka_authoring_mesh_recover_quads(current, 1.0f, m->amount, 0.0f, &merged);
+        }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount,0,region,region_count,flips);
+        else if (m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) r=surface_retriangulate(current,0,m->amount,region,region_count,flips);
         else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
-        if (r==HENKA_SUCCESS && !modifier_geometry_valid(current)) r=HENKA_ERROR_INVALID_ARGUMENT;
+        const bool nonlinear=m->amount!=0 && (m->type==HENKA_AUTHORING_MODIFIER_TAPER ||
+            m->type==HENKA_AUTHORING_MODIFIER_TWIST || m->type==HENKA_AUTHORING_MODIFIER_BEND);
+        if (r==HENKA_SUCCESS && !modifier_geometry_valid(current,nonlinear)) r=HENKA_ERROR_INVALID_ARGUMENT;
         if (r==HENKA_SUCCESS) ++applied;
     }
     if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(current);return r;}
@@ -313,4 +350,29 @@ henka_result henka_authoring_modifier_stack_evaluate(
             henka_authoring_mesh_get_counts(current)};
     *out_mesh=current;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_modifier_stack_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
+    size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report)
+{
+    return modifier_evaluate(source,modifiers,count,out_mesh,out_report,NULL,0,NULL);
+}
+
+henka_result henka_authoring_retopology_region_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* operation,
+    const henka_authoring_face_id* faces,size_t face_count,
+    henka_authoring_mesh** out_mesh,size_t* out_flips)
+{
+    if (out_mesh) *out_mesh=NULL;
+    if (out_flips) *out_flips=0;
+    if (!source || !operation || !operation->enabled || !faces || !face_count ||
+        face_count>henka_authoring_mesh_get_counts(source).faces ||
+        (operation->type!=HENKA_AUTHORING_MODIFIER_RETRIANGULATE &&
+         operation->type!=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t flips=0;
+    const henka_result result=modifier_evaluate(source,operation,1,out_mesh,NULL,faces,face_count,&flips);
+    if (result==HENKA_SUCCESS && out_flips) *out_flips=flips;
+    return result;
 }

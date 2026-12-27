@@ -27,12 +27,24 @@
 #include "../examples/sandbox3d/game_authoring.h"
 #include "../examples/sandbox3d/project_save_transaction.h"
 
+/* Match the Windows fixture's checked open contract on both platforms. */
+static int test_open_file(FILE** file, const char* path, const char* mode)
+{
+#if defined(_WIN32)
+    return fopen_s(file, path, mode);
+#else
+    *file = fopen(path, mode);
+    return *file == NULL ? (errno != 0 ? errno : EIO) : 0;
+#endif
+}
+
 static int test_float_close(float left, float right)
 {
     const float difference = left - right;
     return difference < 0.0001f && difference > -0.0001f;
 }
 
+#if defined(_WIN32)
 static int test_transform_close(
     const henka_transform* left,
     const henka_transform* right)
@@ -50,11 +62,13 @@ static int test_transform_close(
         test_float_close(left->scale.z, right->scale.z);
 }
 
+#endif
+
 static int test_write_file(const char* path, const char* contents)
 {
     FILE* file = NULL;
     int close_result;
-    if (fopen_s(&file, path, "wb") != 0 || file == NULL)
+    if (test_open_file(&file, path, "wb") != 0 || file == NULL)
     {
         return 0;
     }
@@ -74,7 +88,7 @@ static int test_write_file(const char* path, const char* contents)
 static int test_file_exists(const char* path)
 {
     FILE* file = NULL;
-    if (path == NULL || fopen_s(&file, path, "rb") != 0 || file == NULL)
+    if (path == NULL || test_open_file(&file, path, "rb") != 0 || file == NULL)
     {
         return 0;
     }
@@ -90,7 +104,7 @@ static int test_file_matches_text(const char* path, const char* expected)
     size_t read_length;
     if (path == NULL || expected == NULL ||
         expected_length >= sizeof(observed) ||
-        fopen_s(&file, path, "rb") != 0 || file == NULL)
+        test_open_file(&file, path, "rb") != 0 || file == NULL)
     {
         return 0;
     }
@@ -226,6 +240,7 @@ static int test_file_matches_text_wide(
 }
 #endif
 
+#if defined(_WIN32)
 static int test_copy_file(const char* source_path, const char* destination_path)
 {
     unsigned char buffer[4096];
@@ -234,8 +249,8 @@ static int test_copy_file(const char* source_path, const char* destination_path)
     int success = 0;
 
     if (source_path == NULL || destination_path == NULL ||
-        fopen_s(&source, source_path, "rb") != 0 || source == NULL ||
-        fopen_s(&destination, destination_path, "wb") != 0 ||
+        test_open_file(&source, source_path, "rb") != 0 || source == NULL ||
+        test_open_file(&destination, destination_path, "wb") != 0 ||
         destination == NULL)
     {
         goto cleanup;
@@ -282,8 +297,8 @@ static int test_files_equal(const char* left_path, const char* right_path)
     int equal = 0;
 
     if (left_path == NULL || right_path == NULL ||
-        fopen_s(&left, left_path, "rb") != 0 || left == NULL ||
-        fopen_s(&right, right_path, "rb") != 0 || right == NULL)
+        test_open_file(&left, left_path, "rb") != 0 || left == NULL ||
+        test_open_file(&right, right_path, "rb") != 0 || right == NULL)
     {
         goto cleanup;
     }
@@ -312,6 +327,8 @@ cleanup:
     if (right != NULL) fclose(right);
     return equal;
 }
+
+#endif
 
 static int test_ensure_directory(const char* path)
 {
@@ -1720,7 +1737,7 @@ static int test_save_rejects_manifest_failure_without_scene_mutation(void)
             sandbox3d_game_authoring_get_relative_path(authoring),
             scene_path) != 0 ||
         sandbox3d_game_authoring_get_object_count(authoring) != 1U ||
-        fopen_s(&scene_file, scene_file_path, "rb") != 0 ||
+        test_open_file(&scene_file, scene_file_path, "rb") != 0 ||
         scene_file == NULL ||
         fread(
             observed_scene_contents,
@@ -1741,7 +1758,7 @@ static int test_save_rejects_manifest_failure_without_scene_mutation(void)
     }
     fclose(scene_file);
     scene_file = NULL;
-    if (fopen_s(&manifest_file, manifest_path, "rb") != 0 ||
+    if (test_open_file(&manifest_file, manifest_path, "rb") != 0 ||
         manifest_file == NULL ||
         fread(
             observed_manifest_contents,
@@ -1757,7 +1774,7 @@ static int test_save_rejects_manifest_failure_without_scene_mutation(void)
     }
     fclose(manifest_file);
     manifest_file = NULL;
-    if (fopen_s(&manifest_file, manifest_stage_blocker_path, "rb") != 0 ||
+    if (test_open_file(&manifest_file, manifest_stage_blocker_path, "rb") != 0 ||
         manifest_file == NULL ||
         fread(
             observed_stage_contents,
@@ -1862,7 +1879,7 @@ static int test_save_rolls_back_scene_when_manifest_commit_fails(void)
             sandbox3d_game_authoring_get_relative_path(authoring),
             scene_path) != 0 ||
         sandbox3d_game_authoring_get_object_count(authoring) != 1U ||
-        fopen_s(&scene_file, scene_file_path, "rb") != 0 ||
+        test_open_file(&scene_file, scene_file_path, "rb") != 0 ||
         scene_file == NULL ||
         fread(
             observed_scene_contents,
@@ -1878,7 +1895,7 @@ static int test_save_rolls_back_scene_when_manifest_commit_fails(void)
     }
     fclose(scene_file);
     scene_file = NULL;
-    if (fopen_s(&manifest_file, manifest_path, "rb") != 0 ||
+    if (test_open_file(&manifest_file, manifest_path, "rb") != 0 ||
         manifest_file == NULL ||
         fread(
             observed_manifest_contents,
@@ -3141,7 +3158,7 @@ int main(void)
         goto cleanup;
     }
 
-    if (fopen_s(&manifest, manifest_path, "rb") != 0)
+    if (test_open_file(&manifest, manifest_path, "rb") != 0)
     {
         manifest = NULL;
     }

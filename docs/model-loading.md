@@ -305,6 +305,8 @@ Native compressed payloads require matching GPU capability. Exact selected mip b
 
 The same checked KTX2 boundary handles external images, data URIs, and bufferView-backed images. These sources remain manager-owned dependencies.
 
+An allocation-free little-endian container preflight checks the declared metadata and level index ranges against the supplied bytes and checks Zstd/Zlib inflation sizes against the existing decoded-byte policy before libktx allocates images. Libktx remains the semantic format/DFD authority; its metadata-only load supplies a second checked inflated-size gate before image loading. The transcode-enabled and RGBA fallback paths share the container preflight, and the fallback checks each progressively smaller supplied mip before its existing base-level upload. This closes the malformed-container allocation path, not every possible decoder or transcode working-set risk.
+
 ### Residency support
 
 Manager-owned KTX2 textures support:

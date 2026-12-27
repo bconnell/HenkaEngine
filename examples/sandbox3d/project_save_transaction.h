@@ -4,6 +4,7 @@
 #include <stdbool.h>
 
 #include <henka/persistence.h>
+#include <henka/authoring_mesh.h>
 #include <henka/scene_document.h>
 
 #include "project_path.h"
@@ -20,6 +21,53 @@ henka_result sandbox3d_project_save_transaction(
     const char* scene_relative_path,
     const char* manifest_relative_path,
     bool allow_scene_replace);
+
+/* Native source extension of the existing project transaction. Each
+ * input is a committed native mesh, keyed by its existing Scene Document ID.
+ * Unlisted document sources are preserved. No live ownership is transferred.
+ * Stages immutable confined HAMS generations in the inspected scene directory
+ * (creating missing confined parents) before committing the scene and manifest. On success returns a newly owned document with exact source paths;
+ * the input remains unchanged. On failure the output remains NULL and only
+ * unpublished, identity-verified generations are retired. Optional metadata accompanies the committed mesh; rigs and history
+ * are not represented by this transaction. */
+typedef struct sandbox3d_project_native_geometry
+{
+    henka_scene_document_id id;
+    const henka_authoring_mesh* mesh;
+    /* Optional prepared metadata, borrowed for the synchronous transaction. */
+    const henka_settings* metadata;
+} sandbox3d_project_native_geometry;
+
+/* Explicit prepare/publish lifecycle for the editor's existing reversible
+ * document swap. The prepared document remains caller-owned; the stage owns
+ * only generated file identities. Publication binds to its original paths
+ * and verifies every staged reference before the existing transaction runs.
+ * Destroy the stage on every exit; published/possibly referenced files stay. */
+typedef struct sandbox3d_project_native_geometry_stage sandbox3d_project_native_geometry_stage;
+henka_result sandbox3d_project_prepare_native_geometry(
+    const henka_scene_document* candidate_scene,
+    const char* project_root, const char* scene_relative_path,
+    const char* manifest_relative_path,
+    const sandbox3d_project_native_geometry* sources, size_t source_count,
+    henka_scene_document** out_prepared_scene,
+    sandbox3d_project_native_geometry_stage** out_stage);
+henka_result sandbox3d_project_publish_native_geometry(
+    sandbox3d_project_native_geometry_stage* stage,
+    const henka_scene_document* prepared_scene,
+    const henka_settings* candidate_manifest, bool allow_scene_replace);
+void sandbox3d_project_destroy_native_geometry_stage(
+    sandbox3d_project_native_geometry_stage* stage);
+
+henka_result sandbox3d_project_save_native_geometry_transaction(
+    const henka_scene_document* candidate_scene,
+    const henka_settings* candidate_manifest,
+    const char* project_root,
+    const char* scene_relative_path,
+    const char* manifest_relative_path,
+    bool allow_scene_replace,
+    const sandbox3d_project_native_geometry* sources,
+    size_t source_count,
+    henka_scene_document** out_saved_scene);
 
 /* Relocates a saved project file and optionally publishes a replacement
  * manifest. The source is restored if manifest publication fails. */

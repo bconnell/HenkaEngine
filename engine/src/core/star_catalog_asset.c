@@ -2,6 +2,7 @@
 #include <henka/persistence.h>
 #include <henka/memory.h>
 #include "star_catalog_internal.h"
+#include "persistence_stream.h"
 #include <float.h>
 #include <limits.h>
 #include <stdio.h>
@@ -95,50 +96,24 @@ henka_result henka_star_catalog_asset_decode(const void* bytes,size_t size,
     for (size_t i=0;i<(size_t)count;++i) entries[i]=read_entry(p+12U+28U*i);
     return HENKA_SUCCESS;
 }
-static FILE* open_file(const char* path,const char* mode)
+typedef struct star_catalog_asset_source
 {
-#if defined(_WIN32)
-    FILE* file=NULL;
-    if (fopen_s(&file,path,mode)!=0) return NULL;
-    return file;
-#else
-    return fopen(path,mode);
-#endif
+    const henka_star_catalog_entry* entries;
+    size_t count;
+} star_catalog_asset_source;
+
+static henka_result encode_asset(const void* source,void* bytes,size_t capacity,size_t* size)
+{
+    const star_catalog_asset_source* input=source;
+    return henka_star_catalog_asset_encode(input->entries,input->count,bytes,capacity,size);
 }
+
 static henka_result save_asset(const henka_star_catalog_entry* entries,
     size_t count,const char* root,const char* relative,void* scratch,size_t capacity,bool replace)
 {
-    static const char suffix[]=".hstr-tmp";
-    char *path=NULL,*temporary=NULL,*relative_temp=NULL;
-    FILE* file=NULL;
-    bool owns=false;
-    size_t size;
-    if (!root || !relative || !*relative || !scratch || !capacity) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_result r=henka_star_catalog_asset_encode(entries,count,scratch,capacity,&size);
-    if (r!=HENKA_SUCCESS) return r;
-    r=henka_path_resolve_confined(root,relative,&path);
-    if (r!=HENKA_SUCCESS) goto cleanup;
-    const size_t length=strlen(relative);
-    if (length>SIZE_MAX-sizeof(suffix)) {r=HENKA_ERROR_LIMIT;goto cleanup;}
-    relative_temp=henka_malloc(length+sizeof(suffix));
-    if (!relative_temp) {r=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
-    memcpy(relative_temp,relative,length); memcpy(relative_temp+length,suffix,sizeof(suffix));
-    r=henka_path_resolve_confined(root,relative_temp,&temporary);
-    if (r!=HENKA_SUCCESS) goto cleanup;
-    r=henka_path_ensure_parent_directory(path);
-    if (r!=HENKA_SUCCESS) goto cleanup;
-    file=open_file(temporary,"wbx");
-    if (!file) {r=HENKA_ERROR_PLATFORM;goto cleanup;}
-    owns=true;
-    if (fwrite(scratch,1U,size,file)!=size || fflush(file)!=0) {r=HENKA_ERROR_PLATFORM;goto cleanup;}
-    if (fclose(file)!=0) {file=NULL;r=HENKA_ERROR_PLATFORM;goto cleanup;}
-    file=NULL; r=replace?henka_file_atomic_replace(temporary,path):henka_file_publish_new(temporary,path);
-    if (r==HENKA_SUCCESS && replace) owns=false;
-cleanup:
-    if (file) (void)fclose(file);
-    if (owns) (void)remove(temporary);
-    henka_free(relative_temp); henka_free(temporary); henka_free(path);
-    return r;
+    const star_catalog_asset_source source={entries,count};
+    return henka_persistence_write_confined_asset(root,relative,".hstr-tmp",&source,
+        scratch,capacity,encode_asset,replace);
 }
 henka_result henka_star_catalog_asset_save(const henka_star_catalog_entry* entries,
     size_t count,const char* root,const char* relative,void* scratch,size_t capacity)
@@ -156,15 +131,8 @@ henka_result henka_star_catalog_asset_load(const char* root,const char* relative
     const size_t limit=scratch_capacity<HENKA_STAR_CATALOG_ASSET_MAX_BYTES?scratch_capacity:HENKA_STAR_CATALOG_ASSET_MAX_BYTES;
     if (!root || !relative || !*relative || !limit || !load_storage_valid(scratch,limit,entries,capacity,out_count))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    char* path=NULL;
-    henka_result r=henka_path_resolve_confined(root,relative,&path);
-    if (r!=HENKA_SUCCESS) {henka_free(path);return r;}
-    FILE* file=open_file(path,"rb"); henka_free(path);
-    if (!file) return HENKA_ERROR_PLATFORM;
-    const size_t size=fread(scratch,1U,limit,file);
-    const int extra=fgetc(file);
-    r=ferror(file)?HENKA_ERROR_PLATFORM:extra!=EOF?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
-    if (fclose(file)!=0) r=HENKA_ERROR_PLATFORM;
+    size_t size=0;
+    const henka_result r=henka_persistence_read_confined_bytes(root,relative,scratch,limit,&size);
     if (r!=HENKA_SUCCESS) return r;
     return henka_star_catalog_asset_decode(scratch,size,entries,capacity,out_count);
 }

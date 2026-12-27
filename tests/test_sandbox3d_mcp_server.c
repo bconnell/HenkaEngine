@@ -365,6 +365,90 @@ int main(void)
             sizeof(response)) != HENKA_SUCCESS ||
         state.exits != 1U ||
         !expect_contains(response, "shutdown_requested", "bounded shutdown")) goto cleanup;
+    /* Reject ambiguous, malformed and schema-invalid requests before any
+     * product callback. A valid string ID must remain a JSON string. */
+    const char* rejected[]={
+        "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7.5}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7,\"document_id\":8}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"document_id\":7,\"params\":{\"name\":\"henka.select_object\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"nested\":{\"document_id\":7}}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7}}} trailing",
+        "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":07}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7,\"extra\":true}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7e0}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":28,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_set_selection_mode\",\"arguments\":{\"document_id\":7,\"mode\":\"invalid\"}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_extrude_faces\",\"arguments\":{\"document_id\":7,\"distance\":1000001}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.exit\",\"arguments\":{\"extra\":1}}}",
+        "{\"jsonrpc\":\"1.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":32,\"id\":33,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":[]} }",
+        "{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7,\"face_id\":3}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":36,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":18446744073709551616}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":37,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7,}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":38,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7,\"document_\\u0069d\":8}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":\"bad\\uD800\",\"method\":\"tools/list\"}",
+        "{\"jsonrpc\":\"2.0\",\"id\":39,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_extrude_faces\",\"arguments\":{\"document_id\":7,\"distance\":0x1p0}}}"
+    };
+    const test_host_state previous=state;
+    unsigned char previous_bytes[sizeof(state)];
+    memcpy(previous_bytes,&state,sizeof(state));
+    for(size_t i=0U;i<sizeof(rejected)/sizeof(rejected[0]);++i)
+    {
+        if(sandbox3d_mcp_server_process_line(server,rejected[i],response,sizeof(response))==HENKA_SUCCESS ||
+           memcmp(&state,previous_bytes,sizeof(state))!=0 || !expect_balanced_json(response,"valid protocol rejection"))
+        {
+            fprintf(stderr,"MCP accepted or dispatched invalid request %zu\n",i);
+            goto cleanup;
+        }
+    }
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":\"client-7\",\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\"}}",
+        response,sizeof(response))!=HENKA_SUCCESS ||
+        !expect_contains(response,"\"id\":\"client-7\"","string ID preserved") ||
+        state.observations!=previous.observations+1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\\uD83D\\uDE00\",\"method\":\"tools/list\"}",
+        response,sizeof(response))!=HENKA_SUCCESS ||
+        !expect_contains(response,"\"id\":\"a\\\"b\\uD83D\\uDE00\"","escaped string ID preserved")) goto cleanup;
+    /* Transport: fragment and coalesce requests without dispatching partial
+     * bytes or suffixes of rejected frames, including embedded NUL. */
+    const char* first="{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\"}}";
+    const char* second="\n{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\"}}\n";
+    size_t consumed=0U;
+    const size_t observation_count=state.observations;
+    for(size_t i=0U;i<strlen(first);++i)
+        if(sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)first+i,1U,&consumed,response,sizeof(response)) ||
+            consumed!=1U || response[0] || state.observations!=observation_count) goto cleanup;
+    if(!sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)second,strlen(second),&consumed,response,sizeof(response)) ||
+        consumed!=1U || state.observations!=observation_count+1U || !expect_contains(response,"\"id\":40","first frame")) goto cleanup;
+    if(!sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)second+1,strlen(second)-1U,&consumed,response,sizeof(response)) ||
+        consumed!=strlen(second)-1U || state.observations!=observation_count+2U || !expect_contains(response,"\"id\":41","second frame")) goto cleanup;
+    const unsigned char nul_prefix[]={0,'x'};
+    if(sandbox3d_mcp_server_consume_bytes(server,nul_prefix,sizeof(nul_prefix),&consumed,response,sizeof(response)) ||
+        consumed!=sizeof(nul_prefix) || response[0]) goto cleanup;
+    const char* valid_suffix="{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.exit\"}}\n";
+    if(!sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)valid_suffix,strlen(valid_suffix),&consumed,response,sizeof(response)) ||
+        state.exits!=previous.exits || !expect_contains(response,"-32600","NUL frame rejected")) goto cleanup;
+    if(sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)oversized,sizeof(oversized)-1U,&consumed,response,sizeof(response)) ||
+        consumed!=sizeof(oversized)-1U || response[0]) goto cleanup;
+    if(!sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)valid_suffix,strlen(valid_suffix),&consumed,response,sizeof(response)) ||
+        state.exits!=previous.exits || !expect_contains(response,"-32600","overlong frame drained")) goto cleanup;
+    if(!sandbox3d_mcp_server_consume_bytes(server,(const unsigned char*)valid_suffix,strlen(valid_suffix),&consumed,response,sizeof(response)) ||
+        state.exits!=previous.exits+1U || !expect_contains(response,"\"id\":42","clean next frame")) goto cleanup;
+    /* Existing packaged MCP smoke sends protocol metadata. It must remain
+     * compatible, and metadata cannot substitute for a tool argument. */
+    if(sandbox3d_mcp_server_process_line(server,
+       "{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/clientInfo\":{\"name\":\"henka-mcp-smoke\",\"version\":\"1.0\"},\"protocolVersion\":\"2026-07-28\",\"nested\":[null,true,false,{\"id\":99}]}}}",
+       response,sizeof(response))!=HENKA_SUCCESS || !expect_contains(response,"\"id\":43","trusted envelope identity")) goto cleanup;
+    const size_t selections_before_meta=state.selections;
+    if(sandbox3d_mcp_server_process_line(server,
+       "{\"jsonrpc\":\"2.0\",\"id\":44,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"_meta\":{\"arguments\":{\"document_id\":7}}}}",
+       response,sizeof(response))==HENKA_SUCCESS || state.selections!=selections_before_meta) goto cleanup;
+    if(sandbox3d_mcp_server_process_line(server,
+       "{\"jsonrpc\":\"2.0\",\"id\":45,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7},\"_meta\":{\"name\":\"henka.exit\",\"document_id\":8}}}",
+       response,sizeof(response))!=HENKA_SUCCESS || state.selections!=selections_before_meta+1U ||
+       state.selected_id!=7U || state.exits!=previous.exits+1U) goto cleanup;
     result = 0;
 
 cleanup:

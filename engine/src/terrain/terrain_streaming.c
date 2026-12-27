@@ -6,9 +6,86 @@
 
 #include "terrain_internal.h"
 
+#if defined(_WIN32) || defined(__linux__)
+/* The queue and publication algorithm are shared. Only native worker and
+ * synchronization primitives differ between these supported hosts. */
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+typedef CRITICAL_SECTION henka_stream_mutex;
+typedef CONDITION_VARIABLE henka_stream_condition;
+typedef HANDLE henka_stream_thread;
+typedef DWORD (WINAPI *henka_stream_thread_entry)(void*);
+#define HENKA_STREAM_WORKER_RETURN DWORD WINAPI
+#define HENKA_STREAM_WORKER_DONE 0U
+
+static bool henka_stream_sync_init(henka_stream_mutex* lock, henka_stream_condition* condition)
+{
+    if (!InitializeCriticalSectionEx(lock, 0U, 0U)) return false;
+    InitializeConditionVariable(condition);
+    return true;
+}
+static void henka_stream_sync_destroy(henka_stream_mutex* lock, henka_stream_condition* condition)
+{
+    (void)condition;
+    DeleteCriticalSection(lock);
+}
+static void henka_stream_lock(henka_stream_mutex* lock) { EnterCriticalSection(lock); }
+static void henka_stream_unlock(henka_stream_mutex* lock) { LeaveCriticalSection(lock); }
+static void henka_stream_wait(henka_stream_condition* condition, henka_stream_mutex* lock)
+{
+    (void)SleepConditionVariableCS(condition, lock, INFINITE);
+}
+static void henka_stream_signal(henka_stream_condition* condition) { WakeConditionVariable(condition); }
+static void henka_stream_broadcast(henka_stream_condition* condition) { WakeAllConditionVariable(condition); }
+static bool henka_stream_thread_start(henka_stream_thread* worker, henka_stream_thread_entry entry, void* argument)
+{
+    *worker = CreateThread(NULL, 0U, entry, argument, 0U, NULL);
+    return *worker != NULL;
+}
+static void henka_stream_thread_join(henka_stream_thread worker)
+{
+    (void)WaitForSingleObject(worker, INFINITE);
+    CloseHandle(worker);
+}
+#else
+#include <pthread.h>
+typedef pthread_mutex_t henka_stream_mutex;
+typedef pthread_cond_t henka_stream_condition;
+typedef pthread_t henka_stream_thread;
+typedef void* (*henka_stream_thread_entry)(void*);
+#define HENKA_STREAM_WORKER_RETURN void*
+#define HENKA_STREAM_WORKER_DONE NULL
+
+static bool henka_stream_sync_init(henka_stream_mutex* lock, henka_stream_condition* condition)
+{
+    if (pthread_mutex_init(lock, NULL) != 0) return false;
+    if (pthread_cond_init(condition, NULL) != 0)
+    {
+        (void)pthread_mutex_destroy(lock);
+        return false;
+    }
+    return true;
+}
+static void henka_stream_sync_destroy(henka_stream_mutex* lock, henka_stream_condition* condition)
+{
+    (void)pthread_cond_destroy(condition);
+    (void)pthread_mutex_destroy(lock);
+}
+static void henka_stream_lock(henka_stream_mutex* lock) { (void)pthread_mutex_lock(lock); }
+static void henka_stream_unlock(henka_stream_mutex* lock) { (void)pthread_mutex_unlock(lock); }
+static void henka_stream_wait(henka_stream_condition* condition, henka_stream_mutex* lock)
+{
+    (void)pthread_cond_wait(condition, lock);
+}
+static void henka_stream_signal(henka_stream_condition* condition) { (void)pthread_cond_signal(condition); }
+static void henka_stream_broadcast(henka_stream_condition* condition) { (void)pthread_cond_broadcast(condition); }
+static bool henka_stream_thread_start(henka_stream_thread* worker, henka_stream_thread_entry entry, void* argument)
+{
+    return pthread_create(worker, NULL, entry, argument) == 0;
+}
+static void henka_stream_thread_join(henka_stream_thread worker) { (void)pthread_join(worker, NULL); }
+#endif
 
 typedef struct henka_terrain_stream_request
 {
@@ -62,9 +139,9 @@ struct henka_terrain_streamer
     bool active_observer_demand;
     bool cancel_active;
     bool stop;
-    CRITICAL_SECTION lock;
-    CONDITION_VARIABLE condition;
-    HANDLE worker;
+    henka_stream_mutex lock;
+    henka_stream_condition condition;
+    henka_stream_thread worker;
 };
 
 static bool henka_terrain_stream_generated_samples_valid(
@@ -375,7 +452,7 @@ static void henka_terrain_stream_reconcile_residency(henka_terrain_streamer* str
     }
 }
 
-static DWORD WINAPI henka_terrain_stream_worker(void* argument)
+static HENKA_STREAM_WORKER_RETURN henka_terrain_stream_worker(void* argument)
 {
     henka_terrain_streamer* streamer = (henka_terrain_streamer*)argument;
     for (;;)
@@ -391,15 +468,15 @@ static DWORD WINAPI henka_terrain_stream_worker(void* argument)
         bool generated = false;
         bool generator_attempted = false;
 
-        EnterCriticalSection(&streamer->lock);
+        henka_stream_lock(&streamer->lock);
         while (!streamer->stop && streamer->queued_request_count == 0U)
         {
-            SleepConditionVariableCS(&streamer->condition, &streamer->lock, INFINITE);
+            henka_stream_wait(&streamer->condition, &streamer->lock);
         }
         if (streamer->stop)
         {
-            LeaveCriticalSection(&streamer->lock);
-            return 0U;
+            henka_stream_unlock(&streamer->lock);
+            return HENKA_STREAM_WORKER_DONE;
         }
         request_index = streamer->desc.max_requests;
         {
@@ -423,7 +500,7 @@ static DWORD WINAPI henka_terrain_stream_worker(void* argument)
         }
         if (request_index >= streamer->desc.max_requests)
         {
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             continue;
         }
         request = streamer->requests[request_index];
@@ -438,7 +515,7 @@ static DWORD WINAPI henka_terrain_stream_worker(void* argument)
         streamer->active_region_valid = true;
         streamer->active_observer_demand = request.observer_demand;
         streamer->cancel_active = false;
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
 
         samples = henka_calloc(streamer->world->layout.samples_per_region, sizeof(*samples));
         result = samples == NULL
@@ -474,7 +551,7 @@ static DWORD WINAPI henka_terrain_stream_worker(void* argument)
             }
         }
 
-        EnterCriticalSection(&streamer->lock);
+        henka_stream_lock(&streamer->lock);
         if (generator_attempted && !generated)
         {
             ++streamer->generator_failure_count;
@@ -519,8 +596,8 @@ static DWORD WINAPI henka_terrain_stream_worker(void* argument)
                 }
             }
         }
-        WakeAllConditionVariable(&streamer->condition);
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_broadcast(&streamer->condition);
+        henka_stream_unlock(&streamer->lock);
     }
 }
 
@@ -575,12 +652,17 @@ henka_result henka_terrain_streamer_create(
         henka_free(streamer);
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
-    InitializeCriticalSection(&streamer->lock);
-    InitializeConditionVariable(&streamer->condition);
-    streamer->worker = CreateThread(NULL, 0U, henka_terrain_stream_worker, streamer, 0U, NULL);
-    if (streamer->worker == NULL)
+    if (!henka_stream_sync_init(&streamer->lock, &streamer->condition))
     {
-        DeleteCriticalSection(&streamer->lock);
+        henka_free(streamer->observers);
+        henka_free(streamer->completions);
+        henka_free(streamer->requests);
+        henka_free(streamer);
+        return HENKA_ERROR_PLATFORM;
+    }
+    if (!henka_stream_thread_start(&streamer->worker, henka_terrain_stream_worker, streamer))
+    {
+        henka_stream_sync_destroy(&streamer->lock, &streamer->condition);
         henka_free(streamer->observers);
         henka_free(streamer->completions);
         henka_free(streamer->requests);
@@ -598,17 +680,16 @@ void henka_terrain_streamer_destroy(henka_terrain_streamer* streamer)
     {
         return;
     }
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     streamer->stop = true;
-    WakeAllConditionVariable(&streamer->condition);
-    LeaveCriticalSection(&streamer->lock);
-    WaitForSingleObject(streamer->worker, INFINITE);
-    CloseHandle(streamer->worker);
+    henka_stream_broadcast(&streamer->condition);
+    henka_stream_unlock(&streamer->lock);
+    henka_stream_thread_join(streamer->worker);
     for (index = 0U; index < streamer->desc.max_completions; ++index)
     {
         henka_free(streamer->completions[index].samples);
     }
-    DeleteCriticalSection(&streamer->lock);
+    henka_stream_sync_destroy(&streamer->lock, &streamer->condition);
     henka_free(streamer->observers);
     henka_free(streamer->completions);
     henka_free(streamer->requests);
@@ -624,14 +705,14 @@ henka_result henka_terrain_streamer_request_region(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     if (streamer->active_region_valid &&
         henka_terrain_stream_region_equal(streamer->active_region, region_id))
     {
         streamer->active_observer_demand = false;
         streamer->cancel_active = false;
         ++streamer->coalesced_request_count;
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
         return HENKA_SUCCESS;
     }
     for (index = 0U; index < streamer->desc.max_requests; ++index)
@@ -641,7 +722,7 @@ henka_result henka_terrain_streamer_request_region(
         {
             streamer->requests[index].observer_demand = false;
             ++streamer->coalesced_request_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
@@ -653,14 +734,14 @@ henka_result henka_terrain_streamer_request_region(
         {
             streamer->completions[index].observer_demand = false;
             ++streamer->coalesced_request_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
     index = henka_terrain_stream_find_free_request(streamer);
     if (index >= streamer->desc.max_requests)
     {
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
         return HENKA_ERROR_LIMIT;
     }
     streamer->requests[index] = (henka_terrain_stream_request){
@@ -674,8 +755,8 @@ henka_result henka_terrain_streamer_request_region(
     {
         streamer->max_queued_request_count = streamer->queued_request_count;
     }
-    WakeConditionVariable(&streamer->condition);
-    LeaveCriticalSection(&streamer->lock);
+    henka_stream_signal(&streamer->condition);
+    henka_stream_unlock(&streamer->lock);
     return HENKA_SUCCESS;
 }
 
@@ -688,11 +769,11 @@ henka_result henka_terrain_streamer_cancel_region(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     if (streamer->active_region_valid && henka_terrain_stream_region_equal(streamer->active_region, region_id))
     {
         streamer->cancel_active = true;
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
         return HENKA_SUCCESS;
     }
     for (index = 0U; index < streamer->desc.max_requests; ++index)
@@ -703,11 +784,11 @@ henka_result henka_terrain_streamer_cancel_region(
             streamer->requests[index].active = false;
             --streamer->queued_request_count;
             ++streamer->cancelled_request_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
-    LeaveCriticalSection(&streamer->lock);
+    henka_stream_unlock(&streamer->lock);
     return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
@@ -728,7 +809,7 @@ static henka_result henka_terrain_streamer_store_observer(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     for (index = 0U; index < streamer->observer_capacity; ++index)
     {
         if (streamer->observers[index].id == observer->id)
@@ -745,13 +826,13 @@ static henka_result henka_terrain_streamer_store_observer(
                             streamer, streamer->requests[request_index].region_id);
                 }
             }
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
     if (require_existing || streamer->observer_count >= streamer->observer_capacity)
     {
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
         return HENKA_ERROR_LIMIT;
     }
     for (index = 0U; index < streamer->observer_capacity; ++index)
@@ -764,11 +845,11 @@ static henka_result henka_terrain_streamer_store_observer(
             {
                 streamer->max_observer_count = streamer->observer_count;
             }
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
-    LeaveCriticalSection(&streamer->lock);
+    henka_stream_unlock(&streamer->lock);
     return HENKA_ERROR_LIMIT;
 }
 
@@ -798,7 +879,7 @@ henka_result henka_terrain_streamer_update_observer(
     }
     henka_terrain_stream_reconcile_residency(streamer);
     henka_terrain_stream_sync_presentation_residency(streamer);
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     henka_terrain_stream_cancel_stale_observer_requests_locked(streamer);
     radius = (int32_t)observer->cpu_radius_regions;
     for (z = observer->center_region.z - radius; z <= observer->center_region.z + radius; ++z)
@@ -844,13 +925,13 @@ henka_result henka_terrain_streamer_update_observer(
             }
             if (request_result != HENKA_SUCCESS && request_result != HENKA_ERROR_INVALID_ARGUMENT)
             {
-                LeaveCriticalSection(&streamer->lock);
+                henka_stream_unlock(&streamer->lock);
                 return request_result;
             }
         }
     }
-    WakeConditionVariable(&streamer->condition);
-    LeaveCriticalSection(&streamer->lock);
+    henka_stream_signal(&streamer->condition);
+    henka_stream_unlock(&streamer->lock);
     return HENKA_SUCCESS;
 }
 
@@ -863,7 +944,7 @@ henka_result henka_terrain_streamer_remove_observer(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    EnterCriticalSection(&streamer->lock);
+    henka_stream_lock(&streamer->lock);
     for (index = 0U; index < streamer->observer_capacity; ++index)
     {
         if (streamer->observers[index].id == observer_id)
@@ -883,11 +964,11 @@ henka_result henka_terrain_streamer_remove_observer(
             }
             henka_terrain_stream_cancel_stale_observer_requests_locked(streamer);
             henka_terrain_stream_reconcile_residency(streamer);
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
             return HENKA_SUCCESS;
         }
     }
-    LeaveCriticalSection(&streamer->lock);
+    henka_stream_unlock(&streamer->lock);
     return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
@@ -904,7 +985,7 @@ henka_result henka_terrain_streamer_pump(
     {
         henka_terrain_stream_completion completion = {0};
         uint32_t index;
-        EnterCriticalSection(&streamer->lock);
+        henka_stream_lock(&streamer->lock);
         for (index = 0U; index < streamer->desc.max_completions; ++index)
         {
             if (streamer->completions[index].active)
@@ -915,22 +996,22 @@ henka_result henka_terrain_streamer_pump(
                 break;
             }
         }
-        LeaveCriticalSection(&streamer->lock);
+        henka_stream_unlock(&streamer->lock);
         if (index >= streamer->desc.max_completions)
         {
             break;
         }
         if (henka_terrain_stream_completion_is_cancelled(streamer, &completion))
         {
-            EnterCriticalSection(&streamer->lock);
+            henka_stream_lock(&streamer->lock);
             ++streamer->cancelled_completion_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
         }
         else if (henka_terrain_stream_completion_is_stale(streamer, &completion))
         {
-            EnterCriticalSection(&streamer->lock);
+            henka_stream_lock(&streamer->lock);
             ++streamer->stale_completion_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
         }
         else if (completion.result == HENKA_SUCCESS &&
             henka_terrain_world_apply_region_snapshot(
@@ -938,19 +1019,19 @@ henka_result henka_terrain_streamer_pump(
                 streamer->world->layout.samples_per_region) == HENKA_SUCCESS)
         {
             henka_terrain_stream_sync_presentation_residency(streamer);
-            EnterCriticalSection(&streamer->lock);
+            henka_stream_lock(&streamer->lock);
             ++streamer->completed_request_count;
             if (completion.generated)
             {
                 ++streamer->generated_region_count;
             }
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
         }
         else
         {
-            EnterCriticalSection(&streamer->lock);
+            henka_stream_lock(&streamer->lock);
             ++streamer->failed_request_count;
-            LeaveCriticalSection(&streamer->lock);
+            henka_stream_unlock(&streamer->lock);
         }
         henka_free(completion.samples);
         ++processed;
@@ -969,7 +1050,7 @@ void henka_terrain_streamer_get_stats(
     *out_stats = (henka_terrain_stream_stats){0};
     if (streamer != NULL)
     {
-        EnterCriticalSection((CRITICAL_SECTION*)&streamer->lock);
+        henka_stream_lock((henka_stream_mutex*)&streamer->lock);
         *out_stats = (henka_terrain_stream_stats){0};
         out_stats->queued_request_count = streamer->queued_request_count;
         out_stats->active_request_count = streamer->active_request_count;
@@ -989,7 +1070,7 @@ void henka_terrain_streamer_get_stats(
         out_stats->evicted_region_count = streamer->evicted_region_count;
         out_stats->generated_region_count = streamer->generated_region_count;
         out_stats->generator_failure_count = streamer->generator_failure_count;
-        LeaveCriticalSection((CRITICAL_SECTION*)&streamer->lock);
+        henka_stream_unlock((henka_stream_mutex*)&streamer->lock);
     }
 }
 

@@ -98,7 +98,7 @@ flowchart LR
 
 Asset-manager resources remain manager-owned borrowed objects.
 
-A failed materialization keeps the active scene intact. Candidate state is validated before publication.
+A failed materialization keeps the active scene intact. Candidate state is validated before publication. Simultaneous presentation updates resolve all explicit parent and child transforms against the candidate hierarchy, independent of argument order; implicit descendants retain their local transforms. Invalid component poses reject the transaction.
 
 ## Project entry selection
 
@@ -283,7 +283,41 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v27 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v28 persists an optional confined native authoring metadata reference alongside
+its authoritative geometry source. Metadata does not replace the HAMS mesh and
+is absent when reading v1-v27. Normal Save and Save As stage the optional
+metadata generation together with committed geometry; Open restores the stored
+modifier recipe and working paint layers before publishing the editable owner.
+Unchanged geometry and metadata retain their exact source identities only
+when the disk HAMS canonical bytes and metadata map still match the owner
+checkpoint. Changed or missing generations are replaced by new immutable
+references without clobbering the old files. Missing,
+aliased or malformed metadata blocks restoration rather than discarding edits.
+The version-2 metadata contract also separates an applied indexed paint tile
+from the working layers. For a native file-backed basic-lit material definition,
+Open reconstructs the definition and applied texture through existing asset
+loaders. Version-3 metadata embeds the existing native material definition schema
+for basic-lit runtime definitions with durable texture dependencies, distinct
+from instance overrides. Fresh asset managers reconstruct the exact base and
+reject identity collisions without changing existing definitions. Recreated
+editor bindings derive effective differences from the restored base rather
+than resetting visible paint; an override equal to the base is not separately
+encoded. Unsupported
+shader/texture authorities and mismatched paint recipes are refused. Rigs,
+animation clips and persistent undo history remain outside
+this scene metadata contract.
+
+Terrain-inclusive Reload retains the same live scene/world addresses and
+terrain rollback owner. It stages replacement native editable owners in the
+coordinator's cloned scene, preflights the same registered owner set and
+contact-free static box bodies, then publishes scene, document, box state and
+owners without allocating in the final body/owner phase. A failed prepare or
+publish restores the prior scene, document, terrain samples and history.
+New/remapped owners, active edit gestures, unsupported bodies, contacts,
+joints or transforms/bounds changed on an unlisted linked body are rejected
+before publication. Broader structural and contact reconciliation remain open.
+
+HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -292,7 +326,7 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v27 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v28 and applies defaults
 for fields absent from older versions without rewriting the source file.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.

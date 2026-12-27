@@ -266,14 +266,20 @@ static int sandbox3d_editor_action_setting_index(henka_input_action action)
 static henka_result sandbox3d_editor_parse_binding(const char* text, sandbox3d_editor_binding* binding)
 {
     char copy[SANDBOX3D_EDITOR_BINDING_TEXT_CAPACITY];
-    char* context = NULL;
-    char* token;
+    char* cursor;
     if (text == NULL || binding == NULL || strlen(text) >= sizeof(copy)) return HENKA_ERROR_INVALID_ARGUMENT;
     memset(binding, 0, sizeof(*binding));
     snprintf(copy, sizeof(copy), "%s", text);
-    token = strtok_s(copy, ",", &context);
-    while (token != NULL)
+    cursor = copy;
+    while (*cursor != '\0')
     {
+        /* Equivalent to strtok_s delimiter collapsing, but standard C17,
+         * reentrant and independent of any platform tokenizer state. */
+        cursor += strspn(cursor, ",");
+        if (*cursor == '\0') break;
+        char* token = cursor;
+        cursor += strcspn(cursor, ",");
+        if (*cursor != '\0') *cursor++ = '\0';
         char trimmed[24];
         henka_key key;
         henka_mouse_button button;
@@ -295,7 +301,6 @@ static henka_result sandbox3d_editor_parse_binding(const char* text, sandbox3d_e
             sandbox3d_editor_add_mouse(binding, button);
         }
         else return HENKA_ERROR_INVALID_ARGUMENT;
-        token = strtok_s(NULL, ",", &context);
     }
     return binding->key_count + binding->mouse_button_count > 0U ? HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
 }

@@ -217,6 +217,8 @@ typedef struct henka_asset_shader_entry
 
 typedef struct henka_asset_texture_entry
 {
+    void* runtime_recipe;
+    size_t runtime_recipe_size;
     char* key;
     char* source_path;
     char* display_name;
@@ -303,6 +305,7 @@ struct henka_material_asset
     char* source_path;
     char* resolved_path;
     char* display_name;
+    char* owned_runtime_name;
     henka_material material;
     henka_asset_metadata metadata;
     henka_material_asset_source_kind source_kind;
@@ -987,6 +990,9 @@ henka_result henka_material_asset_file_save(
     henka_asset_manager* manager,
     const char* resolved_path,
     const henka_material* material);
+henka_result henka_material_asset_settings_decode(
+    henka_asset_manager* manager,const henka_settings* settings,
+    const henka_material* material_template,henka_material* out_material);
 henka_result henka_material_asset_file_load(
     henka_asset_manager* manager,
     const char* resolved_path,

@@ -160,6 +160,12 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($validationPlan.BuildTarget)) {
         $buildArguments += @("--target", $validationPlan.BuildTarget)
     }
+    # Use the hosted runner's available processors for independent build
+    # targets. Leave explicit build settings and sequential CTest intact.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and
+        $Configuration -eq 'Release' -and !$env:CMAKE_BUILD_PARALLEL_LEVEL) {
+        $buildArguments += @('--parallel', [string][Environment]::ProcessorCount)
+    }
     $buildStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     Invoke-HenkaNative `
         -FilePath $cmake `
@@ -219,6 +225,13 @@ Invoke-HenkaNative `
     -Label "Run Henka Engine tests" `
     -TimeoutMilliseconds $commandTimeoutMilliseconds
 $testStopwatch.Stop()
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    $lastLog = Join-Path $buildRoot 'Testing\Temporary\LastTest.log'
+    if (Test-Path -LiteralPath $lastLog -PathType Leaf) {
+        Select-String -LiteralPath $lastLog -Pattern '^HENKA_MODEL_SAMPLE [a-z0-9_=. ]+$' |
+            ForEach-Object { Write-Host $_.Line }
+    }
+}
 $testSeconds = $testStopwatch.Elapsed.TotalSeconds
 
 $totalStopwatch.Stop()

@@ -29,7 +29,15 @@ The adapter uses newline-delimited JSON-RPC over local standard input/output
 and reports MCP protocol revision `2026-07-28`. Each request is independent;
 the adapter does not create a session or retain scene state between requests.
 The `server/discover` response identifies the current candidate and advertised
-tools. `tools/list` returns bounded input schemas.
+tools. `tools/list` returns bounded input schemas. The adapter validates the
+complete JSON-RPC envelope, scoped unique fields, and each tool's exact
+argument schema before calling the product. Optional protocol metadata is validated as inert
+JSON, never used to supply tool arguments. Integer IDs must be whole JSON
+integers, and string request IDs are preserved as JSON string values. Semantic
+names and property keys use their advertised literal spellings. Partial pipe
+frames remain buffered without blocking the render thread; coalesced frames
+are processed in order, and an oversized or NUL-containing frame is rejected
+as a unit through its newline.
 
 ```mermaid
 flowchart LR
@@ -54,7 +62,7 @@ Reads authoritative live state, including:
 
 - render revision;
 - framebuffer and scene-viewport dimensions;
-- active shading mode;
+- active shading mode and authoritative runtime camera position/orientation;
 - persistent Scene Document IDs and live runtime entities;
 - object names, visibility, and selection state;
 - authoring geometry revision, selection mode, selected-component count, and

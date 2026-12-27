@@ -1480,6 +1480,96 @@ static void henka_test_physics_scene_link_hierarchy(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_physics_editor_box_checkpoint_transaction(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_physics_world* world=NULL;
+    henka_scene *scene=NULL,*prepared=NULL;
+    HENKA_TEST_ASSERT(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    henka_physics_editor_box_checkpoint entries[2]={0};
+    henka_physics_body_state old[2],current,unrelated_before,unrelated_after;
+    for (size_t i=0;i<2U;++i)
+    {
+        entries[i].entity=henka_scene_create_entity_named(scene,"Native editor fixture");
+        HENKA_TEST_ASSERT(entries[i].entity!=HENKA_INVALID_ENTITY);
+        henka_physics_body_desc body=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_box((henka_vec3){1,1,1}),(henka_vec3){(float)i*10.0f,0,0});
+        body.linked_scene=scene;body.linked_entity=entries[i].entity;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entries[i].entity,body.transform)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene,entries[i].entity,(henka_bounds){{0,0,0},{1,1,1}})==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_create(world,&body,&entries[i].body)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(world,entries[i].body,&old[i])==HENKA_SUCCESS);
+    }
+    henka_physics_body_id unrelated=HENKA_INVALID_PHYSICS_BODY_ID;
+    henka_physics_body_desc terrain=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+        henka_physics_collider_box((henka_vec3){20,1,20}),(henka_vec3){0,-50,0});
+    const henka_entity other=henka_scene_create_entity_named(scene,"Unrelated linked body");
+    HENKA_TEST_ASSERT(other!=HENKA_INVALID_ENTITY);
+    terrain.linked_scene=scene;terrain.linked_entity=other;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,other,terrain.transform)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_create(world,&terrain,&unrelated)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(world,unrelated,&unrelated_before)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_clone(scene,&prepared)==HENKA_SUCCESS);
+    for (size_t i=0;i<2U;++i)
+    {
+        entries[i].transform=old[i].transform;
+        entries[i].transform.position.y=3.0f+(float)i;
+        entries[i].bounds=(henka_bounds){{0,0.5f,0},{2,3,4}};
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(prepared,entries[i].entity,entries[i].transform)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(prepared,entries[i].entity,entries[i].bounds)==HENKA_SUCCESS);
+    }
+    HENKA_TEST_ASSERT(henka_physics_world_validate_editor_box_checkpoints(world,scene,prepared,entries,2)==HENKA_SUCCESS);
+    henka_transform unrelated_changed=terrain.transform;unrelated_changed.position.y+=2.0f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(prepared,other,unrelated_changed)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_validate_editor_box_checkpoints(world,scene,prepared,entries,2)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(prepared,other,terrain.transform)==HENKA_SUCCESS);
+
+    henka_physics_editor_box_checkpoint duplicate[2]={entries[0],entries[0]};
+    HENKA_TEST_ASSERT(henka_physics_world_validate_editor_box_checkpoints(world,scene,prepared,duplicate,2)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_type(world,entries[1].body,HENKA_PHYSICS_BODY_DYNAMIC)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_validate_editor_box_checkpoints(world,scene,prepared,entries,2)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_set_type(world,entries[1].body,HENKA_PHYSICS_BODY_STATIC)==HENKA_SUCCESS);
+
+    HENKA_TEST_ASSERT(henka_physics_world_apply_editor_box_checkpoints(world,scene,entries,2)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_replace_contents(scene,prepared)==HENKA_SUCCESS);
+    henka_physics_editor_box_checkpoint invalid[2]={entries[0],entries[1]};
+    invalid[1].bounds.extents.x=5.0f;
+    HENKA_TEST_ASSERT(henka_physics_world_apply_editor_box_checkpoints(world,scene,invalid,2)!=HENKA_SUCCESS);
+    for (size_t i=0;i<2U;++i)
+    {
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(world,entries[i].body,&current)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(current.transform.position.y==old[i].transform.position.y && current.collider.data.box.half_extents.x==1.0f);
+    }
+    henka_memory_test_fail_after(0U);
+    const henka_result applied=henka_physics_world_apply_editor_box_checkpoints(world,scene,entries,2);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(applied==HENKA_SUCCESS);
+    for (size_t i=0;i<2U;++i)
+    {
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(world,entries[i].body,&current)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(current.linked_scene==scene && current.linked_entity==entries[i].entity &&
+            current.transform.position.y==entries[i].transform.position.y &&
+            current.initial_transform.position.y==entries[i].transform.position.y &&
+            current.collider.data.box.half_extents.x==2.0f && current.collider.offset.y==0.5f);
+    }
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(world,unrelated,&unrelated_after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(unrelated_after.transform.position.y==unrelated_before.transform.position.y &&
+        unrelated_after.collider.data.box.half_extents.x==unrelated_before.collider.data.box.half_extents.x);
+    henka_physics_body_id moving=HENKA_INVALID_PHYSICS_BODY_ID;
+    henka_physics_body_desc moving_desc=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
+        henka_physics_collider_sphere(0.5f),entries[0].transform.position);
+    HENKA_TEST_ASSERT(henka_physics_body_create(world,&moving_desc,&moving)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(world,entries[0].body,&current)==HENKA_SUCCESS && current.colliding);
+    HENKA_TEST_ASSERT(henka_physics_world_apply_editor_box_checkpoints(world,scene,entries,2)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(world,entries[0].body,&current)==HENKA_SUCCESS && current.colliding);
+
+    henka_scene_destroy(prepared);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
+}
+
 static void henka_test_physics_scene_link_transaction(void)
 {
     henka_scene* scene = NULL;
@@ -2130,6 +2220,7 @@ static void henka_test_physics_numeric_failures(void)
     henka_physics_body_state first_after;
     henka_physics_body_state second_after;
     henka_physics_event saved_event;
+    henka_physics_event before_failure_event;
     const henka_physics_event* events;
     size_t event_count;
     size_t current_pair_count;
@@ -2309,11 +2400,29 @@ static void henka_test_physics_numeric_failures(void)
         second) == 1U);
     events = henka_physics_world_get_events(world, &event_count);
     HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
-    saved_event = events[0];
+    /* Snapshot the complete object representation, including C padding. */
+    memcpy(&saved_event, &events[0], sizeof(saved_event));
     current_pair_count = henka_physics_test_get_current_pair_count(world);
     previous_pair_count = henka_physics_test_get_previous_pair_count(world);
     for (recovery_index = 0; recovery_index < 3; ++recovery_index)
     {
+        events = henka_physics_world_get_events(world, &event_count);
+        HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
+        /* A successful step may regenerate unspecified C padding. Require
+         * every public value to stay identical across successful recovery,
+         * and every object byte to stay identical across a failed step. */
+        HENKA_TEST_ASSERT(events[0].type == saved_event.type &&
+            events[0].contact.body_a == saved_event.contact.body_a &&
+            events[0].contact.body_b == saved_event.contact.body_b &&
+            events[0].contact.normal.x == saved_event.contact.normal.x &&
+            events[0].contact.normal.y == saved_event.contact.normal.y &&
+            events[0].contact.normal.z == saved_event.contact.normal.z &&
+            events[0].contact.point.x == saved_event.contact.point.x &&
+            events[0].contact.point.y == saved_event.contact.point.y &&
+            events[0].contact.point.z == saved_event.contact.point.z &&
+            events[0].contact.penetration == saved_event.contact.penetration &&
+            events[0].contact.is_trigger == saved_event.contact.is_trigger);
+        memcpy(&before_failure_event, &events[0], sizeof(before_failure_event));
         HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(
             world,
             hazard,
@@ -2321,7 +2430,7 @@ static void henka_test_physics_numeric_failures(void)
         HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_ERROR_NUMERIC_RANGE);
         events = henka_physics_world_get_events(world, &event_count);
         HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
-        HENKA_TEST_ASSERT(memcmp(&saved_event, &events[0], sizeof(saved_event)) == 0);
+        HENKA_TEST_ASSERT(memcmp(&before_failure_event, &events[0], sizeof(before_failure_event)) == 0);
         HENKA_TEST_ASSERT(henka_physics_test_get_current_pair_count(world) == current_pair_count);
         HENKA_TEST_ASSERT(henka_physics_test_get_previous_pair_count(world) == previous_pair_count);
         HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(
@@ -4584,6 +4693,7 @@ void henka_test_physics(void)
     henka_test_physics_scene_link();
     henka_test_physics_scene_link_hierarchy();
     henka_test_physics_scene_link_transaction();
+    henka_test_physics_editor_box_checkpoint_transaction();
     henka_test_physics_scene_link_survives_scene_destroy();
     henka_test_physics_validation_and_tracking();
     henka_test_physics_destroy_preserves_contact_continuity();

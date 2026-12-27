@@ -3,14 +3,26 @@
 
 #include <henka/authoring_mesh.h>
 
+/* Legacy batch size for source compatibility. Admission depends on live topology. */
 #define HENKA_AUTHORING_SCULPT_MAX_DABS 64U
+
+/* Number of dabs admitted by the synchronous work budget. Zero for no surface. */
+size_t henka_authoring_mesh_sculpt_capacity(const henka_authoring_mesh* mesh);
 
 typedef enum henka_authoring_sculpt_mode
 {
     HENKA_AUTHORING_SCULPT_INFLATE = 0,
     HENKA_AUTHORING_SCULPT_SMOOTH,
     HENKA_AUTHORING_SCULPT_FLATTEN,
-    HENKA_AUTHORING_SCULPT_GRAB
+    HENKA_AUTHORING_SCULPT_GRAB,
+    HENKA_AUTHORING_SCULPT_PINCH,
+    HENKA_AUTHORING_SCULPT_SPREAD,
+    HENKA_AUTHORING_SCULPT_TWIST,
+    HENKA_AUTHORING_SCULPT_TRIM,
+    HENKA_AUTHORING_SCULPT_RELAX,
+    HENKA_AUTHORING_SCULPT_POLISH,
+    HENKA_AUTHORING_SCULPT_CREASE,
+    HENKA_AUTHORING_SCULPT_RIDGE
 } henka_authoring_sculpt_mode;
 
 typedef struct henka_authoring_sculpt_dab
@@ -18,9 +30,13 @@ typedef struct henka_authoring_sculpt_dab
     henka_authoring_sculpt_mode mode;
     henka_vec3 center;
     float radius;
-    /* Inflate: signed local distance. Other modes: blend in [0,1]. */
+    /* Inflate: signed local distance. Other modes: blend in [0,1].
+     * Twist uses a fraction of a quarter turn. Crease and Ridge pinch
+     * tangentially and displace along the normal by up to radius/4.
+     * Relax uses tangential smoothing, Polish uses normal smoothing. */
     float strength;
-    /* Flatten: local plane normal. Grab: local displacement vector. */
+    /* Flatten and Trim: plane normal (Trim affects only the positive side).
+     * Twist: right-hand axis. Grab: local displacement vector. */
     henka_vec3 direction;
     bool preserve_features;
 } henka_authoring_sculpt_dab;

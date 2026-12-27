@@ -492,22 +492,6 @@ static bool sandbox3d_asset_browser_source_identity_equal(
 #endif
 }
 
-static bool sandbox3d_asset_browser_texture_descriptor_equal(
-    const henka_texture_descriptor* left,
-    const henka_texture_descriptor* right)
-{
-    return left != NULL && right != NULL &&
-        left->color_space == right->color_space &&
-        left->min_filter == right->min_filter &&
-        left->mag_filter == right->mag_filter &&
-        left->wrap_u == right->wrap_u &&
-        left->wrap_v == right->wrap_v &&
-        left->generate_mipmaps == right->generate_mipmaps &&
-        left->vertical_flip == right->vertical_flip &&
-        left->usage == right->usage &&
-        left->anisotropy == right->anisotropy;
-}
-
 static bool sandbox3d_asset_browser_is_first_identity(
     const henka_asset_manager* manager,
     size_t metadata_index,
@@ -535,7 +519,7 @@ static bool sandbox3d_asset_browser_is_first_identity(
             if (previous.has_texture_descriptor ==
                 metadata->has_texture_descriptor &&
                 (!metadata->has_texture_descriptor ||
-                 sandbox3d_asset_browser_texture_descriptor_equal(
+                 henka_texture_descriptor_equal(
                     &previous.texture_descriptor,
                     &metadata->texture_descriptor)))
             {

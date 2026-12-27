@@ -32,11 +32,6 @@ static float sandbox3d_compass_clamp(float value, float minimum, float maximum)
     return value < minimum ? minimum : (value > maximum ? maximum : value);
 }
 
-static henka_vec2 sandbox3d_compass_add(henka_vec2 left, henka_vec2 right)
-{
-    return (henka_vec2){left.x + right.x, left.y + right.y};
-}
-
 static henka_vec2 sandbox3d_compass_subtract(henka_vec2 left, henka_vec2 right)
 {
     return (henka_vec2){left.x - right.x, left.y - right.y};

@@ -105,10 +105,23 @@ foreach(showcase_filename IN LISTS HENKA_SHOWCASE_ASSET_FILENAMES)
 endforeach()
 list(APPEND HENKA_SHOWCASE_ASSET_OUTPUTS "${HENKA_SHOWCASE_ASSET_MANIFEST}")
 
+# Generation is a host action. Preserve Windows PowerShell for the established
+# Windows build; PowerShell 7 provides the same portable generator on POSIX.
+if(CMAKE_HOST_WIN32)
+    set(HENKA_SHOWCASE_POWERSHELL powershell.exe)
+else()
+    find_program(HENKA_SHOWCASE_POWERSHELL NAMES pwsh)
+    if(NOT HENKA_SHOWCASE_POWERSHELL)
+        # Configure/headless work can still proceed. The explicit generated
+        # asset target will report the missing runtime when invoked.
+        set(HENKA_SHOWCASE_POWERSHELL pwsh)
+    endif()
+endif()
+
 add_custom_command(OUTPUT ${HENKA_SHOWCASE_ASSET_OUTPUTS}
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${HENKA_SHOWCASE_ASSET_OUTPUT_DIRECTORY}"
-    COMMAND powershell.exe -NoProfile -File
+    COMMAND "${HENKA_SHOWCASE_POWERSHELL}" -NoProfile -File
         ${CMAKE_SOURCE_DIR}/scripts/generate_showcase_assets.ps1
         -OutputDirectory "${HENKA_SHOWCASE_ASSET_OUTPUT_DIRECTORY}"
         -ReuseVerifiedOutput
@@ -117,6 +130,8 @@ add_custom_command(OUTPUT ${HENKA_SHOWCASE_ASSET_OUTPUTS}
         ${CMAKE_SOURCE_DIR}/scripts/generate_showcase_assets.ps1
         ${CMAKE_SOURCE_DIR}/scripts/henka_script_common.ps1
         ${CMAKE_SOURCE_DIR}/scripts/showcase_generation_cache.ps1
+        ${CMAKE_SOURCE_DIR}/scripts/showcase_png_writer.cs
+        ${CMAKE_SOURCE_DIR}/scripts/showcase_png_writer.ps1
     VERBATIM
 )
 add_custom_target(henka_showcase_asset_generation DEPENDS ${HENKA_SHOWCASE_ASSET_OUTPUTS})
@@ -143,7 +158,7 @@ add_custom_command(TARGET henka_sandbox3d POST_BUILD
 # of ordinary Sandbox3D builds and generate them only when the package/stress
 # validation target is explicitly requested.
 add_custom_target(henka_sandbox3d_residency_fixtures
-    COMMAND powershell.exe -NoProfile -File
+    COMMAND "${HENKA_SHOWCASE_POWERSHELL}" -NoProfile -File
         ${CMAKE_SOURCE_DIR}/scripts/generate_residency_fixtures_windows.ps1
         -OutputDirectory $<TARGET_FILE_DIR:henka_sandbox3d>/assets/textures/residency
     DEPENDS henka_sandbox3d

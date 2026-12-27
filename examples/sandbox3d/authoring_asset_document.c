@@ -427,6 +427,10 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
             result = henka_authoring_mesh_create_grid(&mesh_desc,desc->width,desc->depth,
                 desc->subdivisions,desc->subdivisions,&mesh);
             break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL:
+            result = henka_authoring_mesh_create_vessel(&mesh_desc,desc->width*0.5f,
+                desc->radius,desc->height,desc->minor_radius,desc->segments,&mesh);
+            break;
         case SANDBOX3D_AUTHORING_PRIMITIVE_TUBE:
             result = henka_authoring_mesh_create_tube(&mesh_desc,desc->radius,desc->minor_radius,
                 desc->height,desc->segments,&mesh);
@@ -575,7 +579,7 @@ henka_result sandbox3d_authoring_asset_document_adopt_part(
         return document != NULL && document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY
             ? HENKA_ERROR_LIMIT : HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
+    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
         sandbox3d_authoring_asset_document_find_part(document, part, &existing_index))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -749,22 +753,6 @@ static henka_result sandbox3d_authoring_asset_set_part_flag(
         ? henka_settings_set_bool(settings, key, value) : HENKA_ERROR_LIMIT;
 }
 
-static henka_result sandbox3d_authoring_asset_set_part_int(
-    henka_settings* settings, size_t index, const char* suffix, int value)
-{
-    char key[64];
-    return sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix)
-        ? henka_settings_set_int(settings, key, value) : HENKA_ERROR_LIMIT;
-}
-
-static henka_result sandbox3d_authoring_asset_set_part_string(
-    henka_settings* settings, size_t index, const char* suffix, const char* value)
-{
-    char key[64];
-    return value != NULL && sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix)
-        ? henka_settings_set_string(settings, key, value) : HENKA_ERROR_LIMIT;
-}
-
 static bool sandbox3d_authoring_asset_get_part_value(
     const henka_settings* settings, size_t index, const char* suffix, float* out_value)
 {
@@ -786,20 +774,6 @@ static bool sandbox3d_authoring_asset_get_part_flag(
     if (strcmp(value, "true") == 0) { *out_value = true; return true; }
     if (strcmp(value, "false") == 0) { *out_value = false; return true; }
     return false;
-}
-
-static bool sandbox3d_authoring_asset_get_part_int(
-    const henka_settings* settings, size_t index, const char* suffix, int* out_value)
-{
-    char key[64];
-
-    if (out_value == NULL || !sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix) ||
-        !henka_settings_has_key(settings, key))
-    {
-        return false;
-    }
-    *out_value = henka_settings_get_int(settings, key, INT_MIN);
-    return *out_value != INT_MIN;
 }
 
 static henka_result sandbox3d_authoring_asset_save_material_file(
@@ -1130,7 +1104,7 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
     size_t name_length;
     if (document == NULL || document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY ||
         !sandbox3d_authoring_asset_name_is_valid(name, &name_length) ||
-        kind > SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
+        kind > SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
         source_path == NULL || !sandbox3d_authoring_asset_vec3_is_finite(transform.position) ||
         !sandbox3d_authoring_asset_vec3_is_finite(transform.scale) || transform.scale.x <= 0.0f ||
         transform.scale.y <= 0.0f || transform.scale.z <= 0.0f || !isfinite(transform.rotation.x) ||
@@ -1219,7 +1193,7 @@ henka_result sandbox3d_authoring_asset_document_load(
         relative_material = henka_settings_get_string(settings, key, NULL);
         if (!sandbox3d_authoring_asset_key(key, sizeof(key), index, "primitive") || !henka_settings_has_key(settings, key)) { result = HENKA_ERROR_ASSET_SOURCE; break; }
         primitive = henka_settings_get_int(settings, key, -1);
-        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_GRASS ||
+        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
             sandbox3d_authoring_asset_source_relative(asset_name, name, (uint32_t)asset_revision, expected_relative, sizeof(expected_relative)) != HENKA_SUCCESS ||
             sandbox3d_authoring_asset_material_relative(asset_name, name, (uint32_t)asset_revision, expected_material_relative, sizeof(expected_material_relative)) != HENKA_SUCCESS ||
             relative_source == NULL || strcmp(relative_source, expected_relative) != 0 ||

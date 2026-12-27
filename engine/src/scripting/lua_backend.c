@@ -279,7 +279,7 @@ static int henka_lua_entity_is_valid(lua_State* state)
         return luaL_error(state, "Entity.IsValid requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_ENTITY_IS_VALID,
@@ -305,7 +305,7 @@ static int henka_lua_transform_get_position(lua_State* state)
         return luaL_error(state, "Transform.GetPosition requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_TRANSFORM_GET_POSITION,
@@ -339,9 +339,9 @@ static int henka_lua_transform_set_position(lua_State* state)
         return luaL_error(state, "Transform.SetPosition requires entity ID and {x,y,z}");
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = position}};
+        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = position}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_TRANSFORM_SET_POSITION,
@@ -367,7 +367,7 @@ static int henka_lua_input_is_action_down(lua_State* state)
         return luaL_error(state, "Input.IsActionDown requires a uint32 action ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ACTION_ID, {.action_id = (uint32_t)action_id}};
+        HENKA_SCRIPT_API_VALUE_ACTION_ID, {.action_id = (uint32_t)action_id}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_INPUT_IS_ACTION_DOWN,
@@ -395,9 +395,9 @@ static int henka_lua_physics_apply_impulse(lua_State* state)
         return luaL_error(state, "Physics.ApplyImpulse requires entity ID and {x,y,z}");
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = impulse}};
+        HENKA_SCRIPT_API_VALUE_VEC3, {.vec3 = impulse}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_PHYSICS_APPLY_IMPULSE,
@@ -423,7 +423,7 @@ static int henka_lua_interaction_try(lua_State* state)
         return luaL_error(state, "Interaction.Try requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_INTERACTION_TRY,
@@ -449,7 +449,7 @@ static int henka_lua_audio_stop(lua_State* state)
         return luaL_error(state, "Audio.Stop requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_AUDIO_STOP, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)
@@ -471,7 +471,7 @@ static int henka_lua_audio_restart(lua_State* state)
         return luaL_error(state, "Audio.Restart requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_AUDIO_RESTART, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)
@@ -493,7 +493,7 @@ static int henka_lua_audio_is_playing(lua_State* state)
         return luaL_error(state, "Audio.IsPlaying requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_AUDIO_IS_PLAYING, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_BOOL)
@@ -553,7 +553,7 @@ static int henka_lua_audio_play(lua_State* state)
         return luaL_error(state, "Audio.Play requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     return henka_lua_audio_result_call(
         state, HENKA_SCRIPT_API_AUDIO_PLAY, "Audio.Play failed", &argument, 1U);
 }
@@ -567,7 +567,7 @@ static int henka_lua_audio_pause(lua_State* state)
         return luaL_error(state, "Audio.Pause requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     return henka_lua_audio_result_call(
         state, HENKA_SCRIPT_API_AUDIO_PAUSE, "Audio.Pause failed", &argument, 1U);
 }
@@ -581,7 +581,7 @@ static int henka_lua_audio_resume(lua_State* state)
         return luaL_error(state, "Audio.Resume requires a non-negative integer entity ID");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     return henka_lua_audio_result_call(
         state, HENKA_SCRIPT_API_AUDIO_RESUME, "Audio.Resume failed", &argument, 1U);
 }
@@ -602,9 +602,9 @@ static int henka_lua_audio_set_gain_or_pitch(
             state, "%s requires an entity ID and finite number", function_name);
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_FLOAT32, {.f32 = value}};
+        HENKA_SCRIPT_API_VALUE_FLOAT32, {.f32 = value}, false};
     return henka_lua_audio_result_call(
         state, api_id, error_message, arguments, 2U);
 }
@@ -638,9 +638,9 @@ static int henka_lua_audio_set_bool(
             state, "%s requires an entity ID and boolean", function_name);
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = lua_toboolean(state, 2) != 0}};
+        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = lua_toboolean(state, 2) != 0}, false};
     return henka_lua_audio_result_call(
         state, api_id, error_message, arguments, 2U);
 }
@@ -675,9 +675,9 @@ static int henka_lua_audio_set_i32(
             state, "%s requires an entity ID and 32-bit integer", function_name);
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_I32, {.i32 = value}};
+        HENKA_SCRIPT_API_VALUE_I32, {.i32 = value}, false};
     return henka_lua_audio_result_call(
         state, api_id, error_message, arguments, 2U);
 }
@@ -709,9 +709,9 @@ static int henka_lua_events_emit(lua_State* state)
         return luaL_error(state, "Events.Emit requires event ID and entity ID");
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_EVENT_ID, {.event_id = (uint32_t)event_id}};
+        HENKA_SCRIPT_API_VALUE_EVENT_ID, {.event_id = (uint32_t)event_id}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}};
+        HENKA_SCRIPT_API_VALUE_ENTITY, {.entity = entity}, false};
     if (henka_lua_invoke_host(
             backend,
             HENKA_SCRIPT_API_EVENTS_EMIT,
@@ -738,7 +738,7 @@ static int henka_lua_state_get_i32(lua_State* state)
         return luaL_error(state, "State.GetI32 requires a non-zero uint32 state key");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}};
+        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_STATE_GET_I32, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_I32)
@@ -763,9 +763,9 @@ static int henka_lua_state_set_i32(lua_State* state)
         return luaL_error(state, "State.SetI32 requires a non-zero uint32 state key and int32 value");
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}};
+        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_I32, {.i32 = value}};
+        HENKA_SCRIPT_API_VALUE_I32, {.i32 = value}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_STATE_SET_I32, arguments, 2U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)
@@ -788,7 +788,7 @@ static int henka_lua_state_get_bool(lua_State* state)
         return luaL_error(state, "State.GetBool requires a non-zero uint32 state key");
     }
     argument = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}};
+        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_STATE_GET_BOOL, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_BOOL)
@@ -812,9 +812,9 @@ static int henka_lua_state_set_bool(lua_State* state)
         return luaL_error(state, "State.SetBool requires a non-zero uint32 state key and boolean value");
     }
     arguments[0] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}};
+        HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     arguments[1] = (henka_script_api_value){
-        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = lua_toboolean(state, 2) != 0}};
+        HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = lua_toboolean(state, 2) != 0}, false};
     if (henka_lua_invoke_host(
             backend, HENKA_SCRIPT_API_STATE_SET_BOOL, arguments, 2U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)

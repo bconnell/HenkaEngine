@@ -5,7 +5,8 @@
 #include <henka/persistence.h>
 
 #define HENKA_AUTHORING_MAX_MODIFIERS 16U
-#define HENKA_AUTHORING_MAX_ARRAY_COPIES 32U
+/* Serialized count width. Actual admission uses the mesh descriptor and live counts. */
+#define HENKA_AUTHORING_MAX_ARRAY_COPIES UINT32_MAX
 
 typedef enum henka_authoring_modifier_type
 {
@@ -21,8 +22,26 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION,
     HENKA_AUTHORING_MODIFIER_BOOLEAN_DIFFERENCE,
     HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION,
+    HENKA_AUTHORING_MODIFIER_LOOP,
+    HENKA_AUTHORING_MODIFIER_RELAX,
+    HENKA_AUTHORING_MODIFIER_REFINE, /* Split triangle edges longer than amount once. */
+    HENKA_AUTHORING_MODIFIER_RETRIANGULATE, /* Minimum triangle quality gain, 0..1. */
+    HENKA_AUTHORING_MODIFIER_RECOVER_QUADS, /* Minimum shared diagonal / mean perimeter edge. */
+    HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY, /* Maximum local-space displacement. */
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
+
+static inline bool henka_authoring_modifier_is_boolean(henka_authoring_modifier_type type)
+{
+    return type >= HENKA_AUTHORING_MODIFIER_BOOLEAN_UNION &&
+        type <= HENKA_AUTHORING_MODIFIER_BOOLEAN_INTERSECTION;
+}
+
+static inline bool henka_authoring_modifier_uses_smoothing(henka_authoring_modifier_type type)
+{
+    return type == HENKA_AUTHORING_MODIFIER_SUBDIVISION ||
+        type == HENKA_AUTHORING_MODIFIER_LOOP || type == HENKA_AUTHORING_MODIFIER_RELAX;
+}
 
 typedef enum henka_authoring_modifier_axis
 {
@@ -45,8 +64,11 @@ typedef struct henka_authoring_modifier
     size_t copies;
     /* Shear/taper factors per axial unit; twist/bend radians per unit.
      * Bend and shear use the next cyclic coordinate as the bend/shear
-     * direction. Nonlinear modifiers require triangular source faces.
+     * direction. Nonlinear results must be triangles or planar, strictly convex polygons.
      * Subdivision: one Catmull-Clark level, smoothing [0,1].
+     * Loop: one triangular refinement level, smoothing [0,1].
+     * Relax: one simultaneous neighbor blend [0,1] on triangle meshes,
+     * pinning boundaries, hard edges and explicit seams.
      * Solidify: positive thickness of a coplanar open manifold sheet.
      * Triangulate ignores amount. */
     float amount;
@@ -101,5 +123,13 @@ henka_result henka_authoring_modifier_recipe_read_settings(
 henka_result henka_authoring_modifier_stack_evaluate(
     const henka_authoring_mesh* source,const henka_authoring_modifier* modifiers,
     size_t count,henka_authoring_mesh** out_mesh,henka_authoring_modifier_report* out_report);
+
+/* One enabled planar or curved pass on unique source face IDs. Both faces
+ * of a flip must be selected. The caller owns the evaluated clone, including
+ * when no pair qualifies. Selection is transient and never enters a recipe. */
+henka_result henka_authoring_retopology_region_evaluate(
+    const henka_authoring_mesh* source,const henka_authoring_modifier* operation,
+    const henka_authoring_face_id* faces,size_t face_count,
+    henka_authoring_mesh** out_mesh,size_t* out_flips);
 
 #endif

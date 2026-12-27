@@ -17,8 +17,12 @@
 #include <henka/model.h>
 #include <henka/physics.h>
 #include <henka/scene.h>
+#include <henka/scene_document.h>
 
+#include "uv_paint.h"
+#include "sculpt_capture.h"
 typedef struct sandbox3d_authoring_object sandbox3d_authoring_object;
+sandbox3d_paint* sandbox3d_authoring_paint(sandbox3d_authoring_object* object);
 
 typedef enum sandbox3d_authoring_selection_mode
 {
@@ -125,6 +129,20 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
     size_t history_steps,
     sandbox3d_authoring_object** out_object);
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
+/* In-place scene publication keeps the scene address stable but moves
+ * its contents. Validate every owner against its destination before any
+ * retarget; commit only after this preflight in the synchronous swap. */
+/* Borrowed scene mesh restored when the editable owner is retired. */
+const henka_mesh* sandbox3d_authoring_object_get_previous_scene_mesh(const sandbox3d_authoring_object* object);
+bool sandbox3d_authoring_object_can_retarget_scene(
+    const sandbox3d_authoring_object* object,const henka_scene* destination);
+void sandbox3d_authoring_object_retarget_scene_prevalidated(
+    sandbox3d_authoring_object* object,henka_scene* destination);
+/* Borrow a body that a separate validated editor-box checkpoint will update.
+ * This prepare step does not change any physics state. */
+henka_result sandbox3d_authoring_object_prepare_existing_box_binding(
+    sandbox3d_authoring_object* object,henka_physics_world* world,
+    henka_physics_body_id body,const henka_scene* linked_scene);
 henka_entity sandbox3d_authoring_object_get_entity(const sandbox3d_authoring_object* object);
 const henka_authoring_mesh* sandbox3d_authoring_object_get_mesh(const sandbox3d_authoring_object* object);
 /* Borrowed visible geometry, including an active preview. Never use as committed source. */
@@ -133,6 +151,39 @@ const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sa
  * after a successful transactional authoring publication or reload. */
 uint64_t sandbox3d_authoring_object_get_geometry_revision(
     const sandbox3d_authoring_object* object);
+/* Native geometry scene checkpoint. A NULL output mesh means the exact
+ * committed revision is already referenced by this document source. Rich
+ * authoring state not representable by HAMS alone fails closed. */
+henka_result sandbox3d_authoring_object_get_scene_geometry(
+    const sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object,
+    const henka_authoring_mesh** out_mesh);
+/* Committed HAMS and optional editable recipe/working-paint metadata.
+ * Caller owns the returned settings; NULL mesh means both checkpoints match.
+ * force requests a fresh generation if either prior file has disappeared. */
+henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
+    const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    bool force,const henka_authoring_mesh** out_mesh,henka_settings** out_metadata);
+/* Before reusing a saved generation, prove its exact HAMS bytes and
+ * decoded settings still equal the editor checkpoint. A missing or changed
+ * source requests a fresh immutable generation; existing bytes stay intact. */
+henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
+    const sandbox3d_authoring_object* object,const char* root,
+    const henka_scene_document_object* document_object,bool* out_matches);
+void sandbox3d_authoring_object_mark_scene_source_saved(
+    sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
+    henka_settings** owned_metadata);
+void sandbox3d_authoring_object_mark_scene_geometry_saved(
+    sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object);
+/* Recreates the editable owner from the committed HAMS source in an isolated
+ * scene candidate. Rendering/ownership publication is transactional; failure
+ * does not replace the existing entity mesh. */
+henka_result sandbox3d_authoring_object_restore_scene_geometry(
+    henka_engine* engine, henka_scene* scene, henka_entity entity,
+    const char* project_root,const henka_scene_document_object* document_object,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
+
 #if defined(HENKA_SANDBOX3D_TEST_SEAM)
 /* Test-only seam for deterministic revision-exhaustion coverage. */
 henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(
@@ -202,6 +253,34 @@ bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
     sandbox3d_weight_stroke_sample* sample);
 void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue);
 void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue);
+/* Return the nearest committed surface hit in object coordinates. */
+henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, henka_vec2* output);
+typedef struct sandbox3d_projection_stroke
+{
+    sandbox3d_tile initial, candidate;
+    henka_entity owner;
+    uint64_t revision;
+    size_t layer;
+    unsigned ink, radius;
+    bool active, connected, fill;
+    henka_authoring_face_id face;
+    henka_vec2 uv;
+    int column, row;
+} sandbox3d_projection_stroke;
+
+henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink);
+henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, const henka_camera* camera, int width, int height,
+    henka_vec2 start, henka_vec2 end, unsigned ink);
+
+henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, unsigned ink);
+henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
+    henka_ray ray,float maximum_distance,henka_vec3* out_point);
 /* A world-space ray locates the nearest exact triangle hit on the committed
  * rest mesh (same triangle fan as native face picking). Brush center is
  * replaced by the model-space hit. A miss never changes the weights. */
@@ -256,6 +335,10 @@ henka_result sandbox3d_authoring_object_pause_animation(sandbox3d_authoring_obje
 /* Bounded frame interval in [0,60] seconds; preserves fractional ms and
  * commits the clock only after the actual scene preview succeeds. */
 henka_result sandbox3d_authoring_object_tick_animation(sandbox3d_authoring_object* object,double seconds);
+/* Selection is captured at evaluation. Success with zero flips creates no preview. */
+bool sandbox3d_authoring_object_has_region_preview(const sandbox3d_authoring_object* object);
+henka_result sandbox3d_authoring_object_preview_retopology_region(
+    sandbox3d_authoring_object* object,const henka_authoring_modifier* operation,size_t* out_flips);
 /* Evaluate a modifier stack from the committed source and publish only
  * its preview. An unrelated active modeling preview is never replaced. */
 henka_result sandbox3d_authoring_object_preview_modifiers(
@@ -282,6 +365,19 @@ henka_result sandbox3d_authoring_object_get_modifier_recipe(
 henka_result sandbox3d_authoring_object_preview_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
     size_t dab_count, henka_authoring_sculpt_report* out_report);
+/* Only the interactive sculpt tool may continue its existing preview. The
+ * ordinary hit and preview APIs retain their committed-only semantics. */
+henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, henka_vec3* out_point);
+henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
+    sandbox3d_authoring_object* object,henka_vec2 start,henka_vec2 end,bool final);
+henka_result sandbox3d_authoring_object_extend_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dab,
+    henka_authoring_sculpt_report* out_report);
+/* Capture committed centers in selection order and preview one atomic stroke. */
+henka_result sandbox3d_authoring_object_preview_selected_sculpt(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
+    henka_authoring_sculpt_report* out_report);
 bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(
@@ -758,18 +854,33 @@ henka_result sandbox3d_authoring_object_save_obj(
 henka_result sandbox3d_authoring_object_reload_source(
     sandbox3d_authoring_object* object,
     const char* path);
-/* Saves a bounded project manifest beside the existing versioned mesh source.
- * The manifest owns no renderer or asset-manager state; it records only the
- * source path, entity transform, and visibility needed to reopen this bridge. */
+/* The manifest references immutable HAMS geometry and records committed
+ * transforms, visibility, modifier recipe and paint. Version 5 also carries
+ * the editable rig, optional binding and clip slots via the scene codec. */
 henka_result sandbox3d_authoring_object_save_project(
     const sandbox3d_authoring_object* object,
     const char* project_path,
     const char* source_path);
+/* Stage caller-provided settings with mesh, recipe, paint and scene state;
+ * the immutable source generation is published before the project manifest.
+ * source_path is a generation prefix. Read get_source_path for the actual
+ * committed HAMS path; use save_source for explicit standalone exports. */
+henka_result sandbox3d_authoring_object_save_project_with_metadata(
+    const sandbox3d_authoring_object* object,
+    const char* project_path,
+    const char* source_path,
+    henka_settings* settings);
 /* Loads and validates the manifest and referenced authoring source
  * transactionally. The current scene representation is retained on failure. */
 henka_result sandbox3d_authoring_object_load_project(
     sandbox3d_authoring_object* object,
     const char* project_path);
+/* Optional validated material override joins the same staged scene commit. */
+henka_result sandbox3d_authoring_object_load_project_with_material(
+    sandbox3d_authoring_object* object,
+    const char* project_path,
+    const henka_material_asset* material_asset,
+    const henka_material* material);
 const char* sandbox3d_authoring_object_get_source_path(
     const sandbox3d_authoring_object* object);
 /* Binds the evaluated local bounds to an existing box collider.  The bridge

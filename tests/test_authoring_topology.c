@@ -206,7 +206,7 @@ static int test_quad_cage_and_quality(void)
         0U,
         render_indices,
         12U,
-        0U};
+        0U, NULL, 0U, 0U};
     size_t index;
     int result = 0;
 

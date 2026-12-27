@@ -305,6 +305,26 @@ henka_result henka_physics_body_set_transform(henka_physics_world* world, henka_
 henka_result henka_physics_body_sync_from_scene(henka_physics_world* world, henka_physics_body_id body, bool clear_velocity);
 henka_result henka_physics_body_set_type(henka_physics_world* world, henka_physics_body_id body, henka_physics_body_type type);
 henka_result henka_physics_body_set_collider(henka_physics_world* world, henka_physics_body_id body, henka_physics_collider_desc collider);
+
+/* Editor-only checkpoint for an already linked, contact-free static box.
+ * Validate against an isolated scene candidate before swapping its contents
+ * into linked_scene. Apply revalidates the entire batch against the live
+ * scene and commits without allocation or scene setters. Other bodies,
+ * terrain links, contacts and joints are not disturbed. */
+typedef struct henka_physics_editor_box_checkpoint
+{
+    henka_physics_body_id body;
+    henka_entity entity;
+    henka_transform transform;
+    henka_bounds bounds;
+} henka_physics_editor_box_checkpoint;
+henka_result henka_physics_world_validate_editor_box_checkpoints(
+    const henka_physics_world* world,const henka_scene* linked_scene,const henka_scene* prepared_scene,
+    const henka_physics_editor_box_checkpoint* entries,size_t count);
+henka_result henka_physics_world_apply_editor_box_checkpoints(
+    henka_physics_world* world,henka_scene* linked_scene,
+    const henka_physics_editor_box_checkpoint* entries,size_t count);
+
 henka_result henka_physics_body_set_material(henka_physics_world* world, henka_physics_body_id body, henka_physics_material material);
 henka_result henka_physics_body_set_linear_velocity(henka_physics_world* world, henka_physics_body_id body, henka_vec3 velocity);
 henka_result henka_physics_body_set_angular_velocity(henka_physics_world* world, henka_physics_body_id body, henka_vec3 velocity);

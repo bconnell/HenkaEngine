@@ -61,3 +61,35 @@ readiness.
 - Build the next useful layer and document later systems as future work.
 - Avoid speculative abstractions that are not needed by the current code.
 - Prefer a small real scene path over a large unfinished framework.
+
+## Behavioral contracts and evidence
+
+For shared or high-impact behavior, record the input domain and ownership,
+success postconditions, failure postconditions, invariants, and the assumptions
+made about callers, platform APIs, dependencies, arithmetic and resource
+availability. Prefer existing checked helpers and transactional prepare/commit
+boundaries. A rejected candidate must leave the live state and any previously
+committed output unchanged where the interface promises transactionality.
+
+Test the behavior independently of the implementation: use explicit expected
+values, mathematical oracles, negative controls, allocation/I/O failure
+injection and cross-subsystem round trips as appropriate. A test or proof must
+not call the same implementation to obtain its expected answer. Do not weaken
+the contract, remove assertions, relax warnings, or substitute mock behavior
+merely to obtain a passing result. Follow the contract through callers,
+persistence/transport representations, third-party boundaries and supported
+compiler configurations. Assertions and regressions are evidence, not a formal
+proof of untested behavior.
+
+Any reusable proof or test result must identify the exact source (including
+dirty changes), specification, verifier/test harness, relevant toolchain and
+flags, dependency revisions, configuration and assumptions. A relevant change
+invalidates that result until verified again. No proof cache is authoritative
+without integrity validation, explicit trust boundaries, and independent
+verification. Record coverage and unresolved assumptions rather than claim
+whole-engine proof or platform acceptance from a passing focused check.
+
+Path confinement by string validation alone is lexical; it does not establish
+filesystem containment across symlinks or reparse points. Treat the root and
+filesystem topology as separate trust assumptions at asset and persistence
+boundaries.

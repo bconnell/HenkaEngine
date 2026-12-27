@@ -28,4 +28,14 @@ henka_result henka_authoring_mesh_reverse_face_winding_internal(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id);
 
+/* Ear clipping on a validated source polygon with more than three corners.
+ * On success the caller owns corner_count - 2 triples in each array. */
+henka_result henka_authoring_face_triangles_internal(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* source,
+    henka_authoring_vertex_id (**out_vertices)[3], henka_vec2 (**out_uvs)[3]);
+
+/* Winding-oriented double-precision polygon normal for geometric operations. */
+bool henka_authoring_mesh_face_normal_area_internal(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face, double out[3]);
+
 #endif

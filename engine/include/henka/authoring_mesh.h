@@ -201,6 +201,10 @@ henka_result henka_authoring_mesh_remove_edge(
 henka_result henka_authoring_mesh_add_face(henka_authoring_mesh* mesh, const henka_authoring_vertex_id* vertices, size_t corner_count, uint32_t material_region, bool smooth, henka_authoring_face_id* out_id);
 henka_result henka_authoring_mesh_remove_face(henka_authoring_mesh* mesh, henka_authoring_face_id id);
 const henka_authoring_face* henka_authoring_mesh_get_face(const henka_authoring_mesh* mesh, henka_authoring_face_id id);
+/* Winding-oriented unit polygon normal; no absolute area cutoff.
+ * Degenerate faces return INVALID_ARGUMENT without changing output. */
+henka_result henka_authoring_mesh_get_face_normal(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id, henka_vec3* out);
 const henka_authoring_edge* henka_authoring_mesh_get_edge(const henka_authoring_mesh* mesh, henka_authoring_edge_id id);
 henka_result henka_authoring_mesh_set_face_material_region(
     henka_authoring_mesh* mesh,
@@ -245,7 +249,7 @@ size_t henka_authoring_mesh_get_edge_face_count(const henka_authoring_mesh* mesh
 henka_result henka_authoring_mesh_get_edge_face_at(const henka_authoring_mesh* mesh, henka_authoring_edge_id edge_id, size_t ordinal, henka_authoring_face_id* out_face_id);
 bool henka_authoring_mesh_edge_is_boundary(const henka_authoring_mesh* mesh, henka_authoring_edge_id edge_id);
 /* Reconstructs likely authoring quads from compatible adjacent triangle
- * pairs. The operation rebuilds the source compactly and transactionally,
+ * pairs. The operation replaces paired face loops transactionally,
  * preserving material boundaries, hard edges, winding, and UV seams.
  *
  * minimum_normal_dot controls surface continuity (0..1).
@@ -282,12 +286,25 @@ henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* his
 /* Versioned bounded persistence. Loading parses into a candidate and swaps it
  * only after complete validation, retaining the prior mesh on every failure. */
 henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path);
+/* Publish a closed HAMS file at a new path without replacing an existing file. */
+henka_result henka_authoring_mesh_save_file_new(const henka_authoring_mesh* mesh, const char* path);
+/* Compare current-format canonical HAMS bytes using bounded streaming I/O.
+ * Older or modified bytes yield matches=false, while I/O errors fail closed. */
+henka_result henka_authoring_mesh_matches_file(const henka_authoring_mesh* mesh,const char* path,bool* out_matches);
 /* Writes the supported geometry/UV subset of an authored mesh as OBJ. Face
  * corner UVs are emitted independently, and standalone face-less edges are
  * emitted as OBJ line primitives. Henka-only IDs, material regions, hard-edge
  * flags, seams, and smoothing metadata remain HAMS-only state. The destination
  * is replaced atomically after the complete bounded export is written. */
 henka_result henka_authoring_mesh_save_obj(const henka_authoring_mesh* mesh, const char* path);
+/* Atomic binary exports in local coordinates. PLY retains indexed polygons,
+ * UV lists, regions and edge flags. STL exports facets only, rejects loose
+ * edges and triangulates supported polygons in temporary storage. */
+henka_result henka_authoring_mesh_save_ply(const henka_authoring_mesh* mesh, const char* path);
+/* Uncompressed true color TGA, top row first, straight RGBA input. */
+henka_result henka_authoring_save_tga(const char* path,const unsigned char* rgba,
+    size_t bytes,uint16_t width,uint16_t height);
+henka_result henka_authoring_mesh_save_stl(const henka_authoring_mesh* mesh, const char* path);
 henka_result henka_authoring_mesh_load_file(henka_authoring_mesh* mesh, const char* path);
 /* Creates a bounded source from a versioned file after validating the file's
  * declared capacities. The output slot must be empty and is assigned only on

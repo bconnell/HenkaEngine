@@ -8,6 +8,8 @@ endif()
 file(READ "${SANDBOX_CMAKE}" sandbox_cmake_text)
 file(READ "${SHOWCASE_TEST_SCRIPT}" showcase_test_text)
 string(CONCAT cache_helper_dependency_ref "$" "{CMAKE_SOURCE_DIR}/scripts/showcase_generation_cache.ps1")
+string(CONCAT png_writer_dependency_ref "$" "{CMAKE_SOURCE_DIR}/scripts/showcase_png_writer.cs")
+string(CONCAT png_publisher_dependency_ref "$" "{CMAKE_SOURCE_DIR}/scripts/showcase_png_writer.ps1")
 
 function(validate_showcase_generation_ownership sandbox_text test_text out_ok out_reason)
     set(reason "")
@@ -17,8 +19,8 @@ function(validate_showcase_generation_ownership sandbox_text test_text out_ok ou
         set(reason "Showcase assets are still generated as an unconditional Sandbox POST_BUILD action")
     elseif(NOT sandbox_text MATCHES "add_custom_command\\(OUTPUT \\$\\{HENKA_SHOWCASE_ASSET_OUTPUTS\\}")
         set(reason "Showcase generation is not modeled as an output-driven custom command")
-    elseif(NOT sandbox_text MATCHES "DEPENDS[^)]*generate_showcase_assets\\.ps1[^)]*henka_script_common\\.ps1[^)]*showcase_generation_cache\\.ps1")
-        set(reason "Showcase generation does not depend on its generator, canonical path helper, and cache authority inputs")
+    elseif(NOT sandbox_text MATCHES "DEPENDS[^)]*generate_showcase_assets\\.ps1[^)]*henka_script_common\\.ps1[^)]*showcase_generation_cache\\.ps1[^)]*showcase_png_writer\\.cs[^)]*showcase_png_writer\\.ps1")
+        set(reason "Showcase generation does not depend on its generator, canonical path helper, and cache authority inputs (including the portable encoder)")
     elseif(NOT sandbox_text MATCHES "add_custom_target\\(henka_showcase_asset_generation DEPENDS \\$\\{HENKA_SHOWCASE_ASSET_OUTPUTS\\}")
         set(reason "Showcase generated outputs have no dedicated build target")
     elseif(NOT sandbox_text MATCHES "add_dependencies\\(henka_sandbox3d henka_showcase_asset_generation")
@@ -155,6 +157,15 @@ if(missing_cache_authority_dependency_negative_control_ok OR
     NOT missing_cache_authority_dependency_negative_control_reason MATCHES "cache authority inputs")
     message(FATAL_ERROR "Negative control failed to require the Showcase cache helper as a declared generation dependency.")
 endif()
+
+foreach(png_dependency IN ITEMS "${png_writer_dependency_ref}" "${png_publisher_dependency_ref}")
+    string(REPLACE "${png_dependency}" "" missing_png_dependency_text "${sandbox_cmake_text}")
+    validate_showcase_generation_ownership(
+        "${missing_png_dependency_text}" "${showcase_test_text}" missing_png_ok missing_png_reason)
+    if(missing_png_ok OR NOT missing_png_reason MATCHES "cache authority inputs")
+        message(FATAL_ERROR "Negative control failed to require portable PNG generation dependency.")
+    endif()
+endforeach()
 
 string(REPLACE
     "$imagePath = Join-Path $candidateDirectory"

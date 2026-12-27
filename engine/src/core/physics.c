@@ -1888,9 +1888,12 @@ static bool henka_physics_triangle_overlap_axis(
     double radius;
     double projection;
 
-    if (out_overlap == NULL || !isfinite(length) || length <= 0.0000000001)
+    if (out_overlap == NULL || !isfinite(length)) return false;
+    if (length <= 0.0000000001)
     {
-        return length <= 0.0000000001 && out_overlap != NULL;
+        /* Degenerate separating axes impose no overlap constraint. */
+        *out_overlap = DBL_MAX;
+        return true;
     }
     axis_x /= length;
     axis_y /= length;
@@ -5528,6 +5531,120 @@ henka_result henka_physics_body_set_collider(henka_physics_world* world, henka_p
         record->state.collider.data.triangle_mesh.indices = triangle_mesh_indices;
     }
     physics_warm_invalidate_body(world,body);
+    return HENKA_SUCCESS;
+}
+
+static bool physics_checkpoint_vec3_equal(henka_vec3 a,henka_vec3 b)
+{
+    return a.x==b.x && a.y==b.y && a.z==b.z;
+}
+
+static bool physics_checkpoint_transform_equal(henka_transform a,henka_transform b)
+{
+    return physics_checkpoint_vec3_equal(a.position,b.position) &&
+        physics_checkpoint_vec3_equal(a.scale,b.scale) &&
+        a.rotation.x==b.rotation.x && a.rotation.y==b.rotation.y &&
+        a.rotation.z==b.rotation.z && a.rotation.w==b.rotation.w;
+}
+
+henka_result henka_physics_world_validate_editor_box_checkpoints(
+    const henka_physics_world* world,const henka_scene* linked_scene,const henka_scene* prepared_scene,
+    const henka_physics_editor_box_checkpoint* entries,size_t count)
+{
+    if (!world || !linked_scene || !prepared_scene || (count && !entries) || count>world->body_count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<count;++i)
+    {
+        const henka_physics_editor_box_checkpoint* entry=&entries[i];
+        const henka_physics_body_record* record=henka_physics_find_body_const(world,entry->body);
+        henka_transform transform;
+        henka_bounds bounds;
+        henka_entity parent=HENKA_INVALID_ENTITY;
+        if (!record || !record->scene_link_registered || record->state.linked_scene!=linked_scene ||
+            record->state.linked_entity!=entry->entity || record->state.type!=HENKA_PHYSICS_BODY_STATIC ||
+            record->state.collider.shape!=HENKA_PHYSICS_SHAPE_BOX ||
+            !henka_physics_scene_link_is_live(record) ||
+            henka_scene_get_entity_transform(prepared_scene,entry->entity,&transform)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_local_bounds(prepared_scene,entry->entity,&bounds)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_parent(prepared_scene,entry->entity,&parent)!=HENKA_SUCCESS ||
+            parent!=HENKA_INVALID_ENTITY) return HENKA_ERROR_INVALID_STATE;
+        if (!physics_checkpoint_transform_equal(transform,entry->transform) ||
+            !physics_checkpoint_vec3_equal(bounds.center,entry->bounds.center) ||
+            !physics_checkpoint_vec3_equal(bounds.extents,entry->bounds.extents)) return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_physics_collider_desc collider=record->state.collider;
+        collider.offset=bounds.center;collider.data.box.half_extents=bounds.extents;
+        if (!henka_physics_transform_valid(transform) || !henka_physics_collider_valid(collider))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        transform.rotation=henka_quat_normalize(transform.rotation);
+        if (!henka_physics_geometry_valid(transform,collider)) return HENKA_ERROR_NUMERIC_RANGE;
+        for (size_t j=0;j<i;++j)
+            if (entries[j].body==entry->body || entries[j].entity==entry->entity) return HENKA_ERROR_INVALID_ARGUMENT;
+        /* The contact-free editor slice never discards another body's
+         * contact/event or constraint history. Richer body transactions
+         * need explicit event and joint reconciliation. */
+        for (size_t j=0;j<world->joint_count;++j)
+            if (world->joints[j].desc.body_a==entry->body || world->joints[j].desc.body_b==entry->body)
+                return HENKA_ERROR_INVALID_STATE;
+        for (size_t j=0;j<world->contact_count;++j)
+            if (henka_physics_contact_involves_body(world->contacts[j],entry->body)) return HENKA_ERROR_INVALID_STATE;
+        for (size_t j=0;j<world->current_pair_count;++j)
+            if (henka_physics_contact_involves_body(world->current_pairs[j].contact,entry->body)) return HENKA_ERROR_INVALID_STATE;
+        for (size_t j=0;j<world->previous_pair_count;++j)
+            if (henka_physics_contact_involves_body(world->previous_pairs[j].contact,entry->body)) return HENKA_ERROR_INVALID_STATE;
+        for (size_t j=0;j<world->event_count;++j)
+            if (henka_physics_contact_involves_body(world->events[j].contact,entry->body)) return HENKA_ERROR_INVALID_STATE;
+    }
+    /* A linked non-native entity whose transform/bounds change would leave
+     * a second, stale physics authority. This slice cannot reset it, so
+     * reject before publication rather than alter an unrelated body. */
+    if (linked_scene!=prepared_scene)
+        for (size_t i=0;i<world->body_capacity;++i)
+        {
+            const henka_physics_body_record* record=&world->bodies[i];
+            if (!record->active || !record->scene_link_registered || record->state.linked_scene!=linked_scene)
+                continue;
+            bool in_batch=false;
+            for (size_t j=0;j<count;++j) if (entries[j].body==record->state.id) {in_batch=true;break;}
+            if (in_batch) continue;
+            const henka_entity entity=record->state.linked_entity;
+            henka_transform before,after;
+            if (henka_scene_get_entity_transform(linked_scene,entity,&before)!=HENKA_SUCCESS ||
+                henka_scene_get_entity_transform(prepared_scene,entity,&after)!=HENKA_SUCCESS ||
+                !physics_checkpoint_transform_equal(before,after) ||
+                henka_scene_get_entity_world_transform(linked_scene,entity,&before)!=HENKA_SUCCESS ||
+                henka_scene_get_entity_world_transform(prepared_scene,entity,&after)!=HENKA_SUCCESS ||
+                !physics_checkpoint_transform_equal(before,after)) return HENKA_ERROR_INVALID_STATE;
+            henka_bounds old_bounds,new_bounds;
+            const henka_result old_result=henka_scene_get_entity_local_bounds(linked_scene,entity,&old_bounds);
+            const henka_result new_result=henka_scene_get_entity_local_bounds(prepared_scene,entity,&new_bounds);
+            if ((old_result==HENKA_SUCCESS)!=(new_result==HENKA_SUCCESS) ||
+                (old_result==HENKA_SUCCESS && (!physics_checkpoint_vec3_equal(old_bounds.center,new_bounds.center) ||
+                !physics_checkpoint_vec3_equal(old_bounds.extents,new_bounds.extents)))) return HENKA_ERROR_INVALID_STATE;
+        }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_physics_world_apply_editor_box_checkpoints(
+    henka_physics_world* world,henka_scene* linked_scene,const henka_physics_editor_box_checkpoint* entries,size_t count)
+{
+    henka_result result=henka_physics_world_validate_editor_box_checkpoints(world,linked_scene,linked_scene,entries,count);
+    if (result!=HENKA_SUCCESS) return result;
+    /* This is one synchronous editor operation. The validated static box
+     * records cannot disappear during this allocation-free publication. */
+    for (size_t i=0;i<count;++i)
+    {
+        henka_physics_body_record* record=henka_physics_find_body(world,entries[i].body);
+        henka_transform transform=entries[i].transform;
+        transform.rotation=henka_quat_normalize(transform.rotation);
+        record->state.transform=transform;record->state.initial_transform=transform;
+        record->state.collider.offset=entries[i].bounds.center;
+        record->state.collider.data.box.half_extents=entries[i].bounds.extents;
+        record->state.linear_velocity=(henka_vec3){0};record->state.angular_velocity=(henka_vec3){0};
+        record->state.grounded=false;record->state.colliding=false;
+        record->force=(henka_vec3){0};record->torque=(henka_vec3){0};
+        record->traversal=(henka_physics_traversal_request){0};
+        physics_warm_invalidate_body(world,entries[i].body);
+    }
     return HENKA_SUCCESS;
 }
 

@@ -14,46 +14,13 @@ function Write-Step {
 
 function Invoke-ExternalNativeDirect {
     param(
-        [Parameter(Mandatory = $true)]
-        [string]$FilePath,
-
+        [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
-
-        [Parameter(Mandatory = $true)]
-        [string]$WorkingDirectory,
-
-        [Parameter(Mandatory = $true)]
-        [string]$Label,
-
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory,
+        [Parameter(Mandatory = $true)][string]$Label,
         [int]$TimeoutMilliseconds = 600000
     )
-
-    Write-Host ""
-    Write-Host "==> $Label"
-    Write-Host "    $FilePath $($Arguments -join ' ')"
-    $process = $null
-    Push-Location $WorkingDirectory
-    try {
-        $process = Start-HenkaProcess `
-            -FilePath $FilePath `
-            -Arguments $Arguments `
-            -WorkingDirectory $WorkingDirectory `
-            -CreateNoWindow
-        if (-not $process.WaitForExit($TimeoutMilliseconds)) {
-            Stop-HenkaProcessTree -ProcessId $process.Id
-            throw "$Label exceeded timeout ${TimeoutMilliseconds}ms and its process tree was terminated."
-        }
-        $exitCode = $process.ExitCode
-    }
-    finally {
-        if ($null -ne $process) {
-            $process.Dispose()
-        }
-        Pop-Location
-    }
-    if ($exitCode -ne 0) {
-        throw "$Label failed with exit code $exitCode."
-    }
+    Invoke-HenkaNative -FilePath $FilePath -Arguments $Arguments -WorkingDirectory $WorkingDirectory -Label $Label -TimeoutMilliseconds $TimeoutMilliseconds
 }
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
@@ -152,8 +119,7 @@ Invoke-ExternalNativeDirect `
     -Arguments @(
         "--build", $validationBuild,
         "--config", "Debug",
-        "--target", "external_game_minimal",
-        "--parallel", "8"
+        "--target", "external_game_minimal"
     ) `
     -WorkingDirectory $repoRoot `
     -Label "Build explicit external game executable target"

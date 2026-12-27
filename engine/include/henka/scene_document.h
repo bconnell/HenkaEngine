@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(27)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(28)
+#define HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
 #define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION UINT32_C(25)
@@ -88,6 +89,10 @@ typedef struct henka_scene_document_source
     henka_vec3 primitive_dimensions;
     henka_scene_document_asset_kind asset_kind;
     char path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    /* Optional editor-owned metadata accompanying a native HAMS source.
+     * Geometry remains authoritative in path; this distinct confined
+     * reference carries versioned authoring state, not runtime geometry. */
+    char native_metadata_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     /* Prefab instance provenance is value-owned Scene Document state. The
      * root ID identifies one placed instance in this document; the source ID
      * and source revision identify the corresponding reusable prefab entry and
@@ -168,6 +173,12 @@ typedef struct henka_scene_document_renderer
     henka_vec3 sheen_color;
     float sheen_roughness;
 } henka_scene_document_renderer;
+
+/* Borrowed authored path for one recognized texture override bit;
+ * NULL for an invalid bit or renderer. Empty means an explicit clear
+ * when the corresponding mask bit is set. */
+const char* henka_scene_document_renderer_texture_path(
+    const henka_scene_document_renderer* renderer, uint32_t bit);
 
 typedef struct henka_scene_document_interaction
 {
