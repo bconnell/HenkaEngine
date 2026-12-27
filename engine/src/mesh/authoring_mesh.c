@@ -2165,6 +2165,7 @@ henka_result henka_authoring_mesh_remove_face(henka_authoring_mesh* mesh, henka_
 
 typedef struct authoring_face_loop_work
 {
+    const henka_authoring_face_loop_update* update;
     bool active;
     size_t corner_count;
     henka_authoring_vertex_id* vertices;
@@ -2194,19 +2195,6 @@ static int authoring_edge_relation_compare(const void* left_pointer, const void*
     if (left->face_id != right->face_id) return left->face_id < right->face_id ? -1 : 1;
     if (left->corner != right->corner) return left->corner < right->corner ? -1 : 1;
     return 0;
-}
-
-static const henka_authoring_face_loop_update* authoring_find_face_loop_update(
-    const henka_authoring_face_loop_update* updates,
-    size_t update_count,
-    henka_authoring_face_id face_id)
-{
-    size_t index;
-    for (index = 0U; index < update_count; ++index)
-    {
-        if (updates[index].face_id == face_id) return &updates[index];
-    }
-    return NULL;
 }
 
 static henka_authoring_edge* authoring_find_edge_by_id(
@@ -2243,16 +2231,6 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        {
-            size_t prior;
-            for (prior = 0U; prior < index; ++prior)
-            {
-                if (updates[prior].face_id == update->face_id)
-                {
-                    return HENKA_ERROR_INVALID_ARGUMENT;
-                }
-            }
-        }
         if (update->remove) continue;
         if (update->vertices == NULL || update->uvs == NULL ||
             update->corner_count < 3U || update->corner_count > mesh->desc.max_face_corners)
@@ -2282,6 +2260,16 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
         work = henka_calloc(mesh->desc.max_faces, sizeof(*work));
         if (work == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
     }
+    for (index = 0U; index < update_count; ++index)
+    {
+        const size_t slot = authoring_face_slot(mesh, updates[index].face_id);
+        if (slot >= mesh->desc.max_faces || work[slot].update != NULL)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
+        work[slot].update = &updates[index];
+    }
     for (index = 0U; index < mesh->desc.max_faces; ++index)
     {
         const henka_authoring_face* source = &mesh->faces[index];
@@ -2289,7 +2277,7 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
         authoring_face_loop_work* target = &work[index];
         size_t bytes;
         if (!source->active) continue;
-        update = authoring_find_face_loop_update(updates, update_count, source->id);
+        update = target->update;
         if (update != NULL && update->remove) continue;
         target->active = true;
         target->corner_count = update != NULL ? update->corner_count : source->corner_count;
@@ -2420,15 +2408,32 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
         ++unique_relation_count;
         index = end;
     }
+    /* Keep loose edges and reserve every retained slot before allocating any
+     * replacement diagonals. Otherwise a new relation can reuse a later
+     * survivor's slot on an exactly sized mesh. */
     mesh->next_inactive_edge_slot = 0U;
+    mesh->active_edges = 0U;
     for (index = 0U; index < mesh->desc.max_edges; ++index)
     {
-        mesh->edges[index].active = false;
-        mesh->edges[index].face_count = 0U;
-        mesh->edges[index].faces[0] = HENKA_AUTHORING_INVALID_ID;
-        mesh->edges[index].faces[1] = HENKA_AUTHORING_INVALID_ID;
+        henka_authoring_edge* edge = &mesh->edges[index];
+        edge->active = edge->active && edge->face_count == 0U;
+        if (edge->active) ++mesh->active_edges;
+        edge->face_count = 0U;
+        edge->faces[0] = HENKA_AUTHORING_INVALID_ID;
+        edge->faces[1] = HENKA_AUTHORING_INVALID_ID;
     }
-    mesh->active_edges = 0U;
+    for (index = 0U; index < relation_count; ++index)
+    {
+        if (relations[index].edge_id == HENKA_AUTHORING_INVALID_ID) continue;
+        henka_authoring_edge* edge = authoring_find_edge_by_id(mesh, relations[index].edge_id);
+        if (!edge)
+        {
+            result = HENKA_ERROR_INVALID_STATE;
+            goto cleanup;
+        }
+        if (!edge->active) ++mesh->active_edges;
+        edge->active = true;
+    }
     mesh->edge_lookup_ready = false;
     for (index = 0U; index < relation_count; )
     {
@@ -2457,10 +2462,6 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
         else
         {
             edge = authoring_find_edge_by_id(mesh, edge_id);
-            if (edge != NULL && !edge->active)
-            {
-                ++mesh->active_edges;
-            }
             if (edge != NULL)
             {
                 edge->active = true;
@@ -3545,7 +3546,7 @@ static bool authoring_quad_candidate_from_edge(
         edge == NULL ||
         out_candidate == NULL ||
         !edge->active ||
-        edge->hard ||
+        edge->hard || edge->seam ||
         edge->face_count != 2U)
     {
         return false;
@@ -3754,19 +3755,19 @@ henka_result henka_authoring_mesh_recover_quads(
     size_t* out_merged_pairs)
 {
     authoring_quad_candidate* candidates = NULL;
-    henka_authoring_face_id* merge_with = NULL;
-    bool* merge_owner = NULL;
-    authoring_id_lookup_entry* vertex_map = NULL;
-    henka_authoring_vertex_id* mapped_vertices = NULL;
-    henka_authoring_vertex_id* face_mapped_vertices = NULL;
+    typedef struct quad_loop
+    {
+        henka_authoring_vertex_id vertices[4];
+        henka_vec2 uvs[4];
+    } quad_loop;
+    bool* paired = NULL;
+    quad_loop* loops = NULL;
+    henka_authoring_face_loop_update* updates = NULL;
     henka_authoring_mesh* replacement = NULL;
-    size_t face_mapped_bytes = 0U;
     size_t candidate_count = 0U;
     size_t merged_pairs = 0U;
     size_t edge_index;
     size_t candidate_index;
-    size_t vertex_slot;
-    size_t face_slot;
     henka_result result = HENKA_SUCCESS;
 
     if (out_merged_pairs != NULL)
@@ -3788,30 +3789,9 @@ henka_result henka_authoring_mesh_recover_quads(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    candidates = henka_calloc(
-        mesh->desc.max_edges > 0U ? mesh->desc.max_edges : 1U,
-        sizeof(*candidates));
-
-    merge_with = henka_calloc(
-        mesh->desc.max_faces,
-        sizeof(*merge_with));
-
-    merge_owner = henka_calloc(
-        mesh->desc.max_faces,
-        sizeof(*merge_owner));
-
-    if (candidates == NULL ||
-        merge_with == NULL ||
-        merge_owner == NULL)
-    {
-        result = HENKA_ERROR_OUT_OF_MEMORY;
-        goto cleanup;
-    }
-
-    for (face_slot = 0U; face_slot < mesh->desc.max_faces; ++face_slot)
-    {
-        merge_with[face_slot] = HENKA_AUTHORING_INVALID_ID;
-    }
+    if (mesh->active_faces < 2U) return HENKA_SUCCESS;
+    candidates = henka_calloc(mesh->active_edges, sizeof(*candidates));
+    if (!candidates) return HENKA_ERROR_OUT_OF_MEMORY;
 
     for (edge_index = 0U;
          edge_index < mesh->desc.max_edges;
@@ -3840,355 +3820,69 @@ henka_result henka_authoring_mesh_recover_quads(
         sizeof(*candidates),
         authoring_quad_candidate_compare);
 
-    for (candidate_index = 0U;
-         candidate_index < candidate_count;
-         ++candidate_index)
-    {
-        const authoring_quad_candidate* candidate =
-            &candidates[candidate_index];
-
-        const size_t first_face_slot = authoring_face_slot(mesh, candidate->first_face);
-        const size_t second_face_slot = authoring_face_slot(mesh, candidate->second_face);
-
-        if (first_face_slot == SIZE_MAX ||
-            second_face_slot == SIZE_MAX ||
-            merge_with[first_face_slot] != HENKA_AUTHORING_INVALID_ID ||
-            merge_with[second_face_slot] != HENKA_AUTHORING_INVALID_ID)
-        {
-            continue;
-        }
-
-        merge_with[first_face_slot] =
-            candidate->second_face;
-        merge_with[second_face_slot] =
-            candidate->first_face;
-
-        merge_owner[first_face_slot] = true;
-        ++merged_pairs;
-    }
-
-    if (merged_pairs == 0U)
-    {
-        goto cleanup;
-    }
-
-    result = henka_authoring_mesh_create(
-        &mesh->desc,
-        &replacement);
-
-    if (result != HENKA_SUCCESS)
-    {
-        goto cleanup;
-    }
-    result = authoring_copy_material_assignments(mesh, replacement);
-    if (result != HENKA_SUCCESS)
-    {
-        goto cleanup;
-    }
-
-    vertex_map = henka_calloc(
-        mesh->vertex_lookup_capacity,
-        sizeof(*vertex_map));
-    mapped_vertices = henka_calloc(
-        mesh->desc.max_vertices,
-        sizeof(*mapped_vertices));
-    if (!henka_checked_size_multiply(
-            mesh->desc.max_face_corners,
-            sizeof(*face_mapped_vertices),
-            &face_mapped_bytes))
+    if (mesh->desc.max_face_corners < 4U)
     {
         result = HENKA_ERROR_LIMIT;
         goto cleanup;
     }
-    face_mapped_vertices = henka_malloc(face_mapped_bytes);
-
-    if (vertex_map == NULL || mapped_vertices == NULL || face_mapped_vertices == NULL)
+    const size_t capacity = mesh->active_faces / 2U < candidate_count
+        ? mesh->active_faces / 2U : candidate_count;
+    paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
+    loops = henka_calloc(capacity, sizeof(*loops));
+    updates = henka_calloc(capacity * 2U, sizeof(*updates));
+    if (!paired || !loops || !updates)
     {
         result = HENKA_ERROR_OUT_OF_MEMORY;
         goto cleanup;
     }
-
-    for (vertex_slot = 0U;
-         vertex_slot < mesh->desc.max_vertices;
-         ++vertex_slot)
+    for (candidate_index = 0U; candidate_index < candidate_count; ++candidate_index)
     {
-        henka_authoring_vertex_id vertex_id;
-        const henka_authoring_vertex* source_vertex =
-            henka_authoring_mesh_get_vertex_id_at(mesh, vertex_slot, &vertex_id) == HENKA_SUCCESS
-                ? henka_authoring_mesh_get_vertex(mesh, vertex_id)
-                : NULL;
-
-        if (source_vertex == NULL)
+        const authoring_quad_candidate* candidate = &candidates[candidate_index];
+        const size_t a = authoring_face_slot(mesh, candidate->first_face);
+        const size_t b = authoring_face_slot(mesh, candidate->second_face);
+        if (a >= mesh->desc.max_faces || b >= mesh->desc.max_faces || a == b)
         {
-            continue;
-        }
-
-        result = henka_authoring_mesh_add_vertex(
-            replacement,
-            source_vertex->position,
-            source_vertex->uv,
-            source_vertex->material_region,
-            &mapped_vertices[vertex_slot]);
-
-        if (result != HENKA_SUCCESS)
-        {
+            result = HENKA_ERROR_INVALID_STATE;
             goto cleanup;
         }
-        if (!authoring_id_lookup_insert(
-                vertex_map,
-                mesh->vertex_lookup_capacity,
-                vertex_id,
-                vertex_slot))
+        if (paired[a] || paired[b]) continue;
+        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(mesh, candidate->edge_id);
+        const henka_authoring_face* first = &mesh->faces[a];
+        authoring_quad_boundary left, right;
+        if (!edge || !authoring_quad_triangle_boundary(first, edge->vertices[0], edge->vertices[1], &left) ||
+            !authoring_quad_triangle_boundary(&mesh->faces[b], edge->vertices[0], edge->vertices[1], &right))
         {
-            result = HENKA_ERROR_LIMIT;
+            result = HENKA_ERROR_INVALID_STATE;
             goto cleanup;
         }
+        quad_loop* loop = &loops[merged_pairs];
+        *loop = (quad_loop){{left.previous, left.opposite, left.next, right.opposite},
+            {left.previous_uv, left.opposite_uv, left.next_uv, right.opposite_uv}};
+        updates[2U*merged_pairs] = (henka_authoring_face_loop_update){
+            first->id, false, loop->vertices, loop->uvs, 4U, first->material_region, first->smooth};
+        updates[2U*merged_pairs+1U] = (henka_authoring_face_loop_update){
+            .face_id = candidate->second_face, .remove = true};
+        paired[a] = paired[b] = true;
+        ++merged_pairs;
     }
-
-    for (face_slot = 0U;
-         face_slot < mesh->desc.max_faces;
-         ++face_slot)
+    result = henka_authoring_mesh_clone(mesh, &replacement);
+    if (result == HENKA_SUCCESS)
+        result = henka_authoring_mesh_apply_face_loop_updates_internal(replacement, updates, merged_pairs * 2U);
+    if (result == HENKA_SUCCESS)
     {
-        henka_authoring_face_id face_id;
-        const henka_authoring_face* source_face =
-            henka_authoring_mesh_get_face_id_at(mesh, face_slot, &face_id) == HENKA_SUCCESS
-                ? henka_authoring_mesh_get_face(mesh, face_id)
-                : NULL;
-        henka_authoring_face_id new_face_id;
-
-        if (source_face == NULL)
-        {
-            continue;
-        }
-
-        if (merge_with[face_slot] != HENKA_AUTHORING_INVALID_ID)
-        {
-            if (!merge_owner[face_slot])
-            {
-                continue;
-            }
-
-            {
-                const henka_authoring_face* second_face =
-                    henka_authoring_mesh_get_face(
-                        mesh,
-                        merge_with[face_slot]);
-                const henka_authoring_edge* shared_edge = NULL;
-                authoring_quad_boundary first_boundary;
-                authoring_quad_boundary second_boundary;
-                henka_authoring_vertex_id quad[4];
-                henka_vec2 quad_uvs[4];
-                size_t corner;
-
-                for (corner = 0U;
-                     corner < source_face->corner_count;
-                     ++corner)
-                {
-                    const henka_authoring_edge* edge =
-                        henka_authoring_mesh_get_edge(
-                            mesh,
-                            source_face->edges[corner]);
-
-                    if (edge != NULL &&
-                        edge->face_count == 2U &&
-                        ((edge->faces[0] == face_id &&
-                          edge->faces[1] == merge_with[face_slot]) ||
-                         (edge->faces[1] == face_id &&
-                          edge->faces[0] == merge_with[face_slot])))
-                    {
-                        shared_edge = edge;
-                        break;
-                    }
-                }
-
-                if (second_face == NULL ||
-                    shared_edge == NULL ||
-                    !authoring_quad_triangle_boundary(
-                        source_face,
-                        shared_edge->vertices[0],
-                        shared_edge->vertices[1],
-                        &first_boundary) ||
-                    !authoring_quad_triangle_boundary(
-                        second_face,
-                        shared_edge->vertices[0],
-                        shared_edge->vertices[1],
-                        &second_boundary))
-                {
-                    result = HENKA_ERROR_UNKNOWN;
-                    goto cleanup;
-                }
-
-                {
-                    const size_t previous_slot = authoring_id_lookup_find(
-                        vertex_map, mesh->vertex_lookup_capacity, first_boundary.previous);
-                    const size_t first_opposite_slot = authoring_id_lookup_find(
-                        vertex_map, mesh->vertex_lookup_capacity, first_boundary.opposite);
-                    const size_t next_slot = authoring_id_lookup_find(
-                        vertex_map, mesh->vertex_lookup_capacity, first_boundary.next);
-                    const size_t second_opposite_slot = authoring_id_lookup_find(
-                        vertex_map, mesh->vertex_lookup_capacity, second_boundary.opposite);
-                    if (previous_slot == SIZE_MAX || first_opposite_slot == SIZE_MAX ||
-                        next_slot == SIZE_MAX || second_opposite_slot == SIZE_MAX)
-                    {
-                        result = HENKA_ERROR_INVALID_ARGUMENT;
-                        goto cleanup;
-                    }
-                    quad[0] = mapped_vertices[previous_slot];
-                    quad[1] = mapped_vertices[first_opposite_slot];
-                    quad[2] = mapped_vertices[next_slot];
-                    quad[3] = mapped_vertices[second_opposite_slot];
-                }
-
-                quad_uvs[0] = first_boundary.previous_uv;
-                quad_uvs[1] = first_boundary.opposite_uv;
-                quad_uvs[2] = first_boundary.next_uv;
-                quad_uvs[3] = second_boundary.opposite_uv;
-
-                result = henka_authoring_mesh_add_face(
-                    replacement,
-                    quad,
-                    4U,
-                    source_face->material_region,
-                    source_face->smooth,
-                    &new_face_id);
-
-                for (corner = 0U;
-                     result == HENKA_SUCCESS &&
-                     corner < 4U;
-                     ++corner)
-                {
-                    result =
-                        henka_authoring_mesh_set_face_corner_uv(
-                            replacement,
-                            new_face_id,
-                            corner,
-                            quad_uvs[corner]);
-                }
-
-                if (result != HENKA_SUCCESS)
-                {
-                    goto cleanup;
-                }
-            }
-
-            continue;
-        }
-
-        {
-            size_t corner;
-
-            if (source_face->corner_count > mesh->desc.max_face_corners)
-            {
-                result = HENKA_ERROR_LIMIT;
-                goto cleanup;
-            }
-
-            for (corner = 0U;
-                 corner < source_face->corner_count;
-                 ++corner)
-            {
-                const size_t source_vertex_slot = authoring_id_lookup_find(
-                    vertex_map,
-                    mesh->vertex_lookup_capacity,
-                    source_face->vertices[corner]);
-                if (source_vertex_slot == SIZE_MAX)
-                {
-                    result = HENKA_ERROR_INVALID_ARGUMENT;
-                    goto cleanup;
-                }
-                face_mapped_vertices[corner] =
-                    mapped_vertices[source_vertex_slot];
-            }
-
-            result = henka_authoring_mesh_add_face(
-                replacement,
-                face_mapped_vertices,
-                source_face->corner_count,
-                source_face->material_region,
-                source_face->smooth,
-                &new_face_id);
-
-            for (corner = 0U;
-                 result == HENKA_SUCCESS &&
-                 corner < source_face->corner_count;
-                 ++corner)
-            {
-                result =
-                    henka_authoring_mesh_set_face_corner_uv(
-                        replacement,
-                        new_face_id,
-                        corner,
-                        source_face->uvs[corner]);
-            }
-
-            if (result != HENKA_SUCCESS)
-            {
-                goto cleanup;
-            }
-        }
+        authoring_mesh_swap(mesh, replacement);
+        *out_merged_pairs = merged_pairs;
     }
-
-    for (edge_index = 0U;
-         edge_index < mesh->desc.max_edges;
-         ++edge_index)
-    {
-        const henka_authoring_edge* source_edge =
-            &mesh->edges[edge_index];
-
-        if (source_edge->active &&
-            source_edge->hard)
-        {
-            const size_t first_vertex_slot = authoring_id_lookup_find(
-                vertex_map,
-                mesh->vertex_lookup_capacity,
-                source_edge->vertices[0]);
-            const size_t second_vertex_slot = authoring_id_lookup_find(
-                vertex_map,
-                mesh->vertex_lookup_capacity,
-                source_edge->vertices[1]);
-            henka_authoring_edge* replacement_edge =
-                NULL;
-
-            if (first_vertex_slot == SIZE_MAX || second_vertex_slot == SIZE_MAX)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-                goto cleanup;
-            }
-            replacement_edge = authoring_find_edge(
-                replacement,
-                mapped_vertices[first_vertex_slot],
-                mapped_vertices[second_vertex_slot]);
-
-            if (replacement_edge == NULL)
-            {
-                result = HENKA_ERROR_UNKNOWN;
-                goto cleanup;
-            }
-
-            replacement_edge->hard = true;
-        }
-    }
-
-    if (!henka_authoring_mesh_validate(replacement))
-    {
-        result = HENKA_ERROR_UNKNOWN;
-        goto cleanup;
-    }
-
-    authoring_mesh_swap(mesh, replacement);
-    *out_merged_pairs = merged_pairs;
 
 cleanup:
     henka_authoring_mesh_destroy(replacement);
-    henka_free(face_mapped_vertices);
-    henka_free(vertex_map);
-    henka_free(mapped_vertices);
-    henka_free(merge_owner);
-    henka_free(merge_with);
+    henka_free(updates);
+    henka_free(loops);
+    henka_free(paired);
     henka_free(candidates);
-
     return result;
 }
+
 struct henka_authoring_mesh_history
 {
     size_t max_steps;

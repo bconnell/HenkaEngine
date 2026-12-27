@@ -496,6 +496,14 @@ static bool test_recipe(void)
     CHECK(loaded.items[2].type==HENKA_AUTHORING_MODIFIER_RELAX && loaded.items[2].amount==0.5f);
     recipe.items[0].offset.x=0;
     CHECK(!henka_authoring_modifier_recipe_validate(&recipe));
+    const henka_authoring_modifier_recipe topology = {.count=2,.items={
+        {.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE,.enabled=true,.amount=0.05f},
+        {.type=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS,.enabled=true,.amount=1.1f}}};
+    CHECK(henka_authoring_modifier_recipe_write_settings(&topology,settings,"topology")==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_recipe_read_settings(settings,"topology",&loaded)==HENKA_SUCCESS);
+    CHECK(loaded.count==2 && loaded.items[0].type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE &&
+        loaded.items[1].type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS &&
+        loaded.items[0].amount==0.05f && loaded.items[1].amount==1.1f);
     henka_settings_destroy(settings);
     return true;
 }
@@ -613,8 +621,60 @@ static bool test_refine_shared_seam(void)
     return true;
 }
 
+static bool test_retriangulate(void)
+{
+    for (int barrier = 0; barrier < 9; ++barrier)
+    {
+        henka_authoring_mesh *mesh = NULL, *out = NULL;
+        const henka_authoring_mesh_desc d = {4,5,2,3};
+        CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+        henka_vec3 p[]={{0,0,0},{2,0,0},{2,2,0},{0,1,0}};
+        if (barrier == 6) p[3].z = 0.25f;
+        if (barrier == 8) p[3].y = 2;
+        henka_authoring_vertex_id v[4];
+        for (size_t i=0;i<4;++i)
+            CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+        henka_authoring_face_id ids[2];
+        const uint32_t first[]={v[0],v[1],v[2]}, second[]={v[0],v[2],v[3]};
+        CHECK(henka_authoring_mesh_add_face(mesh,first,3,7,true,&ids[0])==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_add_face(mesh,second,3,barrier==3?8U:7U,barrier!=4,&ids[1])==HENKA_SUCCESS);
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,ids[0]);
+        const uint32_t old=face->edges[2], outer=face->edges[0];
+        CHECK(henka_authoring_mesh_set_edge_hard(mesh,outer,true)==HENKA_SUCCESS);
+        if (barrier==1) CHECK(henka_authoring_mesh_set_edge_seam(mesh,old,true)==HENKA_SUCCESS);
+        if (barrier==2) CHECK(henka_authoring_mesh_set_edge_hard(mesh,old,true)==HENKA_SUCCESS);
+        if (barrier==5) CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,ids[1],2,(henka_vec2){1,1})==HENKA_SUCCESS);
+        const henka_authoring_modifier op={.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE,
+            .enabled=true,.amount=barrier==7?1.0f:0.0f};
+        CHECK(henka_authoring_modifier_stack_evaluate(mesh,&op,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(check_surface(out,4,5,2,4));
+        CHECK(henka_authoring_mesh_get_edge(mesh,old)->face_count==2);
+        CHECK(henka_authoring_mesh_get_edge(out,outer) && henka_authoring_mesh_get_edge(out,outer)->hard);
+        for (size_t i=0;i<2;++i)
+        {
+            const henka_authoring_face* f=henka_authoring_mesh_get_face(out,ids[i]);
+            CHECK(f && f->corner_count==3);
+            size_t ends=0;
+            for (size_t j=0;j<3;++j)
+            {
+                const uint32_t vertex=f->vertices[j];
+                if (vertex==v[1] || vertex==v[3]) ++ends;
+                if (!barrier)
+                {
+                    const henka_vec3 q=henka_authoring_mesh_get_vertex(out,vertex)->position;
+                    CHECK(f->uvs[j].x==q.x && f->uvs[j].y==q.y && f->smooth && f->material_region==7);
+                }
+            }
+            CHECK(ends==(barrier?1U:2U));
+        }
+        henka_authoring_mesh_destroy(out);
+        henka_authoring_mesh_destroy(mesh);
+    }
+    return true;
+}
+
 int main(void)
 {
-    return test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
+    return test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

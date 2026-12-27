@@ -249,7 +249,7 @@ size_t henka_authoring_mesh_get_edge_face_count(const henka_authoring_mesh* mesh
 henka_result henka_authoring_mesh_get_edge_face_at(const henka_authoring_mesh* mesh, henka_authoring_edge_id edge_id, size_t ordinal, henka_authoring_face_id* out_face_id);
 bool henka_authoring_mesh_edge_is_boundary(const henka_authoring_mesh* mesh, henka_authoring_edge_id edge_id);
 /* Reconstructs likely authoring quads from compatible adjacent triangle
- * pairs. The operation rebuilds the source compactly and transactionally,
+ * pairs. The operation replaces paired face loops transactionally,
  * preserving material boundaries, hard edges, winding, and UV seams.
  *
  * minimum_normal_dot controls surface continuity (0..1).

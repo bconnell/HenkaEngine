@@ -1035,3 +1035,12 @@ In Vertex mode, set Brush: Viewport, choose a brush and drag with the Select too
 UV Atlas Paint 64 edits a 64 by 64 indexed pixel tile with 15 colors and transparency; separate Undo and Redo controls traverse committed edits on the current object. Switch Tool between Brush and Fill. Fill changes the region connected horizontally or vertically to the pressed pixel, including transparent pixels. Release inside the canvas to commit. A new edit discards redo only after a changed image is accepted. Project reload restores the image and clears its session history. TGA export stores straight alpha. Material assignment is separate; arbitrary resolution, layers and 3D surface projection are not implemented. Modeling project versions 2 and 3 store the committed tile and stored modifier recipe; version 1 reads with empty defaults. Version 3 adds a single manifest publication boundary for the immutable mesh generation and editor metadata. HAMS remains the native geometry format and does not contain the tile or project recipe. Full scene-document persistence remains open.
 
 The separately validated modeling branch passed Windows Debug, Release and sanitizer suites on its exact candidate. Feature-specific graphical acceptance and integrated-candidate validation are still required.
+
+### Triangle quality and quad recovery
+
+In Modifiers use **Improve Triangles + Recover Quads** to append two editable stages. Preview before applying. Undo treats the applied stack as one edit. Store Recipe saves the stage order and parameters with the modeling project.
+
+* Retriangulate considers neighboring coplanar triangle pairs. It replaces a diagonal only when the lower of the two mean ratio scores improves by more than Min gain (0 to 1). Equal scores, concave replacements, nonaffine corner UV mappings, region or smoothing changes, seams, hard edges and existing opposite diagonals are excluded. It uses one independent pass. Repeat explicitly for another pass.
+* Recover Quads uses the existing pair scoring and protects marked seams even when corner coordinates match. The Diagonal setting is the minimum shared diagonal length divided by the mean perimeter edge length. The modifier requires matching normals and UVs. The source must have room for four corners per face.
+
+These operations retain vertex positions. They do not generate a new cage for arbitrary curved surfaces.

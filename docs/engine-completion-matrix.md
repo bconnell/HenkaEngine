@@ -395,3 +395,9 @@ Length-threshold triangle refinement, captured viewport sculpt strokes and 64 by
 | Geometry and interchange | Shared midpoint with separate corner UVs, HAMS to PLY edge attributes, allocation rollback and skin weight persistence have focused native tests. | Combined editor, rig, material restoration, render and lifecycle checks on this exact candidate. |
 
 This scope does not close the wider modeling or engine matrix. Keep the outstanding items above open until their own acceptance evidence exists.
+
+### Live sculpt and topology follow-up
+
+Viewport sculpting evaluates accepted hits against the displayed candidate while keeping committed geometry unchanged until Apply. Scene tests cover second-hit depth, failed refresh, cancellation and source history. The Windows check now observes the preview before pointer release.
+
+Retriangulate and Recover Quads use the existing modifier, recipe and face loop systems. Focused tests cover protected edges, mapping continuity, live handles, loose geometry, scene history and allocation rollback. General curved surface reconstruction and exact hosted graphical acceptance remain open.

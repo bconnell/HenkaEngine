@@ -5,7 +5,7 @@ typedef struct surface_vertex
 {
     size_t edges,faces,boundary,creases,root;
     double face_sum[3],mid_sum[3],crease_sum[3];
-    bool seen,pinned;
+    bool seen,pinned,diagonal_endpoint;
     henka_authoring_vertex_id generated;
 } surface_vertex;
 
@@ -19,6 +19,7 @@ typedef struct surface_edge
 typedef struct surface_face
 {
     size_t start,count;
+    bool paired;
     double center[3];
     henka_vec2 uv;
     henka_authoring_vertex_id generated;

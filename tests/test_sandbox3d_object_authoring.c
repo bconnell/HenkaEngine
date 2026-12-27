@@ -14124,6 +14124,21 @@ static void henka_test_sandbox3d_object_authoring_quad_recovery_workflow(void)
             8U,
             &object) == HENKA_SUCCESS);
 
+    const henka_authoring_modifier retopo[] = {
+        {.type=HENKA_AUTHORING_MODIFIER_RETRIANGULATE,.enabled=true},
+        {.type=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS,.amount=1.1f,.enabled=true}
+    };
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(object,retopo,2,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==2);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_display_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==2);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+
     HENKA_TEST_ASSERT(
         sandbox3d_authoring_object_recover_quads(
             object,

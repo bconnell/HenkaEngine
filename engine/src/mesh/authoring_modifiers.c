@@ -4,6 +4,7 @@
 
 #include <float.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <henka/memory.h>
@@ -35,7 +36,8 @@ static bool modifier_valid(const henka_authoring_modifier* m)
     if (m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
-    if (henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
+    if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE || henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
+    if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS) return m->amount>0;
     if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m->type==HENKA_AUTHORING_MODIFIER_REFINE) return m->amount>0;
     return true;
 }
@@ -279,6 +281,7 @@ static henka_result modifier_deform(henka_authoring_mesh* target,const henka_aut
 
 #include "authoring_modifier_recipe.inc"
 #include "authoring_surface_modifiers.inc"
+#include "authoring_retriangulate.inc"
 #include "authoring_boolean_modifiers.inc"
 
 henka_result henka_authoring_modifier_stack_evaluate(
@@ -325,6 +328,12 @@ henka_result henka_authoring_modifier_stack_evaluate(
             {henka_authoring_mesh_destroy(current);current=next;}
             else henka_authoring_mesh_destroy(next);
         }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS)
+        {
+            size_t merged = 0;
+            r = henka_authoring_mesh_recover_quads(current, 1.0f, m->amount, 0.0f, &merged);
+        }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount);
         else if (m->type==HENKA_AUTHORING_MODIFIER_TRIANGULATE) r=surface_triangulate(current);
         else r=modifier_deform(current,m);
         const bool nonlinear=m->amount!=0 && (m->type==HENKA_AUTHORING_MODIFIER_TAPER ||
