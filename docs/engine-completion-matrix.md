@@ -452,3 +452,7 @@ reload and full native content authoring remain open.
 Base e50dad47feea3adc83f8761593cdb3c53e8a500b passed hosted run 52086073628. That result covers the base only. Project reload previously rejected mirrored transforms and defaulted malformed visibility to hidden. Focused reproductions failed before repair. Signed scale now follows scene admission. Required visibility and v2/v3 material flags use checked boolean parsing. The existing canonical scene metadata comparison already rejected contradictory applied and layered flags. Five additional rejection cases guard that behavior.
 
 Cloud GCC ASan/UBSan passed the settings suite and the object harness (renderer seam, projection, quad recovery, project reopen, zero final tracked allocations). Native scene transaction checks passed with 41 geometry, 292 material definition and 192 rich metadata allocation boundaries. Hosted exact build, real rendered mirrored objects, material flags in editor, owner scene and broad modeling closure remain open.
+
+### Projected paint strokes
+
+One selected object, active layer and tile are supported. Same face samples interpolate, missed rays break continuity, and release produces one history record. The ASan/UBSan object harness checked a 17 texel segment, undo, redo, stale edit rejection, a miss and failed history allocation. Graphical drag, multi-object occlusion, continuity over adjacent faces and physically rendered base color acceptance remain open.

@@ -4613,7 +4613,7 @@ void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue)
 }
 
 static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring_object* object,
-    henka_ray ray,float maximum_distance,henka_vec3* out_point, henka_vec2* uv)
+    henka_ray ray,float maximum_distance,henka_vec3* out_point, henka_vec2* uv, henka_authoring_face_id* face_id)
 {
     if (!object || !out_point || !isfinite(maximum_distance) || maximum_distance<=0.0f ||
         !sandbox3d_authoring_finite_vec3(ray.origin) || !sandbox3d_authoring_finite_vec3(ray.direction))
@@ -4640,6 +4640,7 @@ static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring
     const henka_vec3 local=henka_quat_rotate_vec3(inverse,henka_vec3_subtract(world,transform.position));
     const henka_vec3 center={local.x/transform.scale.x,local.y/transform.scale.y,local.z/transform.scale.z};
     if (!sandbox3d_authoring_finite_vec3(center)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (face_id) *face_id=face;
     *out_point=center;
     return HENKA_SUCCESS;
 }
@@ -4650,46 +4651,107 @@ henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* ob
     if (!output) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_vec3 point;
     henka_vec2 uv = {0};
-    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv);
+    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv, NULL);
     if (r != HENKA_SUCCESS) return r;
     if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
     *output = uv;
     return HENKA_SUCCESS;
 }
 
-henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
-    henka_ray ray, float maximum_distance, unsigned ink)
+static bool sandbox3d_projection_matches(const sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object)
 {
-    henka_vec2 uv;
-    henka_result r = sandbox3d_authoring_surface_uv(object, ray, maximum_distance, &uv);
-    if (r != HENKA_SUCCESS) return r;
     sandbox3d_paint* paint = sandbox3d_authoring_paint(object);
-    if (!paint || ink >= 16U) return HENKA_ERROR_INVALID_ARGUMENT;
+    return paint && !sandbox3d_authoring_object_has_preview(object) &&
+        stroke->owner == sandbox3d_authoring_object_get_entity(object) &&
+        stroke->revision == sandbox3d_authoring_object_get_geometry_revision(object) &&
+        paint->active == stroke->layer && paint->fill_mode == stroke->fill &&
+        !sandbox3d_layer_hidden(paint, paint->active) &&
+        memcmp(&stroke->initial, sandbox3d_active_tile(paint), sizeof(stroke->initial)) == 0;
+}
+
+henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink)
+{
+    if (!stroke || !object || ink >= 16U) return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_paint* paint = sandbox3d_authoring_paint(object);
+    if (sandbox3d_layer_hidden(paint, paint->active) ||
+        (stroke->active && (stroke->ink != ink || !sandbox3d_projection_matches(stroke, object))))
+        return HENKA_ERROR_INVALID_STATE;
+    if (stroke->active && stroke->fill) return HENKA_SUCCESS;
+    henka_vec3 point;
+    henka_vec2 uv = {0};
+    henka_authoring_face_id face = HENKA_AUTHORING_INVALID_ID;
+    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv, &face);
+    if (r != HENKA_SUCCESS)
+    {
+        stroke->connected = false;
+        return r;
+    }
+    if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
+    if (!stroke->active)
+    {
+        stroke->initial = *sandbox3d_active_tile(paint);
+        stroke->candidate = stroke->initial;
+        stroke->owner = sandbox3d_authoring_object_get_entity(object);
+        stroke->revision = sandbox3d_authoring_object_get_geometry_revision(object);
+        stroke->layer = paint->active;
+        stroke->ink = ink;
+        stroke->fill = paint->fill_mode;
+        stroke->connected = false;
+    }
     /* Repeat in texture space before flipping the atlas row. Use double
      * precision to keep negative coordinates near zero in the last cell. */
     const int x = (int)fmod(floor((double)uv.x * SANDBOX3D_TILE), SANDBOX3D_TILE);
     const int y = (int)fmod(floor((double)uv.y * SANDBOX3D_TILE), SANDBOX3D_TILE);
     const int column = x < 0 ? SANDBOX3D_TILE+x : x;
     const int row = SANDBOX3D_TILE-1-(y < 0 ? SANDBOX3D_TILE+y : y);
-    sandbox3d_tile candidate = *sandbox3d_active_tile(paint);
-    if (paint->fill_mode)
-    {
-        if (!sandbox3d_paint_fill(&candidate, column, row, ink)) return HENKA_ERROR_INVALID_STATE;
-    }
-    else candidate.pixel[row][column] = (unsigned char)ink;
-    return sandbox3d_paint_commit(paint, &candidate);
+    /* A face boundary may be a seam. Never connect across a missed hit
+     * or a repeat boundary by drawing a chord through unrelated texels. */
+    const bool join = stroke->connected && stroke->face == face &&
+        floorf(stroke->uv.x) == floorf(uv.x) && floorf(stroke->uv.y) == floorf(uv.y);
+    const bool valid = stroke->fill
+        ? sandbox3d_paint_fill(&stroke->candidate, column, row, ink)
+        : sandbox3d_paint_line(&stroke->candidate, join ? stroke->column : column,
+            join ? stroke->row : row, column, row, ink);
+    if (!valid) return HENKA_ERROR_INVALID_STATE;
+    stroke->column = column;
+    stroke->row = row;
+    stroke->face = face;
+    stroke->uv = uv;
+    stroke->connected = true;
+    stroke->active = true;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object)
+{
+    if (!stroke || !object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!stroke->active) return HENKA_ERROR_INVALID_STATE;
+    stroke->active = false;
+    if (!sandbox3d_projection_matches(stroke, object)) return HENKA_ERROR_INVALID_STATE;
+    return sandbox3d_paint_commit(sandbox3d_authoring_paint(object), &stroke->candidate);
+}
+
+henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, unsigned ink)
+{
+    sandbox3d_projection_stroke stroke = {0};
+    henka_result r = sandbox3d_projection_sample(&stroke, object, ray, maximum_distance, ink);
+    return r == HENKA_SUCCESS ? sandbox3d_projection_commit(&stroke, object) : r;
 }
 
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(false, object, ray, maximum_distance, out_point, NULL);
+    return sandbox3d_surface_hit(false, object, ray, maximum_distance, out_point, NULL, NULL);
 }
 
 henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(true, object, ray, maximum_distance, out_point, NULL);
+    return sandbox3d_surface_hit(true, object, ray, maximum_distance, out_point, NULL, NULL);
 }
 
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,

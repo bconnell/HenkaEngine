@@ -255,6 +255,23 @@ void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue);
 /* Return the nearest committed surface hit in object coordinates. */
 henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, henka_vec2* output);
+typedef struct sandbox3d_projection_stroke
+{
+    sandbox3d_tile initial, candidate;
+    henka_entity owner;
+    uint64_t revision;
+    size_t layer;
+    unsigned ink;
+    bool active, connected, fill;
+    henka_authoring_face_id face;
+    henka_vec2 uv;
+    int column, row;
+} sandbox3d_projection_stroke;
+
+henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink);
+henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, unsigned ink);
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,

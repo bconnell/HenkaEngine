@@ -35,12 +35,12 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
         }
     }
     if (state->painting && sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
-        sandbox3d_model_button(state,"uv_project",row,"Project Next Click on Object"))
+        sandbox3d_model_button(state,"uv_project",row,"Project Next Stroke on Object"))
     {
         state->project_ink = true;
         state->project_owner = sandbox3d_authoring_object_get_entity(state->authoring_object);
         state->project_revision = sandbox3d_authoring_object_get_geometry_revision(state->authoring_object);
-        sandbox3d_set_status(state,false,"Click the selected surface to paint its UV. Escape cancels.");
+        sandbox3d_set_status(state,false,"Drag on the selected surface. Release to paint. Escape cancels.");
     }
     if (!state->painting) return;
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
@@ -145,6 +145,9 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
         state->paint_y=y;
         candidate=&state->paint_candidate;
     }
+    if (!candidate && state->projection.active && state->projection.layer==paint->active &&
+        state->projection.owner==sandbox3d_authoring_object_get_entity(state->authoring_object))
+        candidate=&state->projection.candidate;
     sandbox3d_tile composite;
     sandbox3d_paint_composite(paint,candidate,&composite);
     const sandbox3d_tile* view = &composite;
