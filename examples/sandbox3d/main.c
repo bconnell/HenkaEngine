@@ -51359,14 +51359,16 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         if (left_pressed) state->project_ink = false;
         if (project)
         {
-            henka_vec2 local;
-            henka_ray ray;
+            henka_vec2 local = {0};
+            henka_ray ray = {0};
             const henka_viewport bounds = state->frame_layout.scene_viewport;
             henka_result r = henka_viewport_window_to_local(bounds,mouse_position,&local);
             if (r == HENKA_SUCCESS)
+            {
                 r = henka_camera_screen_point_to_ray(&state->camera,bounds.width,bounds.height,local,&ray);
-            if (r == HENKA_SUCCESS)
-                r = sandbox3d_authoring_project_ink(state->authoring_object,ray,FLT_MAX,state->ink);
+                if (r == HENKA_SUCCESS)
+                    r = sandbox3d_authoring_project_ink(state->authoring_object,ray,FLT_MAX,state->ink);
+            }
             sandbox3d_set_status(state,r != HENKA_SUCCESS,r == HENKA_SUCCESS ?
                 "Projected onto active layer. Apply Paint to update the material." :
                 "Projection failed. Check the target, layer visibility and preview.");

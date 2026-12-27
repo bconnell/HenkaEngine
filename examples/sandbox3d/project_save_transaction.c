@@ -1,3 +1,9 @@
+/* POSIX filesystem contracts used below require their declarations when
+ * compiling in strict ISO C mode, independently of caller flags. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "project_save_transaction.h"
 #include "project_path.h"
 
@@ -421,13 +427,14 @@ static henka_result sandbox3d_project_save_restore_scene(
     return HENKA_SUCCESS;
 }
 
-henka_result sandbox3d_project_save_transaction(
+static henka_result sandbox3d_project_save_transaction_internal(
     const henka_scene_document* candidate_scene,
     const henka_settings* candidate_manifest,
     const char* project_root,
     const char* scene_relative_path,
     const char* manifest_relative_path,
-    bool allow_scene_replace)
+    bool allow_scene_replace,
+    bool* out_scene_may_reference_new_sources)
 {
     char* scene_path = NULL;
     char* scene_stage_relative = NULL;
@@ -446,6 +453,8 @@ henka_result sandbox3d_project_save_transaction(
     bool preserve_backup = false;
     henka_result result;
 
+    if (out_scene_may_reference_new_sources != NULL)
+        *out_scene_may_reference_new_sources = false;
     if (candidate_scene == NULL || candidate_manifest == NULL ||
         project_root == NULL || project_root[0] == '\0' ||
         scene_relative_path == NULL ||
@@ -626,6 +635,8 @@ cleanup:
     {
         (void)remove(scene_backup_path);
     }
+    if (out_scene_may_reference_new_sources != NULL)
+        *out_scene_may_reference_new_sources = scene_published;
     henka_free(scene_path);
     henka_free(scene_stage_relative);
     henka_free(scene_stage_path);
@@ -635,6 +646,174 @@ cleanup:
     henka_free(manifest_stage_inner_temp);
     return result;
 }
+
+henka_result sandbox3d_project_save_transaction(
+    const henka_scene_document* candidate_scene,
+    const henka_settings* candidate_manifest,
+    const char* project_root,
+    const char* scene_relative_path,
+    const char* manifest_relative_path,
+    bool allow_scene_replace)
+{
+    return sandbox3d_project_save_transaction_internal(candidate_scene,
+        candidate_manifest, project_root, scene_relative_path,
+        manifest_relative_path, allow_scene_replace, NULL);
+}
+
+typedef struct sandbox3d_native_geometry_generation
+{
+    char* path;
+    sandbox3d_project_file_identity identity;
+    bool owned;
+} sandbox3d_native_geometry_generation;
+
+/* A generation is owned only after no-clobber publication and identity capture.
+ * Existing paths are never overwritten. A failed identity lookup leaves the
+ * new file intact rather than claiming authority to remove a replacement. */
+static henka_result sandbox3d_project_stage_geometry(
+    const char* root, const char* scene_path, const char* manifest_path,
+    const henka_authoring_mesh* mesh, uint32_t* token, sandbox3d_native_geometry_generation* generation,
+    henka_scene_document_source* out_source)
+{
+    for (uint32_t attempt = 0U; attempt < SANDBOX3D_PROJECT_SAVE_STAGE_ATTEMPTS; ++attempt)
+    {
+        char* relative = NULL;
+        char* absolute = NULL;
+        bool exists = false, regular = false;
+        *token += UINT32_C(0x9e3779b9);
+        henka_result r = sandbox3d_project_save_make_sibling_relative_path(
+            scene_path, "henka_native_", *token, ".hams", &relative);
+        if (r == HENKA_SUCCESS && strlen(relative) >= sizeof(out_source->path))
+            r = HENKA_ERROR_LIMIT;
+        if (r == HENKA_SUCCESS)
+            r = sandbox3d_project_path_validate_no_reparse_ancestors(root, relative);
+        if (r == HENKA_SUCCESS)
+            r = henka_path_resolve_confined(root, relative, &absolute);
+        if (r == HENKA_SUCCESS)
+            r = sandbox3d_project_path_validate_distinct_destinations(absolute, manifest_path);
+        if (r == HENKA_SUCCESS)
+            r = sandbox3d_project_path_get_file_state(absolute, &exists, &regular);
+        if (r == HENKA_SUCCESS && exists)
+        {
+            henka_free(absolute); henka_free(relative);
+            continue;
+        }
+        if (r == HENKA_SUCCESS)
+            r = henka_authoring_mesh_save_file_new(mesh, absolute);
+        if (r == HENKA_SUCCESS)
+        {
+            r = sandbox3d_project_path_get_file_identity(absolute, &generation->identity);
+            generation->owned = r == HENKA_SUCCESS;
+            if (generation->owned)
+            {
+                generation->path = absolute;
+                absolute = NULL;
+                *out_source = henka_scene_document_object_default().source;
+                out_source->kind = HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+                memcpy(out_source->path, relative, strlen(relative) + 1U);
+            }
+        }
+        henka_free(absolute); henka_free(relative);
+        return r;
+    }
+    return HENKA_ERROR_LIMIT;
+}
+
+henka_result sandbox3d_project_save_native_geometry_transaction(
+    const henka_scene_document* candidate_scene,
+    const henka_settings* candidate_manifest,
+    const char* project_root,
+    const char* scene_relative_path,
+    const char* manifest_relative_path,
+    bool allow_scene_replace,
+    const sandbox3d_project_native_geometry* sources,
+    size_t source_count,
+    henka_scene_document** out_saved_scene)
+{
+    henka_scene_document* prepared = NULL;
+    sandbox3d_native_geometry_generation* generations = NULL;
+    char* manifest_path = NULL;
+    char* scene_path = NULL;
+    bool scene_published = false;
+    uint32_t token = (uint32_t)(uintptr_t)out_saved_scene;
+    henka_result r = HENKA_SUCCESS;
+    if (out_saved_scene == NULL || *out_saved_scene != NULL ||
+        candidate_scene == NULL || candidate_manifest == NULL ||
+        project_root == NULL || scene_relative_path == NULL || manifest_relative_path == NULL ||
+        !sandbox3d_project_path_has_scene_extension(scene_relative_path, strlen(scene_relative_path)) ||
+        (source_count != 0U && sources == NULL) ||
+        source_count > henka_scene_document_get_object_count(candidate_scene) ||
+        source_count > SIZE_MAX / sizeof(*generations))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Validate all input identities before any file is published. Native
+     * geometry must not discard an established asset/Prefab authority. */
+    for (size_t i = 0; i < source_count; ++i)
+    {
+        henka_scene_document_object object;
+        if (sources[i].mesh == NULL ||
+            henka_scene_document_get_object(candidate_scene, sources[i].id, &object) != HENKA_SUCCESS ||
+            object.source.kind == HENKA_SCENE_DOCUMENT_SOURCE_ASSET ||
+            object.sprite2d.enabled || object.tilemap2d.enabled)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j = 0; j < i; ++j)
+            if (sources[j].id == sources[i].id) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    r = sandbox3d_project_path_validate_no_reparse_ancestors(project_root, scene_relative_path);
+    if (r == HENKA_SUCCESS)
+        r = sandbox3d_project_path_validate_no_reparse_ancestors(project_root, manifest_relative_path);
+    if (r == HENKA_SUCCESS)
+        r = henka_path_resolve_confined(project_root, manifest_relative_path, &manifest_path);
+    if (r == HENKA_SUCCESS)
+        r = henka_path_resolve_confined(project_root, scene_relative_path, &scene_path);
+    if (r == HENKA_SUCCESS)
+        r = sandbox3d_project_path_validate_distinct_destinations(scene_path, manifest_path);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_create(&prepared);
+    if (r == HENKA_SUCCESS) r = henka_scene_document_copy(prepared, candidate_scene);
+    if (r == HENKA_SUCCESS && source_count > 0U)
+    {
+        generations = henka_calloc(source_count, sizeof(*generations));
+        if (!generations) r = HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < source_count && r == HENKA_SUCCESS; ++i)
+    {
+        henka_scene_document_object object;
+        r = henka_scene_document_get_object(prepared, sources[i].id, &object);
+        if (r == HENKA_SUCCESS)
+            r = sandbox3d_project_stage_geometry(project_root, scene_relative_path, manifest_path,
+                sources[i].mesh, &token, &generations[i], &object.source);
+        if (r == HENKA_SUCCESS) r = henka_scene_document_set_object(prepared, &object);
+    }
+    if (r == HENKA_SUCCESS)
+        r = sandbox3d_project_save_transaction_internal(prepared, candidate_manifest,
+            project_root, scene_relative_path, manifest_relative_path,
+            allow_scene_replace, &scene_published);
+    if (r == HENKA_SUCCESS)
+    {
+        *out_saved_scene = prepared;
+        prepared = NULL;
+    }
+    /* If rollback itself failed, a scene on disk could still reference the
+     * new generations; retaining them is mandatory for recoverability. */
+    if (generations != NULL)
+    {
+        for (size_t i = 0; i < source_count; ++i)
+        {
+            if (r != HENKA_SUCCESS && !scene_published && generations[i].owned)
+            {
+                if (sandbox3d_project_path_remove_file_if_identity_matches(
+                    generations[i].path, &generations[i].identity) != HENKA_SUCCESS)
+                    (void)fprintf(stderr, "Unpublished native generation retained after cleanup refusal.\n");
+            }
+            henka_free(generations[i].path);
+        }
+        henka_free(generations);
+    }
+    henka_free(scene_path);
+    henka_free(manifest_path);
+    henka_scene_document_destroy(prepared);
+    return r;
+}
+
 
 henka_result sandbox3d_project_move_scene_transaction(
     const char* project_root,

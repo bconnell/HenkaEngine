@@ -408,3 +408,20 @@ Retriangulate and Recover Quads use the existing modifier, recipe and face loop 
 The indexed tile now supports ordered overlays, visibility, per-layer editing, reversible structural changes and version 4 storage. Older flat projects still read. Native checks cover failed allocation, malformed layer data, retained hidden pixels and scene reopen. Graphical interaction and exported composite parity require hosted validation. Continuous alpha, arbitrary resolution and projection remain separate.
 
 Native UV Apply Color snapshots the visible composite into a manager owned base color texture on an owned material. The material recipe persists separately from working layers. Cloud tests cover RGBA row orientation, independent settings keys, immutable recipe capture and nine failed allocation boundaries. Actual GPU sampling, material history and full editor reopen remain acceptance gates.
+
+### Native geometry scene transaction (staged)
+
+The existing project-save transaction accepts an explicit set of committed HAMS
+meshes bound to existing Scene Document IDs. It stages each native source under a
+confined immutable, no-clobber generation, then publishes the scene and project
+manifest through the same transaction. Unlisted source identities and all other
+document fields remain unchanged. Rejected duplicate IDs and existing asset
+ownership leave the original document untouched. A failed save removes only the
+run-owned, identity-verified unpublished files; an uncertain scene rollback
+retains new generations rather than risk a dangling reference. Successful
+replacement preserves prior generations. The registered headless regression
+saves, reopens and verifies two distinct native meshes, replaces one while
+keeping the other, and checks a blocked manifest stage and rejected overwrite.
+This is a geometry-only transaction boundary, not yet the normal editor Save,
+editable registry restoration, layered paint, recipe, character, or full-scene
+Play acceptance. Those dependent workflows remain open.

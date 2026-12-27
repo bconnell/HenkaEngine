@@ -4,6 +4,7 @@
 #include <stdbool.h>
 
 #include <henka/persistence.h>
+#include <henka/authoring_mesh.h>
 #include <henka/scene_document.h>
 
 #include "project_path.h"
@@ -20,6 +21,31 @@ henka_result sandbox3d_project_save_transaction(
     const char* scene_relative_path,
     const char* manifest_relative_path,
     bool allow_scene_replace);
+
+/* Geometry-only source extension of the existing project transaction. Each
+ * input is a committed native mesh, keyed by its existing Scene Document ID.
+ * Unlisted document sources are preserved. No live ownership is transferred.
+ * Stages immutable confined HAMS generations in an existing, inspected scene
+ * directory before committing the scene and manifest. On success returns a newly owned document with exact source paths;
+ * the input remains unchanged. On failure the output remains NULL and only
+ * unpublished, identity-verified generations are retired. This is not a
+ * serialization of editor-only recipes, layered paint, rigs or history. */
+typedef struct sandbox3d_project_native_geometry
+{
+    henka_scene_document_id id;
+    const henka_authoring_mesh* mesh;
+} sandbox3d_project_native_geometry;
+
+henka_result sandbox3d_project_save_native_geometry_transaction(
+    const henka_scene_document* candidate_scene,
+    const henka_settings* candidate_manifest,
+    const char* project_root,
+    const char* scene_relative_path,
+    const char* manifest_relative_path,
+    bool allow_scene_replace,
+    const sandbox3d_project_native_geometry* sources,
+    size_t source_count,
+    henka_scene_document** out_saved_scene);
 
 /* Relocates a saved project file and optionally publishes a replacement
  * manifest. The source is restored if manifest publication fails. */

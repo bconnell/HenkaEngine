@@ -75,6 +75,14 @@ if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sandbox3d_editor_typography_integration.cmake)
 endif()
 
+add_executable(henka_sandbox3d_native_scene_geometry_tests
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_native_scene_geometry.c)
+target_link_libraries(henka_sandbox3d_native_scene_geometry_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_native_scene_geometry_tests)
+add_test(NAME henka_sandbox3d_native_scene_geometry_tests COMMAND henka_sandbox3d_native_scene_geometry_tests)
+
 add_executable(henka_headless_runtime_tests
     test_headless_runtime.c
 )

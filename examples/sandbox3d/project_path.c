@@ -1,3 +1,9 @@
+/* POSIX filesystem contracts used below require their declarations when
+ * compiling in strict ISO C mode, independently of caller flags. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "project_path.h"
 
 #include <errno.h>
