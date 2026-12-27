@@ -215,8 +215,24 @@ static void test_editor_model_crlf_lines_exclude_terminator_from_columns(void)
     sandbox3d_script_editor_model_destroy(model);
 }
 
+static void test_indent_capacity_and_exact_termination(void)
+{
+    char buffer[7];
+    memset(buffer, 'X', sizeof(buffer));
+    assert(sandbox3d_script_editor_model_indent_text(1U,buffer,5U)==0U);
+    assert(buffer[0]=='\0' && buffer[5]=='X' && buffer[6]=='X');
+    assert(sandbox3d_script_editor_model_indent_text(1U,buffer,6U)==5U);
+    assert(strcmp(buffer,"\n    ")==0 && buffer[6]=='X');
+    assert(sandbox3d_script_editor_model_indent_text(0U,buffer,1U)==0U);
+    assert(sandbox3d_script_editor_model_indent_text(0U,buffer,2U)==1U);
+    assert(strcmp(buffer,"\n")==0);
+    assert(sandbox3d_script_editor_model_indent_text(UINT32_MAX,buffer,sizeof(buffer))==0U);
+    assert(buffer[0]=='\0' && buffer[6]=='X');
+}
+
 int main(void)
 {
+    test_indent_capacity_and_exact_termination();
     test_editor_model_preserves_structure_and_moves_caret();
     test_editor_model_stages_invalid_text_and_reverts();
     test_dirty_source_rejects_replacement_without_losing_state();

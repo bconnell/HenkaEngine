@@ -17,9 +17,6 @@
 #define SANDBOX3D_SCRIPT_EDITOR_HEADER_HEIGHT 22.0f
 #define SANDBOX3D_SCRIPT_EDITOR_LINE_HEIGHT 15.0f
 #define SANDBOX3D_SCRIPT_EDITOR_TEXT_SCALE 0.72f
-#define SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES 4U
-#define SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES \
-    (HENKA_HKS_MAX_TOKENS * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
 #define SANDBOX3D_SCRIPT_EDITOR_MAX_LINE_SEGMENTS \
     (SANDBOX3D_SCRIPT_EDITOR_MAX_LINE_BYTES * 2U + 1U)
 
@@ -468,8 +465,6 @@ static size_t sandbox3d_script_editor_indent_replacement(
     size_t replacement_capacity)
 {
     uint32_t indent_level = 0U;
-    size_t indent_spaces;
-    size_t index;
 
     if (out_replacement == NULL || replacement_capacity == 0U)
     {
@@ -481,24 +476,12 @@ static size_t sandbox3d_script_editor_indent_replacement(
             token_count,
             source_offset,
             source_line,
-            &indent_level) != HENKA_SUCCESS ||
-        indent_level > SIZE_MAX / SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
+            &indent_level) != HENKA_SUCCESS)
     {
         return 0U;
     }
-    indent_spaces = (size_t)indent_level * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES;
-    if (indent_spaces > SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES ||
-        indent_spaces + 1U > replacement_capacity)
-    {
-        return 0U;
-    }
-    out_replacement[0] = '\n';
-    for (index = 0U; index < indent_spaces; ++index)
-    {
-        out_replacement[index + 1U] = ' ';
-    }
-    out_replacement[indent_spaces + 1U] = '\0';
-    return indent_spaces + 1U;
+    return sandbox3d_script_editor_model_indent_text(
+        indent_level, out_replacement, replacement_capacity);
 }
 
 static size_t sandbox3d_script_editor_lua_indent_replacement(
@@ -512,8 +495,6 @@ static size_t sandbox3d_script_editor_lua_indent_replacement(
     size_t replacement_capacity)
 {
     uint32_t indent_level = 0U;
-    size_t indent_spaces;
-    size_t index;
     if (out_replacement == NULL || replacement_capacity == 0U ||
         henka_lua_token_stream_get_indent_level(
             source,
@@ -522,24 +503,12 @@ static size_t sandbox3d_script_editor_lua_indent_replacement(
             token_count,
             source_offset,
             source_line,
-            &indent_level) != HENKA_SUCCESS ||
-        indent_level > SIZE_MAX / SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
+            &indent_level) != HENKA_SUCCESS)
     {
         return 0U;
     }
-    indent_spaces = (size_t)indent_level * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES;
-    if (indent_spaces > SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES ||
-        indent_spaces + 1U > replacement_capacity)
-    {
-        return 0U;
-    }
-    out_replacement[0] = '\n';
-    for (index = 0U; index < indent_spaces; ++index)
-    {
-        out_replacement[index + 1U] = ' ';
-    }
-    out_replacement[indent_spaces + 1U] = '\0';
-    return indent_spaces + 1U;
+    return sandbox3d_script_editor_model_indent_text(
+        indent_level, out_replacement, replacement_capacity);
 }
 
 static henka_result sandbox3d_script_editor_draw_caret(
@@ -619,7 +588,10 @@ henka_result sandbox3d_script_editor_draw_preview(
     henka_ui_rect code_bounds;
     henka_vec2 mouse_position;
     char status_text[128];
-    char diagnostic_text[192];
+    /* Include the entire bounded backend diagnostic and the largest
+     * possible uint32 line/column prefix, including the terminator. */
+    char diagnostic_text[HENKA_SCRIPT_SOURCE_MAX_DIAGNOSTIC_BYTES +
+        sizeof("Line 4294967295, column 4294967295: ") - 1U];
     size_t text_input_size = 0U;
     const char* text_input;
     henka_result result = HENKA_SUCCESS;

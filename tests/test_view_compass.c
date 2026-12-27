@@ -10,13 +10,6 @@
 #include "../examples/sandbox3d/editor_preferences.h"
 #include "../examples/sandbox3d/view_compass.h"
 
-static bool henka_test_vec3_close(henka_vec3 actual, henka_vec3 expected, float epsilon)
-{
-    return fabsf(actual.x - expected.x) <= epsilon &&
-        fabsf(actual.y - expected.y) <= epsilon &&
-        fabsf(actual.z - expected.z) <= epsilon;
-}
-
 static void henka_test_view_compass_preferences(void)
 {
     henka_settings* settings = NULL;

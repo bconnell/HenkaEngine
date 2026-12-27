@@ -749,22 +749,6 @@ static henka_result sandbox3d_authoring_asset_set_part_flag(
         ? henka_settings_set_bool(settings, key, value) : HENKA_ERROR_LIMIT;
 }
 
-static henka_result sandbox3d_authoring_asset_set_part_int(
-    henka_settings* settings, size_t index, const char* suffix, int value)
-{
-    char key[64];
-    return sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix)
-        ? henka_settings_set_int(settings, key, value) : HENKA_ERROR_LIMIT;
-}
-
-static henka_result sandbox3d_authoring_asset_set_part_string(
-    henka_settings* settings, size_t index, const char* suffix, const char* value)
-{
-    char key[64];
-    return value != NULL && sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix)
-        ? henka_settings_set_string(settings, key, value) : HENKA_ERROR_LIMIT;
-}
-
 static bool sandbox3d_authoring_asset_get_part_value(
     const henka_settings* settings, size_t index, const char* suffix, float* out_value)
 {
@@ -786,20 +770,6 @@ static bool sandbox3d_authoring_asset_get_part_flag(
     if (strcmp(value, "true") == 0) { *out_value = true; return true; }
     if (strcmp(value, "false") == 0) { *out_value = false; return true; }
     return false;
-}
-
-static bool sandbox3d_authoring_asset_get_part_int(
-    const henka_settings* settings, size_t index, const char* suffix, int* out_value)
-{
-    char key[64];
-
-    if (out_value == NULL || !sandbox3d_authoring_asset_key(key, sizeof(key), index, suffix) ||
-        !henka_settings_has_key(settings, key))
-    {
-        return false;
-    }
-    *out_value = henka_settings_get_int(settings, key, INT_MIN);
-    return *out_value != INT_MIN;
 }
 
 static henka_result sandbox3d_authoring_asset_save_material_file(

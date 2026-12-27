@@ -19,6 +19,24 @@ struct sandbox3d_script_editor_model
     char asset_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
 };
 
+size_t sandbox3d_script_editor_model_indent_text(
+    uint32_t indent_level, char* output, size_t capacity)
+{
+    if (output == NULL || capacity == 0U) return 0U;
+    output[0] = '\0';
+    /* Check the existing token-derived bound before multiplication, so
+     * this arithmetic is portable even where size_t is only 32 bits. */
+    if (capacity < 2U ||
+        indent_level > SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES /
+            SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES) return 0U;
+    const size_t indent_spaces = (size_t)indent_level * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES;
+    if (indent_spaces > capacity - 2U) return 0U;
+    output[0] = '\n';
+    memset(output + 1U, ' ', indent_spaces);
+    output[indent_spaces + 1U] = '\0';
+    return indent_spaces + 1U;
+}
+
 static bool sandbox3d_script_editor_model_copy_path(
     char* destination,
     size_t destination_capacity,

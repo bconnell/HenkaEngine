@@ -5,8 +5,18 @@
 #include <stddef.h>
 
 #include <henka/script_source.h>
+#include <henka/henkascript.h>
 
 typedef struct sandbox3d_script_editor_model sandbox3d_script_editor_model;
+
+#define SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES 4U
+#define SANDBOX3D_SCRIPT_EDITOR_MAX_INDENT_SPACES \
+    (HENKA_HKS_MAX_TOKENS * SANDBOX3D_SCRIPT_EDITOR_INDENT_SPACES)
+
+/* Produce one newline and the existing bounded indent, including room for
+ * the terminator. Shared by the HKS and Lua editor paths. Zero is rejection. */
+size_t sandbox3d_script_editor_model_indent_text(
+    uint32_t indent_level, char* output, size_t capacity);
 
 henka_result sandbox3d_script_editor_model_create(
     henka_script_language language,

@@ -40,6 +40,13 @@ void henka_test_editor_controls(void)
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, "Unsupported") == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, "X") == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, "G, M") == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, ",G,, M,") == HENKA_SUCCESS);
+    sandbox3d_editor_controls_format_binding(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, binding, sizeof(binding));
+    HENKA_TEST_ASSERT(strcmp(binding, "G, M") == 0);
+    HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, ",,,") == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, "G,,G") == HENKA_ERROR_INVALID_ARGUMENT);
+    sandbox3d_editor_controls_format_binding(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, binding, sizeof(binding));
+    HENKA_TEST_ASSERT(strcmp(binding, "G, M") == 0);
     snprintf(id_before, sizeof(id_before), "%s", controls.custom_profiles[controls.active_custom_index].id);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_rename_custom(&controls, id_before, "  Renamed Controls ") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(strcmp(controls.custom_profiles[controls.active_custom_index].id, id_before) == 0);

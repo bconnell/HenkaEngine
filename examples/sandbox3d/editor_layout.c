@@ -2787,12 +2787,12 @@ henka_result sandbox3d_editor_layout_details_duplicate_scene_catalog(
         out_layout);
 }
 
+#ifdef HENKA_SANDBOX3D_TEST_SEAM
 static bool sandbox3d_editor_layout_is_wrap_space(char value)
 {
     return value == ' ' || value == '\t';
 }
 
-#ifdef HENKA_SANDBOX3D_TEST_SEAM
 /* Regression-only coverage for the retired fixed-column display helpers. */
 static henka_result sandbox3d_editor_layout_process_wrapped_text(
     const char* text,

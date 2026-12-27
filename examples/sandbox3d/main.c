@@ -35268,7 +35268,10 @@ details_group_overview:
              ++behavior_index)
         {
             henka_scene_document_behavior behavior;
-            char behavior_label[32];
+            /* Keep the longest language/disabled label and any native
+             * size_t index intact; the row controls its own display width. */
+            char behavior_label[sizeof("Script  (HenkaScript, disabled)") +
+                sizeof(size_t) * CHAR_BIT];
             const char* language_label;
             if (!sandbox3d_details_flow_next_row(
                     state,
