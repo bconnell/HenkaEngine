@@ -5372,6 +5372,36 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(surface->image.pixel[47][16]==7 && surface->image.pixel[47][15]==0);
     surface->fill_mode=false;
     sandbox3d_projection_stroke stroke={0};
+    henka_camera brush=henka_camera_create_perspective(1.0f,320.f/240.f,.01f,100.f);
+    brush.position=(henka_vec3){.25f,.25f,1};
+    HENKA_TEST_ASSERT(henka_camera_look_at(&brush,(henka_vec3){.25f,.25f,0}));
+    const henka_vec2 center={160,120}, outside_mesh={310,120};
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&stroke,object,&brush,320,240,center,center,9)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&stroke,object,&brush,320,240,center,outside_mesh,9)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!stroke.connected && stroke.candidate.pixel[47][36]==9 && surface->image.pixel[47][36]==0);
+    HENKA_TEST_ASSERT(sandbox3d_projection_commit(&stroke,object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(surface->image.pixel[47][36]==9 && sandbox3d_paint_move_history(surface,true));
+    HENKA_TEST_ASSERT(surface->image.pixel[47][36]==0);
+    /* A second island beyond a gap must receive ink without a UV chord. */
+    henka_authoring_vertex_id island[3];
+    const henka_vec3 island_positions[3]={{.8f,0,0},{1,0,0},{.8f,1,0}};
+    for (size_t k=0;k<3;++k)
+        HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(source,island_positions[k],
+            (henka_vec2){.9f,.9f},0U,&island[k])==HENKA_SUCCESS);
+    henka_authoring_face_id island_face;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_face(source,island,3U,0U,true,&island_face)==HENKA_SUCCESS);
+    sandbox3d_authoring_object* islands=NULL;
+    const henka_entity target=henka_scene_create_entity_named(scene,"Separated UV islands");
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,target,source,8U,&islands)==HENKA_SUCCESS);
+    sandbox3d_projection_stroke drag={0};
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,center,center,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,center,outside_mesh,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(drag.connected && drag.candidate.pixel[6][57]==5 && drag.candidate.pixel[47][36]==5);
+    for (size_t column=0;column<SANDBOX3D_TILE;++column)
+        HENKA_TEST_ASSERT(drag.candidate.pixel[25][column]==0);
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,outside_mesh,
+        (henka_vec2){NAN,120},5)==HENKA_ERROR_INVALID_ARGUMENT);
+    sandbox3d_authoring_object_destroy(islands);
     henka_ray moved=ray;
     moved.origin.x=0.5f;
     HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stroke,object,ray,2,8)==HENKA_SUCCESS);

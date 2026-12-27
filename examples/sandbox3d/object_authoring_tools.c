@@ -4779,6 +4779,34 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, const henka_camera* camera, int width, int height,
+    henka_vec2 start, henka_vec2 end, unsigned ink)
+{
+    if (!stroke || !object || !camera || width<=0 || height<=0 ||
+        !(start.x>=0 && start.x<(double)width && start.y>=0 && start.y<(double)height &&
+          end.x>=0 && end.x<(double)width && end.y>=0 && end.y<(double)height))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    /* One ray per dominant-axis pixel. The previous frame already painted
+     * start. An initial press and bucket fill each need just one ray. */
+    const double dx=(double)end.x-start.x, dy=(double)end.y-start.y;
+    const size_t steps=stroke->active && !stroke->fill ?
+        (size_t)fmax(1.0,ceil(fmax(fabs(dx),fabs(dy)))) : 1U;
+    for (size_t i=1U;i<=steps;++i)
+    {
+        const double t=(double)i/(double)steps;
+        const henka_vec2 point=i==steps ? end :
+            (henka_vec2){(float)(start.x+dx*t),(float)(start.y+dy*t)};
+        henka_ray ray={0};
+        henka_result r=henka_camera_screen_point_to_ray(camera,width,height,point,&ray);
+        if (r!=HENKA_SUCCESS) return r;
+        r=sandbox3d_projection_sample(stroke,object,ray,FLT_MAX,ink);
+        if (r==HENKA_ERROR_UNKNOWN && stroke->active) continue;
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,
     sandbox3d_authoring_object* object)
 {

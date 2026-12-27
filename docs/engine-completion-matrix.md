@@ -481,3 +481,7 @@ A project save, clip discard and reload originally left the clip absent and bind
 ### Native project integration checkpoint
 
 Windows runs 52114857208, 52116039798 and 52116758987 passed all three jobs for PRs #225, #226 and #227 respectively. The combined candidate builds on 53628ff5 and aba0492e. Focused cloud ASan/UBSan object authoring passed with zero tracked live allocations. Windows verification remains open for the new editor sequence that binds a root, records a key, saves, deletes the key and reloads while checking independent paint and applied texture state. This sequence does not certify animated playback or multi-bone deformation.
+
+### Fast projected strokes
+
+A 150 pixel viewport move ending off the triangle missed a covered texel in the prior input handler. The same camera and input regression passes after segment sampling, including capture loss, discontinuous frame, camera change, viewport change and undo. GCC ASan/UBSan focused object tests with renderer seam passed, including a second island beyond a gap, no intervening UV chord, invalid input and zero tracked live allocations. Strict GCC C17 syntax checks passed with the test seam enabled. Work scales with sampled pixels times face slots. Dense mesh performance, occlusion by other objects and exact Windows acceptance remain open.

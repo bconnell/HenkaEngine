@@ -33,16 +33,14 @@ static bool sandbox3d_update_projection(sandbox3d_state* state, bool allowed,
     if (!continuing || mouse.x!=state->projection_mouse.x || mouse.y!=state->projection_mouse.y)
     {
         henka_vec2 local = {0};
-        henka_ray ray = {0};
-        state->projection_mouse = mouse;
+        henka_vec2 previous = {0};
         result = henka_viewport_window_to_local(bounds,mouse,&local);
+        if (result == HENKA_SUCCESS && continuing)
+            result = henka_viewport_window_to_local(bounds,state->projection_mouse,&previous);
         if (result == HENKA_SUCCESS)
-            result = henka_camera_screen_point_to_ray(&state->camera,bounds.width,bounds.height,local,&ray);
-        if (result == HENKA_SUCCESS)
-        {
-            result = sandbox3d_projection_sample(stroke,state->authoring_object,ray,FLT_MAX,state->ink);
-            if (continuing && result == HENKA_ERROR_UNKNOWN) result = HENKA_SUCCESS;
-        }
+            result = sandbox3d_projection_segment(stroke,state->authoring_object,&state->camera,
+                bounds.width,bounds.height,continuing ? previous : local,local,state->ink);
+        state->projection_mouse = mouse;
     }
     if (result == HENKA_SUCCESS && released)
     {

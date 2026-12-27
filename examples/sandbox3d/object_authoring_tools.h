@@ -270,6 +270,10 @@ typedef struct sandbox3d_projection_stroke
 
 henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink);
+henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, const henka_camera* camera, int width, int height,
+    henka_vec2 start, henka_vec2 end, unsigned ink);
+
 henka_result sandbox3d_projection_commit(sandbox3d_projection_stroke* stroke,
     sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
