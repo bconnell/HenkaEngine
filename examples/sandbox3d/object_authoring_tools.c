@@ -2796,7 +2796,9 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     *out_mesh=NULL;
     if (!object || !object->mesh || !document_object || !document_object->id)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (object->preview_active || object->preview_is_skin || object->skin_binding)
+    if (object->preview_active || object->preview_is_skin ||
+        (object->skin_binding && (!sandbox3d_authoring_object_skin_binding_is_current(object) ||
+            henka_skin_binding_weight_edit_active(object->skin_binding))))
         return HENKA_ERROR_INVALID_STATE;
     for (size_t i=0;i<object->animation_slot_count;++i)
         if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
@@ -2818,7 +2820,8 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
         henka_result r=sandbox3d_scene_metadata_encode_rig(&object->modifier_recipe,&object->paint,applied?&applied_tile:NULL,
             definition,definition?definition_identity:NULL,&object->rig,&metadata);
         henka_settings_destroy(definition);
-        if (r!=HENKA_SUCCESS) return r;
+        if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(metadata,object->skin_binding);
+        if (r!=HENKA_SUCCESS) {henka_settings_destroy(metadata);return r;}
     }
     if (!force && document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
         document_object->id==object->scene_saved_geometry_id &&
@@ -2930,7 +2933,7 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
     henka_settings* metadata=NULL;
     sandbox3d_native_scene_metadata decoded={0};
     if (r==HENKA_SUCCESS && document_object->source.native_metadata_path[0])
-        r=sandbox3d_scene_metadata_load(project_root,document_object,&metadata,&decoded);
+        r=sandbox3d_scene_metadata_load_mesh(source,project_root,document_object,&metadata,&decoded);
     henka_free(path);
     if (r==HENKA_SUCCESS)
     {
@@ -2940,6 +2943,12 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
         {
             (*out_object)->rig=decoded.rig;
             decoded.rig=(henka_skeleton){0};
+            if (decoded.binding)
+            {
+                (*out_object)->skin_binding=decoded.binding;
+                (*out_object)->skin_bind_revision=(*out_object)->geometry_revision;
+                decoded.binding=NULL;
+            }
             (*out_object)->modifier_recipe=decoded.recipe;
             (*out_object)->paint=decoded.paint;
             decoded.paint=(sandbox3d_paint){0};

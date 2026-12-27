@@ -5,6 +5,7 @@
 #include <henka/authoring_modifiers.h>
 #include <henka/scene_document.h>
 #include <henka/skeleton_asset.h>
+#include <henka/skin_binding.h>
 
 /* The applied texture belongs to the material, not the editable layer stack.
  * Both share the existing indexed-tile codec; a later paint edit must not
@@ -14,6 +15,7 @@ typedef struct sandbox3d_native_scene_metadata
     henka_authoring_modifier_recipe recipe;
     sandbox3d_paint paint;
     henka_skeleton rig;
+    henka_skin_binding* binding;
     bool applied;
     sandbox3d_tile applied_tile;
     henka_settings* definition;
@@ -54,6 +56,7 @@ static inline bool sandbox3d_scene_runtime_material_path(const char* path)
 static inline void sandbox3d_scene_metadata_destroy(sandbox3d_native_scene_metadata* data)
 {
     if (!data) return;
+    henka_skin_binding_destroy(data->binding);
     henka_skeleton_destroy(&data->rig);
     sandbox3d_paint_destroy(&data->paint);
     henka_settings_destroy(data->definition);
@@ -129,15 +132,29 @@ static inline henka_result sandbox3d_scene_metadata_encode(
     return sandbox3d_scene_metadata_encode_full(recipe,paint,applied,NULL,NULL,output);
 }
 
+/* A bound scene uses its HAMS geometry as the rest source. Preserve the
+ * exact HSKN weight rows, never auto-bind on reopen. */
+static inline henka_result sandbox3d_scene_metadata_attach_binding(
+    henka_settings* settings, const henka_skin_binding* binding)
+{
+    if (!binding) return HENKA_SUCCESS;
+    if (henka_settings_get_int(settings,"native_scene.version",0)!=4) return HENKA_ERROR_INVALID_STATE;
+    henka_result result=henka_skin_binding_write_weights(binding,settings);
+    if (result==HENKA_SUCCESS) result=henka_settings_set_int(settings,"native_scene.version",5);
+    return result;
+}
+
 /* Output is newly owned and must be zero-initialized. Failure leaves it
  * unchanged. Exact round-trip rejects unknown fields and lossy migration. */
-static inline henka_result sandbox3d_scene_metadata_decode(
-    const henka_settings* settings,sandbox3d_native_scene_metadata* output)
+static inline henka_result sandbox3d_scene_metadata_decode_mesh(
+    const henka_settings* settings,const henka_authoring_mesh* source,sandbox3d_native_scene_metadata* output)
 {
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
-    const bool has_rig = version == 4;
+    const bool bound = version == 5;
+    if (bound && !source) return HENKA_ERROR_ASSET_SOURCE;
+    const bool has_rig = version == 4 || bound;
     if (has_rig) version = henka_settings_get_int(settings,"native_scene.payload",0);
     if (version<1 || version>3) return HENKA_ERROR_ASSET_SOURCE;
     henka_result r=henka_authoring_modifier_recipe_read_settings(settings,"project.modifiers",&next.recipe);
@@ -168,14 +185,23 @@ static inline henka_result sandbox3d_scene_metadata_decode(
         }
     }
     if (r==HENKA_SUCCESS && has_rig) r=henka_skeleton_read_settings(settings,&next.rig);
+    if (r==HENKA_SUCCESS && bound)
+        r=henka_skin_binding_read_weights(settings,source,&next.rig,&next.binding);
     henka_settings* canonical=NULL;
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_rig(&next.recipe,&next.paint,
         next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&next.rig,&canonical);
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(canonical,next.binding);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
     if (r==HENKA_SUCCESS) *output=next;
     else sandbox3d_scene_metadata_destroy(&next);
     return r;
+}
+
+static inline henka_result sandbox3d_scene_metadata_decode(
+    const henka_settings* settings,sandbox3d_native_scene_metadata* output)
+{
+    return sandbox3d_scene_metadata_decode_mesh(settings,NULL,output);
 }
 
 /* Cross-check the material's declared runtime identity against the immutable
@@ -220,7 +246,8 @@ static inline henka_result sandbox3d_scene_metadata_validate_material_file(
     return r==HENKA_SUCCESS && (!exists || !regular)?HENKA_ERROR_ASSET_SOURCE:r;
 }
 
-static inline henka_result sandbox3d_scene_metadata_load(
+static inline henka_result sandbox3d_scene_metadata_load_mesh(
+    const henka_authoring_mesh* source,
     const char* root,const henka_scene_document_object* object,henka_settings** output,
     sandbox3d_native_scene_metadata* decoded)
 {
@@ -240,7 +267,15 @@ static inline henka_result sandbox3d_scene_metadata_load(
     if (r==HENKA_SUCCESS) r=henka_settings_load_file(*output,metadata_path);
     if (r==HENKA_SUCCESS)
     {
-        r=sandbox3d_scene_metadata_decode(*output,decoded);
+        henka_authoring_mesh* owned=NULL;
+        if (!source && henka_settings_get_int(*output,"native_scene.version",0)==5)
+        {
+            r=sandbox3d_project_path_get_file_state(mesh_path,&exists,&regular);
+            if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
+            if (r==HENKA_SUCCESS) r=henka_authoring_mesh_load_file_new(mesh_path,&owned);
+        }
+        if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_decode_mesh(*output,source?source:owned,decoded);
+        henka_authoring_mesh_destroy(owned);
         if (r==HENKA_SUCCESS)
         {
             r=sandbox3d_scene_metadata_validate_renderer(decoded,&object->renderer);
@@ -251,5 +286,11 @@ static inline henka_result sandbox3d_scene_metadata_load(
     if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output);*output=NULL;}
     henka_free(mesh_path);henka_free(metadata_path);
     return r;
+}
+static inline henka_result sandbox3d_scene_metadata_load(
+    const char* root,const henka_scene_document_object* object,henka_settings** output,
+    sandbox3d_native_scene_metadata* decoded)
+{
+    return sandbox3d_scene_metadata_load_mesh(NULL,root,object,output,decoded);
 }
 #endif

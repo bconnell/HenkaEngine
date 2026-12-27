@@ -7390,6 +7390,33 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
         henka_settings_destroy(metadata);metadata=NULL;
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rig_copy,&rig_doc,false,
             &checkpoint_mesh,&metadata)==HENKA_SUCCESS && !checkpoint_mesh && !metadata);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_bind_skin(rig_copy,2U)==HENKA_SUCCESS);
+        henka_authoring_vertex_id weighted_id;
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_id_at(
+            sandbox3d_authoring_object_get_mesh(rig_copy),0U,&weighted_id)==HENKA_SUCCESS);
+        const henka_skin_influence manual[]={{0U,0.125f},{1U,0.875f}};
+        const henka_skin_weights edited={2U,manual};
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_skin_weights(rig_copy,weighted_id,&edited)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_source_snapshot(rig_copy,&rig_doc,false,
+            &checkpoint_mesh,&metadata)==HENKA_SUCCESS && checkpoint_mesh && metadata);
+        HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rig_file)==HENKA_SUCCESS);
+        const henka_entity bound_entity=henka_scene_create_entity_named(scene,"Weight reopen");
+        sandbox3d_authoring_object* bound_copy=NULL;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,bound_entity,
+            "build/test_tmp",&rig_doc,8U,&bound_copy)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_skin_binding_is_current(bound_copy));
+        henka_skin_weights reopened_weights={0};
+        HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(bound_copy),
+            weighted_id,&reopened_weights)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(reopened_weights.count==2U && reopened_weights.influences[0].weight==0.125f &&
+            reopened_weights.influences[1].bone==1U && reopened_weights.influences[1].weight==0.875f);
+        HENKA_TEST_ASSERT(henka_settings_set_string(metadata,"skin.words.0","broken")==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rig_file)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,bound_entity,
+            "build/test_tmp",&rig_doc,8U,&rejected)!=HENKA_SUCCESS && !rejected);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_skin_binding_is_current(bound_copy));
+        henka_settings_destroy(metadata);metadata=NULL;
+        sandbox3d_authoring_object_destroy(bound_copy);
         sandbox3d_authoring_object_destroy(rig_copy);
         henka_skeleton_destroy(&saved_rig);
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_rig(rich,&saved_rig)==HENKA_SUCCESS);

@@ -460,3 +460,7 @@ One selected object, active layer and tile are supported. Same face samples inte
 ### Editable scene rest rigs
 
 Scene metadata version 4 embeds the existing skeleton settings codec and the prior material payload. Older versions are retained for objects without a rig. Focused sanitizer checks restored a two joint hierarchy with modifier and hidden overlay, rejected corrupt bone counts, and preserved the previous owner. The material plus rig decode passed 308 injected allocation failures. Live pose, skin binding and animation slots are separate contracts. The viewport input harness on 372cb1e8 checked release, camera changes, bounds changes, lost frames and capture loss with the native camera and viewport code, simulated frame counter and renderer seam.
+
+### Bound scene metadata
+
+Version 5 uses the HAMS rest mesh and existing skeleton codec, with the HSKN row reader and writer shared by file and scene storage. Indexed chunks carry exact binary32 values across settings boundaries. Active weight edits and stale bindings cannot publish. Editor reopen transfers a validated independent binding without auto weighting. Focused GCC sanitizer tests passed the skin suite including 64 influences and 20 decode allocation failures, manual 0.125/0.875 weight restoration, corrupt row rejection and a file backed HSCN transaction. Real Play and visible deformed scene acceptance remain open.

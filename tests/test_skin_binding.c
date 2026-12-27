@@ -817,7 +817,55 @@ static bool test_refined_binding(void)
     return true;
 }
 
+static bool test_scene_weight_rows(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_skeleton rig={0};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[3];
+    henka_skin_binding *binding=NULL,*copy=NULL;
+    henka_settings* settings=NULL;
+    CHECK(make_skeleton(&rig,64U) && make_source(&mesh,ids));
+    CHECK(henka_skin_binding_create(mesh,&rig,64U,&binding)==HENKA_SUCCESS);
+    CHECK(henka_settings_create(&settings)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_begin_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_write_weights(binding,settings)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skin_binding_cancel_weight_edit(binding)==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_write_weights(binding,settings)==HENKA_SUCCESS);
+    CHECK(henka_settings_has_key(settings,"skin.words.1"));
+    const size_t before=henka_memory_get_allocation_count();
+    for (size_t i=0;;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=henka_skin_binding_read_weights(settings,mesh,&rig,&copy);
+        henka_memory_test_disable_failures();
+        if (result==HENKA_SUCCESS)
+        {
+            printf("Scene weight decode reached first success after %zu allocation failures\n",i);
+            break;
+        }
+        CHECK(result==HENKA_ERROR_OUT_OF_MEMORY && !copy && henka_memory_get_allocation_count()==before);
+    }
+    for (size_t i=0;i<3U;++i)
+    {
+        henka_skin_weights a,b;
+        CHECK(henka_skin_binding_get_weights(binding,ids[i],&a)==HENKA_SUCCESS);
+        CHECK(henka_skin_binding_get_weights(copy,ids[i],&b)==HENKA_SUCCESS && a.count==b.count);
+        for (size_t j=0;j<a.count;++j)
+            CHECK(a.influences[j].bone==b.influences[j].bone && a.influences[j].weight==b.influences[j].weight);
+    }
+    henka_skin_binding_destroy(copy);copy=NULL;
+    CHECK(henka_settings_set_string(settings,"skin.words.1","fff")==HENKA_SUCCESS);
+    CHECK(henka_skin_binding_read_weights(settings,mesh,&rig,&copy)==HENKA_ERROR_ASSET_SOURCE && !copy);
+    henka_settings_destroy(settings);
+    henka_skin_binding_destroy(binding);
+    henka_authoring_mesh_destroy(mesh);
+    henka_skeleton_destroy(&rig);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
-    return test_refined_binding() && test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_ordered_paint_insertion() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence() && test_large_rig_binding()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_scene_weight_rows() && test_refined_binding() && test_binding_and_pose() && test_paint() && test_numeric_range() && test_asset_roundtrip() && test_weight_history() && test_weight_history_resource_failure() && test_expandable_influences() && test_ordered_paint_insertion() && test_nearest_selection_order() && test_sparse_dab_atomicity() && test_spatial_brush_equivalence() && test_large_rig_binding()?EXIT_SUCCESS:EXIT_FAILURE;
 }

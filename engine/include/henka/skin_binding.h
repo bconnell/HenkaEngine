@@ -2,6 +2,7 @@
 #define HENKA_SKIN_BINDING_H
 
 #include <henka/skeleton.h>
+#include <henka/persistence.h>
 #include <henka/authoring_mesh.h>
 
 typedef struct henka_skin_binding henka_skin_binding;
@@ -96,6 +97,14 @@ henka_result henka_skin_binding_redo_weights(henka_skin_binding* binding);
  * A NULL pose returns an exact rest clone. Caller owns output on success. */
 henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
     const henka_skeleton_pose* pose,henka_authoring_mesh** out);
+
+/* Weight section only. Scene metadata supplies the exact rest mesh and
+ * skeleton independently. Write into fresh candidate settings. The reader
+ * owns its copies and publishes only after validating every vertex row. */
+henka_result henka_skin_binding_write_weights(const henka_skin_binding* binding,
+    henka_settings* settings);
+henka_result henka_skin_binding_read_weights(const henka_settings* settings,
+    const henka_authoring_mesh* rest,const henka_skeleton* rig,henka_skin_binding** out);
 
 /* Self-contained HSKN v1/v2 asset: exact rest HAMS mesh, rigid rig and
  * stable-ID influences. Save atomically publishes a complete file.

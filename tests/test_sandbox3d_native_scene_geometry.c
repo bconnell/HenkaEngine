@@ -446,6 +446,33 @@ int main(void)
     assert(henka_scene_document_content_equal(rich,disk,&equal)==HENKA_SUCCESS && equal);
     assert(remove(legacy_path)==0);
     char rich_mesh[1024];verify_source(root,disk,first,8,6,rich_mesh,sizeof(rich_mesh));
+    /* Publish the bound rest source through the real generation transaction,
+     * then reopen using only the on-disk HSCN and its referenced files. */
+    assert(henka_skeleton_append(&rig,&joint,&joint_id)==HENKA_SUCCESS);
+    henka_skin_binding* binding=NULL;
+    assert(henka_skin_binding_create(box,&rig,1U,&binding)==HENKA_SUCCESS);
+    henka_settings* bound_settings=NULL;
+    assert(sandbox3d_scene_metadata_encode_rig(&recipe,&working,NULL,NULL,NULL,&rig,&bound_settings)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_binding(bound_settings,binding)==HENKA_SUCCESS);
+    henka_skin_binding_destroy(binding);
+    henka_skeleton_destroy(&rig);
+    const sandbox3d_project_native_geometry bound_source={first,box,bound_settings};
+    assert(sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
+        "scene.hscene","henka.project",true,&bound_source,1,&nested)==HENKA_SUCCESS);
+    henka_settings_destroy(bound_settings);bound_settings=NULL;
+    assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(disk,first,&object)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_load(root,&object,&bound_settings,&decoded)==HENKA_SUCCESS);
+    assert(decoded.binding && decoded.rig.count==1 && decoded.paint.image.pixel[0][0]==7U);
+    assert(henka_authoring_mesh_get_counts(henka_skin_binding_get_rest_mesh(decoded.binding)).vertices==8U);
+    sandbox3d_scene_metadata_destroy(&decoded);
+    henka_settings_destroy(bound_settings);
+    char* bound_path=NULL;
+    assert(henka_path_resolve_confined(root,object.source.native_metadata_path,&bound_path)==HENKA_SUCCESS);
+    char bound_mesh[1024];verify_source(root,disk,first,8,6,bound_mesh,sizeof(bound_mesh));
+    assert(remove(bound_mesh)==0 && remove(bound_path)==0);
+    henka_free(bound_path);
+    henka_scene_document_destroy(nested);nested=NULL;
     assert(remove(rich_mesh)==0 && remove(metadata_path)==0);
     henka_free(metadata_path);
     henka_settings_destroy(loaded_metadata);henka_settings_destroy(metadata);
