@@ -113,7 +113,8 @@ target_link_libraries(henka_runtime PRIVATE henka_audio_decoder)
 # The Linux C library exposes the runtime's math functions via libm.
 # Carry the dependency through the static runtime target to all consumers.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(henka_runtime PRIVATE m)
+    find_package(Threads REQUIRED)
+    target_link_libraries(henka_runtime PRIVATE m Threads::Threads)
 endif()
 henka_enable_project_warnings(henka_runtime)
 

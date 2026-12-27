@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -5,13 +9,27 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#else
+#include <time.h>
 #endif
 
 #include <henka/memory.h>
 #include <henka/terrain_edit.h>
 #include <henka/terrain_streaming.h>
+#include "../engine/src/core/memory_internal.h"
 
 #define HENKA_TERRAIN_STREAM_TEST_POLL_LIMIT 2000U
+
+static void test_wait_worker_poll(void)
+{
+#if defined(_WIN32)
+    Sleep(1U);
+#else
+    const struct timespec pause = {0, 1000000L};
+    (void)nanosleep(&pause, NULL);
+#endif
+}
+
 
 typedef struct test_region_generator_state
 {
@@ -99,7 +117,10 @@ static int test_streaming(void)
         goto cleanup;
     }
     henka_terrain_streamer_get_stats(streamer, &stats);
-    if (stats.queued_request_count != 1U ||
+    /* The worker may move the single coalesced request before statistics
+     * are read. Exactly one outstanding owner is required in every state. */
+    if (stats.queued_request_count + stats.active_request_count +
+            stats.completion_count != 1U ||
         stats.max_queued_request_count < 1U ||
         stats.max_observer_count < 1U ||
         stats.coalesced_request_count == 0U)
@@ -117,9 +138,7 @@ static int test_streaming(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.completed_request_count != 1U || stats.active_request_count != 0U ||
         stats.max_active_request_count > 1U || stats.max_completion_count == 0U ||
@@ -147,9 +166,7 @@ static int test_streaming(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.failed_request_count != 1U ||
         henka_memory_get_allocation_count() != allocations_before_failed_request)
@@ -171,9 +188,7 @@ static int test_streaming(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.completed_request_count != 2U || stats.evicted_region_count != 1U ||
         henka_terrain_world_get_region_state(world, observer.center_region, &region_state) == HENKA_SUCCESS ||
@@ -244,9 +259,7 @@ static int test_stale_completion_does_not_overwrite_newer_region(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.completion_count != 1U)
     {
@@ -334,9 +347,7 @@ static int test_moved_observer_discards_queued_completion(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.completion_count != 1U ||
         henka_terrain_streamer_update_observer(streamer, &moved_observer) != HENKA_SUCCESS ||
@@ -410,9 +421,7 @@ static int test_explicit_request_coalesces_queued_completion(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.completion_count != 1U ||
         henka_terrain_streamer_update_observer(
@@ -428,9 +437,7 @@ static int test_explicit_request_coalesces_queued_completion(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if ((stats.queued_request_count != 0U || stats.active_request_count != 0U) ||
         henka_terrain_streamer_request_region(streamer, region_id) != HENKA_SUCCESS ||
@@ -539,9 +546,7 @@ static int test_observer_center_is_loaded_before_distant_regions(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     henka_terrain_streamer_get_stats(streamer, &stats);
     if (stats.completed_request_count != 1U || stats.failed_request_count != 0U)
@@ -665,9 +670,7 @@ static int test_explicit_request_survives_observer_cancellation(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (henka_terrain_world_get_region_state(
             world, (henka_terrain_region_id){3, 3}, &state) != HENKA_SUCCESS ||
@@ -747,9 +750,7 @@ static int test_observer_union_preserves_other_observer_demand(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (henka_terrain_world_get_region_state(
             world, second_observer.center_region, &state) != HENKA_SUCCESS ||
@@ -815,9 +816,7 @@ static int test_observer_radius_loads_bounded_camera_window(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     henka_terrain_streamer_get_stats(streamer, &stats);
     if (stats.completed_request_count != 4U || stats.failed_request_count != 0U ||
@@ -887,9 +886,7 @@ static int test_missing_region_uses_bounded_generator(void)
         {
             break;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (generator_state.calls != 1U || !generator_state.contract_valid ||
         generator_state.sample_count != layout.samples_per_region ||
@@ -923,9 +920,7 @@ static int test_missing_region_uses_bounded_generator(void)
         {
             goto cleanup;
         }
-#if defined(_WIN32)
-        Sleep(1U);
-#endif
+        test_wait_worker_poll();
     }
     if (stats.failed_request_count != 1U || stats.generator_failure_count != 1U ||
         stats.generated_region_count != 1U ||
@@ -943,6 +938,46 @@ cleanup:
     return result;
 }
 
+static int test_create_allocation_failure_and_recovery(void)
+{
+    const size_t before = henka_memory_get_allocation_count();
+    const henka_terrain_world_desc world_desc = henka_terrain_world_desc_default();
+    henka_terrain_world* world = NULL;
+    henka_terrain_storage* storage = NULL;
+    henka_terrain_streamer* streamer = NULL;
+    size_t baseline;
+    int passed = 0;
+    if (henka_terrain_world_create(&world_desc, &world) != HENKA_SUCCESS ||
+        henka_terrain_storage_create(&world_desc,
+            "test_tmp/terrain_streaming_startup_v1", &storage) != HENKA_SUCCESS)
+        goto cleanup;
+    baseline = henka_memory_get_allocation_count();
+    /* Each of the four owned allocations is independently denied. */
+    for (size_t i = 0U; i < 4U; ++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result = henka_terrain_streamer_create(world, storage, NULL, &streamer);
+        henka_memory_test_disable_failures();
+        if (result != HENKA_ERROR_OUT_OF_MEMORY || streamer != NULL ||
+            henka_memory_get_allocation_count() != baseline)
+            goto cleanup;
+    }
+    if (henka_terrain_streamer_create(world, storage, NULL, &streamer) != HENKA_SUCCESS ||
+        henka_terrain_streamer_request_region(streamer, (henka_terrain_region_id){0, 0}) != HENKA_SUCCESS)
+        goto cleanup;
+    /* Destruction must join the worker even when queued/active, then free
+     * every owned request, completion and sample buffer. */
+    henka_terrain_streamer_destroy(streamer);
+    streamer = NULL;
+    passed = henka_memory_get_allocation_count() == baseline;
+cleanup:
+    henka_memory_test_disable_failures();
+    henka_terrain_streamer_destroy(streamer);
+    henka_terrain_storage_destroy(storage);
+    henka_terrain_world_destroy(world);
+    return passed && henka_memory_get_allocation_count() == before;
+}
+
 int main(void)
 {
 #define HENKA_RUN_STREAM_TEST(test_function) \
@@ -954,6 +989,7 @@ int main(void)
             return 1; \
         } \
     } while (0)
+    HENKA_RUN_STREAM_TEST(test_create_allocation_failure_and_recovery);
     HENKA_RUN_STREAM_TEST(test_streaming);
     HENKA_RUN_STREAM_TEST(test_stale_completion_does_not_overwrite_newer_region);
     HENKA_RUN_STREAM_TEST(test_moved_observer_discards_queued_completion);

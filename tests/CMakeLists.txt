@@ -1549,6 +1549,11 @@ target_include_directories(henka_sandbox3d_realism_detail_tests
         ../examples/sandbox3d
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # This standalone numerical fixture does not link henka_runtime.
+    target_link_libraries(henka_sandbox3d_realism_detail_tests PRIVATE m)
+endif()
+
 henka_enable_project_warnings(henka_sandbox3d_realism_detail_tests)
 
 add_test(

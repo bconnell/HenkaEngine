@@ -2220,6 +2220,7 @@ static void henka_test_physics_numeric_failures(void)
     henka_physics_body_state first_after;
     henka_physics_body_state second_after;
     henka_physics_event saved_event;
+    henka_physics_event before_failure_event;
     const henka_physics_event* events;
     size_t event_count;
     size_t current_pair_count;
@@ -2399,11 +2400,29 @@ static void henka_test_physics_numeric_failures(void)
         second) == 1U);
     events = henka_physics_world_get_events(world, &event_count);
     HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
-    saved_event = events[0];
+    /* Snapshot the complete object representation, including C padding. */
+    memcpy(&saved_event, &events[0], sizeof(saved_event));
     current_pair_count = henka_physics_test_get_current_pair_count(world);
     previous_pair_count = henka_physics_test_get_previous_pair_count(world);
     for (recovery_index = 0; recovery_index < 3; ++recovery_index)
     {
+        events = henka_physics_world_get_events(world, &event_count);
+        HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
+        /* A successful step may regenerate unspecified C padding. Require
+         * every public value to stay identical across successful recovery,
+         * and every object byte to stay identical across a failed step. */
+        HENKA_TEST_ASSERT(events[0].type == saved_event.type &&
+            events[0].contact.body_a == saved_event.contact.body_a &&
+            events[0].contact.body_b == saved_event.contact.body_b &&
+            events[0].contact.normal.x == saved_event.contact.normal.x &&
+            events[0].contact.normal.y == saved_event.contact.normal.y &&
+            events[0].contact.normal.z == saved_event.contact.normal.z &&
+            events[0].contact.point.x == saved_event.contact.point.x &&
+            events[0].contact.point.y == saved_event.contact.point.y &&
+            events[0].contact.point.z == saved_event.contact.point.z &&
+            events[0].contact.penetration == saved_event.contact.penetration &&
+            events[0].contact.is_trigger == saved_event.contact.is_trigger);
+        memcpy(&before_failure_event, &events[0], sizeof(before_failure_event));
         HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(
             world,
             hazard,
@@ -2411,7 +2430,7 @@ static void henka_test_physics_numeric_failures(void)
         HENKA_TEST_ASSERT(henka_physics_world_step_fixed(world) == HENKA_ERROR_NUMERIC_RANGE);
         events = henka_physics_world_get_events(world, &event_count);
         HENKA_TEST_ASSERT(events != NULL && event_count == 1U);
-        HENKA_TEST_ASSERT(memcmp(&saved_event, &events[0], sizeof(saved_event)) == 0);
+        HENKA_TEST_ASSERT(memcmp(&before_failure_event, &events[0], sizeof(before_failure_event)) == 0);
         HENKA_TEST_ASSERT(henka_physics_test_get_current_pair_count(world) == current_pair_count);
         HENKA_TEST_ASSERT(henka_physics_test_get_previous_pair_count(world) == previous_pair_count);
         HENKA_TEST_ASSERT(henka_physics_body_set_linear_velocity(

@@ -49888,7 +49888,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
     sandbox3d_state* state)
 {
     henka_terrain_world_desc world_desc;
-    henka_terrain_region_state region_state;
+    henka_terrain_region_state region_state = {0};
     henka_terrain_world_stats world_stats;
     henka_terrain_stream_stats stream_stats;
     henka_terrain_render_stats render_stats;
@@ -49942,9 +49942,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             crossed = true;
             break;
         }
-#if defined(_WIN32)
         sandbox3d_idle_wait();
-#endif
     }
     if (!camera_window_ready)
     {
@@ -49983,9 +49981,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             crossed = true;
             break;
         }
-#if defined(_WIN32)
         sandbox3d_idle_wait();
-#endif
     }
     if (!crossed)
     {
@@ -50088,9 +50084,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             diagonal_crossed = true;
             break;
         }
-#if defined(_WIN32)
         sandbox3d_idle_wait();
-#endif
     }
     if (!diagonal_crossed || region_state.revision != 1U || region_state.generation != 1U)
     {
@@ -50162,9 +50156,7 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             return_region_ready = true;
             break;
         }
-#if defined(_WIN32)
         sandbox3d_idle_wait();
-#endif
     }
     if (!return_region_ready)
     {
@@ -50212,12 +50204,10 @@ static henka_result sandbox3d_run_terrain_stream_stress(
                 &collision_hit) == HENKA_SUCCESS &&
                 collision_hit.hit && isfinite(collision_hit.position.y);
         }
-#if defined(_WIN32)
         if (!collision_returned)
         {
             sandbox3d_idle_wait();
         }
-#endif
     }
     if (!collision_returned)
     {
@@ -50248,18 +50238,14 @@ static henka_result sandbox3d_run_terrain_stream_stress(
             stream_stats.active_request_count == 0U &&
             stream_stats.completion_count == 0U)
         {
-#if defined(_WIN32)
             sandbox3d_idle_wait();
-#endif
             continue;
         }
         if (henka_terrain_streamer_pump(state->terrain_streamer, 8U) != HENKA_SUCCESS)
         {
             return HENKA_ERROR_UNKNOWN;
         }
-#if defined(_WIN32)
         sandbox3d_idle_wait();
-#endif
     }
     henka_terrain_streamer_get_stats(state->terrain_streamer, &stream_stats);
     if (stream_stats.queued_request_count != 0U ||
