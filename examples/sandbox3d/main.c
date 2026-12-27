@@ -5994,6 +5994,17 @@ static bool sandbox3d_has_active_terrain_scene_state(
          state->terrain_edit_history != NULL);
 }
 
+static henka_result sandbox3d_configure_editor_camera_aspect(
+    henka_engine* engine, sandbox3d_game_authoring* authoring)
+{
+    int width = 0, height = 0;
+    henka_result result = henka_engine_get_framebuffer_size(engine, &width, &height);
+    if (result != HENKA_SUCCESS || width <= 0 || height <= 0)
+        return result == HENKA_SUCCESS ? HENKA_ERROR_INVALID_STATE : result;
+    return sandbox3d_game_authoring_set_editor_camera_aspect_fallback(
+        authoring, (float)width / (float)height);
+}
+
 static henka_result sandbox3d_replace_scene_document(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -6078,6 +6089,8 @@ static henka_result sandbox3d_replace_scene_document(
                 &candidate_authoring);
         }
     }
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_configure_editor_camera_aspect(engine, candidate_authoring);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_game_authoring_set_audio_system(
@@ -13913,6 +13926,8 @@ static henka_result sandbox3d_initialize_game_authoring(
         "sandbox3d_scene.hscene",
         engine,
         &state->game_authoring);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_configure_editor_camera_aspect(engine, state->game_authoring);
     if (result != HENKA_SUCCESS)
     {
         return result;

@@ -206,6 +206,11 @@ size_t sandbox3d_game_authoring_get_object_count(
     const sandbox3d_game_authoring* authoring);
 /* True only for an explicitly authored camera, not a runtime fallback. */
 bool sandbox3d_game_authoring_has_authored_camera(const sandbox3d_game_authoring* authoring);
+/* In an editor, the live camera's aspect follows the dock viewport. Preserve
+ * an existing authored output aspect, or use this full-frame fallback for a
+ * new/legacy scene. Zero-initialized coordinators retain native capture behavior. */
+henka_result sandbox3d_game_authoring_set_editor_camera_aspect_fallback(
+    sandbox3d_game_authoring* authoring, float full_frame_aspect);
 /* Scene identity is canonical Scene Document metadata, separate from entity
  * names. Renames participate in the coordinator's bounded undo/redo history. */
 henka_result sandbox3d_game_authoring_get_scene_name(
