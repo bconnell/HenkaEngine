@@ -34,6 +34,14 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
             paint->fill_mode = !paint->fill_mode;
         }
     }
+    if (state->painting && sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
+        sandbox3d_model_button(state,"uv_project",row,"Project Next Click on Object"))
+    {
+        state->project_ink = true;
+        state->project_owner = sandbox3d_authoring_object_get_entity(state->authoring_object);
+        state->project_revision = sandbox3d_authoring_object_get_geometry_revision(state->authoring_object);
+        sandbox3d_set_status(state,false,"Click the selected surface to paint its UV. Escape cancels.");
+    }
     if (!state->painting) return;
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
         sandbox3d_model_button(state,"uv_apply_color",row,"Apply Paint to Base Color"))

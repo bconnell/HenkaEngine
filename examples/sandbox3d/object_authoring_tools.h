@@ -205,6 +205,10 @@ bool sandbox3d_weight_stroke_peek(const sandbox3d_weight_stroke_queue* queue,
 void sandbox3d_weight_stroke_consume(sandbox3d_weight_stroke_queue* queue);
 void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue);
 /* Return the nearest committed surface hit in object coordinates. */
+henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, henka_vec2* output);
+henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, unsigned ink);
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point);
 /* A world-space ray locates the nearest exact triangle hit on the committed

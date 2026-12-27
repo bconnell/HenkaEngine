@@ -4061,12 +4061,13 @@ static bool sandbox3d_authoring_ray_triangle(
     henka_vec3 second,
     henka_vec3 third,
     float maximum_distance,
-    float* out_distance)
+    float* out_distance, henka_vec2* weights)
 {
     const henka_vec3 edge_one = henka_vec3_subtract(second, first);
     const henka_vec3 edge_two = henka_vec3_subtract(third, first);
     const henka_vec3 cross_direction = henka_vec3_cross(ray.direction, edge_two);
     const float determinant = henka_vec3_dot(edge_one, cross_direction);
+    if (!isfinite(determinant) || fabsf(determinant) <= 0.000001f) return false;
     const float inverse_determinant = 1.0f / determinant;
     const henka_vec3 origin_offset = henka_vec3_subtract(ray.origin, first);
     const float barycentric_u = henka_vec3_dot(origin_offset, cross_direction) * inverse_determinant;
@@ -4074,13 +4075,13 @@ static bool sandbox3d_authoring_ray_triangle(
     const float barycentric_v = henka_vec3_dot(ray.direction, cross_offset) * inverse_determinant;
     const float distance = henka_vec3_dot(edge_two, cross_offset) * inverse_determinant;
 
-    if (!isfinite(determinant) || fabsf(determinant) <= 0.000001f ||
-        !isfinite(barycentric_u) || !isfinite(barycentric_v) || !isfinite(distance) ||
+    if (!isfinite(barycentric_u) || !isfinite(barycentric_v) || !isfinite(distance) ||
         barycentric_u < 0.0f || barycentric_u > 1.0f || barycentric_v < 0.0f ||
         barycentric_u + barycentric_v > 1.0f || distance < 0.0f || distance > maximum_distance)
     {
         return false;
     }
+    if (weights) *weights = (henka_vec2){barycentric_u, barycentric_v};
     if (out_distance != NULL)
     {
         *out_distance = distance;
@@ -4164,7 +4165,7 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     henka_transform transform,
     float maximum_distance,
     uint32_t* out_component_id,
-    float* out_surface_distance)
+    float* out_surface_distance, henka_vec2* out_uv)
 {
     const henka_authoring_mesh_desc desc = henka_authoring_mesh_get_desc(mesh);
     henka_authoring_face_id nearest_face = HENKA_AUTHORING_INVALID_ID;
@@ -4192,6 +4193,7 @@ static henka_result sandbox3d_authoring_object_find_face_component(
                 mesh, face->vertices[corner]);
             const henka_authoring_vertex* third = henka_authoring_mesh_get_vertex(
                 mesh, face->vertices[corner + 1U]);
+            henka_vec2 weights;
             float distance;
             if (first != NULL && second != NULL && third != NULL &&
                 sandbox3d_authoring_ray_triangle(
@@ -4200,8 +4202,19 @@ static henka_result sandbox3d_authoring_object_find_face_component(
                     sandbox3d_authoring_transform_point(transform, second->position),
                     sandbox3d_authoring_transform_point(transform, third->position),
                     nearest_distance,
-                    &distance))
+                    &distance, &weights))
             {
+                if (out_uv)
+                {
+                    henka_vec2 uv[3];
+                    const size_t indices[3] = {0, corner, corner+1};
+                    for (size_t k=0; k<3; ++k)
+                        if (henka_authoring_mesh_get_face_corner_uv(mesh, face_id, indices[k], &uv[k]) != HENKA_SUCCESS)
+                            return HENKA_ERROR_INVALID_STATE;
+                    const float w = 1.0f - weights.x - weights.y;
+                    out_uv->x = w*uv[0].x + weights.x*uv[1].x + weights.y*uv[2].x;
+                    out_uv->y = w*uv[0].y + weights.x*uv[1].y + weights.y*uv[2].y;
+                }
                 nearest_distance = distance;
                 nearest_face = face->id;
             }
@@ -4367,7 +4380,7 @@ void sandbox3d_weight_stroke_clear(sandbox3d_weight_stroke_queue* queue)
 }
 
 static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring_object* object,
-    henka_ray ray,float maximum_distance,henka_vec3* out_point)
+    henka_ray ray,float maximum_distance,henka_vec3* out_point, henka_vec2* uv)
 {
     if (!object || !out_point || !isfinite(maximum_distance) || maximum_distance<=0.0f ||
         !sandbox3d_authoring_finite_vec3(ray.origin) || !sandbox3d_authoring_finite_vec3(ray.direction))
@@ -4386,7 +4399,7 @@ static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring
     uint32_t face;
     float distance;
     const henka_result r=sandbox3d_authoring_object_find_face_component(
-        object->preview_active ? object->preview_mesh : object->mesh, ray, transform, maximum_distance, &face, &distance);
+        object->preview_active ? object->preview_mesh : object->mesh, ray, transform, maximum_distance, &face, &distance, uv);
     if (r!=HENKA_SUCCESS) return r;
     const henka_vec3 world=henka_vec3_add(ray.origin,henka_vec3_scale(ray.direction,distance));
     const henka_quat q=transform.rotation;
@@ -4398,16 +4411,52 @@ static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, henka_vec2* output)
+{
+    if (!output) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_vec3 point;
+    henka_vec2 uv = {0};
+    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv);
+    if (r != HENKA_SUCCESS) return r;
+    if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
+    *output = uv;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
+    henka_ray ray, float maximum_distance, unsigned ink)
+{
+    henka_vec2 uv;
+    henka_result r = sandbox3d_authoring_surface_uv(object, ray, maximum_distance, &uv);
+    if (r != HENKA_SUCCESS) return r;
+    sandbox3d_paint* paint = sandbox3d_authoring_paint(object);
+    if (!paint || ink >= 16U) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Repeat in texture space before flipping the atlas row. Use double
+     * precision to keep negative coordinates near zero in the last cell. */
+    const int x = (int)fmod(floor((double)uv.x * SANDBOX3D_TILE), SANDBOX3D_TILE);
+    const int y = (int)fmod(floor((double)uv.y * SANDBOX3D_TILE), SANDBOX3D_TILE);
+    const int column = x < 0 ? SANDBOX3D_TILE+x : x;
+    const int row = SANDBOX3D_TILE-1-(y < 0 ? SANDBOX3D_TILE+y : y);
+    sandbox3d_tile candidate = *sandbox3d_active_tile(paint);
+    if (paint->fill_mode)
+    {
+        if (!sandbox3d_paint_fill(&candidate, column, row, ink)) return HENKA_ERROR_INVALID_STATE;
+    }
+    else candidate.pixel[row][column] = (unsigned char)ink;
+    return sandbox3d_paint_commit(paint, &candidate);
+}
+
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(false, object, ray, maximum_distance, out_point);
+    return sandbox3d_surface_hit(false, object, ray, maximum_distance, out_point, NULL);
 }
 
 henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(true, object, ray, maximum_distance, out_point);
+    return sandbox3d_surface_hit(true, object, ray, maximum_distance, out_point, NULL);
 }
 
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
@@ -4452,7 +4501,7 @@ henka_result sandbox3d_authoring_object_find_component(
     if (object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
     {
         return sandbox3d_authoring_object_find_face_component(
-            object->mesh, ray, transform, maximum_distance, out_component_id, NULL);
+            object->mesh, ray, transform, maximum_distance, out_component_id, NULL, NULL);
     }
     for (slot = 0U; slot < desc.max_vertices &&
         object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX; ++slot)
@@ -7985,7 +8034,7 @@ henka_result sandbox3d_authoring_object_pick_face(
     }
     ray.direction = henka_vec3_normalize(ray.direction);
     result = sandbox3d_authoring_object_find_face_component(
-        object->mesh, ray, transform, maximum_distance, &nearest_face, NULL);
+        object->mesh, ray, transform, maximum_distance, &nearest_face, NULL, NULL);
     if (result != HENKA_SUCCESS)
     {
         return result;

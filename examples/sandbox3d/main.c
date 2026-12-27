@@ -615,6 +615,9 @@ typedef struct sandbox3d_state
     char native_clip_tick[24];
     char native_clip_move[24];
     sandbox3d_uv_drag uv_drag;
+    bool project_ink;
+    henka_entity project_owner;
+    uint64_t project_revision;
     sandbox3d_uv_drag paint_drag;
     sandbox3d_tile paint_candidate;
     int paint_x,paint_y;
@@ -50180,6 +50183,14 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
          * Finalize any registered edit that lost its interaction scope,
          * including a selection switch or modal before the viewport path. */
         const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+        if (state->project_ink && (cancel || !state->painting || !state->native_uv_atlas_expanded ||
+            !state->ui || !henka_ui_is_visible(state->ui) || !state->authoring_object ||
+            state->project_owner != sandbox3d_authoring_object_get_entity(state->authoring_object) ||
+            state->project_revision != sandbox3d_authoring_object_get_geometry_revision(state->authoring_object)))
+        {
+            state->project_ink = false;
+            if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+        }
         if (state->sculpt_capture.armed && (cancel || !state->ui || !henka_ui_is_visible(state->ui) ||
             henka_engine_is_mouse_captured(engine) ||
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
@@ -51340,7 +51351,27 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             !right_pan_held && !state->gizmo.drag.dragging && !state->modeling_selection.active &&
             sandbox3d_evaluate_select_reject_reason(&gate)==SANDBOX3D_INTERACTION_REJECT_NONE;
         const bool skin_paint_allowed=brush_allowed && sandbox3d_skin_viewport_active(state);
-        const bool sculpt_input=sandbox3d_update_sculpt_capture(state,
+        const bool project = state->project_ink && left_pressed && brush_allowed &&
+            !skin_paint_allowed && !sandbox3d_rig_viewport_active(state) &&
+            !state->native_skin_stroke_active && !state->sculpt_capture.armed &&
+            !state->modeling_operator.active && state->authoring_object &&
+            sandbox3d_entities_share_selection_owner(state,selected_entity,state->project_owner);
+        if (left_pressed) state->project_ink = false;
+        if (project)
+        {
+            henka_vec2 local;
+            henka_ray ray;
+            const henka_viewport bounds = state->frame_layout.scene_viewport;
+            henka_result r = henka_viewport_window_to_local(bounds,mouse_position,&local);
+            if (r == HENKA_SUCCESS)
+                r = henka_camera_screen_point_to_ray(&state->camera,bounds.width,bounds.height,local,&ray);
+            if (r == HENKA_SUCCESS)
+                r = sandbox3d_authoring_project_ink(state->authoring_object,ray,FLT_MAX,state->ink);
+            sandbox3d_set_status(state,r != HENKA_SUCCESS,r == HENKA_SUCCESS ?
+                "Projected onto active layer. Apply Paint to update the material." :
+                "Projection failed. Check the target, layer visibility and preview.");
+        }
+        const bool sculpt_input=project || sandbox3d_update_sculpt_capture(state,
             brush_allowed && !skin_paint_allowed && !sandbox3d_rig_viewport_active(state) &&
             !state->native_skin_stroke_active && state->authoring_object &&
             sandbox3d_entities_share_selection_owner(state,selected_entity,
