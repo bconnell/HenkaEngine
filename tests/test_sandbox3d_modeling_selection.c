@@ -133,6 +133,44 @@ static void test_paint_radius(void)
     HENKA_TEST_ASSERT(!stroke.pixel[12][11] && stroke.pixel[13][11]==6);
 }
 
+static void test_layer_orientation(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    sandbox3d_paint paint={0},loaded={0};
+    paint.image.pixel[0][0]=3;
+    paint.image.pixel[2][7]=8;
+    const sandbox3d_tile original=paint.image;
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&paint,SANDBOX3D_LAYER_DUPLICATE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_transform_layer(&paint,SANDBOX3D_ROTATE_CLOCKWISE)==HENKA_SUCCESS);
+    const sandbox3d_tile rotated=*sandbox3d_active_tile(&paint);
+    HENKA_TEST_ASSERT(rotated.pixel[0][63]==3 && rotated.pixel[7][61]==8 && !rotated.pixel[2][7]);
+    HENKA_TEST_ASSERT(!memcmp(&original,&paint.image,sizeof(original)));
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,true));
+    henka_memory_test_fail_after(0);
+    const henka_result r=sandbox3d_transform_layer(&paint,SANDBOX3D_FLIP_VERTICAL);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY && !memcmp(&original,sandbox3d_active_tile(&paint),sizeof(original)));
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,false));
+    HENKA_TEST_ASSERT(!memcmp(&rotated,sandbox3d_active_tile(&paint),sizeof(rotated)));
+    henka_settings* settings=NULL;
+    HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_write(&paint,settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_read(&loaded,settings)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!memcmp(&rotated,sandbox3d_active_tile(&loaded),sizeof(rotated)));
+    HENKA_TEST_ASSERT(sandbox3d_transform_layer(&loaded,SANDBOX3D_ROTATE_COUNTERCLOCKWISE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!memcmp(&original,sandbox3d_active_tile(&loaded),sizeof(original)));
+    HENKA_TEST_ASSERT(sandbox3d_transform_layer(&loaded,SANDBOX3D_FLIP_HORIZONTAL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_active_tile(&loaded)->pixel[2][56]==8);
+    HENKA_TEST_ASSERT(sandbox3d_transform_layer(&loaded,SANDBOX3D_FLIP_VERTICAL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_active_tile(&loaded)->pixel[61][56]==8);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(&loaded,SANDBOX3D_LAYER_VISIBILITY)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_transform_layer(&loaded,SANDBOX3D_FLIP_VERTICAL)==HENKA_ERROR_INVALID_STATE);
+    henka_settings_destroy(settings);
+    sandbox3d_paint_destroy(&loaded);
+    sandbox3d_paint_destroy(&paint);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==baseline);
+}
+
 static void test_layer_merge(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -306,6 +344,7 @@ void henka_test_sandbox3d_modeling_selection(void)
 {
     test_paint_transactions();
     test_paint_radius();
+    test_layer_orientation();
     test_layer_merge();
     test_paint_layers();
     sandbox3d_tile bucket = {0};

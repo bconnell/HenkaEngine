@@ -493,3 +493,7 @@ Duplicate and Merge Down reuse the existing object paint stack and settings form
 ### Round texture brush
 
 The atlas and surface projection share a clipped disk rasterizer. GCC C17 strict syntax passed. Focused ASan/UBSan checks passed for every integer radius through full corner coverage, horizontal stroke and erasure, projected radius changes, undo, viewport drag and capture cancellation, with zero tracked live allocations. Editor control acceptance, seam masks, opacity and arbitrary resolution remain open.
+
+### Indexed layer orientation
+
+Strict GCC C17 syntax and focused ASan/UBSan modeling selection passed with zero tracked live allocations. Tests cover exact clockwise coordinates, inverse rotation after settings reload, both reflections, hidden layers, independent base pixels and retained redo after allocation failure. The Windows sequence now compares the applied texture and source mesh during rotation. Its result remains pending.

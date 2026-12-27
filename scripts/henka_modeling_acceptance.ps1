@@ -354,6 +354,15 @@ if (!$overlay.Owned) {
 }
 $appliedFrame = Invoke-ModelControl uv_apply_color
 if ($appliedFrame.Applied -ne $overlay.Paint) { throw 'Scene material does not contain the visible overlay.' }
+$turned = Invoke-ModelControl uv_paint_right
+Assert-ModelSource $turned $overlay.Source
+if ($turned.Paint -eq $overlay.Paint -or $turned.Applied -ne $overlay.Paint) {
+    throw 'Layer rotation failed or changed the applied material.'
+}
+$unturned = Invoke-ModelControl uv_paint_left
+if ($unturned.Paint -ne $overlay.Paint -or $unturned.Applied -ne $overlay.Paint) {
+    throw 'Inverse layer rotation did not recover the original texture.'
+}
 Save-ModelFrame 'material-overlay'
 if ((Invoke-ModelControl uv_layer_hide).Paint -ne $painted.Paint) { throw 'Layer visibility failed.' }
 if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Layer visibility undo failed.' }

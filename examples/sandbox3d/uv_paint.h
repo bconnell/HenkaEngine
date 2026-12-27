@@ -268,6 +268,40 @@ static inline henka_result sandbox3d_paint_commit(sandbox3d_paint* paint, const 
     return HENKA_SUCCESS;
 }
 
+typedef enum sandbox3d_tile_transform
+{
+    SANDBOX3D_FLIP_HORIZONTAL,
+    SANDBOX3D_FLIP_VERTICAL,
+    SANDBOX3D_ROTATE_CLOCKWISE,
+    SANDBOX3D_ROTATE_COUNTERCLOCKWISE
+} sandbox3d_tile_transform;
+
+/* Atlas row zero is the top. Permute palette indices, including erased
+ * texels, without resampling or changing the mesh's UV coordinates. */
+static inline henka_result sandbox3d_transform_layer(sandbox3d_paint* paint,
+    sandbox3d_tile_transform operation)
+{
+    if (!paint || paint->active>paint->extra) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_layer_hidden(paint,paint->active)) return HENKA_ERROR_INVALID_STATE;
+    const sandbox3d_tile* source=sandbox3d_active_tile(paint);
+    sandbox3d_tile result;
+    const size_t last=SANDBOX3D_TILE-1;
+    for (size_t y=0;y<SANDBOX3D_TILE;++y)
+        for (size_t x=0;x<SANDBOX3D_TILE;++x)
+        {
+            const unsigned char ink=source->pixel[y][x];
+            switch (operation)
+            {
+                case SANDBOX3D_FLIP_HORIZONTAL: result.pixel[y][last-x]=ink; break;
+                case SANDBOX3D_FLIP_VERTICAL: result.pixel[last-y][x]=ink; break;
+                case SANDBOX3D_ROTATE_CLOCKWISE: result.pixel[x][last-y]=ink; break;
+                case SANDBOX3D_ROTATE_COUNTERCLOCKWISE: result.pixel[last-x][y]=ink; break;
+                default: return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+        }
+    return sandbox3d_paint_commit(paint,&result);
+}
+
 static inline bool sandbox3d_paint_move_history(sandbox3d_paint* paint, bool undo)
 {
     sandbox3d_paint_edit** from = undo ? &paint->undo : &paint->redo;

@@ -91,6 +91,35 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
             sandbox3d_model_button(state,"uv_layer_merge",(henka_ui_rect){row.x+w+4,row.y,w,24},"Merge Down"))
             sandbox3d_layer_action(state,paint,SANDBOX3D_LAYER_MERGE_DOWN);
     }
+    if (!sandbox3d_layer_hidden(paint,paint->active))
+    {
+        static const struct {
+            const char* id;
+            const char* label;
+            sandbox3d_tile_transform operation;
+        } controls[]={
+            {"uv_paint_flip_x","Flip Horizontal",SANDBOX3D_FLIP_HORIZONTAL},
+            {"uv_paint_flip_y","Flip Vertical",SANDBOX3D_FLIP_VERTICAL},
+            {"uv_paint_left","Rotate Left",SANDBOX3D_ROTATE_COUNTERCLOCKWISE},
+            {"uv_paint_right","Rotate Right",SANDBOX3D_ROTATE_CLOCKWISE}
+        };
+        for (size_t i=0;i<sizeof(controls)/sizeof(controls[0]);i+=2)
+        {
+            if (!sandbox3d_details_flow_next_row(state,viewport,28,1,&row)) continue;
+            const float w=(row.width-4)/2;
+            for (size_t k=i;k<i+2;++k)
+            {
+                const float x=k==i ? row.x : row.x+w+4;
+                if (sandbox3d_model_button(state,controls[k].id,(henka_ui_rect){x,row.y,w,24},controls[k].label))
+                {
+                    state->paint_drag.captured=false;
+                    const henka_result r=sandbox3d_transform_layer(paint,controls[k].operation);
+                    if (r!=HENKA_SUCCESS)
+                        sandbox3d_set_statusf(state,true,false,"Layer unchanged: %s",henka_result_to_string(r));
+                }
+            }
+        }
+    }
     if (paint->active && sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
         const float w = (row.width-8)/3;
