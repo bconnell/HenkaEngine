@@ -5182,7 +5182,6 @@ static void sandbox3d_draw_native_authoring_project_controls(
     henka_ui_rect panel_bounds)
 {
     sandbox3d_editor_details_footer_layout footer;
-    henka_ui_rect export_row;
     henka_result footer_result;
 
     footer_result = sandbox3d_editor_layout_details_footer_for_context(
@@ -5246,7 +5245,15 @@ static void sandbox3d_draw_native_authoring_project_controls(
                 reload_requested);
         }
     }
+}
 
+/* Export controls reserve ordinary rows. The sticky footer is drawn after
+ * flow_end, where requesting another row is invalid. */
+static void sandbox3d_draw_native_authoring_exports(
+    henka_engine* engine,sandbox3d_state* state,henka_entity entity,
+    const char* display_name,henka_ui_rect panel_bounds)
+{
+    henka_ui_rect export_row = {0};
     henka_ui_rect binary_row = {0};
     const bool show_source = sandbox3d_details_flow_next_row(
             state,
@@ -35964,6 +35971,7 @@ details_group_authoring:
                     sandbox3d_copy_environment_value("HENKA_MODELING_OBSERVE",flag,sizeof(flag)) &&
                     strcmp(flag,"1")==0;
             }
+            sandbox3d_draw_native_authoring_exports(engine,state,entity,display_name,flow_desc.bounds);
             sandbox3d_draw_native_rig(engine,state,entity,flow_desc.bounds);
             sandbox3d_draw_native_clip(engine,state,flow_desc.bounds);
             sandbox3d_draw_native_modifier_stack(state,entity,flow_desc.bounds);
@@ -51147,6 +51155,21 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         camera_mouse_delta = henka_input_get_mouse_delta(engine);
     }
     mouse_wheel_delta = henka_input_get_mouse_wheel_delta(engine);
+    /* UV previews suppress scene interaction, but their Apply and Cancel
+     * rows can be outside the current Details viewport. Preserve only that
+     * dock's wheel routing while the owning preview is active. */
+    if (modeling_input_active && scene_viewport_ready && ui_visible &&
+        !workspace_input_active && !henka_engine_is_mouse_captured(engine) &&
+        !state->view_navigation.right_mouse_pan_active && mouse_wheel_delta.y!=0.0f &&
+        state->modeling_operator.active && state->authoring_object &&
+        state->modeling_operator.object==state->authoring_object &&
+        sandbox3d_modeling_operator_is_uv(state->modeling_operator.kind) &&
+        sandbox3d_authoring_object_has_preview(state->authoring_object) &&
+        sandbox3d_get_panel_scroll_target(state,mouse_position)==SANDBOX3D_PANEL_SCROLL_DETAILS)
+    {
+        sandbox3d_handle_panel_scroll(state,&state->frame_layout,mouse_position,
+            SANDBOX3D_PANEL_SCROLL_DETAILS,-mouse_wheel_delta.y*48.0f);
+    }
     if (scene_viewport_ready &&
         !transform_input_active &&
         ui_visible &&

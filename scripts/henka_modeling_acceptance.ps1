@@ -33,7 +33,8 @@ function Wait-ModelAck([long]$Start,[string]$Pattern,[string]$Id) {
         if ($ack.Success) { return $ack }
         Start-Sleep -Milliseconds 75
     } while ($timer.Elapsed.TotalSeconds -lt 5)
-    throw "Missing product acknowledgement for $Id."
+    $last = Read-ModelFrame
+    throw "Missing product acknowledgement for $Id ($Pattern). $($last.Line) Controls $($last.Controls.Keys -join ',')"
 }
 
 function Read-ModelFrame([long]$After = -1) {
@@ -74,7 +75,7 @@ function Read-ModelFrame([long]$After = -1) {
 function Find-ModelControl([string]$Id) {
     $state = Read-ModelFrame
     $progress = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b.*$'
-    $first = if ($Id -match '^(authoring_(undo|redo|select_all_top)|native_modifier_(preview|add|apply|cancel|clear)|sculpt_(pinch|spread|relax|polish|crease|ridge|trim_px|twist_px)|uv_affine)') { -1 } else { 1 }
+    $first = if ($Id -match '^(uv_numeric_(face|island)|uv_face_|uv_component_split|atlas_canvas|authoring_(undo|redo|select_all_top)|native_modifier_(preview|add|apply|cancel|clear)|sculpt_(pinch|spread|relax|polish|crease|ridge|trim_px|twist_px)|uv_affine)') { -1 } else { 1 }
     foreach ($direction in @($first,(-$first))) {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
