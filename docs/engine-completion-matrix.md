@@ -473,3 +473,7 @@ Version 6 preserves selected and empty slots, duration, sparse keys and interpol
 ### Curved surface refinement and array admission
 
 The opt in Curved Retopo modifier passed 36 two threshold and protection cases across dense and sparse descriptors. The editor harness exercised preview, apply, undo and redo. Global cage construction and cross patch intersection checks remain open. A 33 copy recipe previously failed despite sufficient reserved geometry. It now evaluates to 264 vertices and 198 faces. The same descriptor rejects 34 copies without modifying the source. The span evaluator accepts 17 active descriptors and rejects unrepresentable byte counts. The fixed inline recipe and editor storage are still separate limits. Strict optimized GCC tests passed modifiers, topology, quad recovery, sculpt, automatic UV, binding, animation and playback. ASan/UBSan passed the affected modifier and object tests.
+
+### Standalone rigged project recovery
+
+A project save, clip discard and reload originally left the clip absent and binding stale. Project v5 now uses the same editable payload and ownership transfer as scene reopen. The GCC sanitizer object harness verified the restored half time pose and current binding. Removing a required key rejected the reload and retained the exact live clip, binding, render revision and tracked allocation count. The owned clip timeline regression passed. Full graphical project recovery remains open.

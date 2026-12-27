@@ -7445,6 +7445,35 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
             sandbox3d_authoring_object_get_clip(animated),50U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(sandbox3d_authoring_object_borrow_skin_preview_pose(animated)->local[1].position.x,1.0f,1e-6f);
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(animated)==HENKA_SUCCESS);
+        const char* animated_project="build/test_tmp/animated-project.henka";
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_project(animated,animated_project,
+            "build/test_tmp/animated-project.hams")==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_discard_clip(animated)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!sandbox3d_authoring_object_get_clip(animated));
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(animated,animated_project)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_clip(animated) &&
+            sandbox3d_authoring_object_skin_binding_is_current(animated));
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_clip(animated,
+            sandbox3d_authoring_object_get_clip(animated),50U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(sandbox3d_authoring_object_borrow_skin_preview_pose(animated)->local[1].position.x,1.0f,1e-6f);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(animated)==HENKA_SUCCESS);
+        henka_settings* damaged_project=NULL;
+        HENKA_TEST_ASSERT(henka_settings_create(&damaged_project)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_load_file(damaged_project,animated_project)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_remove(damaged_project,"editable.animation.slot.8.key.1")==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_settings_save_file(damaged_project,animated_project)==HENKA_SUCCESS);
+        henka_settings_destroy(damaged_project);
+        const henka_skeletal_clip* kept_clip=sandbox3d_authoring_object_get_clip(animated);
+        const henka_skin_binding* kept_binding=sandbox3d_authoring_object_get_skin_binding(animated);
+        const uint64_t kept_revision=henka_scene_get_render_revision(scene);
+        const size_t kept_allocations=henka_memory_get_allocation_count();
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_load_project(animated,animated_project)==HENKA_ERROR_ASSET_SOURCE);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==kept_allocations);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==kept_revision);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_clip(animated)==kept_clip);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_skin_binding(animated)==kept_binding);
+        HENKA_TEST_ASSERT(remove(animated_project)==0);
+        HENKA_TEST_ASSERT(remove(sandbox3d_authoring_object_get_source_path(animated))==0);
         HENKA_TEST_ASSERT(henka_settings_remove(metadata,"animation.slot.8.key.1")==HENKA_SUCCESS);
         HENKA_TEST_ASSERT(henka_settings_save_file(metadata,rig_file)==HENKA_SUCCESS);
         HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,animated_entity,

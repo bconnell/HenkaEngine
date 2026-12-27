@@ -1058,3 +1058,5 @@ Finish any weight stroke, stop playback and cancel the active preview before sav
 ### Curved Retopo
 
 In Modifiers select Curved Retopo. Set Max error in local mesh units, then preview. This single pass considers adjacent triangles with compatible materials, smoothing and shared UVs. It skips creases, seams, folds and inverted charts. On a convex UV patch the original and candidate surfaces agree around the perimeter. The largest displacement occurs at the diagonal crossing. Constant UVs use the average normal projection instead. A flip requires a strict improvement in the worse triangle quality and must stay within the specified displacement. Each pass measures against its own input. Use Retriangulate for the existing coplanar rule.
+
+Save Project also preserves rigs, committed skin bindings and clip slots. Rigged projects use project version 5 and embed the scene metadata in the editable namespace. The material and transform fields remain owned by the project. Reopen validates the complete hierarchy, mesh, weights and keys before publishing the replacement. Versions 1 through 4 retain their existing import paths.
