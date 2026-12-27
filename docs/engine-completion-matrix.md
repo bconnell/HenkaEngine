@@ -552,3 +552,20 @@ vertex and one unsigned integer per triangle index, shared across instances.
 Bounds reject misses before triangle testing. Deformed and alpha-tested depth,
 dense scene timings, keyboard parity, real pointer and display checks, full
 scene playback and packaging remain open on the combined candidate.
+
+PR #241 at d564980e101dfaddacc8278742a7c097c33af66d, tree
+7dd42a699f6c3c820446ff44525aca1f6b94fa02, failed hosted sanitizer compilation
+in run 52190871121. MSVC C4701 identified the cone apex. Its ID now starts
+invalid and remains guarded by successful vertex creation. Ten optimized
+GCC suites passed across modifiers, primitives, vegetation, quad recovery,
+topology, sculpt, UV, skin, skeletal animation and playback. The affected
+primitive, vegetation and modifier suites passed again after initialization.
+The 12,288 face sample recorded 1,024 flips in 38.013 ms and 588 sculpt
+changes in 42.841 ms. These are single CPU samples without viewport drawing.
+
+A focused sanitizer harness with injected input observed one entity write
+during component Scale. With the shared component transaction, Scale cancel
+and Rotate confirm followed by undo and redo produced zero entity writes and
+zero outstanding tracked allocations. The Windows visible workflow now checks
+both keys against source, preview, history and world transform observations.
+That graphical gate and the MSVC repair still require a new hosted result.

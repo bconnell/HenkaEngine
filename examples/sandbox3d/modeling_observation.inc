@@ -70,6 +70,9 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
     sandbox3d_tile composite;
     sandbox3d_paint_composite(sandbox3d_authoring_paint(obj),NULL,&composite);
     const sandbox3d_tile* image=&composite;
+    henka_transform world;
+    if (henka_scene_get_entity_world_transform(state->scene,
+            sandbox3d_authoring_object_get_entity(obj), &world) != HENKA_SUCCESS) return;
     printf("MODEL_FRAME %llu %llu %llu %d %zu %zu %d %llx",
         (unsigned long long)henka_engine_get_frame_index(state->engine),
         (unsigned long long)sandbox3d_authoring_object_get_entity(obj),
@@ -101,10 +104,11 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
         for (size_t x=0;x<SANDBOX3D_TILE;++x)
             if (image->pixel[y][x]) ++coverage;
     const sandbox3d_paint* paint=sandbox3d_authoring_paint(obj);
-    printf(" %zu %d %zu %zu %zu %zu %zu %zu\n",rig?(size_t)rig->count:0U,
+    printf(" %zu %d %zu %zu %zu %zu %zu %zu %llx\n",rig?(size_t)rig->count:0U,
         sandbox3d_authoring_object_skin_binding_is_current(obj)?1:0,
         sandbox3d_authoring_object_get_clip_slot(obj),
         sandbox3d_authoring_object_get_clip_slot_count(obj),
-        clip?henka_skeletal_clip_get_key_count(clip):0U,coverage,paint->extra+1,paint->active);
+        clip?henka_skeletal_clip_get_key_count(clip):0U,coverage,paint->extra+1,paint->active,
+        (unsigned long long)sandbox3d_observe_bytes(1,&world,sizeof(world)));
     fflush(stdout);
 }

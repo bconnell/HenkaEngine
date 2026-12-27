@@ -253,7 +253,7 @@ henka_result henka_authoring_mesh_create_cone_rings(const henka_authoring_mesh_d
             const henka_vec2 uv[4]={{u,v},{u,v1},{u1,v1},{u1,v}};
             r=primitive_face(mesh,face,uv,4U,true);
         }
-    henka_authoring_vertex_id apex;
+    henka_authoring_vertex_id apex = HENKA_AUTHORING_INVALID_ID;
     if (r==HENKA_SUCCESS)
         r=henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,half,0},(henka_vec2){.5f,1},0U,&apex);
     for(size_t i=0U;i<segments && r==HENKA_SUCCESS;++i)

@@ -6,7 +6,7 @@ $py = [double]$panel.Groups['y'].Value
 $pw = [double]$panel.Groups['width'].Value
 $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
-$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)\r?$'
+$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ([a-f0-9]+)\r?$'
 
 # Read only the most recent complete layouts. Grow the window if even one
 # submitted frame spans the initial read buffer. Never truncate the evidence log.
@@ -68,7 +68,7 @@ function Read-ModelFrame([long]$After = -1) {
                     Bones=[int]$m.Groups[13].Value;Bound=[int]$m.Groups[14].Value
                     Slot=[long]$m.Groups[15].Value;Slots=[long]$m.Groups[16].Value;KeyCount=[long]$m.Groups[17].Value
                     Coverage=[int]$m.Groups[18].Value;Layers=[long]$m.Groups[19].Value;Layer=[long]$m.Groups[20].Value
-                    Controls=$controls;Line=$m.Value}
+                    World=$m.Groups[21].Value;Controls=$controls;Line=$m.Value}
             }
         }
         Start-Sleep -Milliseconds 75
@@ -153,6 +153,46 @@ Assert-ModelSource $skewed $prepared.View
 $null = Invoke-ModelControl authoring_priority_mode_face
 $regionFaces = Invoke-ModelControl authoring_select_all_top
 if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection is incomplete.' }
+# Verify the editable source and its scene owner independently.
+function Wait-ComponentTransform([long]$After, [bool]$Preview, [string]$World) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $sample = Read-ModelFrame $After
+        if ($sample.World -ne $World) { throw "Component command moved the entity. $($sample.Line)" }
+        if ([bool]$sample.Preview -eq $Preview) { return $sample }
+        $After = $sample.Frame
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw "Component preview state did not settle. $($sample.Line)"
+}
+foreach ($hotkey in @('R','S')) {
+    $x0 = Format-HenkaAutomationFloat -Value $initialPickX
+    $x1 = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.08)
+    $y0 = Format-HenkaAutomationFloat -Value $initialPickY
+    foreach ($finish in @('Escape','Enter')) {
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $x0 $y0"
+        $before = Read-ModelFrame
+        Assert-ModelSource $before $skewed.Source
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName $hotkey
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName 'Y'
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $x1 $y0"
+        $moving = Wait-ComponentTransform $before.Frame $true $before.World
+        Assert-ModelPreview $moving $before.Source
+        Save-ModelFrame "component-$hotkey-$finish"
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName $finish
+        $done = Wait-ComponentTransform $moving.Frame $false $before.World
+        if ($finish -eq 'Escape') {
+            Assert-ModelSource $done $before.Source
+            if ($done.Revision -ne $before.Revision) { throw 'Cancel changed geometry revision.' }
+        } else {
+            Assert-ModelSource $done $moving.View
+            Assert-ModelSource (Invoke-ModelControl authoring_undo) $before.Source
+            Assert-ModelSource (Invoke-ModelControl authoring_redo) $moving.View
+            Assert-ModelSource (Invoke-ModelControl authoring_undo) $before.Source
+        }
+    }
+}
+$regionFaces = Invoke-ModelControl authoring_select_all_top
+if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection lost after history.' }
 Select-ModelModifier 15
 $localPass = Invoke-ModelControl native_region_preview
 Assert-ModelPreview $localPass $skewed.Source
