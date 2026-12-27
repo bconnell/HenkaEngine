@@ -35,6 +35,16 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
         }
     }
     if (!state->painting) return;
+    if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
+        sandbox3d_model_button(state,"uv_apply_color",row,"Apply Paint to Base Color"))
+    {
+        const henka_result result = sandbox3d_apply_paint_material(state);
+        if (result == HENKA_SUCCESS)
+            sandbox3d_set_status(state,false,"Paint applied to base color. Save Asset to persist.");
+        else if (result == HENKA_ERROR_INVALID_STATE)
+            sandbox3d_set_status(state,true,"Finish previews and use Own Material before applying paint.");
+        else sandbox3d_set_statusf(state,true,false,"Paint assignment failed: %s",henka_result_to_string(result));
+    }
     if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
         const float w = (row.width-8)/3;

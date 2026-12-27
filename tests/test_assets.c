@@ -3725,6 +3725,28 @@ void henka_test_assets(void)
     henka_free(runtime_entries[0].display_name);
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before_runtime);
 
+    runtime_manager.texture_count = 0;
+    runtime_manager.texture_resident_bytes = 0;
+    runtime_manager.texture_residency_budget_bytes = 0;
+    runtime_texture.backend_data = (void*)5;
+    runtime_texture.owns_backend = true;
+    unsigned char recipe[] = {1, 2, 3};
+    const void* saved_recipe = NULL;
+    size_t saved_size = 0;
+    HENKA_TEST_ASSERT(henka_assets_adopt_runtime_texture_with_recipe(
+        &runtime_manager, "runtime/paint", &runtime_texture, recipe, sizeof(recipe),
+        &adopted_runtime_texture) == HENKA_SUCCESS);
+    recipe[1] = 0;
+    HENKA_TEST_ASSERT(henka_assets_get_runtime_texture_recipe(
+        &runtime_manager, &runtime_texture, &saved_recipe, &saved_size) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(saved_recipe && saved_size == sizeof(recipe) &&
+        ((const unsigned char*)saved_recipe)[1] == 2);
+    henka_free(runtime_entries[0].runtime_recipe);
+    henka_free(runtime_entries[0].key);
+    henka_free(runtime_entries[0].source_path);
+    henka_free(runtime_entries[0].display_name);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before_runtime);
+
     allocations_before_alias =
         henka_memory_get_allocation_count();
     texture_alias = (henka_texture*)1;

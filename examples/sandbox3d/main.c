@@ -4162,6 +4162,8 @@ static henka_result sandbox3d_ensure_giraffe_thickness_texture(
     return result;
 }
 
+#include "native_paint_material.inc"
+
 static henka_result sandbox3d_save_native_material_texture(
     const henka_asset_manager* assets,
     henka_settings* settings,
@@ -4183,6 +4185,21 @@ static henka_result sandbox3d_save_native_material_texture(
         metadata.source_path == NULL || metadata.source_path[0] == '\0')
     {
         return HENKA_ERROR_ASSET_SOURCE;
+    }
+    if (sandbox3d_is_paint_path(metadata.source_path))
+    {
+        const void* recipe = NULL;
+        size_t bytes = 0;
+        if (strcmp(key,"texture.base_color.path") ||
+            henka_assets_get_runtime_texture_recipe(assets,texture,&recipe,&bytes) != HENKA_SUCCESS ||
+            bytes != sizeof(sandbox3d_tile)) return HENKA_ERROR_ASSET_SOURCE;
+        const sandbox3d_tile* tile = recipe;
+        char expected[96];
+        sandbox3d_paint_identity(tile,expected,sizeof(expected));
+        if (strcmp(metadata.source_path,expected)) return HENKA_ERROR_ASSET_SOURCE;
+        henka_result result = sandbox3d_tile_write_index(tile,settings,SIZE_MAX);
+        if (result == HENKA_SUCCESS) result = henka_settings_set_int(settings,"material.version",3);
+        if (result != HENKA_SUCCESS) return result;
     }
     return henka_settings_set_string(settings, key, metadata.source_path);
 }
@@ -4212,7 +4229,15 @@ static henka_result sandbox3d_load_native_material_texture(
     {
         return henka_assets_material_instance_reset_override(candidate, parameter);
     }
-    if (strncmp(path, "runtime/native-authoring/", 25U) == 0)
+    if (sandbox3d_is_paint_path(path))
+    {
+        if (slot != HENKA_MATERIAL_TEXTURE_SLOT_BASE_COLOR ||
+            henka_settings_get_int(settings,"material.version",0) != 3) return HENKA_ERROR_ASSET_SOURCE;
+        sandbox3d_tile image;
+        result = sandbox3d_tile_read_index(&image,settings,SIZE_MAX);
+        if (result == HENKA_SUCCESS) result = sandbox3d_paint_texture(engine,&image,path,&texture);
+    }
+    else if (strncmp(path, "runtime/native-authoring/", 25U) == 0)
     {
         /* Native material sidecars retain the recipe identity, not pixels.
          * Recreate each supported runtime-authored texture with the same
@@ -4392,7 +4417,10 @@ static henka_result sandbox3d_load_native_authoring_material(
         }
     }
     version = result == HENKA_SUCCESS ? henka_settings_get_int(settings, "material.version", 0) : 0;
-    if (result == HENKA_SUCCESS && (version < 1 || version > 2))
+    if (result == HENKA_SUCCESS && version == 3 &&
+        !sandbox3d_is_paint_path(henka_settings_get_string(settings,"texture.base_color.path",NULL)))
+        result = HENKA_ERROR_ASSET_SOURCE;
+    if (result == HENKA_SUCCESS && (version < 1 || version > 3))
     {
         result = HENKA_ERROR_UNKNOWN;
     }
@@ -4439,6 +4467,7 @@ static henka_result sandbox3d_load_native_authoring_material(
     normal_path = result == HENKA_SUCCESS
         ? henka_settings_get_string(settings, "texture.normal.path", "")
         : "";
+    if (result == HENKA_SUCCESS && sandbox3d_is_paint_path(normal_path)) result = HENKA_ERROR_ASSET_SOURCE;
     if (result == HENKA_SUCCESS && normal_path != NULL && normal_path[0] != '\0')
     {
         result = strncmp(normal_path, "runtime/native-authoring/", 25U) == 0

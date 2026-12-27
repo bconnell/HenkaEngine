@@ -217,6 +217,8 @@ typedef struct henka_asset_shader_entry
 
 typedef struct henka_asset_texture_entry
 {
+    void* runtime_recipe;
+    size_t runtime_recipe_size;
     char* key;
     char* source_path;
     char* display_name;

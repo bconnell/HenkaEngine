@@ -275,6 +275,15 @@ henka_result henka_assets_adopt_runtime_texture(
     const char* identity,
     henka_texture* texture,
     henka_texture** out_texture);
+/* As above, with a manager-owned immutable copy of the caller's reconstruction
+ * data. Borrowed recipe bytes remain valid for the lifetime of the manager.
+ * The engine does not interpret these bytes as code or a filesystem path. */
+henka_result henka_assets_adopt_runtime_texture_with_recipe(
+    henka_asset_manager* manager, const char* identity, henka_texture* texture,
+    const void* recipe, size_t bytes, henka_texture** out_texture);
+henka_result henka_assets_get_runtime_texture_recipe(
+    const henka_asset_manager* manager, const henka_texture* texture,
+    const void** recipe, size_t* bytes);
 /* A zero budget disables the limit. New loads and replacements that would
  * exceed a non-zero budget are rejected until the caller trims residency. */
 henka_result henka_assets_set_texture_residency_budget(

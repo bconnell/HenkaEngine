@@ -406,3 +406,5 @@ Retriangulate and Recover Quads use the existing modifier, recipe and face loop 
 ### Layered paint
 
 The indexed tile now supports ordered overlays, visibility, per-layer editing, reversible structural changes and version 4 storage. Older flat projects still read. Native checks cover failed allocation, malformed layer data, retained hidden pixels and scene reopen. Graphical interaction and exported composite parity require hosted validation. Continuous alpha, arbitrary resolution and projection remain separate.
+
+Native UV Apply Color snapshots the visible composite into a manager owned base color texture on an owned material. The material recipe persists separately from working layers. Cloud tests cover RGBA row orientation, independent settings keys, immutable recipe capture and nine failed allocation boundaries. Actual GPU sampling, material history and full editor reopen remain acceptance gates.

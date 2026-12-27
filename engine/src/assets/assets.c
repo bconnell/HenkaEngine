@@ -1411,6 +1411,7 @@ void henka_asset_manager_destroy(
             henka_texture_destroy_owned(
                 manager->texture_entries[index].texture);
         }
+        henka_free(manager->texture_entries[index].runtime_recipe);
         henka_free(manager->texture_entries[index].key);
         henka_free(manager->texture_entries[index].source_path);
         henka_free(manager->texture_entries[index].display_name);
@@ -2327,6 +2328,7 @@ henka_result henka_assets_load_texture_with_descriptor(
         }
     }
 
+    manager->texture_entries[manager->texture_count] = (henka_asset_texture_entry){0};
     texture->asset_manager_owned = true;
     texture->fallback_alias = fallback_active;
     manager->texture_entries[
@@ -2538,6 +2540,7 @@ henka_result henka_assets_adopt_runtime_texture(
         }
     }
 
+    manager->texture_entries[manager->texture_count] = (henka_asset_texture_entry){0};
     texture->asset_manager_owned = true;
     texture->fallback_alias = false;
     manager->texture_entries[manager->texture_count].key = key;
@@ -2568,6 +2571,47 @@ henka_result henka_assets_adopt_runtime_texture(
     }
     *out_texture = texture;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_adopt_runtime_texture_with_recipe(
+    henka_asset_manager* manager, const char* identity, henka_texture* texture,
+    const void* recipe, size_t bytes, henka_texture** out_texture)
+{
+    if (out_texture) *out_texture = NULL;
+    if (!manager || !identity || !texture || !recipe || !bytes || !out_texture)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    void* owned = henka_malloc(bytes);
+    if (!owned) return HENKA_ERROR_OUT_OF_MEMORY;
+    memcpy(owned,recipe,bytes);
+    const size_t index = manager->texture_count;
+    const henka_result result = henka_assets_adopt_runtime_texture(manager,identity,texture,out_texture);
+    if (result != HENKA_SUCCESS)
+    {
+        henka_free(owned);
+        return result;
+    }
+    manager->texture_entries[index].runtime_recipe = owned;
+    manager->texture_entries[index].runtime_recipe_size = bytes;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_get_runtime_texture_recipe(
+    const henka_asset_manager* manager, const henka_texture* texture,
+    const void** recipe, size_t* bytes)
+{
+    if (recipe) *recipe = NULL;
+    if (bytes) *bytes = 0;
+    if (!manager || !texture || !recipe || !bytes) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < manager->texture_count; ++i)
+    {
+        const henka_asset_texture_entry* entry = &manager->texture_entries[i];
+        if (entry->texture != texture) continue;
+        if (!entry->runtime_recipe) return HENKA_ERROR_INVALID_STATE;
+        *recipe = entry->runtime_recipe;
+        *bytes = entry->runtime_recipe_size;
+        return HENKA_SUCCESS;
+    }
+    return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
 henka_result henka_assets_set_texture_residency_budget(
@@ -4012,6 +4056,7 @@ static henka_result henka_assets_load_embedded_texture(
             return result;
         }
     }
+    manager->texture_entries[manager->texture_count] = (henka_asset_texture_entry){0};
     texture->asset_manager_owned = true;
     texture->fallback_alias = fallback;
     manager->texture_entries[manager->texture_count].key = key;

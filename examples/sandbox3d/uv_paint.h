@@ -323,7 +323,8 @@ static inline henka_result sandbox3d_tile_write_index(const sandbox3d_tile* imag
     for (unsigned y=0;y<SANDBOX3D_TILE;++y)
     {
         char key[64],row[SANDBOX3D_TILE+1];
-        if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
+        if (layer == SIZE_MAX) (void)snprintf(key,sizeof(key),"material.paint64.row%u",y);
+        else if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
         else (void)snprintf(key,sizeof(key),"paint64.row%u",y);
         for (unsigned x=0;x<SANDBOX3D_TILE;++x)
         {
@@ -344,7 +345,8 @@ static inline henka_result sandbox3d_tile_read_index(sandbox3d_tile* image,const
     for (unsigned y=0;y<SANDBOX3D_TILE;++y)
     {
         char key[64];
-        if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
+        if (layer == SIZE_MAX) (void)snprintf(key,sizeof(key),"material.paint64.row%u",y);
+        else if (layer) (void)snprintf(key,sizeof(key),"paint64.layer%zu.row%u",layer,y);
         else (void)snprintf(key,sizeof(key),"paint64.row%u",y);
         const char* row=henka_settings_get_string(settings,key,NULL);
         if (!row || strlen(row)!=SANDBOX3D_TILE) return HENKA_ERROR_ASSET_SOURCE;
@@ -442,21 +444,38 @@ static inline henka_result sandbox3d_paint_read(sandbox3d_paint* paint, const he
     return r;
 }
 
-static inline henka_result sandbox3d_tile_export(const sandbox3d_tile* image,const char* path)
+#define SANDBOX3D_PAINT_PREFIX "runtime/native-authoring/paint64-v1/"
+
+static inline void sandbox3d_paint_identity(const sandbox3d_tile* tile, char* key, size_t size)
 {
-    if (!sandbox3d_tile_valid(image)) return HENKA_ERROR_INVALID_ARGUMENT;
-    unsigned char rgba[SANDBOX3D_TILE*SANDBOX3D_TILE*4];
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t y = 0; y < SANDBOX3D_TILE; ++y)
+        for (size_t x = 0; x < SANDBOX3D_TILE; ++x)
+            hash = (hash ^ tile->pixel[y][x]) * UINT64_C(1099511628211);
+    (void)snprintf(key,size,SANDBOX3D_PAINT_PREFIX "%016llx",(unsigned long long)hash);
+}
+
+/* Atlas rows and TGA start at the top. The UV origin is bottom left. */
+static inline void sandbox3d_tile_rgba(const sandbox3d_tile* image,bool bottom_first,unsigned char* rgba)
+{
     size_t n=0;
     for (size_t y=0;y<SANDBOX3D_TILE;++y)
     for (size_t x=0;x<SANDBOX3D_TILE;++x)
     {
-        const unsigned index=image->pixel[y][x];
+        const unsigned index=image->pixel[bottom_first ? SANDBOX3D_TILE-1-y : y][x];
         const uint32_t color=sandbox3d_ink(index);
         rgba[n++]=(unsigned char)(color>>16);
         rgba[n++]=(unsigned char)(color>>8);
         rgba[n++]=(unsigned char)color;
         rgba[n++]=(unsigned char)(index?255:0);
     }
+}
+
+static inline henka_result sandbox3d_tile_export(const sandbox3d_tile* image,const char* path)
+{
+    if (!sandbox3d_tile_valid(image)) return HENKA_ERROR_INVALID_ARGUMENT;
+    unsigned char rgba[SANDBOX3D_TILE*SANDBOX3D_TILE*4];
+    sandbox3d_tile_rgba(image,false,rgba);
     return henka_authoring_save_tga(path,rgba,sizeof(rgba),SANDBOX3D_TILE,SANDBOX3D_TILE);
 }
 #endif

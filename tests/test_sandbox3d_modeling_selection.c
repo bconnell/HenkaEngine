@@ -283,6 +283,16 @@ void henka_test_sandbox3d_modeling_selection(void)
     HENKA_TEST_ASSERT(henka_settings_create(&settings)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_tile_write(&tile.image,settings)==HENKA_SUCCESS);
     sandbox3d_tile loaded={0};
+    sandbox3d_tile snapshot={0};
+    snapshot.pixel[SANDBOX3D_TILE-1][0]=2;
+    unsigned char pixels[SANDBOX3D_TILE*SANDBOX3D_TILE*4];
+    sandbox3d_tile_rgba(&snapshot,true,pixels);
+    HENKA_TEST_ASSERT(pixels[3]==255);
+    sandbox3d_tile_rgba(&snapshot,false,pixels);
+    HENKA_TEST_ASSERT(pixels[3]==0);
+    HENKA_TEST_ASSERT(sandbox3d_tile_write_index(&snapshot,settings,SIZE_MAX)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_tile_read_index(&loaded,settings,SIZE_MAX)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&loaded,&snapshot,sizeof(snapshot))==0);
     HENKA_TEST_ASSERT(sandbox3d_tile_read(&loaded,settings)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(memcmp(&loaded,&tile.image,sizeof(loaded))==0);
     HENKA_TEST_ASSERT(henka_settings_set_string(settings,"paint64.row63","bad")==HENKA_SUCCESS);
