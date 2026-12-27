@@ -51,6 +51,7 @@ struct sandbox3d_game_authoring
     henka_scene* scene;
     henka_scene_document* document;
     henka_scene_document* saved_document;
+    float editor_camera_aspect_fallback;
     sandbox3d_scene_document_bridge* bridge;
     henka_physics_world* play_world;
     henka_script_state_store* script_state_store;
@@ -4544,6 +4545,18 @@ bool sandbox3d_game_authoring_has_authored_camera(const sandbox3d_game_authoring
     return authoring && authoring->document && henka_scene_document_has_camera(authoring->document);
 }
 
+henka_result sandbox3d_game_authoring_set_editor_camera_aspect_fallback(
+    sandbox3d_game_authoring* authoring, float full_frame_aspect)
+{
+    if (authoring == NULL || !isfinite(full_frame_aspect) || full_frame_aspect <= 0.0f ||
+        sandbox3d_game_authoring_is_play_locked(authoring))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    authoring->editor_camera_aspect_fallback = full_frame_aspect;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_game_authoring_get_scene_name(
     const sandbox3d_game_authoring* authoring,
     char* out_name,
@@ -6214,8 +6227,19 @@ static henka_result sandbox3d_game_authoring_build_document_candidate(
     }
     if (result == HENKA_SUCCESS && has_current_camera)
     {
-        result = henka_scene_document_set_camera(
-            candidate_document, &current_camera);
+        if (authoring->editor_camera_aspect_fallback > 0.0f)
+        {
+            henka_camera authored_camera;
+            float aspect = authoring->editor_camera_aspect_fallback;
+            if (henka_scene_document_has_camera(candidate_document))
+            {
+                result = henka_scene_document_get_camera(candidate_document, &authored_camera);
+                if (result == HENKA_SUCCESS) aspect = authored_camera.aspect_ratio;
+            }
+            if (result == HENKA_SUCCESS) current_camera.aspect_ratio = aspect;
+        }
+        if (result == HENKA_SUCCESS)
+            result = henka_scene_document_set_camera(candidate_document, &current_camera);
     }
     if (result == HENKA_SUCCESS)
     {

@@ -104,6 +104,39 @@ int main(void)
         goto cleanup;
     }
 
+    /* The editor's transient dock width must never replace an authored
+     * output aspect. Real pose changes still persist, and a layout-only
+     * change does not mark the scene dirty. */
+    {
+        bool dirty = true;
+        henka_camera viewport_camera = authored_camera;
+        if (sandbox3d_game_authoring_set_editor_camera_aspect_fallback(
+                authoring, 16.0f / 9.0f) != HENKA_SUCCESS)
+        {
+            fprintf(stderr, "editor camera policy setup failed\n");
+            goto cleanup;
+        }
+        viewport_camera.aspect_ratio = 520.0f / 604.0f;
+        if (henka_scene_set_camera(scene, &viewport_camera) != HENKA_SUCCESS ||
+            sandbox3d_game_authoring_has_unsaved_changes(authoring, &dirty) != HENKA_SUCCESS || dirty)
+        {
+            fprintf(stderr, "editor viewport-only change dirtied authored camera\n");
+            goto cleanup;
+        }
+        viewport_camera.position.x += 2.0f;
+        authored_camera.position.x += 2.0f;
+        if (henka_scene_set_camera(scene, &viewport_camera) != HENKA_SUCCESS ||
+            sandbox3d_game_authoring_has_unsaved_changes(authoring, &dirty) != HENKA_SUCCESS || !dirty ||
+            sandbox3d_game_authoring_save(authoring, "build/test_tmp") != HENKA_SUCCESS ||
+            sandbox3d_game_authoring_load(authoring, "build/test_tmp") != HENKA_SUCCESS ||
+            henka_scene_get_camera(scene, &loaded_camera) != HENKA_SUCCESS ||
+            !test_camera_matches(&loaded_camera, &authored_camera))
+        {
+            fprintf(stderr, "editor save did not preserve authored aspect and actual pose\n");
+            goto cleanup;
+        }
+    }
+
     if (henka_scene_document_create(&replacement) != HENKA_SUCCESS ||
         henka_scene_document_add_object(replacement, &object, &replacement_id) != HENKA_SUCCESS ||
         henka_scene_document_save_file(replacement, "build/test_tmp", relative_path) != HENKA_SUCCESS)
@@ -124,6 +157,23 @@ int main(void)
     }
     henka_scene_document_destroy(replacement);
     replacement = NULL;
+
+    /* A legacy scene has no authored aspect. The first save uses the full
+     * frame fallback, not the current docked viewport ratio. */
+    if (sandbox3d_game_authoring_set_editor_camera_aspect_fallback(authoring, NAN) == HENKA_SUCCESS ||
+        sandbox3d_game_authoring_save(authoring, "build/test_tmp") != HENKA_SUCCESS ||
+        sandbox3d_game_authoring_load(authoring, "build/test_tmp") != HENKA_SUCCESS ||
+        henka_scene_get_camera(scene, &loaded_camera) != HENKA_SUCCESS)
+    {
+        fprintf(stderr, "editor legacy camera save failed\n");
+        goto cleanup;
+    }
+    runtime_camera.aspect_ratio = 16.0f / 9.0f;
+    if (!test_camera_matches(&loaded_camera, &runtime_camera))
+    {
+        fprintf(stderr, "editor legacy camera did not use full-frame fallback\n");
+        goto cleanup;
+    }
 
     if (!test_write_invalid_document(
             "build/test_tmp/game_authoring_camera.hscene"))
