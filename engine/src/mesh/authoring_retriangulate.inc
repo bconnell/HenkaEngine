@@ -112,11 +112,16 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
         const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(mesh,id);
         if (edge->hard || edge->seam || !retopo_pair(mesh,edge,keys,count,gain,&triangles[used])) continue;
         /* Avoid duplicate new diagonals even on overlapping charts. */
-        size_t left, right;
+        size_t left = SIZE_MAX, right = SIZE_MAX;
         r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[0],&left);
-        if (r == HENKA_SUCCESS)
-            r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[2],&right);
         if (r != HENKA_SUCCESS) break;
+        r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[2],&right);
+        if (r != HENKA_SUCCESS) break;
+        if (left >= a.d.max_vertices || right >= a.d.max_vertices)
+        {
+            r = HENKA_ERROR_INVALID_ARGUMENT;
+            break;
+        }
         if (a.vertices[left].diagonal_endpoint || a.vertices[right].diagonal_endpoint) continue;
         a.vertices[left].diagonal_endpoint = a.vertices[right].diagonal_endpoint = true;
         for (size_t k = 0; k < 2; ++k)

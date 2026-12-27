@@ -623,17 +623,29 @@ static bool test_refine_shared_seam(void)
 
 static bool test_retriangulate(void)
 {
+    for (int sparse = 0; sparse < 2; ++sparse)
     for (int barrier = 0; barrier < 9; ++barrier)
     {
         henka_authoring_mesh *mesh = NULL, *out = NULL;
-        const henka_authoring_mesh_desc d = {4,5,2,3};
+        const henka_authoring_mesh_desc d = {sparse ? 5U : 4U,5,2,3};
         CHECK(henka_authoring_mesh_create(&d,&mesh)==HENKA_SUCCESS);
+        henka_authoring_vertex_id tombstone = 0;
+        if (sparse)
+            CHECK(henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,0,4},
+                (henka_vec2){0,0},0,&tombstone)==HENKA_SUCCESS);
         henka_vec3 p[]={{0,0,0},{2,0,0},{2,2,0},{0,1,0}};
         if (barrier == 6) p[3].z = 0.25f;
         if (barrier == 8) p[3].y = 2;
         henka_authoring_vertex_id v[4];
         for (size_t i=0;i<4;++i)
             CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+        if (sparse)
+        {
+            CHECK(henka_authoring_mesh_remove_vertex(mesh,tombstone)==HENKA_SUCCESS);
+            size_t last_slot = SIZE_MAX;
+            CHECK(henka_authoring_mesh_get_vertex_slot(mesh,v[3],&last_slot)==HENKA_SUCCESS);
+            CHECK(last_slot==4U);
+        }
         henka_authoring_face_id ids[2];
         const uint32_t first[]={v[0],v[1],v[2]}, second[]={v[0],v[2],v[3]};
         CHECK(henka_authoring_mesh_add_face(mesh,first,3,7,true,&ids[0])==HENKA_SUCCESS);
