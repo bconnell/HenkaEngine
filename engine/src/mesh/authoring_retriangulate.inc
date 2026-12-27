@@ -172,19 +172,6 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
         if (r != HENKA_SUCCESS) break;
         const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(mesh,id);
         if (edge->hard || edge->seam || !retopo_pair(mesh,edge,keys,count,gain,tolerance,&triangles[used])) continue;
-        /* Avoid duplicate new diagonals even on overlapping charts. */
-        size_t left = SIZE_MAX, right = SIZE_MAX;
-        r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[0],&left);
-        if (r != HENKA_SUCCESS) break;
-        r = henka_authoring_mesh_get_vertex_slot(mesh,triangles[used].vertices[2],&right);
-        if (r != HENKA_SUCCESS) break;
-        if (left >= a.d.max_vertices || right >= a.d.max_vertices)
-        {
-            r = HENKA_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        if (a.vertices[left].diagonal_endpoint || a.vertices[right].diagonal_endpoint) continue;
-        a.vertices[left].diagonal_endpoint = a.vertices[right].diagonal_endpoint = true;
         for (size_t k = 0; k < 2; ++k)
         {
             const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh,edge->faces[k]);
@@ -195,7 +182,33 @@ static henka_result surface_retriangulate(henka_authoring_mesh* mesh, float gain
         }
     }
     if (r == HENKA_SUCCESS && used)
-        r = henka_authoring_mesh_apply_face_loop_updates_internal(mesh,updates,used);
+    {
+        /* One proposal per source edge at most. Reuse the edge index
+         * after all existing-edge queries have finished. Only identical
+         * unordered pairs conflict, not distinct spokes in a vertex fan.
+         * Keep the first proposal in traversal order for each pair. */
+        const size_t proposals=used/2;
+        for (size_t i=0;i<proposals;++i)
+            keys[i]=retopo_key(triangles[2*i].vertices[0],triangles[2*i].vertices[2]);
+        qsort(keys,proposals,sizeof(*keys),retopo_compare);
+        size_t unique=0;
+        for (size_t i=0;i<proposals;++i)
+            if (!unique || keys[i]!=keys[unique-1]) keys[unique++]=keys[i];
+        size_t accepted=0;
+        for (size_t i=0;i<used;i+=2)
+        {
+            const uint64_t key=retopo_key(triangles[i].vertices[0],triangles[i].vertices[2]);
+            const uint64_t* match=bsearch(&key,keys,unique,sizeof(key),retopo_compare);
+            if (!match) { r=HENKA_ERROR_INVALID_STATE; break; }
+            const size_t slot=(size_t)(match-keys);
+            if (a.faces[slot].diagonal_claimed) continue;
+            a.faces[slot].diagonal_claimed=true;
+            updates[accepted++]=updates[i];
+            updates[accepted++]=updates[i+1];
+        }
+        if (r==HENKA_SUCCESS)
+            r=henka_authoring_mesh_apply_face_loop_updates_internal(mesh,updates,accepted);
+    }
     henka_free(updates);
     henka_free(triangles);
     henka_free(keys);

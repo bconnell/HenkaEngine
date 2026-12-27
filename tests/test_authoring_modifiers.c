@@ -738,8 +738,80 @@ static bool test_retriangulate(void)
     return true;
 }
 
+/* Adjacent trapezoids share the vertical edge 1-2. Both better
+ * diagonals start at 1, but end at different outer vertices. */
+static bool test_retopology_fan(void)
+{
+    const henka_authoring_mesh_desc desc={6,9,4,3};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 p[]={{0,0,0},{2,0,0},{2,2,0},{0,1,0},{4,0,0},{4,1,0}};
+    henka_authoring_vertex_id v[6];
+    for (size_t i=0;i<6;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+    const uint32_t loops[][3]={{v[0],v[1],v[2]},{v[0],v[2],v[3]},
+        {v[4],v[2],v[1]},{v[4],v[5],v[2]}};
+    henka_authoring_face_id ids[4];
+    for (size_t i=0;i<4;++i)
+        CHECK(henka_authoring_mesh_add_face(mesh,loops[i],3,(uint32_t)(i/2),true,&ids[i])==HENKA_SUCCESS);
+    const uint32_t left=henka_authoring_mesh_get_face(mesh,ids[0])->edges[2];
+    const uint32_t right=henka_authoring_mesh_get_face(mesh,ids[2])->edges[0];
+    for (int curved=0;curved<2;++curved)
+    {
+        henka_authoring_mesh* out=NULL;
+        const henka_authoring_modifier op={.enabled=true,.amount=curved?0.01f:0,
+            .type=curved?HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY:HENKA_AUTHORING_MODIFIER_RETRIANGULATE};
+        CHECK(henka_authoring_modifier_stack_evaluate(mesh,&op,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(check_surface(out,6,9,4,6));
+        CHECK(!henka_authoring_mesh_get_edge(out,left));
+        CHECK(!henka_authoring_mesh_get_edge(out,right));
+        CHECK(henka_authoring_mesh_get_edge(mesh,left) && henka_authoring_mesh_get_edge(mesh,right));
+        henka_authoring_mesh_destroy(out);
+    }
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
+/* The opposite patches of this closed fan both propose the same pole
+ * pair. The side patches have separate materials and must remain intact. */
+static bool test_retopology_duplicate_diagonal(void)
+{
+    const henka_authoring_mesh_desc desc={6,12,8,3};
+    henka_authoring_mesh* mesh=NULL;
+    CHECK(henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 p[]={{0,0,0},{2,0,0},{2,2,0},{0,1,0},{0,0,0.1f},{2,2,-0.1f}};
+    henka_authoring_vertex_id v[6];
+    for (size_t i=0;i<6;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+    const uint32_t ring[]={v[0],v[2],v[4],v[5]};
+    henka_authoring_face_id ids[8];
+    for (size_t i=0;i<4;++i)
+    {
+        const uint32_t a=ring[i],b=ring[(i+1)%4];
+        const uint32_t top[]={a,v[1],b},bottom[]={a,b,v[3]};
+        CHECK(henka_authoring_mesh_add_face(mesh,top,3,(uint32_t)i,true,&ids[2*i])==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_add_face(mesh,bottom,3,(uint32_t)(i+i%2*4),true,&ids[2*i+1])==HENKA_SUCCESS);
+    }
+    const uint32_t first=henka_authoring_mesh_get_face(mesh,ids[0])->edges[2];
+    const uint32_t other=henka_authoring_mesh_get_face(mesh,ids[4])->edges[2];
+    const henka_authoring_modifier op={.enabled=true,.amount=0.2f,
+        .type=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY};
+    for (int protect=0;protect<2;++protect)
+    {
+        if (protect) CHECK(henka_authoring_mesh_set_edge_seam(mesh,first,true)==HENKA_SUCCESS);
+        henka_authoring_mesh* out=NULL;
+        CHECK(henka_authoring_modifier_stack_evaluate(mesh,&op,1,&out,NULL)==HENKA_SUCCESS);
+        CHECK(check_surface(out,6,12,8,0));
+        CHECK((henka_authoring_mesh_get_edge(out,first)!=NULL)==(protect!=0));
+        CHECK((henka_authoring_mesh_get_edge(out,other)!=NULL)==(protect==0));
+        henka_authoring_mesh_destroy(out);
+    }
+    henka_authoring_mesh_destroy(mesh);
+    return true;
+}
+
 int main(void)
 {
-    return test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
+    return test_retopology_duplicate_diagonal() && test_retopology_fan() && test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

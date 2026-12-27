@@ -497,3 +497,7 @@ The atlas and surface projection share a clipped disk rasterizer. GCC C17 strict
 ### Indexed layer orientation
 
 Strict GCC C17 syntax and focused ASan/UBSan modeling selection passed with zero tracked live allocations. Tests cover exact clockwise coordinates, inverse rotation after settings reload, both reflections, hidden layers, independent base pixels and retained redo after allocation failure. The Windows sequence now compares the applied texture and source mesh during rotation. Its result remains pending.
+
+### Retopology fan correction
+
+The adjacent trapezoid regression reproduced a missing right diagonal replacement. Planar and curved passes now accept separate spokes sharing one endpoint. A closed fan test confirms that only one identical pole pair is created, and protecting the first candidate admits the second. GCC strict optimized modifier, topology, quad recovery (25 rollback boundaries), sculpt and automatic UV tests passed. The ASan/UBSan modifier suite passed. Full guided retopology, performance on dense scenes and Windows acceptance remain open.
