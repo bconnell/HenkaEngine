@@ -17,6 +17,7 @@
 #include <henka/model.h>
 #include <henka/physics.h>
 #include <henka/scene.h>
+#include <henka/scene_document.h>
 
 #include "uv_paint.h"
 typedef struct sandbox3d_authoring_object sandbox3d_authoring_object;
@@ -135,6 +136,24 @@ const henka_authoring_mesh* sandbox3d_authoring_object_get_display_mesh(const sa
  * after a successful transactional authoring publication or reload. */
 uint64_t sandbox3d_authoring_object_get_geometry_revision(
     const sandbox3d_authoring_object* object);
+/* Native geometry scene checkpoint. A NULL output mesh means the exact
+ * committed revision is already referenced by this document source. Rich
+ * authoring state not representable by HAMS alone fails closed. */
+henka_result sandbox3d_authoring_object_get_scene_geometry(
+    const sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object,
+    const henka_authoring_mesh** out_mesh);
+void sandbox3d_authoring_object_mark_scene_geometry_saved(
+    sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object);
+/* Recreates the editable owner from the committed HAMS source in an isolated
+ * scene candidate. Rendering/ownership publication is transactional; failure
+ * does not replace the existing entity mesh. */
+henka_result sandbox3d_authoring_object_restore_scene_geometry(
+    henka_engine* engine, henka_scene* scene, henka_entity entity,
+    const char* project_root,const henka_scene_document_object* document_object,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
+
 #if defined(HENKA_SANDBOX3D_TEST_SEAM)
 /* Test-only seam for deterministic revision-exhaustion coverage. */
 henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(

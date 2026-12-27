@@ -48,6 +48,10 @@ henka_result sandbox3d_project_path_remove_file_if_identity_matches(
 henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
     const char* project_root,
     const char* relative_path);
+/* Save As may create missing parent directories, but never through an
+ * existing symlink/reparse component. Recheck all ancestors after creation. */
+henka_result sandbox3d_project_path_prepare_parent_directory(
+    const char* project_root,const char* relative_path);
 
 /* Moves a regular file without replacing an existing destination. */
 henka_result sandbox3d_project_path_move_no_replace(

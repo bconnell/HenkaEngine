@@ -946,6 +946,14 @@ henka_result sandbox3d_game_authoring_set_startup_scene(
     return result;
 }
 
+henka_result sandbox3d_game_authoring_peek_startup_scene(
+    const sandbox3d_game_authoring* authoring,const char* project_root,
+    char* out_relative_path,size_t out_capacity)
+{
+    return sandbox3d_game_authoring_get_startup_scene_path(authoring,project_root,
+        out_relative_path,out_capacity,true);
+}
+
 henka_result sandbox3d_game_authoring_get_startup_scene(
     const sandbox3d_game_authoring* authoring,
     char* out_relative_path,
@@ -6180,12 +6188,15 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     const char* project_root,
     const char* relative_path,
     bool allow_scene_replace,
-    bool update_startup_scene)
+    bool update_startup_scene,
+    const sandbox3d_project_native_geometry* native_sources,
+    size_t native_source_count)
 {
     henka_scene_document* candidate_document = NULL;
     henka_scene_document* candidate_saved_document = NULL;
     henka_scene_document* previous_saved_document;
     henka_settings* candidate_manifest = NULL;
+    sandbox3d_project_native_geometry_stage* native_stage = NULL;
     size_t relative_path_length;
     size_t project_root_length;
     char selected_relative_path[
@@ -6199,6 +6210,7 @@ static henka_result sandbox3d_game_authoring_save_to_path(
 
     if (authoring == NULL || project_root == NULL || project_root[0] == '\0' ||
         relative_path == NULL || relative_path[0] == '\0' ||
+        (native_source_count != 0U && native_sources == NULL) ||
         sandbox3d_game_authoring_is_play_locked(authoring) ||
         strlen(project_root) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
     {
@@ -6217,6 +6229,17 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     if (result != HENKA_SUCCESS)
     {
         goto cleanup;
+    }
+    if (native_source_count != 0U)
+    {
+        henka_scene_document* prepared = NULL;
+        result = sandbox3d_project_prepare_native_geometry(candidate_document,
+            project_root, selected_relative_path,
+            SANDBOX3D_GAME_AUTHORING_PROJECT_MANIFEST_PATH,
+            native_sources, native_source_count, &prepared, &native_stage);
+        if (result != HENKA_SUCCESS) goto cleanup;
+        henka_scene_document_destroy(candidate_document);
+        candidate_document = prepared;
     }
     result = sandbox3d_game_authoring_create_document_snapshot(
         candidate_document,
@@ -6275,13 +6298,14 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     }
     if (result == HENKA_SUCCESS)
     {
-        result = sandbox3d_project_save_transaction(
-            authoring->document,
-            candidate_manifest,
-            project_root,
-            selected_relative_path,
-            SANDBOX3D_GAME_AUTHORING_PROJECT_MANIFEST_PATH,
-            allow_scene_replace);
+        if (native_stage != NULL)
+            result = sandbox3d_project_publish_native_geometry(native_stage,
+                authoring->document, candidate_manifest, allow_scene_replace);
+        else
+            result = sandbox3d_project_save_transaction(
+                authoring->document, candidate_manifest, project_root,
+                selected_relative_path,
+                SANDBOX3D_GAME_AUTHORING_PROJECT_MANIFEST_PATH, allow_scene_replace);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -6319,6 +6343,7 @@ cleanup:
             result = rollback_result;
         }
     }
+    sandbox3d_project_destroy_native_geometry_stage(native_stage);
     henka_scene_document_destroy(candidate_saved_document);
     henka_scene_document_destroy(candidate_document);
     henka_settings_destroy(candidate_manifest);
@@ -6373,7 +6398,7 @@ henka_result sandbox3d_game_authoring_save(
         project_root,
         authoring == NULL ? NULL : authoring->relative_path,
         true,
-        false);
+        false, NULL, 0U);
 }
 
 henka_result sandbox3d_game_authoring_save_as(
@@ -6386,9 +6411,24 @@ henka_result sandbox3d_game_authoring_save_as(
         project_root,
         relative_path,
         false,
-        true);
+        true, NULL, 0U);
 }
 
+henka_result sandbox3d_game_authoring_save_native_geometry(
+    sandbox3d_game_authoring* authoring, const char* project_root,
+    const sandbox3d_project_native_geometry* sources, size_t source_count)
+{
+    return sandbox3d_game_authoring_save_to_path(authoring,project_root,
+        authoring ? authoring->relative_path : NULL,true,false,sources,source_count);
+}
+
+henka_result sandbox3d_game_authoring_save_as_native_geometry(
+    sandbox3d_game_authoring* authoring, const char* project_root, const char* relative_path,
+    const sandbox3d_project_native_geometry* sources, size_t source_count)
+{
+    return sandbox3d_game_authoring_save_to_path(authoring,project_root,relative_path,
+        false,true,sources,source_count);
+}
 
 static henka_result sandbox3d_game_authoring_load_relative_path(
     sandbox3d_game_authoring* authoring,

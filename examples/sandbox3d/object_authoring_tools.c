@@ -43,6 +43,9 @@ struct sandbox3d_authoring_object
     size_t history_steps;
     henka_mesh* render_mesh;
     uint64_t geometry_revision;
+    uint64_t scene_saved_geometry_revision;
+    henka_scene_document_id scene_saved_geometry_id;
+    char scene_saved_geometry_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     henka_mesh* previous_scene_mesh;
     bool had_previous_bounds;
     henka_bounds previous_bounds;
@@ -2718,6 +2721,76 @@ uint64_t sandbox3d_authoring_object_get_geometry_revision(
 {
     return object == NULL ? 0U : object->geometry_revision;
 }
+
+henka_result sandbox3d_authoring_object_get_scene_geometry(
+    const sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object,
+    const henka_authoring_mesh** out_mesh)
+{
+    if (!out_mesh) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_mesh=NULL;
+    if (!object || !document_object || !object->mesh || !document_object->id)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    /* A scene geometry checkpoint cannot claim to persist these separate
+     * authoring owners. Never replace them with a baked/flattened substitute. */
+    if (object->preview_active || object->preview_is_skin || object->modifier_recipe.count ||
+        object->paint.extra || object->paint.base_hidden || object->rig.count || object->skin_binding)
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t y=0;y<SANDBOX3D_TILE;++y)
+        for (size_t x=0;x<SANDBOX3D_TILE;++x)
+            if (object->paint.image.pixel[y][x]) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0;i<object->animation_slot_count;++i)
+        if (object->animation_clips[i]) return HENKA_ERROR_INVALID_STATE;
+    if (document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
+        document_object->id==object->scene_saved_geometry_id &&
+        object->geometry_revision==object->scene_saved_geometry_revision &&
+        strcmp(document_object->source.path,object->scene_saved_geometry_path)==0)
+        return HENKA_SUCCESS;
+    *out_mesh=object->mesh;
+    return HENKA_SUCCESS;
+}
+
+void sandbox3d_authoring_object_mark_scene_geometry_saved(
+    sandbox3d_authoring_object* object,
+    const henka_scene_document_object* document_object)
+{
+    if (!object || !document_object || !document_object->id ||
+        document_object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+        !document_object->source.path[0]) return;
+    object->scene_saved_geometry_id=document_object->id;
+    object->scene_saved_geometry_revision=object->geometry_revision;
+    memcpy(object->scene_saved_geometry_path,document_object->source.path,
+        sizeof(object->scene_saved_geometry_path));
+}
+
+henka_result sandbox3d_authoring_object_restore_scene_geometry(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,
+    const char* project_root,const henka_scene_document_object* document_object,
+    size_t history_steps,sandbox3d_authoring_object** out_object)
+{
+    if (!out_object || *out_object || !engine || !scene || !project_root ||
+        !document_object || !document_object->id ||
+        document_object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char* path=NULL;
+    henka_authoring_mesh* source=NULL;
+    henka_result r=sandbox3d_project_path_validate_no_reparse_ancestors(project_root,document_object->source.path);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(project_root,document_object->source.path,&path);
+    if (r==HENKA_SUCCESS)
+    {
+        bool exists=false,regular=false;
+        r=sandbox3d_project_path_get_file_state(path,&exists,&regular);
+        if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
+    }
+    if (r==HENKA_SUCCESS) r=henka_authoring_mesh_load_file_new(path,&source);
+    henka_free(path);
+    if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(source); return r;}
+    r=sandbox3d_authoring_object_create_from_owned_mesh(engine,scene,entity,source,history_steps,out_object);
+    if (r==HENKA_SUCCESS) sandbox3d_authoring_object_mark_scene_geometry_saved(*out_object,document_object);
+    return r;
+}
+
+
 
 #if defined(HENKA_SANDBOX3D_TEST_SEAM)
 henka_result sandbox3d_authoring_object_force_geometry_revision_for_testing(

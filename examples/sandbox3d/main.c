@@ -937,6 +937,7 @@ typedef struct sandbox3d_state
     char scene_transition_target_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     bool scene_transition_save_as_active;
     bool scene_transition_scene_dirty;
+    char native_startup_scene_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     bool scene_transition_script_dirty;
     bool scene_transition_transform_dirty;
     henka_entity scene_transition_transform_entity;
@@ -5994,6 +5995,9 @@ static henka_result sandbox3d_replace_scene_document(
     henka_physics_world* candidate_physics = NULL;
     sandbox3d_game_authoring* candidate_authoring = NULL;
     sandbox3d_state* candidate_gizmo_state = NULL;
+    sandbox3d_authoring_object* candidate_native_objects[SANDBOX3D_MAX_AUTHORING_OBJECTS]={0};
+    sandbox3d_authoring_physics_binding candidate_native_bindings[SANDBOX3D_MAX_AUTHORING_OBJECTS]={0};
+    size_t candidate_native_count=0U;
     sandbox3d_gizmo_render_state candidate_gizmo_render = {0};
     henka_camera candidate_camera;
     henka_scene* previous_scene;
@@ -6126,6 +6130,39 @@ static henka_result sandbox3d_replace_scene_document(
             }
         }
     }
+    if (result == HENKA_SUCCESS && open_relative_path != NULL)
+    {
+        /* Restore editable HAMS owners into the isolated scene, before the
+         * live scene is replaced. The coordinator's render meshes remain
+         * owned by it; the native bridge owns its own evaluated mesh. */
+        candidate_gizmo_state->physics.world=candidate_physics;
+        memset(candidate_gizmo_state->physics.authoring_bindings,0,
+            sizeof(candidate_gizmo_state->physics.authoring_bindings));
+        const size_t entity_count=henka_scene_get_entity_count(candidate_scene);
+        for (size_t native_index=0;native_index<entity_count && result==HENKA_SUCCESS;++native_index)
+        {
+            const henka_entity entity=henka_scene_get_entity_at_index(candidate_scene,native_index);
+            henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+            henka_scene_document_object saved_object;
+            result=sandbox3d_game_authoring_get_object_for_entity(candidate_authoring,entity,&id,&saved_object);
+            if (result!=HENKA_SUCCESS) break;
+            if (saved_object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH) continue;
+            if (candidate_native_count==SANDBOX3D_MAX_AUTHORING_OBJECTS)
+            {result=HENKA_ERROR_LIMIT;break;}
+            result=sandbox3d_authoring_object_restore_scene_geometry(engine,candidate_scene,entity,
+                henka_engine_get_user_data_base_path(engine),&saved_object,0U,
+                &candidate_native_objects[candidate_native_count]);
+            if (result==HENKA_SUCCESS)
+            {
+                result=sandbox3d_bind_authoring_physics(candidate_gizmo_state,
+                    candidate_native_objects[candidate_native_count],HENKA_INVALID_ENTITY);
+                ++candidate_native_count;
+            }
+        }
+        if (result==HENKA_SUCCESS)
+            memcpy(candidate_native_bindings,candidate_gizmo_state->physics.authoring_bindings,
+                sizeof(candidate_native_bindings));
+    }
     if (result != HENKA_SUCCESS)
     {
         goto cleanup;
@@ -6178,10 +6215,13 @@ static henka_result sandbox3d_replace_scene_document(
         state->physics.bodies[index] = HENKA_INVALID_PHYSICS_BODY_ID;
         state->descriptors[index].entity = HENKA_INVALID_ENTITY;
     }
-    memset(
-        state->physics.authoring_bindings,
-        0,
+    memcpy(state->physics.authoring_bindings,candidate_native_bindings,
         sizeof(state->physics.authoring_bindings));
+    for (index=0;index<candidate_native_count;++index)
+    {
+        state->authoring_objects[index]=candidate_native_objects[index];
+        candidate_native_objects[index]=NULL;
+    }
     state->physics.last_raycast = (henka_physics_raycast_hit){0};
     (void)snprintf(
         state->physics.last_action,
@@ -6307,6 +6347,8 @@ static henka_result sandbox3d_replace_scene_document(
     return HENKA_SUCCESS;
 
 cleanup:
+    for (index=0;index<candidate_native_count;++index)
+        sandbox3d_authoring_object_destroy(candidate_native_objects[index]);
     if (candidate_gizmo_state != NULL)
     {
         henka_mesh_destroy(candidate_gizmo_state->gizmo_render.axis_mesh);
@@ -13926,6 +13968,34 @@ static henka_result sandbox3d_initialize_game_authoring(
         }
     }
     project_root = henka_engine_get_user_data_base_path(engine);
+    /* The legacy in-place startup load cannot transfer native edit owners.
+     * Defer such projects until the editor, gizmo and audio owners exist. */
+    if (project_root != NULL)
+    {
+        char startup[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES]={0};
+        henka_scene_document* saved=NULL;
+        bool native=false;
+        henka_result peek=sandbox3d_game_authoring_peek_startup_scene(state->game_authoring,
+            project_root,startup,sizeof(startup));
+        if (peek==HENKA_SUCCESS) peek=henka_scene_document_create(&saved);
+        if (peek==HENKA_SUCCESS) peek=henka_scene_document_load_file(saved,project_root,startup);
+        for (size_t i=0;peek==HENKA_SUCCESS && i<henka_scene_document_get_object_count(saved);++i)
+        {
+            henka_scene_document_object object;
+            peek=henka_scene_document_get_object_at(saved,i,&object);
+            if (peek==HENKA_SUCCESS && object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
+            {native=true;break;}
+        }
+        henka_scene_document_destroy(saved);
+        if (native)
+        {
+            if (!state->smoke_test && !state->primitive_gallery && !state->capture_mode_requested &&
+                !state->physics_capture_view_requested && !state->showcase_capture_view_requested &&
+                !state->realism_reference_capture_requested)
+                memcpy(state->native_startup_scene_path,startup,strlen(startup)+1U);
+            return HENKA_SUCCESS;
+        }
+    }
     if (project_root != NULL &&
         sandbox3d_game_authoring_load(state->game_authoring, project_root) == HENKA_SUCCESS)
     {
@@ -31531,17 +31601,132 @@ static henka_result sandbox3d_refresh_terrain_transition_render(
         : result;
 }
 
+/* One native source route for ordinary Save, Save As and transition Save.
+ * Registered native geometry is staged by document ID, not renderer pointers.
+ * Exclude editor-only authoring owners until their durable scene contract is
+ * available rather than report success while discarding them. */
+static henka_result sandbox3d_save_game_authoring_scene(
+    henka_engine* engine,sandbox3d_state* state,const char* save_as)
+{
+    if (!engine || !state || !state->game_authoring) return HENKA_ERROR_INVALID_ARGUMENT;
+    const char* root=henka_engine_get_user_data_base_path(engine);
+    sandbox3d_project_native_geometry sources[SANDBOX3D_MAX_AUTHORING_OBJECTS];
+    size_t count=0U;
+    for (size_t i=0;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+    {
+        sandbox3d_authoring_object* object=state->authoring_objects[i];
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object document_object;
+        const henka_authoring_mesh* mesh=NULL;
+        if (!object) continue;
+        if (sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
+            sandbox3d_authoring_object_get_entity(object),&id,&document_object)!=HENKA_SUCCESS)
+            continue; /* non-document showcase/diagnostic object */
+        henka_result r=sandbox3d_authoring_object_get_scene_geometry(object,&document_object,&mesh);
+        if (r!=HENKA_SUCCESS)
+        {
+            sandbox3d_set_status(state,true,
+                "Scene save blocked: commit previews and preserve native paint, recipes or character assets before geometry-only scene save.");
+            return r;
+        }
+        if (!mesh)
+        {
+            char* path=NULL;
+            bool exists=false,regular=false;
+            r=henka_path_resolve_confined(root,document_object.source.path,&path);
+            if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(path,&exists,&regular);
+            henka_free(path);
+            if (r!=HENKA_SUCCESS || !exists || !regular)
+                mesh=sandbox3d_authoring_object_get_mesh(object);
+        }
+        if (mesh) sources[count++]=(sandbox3d_project_native_geometry){id,mesh};
+    }
+    henka_result r=save_as ? sandbox3d_game_authoring_save_as_native_geometry(state->game_authoring,root,save_as,sources,count)
+        : sandbox3d_game_authoring_save_native_geometry(state->game_authoring,root,sources,count);
+    if (r==HENKA_SUCCESS)
+    {
+        for (size_t i=0;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+        {
+            sandbox3d_authoring_object* object=state->authoring_objects[i];
+            henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+            henka_scene_document_object document_object;
+            if (object && sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
+                sandbox3d_authoring_object_get_entity(object),&id,&document_object)==HENKA_SUCCESS)
+                sandbox3d_authoring_object_mark_scene_geometry_saved(object,&document_object);
+        }
+    }
+    return r;
+}
+
+static henka_result sandbox3d_scene_has_unsaved_native_geometry(
+    sandbox3d_state* state,bool* out_dirty)
+{
+    if (!state || !state->game_authoring || !out_dirty) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=sandbox3d_game_authoring_has_unsaved_changes(state->game_authoring,out_dirty);
+    if (r!=HENKA_SUCCESS || *out_dirty) return r;
+    for (size_t i=0;i<SANDBOX3D_MAX_AUTHORING_OBJECTS;++i)
+    {
+        sandbox3d_authoring_object* object=state->authoring_objects[i];
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object document_object;
+        const henka_authoring_mesh* mesh=NULL;
+        if (object && sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
+            sandbox3d_authoring_object_get_entity(object),&id,&document_object)==HENKA_SUCCESS &&
+            (sandbox3d_authoring_object_get_scene_geometry(object,&document_object,&mesh)!=HENKA_SUCCESS || mesh))
+        {
+            *out_dirty=true;
+            break;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_reload_scene_document_for_transition(
     void* user_data)
 {
-    sandbox3d_scene_reload_context* context =
-        (sandbox3d_scene_reload_context*)user_data;
-    return context == NULL || context->engine == NULL ||
-        context->state == NULL
-        ? HENKA_ERROR_INVALID_ARGUMENT
-        : sandbox3d_game_authoring_reload(
-            context->state->game_authoring,
-            henka_engine_get_user_data_base_path(context->engine));
+    sandbox3d_scene_reload_context* context=(sandbox3d_scene_reload_context*)user_data;
+    if (!context || !context->engine || !context->state) return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_state* state=context->state;
+    const char* root=henka_engine_get_user_data_base_path(context->engine);
+    const char* relative=sandbox3d_game_authoring_get_relative_path(state->game_authoring);
+    if (!root || !relative || !relative[0] || strlen(relative)>=HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Inspect the saved, not the current, document. Native reload must not
+     * replace render geometry while leaving an obsolete editable owner live. */
+    henka_scene_document* saved=NULL;
+    henka_result result=henka_scene_document_create(&saved);
+    bool native=false;
+    if (result==HENKA_SUCCESS) result=henka_scene_document_load_file(saved,root,relative);
+    for (size_t i=0;result==HENKA_SUCCESS && i<henka_scene_document_get_object_count(saved);++i)
+    {
+        henka_scene_document_object object;
+        result=henka_scene_document_get_object_at(saved,i,&object);
+        if (result==HENKA_SUCCESS && object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
+        {native=true;break;}
+    }
+    henka_scene_document_destroy(saved);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!native) return sandbox3d_game_authoring_reload(state->game_authoring,root);
+    /* Terrain rollback owns the current world and history. Replacing that
+     * world inside its callback would invalidate its borrowed pointers. Keep
+     * the prior scene intact until the combined native/terrain reload closes. */
+    if (state->terrain_world || state->terrain_edit_history)
+        return HENKA_ERROR_INVALID_STATE;
+    char target[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    memcpy(target,relative,strlen(relative)+1U);
+    henka_scene_document_id selected=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    const henka_entity previous_selection=sandbox3d_get_real_selected_entity(state);
+    henka_scene_document_object ignored;
+    if (previous_selection!=HENKA_INVALID_ENTITY)
+        (void)sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,previous_selection,&selected,&ignored);
+    result=sandbox3d_replace_scene_document(context->engine,state,target);
+    if (result==HENKA_SUCCESS && selected!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        henka_entity entity=HENKA_INVALID_ENTITY;
+        if (sandbox3d_game_authoring_get_entity_for_document_id(state->game_authoring,selected,&entity)==HENKA_SUCCESS)
+            sandbox3d_select_entity(state,entity);
+    }
+    return result;
 }
 
 static henka_result sandbox3d_stop_play_for_close_save(
@@ -31566,6 +31751,14 @@ static henka_result sandbox3d_stop_play_for_close_save(
         state->game_authoring,
         state->script_editor_model,
         &transition_state);
+    if (result==HENKA_SUCCESS)
+    {
+        bool dirty=true;
+        result=sandbox3d_scene_has_unsaved_native_geometry(state,&dirty);
+        transition_state.scene_dirty_query_result=result;
+        transition_state.scene_dirty=result==HENKA_SUCCESS ?
+            (dirty ? SANDBOX3D_SCENE_DIRTY_MODIFIED : SANDBOX3D_SCENE_DIRTY_CLEAN) : SANDBOX3D_SCENE_DIRTY_UNKNOWN;
+    }
     state->scene_transition_dirty_query_result =
         transition_state.scene_dirty_query_result;
     state->scene_transition_scene_dirty =
@@ -31601,9 +31794,7 @@ static henka_result sandbox3d_refresh_scene_transition_dirty_state(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = sandbox3d_game_authoring_has_unsaved_changes(
-        state->game_authoring,
-        &scene_dirty);
+    result = sandbox3d_scene_has_unsaved_native_geometry(state,&scene_dirty);
     state->scene_transition_dirty_query_result = result;
     state->scene_transition_scene_dirty =
         result == HENKA_SUCCESS && scene_dirty;
@@ -31925,9 +32116,7 @@ static bool sandbox3d_request_scene_transition(
         memcpy(state->scene_transition_target_path, target_path,
             strlen(target_path) + 1U);
     }
-    scene_dirty_result = sandbox3d_game_authoring_has_unsaved_changes(
-        state->game_authoring,
-        &scene_has_unsaved_changes);
+    scene_dirty_result = sandbox3d_scene_has_unsaved_native_geometry(state,&scene_has_unsaved_changes);
     if (state->terrain_world != NULL)
     {
         terrain_dirty_result = henka_terrain_world_get_stats(
@@ -32291,9 +32480,7 @@ static henka_result sandbox3d_save_scene_before_transition(
             }
             return result;
         }
-        result = sandbox3d_game_authoring_save(
-            state->game_authoring,
-            henka_engine_get_user_data_base_path(engine));
+        result = sandbox3d_save_game_authoring_scene(engine,state,NULL);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -32458,10 +32645,7 @@ static void sandbox3d_draw_scene_transition_modal(
                 : HENKA_SUCCESS;
             if (save_result == HENKA_SUCCESS)
             {
-                save_result = sandbox3d_game_authoring_save_as(
-                    state->game_authoring,
-                    henka_engine_get_user_data_base_path(engine),
-                    state->scene_transition_save_as_editor.relative_path);
+                save_result = sandbox3d_save_game_authoring_scene(engine,state,state->scene_transition_save_as_editor.relative_path);
             }
             if (save_result == HENKA_SUCCESS)
             {
@@ -33430,10 +33614,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                             : "The Duplicate Scene form cannot save the active scene."));
                 return;
             }
-            result = sandbox3d_game_authoring_save_as(
-                state->game_authoring,
-                henka_engine_get_user_data_base_path(engine),
-                state->scene_path_editor.relative_path);
+            result = sandbox3d_save_game_authoring_scene(engine,state,state->scene_path_editor.relative_path);
             relative_path = sandbox3d_game_authoring_get_relative_path(
                 state->game_authoring);
             if (result != HENKA_SUCCESS || relative_path == NULL ||
@@ -33666,9 +33847,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                 else
                 {
                     const henka_result save_result =
-                        sandbox3d_game_authoring_save(
-                            state->game_authoring,
-                            henka_engine_get_user_data_base_path(engine));
+                        sandbox3d_save_game_authoring_scene(engine,state,NULL);
                     char canonical_scene_name[
                         HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES];
                     sandbox3d_set_statusf(
@@ -48667,6 +48846,13 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
         goto fail;
     }
 
+    if (state->native_startup_scene_path[0]!='\0')
+    {
+        const henka_result startup_result=sandbox3d_replace_scene_document(engine,state,state->native_startup_scene_path);
+        if (startup_result!=HENKA_SUCCESS)
+            sandbox3d_set_status(state,true,"Saved native startup scene could not be restored; default scene retained.");
+        state->native_startup_scene_path[0]='\0';
+    }
     sandbox3d_print_help(state);
     printf("Runtime mode: %s\n", henka_engine_get_package_mode_label(henka_engine_get_package_mode(engine)));
     printf("Startup selection: %s\n",

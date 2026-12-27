@@ -9,6 +9,7 @@
 #include <henka/scene_document.h>
 
 #include "project_path.h"
+#include "project_save_transaction.h"
 #include <henka/assets.h>
 #include <henka/audio.h>
 #include <henka/script.h>
@@ -77,6 +78,11 @@ henka_result sandbox3d_game_authoring_get_startup_scene(
     const sandbox3d_game_authoring* authoring,
     char* out_relative_path,
     size_t out_capacity);
+/* Reads the persisted startup path without loading or changing live state. */
+henka_result sandbox3d_game_authoring_peek_startup_scene(
+    const sandbox3d_game_authoring* authoring,const char* project_root,
+    char* out_relative_path,size_t out_capacity);
+
 bool sandbox3d_game_authoring_has_unsaved_project_settings(
     const sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_discard_project_settings(
@@ -310,6 +316,17 @@ henka_result sandbox3d_game_authoring_save_as(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
     const char* relative_path);
+/* Geometry-only extension of the ordinary Save/Save As path. The caller
+ * supplies committed native source meshes (not preview or renderer meshes),
+ * keyed by the same persistent document IDs. This is not sufficient to save
+ * editor-only paint, modifier recipes, rigging or session history. */
+henka_result sandbox3d_game_authoring_save_native_geometry(
+    sandbox3d_game_authoring* authoring, const char* project_root,
+    const sandbox3d_project_native_geometry* sources, size_t source_count);
+henka_result sandbox3d_game_authoring_save_as_native_geometry(
+    sandbox3d_game_authoring* authoring, const char* project_root,
+    const char* relative_path,
+    const sandbox3d_project_native_geometry* sources, size_t source_count);
 /* Moves or renames an existing project scene without replacing another file.
  * If the moved scene is the active document, its save path follows the move;
  * if it is the persisted startup scene, the project setting follows it too. */

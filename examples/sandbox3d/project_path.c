@@ -523,9 +523,9 @@ henka_result sandbox3d_project_path_remove_file_if_identity_matches(
 #endif
 }
 
-henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
+static henka_result sandbox3d_project_path_validate_ancestors(
     const char* project_root,
-    const char* relative_path)
+    const char* relative_path, bool allow_missing)
 {
     char prefix[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     size_t index;
@@ -556,6 +556,13 @@ henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
         prefix[index] = '\0';
         result = henka_path_resolve_confined(
             project_root, prefix, &absolute_path);
+        if (result == HENKA_SUCCESS && allow_missing)
+        {
+            bool exists=false,regular=false;
+            result=sandbox3d_project_path_get_file_state(absolute_path,&exists,&regular);
+            if (result==HENKA_SUCCESS && !exists)
+            {henka_free(absolute_path);continue;}
+        }
         if (result == HENKA_SUCCESS)
         {
             result = sandbox3d_project_path_is_reparse_point(
@@ -572,6 +579,24 @@ henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
         }
     }
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_path_validate_no_reparse_ancestors(
+    const char* project_root,const char* relative_path)
+{
+    return sandbox3d_project_path_validate_ancestors(project_root,relative_path,false);
+}
+
+henka_result sandbox3d_project_path_prepare_parent_directory(
+    const char* project_root,const char* relative_path)
+{
+    char* absolute=NULL;
+    henka_result r=sandbox3d_project_path_validate_ancestors(project_root,relative_path,true);
+    if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(project_root,relative_path,&absolute);
+    if (r==HENKA_SUCCESS) r=henka_path_ensure_parent_directory(absolute);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_path_validate_ancestors(project_root,relative_path,false);
+    henka_free(absolute);
+    return r;
 }
 
 henka_result sandbox3d_project_path_move_no_replace(

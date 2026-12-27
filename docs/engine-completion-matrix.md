@@ -422,6 +422,16 @@ retains new generations rather than risk a dangling reference. Successful
 replacement preserves prior generations. The registered headless regression
 saves, reopens and verifies two distinct native meshes, replaces one while
 keeping the other, and checks a blocked manifest stage and rejected overwrite.
-This is a geometry-only transaction boundary, not yet the normal editor Save,
-editable registry restoration, layered paint, recipe, character, or full-scene
-Play acceptance. Those dependent workflows remain open.
+The staged editor integration routes normal Save, Save As and transition Save
+through the same prepared geometry transaction. Geometry revision and document
+source identity track dirty state without rewriting unchanged generations. A
+new project-relative directory is admitted only after ancestor inspection.
+Open Scene and deferred native startup prepare editable HAMS owners and their
+ordinary editor physics bindings before publishing the candidate. Native Reload without terrain uses
+the isolated Open path; a combined terrain/native reload remains open and
+fails closed rather than invalidating the terrain rollback owner. Rich paint,
+modifier recipes, rigs and clips that the geometry-only source cannot preserve
+also fail closed; their complete scene serialization remains open. The
+coordinator and editable-source regressions cover rollback and ownership. Real
+Windows graphical and Play acceptance, terrain-inclusive scene restoration and
+full native content authoring remain open.

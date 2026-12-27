@@ -220,6 +220,21 @@ int main(void)
     assert(strcmp(retained,old_wall)==0);
     verify_source(root,disk,second,4,1,retained,sizeof(retained));
     assert(strcmp(retained,old_floor)==0);
+    /* Save As under a missing, confined parent retains old project-relative
+     * sources and stages changed geometry beside the new scene. */
+    henka_scene_document* nested=NULL;
+    assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,
+        "nested/scene.hscene","henka.project",false,&changed,1,&nested)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(disk,root,"nested/scene.hscene")==HENKA_SUCCESS);
+    char nested_mesh[1024]; verify_source(root,disk,first,4,1,nested_mesh,sizeof(nested_mesh));
+    verify_source(root,disk,second,4,1,retained,sizeof(retained));
+    assert(strcmp(retained,old_floor)==0 && remove(nested_mesh)==0);
+    char nested_path[256];
+    assert(snprintf(nested_path,sizeof(nested_path),"%s/nested/scene.hscene",root)>0);
+    assert(remove(nested_path)==0);
+    assert(snprintf(nested_path,sizeof(nested_path),"%s/nested",root)>0);
+    assert(REMOVE_DIRECTORY(nested_path)==0);
+    henka_scene_document_destroy(nested);
     assert(remove(old_wall)==0 && remove(old_floor)==0 && remove(new_wall)==0);
     char path[256];
     assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0); assert(remove(path)==0);

@@ -7248,6 +7248,36 @@ static void henka_test_sandbox3d_object_authoring_source_persistence(void)
         sandbox3d_authoring_object_get_active_component_id(object) == HENKA_AUTHORING_INVALID_ID);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_source(
         object, "build/test_tmp/authoring_object_empty.hams") == HENKA_SUCCESS);
+    /* A scene reopen recreates editable geometry, not only a render mesh. */
+    {
+        const henka_entity restored_entity=henka_scene_create_entity_named(scene,"Restored native scene object");
+        sandbox3d_authoring_object* restored=NULL;
+        sandbox3d_authoring_object* rejected=NULL;
+        henka_scene_document_object doc=henka_scene_document_object_default();
+        const henka_authoring_mesh* checkpoint_mesh=NULL;
+        doc.id=1U;
+        doc.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+        (void)snprintf(doc.source.path,sizeof(doc.source.path),"authoring_object_empty.hams");
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,restored_entity,
+            "build/test_tmp",&doc,8U,&restored)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_geometry(restored,&doc,&checkpoint_mesh)==HENKA_SUCCESS && !checkpoint_mesh);
+        henka_mesh* visible=NULL;
+        HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,restored_entity,&visible)==HENKA_SUCCESS && visible);
+        henka_scene_document_object missing=doc;
+        (void)snprintf(missing.source.path,sizeof(missing.source.path),"missing-native-scene-source.hams");
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_restore_scene_geometry(engine,scene,restored_entity,
+            "build/test_tmp",&missing,8U,&rejected)!=HENKA_SUCCESS && !rejected);
+        henka_mesh* after_failed=NULL;
+        HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,restored_entity,&after_failed)==HENKA_SUCCESS && after_failed==visible);
+        henka_authoring_face_id face=HENKA_AUTHORING_INVALID_ID;
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_id_at(sandbox3d_authoring_object_get_mesh(restored),0,&face)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(restored,face,false)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_extrude_selected_face(restored,0.25f)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_geometry(restored,&doc,&checkpoint_mesh)==HENKA_SUCCESS && checkpoint_mesh);
+        sandbox3d_authoring_paint(restored)->image.pixel[0][0]=1U;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_scene_geometry(restored,&doc,&checkpoint_mesh)==HENKA_ERROR_INVALID_STATE && !checkpoint_mesh);
+        henka_test_destroy_authoring_object(scene,restored_entity,restored);
+    }
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_obj(
         object, exported_obj_path) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_model_data_load_obj(
