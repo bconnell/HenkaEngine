@@ -843,9 +843,9 @@ henka_result sandbox3d_authoring_object_save_obj(
 henka_result sandbox3d_authoring_object_reload_source(
     sandbox3d_authoring_object* object,
     const char* path);
-/* Saves a bounded project manifest beside the existing versioned mesh source.
- * The manifest owns no renderer or asset-manager state; it records only the
- * source path, entity transform, and visibility needed to reopen this bridge. */
+/* The manifest references immutable HAMS geometry and records committed
+ * transforms, visibility, modifier recipe and paint. Version 5 also carries
+ * the editable rig, optional binding and clip slots via the scene codec. */
 henka_result sandbox3d_authoring_object_save_project(
     const sandbox3d_authoring_object* object,
     const char* project_path,

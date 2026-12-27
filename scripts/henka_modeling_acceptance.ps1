@@ -6,7 +6,7 @@ $py = [double]$panel.Groups['y'].Value
 $pw = [double]$panel.Groups['width'].Value
 $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
-$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+)\r?$'
+$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+)\r?$'
 
 # Read only the most recent complete layouts. Grow the window if even one
 # submitted frame spans the initial read buffer. Never truncate the evidence log.
@@ -65,6 +65,8 @@ function Read-ModelFrame([long]$After = -1) {
                     Count=[int]$m.Groups[6].Value;Kind=[int]$m.Groups[7].Value
                     Paint=$m.Groups[8].Value;Source=$m.Groups[9].Value;View=$m.Groups[10].Value
                     Owned=[int]$m.Groups[11].Value;Applied=$m.Groups[12].Value
+                    Bones=[int]$m.Groups[13].Value;Bound=[int]$m.Groups[14].Value
+                    Slot=[long]$m.Groups[15].Value;Slots=[long]$m.Groups[16].Value;KeyCount=[long]$m.Groups[17].Value
                     Controls=$controls;Line=$m.Value}
             }
         }
@@ -76,7 +78,7 @@ function Read-ModelFrame([long]$After = -1) {
 function Find-ModelControl([string]$Id) {
     $state = Read-ModelFrame
     $progress = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC details-scroll .* offset=(?<before>[-0-9.]+)->(?<after>[-0-9.]+) handled=1\b.*$'
-    $first = if ($Id -match '^(uv_numeric_(face|island)|uv_face_|uv_component_split|atlas_canvas|authoring_(undo|redo|select_all_top)|native_modifier_(preview|add|apply|cancel|clear)|sculpt_(pinch|spread|relax|polish|crease|ridge|trim_px|twist_px)|uv_affine)') { -1 } else { 1 }
+    $first = if ($Id -match '^(native_rig_(add|bind)|native_clip_(create|record|delete_key)|uv_numeric_(face|island)|uv_face_|uv_component_split|atlas_canvas|authoring_(undo|redo|select_all_top)|native_modifier_(preview|add|apply|cancel|clear)|sculpt_(pinch|spread|relax|polish|crease|ridge|trim_px|twist_px)|uv_affine)') { -1 } else { 1 }
     foreach ($direction in @($first,(-$first))) {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
@@ -405,3 +407,25 @@ if ($restored.Paint -ne $painted.Paint) { throw 'Texture was not restored.' }
 if (!$restored.Owned -or $restored.Applied -ne $overlay.Paint) { throw 'Saved material overlay was not restored independently.' }
 Save-ModelFrame 'reload'
 Write-Host '[pass] HAMS export, PLY and STL parity, modeling project reload.'
+$null = Invoke-ModelControl native_rig_expand
+$rootFrame = Invoke-ModelControl native_rig_add
+if ($rootFrame.Bones -ne 1) { throw 'Expected one authored root.' }
+$boundFrame = Invoke-ModelControl native_rig_bind
+if (!$boundFrame.Bound) { throw 'Skin binding is stale after auto bind.' }
+$null = Invoke-ModelControl native_rig_expand
+$null = Invoke-ModelControl native_clip_expand
+$null = Invoke-ModelControl native_clip_create
+$keyFrame = Invoke-ModelControl native_clip_record
+if (!$keyFrame.Slots -or $keyFrame.KeyCount -ne 1) { throw 'Expected one recorded key.' }
+$null = Invoke-ModelControl authoring_save_project_footer
+$deletedFrame = Invoke-ModelControl native_clip_delete_key
+if ($deletedFrame.KeyCount -ne 0) { throw 'Recorded key survived deletion.' }
+$rigFrame = Invoke-ModelControl authoring_reload_project_footer
+Assert-ModelSource $rigFrame $restored.Source
+if ($rigFrame.Bones -ne 1 -or !$rigFrame.Bound -or $rigFrame.Slot -ne $keyFrame.Slot -or
+    $rigFrame.Slots -ne $keyFrame.Slots -or $rigFrame.KeyCount -ne 1 -or
+    $rigFrame.Paint -ne $restored.Paint -or !$rigFrame.Owned -or $rigFrame.Applied -ne $restored.Applied) {
+    throw 'Project reload lost rig, clip, skin binding or material state.'
+}
+Save-ModelFrame 'rig-reload'
+Write-Host '[pass] Bound rig and recorded clip restored with painted material.'

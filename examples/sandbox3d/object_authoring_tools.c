@@ -2788,6 +2788,26 @@ henka_result sandbox3d_authoring_object_get_scene_geometry(
     return HENKA_SUCCESS;
 }
 
+static henka_result sandbox3d_checkpoint_animation_state(
+    const sandbox3d_authoring_object* object,bool* store_slots)
+{
+    if (object->preview_active || object->preview_is_skin ||
+        (object->skin_binding && (!sandbox3d_authoring_object_skin_binding_is_current(object) ||
+            henka_skin_binding_weight_edit_active(object->skin_binding))))
+        return HENKA_ERROR_INVALID_STATE;
+    if (object->animation_player.playing || object->animation_player.incoming)
+        return HENKA_ERROR_INVALID_STATE;
+    *store_slots=object->animation_slot_count!=8U || object->animation_slot!=0U;
+    for (size_t i=0;i<object->animation_slot_count;++i)
+    {
+        if (!object->animation_clips[i]) continue;
+        if (!henka_skeletal_rigs_match(&object->rig,henka_skeletal_clip_get_skeleton(object->animation_clips[i])))
+            return HENKA_ERROR_INVALID_STATE;
+        *store_slots=true;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
     bool force,const henka_authoring_mesh** out_mesh,henka_settings** out_metadata)
@@ -2796,20 +2816,9 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
     *out_mesh=NULL;
     if (!object || !object->mesh || !document_object || !document_object->id)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (object->preview_active || object->preview_is_skin ||
-        (object->skin_binding && (!sandbox3d_authoring_object_skin_binding_is_current(object) ||
-            henka_skin_binding_weight_edit_active(object->skin_binding))))
-        return HENKA_ERROR_INVALID_STATE;
-    if (object->animation_player.playing || object->animation_player.incoming)
-        return HENKA_ERROR_INVALID_STATE;
-    bool store_slots=object->animation_slot_count!=8U || object->animation_slot!=0U;
-    for (size_t i=0;i<object->animation_slot_count;++i)
-    {
-        if (!object->animation_clips[i]) continue;
-        if (!henka_skeletal_rigs_match(&object->rig,henka_skeletal_clip_get_skeleton(object->animation_clips[i])))
-            return HENKA_ERROR_INVALID_STATE;
-        store_slots=true;
-    }
+    bool store_slots=false;
+    henka_result admission=sandbox3d_checkpoint_animation_state(object,&store_slots);
+    if (admission!=HENKA_SUCCESS) return admission;
     sandbox3d_tile applied_tile={0};
     bool applied=false;
     henka_settings* definition=NULL;
@@ -2920,6 +2929,41 @@ void sandbox3d_authoring_object_mark_scene_source_saved(
     *owned_metadata=NULL;
 }
 
+/* All fallible work, including validation of the skin and every clip,
+ * precedes publication. The player borrows clip storage, so detach it first. */
+static void sandbox3d_take_editable_metadata(sandbox3d_authoring_object* object,
+    sandbox3d_native_scene_metadata* decoded)
+{
+    object->animation_player=(henka_skeletal_player){0};
+    object->animation_fraction_ms=0;
+    for (size_t i=0;i<object->animation_slot_count;++i)
+    {
+        henka_skeletal_clip_destroy(object->animation_clips[i]);
+        object->animation_clips[i]=NULL;
+    }
+    if (decoded->clips)
+    {
+        henka_free(object->animation_clips);
+        object->animation_clips=decoded->clips;
+        object->animation_slot_count=decoded->slots;
+        object->animation_slot_capacity=decoded->slots;
+        decoded->clips=NULL;
+        decoded->slots=0;
+    }
+    object->animation_slot=decoded->active_slot;
+    henka_skin_binding_destroy(object->skin_binding);
+    object->skin_binding=decoded->binding;
+    object->skin_bind_revision=decoded->binding?object->geometry_revision:0;
+    decoded->binding=NULL;
+    henka_skeleton_destroy(&object->rig);
+    object->rig=decoded->rig;
+    decoded->rig=(henka_skeleton){0};
+    object->modifier_recipe=decoded->recipe;
+    sandbox3d_paint_destroy(&object->paint);
+    object->paint=decoded->paint;
+    decoded->paint=(sandbox3d_paint){0};
+}
+
 henka_result sandbox3d_authoring_object_restore_scene_geometry(
     henka_engine* engine,henka_scene* scene,henka_entity entity,
     const char* project_root,const henka_scene_document_object* document_object,
@@ -2951,27 +2995,7 @@ henka_result sandbox3d_authoring_object_restore_scene_geometry(
         source=NULL; /* create consumes mesh on every path */
         if (r==HENKA_SUCCESS)
         {
-            (*out_object)->rig=decoded.rig;
-            decoded.rig=(henka_skeleton){0};
-            if (decoded.binding)
-            {
-                (*out_object)->skin_binding=decoded.binding;
-                (*out_object)->skin_bind_revision=(*out_object)->geometry_revision;
-                decoded.binding=NULL;
-            }
-            if (decoded.clips)
-            {
-                henka_free((*out_object)->animation_clips);
-                (*out_object)->animation_clips=decoded.clips;
-                (*out_object)->animation_slot_count=decoded.slots;
-                (*out_object)->animation_slot_capacity=decoded.slots;
-                (*out_object)->animation_slot=decoded.active_slot;
-                decoded.clips=NULL;
-                decoded.slots=0;
-            }
-            (*out_object)->modifier_recipe=decoded.recipe;
-            (*out_object)->paint=decoded.paint;
-            decoded.paint=(sandbox3d_paint){0};
+            sandbox3d_take_editable_metadata(*out_object,&decoded);
             sandbox3d_authoring_object_mark_scene_source_saved(*out_object,document_object,&metadata);
         }
     }
@@ -10163,6 +10187,56 @@ static henka_result sandbox3d_authoring_project_generation(
     return HENKA_ERROR_LIMIT;
 }
 
+/* Project material, transform and provenance keys are owned by the
+ * enclosing document. Isolate the exact scene codec in its own namespace. */
+static henka_result sandbox3d_project_editable_settings(
+    const henka_settings* from,henka_settings* to,bool writing)
+{
+    static const char prefix[]="editable.";
+    for (size_t i=0;i<henka_settings_get_entry_count(from);++i)
+    {
+        const char *key=NULL,*value=NULL;
+        henka_result r=henka_settings_get_entry_at(from,i,&key,&value);
+        if (r!=HENKA_SUCCESS) return r;
+        if (writing)
+        {
+            char name[128];
+            const int n=snprintf(name,sizeof(name),"%s%s",prefix,key);
+            if (n<0 || (size_t)n>=sizeof(name)) return HENKA_ERROR_LIMIT;
+            r=henka_settings_set_string(to,name,value);
+        }
+        else if (!strncmp(key,prefix,sizeof(prefix)-1U))
+            r=henka_settings_set_string(to,key+sizeof(prefix)-1U,value);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_write_editable_project(
+    const sandbox3d_authoring_object* object,henka_settings* settings)
+{
+    bool slots=false;
+    henka_result r=sandbox3d_checkpoint_animation_state(object,&slots);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!object->rig.count && !slots && !object->skin_binding)
+    {
+        r=henka_settings_set_int(settings,"project.version",object->paint.extra || object->paint.base_hidden?4:3);
+        if (r==HENKA_SUCCESS) r=henka_authoring_modifier_recipe_write_settings(
+            &object->modifier_recipe,settings,"project.modifiers");
+        if (r==HENKA_SUCCESS) r=sandbox3d_paint_write(&object->paint,settings);
+        return r;
+    }
+    henka_settings* nested=NULL;
+    r=sandbox3d_scene_metadata_encode_rig(&object->modifier_recipe,&object->paint,NULL,NULL,NULL,&object->rig,&nested);
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(nested,object->skin_binding);
+    if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_clips(
+        nested,object->animation_clips,object->animation_slot_count,object->animation_slot);
+    if (r==HENKA_SUCCESS) r=henka_settings_set_int(settings,"project.version",5);
+    if (r==HENKA_SUCCESS) r=sandbox3d_project_editable_settings(nested,settings,true);
+    henka_settings_destroy(nested);
+    return r;
+}
+
 henka_result sandbox3d_authoring_object_save_project_with_metadata(
     const sandbox3d_authoring_object* object,
     const char* project_path,
@@ -10184,11 +10258,7 @@ henka_result sandbox3d_authoring_object_save_project_with_metadata(
     result = sandbox3d_project_path_validate_distinct_destinations(project_path, source_path);
     if (result == HENKA_SUCCESS) result = sandbox3d_authoring_project_generation(source_path, &generation);
     if (result == HENKA_SUCCESS) result = sandbox3d_project_path_validate_distinct_destinations(project_path, generation);
-    if (result == HENKA_SUCCESS) result = henka_settings_set_int(settings, "project.version",
-        object->paint.extra || object->paint.base_hidden ? 4 : 3);
-    if (result == HENKA_SUCCESS) result = henka_authoring_modifier_recipe_write_settings(
-        &object->modifier_recipe, settings, "project.modifiers");
-    if (result==HENKA_SUCCESS) result=sandbox3d_paint_write(&object->paint,settings);
+    if (result == HENKA_SUCCESS) result = sandbox3d_write_editable_project(object,settings);
     if (result == HENKA_SUCCESS) result = henka_settings_set_string(settings, "project.source_path", generation);
     if (result == HENKA_SUCCESS) result = henka_settings_set_float(settings, "transform.position.x", transform.position.x);
     if (result == HENKA_SUCCESS) result = henka_settings_set_float(settings, "transform.position.y", transform.position.y);
@@ -10273,7 +10343,7 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
     if (result==HENKA_SUCCESS && (version==2 || version==3)) result=sandbox3d_tile_read(&texture.image,settings);
     if (result==HENKA_SUCCESS && version==4) result=sandbox3d_paint_read(&texture,settings);
     source_path = result == HENKA_SUCCESS ? henka_settings_get_string(settings, "project.source_path", NULL) : NULL;
-    if (result == HENKA_SUCCESS && ((version < 1 || version > 4) || source_path == NULL || source_path[0] == '\0'))
+    if (result == HENKA_SUCCESS && ((version < 1 || version > 5) || source_path == NULL || source_path[0] == '\0'))
         result = HENKA_ERROR_UNKNOWN;
     transform = henka_transform_identity();
     if (result == HENKA_SUCCESS)
@@ -10302,6 +10372,17 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
     if (result == HENKA_SUCCESS) result = sandbox3d_authoring_copy_source_path(source_path, &source_path_copy);
     if (result == HENKA_SUCCESS) result = henka_authoring_mesh_clone(object->mesh, &candidate);
     if (result == HENKA_SUCCESS) result = henka_authoring_mesh_load_file(candidate, source_path);
+    sandbox3d_native_scene_metadata decoded={0};
+    if (result==HENKA_SUCCESS && version==5)
+    {
+        henka_settings* nested=NULL;
+        result=henka_settings_create(&nested);
+        if (result==HENKA_SUCCESS) result=sandbox3d_project_editable_settings(settings,nested,false);
+        if (result==HENKA_SUCCESS) result=sandbox3d_scene_metadata_decode_mesh(nested,candidate,&decoded);
+        if (result==HENKA_SUCCESS && (decoded.definition || decoded.applied || !decoded.clips))
+            result=HENKA_ERROR_ASSET_SOURCE;
+        henka_settings_destroy(nested);
+    }
     if (result == HENKA_SUCCESS)
         result = sandbox3d_authoring_replace_loaded_source(object, candidate, &transform, visible, material_asset, material);
     if (result == HENKA_SUCCESS)
@@ -10310,11 +10391,16 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
         henka_free(object->source_path);
         object->source_path = source_path_copy;
         source_path_copy = NULL;
-        object->modifier_recipe=restored;
-        sandbox3d_paint_destroy(&object->paint);
-        object->paint = texture;
+        if (version==5) sandbox3d_take_editable_metadata(object,&decoded);
+        else
+        {
+            object->modifier_recipe=restored;
+            sandbox3d_paint_destroy(&object->paint);
+            object->paint = texture;
+        }
     }
     else sandbox3d_paint_destroy(&texture);
+    sandbox3d_scene_metadata_destroy(&decoded);
     henka_authoring_mesh_destroy(candidate);
     henka_free(source_path_copy);
     henka_settings_destroy(settings);

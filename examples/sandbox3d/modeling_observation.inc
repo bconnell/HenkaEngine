@@ -94,6 +94,12 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
         pixels && bytes==sizeof(sandbox3d_tile) && sandbox3d_tile_valid(pixels))
         printf("%llx",(unsigned long long)sandbox3d_observe_bytes(1,pixels,bytes));
     else printf("none");
-    printf("\n");
+    const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(obj);
+    const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(obj);
+    printf(" %zu %d %zu %zu %zu\n",rig?(size_t)rig->count:0U,
+        sandbox3d_authoring_object_skin_binding_is_current(obj)?1:0,
+        sandbox3d_authoring_object_get_clip_slot(obj),
+        sandbox3d_authoring_object_get_clip_slot_count(obj),
+        clip?henka_skeletal_clip_get_key_count(clip):0U);
     fflush(stdout);
 }
