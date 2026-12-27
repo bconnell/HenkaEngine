@@ -50370,14 +50370,14 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     {
         if (!allowed || !pressed) return false;
         stroke->active=true;
-        stroke->count=0;
+        stroke->count=stroke->processed=0;
         stroke->camera=state->camera;
         stroke->transform=transform;
         stroke->bounds=bounds;
     }
     stroke->frame=frame;
     /* A stationary pointer must not repeatedly hit its own displaced surface. */
-    const bool stationary = stroke->count && mouse.x == stroke->sampled_mouse.x &&
+    const bool stationary = stroke->processed && mouse.x == stroke->sampled_mouse.x &&
         mouse.y == stroke->sampled_mouse.y;
     henka_result r = HENKA_SUCCESS;
     if (!stationary)
@@ -50385,11 +50385,15 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
         henka_vec2 local = {0};
         henka_vec2 previous = {0};
         r = henka_viewport_window_to_local(bounds, mouse, &local);
-        if (r == HENKA_SUCCESS && stroke->count)
+        if (r == HENKA_SUCCESS && stroke->processed)
             r = henka_viewport_window_to_local(bounds, stroke->sampled_mouse, &previous);
         if (r == HENKA_SUCCESS)
-            r = sandbox3d_sculpt_segment(stroke,object,stroke->count ? previous : local,local,released);
-        if (r == HENKA_SUCCESS) stroke->sampled_mouse = mouse;
+            r = sandbox3d_sculpt_segment(stroke,object,stroke->processed ? previous : local,local,released);
+        if (r == HENKA_SUCCESS)
+        {
+            sandbox3d_sculpt_accept_frame(stroke);
+            stroke->sampled_mouse = mouse;
+        }
     }
     if (r != HENKA_SUCCESS)
     {
@@ -50399,7 +50403,7 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     else if (released)
     {
         if (stroke->live)
-            sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs. Apply or cancel.",stroke->count);
+            sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs. Apply or cancel.",stroke->processed);
         else sandbox3d_set_status(state,false,"No eligible vertices. Check radius and feature protection.");
         sandbox3d_sculpt_finish(stroke);
     }

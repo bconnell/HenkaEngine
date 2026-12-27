@@ -18,15 +18,26 @@ typedef struct sandbox3d_sculpt_capture
     henka_viewport bounds;
     henka_authoring_sculpt_dab brush;
     henka_authoring_sculpt_dab* samples;
-    size_t count, capacity, admitted;
+    size_t count, capacity, admitted, processed;
+    henka_vec3 previous_center;
 } sandbox3d_sculpt_capture;
 
 static inline void sandbox3d_sculpt_finish(sandbox3d_sculpt_capture* stroke)
 {
     henka_free(stroke->samples);
     stroke->samples = NULL;
-    stroke->count = stroke->capacity = stroke->admitted = 0;
+    stroke->count = stroke->capacity = stroke->admitted = stroke->processed = 0;
     stroke->armed = stroke->active = stroke->live = false;
+}
+
+/* The preview already owns the result of the previous frame. Keep
+ * its last center for spacing and reuse the buffer for the next batch. */
+static inline void sandbox3d_sculpt_accept_frame(sandbox3d_sculpt_capture* stroke)
+{
+    if (!stroke->count) return;
+    stroke->previous_center=stroke->samples[stroke->count-1].center;
+    stroke->processed+=stroke->count;
+    stroke->count=0;
 }
 
 /* Each center must be a real surface hit. Never bridge empty space by
@@ -37,14 +48,14 @@ static inline henka_result sandbox3d_sculpt_sample(sandbox3d_sculpt_capture* str
     if (!stroke->active || !(stroke->brush.radius>0) || !isfinite(stroke->brush.radius) ||
         !isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (stroke->count)
+    if (stroke->count || stroke->processed)
     {
-        const henka_vec3 p=stroke->samples[stroke->count-1U].center;
+        const henka_vec3 p=stroke->count ? stroke->samples[stroke->count-1U].center : stroke->previous_center;
         const double x=(double)p.x-point.x,y=(double)p.y-point.y,z=(double)p.z-point.z;
         const double distance=hypot(hypot(x,y),z);
         if (distance==0 || (!final && distance<0.25*stroke->brush.radius)) return HENKA_SUCCESS;
     }
-    if (stroke->count >= stroke->admitted) return HENKA_ERROR_LIMIT;
+    if (stroke->count >= stroke->admitted || stroke->count >= SIZE_MAX-stroke->processed) return HENKA_ERROR_LIMIT;
     if (stroke->count == stroke->capacity)
     {
         const size_t maximum = SIZE_MAX / sizeof(*stroke->samples);

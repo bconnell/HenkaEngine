@@ -509,3 +509,7 @@ The shared planar and curved evaluator accepts an explicit set of source face ID
 ### Fast viewport sculpt capture
 
 A 125 pixel move over the test triangle produced only two dabs. Sampling the visible surface between events produced 13 dabs in the same held drag. The cloud camera and viewport harness passed stationary hold, release, commit and undo. The focused GCC ASan/UBSan object harness passed spacing, missed ray, failed allocation, retained preview and cancel checks. The shared paint path also passed its viewport regression. Both use a renderer seam. Dense mesh latency and hardware presentation are unverified.
+
+### Sculpt frame admission
+
+With admission set to one dab in the viewport harness, a second frame previously discarded the gesture even when each frame contained one dab. The same case now passes with two accumulated dabs. A 256 frame regression reuses one sample slot, checks spacing across frames and still rejects excess work within each frame. GCC strict syntax, focused ASan/UBSan selection and object runs and both viewport harnesses passed. One held 125 pixel move again produced 13 dabs. The per-frame topology budget and full cancellation on overflow remain in effect. No dense scene frame time or physical graphics claim.

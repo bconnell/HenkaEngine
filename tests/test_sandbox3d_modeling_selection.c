@@ -386,6 +386,21 @@ void henka_test_sandbox3d_modeling_selection(void)
     sandbox3d_sculpt_finish(&stroke);
     HENKA_TEST_ASSERT(!stroke.active && !stroke.samples && !stroke.count);
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == live_before_stroke);
+    stroke.active=true;
+    stroke.admitted=1;
+    for (size_t frame=0;frame<256;++frame)
+    {
+        const henka_vec3 center={(float)frame,0,0};
+        HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,center,false)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(stroke.count==1 && stroke.capacity==1);
+        HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){center.x+1,0,0},false)==HENKA_ERROR_LIMIT);
+        sandbox3d_sculpt_accept_frame(&stroke);
+        HENKA_TEST_ASSERT(stroke.processed==frame+1 && stroke.count==0);
+        HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){center.x+0.1f,0,0},false)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!stroke.count);
+    }
+    sandbox3d_sculpt_finish(&stroke);
+    HENKA_TEST_ASSERT(!stroke.processed && henka_memory_get_allocation_count()==live_before_stroke);
     sandbox3d_paint tile={0};
     HENKA_TEST_ASSERT(sandbox3d_paint_line(&tile.image,63,0,0,63,15));
     for (unsigned k=0;k<64;++k)

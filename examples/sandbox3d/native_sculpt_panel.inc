@@ -1,5 +1,5 @@
 /* Selected-vertex brush dabs use the same scene/render/history preview as
- * the rest of native authoring. Viewport strokes capture committed surface hits. */
+ * the rest of native authoring. Viewport strokes sample the surface visible at frame start. */
 static bool sandbox3d_sculpt_parse(const char* text,float* value)
 {
     char* end=NULL;
