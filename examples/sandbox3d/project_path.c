@@ -369,7 +369,8 @@ henka_result sandbox3d_project_path_validate_distinct_destinations(
 {
     bool equal = false, left_exists = false, right_exists = false;
     bool left_regular = false, right_regular = false;
-    sandbox3d_project_file_identity a, b;
+    sandbox3d_project_file_identity a = {0};
+    sandbox3d_project_file_identity b = {0};
     if (!left || !*left || !right || !*right) return HENKA_ERROR_INVALID_ARGUMENT;
 #if defined(_WIN32)
     /* Win32 normalizes trailing periods/spaces and interprets colons in a
