@@ -1387,3 +1387,38 @@ bool henka_camera_equal(
         left->movement_speed == right->movement_speed &&
         left->fast_movement_multiplier == right->fast_movement_multiplier;
 }
+
+bool henka_ray_intersects_triangle(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    float* out_distance, henka_vec2* weights)
+{
+    if (!isfinite(maximum_distance) || maximum_distance < 0.0f) return false;
+    const henka_vec3 edge_one = henka_vec3_subtract(second, first);
+    const henka_vec3 edge_two = henka_vec3_subtract(third, first);
+    const henka_vec3 cross_direction = henka_vec3_cross(ray.direction, edge_two);
+    const float determinant = henka_vec3_dot(edge_one, cross_direction);
+    if (!isfinite(determinant) || fabsf(determinant) <= 0.000001f) return false;
+    const float inverse_determinant = 1.0f / determinant;
+    const henka_vec3 origin_offset = henka_vec3_subtract(ray.origin, first);
+    const float barycentric_u = henka_vec3_dot(origin_offset, cross_direction) * inverse_determinant;
+    const henka_vec3 cross_offset = henka_vec3_cross(origin_offset, edge_one);
+    const float barycentric_v = henka_vec3_dot(ray.direction, cross_offset) * inverse_determinant;
+    const float distance = henka_vec3_dot(edge_two, cross_offset) * inverse_determinant;
+
+    if (!isfinite(barycentric_u) || !isfinite(barycentric_v) || !isfinite(distance) ||
+        barycentric_u < 0.0f || barycentric_u > 1.0f || barycentric_v < 0.0f ||
+        barycentric_u + barycentric_v > 1.0f || distance < 0.0f || distance > maximum_distance)
+    {
+        return false;
+    }
+    if (weights) *weights = (henka_vec2){barycentric_u, barycentric_v};
+    if (out_distance != NULL)
+    {
+        *out_distance = distance;
+    }
+    return true;
+}

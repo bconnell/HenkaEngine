@@ -472,11 +472,23 @@ henka_result sandbox3d_authoring_object_find_component(
     henka_ray ray,
     float maximum_distance,
     uint32_t* out_component_id);
+henka_result sandbox3d_authoring_object_find_component_ex(
+    const sandbox3d_authoring_object* object,
+    henka_ray ray,
+    float maximum_distance,
+    uint32_t* out_component_id,
+    bool xray);
 henka_result sandbox3d_authoring_object_pick_component(
     sandbox3d_authoring_object* object,
     henka_ray ray,
     float maximum_distance,
     bool additive);
+henka_result sandbox3d_authoring_object_pick_component_ex(
+    sandbox3d_authoring_object* object,
+    henka_ray ray,
+    float maximum_distance,
+    bool additive,
+    bool xray);
 henka_result sandbox3d_authoring_object_move_selected_components(
     sandbox3d_authoring_object* object,
     henka_vec3 offset);

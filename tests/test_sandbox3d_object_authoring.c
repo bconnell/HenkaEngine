@@ -15405,6 +15405,75 @@ static void henka_test_sandbox3d_collinear_face_box_selection(void)
     HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,true,&camera,scene,
         (henka_viewport){0,0,240,240},object,&selected) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(selected == 1U);
+    {
+        const henka_entity blocker = henka_scene_create_entity_named(scene,"Opaque cube blocker");
+        henka_mesh* blocker_mesh = NULL;
+        henka_transform block_transform = henka_transform_identity();
+        henka_entity front;
+        float near_distance;
+        HENKA_TEST_ASSERT(blocker != HENKA_INVALID_ENTITY);
+        HENKA_TEST_ASSERT(henka_mesh_create_cube(engine,&blocker_mesh) == HENKA_SUCCESS);
+        block_transform.position = (henka_vec3){0,0,2};
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,blocker,block_transform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_mesh(scene,blocker,blocker_mesh) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene,blocker,
+            (henka_bounds){{0,0,0},{.5f,.5f,.5f}}) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_pick_entity(scene,
+            (henka_ray){{0,0,5},{0,0,-1}},&front,&near_distance) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(front == blocker && near_distance < 5.0f);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,false,&camera,scene,
+            (henka_viewport){0,0,240,240},object,&selected) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(selected == 0U);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,true,&camera,scene,
+            (henka_viewport){0,0,240,240},object,&selected) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(selected == 1U);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_visible(scene,blocker,false) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,false,&camera,scene,
+            (henka_viewport){0,0,240,240},object,&selected) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(selected == 1U);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_visible(scene, blocker, true) == HENKA_SUCCESS);
+        const henka_ray center_ray = {{0,0,5},{0,0,-1}};
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_pick_component(
+            object, center_ray, 100.0f, false) != HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_pick_component_ex(
+            object, center_ray, 100.0f, false, true) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_flags(scene, blocker,
+            HENKA_SCENE_ENTITY_FLAG_HELPER) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+        HENKA_TEST_ASSERT(henka_scene_set_entity_flags(scene, blocker, 0U) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_tag(scene, blocker, "ground") == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+        HENKA_TEST_ASSERT(henka_scene_set_entity_tag(scene, blocker, "prop") == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_selection_owner(scene, blocker, entity) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+        HENKA_TEST_ASSERT(henka_scene_set_entity_selection_owner(scene, blocker, blocker) == HENKA_SUCCESS);
+        henka_material material = henka_material_default();
+        material.shader = (henka_shader*)(uintptr_t)1U; /* Scene validation only. No draw. */
+        material.alpha_mode = HENKA_MATERIAL_ALPHA_BLENDED;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_material(scene, blocker, material) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+        material.alpha_mode = HENKA_MATERIAL_ALPHA_OPAQUE;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_material(scene, blocker, material) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+        block_transform.position.z = -2.0f;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, blocker, block_transform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_scene_component_occluded(scene, entity, center_ray, 5.0f));
+
+        /* The corner of a rotated box's world bounds is empty. */
+        block_transform.position = (henka_vec3){0.6f, 0.6f, 2.0f};
+        block_transform.rotation = henka_quat_from_axis_angle((henka_vec3){0,0,1}, 0.78539816f);
+        block_transform.scale = (henka_vec3){-1,1,0.5f};
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, blocker, block_transform) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, center_ray, &front, &near_distance) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(front == blocker);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_pick_component(
+            object, center_ray, 100.0f, false) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,false,&camera,scene,
+            (henka_viewport){0,0,240,240},object,&selected) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(selected == 1U);
+        henka_scene_destroy_entity(scene,blocker);
+        henka_mesh_destroy(blocker_mesh);
+    }
     /* Reflection changes the world-space winding. X-Ray still intentionally
      * filters rear-facing source surfaces, including mirrored transforms. */
     transform.scale = (henka_vec3){-1,2,1};

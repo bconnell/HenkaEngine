@@ -533,3 +533,22 @@ Private candidate positions and previously verified face normals are reused betw
 ### Native market startup and authored camera integrity
 
 The real Sandbox startup initially fell back to the default scene: candidate gizmo helpers were being looked up as persisted records. The coordinator now enumerates its canonical authored document and resolves the existing generation-checked binding for each record; helper entities cannot become authored owners. Native startup diagnostics preserve errors and MCP output stays JSON-only. First-frame fallback framing no longer replaces an explicitly authored camera restored by the scene bridge. The 15-object market fixture can be generated into a new owned directory for actual MCP executable acceptance; all objects must remain independently editable, the authored camera must survive startup, and a selected vessel must pass extrusion and canonical undo/redo. The Linux Mesa software OpenGL capture lane verified three distinct restored camera views and rendered native geometry. This remains a blockout/engineering test, not final art, physical GPU, private Shadowed Remains, or complete gameplay acceptance.
+
+### Native selection and rig integration, 2026-12-27
+
+PR #240 and its merge ba7e9568 share tree 87c7299f41692322dbbd5b0fc29416ab373823f8.
+Run 52184262130 passed all three jobs. The supplied combined audit applied to
+that tree reproduces 98d75c006ccadeba7960ef3a2b3a17a8aead3662. Its prior
+graphical and headless results cover that intermediate tree only.
+
+The foreground cube regression failed before the depth repair. Four focused
+GCC ASan and UBSan cases passed with a stub graphics backend and zero live
+Henka allocations. They cover collinear face selection and blocker controls,
+selection lifecycle, component gizmo transactions and expandable history.
+Normal hover, clicks and boxes test indexed opaque triangles from other
+selection owners. Helpers, ground tags and blended or masked materials pass
+through. X-ray skips the visibility query. Rest geometry costs one vec3 per
+vertex and one unsigned integer per triangle index, shared across instances.
+Bounds reject misses before triangle testing. Deformed and alpha-tested depth,
+dense scene timings, keyboard parity, real pointer and display checks, full
+scene playback and packaging remain open on the combined candidate.

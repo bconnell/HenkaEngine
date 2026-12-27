@@ -475,6 +475,10 @@ typedef struct henka_mesh_part
     int index_count;
     uint32_t material_region_min;
     uint32_t material_region_max;
+    /* Indexed rest geometry shared by all instances. No GPU readback. */
+    henka_vec3* pick_positions;
+    unsigned int* pick_indices;
+    henka_bounds pick_bounds;
     henka_mesh_draw_section* draw_sections;
     size_t draw_section_count;
     void* backend_data;

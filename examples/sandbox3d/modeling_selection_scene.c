@@ -202,6 +202,7 @@ henka_result sandbox3d_modeling_selection_apply_scene(
     uint32_t* prior_ids = NULL;
     uint32_t* result_ids = NULL;
     henka_transform transform;
+    sandbox3d_modeling_selection_rect rect;
     size_t slot_capacity;
     size_t candidate_count = 0U;
     size_t prior_count;
@@ -217,6 +218,7 @@ henka_result sandbox3d_modeling_selection_apply_scene(
     }
     if (session == NULL || camera == NULL || scene == NULL || object == NULL ||
         out_selected_count == NULL || !session->active || !session->dragging ||
+        sandbox3d_modeling_selection_get_rect(session, &rect) != HENKA_SUCCESS ||
         !henka_viewport_is_valid(viewport) ||
         (float)viewport.width != session->viewport_width ||
         (float)viewport.height != session->viewport_height ||
@@ -283,15 +285,18 @@ henka_result sandbox3d_modeling_selection_apply_scene(
         {
             continue;
         }
+        const henka_vec2 point = candidates[candidate_count].screen_position;
+        if (!front_facing || point.x < rect.minimum_x || point.x > rect.maximum_x ||
+            point.y < rect.minimum_y || point.y > rect.maximum_y) continue;
         candidates[candidate_count].component_id = id;
         candidates[candidate_count].front_facing = front_facing;
-        candidates[candidate_count].visible =
+        candidates[candidate_count].visible = xray_enabled || (
             henka_camera_screen_point_to_ray(
                 camera, viewport.width, viewport.height,
                 candidates[candidate_count].screen_position, &ray) == HENKA_SUCCESS &&
             sandbox3d_authoring_object_find_component(
                 object, ray, 1000000.0f, &visible_id) == HENKA_SUCCESS &&
-            visible_id == id;
+            visible_id == id);
         ++candidate_count;
     }
     result = sandbox3d_modeling_selection_build_result(

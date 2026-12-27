@@ -29,6 +29,15 @@ typedef struct henka_ray
     henka_vec3 direction;
 } henka_ray;
 
+/* Two sided. Ray parameter and barycentric weights are optional outputs. */
+bool henka_ray_intersects_triangle(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    float* out_distance, henka_vec2* weights);
+
 typedef struct henka_bounds
 {
     henka_vec3 center;

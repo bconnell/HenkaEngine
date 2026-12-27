@@ -24563,11 +24563,11 @@ static void sandbox3d_update_authoring_component_hover(
             return;
         }
     }
-    if (sandbox3d_authoring_object_find_component(
+    if (sandbox3d_authoring_object_find_component_ex(
             state->authoring_object,
             ray,
             1000000.0f,
-            &component_id) == HENKA_SUCCESS)
+            &component_id, state->modeling_toolbar.xray_enabled) == HENKA_SUCCESS)
     {
         state->native_authoring_hovered_component_id = component_id;
     }
@@ -24774,11 +24774,11 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             sandbox3d_authoring_object_get_entity(state->authoring_object)))
     {
         const henka_result component_result =
-            sandbox3d_authoring_object_pick_component(
+            sandbox3d_authoring_object_pick_component_ex(
                 state->authoring_object,
                 ray,
                 1000000.0f,
-                henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL));
+                henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL), state->modeling_toolbar.xray_enabled);
         if (component_result == HENKA_SUCCESS)
         {
             const sandbox3d_authoring_selection_mode selection_mode =
@@ -24886,11 +24886,11 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             sandbox3d_entities_share_selection_owner(state, picked_entity, authoring_entity))
         {
             const henka_result component_result =
-                sandbox3d_authoring_object_pick_component(
+                sandbox3d_authoring_object_pick_component_ex(
                     state->authoring_object,
                     ray,
                     1000000.0f,
-                henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL));
+                henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL), state->modeling_toolbar.xray_enabled);
             if (component_result == HENKA_SUCCESS)
             {
                 const sandbox3d_authoring_selection_mode selection_mode =
