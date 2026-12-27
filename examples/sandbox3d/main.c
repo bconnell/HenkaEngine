@@ -4233,20 +4233,18 @@ static henka_result sandbox3d_load_native_material_texture(
     return henka_assets_material_instance_set_texture(candidate, slot, texture);
 }
 
-static henka_result sandbox3d_save_native_authoring_material(
+static henka_result sandbox3d_prepare_native_authoring_material(
     henka_engine* engine,
     sandbox3d_state* state,
     henka_entity entity,
-    const char* project_path)
+    henka_settings* settings)
 {
     sandbox3d_material_editor_binding* binding;
     henka_material material;
-    henka_settings* settings = NULL;
-    char* sidecar_path = NULL;
     henka_result result;
 
-    if (engine == NULL || state == NULL || project_path == NULL ||
-        state->native_authoring_material_asset == NULL ||
+    if (engine == NULL || state == NULL || settings == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (state->native_authoring_material_asset == NULL ||
         state->native_authoring_material_entity != entity)
     {
         return HENKA_SUCCESS;
@@ -4256,12 +4254,6 @@ static henka_result sandbox3d_save_native_authoring_material(
         henka_assets_get_material_instance_material(binding->instance, &material) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    sidecar_path = sandbox3d_native_material_sidecar_path(project_path);
-    if (sidecar_path == NULL || henka_settings_create(&settings) != HENKA_SUCCESS)
-    {
-        henka_free(sidecar_path);
-        return HENKA_ERROR_OUT_OF_MEMORY;
     }
     result = henka_settings_set_int(settings, "material.version", 2);
     if (result == HENKA_SUCCESS) result = henka_settings_set_float(settings, "base_color.r", material.base_color.x);
@@ -4318,13 +4310,27 @@ static henka_result sandbox3d_save_native_authoring_material(
         henka_engine_get_asset_manager(engine), settings, "texture.transmission.path", material.transmission_texture);
     if (result == HENKA_SUCCESS) result = sandbox3d_save_native_material_texture(
         henka_engine_get_asset_manager(engine), settings, "texture.thickness.path", material.thickness_texture);
-    if (result == HENKA_SUCCESS)
+    return result;
+}
+
+static bool sandbox3d_project_has_native_material(const char* project_path)
+{
+    henka_settings* settings = NULL;
+    bool present = false;
+    if (henka_settings_create(&settings) == HENKA_SUCCESS &&
+        henka_settings_load_file(settings, project_path) == HENKA_SUCCESS)
     {
-        result = henka_settings_save_file(settings, sidecar_path);
+        if (henka_settings_get_int(settings, "project.version", 0) >= 3)
+            present = henka_settings_has_key(settings, "material.version");
+        else
+        {
+            char* sidecar = sandbox3d_native_material_sidecar_path(project_path);
+            present = sidecar != NULL && sandbox3d_file_exists(sidecar);
+            henka_free(sidecar);
+        }
     }
     henka_settings_destroy(settings);
-    henka_free(sidecar_path);
-    return result;
+    return present;
 }
 
 static henka_result sandbox3d_load_native_authoring_material(
@@ -4357,18 +4363,33 @@ static henka_result sandbox3d_load_native_authoring_material(
     {
         return HENKA_SUCCESS;
     }
-    sidecar_path = sandbox3d_native_material_sidecar_path(project_path);
-    if (sidecar_path == NULL || henka_settings_create(&settings) != HENKA_SUCCESS)
+    result = henka_settings_create(&settings);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_settings_load_file(settings, project_path);
+    if (result == HENKA_SUCCESS && henka_settings_get_int(settings, "project.version", 0) >= 3)
     {
-        henka_free(sidecar_path);
-        return HENKA_ERROR_OUT_OF_MEMORY;
+        if (!henka_settings_has_key(settings, "material.version"))
+        {
+            henka_settings_destroy(settings);
+            return HENKA_SUCCESS;
+        }
     }
-    result = henka_settings_load_file(settings, sidecar_path);
-    henka_free(sidecar_path);
-    if (result == HENKA_ERROR_ASSET_SOURCE)
+    else if (result == HENKA_SUCCESS)
     {
-        henka_settings_destroy(settings);
-        return HENKA_SUCCESS;
+        /* Version 1/2 projects retain the original independent sidecar format. */
+        sidecar_path = sandbox3d_native_material_sidecar_path(project_path);
+        if (sidecar_path == NULL)
+        {
+            henka_settings_destroy(settings);
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        }
+        result = henka_settings_load_file(settings, sidecar_path);
+        henka_free(sidecar_path);
+        if (result == HENKA_ERROR_ASSET_SOURCE)
+        {
+            henka_settings_destroy(settings);
+            return HENKA_SUCCESS;
+        }
     }
     version = result == HENKA_SUCCESS ? henka_settings_get_int(settings, "material.version", 0) : 0;
     if (result == HENKA_SUCCESS && (version < 1 || version > 2))
@@ -5026,10 +5047,10 @@ static henka_result sandbox3d_resolve_authoring_geometry_path(
     henka_engine* engine, const sandbox3d_state* state, henka_entity entity,
     const char* suffix, char** out_path);
 
-static henka_result sandbox3d_save_showcase_provenance(
+static henka_result sandbox3d_prepare_showcase_provenance(
     const sandbox3d_state* state,
     henka_entity entity,
-    const char* project_path);
+    henka_settings* settings);
 
 static void sandbox3d_load_showcase_provenance(
     sandbox3d_state* state,
@@ -5079,51 +5100,42 @@ static void sandbox3d_handle_authoring_project_request(
             &material_candidate,
             &material_present);
     }
-    if (result == HENKA_SUCCESS)
-    {
-        result = save_requested
-            ? sandbox3d_authoring_object_save_project(
-                state->authoring_object,
-                project_path,
-                source_path)
-            : sandbox3d_authoring_object_load_project(
-                state->authoring_object,
-                project_path);
-    }
     if (result == HENKA_SUCCESS && save_requested)
     {
-        result = sandbox3d_save_native_authoring_material(
-            engine,
-            state,
-            entity,
-            project_path);
+        henka_settings* metadata = NULL;
+        result = henka_settings_create(&metadata);
+        if (result == HENKA_SUCCESS)
+            result = sandbox3d_prepare_native_authoring_material(engine, state, entity, metadata);
         if (result == HENKA_SUCCESS &&
             (sandbox3d_is_showcase_giraffe_entity(state, entity) ||
              sandbox3d_is_showcase_rocket_entity(state, entity)))
-        {
-            result = sandbox3d_save_showcase_provenance(
-                state,
-                entity,
-                project_path);
-        }
+            result = sandbox3d_prepare_showcase_provenance(state, entity, metadata);
+        if (result == HENKA_SUCCESS)
+            result = sandbox3d_authoring_object_save_project_with_metadata(
+                state->authoring_object, project_path, source_path, metadata);
+        henka_settings_destroy(metadata);
     }
-    if (result == HENKA_SUCCESS && reload_requested && material_present)
+    else if (result == HENKA_SUCCESS && reload_requested)
     {
-        sandbox3d_material_editor_binding* binding =
-            sandbox3d_find_material_binding(state, entity);
-        if (binding == NULL ||
-            henka_assets_apply_material_instance_to_entity(
-                &material_candidate,
-                state->scene,
-                entity) != HENKA_SUCCESS)
+        if (material_present)
         {
-            result = HENKA_ERROR_ASSET_SOURCE;
+            sandbox3d_material_editor_binding* binding = sandbox3d_find_material_binding(state, entity);
+            henka_material material;
+            if (binding == NULL || binding->instance == NULL ||
+                henka_assets_get_material_instance_material(&material_candidate, &material) != HENKA_SUCCESS)
+                result = HENKA_ERROR_ASSET_SOURCE;
+            else
+            {
+                result = sandbox3d_authoring_object_load_project_with_material(
+                    state->authoring_object, project_path, material_candidate.definition, &material);
+                if (result == HENKA_SUCCESS)
+                {
+                    *binding->instance = material_candidate;
+                    sandbox3d_material_history_reset(binding);
+                }
+            }
         }
-        else
-        {
-            *binding->instance = material_candidate;
-            sandbox3d_material_history_reset(binding);
-        }
+        else result = sandbox3d_authoring_object_load_project(state->authoring_object, project_path);
     }
     henka_free(source_path);
     henka_free(project_path);
@@ -13156,25 +13168,20 @@ static henka_result sandbox3d_resolve_authoring_geometry_path(
     return HENKA_SUCCESS;
 }
 
-static henka_result sandbox3d_save_showcase_provenance(
+static henka_result sandbox3d_prepare_showcase_provenance(
     const sandbox3d_state* state,
     henka_entity entity,
-    const char* project_path)
+    henka_settings* settings)
 {
-    henka_settings* settings = NULL;
     henka_result result;
 
-    if (state == NULL || project_path == NULL || project_path[0] == '\0' ||
+    if (state == NULL || settings == NULL ||
         (!sandbox3d_is_showcase_giraffe_entity(state, entity) &&
          !sandbox3d_is_showcase_rocket_entity(state, entity)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = henka_settings_create(&settings);
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_settings_load_file(settings, project_path);
-    }
+    result = HENKA_SUCCESS;
     if (result == HENKA_SUCCESS)
     {
         result = henka_settings_set_string(
@@ -13190,11 +13197,6 @@ static henka_result sandbox3d_save_showcase_provenance(
             (sandbox3d_is_showcase_giraffe_entity(state, entity) && state->giraffe_asset_specific_preset_applied) ||
                 (sandbox3d_is_showcase_rocket_entity(state, entity) && state->rocket_asset_specific_preset_applied));
     }
-    if (result == HENKA_SUCCESS)
-    {
-        result = henka_settings_save_file(settings, project_path);
-    }
-    henka_settings_destroy(settings);
     return result;
 }
 
@@ -18867,8 +18869,7 @@ static henka_result sandbox3d_restore_persisted_native_showcase_sources(
             : sandbox3d_authoring_object_load_project(object, project_path);
         if (result == HENKA_SUCCESS)
         {
-            char* material_sidecar_path = sandbox3d_native_material_sidecar_path(project_path);
-            if (sandbox3d_file_exists(material_sidecar_path))
+            if (sandbox3d_project_has_native_material(project_path))
             {
                 if (sandbox3d_prepare_material_editor_binding(
                         state->scene,
@@ -18931,7 +18932,6 @@ static henka_result sandbox3d_restore_persisted_native_showcase_sources(
                     }
                 }
             }
-            henka_free(material_sidecar_path);
         }
         if (result == HENKA_SUCCESS)
         {

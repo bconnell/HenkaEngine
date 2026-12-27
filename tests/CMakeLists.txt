@@ -1367,6 +1367,7 @@ add_executable(henka_tests
     ../examples/sandbox3d/authoring_asset_commands.c
     ../examples/sandbox3d/authoring_asset_ui.c
     ../examples/sandbox3d/object_authoring_tools.c
+    ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/modeling_operator.c
     ../examples/sandbox3d/modeling_selection.c
     ../examples/sandbox3d/modeling_selection_commands.c

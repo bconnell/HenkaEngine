@@ -7,9 +7,9 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"Sculpt regression line %d: %s\n", \
     __LINE__,#x); return false; } } while (0)
 
-static bool create_fan(henka_authoring_mesh** out_mesh, henka_authoring_vertex_id ids[5])
+static bool create_fan_with_desc(henka_authoring_mesh** out_mesh, henka_authoring_vertex_id ids[5],
+    henka_authoring_mesh_desc desc)
 {
-    const henka_authoring_mesh_desc desc={32U,64U,32U,8U};
     const henka_vec3 positions[5]={{0,0,0},{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
     CHECK(henka_authoring_mesh_create(&desc,out_mesh)==HENKA_SUCCESS);
     for (size_t i=0U;i<5U;++i)
@@ -22,6 +22,11 @@ static bool create_fan(henka_authoring_mesh** out_mesh, henka_authoring_vertex_i
         CHECK(henka_authoring_mesh_add_face(*out_mesh,triangle,3U,7U,true,&face)==HENKA_SUCCESS);
     }
     return true;
+}
+
+static bool create_fan(henka_authoring_mesh** out_mesh, henka_authoring_vertex_id ids[5])
+{
+    return create_fan_with_desc(out_mesh,ids,(henka_authoring_mesh_desc){32U,64U,32U,8U});
 }
 
 static bool test_brush_modes(void)
@@ -145,7 +150,32 @@ static bool test_extended_brushes(void)
     return true;
 }
 
+static bool test_sparse_reserve_invariance(void)
+{
+    henka_authoring_mesh *small=NULL,*large=NULL;
+    henka_authoring_vertex_id a[5],b[5];
+    CHECK(create_fan(&small,a));
+    CHECK(create_fan_with_desc(&large,b,(henka_authoring_mesh_desc){16384U,16384U,8192U,8U}));
+    henka_authoring_sculpt_dab dabs[HENKA_AUTHORING_SCULPT_MAX_DABS];
+    for (size_t i=0U;i<HENKA_AUTHORING_SCULPT_MAX_DABS;++i)
+        dabs[i]=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_INFLATE,{0,0,0},1.0f,0.001f,{0,0,0},true};
+    henka_authoring_sculpt_report ra,rb;
+    CHECK(henka_authoring_mesh_sculpt_stroke(small,dabs,HENKA_AUTHORING_SCULPT_MAX_DABS,&ra)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_sculpt_stroke(large,dabs,HENKA_AUTHORING_SCULPT_MAX_DABS,&rb)==HENKA_SUCCESS);
+    CHECK(ra.applied_dabs==rb.applied_dabs && ra.changed_vertices==rb.changed_vertices && ra.changed_vertices==1U);
+    for (size_t i=0U;i<5U;++i)
+    {
+        const henka_vec3 x=henka_authoring_mesh_get_vertex(small,a[i])->position;
+        const henka_vec3 y=henka_authoring_mesh_get_vertex(large,b[i])->position;
+        CHECK(x.x==y.x && x.y==y.y && x.z==y.z);
+    }
+    CHECK(henka_authoring_mesh_validate(small) && henka_authoring_mesh_validate(large));
+    henka_authoring_mesh_destroy(large);
+    henka_authoring_mesh_destroy(small);
+    return true;
+}
+
 int main(void)
 {
-    return test_brush_modes() && test_atomic_stroke() && test_extended_brushes()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
 }

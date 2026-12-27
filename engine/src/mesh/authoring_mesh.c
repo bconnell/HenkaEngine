@@ -4734,7 +4734,7 @@ static henka_result authoring_write_tga(const authoring_image* image,FILE* file)
 
 static henka_result authoring_publish_output(const henka_authoring_mesh* mesh,
     const authoring_image* image,const char* path,
-    henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*))
+    henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*), bool replace)
 {
     FILE* file = NULL;
     char* temporary_path = NULL;
@@ -4765,13 +4765,10 @@ static henka_result authoring_publish_output(const henka_authoring_mesh* mesh,
     file = NULL;
     if (ok)
     {
-#ifdef _WIN32
-    ok = MoveFileExA(temporary_path, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-        ok = rename(temporary_path, path) == 0;
-#endif
+        ok = (replace ? henka_file_atomic_replace(temporary_path, path)
+            : henka_file_publish_new(temporary_path, path)) == HENKA_SUCCESS;
     }
-    if (!ok)
+    if (!ok || !replace)
     {
         remove(temporary_path);
     }
@@ -4786,18 +4783,23 @@ henka_result henka_authoring_save_tga(const char* path,const unsigned char* rgba
     if (!rgba || !width || !height || bytes%4U || bytes/4U!=(size_t)width*height)
         return HENKA_ERROR_INVALID_ARGUMENT;
     const authoring_image image={rgba,width,height};
-    return authoring_publish_output(NULL,&image,path,NULL);
+    return authoring_publish_output(NULL,&image,path,NULL,true);
 }
 
 static henka_result authoring_publish_mesh(const henka_authoring_mesh* mesh, const char* path,
     henka_result (*write_mesh)(const henka_authoring_mesh*, FILE*))
 {
-    return authoring_publish_output(mesh,NULL,path,write_mesh);
+    return authoring_publish_output(mesh,NULL,path,write_mesh,true);
 }
 
 henka_result henka_authoring_mesh_save_file(const henka_authoring_mesh* mesh, const char* path)
 {
     return authoring_publish_mesh(mesh, path, henka_authoring_mesh_write_stream);
+}
+
+henka_result henka_authoring_mesh_save_file_new(const henka_authoring_mesh* mesh, const char* path)
+{
+    return authoring_publish_output(mesh, NULL, path, henka_authoring_mesh_write_stream, false);
 }
 
 /* PLY uses shared vertex indices. Corner texture coordinates remain face

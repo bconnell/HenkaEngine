@@ -774,11 +774,26 @@ henka_result sandbox3d_authoring_object_save_project(
     const sandbox3d_authoring_object* object,
     const char* project_path,
     const char* source_path);
+/* Stage caller-provided settings with mesh, recipe, paint and scene state;
+ * the immutable source generation is published before the project manifest.
+ * source_path is a generation prefix. Read get_source_path for the actual
+ * committed HAMS path; use save_source for explicit standalone exports. */
+henka_result sandbox3d_authoring_object_save_project_with_metadata(
+    const sandbox3d_authoring_object* object,
+    const char* project_path,
+    const char* source_path,
+    henka_settings* settings);
 /* Loads and validates the manifest and referenced authoring source
  * transactionally. The current scene representation is retained on failure. */
 henka_result sandbox3d_authoring_object_load_project(
     sandbox3d_authoring_object* object,
     const char* project_path);
+/* Optional validated material override joins the same staged scene commit. */
+henka_result sandbox3d_authoring_object_load_project_with_material(
+    sandbox3d_authoring_object* object,
+    const char* project_path,
+    const henka_material_asset* material_asset,
+    const henka_material* material);
 const char* sandbox3d_authoring_object_get_source_path(
     const sandbox3d_authoring_object* object);
 /* Binds the evaluated local bounds to an existing box collider.  The bridge
