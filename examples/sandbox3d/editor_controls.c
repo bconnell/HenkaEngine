@@ -35,6 +35,8 @@ static bool sandbox3d_editor_key_is_supported(henka_key key)
     return key == HENKA_KEY_ESCAPE ||
         key == HENKA_KEY_ENTER ||
         key == HENKA_KEY_LEFT_CTRL ||
+        key == HENKA_KEY_RIGHT_CTRL ||
+        key == HENKA_KEY_RIGHT_ALT ||
         key == HENKA_KEY_LEFT_SHIFT ||
         key == HENKA_KEY_RIGHT_SHIFT ||
         key == HENKA_KEY_M ||
@@ -122,6 +124,7 @@ static void sandbox3d_editor_build_preset(sandbox3d_editor_preset preset, sandbo
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_CANCEL_TRANSFORM], HENKA_KEY_ESCAPE);
     sandbox3d_editor_add_mouse(&profile->bindings[HENKA_INPUT_ACTION_CANCEL_TRANSFORM], HENKA_MOUSE_BUTTON_RIGHT);
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_SNAP_MODIFIER], HENKA_KEY_LEFT_CTRL);
+    sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_SNAP_MODIFIER], HENKA_KEY_RIGHT_CTRL);
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER], HENKA_KEY_LEFT_SHIFT);
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER], HENKA_KEY_RIGHT_SHIFT);
 }
@@ -307,25 +310,49 @@ static henka_result sandbox3d_editor_parse_binding(const char* text, sandbox3d_e
     return binding->key_count + binding->mouse_button_count > 0U ? HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
 }
 
-henka_result sandbox3d_editor_controls_set_binding_text(sandbox3d_editor_controls* controls, henka_input_action action, const char* binding_text)
+/* One compatibility authority for interactive binding edits and a restored
+ * complete profile.  The load path cannot compare against a half-restored
+ * preset: a key may have moved from a later serialized action. */
+static bool sandbox3d_editor_binding_compatible(
+    const sandbox3d_editor_profile* profile, henka_input_action action,
+    const sandbox3d_editor_binding* binding)
 {
-    sandbox3d_editor_binding parsed;
-    sandbox3d_editor_profile* profile;
     size_t action_index;
     size_t index;
-    if (controls == NULL || controls->active_custom_index < 0 || (size_t)controls->active_custom_index >= controls->custom_profile_count ||
-        sandbox3d_editor_action_setting_index(action) < 0 ||
-        sandbox3d_editor_parse_binding(binding_text, &parsed) != HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
-    profile = &controls->custom_profiles[controls->active_custom_index];
+    if (profile == NULL || binding == NULL ||
+        sandbox3d_editor_action_setting_index(action) < 0) return false;
+    if (action != HENKA_INPUT_ACTION_SNAP_MODIFIER &&
+        action != HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER)
+    {
+        for (index = 0U; index < binding->key_count; ++index)
+            if (binding->keys[index] == HENKA_KEY_RIGHT_ALT) return false;
+    }
     for (action_index = 0U; action_index < sizeof(g_profile_actions) / sizeof(g_profile_actions[0]); ++action_index)
     {
         const henka_input_action other_action = g_profile_actions[action_index];
         const sandbox3d_editor_binding* other = &profile->bindings[other_action];
         size_t other_index;
         if (other_action == action) continue;
-        for (index = 0U; index < parsed.key_count; ++index) for (other_index = 0U; other_index < other->key_count; ++other_index) if (parsed.keys[index] == other->keys[other_index]) return HENKA_ERROR_INVALID_ARGUMENT;
-        for (index = 0U; index < parsed.mouse_button_count; ++index) for (other_index = 0U; other_index < other->mouse_button_count; ++other_index) if (parsed.mouse_buttons[index] == other->mouse_buttons[other_index]) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (index = 0U; index < binding->key_count; ++index)
+            for (other_index = 0U; other_index < other->key_count; ++other_index)
+                if (binding->keys[index] == other->keys[other_index]) return false;
+        for (index = 0U; index < binding->mouse_button_count; ++index)
+            for (other_index = 0U; other_index < other->mouse_button_count; ++other_index)
+                if (binding->mouse_buttons[index] == other->mouse_buttons[other_index]) return false;
     }
+    return true;
+}
+
+henka_result sandbox3d_editor_controls_set_binding_text(sandbox3d_editor_controls* controls, henka_input_action action, const char* binding_text)
+{
+    sandbox3d_editor_binding parsed;
+    sandbox3d_editor_profile* profile;
+    if (controls == NULL || controls->active_custom_index < 0 || (size_t)controls->active_custom_index >= controls->custom_profile_count ||
+        sandbox3d_editor_action_setting_index(action) < 0 ||
+        sandbox3d_editor_parse_binding(binding_text, &parsed) != HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    profile = &controls->custom_profiles[controls->active_custom_index];
+    if (!sandbox3d_editor_binding_compatible(profile, action, &parsed))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     profile->bindings[action] = parsed;
     return HENKA_SUCCESS;
 }
@@ -424,10 +451,20 @@ henka_result sandbox3d_editor_controls_load(sandbox3d_editor_controls* controls,
         snprintf(key, sizeof(key), "controls.custom.%d.name", index); name = henka_settings_get_string(settings, key, "");
         snprintf(key, sizeof(key), "controls.custom.%d.base", index); base = henka_settings_get_int(settings, key, -1);
         if (sandbox3d_editor_controls_create_custom(controls, (sandbox3d_editor_preset)base, name, id) != HENKA_SUCCESS) goto invalid;
-        for (action_index = 0U; action_index < sizeof(g_profile_actions) / sizeof(g_profile_actions[0]); ++action_index)
         {
-            snprintf(key, sizeof(key), "controls.custom.%d.%s", index, g_profile_action_keys[action_index]);
-            if (henka_settings_has_key(settings, key) && sandbox3d_editor_controls_set_binding_text(controls, g_profile_actions[action_index], henka_settings_get_string(settings, key, "")) != HENKA_SUCCESS) goto invalid;
+            sandbox3d_editor_profile* profile = &controls->custom_profiles[controls->active_custom_index];
+            for (action_index = 0U; action_index < sizeof(g_profile_actions) / sizeof(g_profile_actions[0]); ++action_index)
+            {
+                snprintf(key, sizeof(key), "controls.custom.%d.%s", index, g_profile_action_keys[action_index]);
+                if (henka_settings_has_key(settings, key) &&
+                    sandbox3d_editor_parse_binding(henka_settings_get_string(settings, key, ""),
+                        &profile->bindings[g_profile_actions[action_index]]) != HENKA_SUCCESS) goto invalid;
+            }
+            for (action_index = 0U; action_index < sizeof(g_profile_actions) / sizeof(g_profile_actions[0]); ++action_index)
+            {
+                const henka_input_action action = g_profile_actions[action_index];
+                if (!sandbox3d_editor_binding_compatible(profile, action, &profile->bindings[action])) goto invalid;
+            }
         }
     }
     active = henka_settings_get_string(settings, "controls.active_profile", "preset-0");

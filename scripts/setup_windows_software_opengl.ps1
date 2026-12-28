@@ -7,6 +7,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_ci_software_opengl_policy.ps1")
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $defaultCacheDirectory = Join-Path (Join-Path (Get-HenkaLocalRoot -RepositoryRoot $repoRoot) "caches") "mesa3d-26.1.7"
@@ -17,7 +18,7 @@ $cacheRoot = if ([string]::IsNullOrWhiteSpace($CacheDirectory)) {
 }
 $archiveName = "mesa3d-26.1.7-release-msvc.7z"
 $archivePath = Join-Path $cacheRoot $archiveName
-$extractRoot = Join-Path $cacheRoot "extracted"
+$extractRoot = Join-Path $cacheRoot ("extracted-" + [Guid]::NewGuid().ToString("N"))
 $downloadUri = "https://github.com/pal1000/mesa-dist-win/releases/download/26.1.7/$archiveName"
 $expectedSha256 = "c6e90c3117233b66f7816df05026a5fb0f88eaf7829bd07a1724b981487ec0bb"
 $sevenZipBootstrapVersion = "26.03"
@@ -85,7 +86,7 @@ function Expand-PinnedMesaArchive {
     }
 
     if (Test-Path -LiteralPath $DestinationDirectory) {
-        Remove-Item -LiteralPath $DestinationDirectory -Recurse -Force
+        throw "Refusing to replace an existing extraction directory: $DestinationDirectory"
     }
     [System.IO.Directory]::CreateDirectory($DestinationDirectory) | Out-Null
 
@@ -102,25 +103,6 @@ function Expand-PinnedMesaArchive {
     }
 }
 
-function Install-SoftwareOpenGLRuntime {
-    param([Parameter(Mandatory = $true)][string]$SourceDirectory, [Parameter(Mandatory = $true)][string]$DestinationDirectory)
-
-    $source = [System.IO.Path]::GetFullPath($SourceDirectory)
-    $destination = [System.IO.Path]::GetFullPath($DestinationDirectory)
-    if (-not (Test-Path -LiteralPath $source -PathType Container)) {
-        throw "Mesa runtime directory was not found: $source"
-    }
-    [System.IO.Directory]::CreateDirectory($destination) | Out-Null
-    $dlls = @(Get-ChildItem -LiteralPath $source -Filter "*.dll" -File)
-    if ($dlls.Count -eq 0 -or -not (Test-Path -LiteralPath (Join-Path $source "opengl32.dll") -PathType Leaf)) {
-        throw "Mesa runtime directory does not contain the required app-local OpenGL DLL set: $source"
-    }
-    foreach ($dll in $dlls) {
-        Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $destination $dll.Name) -Force
-    }
-    Write-Host "Installed app-local Mesa OpenGL runtime into $destination"
-}
-
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $cacheRoot
 $null = Write-HenkaGeneratedRootMarker -RepoRoot $repoRoot -Path $cacheRoot `
     -Purpose "pinned Mesa software OpenGL cache" -RetentionClass "CACHE" -Active $true `
@@ -134,28 +116,29 @@ if ($actualSha256 -ne $expectedSha256) {
     throw "Pinned Mesa3D runtime hash mismatch. Expected $expectedSha256, got $actualSha256."
 }
 
-$driverDirectories = @()
-if (Test-Path -LiteralPath $extractRoot -PathType Container) {
-    $driverDirectories = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -Filter "opengl32.dll" -File |
-        Where-Object {
-            $_.FullName -match '(?i)(^|[\\/])x64([\\/]|$)' -and
-            (Test-Path -LiteralPath (Join-Path $_.DirectoryName "libgallium_wgl.dll"))
-        } |
-        Select-Object -ExpandProperty DirectoryName)
-}
-if ($driverDirectories.Count -eq 0) {
-    Expand-PinnedMesaArchive -ArchivePath $archivePath -DestinationDirectory $extractRoot
-    $driverDirectories = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -Filter "opengl32.dll" -File |
-        Where-Object {
-            $_.FullName -match '(?i)(^|[\\/])x64([\\/]|$)' -and
-            (Test-Path -LiteralPath (Join-Path $_.DirectoryName "libgallium_wgl.dll"))
-        } |
-        Select-Object -ExpandProperty DirectoryName)
-}
+# Bind receipt to a fresh extraction of the verified archive, never to
+# preexisting mutable extracted DLLs from a previous run.
+Expand-PinnedMesaArchive -ArchivePath $archivePath -DestinationDirectory $extractRoot
+$driverDirectories = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -Filter "opengl32.dll" -File |
+    Where-Object {
+        $_.FullName -match '(?i)(^|[\\/])x64([\\/]|$)' -and
+        (Test-Path -LiteralPath (Join-Path $_.DirectoryName "libgallium_wgl.dll"))
+    } | Select-Object -ExpandProperty DirectoryName)
 if ($driverDirectories.Count -ne 1) {
     throw "Expected exactly one Mesa desktop OpenGL driver directory, found $($driverDirectories.Count)."
 }
 $driverDirectory = [System.IO.Path]::GetFullPath($driverDirectories[0])
+$rows = @(Get-ChildItem -LiteralPath $driverDirectory -Filter '*.dll' -File -Force | Sort-Object Name | ForEach-Object {
+    Assert-HenkaCiOwnedPath -Path $_.FullName
+    [pscustomobject]@{name=$_.Name;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+})
+Assert-HenkaCiOpenGLFiles -Directory $driverDirectory -Rows $rows -ExactSet
+$sourceReceiptPath = Join-Path $driverDirectory '.henka-ci-opengl-source.json'
+$sourceReceipt = [ordered]@{schema_version=1;archive_path=$archivePath;archive_sha256=$actualSha256;files=$rows}
+Write-HenkaUtf8NoBom -Path $sourceReceiptPath -Text ($sourceReceipt | ConvertTo-Json -Depth 4)
+$sourceReceiptHash = (Get-FileHash -LiteralPath $sourceReceiptPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$env:HENKA_CI_SOFTWARE_OPENGL_RECEIPT_SHA256 = $sourceReceiptHash
+
 
 # This is intentionally an app-local validation dependency. It never changes the host
 # OpenGL registration or the shipped Henka package contents.
@@ -164,6 +147,7 @@ $env:GALLIUM_DRIVER = "llvmpipe"
 if (-not [string]::IsNullOrWhiteSpace([string]$env:GITHUB_ENV)) {
     Add-Content -LiteralPath $env:GITHUB_ENV -Value "HENKA_CI_SOFTWARE_OPENGL_ROOT=$driverDirectory"
     Add-Content -LiteralPath $env:GITHUB_ENV -Value "GALLIUM_DRIVER=llvmpipe"
+    Add-Content -LiteralPath $env:GITHUB_ENV -Value "HENKA_CI_SOFTWARE_OPENGL_RECEIPT_SHA256=$sourceReceiptHash"
 }
 if (-not [string]::IsNullOrWhiteSpace([string]$env:GITHUB_PATH)) {
     Add-Content -LiteralPath $env:GITHUB_PATH -Value $driverDirectory
@@ -171,7 +155,8 @@ if (-not [string]::IsNullOrWhiteSpace([string]$env:GITHUB_PATH)) {
 
 foreach ($target in $TargetDirectory) {
     $resolvedTarget = Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $target
-    Install-SoftwareOpenGLRuntime -SourceDirectory $driverDirectory -DestinationDirectory $resolvedTarget
+    $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $resolvedTarget
+    Install-HenkaOwnedCiOpenGL -SourceDirectory $driverDirectory -TargetDirectory $resolvedTarget -SourceReceiptHash $sourceReceiptHash
 }
 
 Write-Host "[pass] Pinned Mesa3D llvmpipe runtime is ready: $driverDirectory"

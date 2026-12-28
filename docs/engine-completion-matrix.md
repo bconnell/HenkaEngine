@@ -747,7 +747,8 @@ endpoints have no adjacent winding to reject, and are selectable. A mirrored,
 nonuniform source exposed the former disagreement; a focused overlapping
 layer test preserved Normal selection when the eligible surface was hidden
 and chose the eligible farther component in X-Ray. Screen-pixel-proportional
-proximity and broader clipped-polygon selection remain independent concerns.
+proximity is now addressed in the following scoped validation; broader
+production-scale clipped-polygon selection remains an independent concern.
 
 
 ### Learned validation safeguards
@@ -762,3 +763,46 @@ owned paths, so a failed character fixture cannot poison a later invocation.
 An isolated test preserved all preexisting sentinel files through concurrent
 and repeated executions. The aggregate and overlapping object-authoring
 suite share a narrow fixture resource lock.
+
+
+### Logical-pixel selection and modifier accessibility
+
+Real pointer input on the same orthographic editor fixture formerly selected
+vertices and edges 20 logical pixels away when zoomed near, but missed even
+4 pixels when zoomed far. Both paths of real pointer selection now share
+screen-space proximity, the outline's logical sizing, viewport and camera
+clipping, and visibility at the sampled source point. A native actual
+pointer run at projection heights 2 and 100 accepted 4 pixels and rejected
+20 pixels for both component modes. Focused native regressions check
+perspective-correct depth and simulated 100%, 150% and 200% DPI conversion.
+Physical high-DPI validation and representative dense-mesh pointer latency
+remain distinct gates where not independently measured.
+
+Right Ctrl and Right Alt formerly mapped to unknown in the actual SDL input
+path. Right Ctrl now works for built-in Ctrl actions; Right Alt is distinct
+and does not alias Left Alt or Ctrl, avoiding automatic AltGr shortcuts.
+The custom profile loader validates the completed candidate rather than
+misinterpreting a binding's temporary serialization order. Native regressions
+cover both-key release, focus loss, right-key workflows, text events and
+persisted profile conflicts. No keyboard-only or screen-reader conformance
+claim is implied.
+
+
+The screen-space pointer query is more expensive than the former incorrect
+raw-world radius in one dense cloud sample (1,089 vertices and 2,112 edges):
+vertex about 1.586 ms vs 0.091 ms, edge about 6.457 ms vs 0.333 ms.
+Prepared camera projection now shares the same authoritative view-projection
+calculation once per query, without a persistent mesh cache. The same workload
+measured about 0.082 ms per vertex query and 0.559 ms per edge query. An
+independent 1,458-case camera projection oracle matched the prior point
+results, including rotated perspective and orthographic cameras. These are
+cloud measurements, not physical laptop performance. Explicit initial values
+preserve the existing success guards and address a Windows C4701 compiler warning.
+
+The previous transform dispatch also intercepted Ctrl+M before the visible
+workspace could handle it. Actual native focus, maximization and restoration
+passed at 100% and 200% UI scale after the shortcut priority repair. Plain M,
+an already active modal transform, Escape restoration and captured-camera
+input remained intact in independent negative controls. The packaged
+typography lane checks the exact header expansion and restoration without
+an additional renderer launch.

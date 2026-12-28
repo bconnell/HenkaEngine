@@ -116,6 +116,18 @@ henka_result henka_camera_screen_point_to_ray(
 henka_result henka_camera_screen_pick_segment(
     const henka_camera* camera, int width, int height, henka_vec2 point,
     henka_ray* out_ray, float* out_length);
+/* Value snapshot for repeated projections from the same camera and viewport.
+ * Prepare again after any camera or viewport change. No allocations or retained
+ * camera pointer; caller must not modify fields in a prepared snapshot. */
+typedef struct henka_camera_prepared_projection
+{
+    henka_mat4 view_projection;
+    int framebuffer_width, framebuffer_height;
+} henka_camera_prepared_projection;
+henka_result henka_camera_prepare_projection(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_camera_prepared_projection* out);
+henka_result henka_camera_world_to_screen_prepared(const henka_camera_prepared_projection* prepared,
+    henka_vec3 world_position, henka_vec2* out_screen_position, float* out_depth);
 henka_result henka_camera_world_to_screen(
     const henka_camera* camera,
     int framebuffer_width,

@@ -5075,6 +5075,24 @@ henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_objec
     return sandbox3d_authoring_object_paint_skin(object,&dab,changed);
 }
 
+henka_result sandbox3d_authoring_object_find_face_surface_distance(
+    const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
+    uint32_t* out_component_id,float* out_distance,
+    sandbox3d_authoring_component_accept_fn accept,void* context)
+{
+    if(!out_component_id||!out_distance) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_component_id=HENKA_AUTHORING_INVALID_ID;
+    henka_transform transform;
+    if(!object||!object->mesh||!isfinite(maximum_distance)||maximum_distance<=0||
+       !sandbox3d_authoring_finite_vec3(ray.origin)||!sandbox3d_authoring_finite_vec3(ray.direction)||
+       henka_vec3_length(ray.direction)<=0.000001f||
+       henka_scene_get_entity_transform(object->scene,object->entity,&transform)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    ray.direction=henka_vec3_normalize(ray.direction);
+    return sandbox3d_authoring_object_find_face_component_filtered(object->mesh,ray,transform,
+        maximum_distance,out_component_id,out_distance,NULL,false,NULL,NULL,0U,accept,context);
+}
+
 henka_result sandbox3d_authoring_object_find_component_distance_filtered(
     const sandbox3d_authoring_object* object,
     henka_ray ray,

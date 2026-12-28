@@ -2192,6 +2192,13 @@ if ($packagedHelpHash -ne $sourceHelpHash) {
 }
 Assert-PathExists -Path $readmePath -Description "Packaged run guide"
 Assert-PathExists -Path $packageInfoPath -Description "Packaged build marker"
+if ($ContractOnly) {
+    . (Join-Path $PSScriptRoot "henka_package_runtime_dll_policy.ps1")
+    $dllManifestHash = Get-PackageInfoValue -Path $packageInfoPath -Name "Runtime DLL manifest SHA-256"
+    if (-not (Test-HenkaPackagedRuntimeDllManifest -PackageRoot $packageRoot -ExpectedHash $dllManifestHash)) {
+        throw "Packaged app-local runtime DLL set does not match its exact manifest."
+    }
+}
 $packageSchema = Get-PackageInfoValue -Path $packageInfoPath -Name "Package schema"
 $sourceCommit = Get-PackageInfoValue -Path $packageInfoPath -Name "Source commit"
 $sourceState = Get-PackageInfoValue -Path $packageInfoPath -Name "Source state"

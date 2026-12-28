@@ -492,6 +492,12 @@ henka_result sandbox3d_authoring_object_find_component(
 /* Optional camera-domain candidate eligibility applied before pointer
  * ranking, while the ordinary raw geometric query remains unchanged. */
 typedef bool (*sandbox3d_authoring_component_accept_fn)(void* context,uint32_t component_id);
+/* Exact source face surface hit only. Viewport boundary proximity is
+ * resolved separately against authored projected edges, not world radius. */
+henka_result sandbox3d_authoring_object_find_face_surface_distance(
+    const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
+    uint32_t* out_component_id,float* out_distance,
+    sandbox3d_authoring_component_accept_fn accept,void* context);
 henka_result sandbox3d_authoring_object_find_component_distance_filtered(
     const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
     uint32_t* out_component_id,float* out_distance,

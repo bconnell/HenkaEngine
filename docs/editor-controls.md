@@ -16,8 +16,10 @@ The Sandbox provides local action-based transform controls for selected visible 
 | Constrain Z | `Z` |
 | Apply | `Enter` or `Left Mouse` |
 | Cancel and restore original transform | `Escape` or `Right Mouse` |
-| Stepped adjustment | Hold `Left Ctrl` |
+| Stepped adjustment | Hold either `Ctrl` |
 | Fine adjustment | Hold either `Shift` |
+
+Right Alt may be AltGr on international layouts. It is not a default editor shortcut or an alias for Left Alt/Ctrl. An explicit custom stepped/fine modifier may use Right Alt; avoid that binding if the key is used for text entry. Viewport orbit retains its Left Alt shortcut.
 
 Move the mouse after starting a transform to preview the result.
 

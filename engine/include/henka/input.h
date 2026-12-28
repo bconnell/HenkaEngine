@@ -42,6 +42,8 @@ typedef enum henka_key
     HENKA_KEY_H,
     HENKA_KEY_BACKSPACE,
     HENKA_KEY_RIGHT_SHIFT,
+    HENKA_KEY_RIGHT_CTRL,
+    HENKA_KEY_RIGHT_ALT,
     HENKA_KEY_COUNT
 } henka_key;
 
@@ -90,6 +92,9 @@ struct henka_engine;
 bool henka_input_is_key_down(const struct henka_engine* engine, henka_key key);
 /* Logical Shift for commands that accept either physical Shift key. */
 bool henka_input_is_shift_down(const struct henka_engine* engine);
+/* Logical Ctrl for commands that accept either physical Ctrl key.
+ * Right Alt is separate: keyboard layouts may use it for AltGr. */
+bool henka_input_is_ctrl_down(const struct henka_engine* engine);
 bool henka_input_was_key_pressed(const struct henka_engine* engine, henka_key key);
 bool henka_input_was_key_released(const struct henka_engine* engine, henka_key key);
 bool henka_input_is_mouse_button_down(const struct henka_engine* engine, henka_mouse_button button);

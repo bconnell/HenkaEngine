@@ -297,6 +297,7 @@ static void henka_engine_initialize_action_bindings(henka_engine* engine)
     engine->action_key_bindings[HENKA_INPUT_ACTION_CANCEL_TRANSFORM][0] = HENKA_KEY_ESCAPE;
     engine->action_mouse_bindings[HENKA_INPUT_ACTION_CANCEL_TRANSFORM][0] = HENKA_MOUSE_BUTTON_RIGHT;
     engine->action_key_bindings[HENKA_INPUT_ACTION_SNAP_MODIFIER][0] = HENKA_KEY_LEFT_CTRL;
+    engine->action_key_bindings[HENKA_INPUT_ACTION_SNAP_MODIFIER][1] = HENKA_KEY_RIGHT_CTRL;
     engine->action_key_bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER][0] = HENKA_KEY_LEFT_SHIFT;
     engine->action_key_bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER][1] = HENKA_KEY_RIGHT_SHIFT;
 }
@@ -2660,6 +2661,12 @@ bool henka_input_is_shift_down(const henka_engine* engine)
         henka_input_is_key_down(engine, HENKA_KEY_RIGHT_SHIFT);
 }
 
+bool henka_input_is_ctrl_down(const henka_engine* engine)
+{
+    return henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL) ||
+        henka_input_is_key_down(engine, HENKA_KEY_RIGHT_CTRL);
+}
+
 bool henka_input_was_key_pressed(const henka_engine* engine, henka_key key)
 {
     if (engine == NULL || key <= HENKA_KEY_UNKNOWN || key >= HENKA_KEY_COUNT)
@@ -2770,7 +2777,7 @@ const char* henka_input_key_get_name(henka_key key)
     static const char* names[HENKA_KEY_COUNT] = {
         "Unknown", "Escape", "F", "W", "A", "S", "D", "Q", "E", "G", "R", "M", "X", "Y", "Z",
         "Enter", "Left Ctrl", "Left Alt", "Left Shift", "Home", "Up", "Down", "Left", "Right",
-        "Tab", "F1", "F2", "F3", "F4", "F5", "H", "Backspace", "Right Shift"};
+        "Tab", "F1", "F2", "F3", "F4", "F5", "H", "Backspace", "Right Shift", "Right Ctrl", "Right Alt"};
     return key >= HENKA_KEY_UNKNOWN && key < HENKA_KEY_COUNT ? names[key] : "Unknown";
 }
 

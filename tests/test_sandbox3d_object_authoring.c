@@ -14,6 +14,7 @@
 #include <henka/model.h>
 #include <henka/assets.h>
 
+#include "../engine/src/ui/ui_internal.h"
 #include "../engine/src/core/memory_internal.h"
 #include "../engine/src/henka_internal.h"
 #include "../engine/src/scene/scene_internal.h"
@@ -16324,6 +16325,32 @@ static void henka_test_sandbox3d_dense_box_occlusion(void)
         printf("DENSE-PERSPECTIVE mode=%s selected=%zu normal_ms=%.3f\n",
             mode?"edge":"vertex",selected,(double)(SDL_GetTicksNS()-start)/1000000.0);
         HENKA_TEST_ASSERT(selected==(mode?2112U:1089U));
+        /* Pointer interaction timing is diagnostic for this actual dense
+         * mesh only; no hardware-independent performance claim or cap. */
+        uint32_t hit_id=HENKA_AUTHORING_INVALID_ID,first_hit=HENKA_AUTHORING_INVALID_ID;
+        henka_result first_result=HENKA_ERROR_UNKNOWN;
+        henka_ray old_ray;float old_length;
+        HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&camera,512,512,(henka_vec2){256,256},&old_ray,&old_length)==HENKA_SUCCESS);
+        start=SDL_GetTicksNS();
+        for(size_t repeat=0;repeat<8U;++repeat)
+        {
+            const henka_result hit=sandbox3d_modeling_selection_find_visible_component(scene,&camera,object,
+                HENKA_INVALID_ENTITY,old_ray,old_length,true,&hit_id);
+            HENKA_TEST_ASSERT(hit==HENKA_SUCCESS||hit==HENKA_ERROR_UNKNOWN);
+        }
+        const double raw_mean=(double)(SDL_GetTicksNS()-start)/8000000.0;
+        start=SDL_GetTicksNS();
+        for(size_t repeat=0;repeat<8U;++repeat)
+        {
+            const henka_result hit=sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&camera,
+                (henka_viewport){0,0,512,512},(henka_vec2){256,256},object,HENKA_INVALID_ENTITY,1,true,&hit_id);
+            HENKA_TEST_ASSERT(hit==HENKA_SUCCESS||hit==HENKA_ERROR_UNKNOWN);
+            if(!repeat){first_result=hit;first_hit=hit_id;}
+            else HENKA_TEST_ASSERT(hit==first_result&&hit_id==first_hit);
+        }
+        printf("DENSE-SCREEN-POINTER mode=%s queries=8 raw_mean_ms=%.3f screen_mean_ms=%.3f\n",mode?"edge":"vertex",
+            raw_mean,(double)(SDL_GetTicksNS()-start)/8000000.0);
+
     }
     /* Direct prepared-vs-reference oracle across every source vertex/edge
      * and deterministic oblique rays, independent of selected-set counts. */
@@ -16720,8 +16747,229 @@ static void henka_test_sandbox3d_exact_component_click_ranking(void)
     henka_engine_destroy(engine);
 }
 
+/* Reproduce user-visible screen hit envelopes using actual viewport rays,
+ * not a world-distance assumption. Standalone point and edge share the
+ * exact same screen center so no other logical component can steal aim. */
+static void henka_test_sandbox3d_screen_proximity(void)
+{
+    const size_t allocations=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={24U,40U,16U,8U};
+    const henka_vec3 p[7]={{0,0,0},{-20,0,0},{20,0,0},
+        {50,50,0},{51,50,0},{51,51,0},{50,51,0}};
+    henka_authoring_mesh* source=NULL;
+    henka_scene* scene=NULL;
+    henka_engine* engine=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    henka_engine_config cfg={0};
+    cfg.application_name="Screen proximity parity";cfg.window_width=320;cfg.window_height=240;
+    cfg.asset_base_path=".";cfg.enable_vsync=false;
+    HENKA_TEST_ASSERT(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create(&desc,&source)==HENKA_SUCCESS);
+    henka_authoring_vertex_id v[7];
+    for(size_t i=0;i<7U;++i)
+        HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(source,p[i],(henka_vec2){0,0},0U,&v[i])==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    henka_authoring_edge_id edge;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_face(source,v+3,4U,0U,true,&face)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_edge(source,v[1],v[2],false,&edge)==HENKA_SUCCESS);
+    henka_entity entity;
+    HENKA_TEST_ASSERT(henka_test_create_authoring_object_from_source(engine,scene,source,"Screen proximity",&entity,&object)==HENKA_SUCCESS);
+    bool passed=true;
+    for(size_t zoom=0;zoom<2U;++zoom)
+    {
+        const float height=zoom?100.f:2.f;
+        henka_camera camera=henka_camera_create_orthographic(height,1,.1f,100);
+        camera.position=(henka_vec3){0,0,5};
+        HENKA_TEST_ASSERT(henka_camera_look_at(&camera,(henka_vec3){0,0,0}));
+        for(size_t mode=0;mode<2U;++mode)
+        {
+            sandbox3d_authoring_object_set_selection_mode(object,mode?SANDBOX3D_AUTHORING_SELECTION_EDGE:SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+            const uint32_t id=mode?edge:v[0];
+            size_t last=0U;
+            bool four=false,twenty=false;
+            for(size_t offset=0U;offset<=80U;++offset)
+            {
+                const henka_vec2 screen={(float)256+(mode?0.f:(float)offset),(float)256+(mode?(float)offset:0.f)};
+                uint32_t selected=HENKA_AUTHORING_INVALID_ID;
+                const henka_result r=sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&camera,
+                    (henka_viewport){0,0,512,512},screen,object,HENKA_INVALID_ENTITY,1.0f,true,&selected);
+                const bool hit=r==HENKA_SUCCESS&&selected==id;
+                if(hit) last=offset;
+                if(offset==4U) four=hit;
+                if(offset==20U) twenty=hit;
+            }
+            printf("SCREEN-PROXIMITY ortho_height=%.1f viewport=512 mode=%s radius=%zu logical_px at4=%d at20=%d\n",
+                height,mode?"edge":"vertex",last,four,twenty);
+            if(!four||twenty||last!=(mode?6U:8U)) passed=false;
+        }
+    }
+    for(size_t wide=0;wide<2U;++wide)
+    {
+        henka_camera camera=henka_camera_create_perspective(wide?1.4f:.4f,1,.1f,100);
+        camera.position=(henka_vec3){0,0,5};
+        HENKA_TEST_ASSERT(henka_camera_look_at(&camera,(henka_vec3){0,0,0}));
+        for(size_t mode=0;mode<2U;++mode)
+        {
+            sandbox3d_authoring_object_set_selection_mode(object,mode?SANDBOX3D_AUTHORING_SELECTION_EDGE:SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+            for(size_t scale=1;scale<=2U;++scale)
+            {
+                const henka_viewport viewport={0,0,512,512};uint32_t id;
+                const henka_vec2 near_pointer={256+(mode?0.f:4.f*(float)scale),256+(mode?4.f*(float)scale:0.f)};
+                const henka_vec2 far_pointer={256+(mode?0.f:20.f*(float)scale),256+(mode?20.f*(float)scale:0.f)};
+                HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&camera,viewport,
+                    near_pointer,object,HENKA_INVALID_ENTITY,(float)scale,true,&id)==HENKA_SUCCESS&&id==(mode?edge:v[0]));
+                HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&camera,viewport,
+                    far_pointer,object,HENKA_INVALID_ENTITY,(float)scale,true,&id)==HENKA_ERROR_UNKNOWN);
+            }
+        }
+    }
+    henka_camera clip_camera=henka_camera_create_perspective(1,1,1,10);
+    clip_camera.position=(henka_vec3){0,0,0};
+    HENKA_TEST_ASSERT(henka_camera_look_at(&clip_camera,(henka_vec3){0,0,-1}));
+    const henka_viewport viewport={0,0,512,512};
+    henka_vec2 a,b;
+    HENKA_TEST_ASSERT(!sandbox3d_modeling_selection_project_point(&clip_camera,viewport,(henka_vec3){0,0,-.5f},&a));
+    HENKA_TEST_ASSERT(!sandbox3d_modeling_selection_project_point(&clip_camera,viewport,(henka_vec3){0,0,-11},&a));
+    HENKA_TEST_ASSERT(sandbox3d_modeling_selection_project_edge(&clip_camera,viewport,
+        (henka_vec3){0,0,-.5f},(henka_vec3){.5f,0,-3},&a,&b));
+    HENKA_TEST_ASSERT(a.x>256&&b.x>a.x&&a.y==256&&b.y==256);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_selection_project_edge(&clip_camera,viewport,
+        (henka_vec3){-10,0,-3},(henka_vec3){10,0,-3},&a,&b));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(a.x,0,1e-4f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(b.x,512,1e-4f);
+    henka_vec2 clipped[SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES];
+    const size_t n=sandbox3d_modeling_selection_project_triangle(&clip_camera,viewport,
+        (henka_vec3){-10,-10,-.5f},(henka_vec3){10,-10,-3},(henka_vec3){0,10,-3},clipped);
+    HENKA_TEST_ASSERT(n>=3U&&n<=SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES);
+    for(size_t j=0;j<n;++j)
+        HENKA_TEST_ASSERT(clipped[j].x>=0&&clipped[j].x<=512&&clipped[j].y>=0&&clipped[j].y<=512);
+    HENKA_TEST_ASSERT(!sandbox3d_modeling_selection_project_triangle(&clip_camera,viewport,
+        (henka_vec3){-1,-1,-.5f},(henka_vec3){1,-1,-.5f},(henka_vec3){0,1,-.5f},clipped));
+    /* Actual blocker covers the projected component, not an off-marker
+     * cursor four pixels away. Normal must not tunnel beside the blocker;
+     * X-Ray intentionally bypasses it. */
+    henka_mesh* blocker_mesh=NULL;henka_shader* shader=NULL;
+    HENKA_TEST_ASSERT(henka_mesh_create_cube(engine,&blocker_mesh)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_assets_load_shader(henka_engine_get_asset_manager(engine),
+        "assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&shader)==HENKA_SUCCESS);
+    henka_material material=henka_material_default();material.shader=shader;
+    henka_entity blocker=henka_scene_create_entity_named(scene,"Tiny opaque blocker");
+    HENKA_TEST_ASSERT(blocker!=HENKA_INVALID_ENTITY);
+    henka_transform block=henka_transform_identity();block.position.z=1;block.scale=(henka_vec3){.05f,.05f,.05f};
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,blocker,block)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_mesh(scene,blocker,blocker_mesh)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_material(scene,blocker,material)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene,blocker,(henka_bounds){{0,0,0},{.5f,.5f,.5f}})==HENKA_SUCCESS);
+    henka_camera normal_camera=henka_camera_create_orthographic(10,1,.1f,100);
+    normal_camera.position=(henka_vec3){0,0,5};HENKA_TEST_ASSERT(henka_camera_look_at(&normal_camera,(henka_vec3){0,0,0}));
+    for(size_t mode=0;mode<2U;++mode)
+    {
+        sandbox3d_authoring_object_set_selection_mode(object,mode?SANDBOX3D_AUTHORING_SELECTION_EDGE:SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+        const henka_vec2 pointer={256+(mode?0.f:4.f),256+(mode?4.f:0.f)};
+        uint32_t id=HENKA_AUTHORING_INVALID_ID;
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&normal_camera,viewport,
+            pointer,object,HENKA_INVALID_ENTITY,1,true,&id)==HENKA_SUCCESS&&id==(mode?edge:v[0]));
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&normal_camera,viewport,
+            pointer,object,HENKA_INVALID_ENTITY,1,false,&id)==HENKA_ERROR_UNKNOWN&&id==HENKA_AUTHORING_INVALID_ID);
+    }
+    henka_scene_destroy_entity(scene,blocker);
+    henka_mesh_destroy(blocker_mesh);blocker_mesh=NULL;
+    /* Simulated physical DPI outputs through the real window->framebuffer
+     * ->logical->viewport-local conversions. No physical high-DPI device
+     * claim: the same UI scale state used by the production converter is
+     * set on an isolated test context. */
+    henka_ui_context* ui=NULL;HENKA_TEST_ASSERT(henka_ui_create(&ui)==HENKA_SUCCESS);
+    const henka_viewport docked={64,48,512,512};
+    for(size_t dpi=0;dpi<3U;++dpi)
+    {
+        const float output_scale=1.0f+(float)dpi*.5f;
+        ui->output_scale=output_scale;ui->font_app_scale_percent=100U;
+        sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+        for(size_t offset=4U;offset<=20U;offset+=16U)
+        {
+            const henka_vec2 window_point={(float)docked.x+256+(float)offset,(float)docked.y+256};
+            henka_vec2 framebuffer,logical,local;
+            HENKA_TEST_ASSERT(henka_window_point_to_framebuffer_point(640,640,(int)(640*output_scale),
+                (int)(640*output_scale),window_point,&framebuffer)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_ui_framebuffer_to_logical(ui,framebuffer,&logical)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_viewport_window_to_local(docked,logical,&local)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(local.x,256+(float)offset,1e-4f);
+            uint32_t id;
+            HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&normal_camera,docked,
+                local,object,HENKA_INVALID_ENTITY,1,true,&id)==(offset==4?HENKA_SUCCESS:HENKA_ERROR_UNKNOWN));
+        }
+    }
+    henka_ui_destroy(ui);
+    henka_test_destroy_authoring_object(scene,entity,object);
+    henka_authoring_mesh_destroy(source);
+
+    /* Perspective edge midpoint in the projected image does not have the
+     * arithmetic mean of the endpoint depths. For z=2 and z=8 its true
+     * depth is 3.2; a blocker at z=4 is behind it, at z=3 is in front. */
+    source=NULL;object=NULL;
+    const henka_vec3 slanted[8]={{-1,0,-2},{1,0,-8},{0,-2,-.5f},{.5f,-2,-3},
+        {-1,1,-3},{1,1,-3},{1,2,-3},{-1,2,-3}};
+    henka_authoring_vertex_id sv[8];henka_authoring_edge_id perspective_edge,clipped_edge;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create(&desc,&source)==HENKA_SUCCESS);
+    for(size_t i=0;i<8U;++i)
+        HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(source,slanted[i],(henka_vec2){0,0},0U,&sv[i])==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_face(source,sv+4,4U,0U,true,&face)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_edge(source,sv[0],sv[1],false,&perspective_edge)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_edge(source,sv[2],sv[3],false,&clipped_edge)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_test_create_authoring_object_from_source(engine,scene,source,"Perspective sample",&entity,&object)==HENKA_SUCCESS);
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_EDGE);
+    HENKA_TEST_ASSERT(sandbox3d_modeling_selection_project_edge(&clip_camera,viewport,slanted[0],slanted[1],&a,&b));
+    const henka_vec2 midpoint={(a.x+b.x)*.5f,(a.y+b.y)*.5f};
+    const henka_vec2 pointer={midpoint.x,midpoint.y+4};
+    henka_ray midpoint_ray;float maximum;
+    HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&clip_camera,512,512,midpoint,&midpoint_ray,&maximum)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_mesh_create_cube(engine,&blocker_mesh)==HENKA_SUCCESS);
+    blocker=henka_scene_create_entity_named(scene,"Perspective blocker");
+    HENKA_TEST_ASSERT(blocker!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_mesh(scene,blocker,blocker_mesh)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_material(scene,blocker,material)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene,blocker,(henka_bounds){{0,0,0},{.5f,.5f,.5f}})==HENKA_SUCCESS);
+    block=henka_transform_identity();block.scale=(henka_vec3){.05f,.05f,.05f};
+    const float cosine=henka_vec3_dot(henka_camera_get_forward(&clip_camera),midpoint_ray.direction);
+    for(size_t nearer=0;nearer<2U;++nearer)
+    {
+        const float depth=nearer?3.f:4.f;
+        block.position=henka_vec3_add(midpoint_ray.origin,henka_vec3_scale(midpoint_ray.direction,(depth-clip_camera.near_plane)/cosine));
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,blocker,block)==HENKA_SUCCESS);
+        uint32_t id;
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&clip_camera,viewport,pointer,
+            object,HENKA_INVALID_ENTITY,1,false,&id)==(nearer?HENKA_ERROR_UNKNOWN:HENKA_SUCCESS));
+        HENKA_TEST_ASSERT(id==(nearer?HENKA_AUTHORING_INVALID_ID:perspective_edge));
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&clip_camera,viewport,pointer,
+            object,HENKA_INVALID_ENTITY,1,true,&id)==HENKA_SUCCESS&&id==perspective_edge);
+    }
+    henka_scene_destroy_entity(scene,blocker);henka_mesh_destroy(blocker_mesh);
+
+    /* Face boundary proximity obeys the same pixel policy even when the
+     * strict pointer ray misses the face. */
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_FACE);
+    henka_vec2 boundary;
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&clip_camera,512,512,(henka_vec3){0,1,-3},&boundary,NULL)==HENKA_SUCCESS);
+    for(size_t xray=0;xray<2U;++xray)
+    {
+        uint32_t id;
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&clip_camera,viewport,
+            (henka_vec2){boundary.x,boundary.y+4},object,HENKA_INVALID_ENTITY,1,xray!=0,&id)==HENKA_SUCCESS&&id==face);
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_find_visible_component_at_screen(scene,&clip_camera,viewport,
+            (henka_vec2){boundary.x,boundary.y+20},object,HENKA_INVALID_ENTITY,1,xray!=0,&id)==HENKA_ERROR_UNKNOWN);
+    }
+    henka_test_destroy_authoring_object(scene,entity,object);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_destroy(scene);
+    henka_engine_destroy(engine);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==allocations);
+    HENKA_TEST_ASSERT(passed);
+}
+
 void henka_test_sandbox3d_object_authoring(void)
 {
+    henka_test_sandbox3d_screen_proximity();
     henka_test_sandbox3d_exact_component_click_ranking();
     henka_test_sandbox3d_incident_face_proximity();
     henka_test_sandbox3d_self_component_occlusion(false);

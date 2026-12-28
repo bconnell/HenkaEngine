@@ -7,6 +7,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_ci_software_opengl_policy.ps1")
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $source = Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $SourceDirectory
@@ -15,11 +16,8 @@ if (-not (Test-Path -LiteralPath $source -PathType Container)) {
     throw "CI-only Mesa OpenGL runtime directory was not found: $source"
 }
 $null = New-HenkaLocalDirectory -RepositoryRoot $repoRoot -Path $target
-$dlls = @(Get-ChildItem -LiteralPath $source -Filter "*.dll" -File)
-if ($dlls.Count -eq 0 -or -not (Test-Path -LiteralPath (Join-Path $source "opengl32.dll") -PathType Leaf)) {
-    throw "CI-only Mesa OpenGL runtime is incomplete: $source"
+if (-not [string]::Equals($source, $env:HENKA_CI_SOFTWARE_OPENGL_ROOT, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'CI software OpenGL source differs from the explicitly authorized setup path'
 }
-foreach ($dll in $dlls) {
-    Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $target $dll.Name) -Force
-}
+Install-HenkaOwnedCiOpenGL -SourceDirectory $source -TargetDirectory $target -SourceReceiptHash $env:HENKA_CI_SOFTWARE_OPENGL_RECEIPT_SHA256
 Write-Host "[pass] Installed CI-only Mesa OpenGL runtime into $target"

@@ -1189,17 +1189,27 @@ henka_result henka_camera_screen_pick_segment(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_camera_world_to_screen(
-    const henka_camera* camera,
-    int framebuffer_width,
-    int framebuffer_height,
+henka_result henka_camera_prepare_projection(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_camera_prepared_projection* out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = (henka_camera_prepared_projection){0};
+    if (!henka_camera_is_valid(camera) || framebuffer_width <= 0 || framebuffer_height <= 0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_mat4 view = henka_camera_get_view_matrix(camera);
+    const henka_mat4 projection = henka_camera_get_projection_matrix(camera);
+    out->view_projection = henka_mat4_multiply(projection, view);
+    out->framebuffer_width = framebuffer_width;
+    out->framebuffer_height = framebuffer_height;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_world_to_screen_prepared(
+    const henka_camera_prepared_projection* prepared,
     henka_vec3 world_position,
     henka_vec2* out_screen_position,
     float* out_depth)
 {
-    henka_mat4 projection;
-    henka_mat4 view;
-    henka_mat4 view_projection;
     float clip[4];
     float ndc_x;
     float ndc_y;
@@ -1220,9 +1230,8 @@ henka_result henka_camera_world_to_screen(
         *out_depth = 0.0f;
     }
 
-    if (!henka_camera_is_valid(camera) ||
-        framebuffer_width <= 0 ||
-        framebuffer_height <= 0 ||
+    if (!prepared || prepared->framebuffer_width <= 0 ||
+        prepared->framebuffer_height <= 0 ||
         !henka_vec3_is_finite(world_position))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1233,10 +1242,7 @@ henka_result henka_camera_world_to_screen(
     world[2] = world_position.z;
     world[3] = 1.0f;
 
-    view = henka_camera_get_view_matrix(camera);
-    projection = henka_camera_get_projection_matrix(camera);
-    view_projection = henka_mat4_multiply(projection, view);
-    henka_mat4_multiply_vec4(&view_projection, world, clip);
+    henka_mat4_multiply_vec4(&prepared->view_projection, world, clip);
     if (!isfinite(clip[0]) ||
         !isfinite(clip[1]) ||
         !isfinite(clip[2]) ||
@@ -1257,8 +1263,8 @@ henka_result henka_camera_world_to_screen(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    screen_x = (ndc_x * 0.5f + 0.5f) * (float)framebuffer_width;
-    screen_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * (float)framebuffer_height;
+    screen_x = (ndc_x * 0.5f + 0.5f) * (float)prepared->framebuffer_width;
+    screen_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * (float)prepared->framebuffer_height;
     if (!isfinite(screen_x) || !isfinite(screen_y))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1272,6 +1278,16 @@ henka_result henka_camera_world_to_screen(
     }
 
     return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_world_to_screen(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_vec3 world_position, henka_vec2* out_screen_position, float* out_depth)
+{
+    /* The prepared entry point owns numerical projection and output failure
+     * semantics. A failed preparation leaves an invalid zero snapshot. */
+    henka_camera_prepared_projection prepared;
+    (void)henka_camera_prepare_projection(camera, framebuffer_width, framebuffer_height, &prepared);
+    return henka_camera_world_to_screen_prepared(&prepared, world_position, out_screen_position, out_depth);
 }
 
 void henka_camera_apply_mouse_look(henka_camera* camera, float delta_yaw_radians, float delta_pitch_radians)

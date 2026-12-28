@@ -24,6 +24,7 @@ $copyTargets = @(
     "SECURITY.md",
     "SUPPORT.md",
     "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
     "LICENSE",
     "engine\include\henka\action.h",
     "engine\include\henka\scene_document.h",

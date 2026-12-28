@@ -79,6 +79,11 @@ if(HENKA_ENABLE_KTX2_TRANSCODER)
 endif()
 
 henka_enable_project_warnings(henka_sandbox3d)
+# Declare runtime sidecars through the target graph, not arbitrary files
+# beside the executable. A static-only dependency build emits an empty list.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/henka-sandbox-runtime-dlls-$<CONFIG>.txt"
+    CONTENT "$<JOIN:$<TARGET_RUNTIME_DLLS:henka_sandbox3d>,\n>")
+
 
 # Showcase source assets do not vary by configuration. Keep one generated
 # output set for the whole multi-config build tree, then copy it into the

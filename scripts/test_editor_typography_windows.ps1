@@ -126,6 +126,7 @@ $captures = New-Object System.Collections.Generic.List[object]
 $settingsScrollProofs = New-Object System.Collections.Generic.List[object]
 $detailsCompactProofs = New-Object System.Collections.Generic.List[object]
 $detachedContextProof = $null
+$rightCtrlProof = $null
 $completed = $false
 
 function Get-LogText {
@@ -1630,6 +1631,72 @@ function Wait-TypographySettingsNavigationTab {
         -TimeoutMilliseconds 10000
 }
 
+# Reuse real packaged geometry and existing owned keyboard transport. A
+# successful process or command alone does not prove the section maximized.
+function Test-TypographyRightCtrlMaximizeRestore {
+    param(
+        [Parameter(Mandatory = $true)]$Session,
+        [Parameter(Mandatory = $true)][ValidateSet(100, 125, 150, 200)][int]$Scale
+    )
+
+    $prefix = 'workspace_context_header id=utility'
+    $pattern = 'HENKA_AUTOMATION_DIAGNOSTIC workspace_context_header id=utility x=-?[0-9.]+ y=-?[0-9.]+ width=[0-9.]+ height=[0-9.]+ visible=1 ui_scale_percent=' + $Scale + ' frame=\d+'
+    $baselineLine = Wait-TypographyStableUtilityContextHeader -Session $Session -Scale $Scale
+    $baseline = Get-ReportedRect -Line $baselineLine -Prefix $prefix
+    if ($baseline.Width -le 0 -or $baseline.Height -le 0) {
+        throw 'Right Ctrl regression did not start with a valid Utility header.'
+    }
+
+    # Scene Objects, Object Details, Utility are visible in this fixture;
+    # Tools is intentionally hidden. The first Tab starts from no panel focus.
+    for ($index = 0; $index -lt 3; ++$index) {
+        Send-HenkaAutomationKey -EventPath $Session.EventPath -KeyName Tab
+    }
+
+    function Invoke-RightCtrlM {
+        Send-HenkaAutomationEvent -EventPath $Session.EventPath -EventLine 'key right_ctrl down'
+        try {
+            Send-HenkaAutomationKey -EventPath $Session.EventPath -KeyName M
+        }
+        finally {
+            Send-HenkaAutomationEvent -EventPath $Session.EventPath -EventLine 'key right_ctrl up'
+        }
+    }
+
+    function Wait-UtilityHeaderTransition {
+        param([string]$PriorLine, [bool]$Restoring)
+        $deadline = (Get-Date).AddSeconds(20)
+        do {
+            if ($Session.Captured.Process.HasExited) {
+                throw 'Packaged Sandbox exited during Right Ctrl+M regression.'
+            }
+            $line = Find-LastLogLine -Path $Session.StdoutPath -Pattern $pattern
+            if ($null -ne $line -and $line -ne $PriorLine) {
+                $rect = Get-ReportedRect -Line $line -Prefix $prefix
+                if ($Restoring) {
+                    if ([Math]::Abs($rect.X - $baseline.X) -le 1.0 -and
+                        [Math]::Abs($rect.Y - $baseline.Y) -le 1.0 -and
+                        [Math]::Abs($rect.Width - $baseline.Width) -le 1.0 -and
+                        [Math]::Abs($rect.Height - $baseline.Height) -le 1.0) {
+                        return $line
+                    }
+                }
+                elseif ($rect.Width -gt 1.5 * $baseline.Width -and $rect.Y -lt $baseline.Y - 8.0) {
+                    return $line
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        } while ((Get-Date) -lt $deadline)
+        throw "Right Ctrl+M did not produce the required fresh Utility header transition (restore=$Restoring). Log: $($Session.StdoutPath)"
+    }
+
+    Invoke-RightCtrlM
+    $maximizedLine = Wait-UtilityHeaderTransition -PriorLine $baselineLine -Restoring $false
+    Invoke-RightCtrlM
+    $restoredLine = Wait-UtilityHeaderTransition -PriorLine $maximizedLine -Restoring $true
+    return [pscustomobject]@{ baseline = $baselineLine; maximized = $maximizedLine; restored = $restoredLine }
+}
+
 function Test-TypographyDetachedUtilityContext {
     param(
         [Parameter(Mandatory = $true)][string]$Font,
@@ -1858,6 +1925,10 @@ try {
                 Add-Member -InputObject $session -NotePropertyName SelectedEntityProof -NotePropertyValue $selectionProof -Force
                 Save-TypographyCapture -Session $session -Font $font -Scale $scale -Width 1280 -Height 720
             }
+            if ($font -eq 'atkinson') {
+                $rightCtrlProof = Test-TypographyRightCtrlMaximizeRestore -Session $session -Scale 200
+                Write-Host ("Packaged keyboard maximization/restoration PASS: " + ($rightCtrlProof | ConvertTo-Json -Compress))
+            }
             $persistedScale = 200
         }
         finally {
@@ -1995,7 +2066,7 @@ foreach ($scale in @(100, 125, 150, 200)) {
             non_product_changed_paths = @($productSourceEquivalence.changed_paths)
         }
         package_root_relative_to_local = $packageRootRelativeToLocal
-        proof = "real packaged startup font verification; real Settings tab and scale-control input; persisted 200 percent restart; at 1280x720 and 200 percent, real Utility Settings wheel input reveals the Smooth Snap control inside the reported viewport, and two real clicks change then restore the authoritative setting; real product-reported Object Details footer geometry and Save Project click at 200 percent; visual evidence from Henka's completed main-window framebuffer at 1280x720 and borderless desktop 1920x1080; a real Utility detach through its section context menu, product-reported per-context font/atlas scale identity, and a subsequent completed engine render frame while the detached automation window remains hidden and non-foreground. Detached OpenGL pixels are not represented by a Win32 PrintWindow screenshot."
+        proof = "real packaged startup font verification; real Settings tab and scale-control input; persisted 200 percent restart; at 1280x720 and 200 percent, real Utility Settings wheel input reveals the Smooth Snap control inside the reported viewport, and two real clicks change then restore the authoritative setting; real product-reported Object Details footer geometry and Save Project click at 200 percent; visual evidence from Henka's completed main-window framebuffer at 1280x720 and borderless desktop 1920x1080; a real Utility detach through its section context menu, product-reported per-context font/atlas scale identity, and a subsequent completed engine render frame while the detached automation window remains hidden and non-foreground. Detached OpenGL pixels are not represented by a Win32 PrintWindow screenshot. Real keyboard focus with Right Ctrl+M maximizes and restores Utility at 200 percent; fresh product-reported header geometry is retained."
         ui_scales = @(100, 125, 150, 200)
         client_resolutions = @("1280x720", "1920x1080")
         settings_scroll_control_tests = $settingsScrollProofs.ToArray()
@@ -2005,6 +2076,7 @@ foreach ($scale in @(100, 125, 150, 200)) {
             noto = $fontHashes.noto
         }
         detached_context = $detachedContextProof
+        keyboard_maximize_restore = $rightCtrlProof
         captures = $captures.ToArray()
     }
     $manifestPath = Join-Path $OutputDirectory "comparison-manifest.json"

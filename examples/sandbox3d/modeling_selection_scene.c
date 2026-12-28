@@ -1,6 +1,7 @@
 #include "modeling_selection_scene.h"
 
 #include <math.h>
+#include <float.h>
 #include <stdint.h>
 
 #include <henka/authoring_mesh.h>
@@ -300,8 +301,8 @@ henka_result sandbox3d_modeling_selection_apply_scene_excluding(
         henka_vec3 world_position;
         henka_ray ray;
         henka_vec2 screen;
-        float depth, distance;
-        float pick_length;
+        float depth=0.0f, distance=0.0f;
+        float pick_length=0.0f;
         uint32_t visible_id = HENKA_AUTHORING_INVALID_ID;
         bool front_facing;
         const henka_result id_result = mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX
@@ -467,7 +468,7 @@ henka_result sandbox3d_modeling_selection_find_visible_component(
             &facing.transform)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
     facing.camera=camera;facing.mode=sandbox3d_authoring_object_get_selection_mode(object);
     uint32_t id;
-    float distance;
+    float distance=0.0f;
     /* Normal face selection must still resolve the frontmost actual source
      * surface, even if its winding makes it ineligible. X-Ray removes the
      * occlusion barrier, never winding eligibility. Proximity-ranked edge
@@ -509,4 +510,395 @@ henka_result sandbox3d_modeling_selection_pick_visible_component(
     const henka_result result=sandbox3d_modeling_selection_find_visible_component(
         scene,camera,object,excluded,ray,maximum_distance,xray_enabled,&id);
     return result==HENKA_SUCCESS?sandbox3d_authoring_object_select_component(object,id,additive):result;
+}
+
+typedef struct sandbox3d_screen_edge
+{
+    henka_vec2 first,second;
+    double first_depth,second_depth,screen_min,screen_max;
+} sandbox3d_screen_edge;
+
+typedef struct sandbox3d_screen_candidate
+{
+    uint32_t id;
+    henka_vec2 sample;
+    double distance_squared,view_depth;
+} sandbox3d_screen_candidate;
+
+/* Logical workspace sizes follow the topology cues already drawn by the
+ * native viewport: loose vertex marker 6 + half its 5-unit outer stroke;
+ * edge endpoint marker 4 + half its 3.5-unit active stroke, rounded up.
+ * This is deliberate pointer slop in the UI, not a geometry/depth cap. */
+static double sandbox3d_screen_component_radius(sandbox3d_authoring_selection_mode mode,float scale)
+{
+    return (mode==SANDBOX3D_AUTHORING_SELECTION_VERTEX?8.5:6.0)*fmax(1.0,(double)scale);
+}
+
+static double sandbox3d_screen_view_depth(const henka_camera* camera,henka_vec3 forward,henka_vec3 p)
+{
+    return ((double)p.x-camera->position.x)*forward.x+
+        ((double)p.y-camera->position.y)*forward.y+
+        ((double)p.z-camera->position.z)*forward.z;
+}
+
+static henka_vec3 sandbox3d_screen_lerp(henka_vec3 first,henka_vec3 second,double t)
+{
+    return (henka_vec3){
+        (float)((double)first.x+((double)second.x-first.x)*t),
+        (float)((double)first.y+((double)second.y-first.y)*t),
+        (float)((double)first.z+((double)second.z-first.z)*t)};
+}
+
+static bool sandbox3d_screen_project_unclipped(const henka_camera_prepared_projection* projection,
+    henka_vec3 world,henka_vec2* out)
+{
+    return henka_camera_world_to_screen_prepared(projection,world,out,NULL)==HENKA_SUCCESS;
+}
+
+static bool sandbox3d_screen_contains(henka_viewport viewport,henka_vec2 p)
+{
+    return isfinite(p.x)&&isfinite(p.y)&&p.x>=0&&p.y>=0&&p.x<=(float)viewport.width&&p.y<=(float)viewport.height;
+}
+
+bool sandbox3d_modeling_selection_project_point(const henka_camera* camera,henka_viewport viewport,
+    henka_vec3 world,henka_vec2* out_screen)
+{
+    if(!out_screen||!henka_camera_is_valid(camera)||!henka_viewport_is_valid(viewport)) return false;
+    henka_camera_prepared_projection projection;
+    if(henka_camera_prepare_projection(camera,viewport.width,viewport.height,&projection)!=HENKA_SUCCESS)return false;
+    const double depth=sandbox3d_screen_view_depth(camera,henka_camera_get_forward(camera),world);
+    return isfinite(depth)&&depth>=camera->near_plane&&depth<=camera->far_plane&&
+        sandbox3d_screen_project_unclipped(&projection,world,out_screen)&&
+        sandbox3d_screen_contains(viewport,*out_screen);
+}
+
+/* Closed interval clipping, evaluated in double so tiny but nonzero
+ * view-space directions remain valid. */
+static bool sandbox3d_screen_clip_axis(double start,double delta,double min,double max,double* enter,double* exit)
+{
+    if(!isfinite(start)||!isfinite(delta)) return false;
+    if(delta==0.) return start>=min&&start<=max;
+    const double a=(min-start)/delta,b=(max-start)/delta;
+    *enter=fmax(*enter,fmin(a,b));*exit=fmin(*exit,fmax(a,b));
+    return *enter<=*exit;
+}
+
+static bool sandbox3d_screen_prepare_edge(const henka_camera* camera,henka_viewport viewport,
+    const henka_camera_prepared_projection* projection,henka_vec3 forward,henka_vec3 world_first,henka_vec3 world_second,sandbox3d_screen_edge* out)
+{
+    const double z0=sandbox3d_screen_view_depth(camera,forward,world_first);
+    const double z1=sandbox3d_screen_view_depth(camera,forward,world_second);
+    double a=0.,b=1.;
+    if(!sandbox3d_screen_clip_axis(z0,z1-z0,camera->near_plane,camera->far_plane,&a,&b))return false;
+    const henka_vec3 first=sandbox3d_screen_lerp(world_first,world_second,a);
+    const henka_vec3 second=sandbox3d_screen_lerp(world_first,world_second,b);
+    out->first_depth=fmax(camera->near_plane,fmin(camera->far_plane,z0+(z1-z0)*a));
+    out->second_depth=fmax(camera->near_plane,fmin(camera->far_plane,z0+(z1-z0)*b));
+    if(!sandbox3d_screen_project_unclipped(projection,first,&out->first)||
+        !sandbox3d_screen_project_unclipped(projection,second,&out->second))return false;
+    out->screen_min=0.;out->screen_max=1.;
+    return sandbox3d_screen_clip_axis(out->first.x,(double)out->second.x-out->first.x,0,viewport.width,&out->screen_min,&out->screen_max)&&
+        sandbox3d_screen_clip_axis(out->first.y,(double)out->second.y-out->first.y,0,viewport.height,&out->screen_min,&out->screen_max);
+}
+
+bool sandbox3d_modeling_selection_project_edge(const henka_camera* camera,henka_viewport viewport,
+    henka_vec3 first,henka_vec3 second,henka_vec2* out_first,henka_vec2* out_second)
+{
+    if(!out_first||!out_second||!henka_camera_is_valid(camera)||!henka_viewport_is_valid(viewport))return false;
+    sandbox3d_screen_edge e;
+    henka_camera_prepared_projection projection;
+    if(henka_camera_prepare_projection(camera,viewport.width,viewport.height,&projection)!=HENKA_SUCCESS||
+       !sandbox3d_screen_prepare_edge(camera,viewport,&projection,henka_camera_get_forward(camera),first,second,&e))return false;
+    const double dx=(double)e.second.x-e.first.x,dy=(double)e.second.y-e.first.y;
+    *out_first=(henka_vec2){(float)(e.first.x+dx*e.screen_min),(float)(e.first.y+dy*e.screen_min)};
+    *out_second=(henka_vec2){(float)(e.first.x+dx*e.screen_max),(float)(e.first.y+dy*e.screen_max)};
+    return true;
+}
+
+static bool sandbox3d_screen_same_world(henka_vec3 a,henka_vec3 b)
+{
+    return a.x==b.x&&a.y==b.y&&a.z==b.z;
+}
+static bool sandbox3d_screen_same_point(henka_vec2 a,henka_vec2 b)
+{
+    return a.x==b.x&&a.y==b.y;
+}
+static bool sandbox3d_screen_append_world(henka_vec3* points,size_t* count,henka_vec3 p)
+{
+    if(*count&&sandbox3d_screen_same_world(points[*count-1U],p))return true;
+    if(*count>=SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES)
+        return sandbox3d_screen_same_world(points[0],p);
+    points[(*count)++]=p;return true;
+}
+static bool sandbox3d_screen_append_point(henka_vec2* points,size_t* count,henka_vec2 p)
+{
+    if(*count&&sandbox3d_screen_same_point(points[*count-1U],p))return true;
+    if(*count>=SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES)
+        return sandbox3d_screen_same_point(points[0],p);
+    points[(*count)++]=p;return true;
+}
+
+size_t sandbox3d_modeling_selection_project_triangle(const henka_camera* camera,henka_viewport viewport,
+    henka_vec3 first,henka_vec3 second,henka_vec3 third,
+    henka_vec2 out_points[SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES])
+{
+    if(!out_points||!henka_camera_is_valid(camera)||!henka_viewport_is_valid(viewport))return 0U;
+    henka_camera_prepared_projection projection;
+    if(henka_camera_prepare_projection(camera,viewport.width,viewport.height,&projection)!=HENKA_SUCCESS)return 0U;
+    henka_vec3 world[SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES]={first,second,third},staged_world[SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES];
+    size_t count=3U;
+    const henka_vec3 forward=henka_camera_get_forward(camera);
+    for(size_t plane=0;plane<2U;++plane)
+    {
+        if(!count)return 0U;
+        const double boundary=plane?camera->far_plane:camera->near_plane;
+        size_t staged=0U;
+        henka_vec3 a=world[count-1U];
+        double za=sandbox3d_screen_view_depth(camera,forward,a);
+        if(!isfinite(za))return 0U;
+        bool inside_a=plane?za<=boundary:za>=boundary;
+        for(size_t i=0;i<count;++i)
+        {
+            const henka_vec3 b=world[i];const double zb=sandbox3d_screen_view_depth(camera,forward,b);
+            if(!isfinite(zb))return 0U;
+            const bool inside_b=plane?zb<=boundary:zb>=boundary;
+            if(inside_a!=inside_b)
+            {
+                if(!sandbox3d_screen_append_world(staged_world,&staged,
+                    sandbox3d_screen_lerp(a,b,(boundary-za)/(zb-za))))return 0U;
+            }
+            if(inside_b)
+            {
+                if(!sandbox3d_screen_append_world(staged_world,&staged,b))return 0U;
+            }
+            a=b;za=zb;inside_a=inside_b;
+        }
+        if(staged>1U&&sandbox3d_screen_same_world(staged_world[0],staged_world[staged-1U]))--staged;
+        count=staged;
+        for(size_t i=0;i<count;++i)world[i]=staged_world[i];
+    }
+    for(size_t i=0;i<count;++i)
+        if(!sandbox3d_screen_project_unclipped(&projection,world[i],&out_points[i]))return 0U;
+    henka_vec2 staged_points[SANDBOX3D_SCREEN_CLIPPED_TRIANGLE_VERTICES];
+    for(size_t plane=0;plane<4;++plane)
+    {
+        if(!count)return 0U;
+        const bool vertical=plane>=2U,upper=(plane%2U)!=0;
+        const double boundary=upper?(vertical?viewport.height:viewport.width):0.;
+        size_t staged=0U;
+        henka_vec2 a=out_points[count-1U];double v0=vertical?a.y:a.x;
+        bool inside_a=upper?v0<=boundary:v0>=boundary;
+        for(size_t i=0;i<count;++i)
+        {
+            const henka_vec2 b=out_points[i];const double v1=vertical?b.y:b.x;
+            const bool inside_b=upper?v1<=boundary:v1>=boundary;
+            if(inside_a!=inside_b)
+            {
+                const double t=(boundary-v0)/(v1-v0);
+                const henka_vec2 clipped=vertical?(henka_vec2){(float)((double)a.x+((double)b.x-a.x)*t),(float)boundary}:
+                    (henka_vec2){(float)boundary,(float)((double)a.y+((double)b.y-a.y)*t)};
+                if(!sandbox3d_screen_append_point(staged_points,&staged,clipped))return 0U;
+            }
+            if(inside_b)
+            {
+                if(!sandbox3d_screen_append_point(staged_points,&staged,b))return 0U;
+            }
+            a=b;v0=v1;inside_a=inside_b;
+        }
+        if(staged>1U&&sandbox3d_screen_same_point(staged_points[0],staged_points[staged-1U]))--staged;
+        count=staged;
+        for(size_t i=0;i<count;++i)out_points[i]=staged_points[i];
+    }
+    return count>=3U?count:0U;
+}
+
+static void sandbox3d_screen_consider(sandbox3d_screen_candidate* best,uint32_t id,henka_vec2 sample,
+    double distance_squared,double view_depth,double radius_squared)
+{
+    if(!isfinite(distance_squared)||!isfinite(view_depth)||distance_squared>radius_squared) return;
+    if(best->id!=HENKA_AUTHORING_INVALID_ID&&
+       (distance_squared>best->distance_squared||(distance_squared==best->distance_squared&&
+        (view_depth>best->view_depth||(view_depth==best->view_depth&&id>=best->id)))))return;
+    *best=(sandbox3d_screen_candidate){id,sample,distance_squared,view_depth};
+}
+
+static void sandbox3d_screen_consider_edge(const henka_camera* camera,henka_viewport viewport,
+    const henka_camera_prepared_projection* projection,henka_vec3 forward,henka_vec2 pointer,henka_vec3 world_first,henka_vec3 world_second,uint32_t id,
+    double radius_squared,sandbox3d_screen_candidate* best)
+{
+    sandbox3d_screen_edge e;
+    if(!sandbox3d_screen_prepare_edge(camera,viewport,projection,forward,world_first,world_second,&e))return;
+    const double dx=(double)e.second.x-e.first.x,dy=(double)e.second.y-e.first.y;
+    const double ux=(double)pointer.x-e.first.x,uy=(double)pointer.y-e.first.y,length=dx*dx+dy*dy;
+    const double nearest=length>0.?(ux*dx+uy*dy)/length:
+        (e.first_depth<=e.second_depth?e.screen_min:e.screen_max);
+    const double s=fmax(e.screen_min,fmin(e.screen_max,nearest));
+    const double px=(double)e.first.x+dx*s,py=(double)e.first.y+dy*s;
+    const double qx=pointer.x-px,qy=pointer.y-py;
+    /* A projected perspective line is straight, but its depth is rational.
+     * Derive the actual surface sample rather than interpolating world
+     * distance linearly in screen space. Orthographic remains affine. */
+    const double t=camera->projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC?s:
+        s*e.first_depth/((1.-s)*e.second_depth+s*e.first_depth);
+    const double z=(1.-t)*e.first_depth+t*e.second_depth;
+    sandbox3d_screen_consider(best,id,(henka_vec2){(float)px,(float)py},qx*qx+qy*qy,z,radius_squared);
+}
+
+static henka_result sandbox3d_screen_candidate_visibility(henka_scene* scene,const henka_camera* camera,
+    henka_viewport viewport,sandbox3d_authoring_object* object,henka_entity excluded,
+    sandbox3d_authoring_selection_mode mode,const sandbox3d_screen_candidate* candidate,bool xray,
+    uint32_t* out_id)
+{
+    if(candidate->id==HENKA_AUTHORING_INVALID_ID)return HENKA_ERROR_UNKNOWN;
+    if(!xray)
+    {
+        henka_ray ray={0};float maximum=0.0f;
+        const henka_result r=henka_camera_screen_pick_segment(camera,viewport.width,viewport.height,
+            candidate->sample,&ray,&maximum);
+        if(r!=HENKA_SUCCESS)return r;
+        const double cosine=henka_vec3_dot(henka_camera_get_forward(camera),ray.direction);
+        if(!(cosine>0.))return HENKA_ERROR_NUMERIC_RANGE;
+        const double depth=fmax(camera->near_plane,fmin(camera->far_plane,candidate->view_depth));
+        const float distance=(float)fmax(0.,fmin(maximum,(depth-camera->near_plane)/cosine));
+        if(distance>0.)
+        {
+            /* The cursor may be several logical pixels from the geometry.
+             * Visibility is evaluated at the actual nearest projected
+             * component, not at an unrelated point beside an occluder. */
+            if(mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
+            {
+                uint32_t blocker=HENKA_AUTHORING_INVALID_ID;float blocker_distance=0.0f;
+                const henka_result hit=sandbox3d_authoring_object_find_face_surface_distance(
+                    object,ray,distance,&blocker,&blocker_distance,NULL,NULL);
+                if(hit!=HENKA_SUCCESS&&hit!=HENKA_ERROR_UNKNOWN)return hit;
+                const float tolerance=8.0f*FLT_EPSILON*distance;
+                if(hit==HENKA_SUCCESS&&blocker_distance+tolerance<distance)return HENKA_ERROR_UNKNOWN;
+            }
+            else
+            {
+                bool blocked=false;
+                const henka_result hit=sandbox3d_authoring_object_test_self_occlusion(object,ray,candidate->id,distance,&blocked);
+                if(hit!=HENKA_SUCCESS)return hit;
+                if(blocked)return HENKA_ERROR_UNKNOWN;
+            }
+            henka_scene_occlusion_sample sample={ray,distance,false};
+            const henka_result hit=henka_scene_test_opaque_occlusion(scene,camera,
+                sandbox3d_authoring_object_get_entity(object),excluded,&sample,1U);
+            if(hit!=HENKA_SUCCESS)return hit;
+            if(sample.occluded)return HENKA_ERROR_UNKNOWN;
+        }
+    }
+    *out_id=candidate->id;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_modeling_selection_find_visible_component_at_screen(
+    henka_scene* scene,const henka_camera* camera,henka_viewport viewport,henka_vec2 pointer,
+    sandbox3d_authoring_object* object,henka_entity excluded,float interaction_scale,
+    bool xray,uint32_t* out_id)
+{
+    if(!out_id)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_id=HENKA_AUTHORING_INVALID_ID;
+    sandbox3d_modeling_selection_facing facing={0};
+    if(!scene||!object||!henka_camera_is_valid(camera)||!henka_viewport_is_valid(viewport)||
+       !sandbox3d_screen_contains(viewport,pointer)||!isfinite(interaction_scale)||interaction_scale<=0||
+       !(facing.mesh=sandbox3d_authoring_object_get_mesh(object))||
+       henka_scene_get_entity_transform(scene,sandbox3d_authoring_object_get_entity(object),&facing.transform)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    facing.camera=camera;facing.mode=sandbox3d_authoring_object_get_selection_mode(object);
+    if(facing.mode==SANDBOX3D_AUTHORING_SELECTION_FACE)
+    {
+        henka_ray ray={0};float maximum=0.0f,distance=0.0f;
+        uint32_t id;
+        const henka_result valid=henka_camera_screen_pick_segment(camera,viewport.width,viewport.height,pointer,&ray,&maximum);
+        if(valid!=HENKA_SUCCESS)return valid;
+        const henka_result hit=sandbox3d_authoring_object_find_face_surface_distance(object,ray,maximum,&id,&distance,
+            xray?sandbox3d_modeling_selection_accept_front:NULL,&facing);
+        if(hit==HENKA_SUCCESS)
+        {
+            if(!xray&&!sandbox3d_modeling_selection_accept_front(&facing,id))return HENKA_ERROR_UNKNOWN;
+            if(!xray&&distance>0.)
+            {
+                henka_scene_occlusion_sample sample={ray,distance,false};
+                const henka_result r=henka_scene_test_opaque_occlusion(scene,camera,
+                    sandbox3d_authoring_object_get_entity(object),excluded,&sample,1U);
+                if(r!=HENKA_SUCCESS)return r;
+                if(sample.occluded)return HENKA_ERROR_UNKNOWN;
+            }
+            *out_id=id;
+            return HENKA_SUCCESS;
+        }
+        if(hit!=HENKA_ERROR_UNKNOWN)return hit;
+        /* No true surface hit: authored face boundary proximity below. */
+    }
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(facing.mesh);
+    const size_t slots=facing.mode==SANDBOX3D_AUTHORING_SELECTION_VERTEX?desc.max_vertices:
+        facing.mode==SANDBOX3D_AUTHORING_SELECTION_EDGE?desc.max_edges:desc.max_faces;
+    const double radius=sandbox3d_screen_component_radius(facing.mode,interaction_scale);
+    const double radius_squared=radius*radius;
+    const henka_vec3 forward=henka_camera_get_forward(camera);
+    henka_camera_prepared_projection projection;
+    const henka_result prepared=henka_camera_prepare_projection(camera,viewport.width,viewport.height,&projection);
+    if(prepared!=HENKA_SUCCESS)return prepared;
+    sandbox3d_screen_candidate best={HENKA_AUTHORING_INVALID_ID,{0,0},0.,0.};
+    for(size_t slot=0;slot<slots;++slot)
+    {
+        uint32_t id=HENKA_AUTHORING_INVALID_ID;
+        if(facing.mode==SANDBOX3D_AUTHORING_SELECTION_VERTEX)
+        {
+            if(henka_authoring_mesh_get_vertex_id_at(facing.mesh,slot,&id)!=HENKA_SUCCESS)continue;
+            const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(facing.mesh,id);
+            if(!vertex)continue;
+            const henka_vec3 point=sandbox3d_modeling_selection_transform_point(facing.transform,vertex->position);
+            const double z=sandbox3d_screen_view_depth(camera,forward,point);
+            henka_vec2 screen={0};
+            if(!isfinite(z)||z<camera->near_plane||z>camera->far_plane||
+               !sandbox3d_screen_project_unclipped(&projection,point,&screen)||!sandbox3d_screen_contains(viewport,screen))continue;
+            const double dx=(double)pointer.x-screen.x,dy=(double)pointer.y-screen.y,d=dx*dx+dy*dy;
+            if(d>radius_squared||!sandbox3d_modeling_selection_accept_front(&facing,id))continue;
+            sandbox3d_screen_consider(&best,id,screen,d,z,radius_squared);
+        }
+        else if(facing.mode==SANDBOX3D_AUTHORING_SELECTION_EDGE)
+        {
+            if(henka_authoring_mesh_get_edge_id_at(facing.mesh,slot,&id)!=HENKA_SUCCESS)continue;
+            const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(facing.mesh,id);
+            if(!edge)continue;
+            const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(facing.mesh,edge->vertices[0]);
+            const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(facing.mesh,edge->vertices[1]);
+            if(!a||!b)continue;
+            sandbox3d_screen_candidate possible={HENKA_AUTHORING_INVALID_ID,{0,0},0.,0.};
+            sandbox3d_screen_consider_edge(camera,viewport,&projection,forward,pointer,
+                sandbox3d_modeling_selection_transform_point(facing.transform,a->position),
+                sandbox3d_modeling_selection_transform_point(facing.transform,b->position),id,radius_squared,&possible);
+            if(possible.id!=HENKA_AUTHORING_INVALID_ID&&sandbox3d_modeling_selection_accept_front(&facing,id))
+                sandbox3d_screen_consider(&best,id,possible.sample,possible.distance_squared,possible.view_depth,radius_squared);
+        }
+        else
+        {
+            if(henka_authoring_mesh_get_face_id_at(facing.mesh,slot,&id)!=HENKA_SUCCESS)continue;
+            const henka_authoring_face* face=henka_authoring_mesh_get_face(facing.mesh,id);
+            if(!face||!sandbox3d_modeling_selection_accept_front(&facing,id))continue;
+            for(size_t j=0;j<face->corner_count;++j)
+            {
+                const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(facing.mesh,face->vertices[j]);
+                const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(facing.mesh,face->vertices[(j+1U)%face->corner_count]);
+                if(!a||!b)continue;
+                sandbox3d_screen_consider_edge(camera,viewport,&projection,forward,pointer,
+                    sandbox3d_modeling_selection_transform_point(facing.transform,a->position),
+                    sandbox3d_modeling_selection_transform_point(facing.transform,b->position),id,radius_squared,&best);
+            }
+        }
+    }
+    return sandbox3d_screen_candidate_visibility(scene,camera,viewport,object,excluded,facing.mode,&best,xray,out_id);
+}
+
+henka_result sandbox3d_modeling_selection_pick_visible_component_at_screen(
+    henka_scene* scene,const henka_camera* camera,henka_viewport viewport,henka_vec2 pointer,
+    sandbox3d_authoring_object* object,henka_entity excluded,float interaction_scale,
+    bool xray,bool additive)
+{
+    uint32_t id;
+    const henka_result r=sandbox3d_modeling_selection_find_visible_component_at_screen(scene,camera,viewport,pointer,
+        object,excluded,interaction_scale,xray,&id);
+    return r==HENKA_SUCCESS?sandbox3d_authoring_object_select_component(object,id,additive):r;
 }

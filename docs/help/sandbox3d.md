@@ -114,7 +114,7 @@ With a visible unlocked selection:
 | `X`, `Y`, `Z` | Choose transform axis |
 | `Enter` / `Left Mouse` | Confirm |
 | `Escape` / `Right Mouse` | Cancel and restore original transform |
-| `Left Ctrl` | Stepped adjustment |
+| Either `Ctrl` | Stepped adjustment |
 | Either `Shift` | Finer movement |
 
 Changing selection, clearing selection, hiding or locking the target, or changing tools cancels the active transform session.

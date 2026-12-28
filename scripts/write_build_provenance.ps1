@@ -22,6 +22,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_package_runtime_dll_policy.ps1")
 
 $git = Get-HenkaGitPath
 
@@ -95,6 +96,10 @@ if ($LASTEXITCODE -ne 0 -or $cmakeVersionLines.Count -lt 1) {
 }
 
 $relativeExe = $exePath.Substring($buildPrefix.Length).Replace("\", "/")
+$runtimeDlls = @()
+if ($relativeExe -ieq "examples/sandbox3d/$Configuration/henka_sandbox3d.exe") {
+    $runtimeDlls = @(Get-HenkaDeclaredRuntimeDllPlan -BuildRoot $resolvedBuildRoot -Configuration $Configuration -ExecutablePath $exePath)
+}
 $manifest = [ordered]@{
     schema_version = 3
     commit_sha = $sourceIdentity.commit_sha
@@ -115,6 +120,7 @@ $manifest = [ordered]@{
     executable_relative_path = $relativeExe
     executable_sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
     executable_last_write_utc = (Get-Item -LiteralPath $exePath).LastWriteTimeUtc.ToString("o")
+    runtime_dlls = $runtimeDlls
     generated_utc = [DateTime]::UtcNow.ToString("o")
 }
 

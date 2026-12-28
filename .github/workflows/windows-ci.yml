@@ -119,6 +119,10 @@ jobs:
         shell: powershell
         run: .\scripts\test_package_license_policy_windows.ps1
 
+      - name: Check app-local runtime DLL provenance
+        shell: powershell
+        run: .\scripts\test_package_runtime_dll_policy_windows.ps1
+
       - name: Check exact candidate validation orchestration
         shell: powershell
         run: .\scripts\test_exact_candidate_validation_windows.ps1

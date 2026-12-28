@@ -24,8 +24,8 @@ acceptance are independent release considerations.
 | Area | Current evidence | Open acceptance |
 | --- | --- | --- |
 | Typography and UI scale | Bundled readable font, license and integrity checks, global UI scale, layout and typography tests. | Physical high-DPI monitor and scaling review across supported display configurations. |
-| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift now follows the same built-in modifier behavior as left-Shift; native event and persistence regressions verify the key route. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
-| Visual feedback | Source topology markers and explicit state labels; narrower selection overlays and consistent winding selection have been tested. | Independent contrast, color-independent status, legibility under varied display conditions, and consistent logical-pixel interaction targets across zoom and DPI. |
+| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift and right-Ctrl now support their built-in modifier behavior. Right Alt remains separately addressable without automatic Left Alt or Ctrl aliasing, preserving AltGr text input; native event and persistence regressions verify the key routes. Actual focused-panel Ctrl+M maximize/restore passed at 100% and 200% UI scale; the existing packaged gate now checks this behavior. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
+| Visual feedback | Source topology markers and explicit state labels; narrower selection overlays and consistent winding selection have been tested. | Independent contrast, color-independent status, legibility under varied display conditions, and physical high-DPI interaction acceptance. Native screen-space picking and simulated DPI transitions are covered. |
 | Assistive technology | No complete independently verified assistive-technology result. | Screen-reader exposure, accessible names/roles/states and platform assistive-technology integration. |
 | Game-facing accessibility | The roadmap documents scalable UI, input remapping, captions, contrast and motion options. | Native product acceptance of these features in real exported games. |
 
@@ -44,8 +44,13 @@ manifest and verifies required provider entries before activation. Missing
 source notices, an altered or missing file, or an omitted enabled provider
 must fail the gate. Portable policy regressions passed; complete Windows
 package execution with the actual pinned inputs remains unverified for this
-candidate. An inventory of every copied runtime DLL and other distribution
-surface remains necessary before claiming complete license compliance.
+candidate. The app-local runtime DLL gate records CMake-declared dependencies and hashes;
+undeclared, missing or altered DLLs are rejected. CI-only software OpenGL is
+excluded only through its verified pinned-source and target ownership receipt.
+Windows and serviced MSVC runtime dependencies are a separate distribution
+review. Existing local user-data preservation is not a sanitized distributable
+export; the package metadata identifies that scope. Dedicated-server notice
+coverage and other distribution surfaces remain open.
 Project-specific privacy, consumer protection, publishing, content and
 advertising obligations require separate evidence before commercial use.
 An engine demonstration does not establish these obligations for a particular

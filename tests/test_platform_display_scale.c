@@ -663,7 +663,7 @@ cleanup:
 }
 
 /* Real SDL events, not a synthetic engine key-state assignment. */
-static bool henka_test_platform_shift_event(
+static bool henka_test_platform_key_event(
     henka_engine* engine, SDL_WindowID window, SDL_Keycode key,
     SDL_Scancode scancode, Uint32 type)
 {
@@ -698,30 +698,30 @@ static bool henka_test_platform_shift_accessibility(void)
     if (!windows || count != 1) goto cleanup;
     window = SDL_GetWindowID(windows[0]);
     if (henka_input_key_find_by_name("Right Shift") != HENKA_KEY_RIGHT_SHIFT ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_RSHIFT, SDL_SCANCODE_RSHIFT, SDL_EVENT_KEY_DOWN) ||
         !henka_input_is_shift_down(engine) ||
         !henka_input_is_key_down(engine, HENKA_KEY_RIGHT_SHIFT) ||
         henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT) ||
         !henka_input_action_is_down(engine, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER) ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_TAB, SDL_SCANCODE_TAB, SDL_EVENT_KEY_DOWN) ||
         !henka_input_was_key_pressed(engine, HENKA_KEY_TAB) ||
         !henka_input_is_shift_down(engine) ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_LSHIFT, SDL_SCANCODE_LSHIFT, SDL_EVENT_KEY_DOWN) ||
         !henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT) ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_RSHIFT, SDL_SCANCODE_RSHIFT, SDL_EVENT_KEY_UP) ||
         !henka_input_is_shift_down(engine) ||
         henka_input_is_key_down(engine, HENKA_KEY_RIGHT_SHIFT) ||
         !henka_input_was_key_released(engine, HENKA_KEY_RIGHT_SHIFT) ||
         !henka_input_action_is_down(engine, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER) ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_LSHIFT, SDL_SCANCODE_LSHIFT, SDL_EVENT_KEY_UP) ||
         henka_input_is_shift_down(engine) ||
         henka_input_action_is_down(engine, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER) ||
-        !henka_test_platform_shift_event(engine, window,
+        !henka_test_platform_key_event(engine, window,
             SDLK_RSHIFT, SDL_SCANCODE_RSHIFT, SDL_EVENT_KEY_DOWN)) goto cleanup;
     focus_lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     focus_lost.window.windowID = window;
@@ -736,10 +736,108 @@ cleanup:
     return passed;
 }
 
+/* Physical Ctrl and Alt remain independent; RALT may represent AltGr,
+ * so it must never synthesize the editor's Left Alt or Ctrl shortcuts. */
+static bool henka_test_platform_ctrl_alt_accessibility(void)
+{
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    SDL_Window** windows = NULL;
+    SDL_WindowID window;
+    int count = 0;
+    bool passed = false;
+    SDL_Event text = {0};
+    SDL_Event focus_lost = {0};
+    henka_platform_frame_state frame = {0};
+    static const char text_value[] = "\xe2\x82\xac";
+    config.application_name = "Henka Ctrl Alt accessibility";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.window_start_hidden = true;
+    config.enable_vsync = false;
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS) goto cleanup;
+    windows = SDL_GetWindows(&count);
+    if (!windows || count != 1) goto cleanup;
+    window = SDL_GetWindowID(windows[0]);
+    if (henka_input_key_find_by_name("Right Ctrl") != HENKA_KEY_RIGHT_CTRL ||
+        henka_input_key_find_by_name("Right Alt") != HENKA_KEY_RIGHT_ALT ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RCTRL, SDL_SCANCODE_RCTRL, SDL_EVENT_KEY_DOWN) ||
+        !henka_input_is_ctrl_down(engine) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_RIGHT_CTRL) ||
+        henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL) ||
+        !henka_input_action_is_down(engine, HENKA_INPUT_ACTION_SNAP_MODIFIER) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_M, SDL_SCANCODE_M, SDL_EVENT_KEY_DOWN) ||
+        !henka_input_was_key_pressed(engine, HENKA_KEY_M) ||
+        !henka_input_is_ctrl_down(engine) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_LCTRL, SDL_SCANCODE_LCTRL, SDL_EVENT_KEY_DOWN) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RCTRL, SDL_SCANCODE_RCTRL, SDL_EVENT_KEY_UP) ||
+        !henka_input_is_ctrl_down(engine) ||
+        henka_input_is_key_down(engine, HENKA_KEY_RIGHT_CTRL) ||
+        !henka_input_was_key_released(engine, HENKA_KEY_RIGHT_CTRL) ||
+        !henka_input_action_is_down(engine, HENKA_INPUT_ACTION_SNAP_MODIFIER) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_LCTRL, SDL_SCANCODE_LCTRL, SDL_EVENT_KEY_UP) ||
+        henka_input_is_ctrl_down(engine) ||
+        henka_input_action_is_down(engine, HENKA_INPUT_ACTION_SNAP_MODIFIER) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RALT, SDL_SCANCODE_RALT, SDL_EVENT_KEY_DOWN) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_RIGHT_ALT) ||
+        henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) ||
+        henka_input_is_ctrl_down(engine) ||
+        henka_input_action_is_down(engine, HENKA_INPUT_ACTION_SNAP_MODIFIER) ||
+        henka_input_action_is_down(engine, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_MODE, SDL_SCANCODE_MODE, SDL_EVENT_KEY_DOWN)) goto cleanup;
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.windowID = window;
+    text.text.text = text_value;
+    if (!SDL_PushEvent(&text) ||
+        henka_platform_poll_events(engine->platform, &engine->input, &frame) != HENKA_SUCCESS ||
+        strcmp(henka_input_get_text_input(engine), text_value) != 0 ||
+        henka_input_get_text_input_size(engine) != sizeof(text_value) - 1U ||
+        henka_input_is_ctrl_down(engine) ||
+        henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_LALT, SDL_SCANCODE_LALT, SDL_EVENT_KEY_DOWN) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_RIGHT_ALT) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RALT, SDL_SCANCODE_RALT, SDL_EVENT_KEY_UP) ||
+        !henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) ||
+        henka_input_is_key_down(engine, HENKA_KEY_RIGHT_ALT) ||
+        !henka_input_was_key_released(engine, HENKA_KEY_RIGHT_ALT) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RALT, SDL_SCANCODE_RALT, SDL_EVENT_KEY_DOWN) ||
+        !henka_test_platform_key_event(engine, window,
+            SDLK_RCTRL, SDL_SCANCODE_RCTRL, SDL_EVENT_KEY_DOWN)) goto cleanup;
+    focus_lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    focus_lost.window.windowID = window;
+    passed = SDL_PushEvent(&focus_lost) &&
+        henka_platform_poll_events(engine->platform, &engine->input, &frame) == HENKA_SUCCESS &&
+        !henka_input_is_ctrl_down(engine) &&
+        !henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) &&
+        !henka_input_is_key_down(engine, HENKA_KEY_RIGHT_ALT) &&
+        !henka_input_action_is_down(engine, HENKA_INPUT_ACTION_SNAP_MODIFIER) &&
+        henka_input_was_key_released(engine, HENKA_KEY_RIGHT_CTRL) &&
+        henka_input_was_key_released(engine, HENKA_KEY_LEFT_ALT) &&
+        henka_input_was_key_released(engine, HENKA_KEY_RIGHT_ALT) &&
+        henka_input_get_text_input_size(engine) == 0U;
+cleanup:
+    SDL_free(windows);
+    henka_engine_destroy(engine);
+    return passed;
+}
+
 void henka_test_platform_display_scale(void)
 {
     const size_t before = henka_memory_get_allocation_count();
     const bool shift_passed = henka_test_platform_shift_accessibility();
+    const bool ctrl_alt_passed = henka_test_platform_ctrl_alt_accessibility();
     const bool passed = henka_test_platform_display_scale_contract();
     const size_t after = henka_memory_get_allocation_count();
 
@@ -748,6 +846,7 @@ void henka_test_platform_display_scale(void)
         before, after);
 
     HENKA_TEST_ASSERT(shift_passed);
+    HENKA_TEST_ASSERT(ctrl_alt_passed);
     HENKA_TEST_ASSERT(passed);
     HENKA_TEST_ASSERT(after == before);
 }

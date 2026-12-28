@@ -7,8 +7,67 @@
 #include <henka/camera_follow.h>
 #include <henka/core.h>
 
+/* Independent legacy matrix-to-pixel oracle. Exact float operation order,
+ * including rejection of nonfinite and points behind the camera, is retained. */
+static henka_result henka_test_camera_projection_reference(const henka_camera* camera,
+    int width,int height,henka_vec3 point,henka_vec2* screen,float* depth)
+{
+    *screen=(henka_vec2){0,0};*depth=0;
+    if(!isfinite(point.x)||!isfinite(point.y)||!isfinite(point.z))return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_mat4 matrix=henka_mat4_multiply(henka_camera_get_projection_matrix(camera),
+        henka_camera_get_view_matrix(camera));
+    const float world[4]={point.x,point.y,point.z,1};float clip[4];
+    for(size_t i=0;i<4U;++i)clip[i]=matrix.m[i]*world[0]+matrix.m[4U+i]*world[1]+
+        matrix.m[8U+i]*world[2]+matrix.m[12U+i]*world[3];
+    for(size_t i=0;i<4U;++i)if(!isfinite(clip[i]))return HENKA_ERROR_INVALID_ARGUMENT;
+    if(clip[3]<=0.00001f)return HENKA_ERROR_UNKNOWN;
+    const float x=clip[0]/clip[3],y=clip[1]/clip[3],z=clip[2]/clip[3];
+    if(!isfinite(x)||!isfinite(y)||!isfinite(z))return HENKA_ERROR_INVALID_ARGUMENT;
+    const float sx=(x*0.5f+0.5f)*(float)width,sy=(1.0f-(y*0.5f+0.5f))*(float)height;
+    if(!isfinite(sx)||!isfinite(sy))return HENKA_ERROR_INVALID_ARGUMENT;
+    *screen=(henka_vec2){sx,sy};*depth=z;return HENKA_SUCCESS;
+}
+
+static void henka_test_prepared_projection(void)
+{
+    for(int projection=0;projection<2;++projection)
+    {
+        henka_camera camera=projection?henka_camera_create_orthographic(12.9f,1.7f,0.2f,400.0f):
+            henka_camera_create_perspective(0.7f,1.7f,0.2f,400.0f);
+        camera.position=(henka_vec3){-1.2f,2.1f,3.2f};camera.yaw_radians=0.4f;camera.pitch_radians=-0.3f;
+        camera.roll_radians=0.25f;
+        henka_camera_prepared_projection prepared;
+        HENKA_TEST_ASSERT(henka_camera_prepare_projection(&camera,1279,721,&prepared)==HENKA_SUCCESS);
+        const henka_camera before=camera;
+        for(int z=-4;z<=4;++z)for(int x=-4;x<=4;++x)for(int y=-4;y<=4;++y)
+        {
+            const henka_vec3 point={(float)x*1.7f,(float)y*2.2f,(float)z*3.7f};
+            henka_vec2 expected,ordinary,actual;float dz,ordinary_depth,actual_depth;
+            const henka_result reference=henka_test_camera_projection_reference(&camera,1279,721,point,&expected,&dz);
+            HENKA_TEST_ASSERT(henka_camera_world_to_screen_prepared(&prepared,point,&actual,&actual_depth)==reference);
+            HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera,1279,721,point,&ordinary,&ordinary_depth)==reference);
+            HENKA_TEST_ASSERT(expected.x==actual.x&&expected.y==actual.y&&dz==actual_depth);
+            HENKA_TEST_ASSERT(expected.x==ordinary.x&&expected.y==ordinary.y&&dz==ordinary_depth);
+        }
+        camera.position.x+=5.0f;
+        henka_vec2 expected,actual;float dz,actual_depth;
+        const henka_vec3 point={2,4,-8};
+        const henka_result reference=henka_test_camera_projection_reference(&before,1279,721,point,&expected,&dz);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen_prepared(&prepared,point,&actual,&actual_depth)==reference);
+        HENKA_TEST_ASSERT(expected.x==actual.x&&expected.y==actual.y&&dz==actual_depth);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen_prepared(&prepared,(henka_vec3){NAN,0,0},&actual,&actual_depth)==HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(actual.x==0&&actual.y==0&&actual_depth==0);
+        HENKA_TEST_ASSERT(henka_camera_prepare_projection(&camera,0,721,&prepared)==HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen_prepared(&prepared,point,&actual,&actual_depth)==HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(actual.x==0&&actual.y==0&&actual_depth==0);
+        HENKA_TEST_ASSERT(henka_camera_prepare_projection(NULL,1279,721,&prepared)==HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_camera_prepare_projection(&camera,1279,721,NULL)==HENKA_ERROR_INVALID_ARGUMENT);
+    }
+}
+
 void henka_test_camera(void)
 {
+    henka_test_prepared_projection();
     henka_bounds bounds;
     henka_camera camera;
     henka_camera invalid_camera;

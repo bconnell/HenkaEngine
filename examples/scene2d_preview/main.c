@@ -285,7 +285,7 @@ static void edit_controls(henka_engine* engine, preview_state* s)
 {
     edit_context context = {engine, s};
     henka_result r = HENKA_SUCCESS;
-    const bool ctrl = henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL);
+    const bool ctrl = henka_input_is_ctrl_down(engine);
     if (henka_input_was_key_pressed(engine, HENKA_KEY_F2))
     {
         if (preview_history_dirty(&s->history)) r = save_edits(s);
