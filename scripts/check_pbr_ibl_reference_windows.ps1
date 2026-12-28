@@ -207,21 +207,30 @@ try {
     foreach ($center in $centers) {
         $centerX = $bitmap.Width * $center[0]
         $centerY = $bitmap.Height * $center[1]
-        $bottomCenter = Get-PixelLuma -Bitmap $bitmap -X $centerX -Y ($centerY + $sphereRadius * 0.55)
-        $bottomShoulders = (
-            (Get-PixelLuma -Bitmap $bitmap -X ($centerX - $sphereRadius * 0.32) -Y ($centerY + $sphereRadius * 0.42)) +
-            (Get-PixelLuma -Bitmap $bitmap -X ($centerX + $sphereRadius * 0.32) -Y ($centerY + $sphereRadius * 0.42))
-        ) / 2.0
-        if ($bottomCenter / [Math]::Max($bottomShoulders, 1.0) -lt 0.82) {
-            ++$lowerBlemishes
+        # Measure a compact trough against symmetric samples. A sloped
+        # reflection changes the mean at different heights even without a defect.
+        $regionRadius = [Math]::Max(2, [int][Math]::Round($sphereRadius * 0.035))
+        $step = 0.13 * $sphereRadius
+        $darkPeak = 0.0
+        foreach ($fraction in @(0.42, 0.55, 0.68)) {
+            $y = $centerY + $fraction * $sphereRadius
+            foreach ($column in @(-0.32, 0.0, 0.32)) {
+                $x = $centerX + $column * $sphereRadius
+                $local = Get-RegionLuma $bitmap $x $y $regionRadius
+                $ring = ((Get-RegionLuma $bitmap ($x-$step) $y $regionRadius) +
+                    (Get-RegionLuma $bitmap ($x+$step) $y $regionRadius) +
+                    (Get-RegionLuma $bitmap $x ($y-$step) $regionRadius) +
+                    (Get-RegionLuma $bitmap $x ($y+$step) $regionRadius)) / 4.0
+                $darkPeak = [Math]::Max($darkPeak, $ring - $local)
+            }
         }
+        if ($darkPeak -gt 8.0) { ++$lowerBlemishes }
 
         if ($expectedView -eq "close") {
             # A lower-center reflection lobe can remain brighter than both
             # lateral shoulders without forming the dark-blemish signature
             # above. Sample small regions so the check follows the visual
             # cue rather than a single-pixel noise value.
-            $regionRadius = [Math]::Max(2, [int][Math]::Round($sphereRadius * 0.035))
             $lobePeak = 0.0
             foreach ($offset in @(0.42, 0.50, 0.58)) {
                 $centerRegion = Get-RegionLuma -Bitmap $bitmap `

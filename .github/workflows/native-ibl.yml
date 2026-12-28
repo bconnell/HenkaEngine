@@ -1,0 +1,61 @@
+name: Native reflection evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: ['recovery/native-ibl-*']
+permissions:
+  contents: read
+jobs:
+  native-reflections:
+    runs-on: windows-2022
+    timeout-minutes: 24
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Check reflection detector controls
+        run: .\scripts\test_pbr_ibl_reference_windows.ps1
+      - name: Build native editor
+        run: .\scripts\build_windows.ps1 -BuildTarget henka_sandbox3d -Configuration Debug -ValidationBuild
+      - name: Prepare pinned OpenGL runtime
+        run: |
+          . .\scripts\henka_script_common.ps1
+          $build = Get-HenkaBuildRoot -RepositoryRoot (Resolve-Path .).Path
+          .\scripts\setup_windows_software_opengl.ps1 -TargetDirectory (Join-Path $build 'examples\sandbox3d\Debug')
+      - name: Verify native wide and close frames
+        id: capture
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\scripts\henka_script_common.ps1
+          $base = Get-HenkaEvidenceRoot -RepositoryRoot (Resolve-Path .).Path
+          $root = Join-Path $base "ibl-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $root) { throw 'Evidence destination already exists.' }
+          "root=$($root.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $failures = @()
+          foreach ($view in 'wide','close') {
+            try {
+              $folder = Join-Path $root $view
+              .\scripts\capture_visual_evidence_windows.ps1 -Configuration Debug -EvidenceProfile PBR_IBL_REFERENCE -ReferenceView $view -OutputDirectory $folder
+              $image = Join-Path $folder "ibl-reference-$view-rendered.png"
+              $hash = (Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
+              $index = Get-Content -LiteralPath (Join-Path $folder 'INDEX.txt') -Raw
+              if ($index -notmatch "SHA-256=$hash bounds=1280x720 capture=application-owned-framebuffer") {
+                throw 'Image hash, dimensions or framebuffer provenance mismatch.'
+              }
+            } catch { $failures += "$view $($_.Exception.Message)" }
+          }
+          if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
+      - name: Preserve native frames
+        if: (success() || failure()) && steps.capture.outputs.root != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-ibl-${{ github.sha }}
+          path: |
+            ${{ steps.capture.outputs.root }}/*/ibl-reference-*-rendered.png
+            ${{ steps.capture.outputs.root }}/*/INDEX.txt
+          retention-days: 1
+          if-no-files-found: error
