@@ -100,6 +100,10 @@ struct sandbox3d_game_authoring
     char saved_startup_scene_path[
         SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES];
     bool project_settings_loaded;
+    /* Only the authored dialogue.* project-settings namespace. Neither map
+     * owns an HDLG graph or runtime state. A draft is absent when unchanged. */
+    henka_settings* saved_dialogue_settings;
+    henka_settings* draft_dialogue_settings;
     /* Project source authorities are borrowed. The engine must outlive this
      * coordinator when native or authoring meshes are materialized; the asset
      * manager must outlive it when manager-owned sources are rematerialized. */
@@ -823,6 +827,124 @@ static henka_result sandbox3d_game_authoring_count_dialogue_bindings(
     return HENKA_SUCCESS;
 }
 
+static henka_result sandbox3d_game_authoring_copy_dialogue_settings(
+    const henka_settings* source, henka_settings** out)
+{
+    henka_settings* copy = NULL;
+    henka_result result = henka_settings_create(&copy);
+    for (size_t i=0U; result==HENKA_SUCCESS && i<henka_settings_get_entry_count(source); ++i)
+    {
+        const char* key=NULL;
+        const char* value=NULL;
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        result=henka_settings_get_entry_at(source,i,&key,&value);
+        if(result==HENKA_SUCCESS) result=sandbox3d_game_authoring_dialogue_key(key,&id);
+        if(result==HENKA_SUCCESS && id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+            result=henka_settings_set_string(copy,key,value);
+    }
+    if(result==HENKA_SUCCESS) { *out=copy; copy=NULL; }
+    henka_settings_destroy(copy);
+    return result;
+}
+
+static void sandbox3d_game_authoring_format_dialogue_key(
+    henka_scene_document_id id, char key[32])
+{
+    (void)snprintf(key,32U,"dialogue.%llu",(unsigned long long)id);
+}
+
+static bool sandbox3d_game_authoring_is_startup_document(
+    const sandbox3d_game_authoring* authoring)
+{
+    bool same=false;
+    return authoring->project_settings_loaded && authoring->relative_path[0] &&
+        sandbox3d_project_path_equal(authoring->relative_path,authoring->startup_scene_path,&same)==HENKA_SUCCESS && same;
+}
+
+static const henka_settings* sandbox3d_game_authoring_effective_dialogue_settings(
+    const sandbox3d_game_authoring* authoring)
+{
+    return authoring->draft_dialogue_settings ? authoring->draft_dialogue_settings : authoring->saved_dialogue_settings;
+}
+
+/* A persisted binding remains protected until its staged removal is saved.
+ * Discard alone must never resurrect a binding to a disabled/deleted object. */
+bool sandbox3d_game_authoring_dialogue_protects_object(
+    const sandbox3d_game_authoring* authoring, henka_scene_document_id id)
+{
+    char key[32];
+    if(!authoring || !sandbox3d_game_authoring_is_startup_document(authoring)) return false;
+    sandbox3d_game_authoring_format_dialogue_key(id,key);
+    return henka_settings_has_key(authoring->saved_dialogue_settings,key) ||
+           henka_settings_has_key(authoring->draft_dialogue_settings,key);
+}
+
+static henka_result sandbox3d_game_authoring_merge_dialogue_settings(
+    const sandbox3d_game_authoring* authoring, henka_settings* manifest,
+    henka_settings** out_committed)
+{
+    henka_settings* disk=NULL;
+    henka_settings* committed=NULL;
+    henka_result result=sandbox3d_game_authoring_copy_dialogue_settings(manifest,&disk);
+    if(result==HENKA_SUCCESS && authoring->saved_dialogue_settings &&
+        !henka_settings_equal(disk,authoring->saved_dialogue_settings))
+        result=HENKA_ERROR_INVALID_STATE;
+    if(result==HENKA_SUCCESS && authoring->draft_dialogue_settings)
+    {
+        bool same_startup=false;
+        result=sandbox3d_project_path_equal(authoring->saved_startup_scene_path,
+            henka_settings_get_string(manifest,"startup_scene",""),&same_startup);
+        if(result==HENKA_SUCCESS && !same_startup) result=HENKA_ERROR_INVALID_STATE;
+    }
+    if(result==HENKA_SUCCESS && authoring->draft_dialogue_settings)
+    {
+        for(size_t i=0U;result==HENKA_SUCCESS && i<henka_settings_get_entry_count(disk);++i)
+        {
+            const char* key=NULL;
+            const char* value=NULL;
+            result=henka_settings_get_entry_at(disk,i,&key,&value);
+            if(result==HENKA_SUCCESS) result=henka_settings_remove(manifest,key);
+        }
+        const henka_settings* draft=authoring->draft_dialogue_settings;
+        for(size_t i=0U;result==HENKA_SUCCESS && i<henka_settings_get_entry_count(draft);++i)
+        {
+            const char* key=NULL;
+            const char* value=NULL;
+            result=henka_settings_get_entry_at(draft,i,&key,&value);
+            if(result==HENKA_SUCCESS) result=henka_settings_set_string(manifest,key,value);
+        }
+    }
+    if(result==HENKA_SUCCESS)
+        result=sandbox3d_game_authoring_copy_dialogue_settings(manifest,&committed);
+    if(result==HENKA_SUCCESS) { *out_committed=committed; committed=NULL; }
+    henka_settings_destroy(committed);
+    henka_settings_destroy(disk);
+    return result;
+}
+
+static henka_result sandbox3d_game_authoring_validate_dialogue_settings(
+    const henka_settings* bindings,const char* project_root,
+    const henka_scene_document* document)
+{
+    for(size_t i=0U;i<henka_settings_get_entry_count(bindings);++i)
+    {
+        const char* key=NULL;
+        const char* path=NULL;
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object object;
+        henka_dialogue_asset* asset=NULL;
+        henka_result result=henka_settings_get_entry_at(bindings,i,&key,&path);
+        if(result==HENKA_SUCCESS) result=sandbox3d_game_authoring_dialogue_key(key,&id);
+        if(result==HENKA_SUCCESS && (id==HENKA_INVALID_SCENE_DOCUMENT_ID ||
+            henka_scene_document_get_object(document,id,&object)!=HENKA_SUCCESS || !object.interaction.enabled))
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+        if(result==HENKA_SUCCESS) result=henka_dialogue_asset_load_file(project_root,path,&asset);
+        henka_dialogue_asset_destroy(asset);
+        if(result!=HENKA_SUCCESS) return result;
+    }
+    return HENKA_SUCCESS;
+}
+
 /* A startup switch must not silently reinterpret scene-local document IDs.
  * Scene moves retain identity through the existing move transaction. */
 static henka_result sandbox3d_game_authoring_update_startup_binding(
@@ -969,6 +1091,7 @@ static henka_result sandbox3d_game_authoring_load_project_settings_state(
     const char* fallback_relative_path)
 {
     henka_settings* settings = NULL;
+    henka_settings* dialogue_settings = NULL;
     bool manifest_exists = false;
     const char* startup_scene = "";
     size_t startup_scene_length = 0U;
@@ -1002,7 +1125,14 @@ static henka_result sandbox3d_game_authoring_load_project_settings_state(
         }
     }
     if (result == HENKA_SUCCESS)
+        result=sandbox3d_game_authoring_copy_dialogue_settings(settings,&dialogue_settings);
+    if (result == HENKA_SUCCESS)
     {
+        henka_settings_destroy(authoring->saved_dialogue_settings);
+        henka_settings_destroy(authoring->draft_dialogue_settings);
+        authoring->saved_dialogue_settings=dialogue_settings;
+        authoring->draft_dialogue_settings=NULL;
+        dialogue_settings=NULL;
         memcpy(
             authoring->startup_scene_path,
             startup_scene,
@@ -1014,6 +1144,7 @@ static henka_result sandbox3d_game_authoring_load_project_settings_state(
         authoring->project_settings_loaded = true;
     }
     (void)manifest_exists;
+    henka_settings_destroy(dialogue_settings);
     henka_settings_destroy(settings);
     return result;
 }
@@ -1226,6 +1357,7 @@ henka_result sandbox3d_game_authoring_set_startup_scene(
 
     if (!startup_path_equal)
     {
+        if(authoring->draft_dialogue_settings) return HENKA_ERROR_INVALID_STATE;
         henka_settings* settings = NULL;
         bool exists = false;
         result = sandbox3d_game_authoring_load_project_manifest_candidate(
@@ -1301,7 +1433,7 @@ bool sandbox3d_game_authoring_has_unsaved_project_settings(
         authoring->startup_scene_path,
         authoring->saved_startup_scene_path,
         &startup_paths_equal);
-    return result != HENKA_SUCCESS || !startup_paths_equal;
+    return result != HENKA_SUCCESS || !startup_paths_equal || authoring->draft_dialogue_settings!=NULL;
 }
 
 henka_result sandbox3d_game_authoring_discard_project_settings(
@@ -1315,6 +1447,8 @@ henka_result sandbox3d_game_authoring_discard_project_settings(
     {
         return HENKA_SUCCESS;
     }
+    henka_settings_destroy(authoring->draft_dialogue_settings);
+    authoring->draft_dialogue_settings=NULL;
     memcpy(
         authoring->startup_scene_path,
         authoring->saved_startup_scene_path,
@@ -1519,6 +1653,67 @@ static bool sandbox3d_game_authoring_path_has_suffix(
     return true;
 }
 
+henka_result sandbox3d_game_authoring_get_dialogue_binding(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id id,const char** out_path)
+{
+    if(out_path) *out_path=NULL;
+    if(!authoring || !out_path || id==HENKA_INVALID_SCENE_DOCUMENT_ID)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!sandbox3d_game_authoring_is_startup_document(authoring) || !authoring->saved_dialogue_settings)
+        return HENKA_ERROR_INVALID_STATE;
+    henka_scene_document_object object;
+    if(henka_scene_document_get_object(authoring->document,id,&object)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char key[32];
+    sandbox3d_game_authoring_format_dialogue_key(id,key);
+    *out_path=henka_settings_get_string(sandbox3d_game_authoring_effective_dialogue_settings(authoring),key,NULL);
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_game_authoring_set_dialogue_binding(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id id,const char* path)
+{
+    const char* old_path=NULL;
+    henka_settings* candidate=NULL;
+    henka_dialogue_asset* asset=NULL;
+    henka_result result=sandbox3d_game_authoring_get_dialogue_binding(authoring,id,&old_path);
+    if(result!=HENKA_SUCCESS) return result;
+    if(sandbox3d_game_authoring_is_play_locked(authoring)) return HENKA_ERROR_INVALID_STATE;
+    if(path)
+    {
+        henka_scene_document_object object;
+        if(!*path || strlen(path)>=HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES ||
+            !sandbox3d_game_authoring_path_has_suffix(path,".hdlg") ||
+            henka_scene_document_get_object(authoring->document,id,&object)!=HENKA_SUCCESS || !object.interaction.enabled)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        result=henka_dialogue_asset_load_file(authoring->project_root,path,&asset);
+        henka_dialogue_asset_destroy(asset);
+        if(result!=HENKA_SUCCESS) return result;
+    }
+    if((!path && !old_path) || (path && old_path && strcmp(path,old_path)==0)) return HENKA_SUCCESS;
+    result=sandbox3d_game_authoring_copy_dialogue_settings(
+        sandbox3d_game_authoring_effective_dialogue_settings(authoring),&candidate);
+    char key[32];
+    sandbox3d_game_authoring_format_dialogue_key(id,key);
+    if(result==HENKA_SUCCESS)
+        result=path?henka_settings_set_string(candidate,key,path):henka_settings_remove(candidate,key);
+    if(result==HENKA_SUCCESS)
+    {
+        henka_settings_destroy(authoring->draft_dialogue_settings);
+        if(henka_settings_equal(candidate,authoring->saved_dialogue_settings))
+        {
+            authoring->draft_dialogue_settings=NULL;
+        }
+        else
+        {
+            authoring->draft_dialogue_settings=candidate;
+            candidate=NULL;
+        }
+    }
+    henka_settings_destroy(candidate);
+    return result;
+}
+
 henka_result sandbox3d_game_authoring_move_scene(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
@@ -1526,6 +1721,7 @@ henka_result sandbox3d_game_authoring_move_scene(
     const char* destination_relative_path)
 {
     henka_settings* candidate_manifest = NULL;
+    henka_settings* move_dialogue=NULL;
     bool manifest_exists = false;
     bool update_manifest = false;
     bool active_scene_matches;
@@ -1552,8 +1748,8 @@ henka_result sandbox3d_game_authoring_move_scene(
     {
         return HENKA_ERROR_LIMIT;
     }
-    if (authoring->project_settings_loaded &&
-        strcmp(authoring->project_root, project_root) != 0)
+    if (authoring->draft_dialogue_settings || (authoring->project_settings_loaded &&
+        strcmp(authoring->project_root, project_root) != 0))
     {
         return HENKA_ERROR_INVALID_STATE;
     }
@@ -1677,6 +1873,8 @@ henka_result sandbox3d_game_authoring_move_scene(
             strlen(destination_relative_path) + 1U);
     }
 
+    result=sandbox3d_game_authoring_merge_dialogue_settings(authoring,candidate_manifest,&move_dialogue);
+    if(result!=HENKA_SUCCESS) goto cleanup;
     result = sandbox3d_project_move_scene_transaction(
         project_root,
         source_relative_path,
@@ -1726,10 +1924,14 @@ henka_result sandbox3d_game_authoring_move_scene(
             strlen(startup_after_move) + 1U);
         authoring->project_settings_loaded = true;
     }
+    henka_settings_destroy(authoring->saved_dialogue_settings);
+    authoring->saved_dialogue_settings=move_dialogue;
+    move_dialogue=NULL;
     result = sandbox3d_game_authoring_set_project_root(
         authoring, project_root);
 
 cleanup:
+    henka_settings_destroy(move_dialogue);
     henka_settings_destroy(candidate_manifest);
     (void)manifest_exists;
     return result;
@@ -3471,6 +3673,8 @@ void sandbox3d_game_authoring_destroy(
     sandbox3d_scene_document_bridge_destroy(authoring->bridge);
     henka_scene_document_destroy(authoring->saved_document);
     henka_scene_document_destroy(authoring->document);
+    henka_settings_destroy(authoring->saved_dialogue_settings);
+    henka_settings_destroy(authoring->draft_dialogue_settings);
     while (authoring->project_prefab_count > 0U)
     {
         --authoring->project_prefab_count;
@@ -4207,6 +4411,8 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
+        if(sandbox3d_game_authoring_dialogue_protects_object(authoring,document_ids[index]))
+            return HENKA_ERROR_INVALID_STATE;
         parent_ids[index] = object.parent_id;
     }
 
@@ -4662,6 +4868,8 @@ henka_result sandbox3d_game_authoring_unregister_entity(
      * longer exists.  Preflight the live detach mutations before publishing
      * any document change. */
     document_id = authoring->bindings[index].document_id;
+    if(sandbox3d_game_authoring_dialogue_protects_object(authoring,document_id))
+        return HENKA_ERROR_INVALID_STATE;
     for (document_index = 0U;
          document_index < henka_scene_document_get_object_count(authoring->document);
          ++document_index)
@@ -4987,6 +5195,8 @@ henka_result sandbox3d_game_authoring_update_object_for_entity(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if(!object->interaction.enabled && sandbox3d_game_authoring_dialogue_protects_object(authoring,document_id))
+        return HENKA_ERROR_INVALID_STATE;
     result = henka_scene_clone(authoring->scene, &candidate_scene);
     if (result != HENKA_SUCCESS)
     {
@@ -6602,6 +6812,7 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     henka_scene_document* candidate_saved_document = NULL;
     henka_scene_document* previous_saved_document;
     henka_settings* candidate_manifest = NULL;
+    henka_settings* committed_dialogue=NULL;
     sandbox3d_project_native_geometry_stage* native_stage = NULL;
     size_t relative_path_length;
     size_t project_root_length;
@@ -6622,6 +6833,9 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if(authoring->draft_dialogue_settings && (update_startup_scene ||
+        !sandbox3d_game_authoring_is_startup_document(authoring) ||
+        strcmp(project_root,authoring->project_root)!=0)) return HENKA_ERROR_INVALID_STATE;
     relative_path_length = strlen(relative_path);
     if (relative_path_length >= sizeof(selected_relative_path))
     {
@@ -6714,6 +6928,8 @@ static henka_result sandbox3d_game_authoring_save_to_path(
             &candidate_manifest,
             &manifest_exists);
     }
+    if(result==HENKA_SUCCESS)
+        result=sandbox3d_game_authoring_merge_dialogue_settings(authoring,candidate_manifest,&committed_dialogue);
     if (result == HENKA_SUCCESS && update_startup_scene)
     {
         result = sandbox3d_game_authoring_update_startup_binding(
@@ -6748,6 +6964,15 @@ static henka_result sandbox3d_game_authoring_save_to_path(
                 startup_scene,
                 committed_startup_scene_length + 1U);
         }
+    }
+    if(result==HENKA_SUCCESS && henka_settings_get_entry_count(committed_dialogue)>0U)
+    {
+        bool startup_matches=false;
+        result=sandbox3d_project_path_equal(committed_startup_scene_path,selected_relative_path,&startup_matches);
+        if(result==HENKA_SUCCESS && startup_matches)
+            result=sandbox3d_game_authoring_validate_dialogue_settings(committed_dialogue,project_root,candidate_document);
+        else if(result==HENKA_SUCCESS && authoring->draft_dialogue_settings)
+            result=HENKA_ERROR_INVALID_STATE;
     }
     if (result == HENKA_SUCCESS)
     {
@@ -6786,6 +7011,11 @@ static henka_result sandbox3d_game_authoring_save_to_path(
             committed_startup_scene_path,
             committed_startup_scene_length + 1U);
         authoring->project_settings_loaded = true;
+        henka_settings_destroy(authoring->saved_dialogue_settings);
+        henka_settings_destroy(authoring->draft_dialogue_settings);
+        authoring->saved_dialogue_settings=committed_dialogue;
+        authoring->draft_dialogue_settings=NULL;
+        committed_dialogue=NULL;
         previous_saved_document = authoring->saved_document;
         authoring->saved_document = candidate_saved_document;
         candidate_saved_document = NULL;
@@ -6807,6 +7037,7 @@ cleanup:
     henka_scene_document_destroy(candidate_saved_document);
     henka_scene_document_destroy(candidate_document);
     henka_settings_destroy(candidate_manifest);
+    henka_settings_destroy(committed_dialogue);
     return result;
 }
 
@@ -6893,7 +7124,8 @@ henka_result sandbox3d_game_authoring_save_as_native_geometry(
 static henka_result sandbox3d_game_authoring_load_relative_path(
     sandbox3d_game_authoring* authoring,
     const char* project_root,
-    const char* relative_path,const sandbox3d_game_authoring_reload_hooks* hooks)
+    const char* relative_path,const sandbox3d_game_authoring_reload_hooks* hooks,
+    bool load_project_settings)
 {
     henka_mesh* candidate_owned_meshes[
         SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS] = {0};
@@ -6906,6 +7138,9 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
         SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES];
     henka_scene_document* candidate_saved_document = NULL;
     henka_scene_document* previous_saved_document;
+    henka_settings* loaded_manifest=NULL;
+    henka_settings* loaded_dialogue=NULL;
+    char loaded_startup[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES]={0};
     size_t index;
     size_t candidate_owned_mesh_count = 0U;
     size_t published_owned_mesh_count = 0U;
@@ -6925,6 +7160,13 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
     if (strlen(relative_path) >= sizeof(selected_relative_path))
     {
         return HENKA_ERROR_LIMIT;
+    }
+    if(authoring->draft_dialogue_settings)
+    {
+        bool same=false;
+        if(strcmp(authoring->project_root,project_root)!=0 ||
+            sandbox3d_project_path_equal(authoring->relative_path,relative_path,&same)!=HENKA_SUCCESS || !same)
+            return HENKA_ERROR_INVALID_STATE;
     }
     memcpy(
         selected_relative_path,
@@ -6960,6 +7202,23 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
         }
         henka_scene_document_destroy(candidate);
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if(load_project_settings && !authoring->project_settings_loaded)
+    {
+        bool exists=false;
+        result=sandbox3d_game_authoring_load_project_manifest_candidate(project_root,
+            selected_relative_path,&loaded_manifest,&exists);
+        if(result==HENKA_SUCCESS)
+        {
+            const char* startup=henka_settings_get_string(loaded_manifest,"startup_scene","");
+            const size_t length=strlen(startup);
+            if(!length || length>=sizeof(loaded_startup)) result=HENKA_ERROR_LIMIT;
+            else memcpy(loaded_startup,startup,length+1U);
+        }
+        if(result==HENKA_SUCCESS)
+            result=sandbox3d_game_authoring_copy_dialogue_settings(loaded_manifest,&loaded_dialogue);
+        henka_settings_destroy(loaded_manifest);loaded_manifest=NULL;
+        if(result!=HENKA_SUCCESS) goto load_cleanup;
     }
     result = henka_scene_clone(authoring->scene, &candidate_scene);
     if (result != HENKA_SUCCESS)
@@ -7197,9 +7456,18 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
         authoring->relative_path,
         selected_relative_path,
         strlen(selected_relative_path) + 1U);
+    if(loaded_dialogue)
+    {
+        henka_settings_destroy(authoring->saved_dialogue_settings);
+        authoring->saved_dialogue_settings=loaded_dialogue;
+        memcpy(authoring->startup_scene_path,loaded_startup,strlen(loaded_startup)+1U);
+        memcpy(authoring->saved_startup_scene_path,loaded_startup,strlen(loaded_startup)+1U);
+        authoring->project_settings_loaded=true;
+    }
     return result;
 
 load_cleanup:
+    henka_settings_destroy(loaded_dialogue);
     if (hook_started) hooks->discard(hooks->user_data);
     sandbox3d_scene_document_bridge_destroy(candidate_bridge);
     henka_scene_destroy(candidate_scene);
@@ -7238,7 +7506,7 @@ henka_result sandbox3d_game_authoring_load(
     return sandbox3d_game_authoring_load_relative_path(
         authoring,
         project_root,
-        selected_relative_path,NULL);
+        selected_relative_path,NULL,true);
 }
 
 henka_result sandbox3d_game_authoring_reload_with_hooks(
@@ -7253,7 +7521,7 @@ henka_result sandbox3d_game_authoring_reload_with_hooks(
     result = sandbox3d_game_authoring_load_relative_path(
         authoring,
         project_root,
-        authoring->relative_path,hooks);
+        authoring->relative_path,hooks,false);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_game_authoring_discard_project_settings(authoring);

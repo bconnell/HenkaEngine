@@ -15,6 +15,21 @@ dialogue.17=dialogue/shop.hdlg
 dialogue.29=dialogue/phone.hdlg
 ```
 
+### Bind an existing HDLG in the editor
+
+Open the saved startup scene, select the intended object, and expand **Object
+Details → Interaction**. Enable Interaction if necessary. The current Dialogue
+binding is shown; enter a confined project-relative `.hdlg` path and choose
+**Bind Dialogue** or **Rebind Dialogue**. **Remove Dialogue** clears the binding
+without deleting the authored HDLG file. Bind and Remove are staged project
+settings, not an automatic write: **Save** in the top scene-document action strip (not the native mesh
+Save Project button) publishes the manifest with
+the scene transaction. Discard restores the saved binding. A saved binding must
+be removed and saved before disabling Interaction or deleting its target. A
+startup switch or Save As cannot reinterpret the draft's scene-local identity;
+save or discard the draft first. Conflicting external `dialogue.*` changes
+require reopening the project rather than silently overwriting them.
+
 The numeric suffix is the exact nonzero 64-bit Scene Document identity, not an
 object name, runtime entity handle or array index. It has canonical decimal
 spelling (no leading zeros or signs). Duplicate keys, including settings

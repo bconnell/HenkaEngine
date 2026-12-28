@@ -1655,55 +1655,59 @@ try {
     Save-ProbeWindowScreenshot `
         -Handle $capturedProcess.Process.MainWindowHandle `
         -Path (Join-Path $runtimeDirectory "after-face-box-selection.png")
-    Send-HenkaAutomationClick `
-        -EventPath $automationInputPath `
-        -X $initialPickX `
-        -Y $initialPickY
-    Save-ProbeWindowScreenshot `
-        -Handle $capturedProcess.Process.MainWindowHandle `
-        -Path (Join-Path $runtimeDirectory "after-frame.png")
-
+    # The box selection is intentionally multi-face. A center click can
+    # already replace it with one face; do not send a second speculative
+    # click after that successful pick. Historical component logs are not
+    # evidence that the current pointer click retained a singleton selection.
     $picked = $false
-    # The frame screenshot places the new sphere roughly at the viewport
-    # center, above the floor occluder. Start inside that proven silhouette;
-    # an empty-scene click would intentionally clear the active source before
-    # the remaining bounded candidates could be tested.
-    for ($xStep = 5; $xStep -le 6 -and -not $picked; $xStep += 1) {
-        for ($yStep = 3; $yStep -le 4 -and -not $picked; $yStep += 1) {
-            $pickX = [double]($viewportX + $viewportWidth * ([double]$xStep / 10.0))
-            $pickY = [double]($viewportY + $viewportHeight * ([double]$yStep / 10.0))
-            Send-HenkaAutomationClick -EventPath $automationInputPath -X $pickX -Y $pickY
-            $picked = Wait-FileContains `
-                -Path $stdoutPath `
-                -Pattern ("Native authoring component picked: name=" + [Regex]::Escape($authoringName)) `
-                -TimeoutMilliseconds 750
+    $singleFacePattern = 'Native authoring component picked: name=' + [Regex]::Escape($authoringName) +
+        ' visual=[^\r\n]+? mode=face active=(?<face>\d+) selected=1 source_state=HENKA_NATIVE_EDITABLE_SOURCE\.'
+    $pickCandidates = @(
+        [pscustomobject]@{ X = $initialPickX; Y = $initialPickY },
+        [pscustomobject]@{ X = $viewportX + $viewportWidth * 0.5; Y = $viewportY + $viewportHeight * 0.3 },
+        [pscustomobject]@{ X = $viewportX + $viewportWidth * 0.5; Y = $viewportY + $viewportHeight * 0.4 },
+        [pscustomobject]@{ X = $viewportX + $viewportWidth * 0.6; Y = $viewportY + $viewportHeight * 0.3 },
+        [pscustomobject]@{ X = $viewportX + $viewportWidth * 0.6; Y = $viewportY + $viewportHeight * 0.4 }
+    )
+    foreach ($candidate in $pickCandidates) {
+        $pickOffset = Get-FileLengthSafe -Path $stdoutPath
+        Send-HenkaAutomationClick -EventPath $automationInputPath -X $candidate.X -Y $candidate.Y
+        if (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $singleFacePattern -StartingOffset $pickOffset -TimeoutMilliseconds 5000) {
+            $picked = $true
+            break
         }
     }
     if (-not $picked) {
-        throw "The visible editor could not pick a component on the new native mesh."
+        throw "The visible editor did not report a fresh singleton face selection after any bounded pointer candidate."
     }
-
+    Save-ProbeWindowScreenshot `
+        -Handle $capturedProcess.Process.MainWindowHandle `
+        -Path (Join-Path $runtimeDirectory "after-frame.png")
+    $pickedFace = (Get-LastMatch -Path $stdoutPath -Pattern $singleFacePattern).Groups['face'].Value
     $faceMaterialStatePattern =
         'Native authoring face material state: name=' + [Regex]::Escape($authoringName) +
-        ' face=\d+ region=\d+ slot=0 assignment=object-material\.'
-    if (-not (Wait-FileContains `
+        ' face=' + $pickedFace + ' region=\d+ slot=0 assignment=object-material\.'
+    if (-not (Wait-FileContainsAfterOffset `
             -Path $stdoutPath `
             -Pattern $faceMaterialStatePattern `
+            -StartingOffset $pickOffset `
             -TimeoutMilliseconds 5000)) {
-        throw "The selected authored face did not project its canonical default region-to-slot assignment in Object Details."
+        throw "The freshly selected authored face did not project its canonical default region-to-slot assignment in Object Details."
     }
-    Write-Output "[pass] Selected-face material projection reports the canonical object-material slot separately from the material-region identity."
+    Write-Output "[pass] Fresh singleton face selection and canonical object-material projection are verified without another pointer click."
 
     # Exercise the real direct-modeling operator through its visible hotkey and
     # bounded numeric input path. The operation remains generic component move
     # behavior; no fixture-specific geometry is injected by the harness.
+    $moveOffset = Get-FileLengthSafe -Path $stdoutPath
     Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "M"
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Modeling operator: move begin entity=.* selected=1\." -TimeoutMilliseconds 5000)) {
-        throw "The visible modeling move operator did not begin on the selected component."
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern "Modeling operator: move begin entity=.* selected=1\." -StartingOffset $moveOffset -TimeoutMilliseconds 5000)) {
+        throw "The visible modeling move operator did not begin on the freshly selected component."
     }
     Send-HenkaAutomationText -EventPath $automationInputPath -Text "0.01"
+    $commitOffset = Get-FileLengthSafe -Path $stdoutPath
     Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "Enter"
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Modeling operator: numeric move committed entity=.* amount=0\.010\." -TimeoutMilliseconds 5000)) {
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern "Modeling operator: numeric move committed entity=.* amount=0\.010\." -StartingOffset $commitOffset -TimeoutMilliseconds 5000)) {
         throw "The visible numeric modeling move did not commit through the operator transaction."
     }
 

@@ -85,6 +85,19 @@ henka_result sandbox3d_game_authoring_peek_startup_scene(
     const sandbox3d_game_authoring* authoring,const char* project_root,
     char* out_relative_path,size_t out_capacity);
 
+/* Stages a binding for one authored interaction target in the current startup
+ * scene. NULL path removes, existing confined .hdlg path binds/rebinds.
+ * No bytes are written until the existing scene/project Save transaction.
+ * The returned path is borrowed until project settings change; NULL is unbound. */
+henka_result sandbox3d_game_authoring_get_dialogue_binding(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id id,const char** out_path);
+henka_result sandbox3d_game_authoring_set_dialogue_binding(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id id,const char* path);
+/* Preflight destructive editor actions before they release a live entity.
+ * Existing persisted bindings require staged removal and successful Save. */
+bool sandbox3d_game_authoring_dialogue_protects_object(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id id);
+
 bool sandbox3d_game_authoring_has_unsaved_project_settings(
     const sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_discard_project_settings(

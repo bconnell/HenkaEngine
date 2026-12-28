@@ -962,6 +962,11 @@ typedef struct sandbox3d_state
     henka_scene_document_id play_prompt_target;
     sandbox3d_scene_name_editor scene_name_editor;
     sandbox3d_scene_path_editor scene_path_editor;
+    const sandbox3d_game_authoring* dialogue_binding_form_owner;
+    henka_entity dialogue_binding_form_entity;
+    char dialogue_binding_form_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char dialogue_binding_form_current[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    sandbox3d_ui_geometry_report dialogue_binding_form_report;
     sandbox3d_scene_transition_confirmation scene_transition_confirmation;
     sandbox3d_scene_path_editor scene_transition_save_as_editor;
     char scene_transition_target_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
@@ -6290,6 +6295,8 @@ static henka_result sandbox3d_replace_scene_document(
     state->actions = candidate_actions;
     state->physics.world = candidate_physics;
     state->game_authoring = candidate_authoring;
+    state->dialogue_binding_form_owner=NULL;
+    state->dialogue_binding_form_entity=HENKA_INVALID_ENTITY;
     state->gizmo_render = candidate_gizmo_render;
     candidate_scene = NULL;
     candidate_actions = NULL;
@@ -20749,6 +20756,8 @@ static henka_result sandbox3d_delete_prefab_instance_for_entity(
     if (result != HENKA_SUCCESS)
     {
         henka_free(deleted_objects);
+        if(result==HENKA_ERROR_INVALID_STATE)
+            sandbox3d_set_status(state,true,"Remove bound Dialogue in this instance, then use scene Save before deleting.");
         return result;
     }
 
@@ -20794,6 +20803,17 @@ static bool sandbox3d_delete_selected_object(sandbox3d_state* state)
     if (selected_entity == HENKA_INVALID_ENTITY)
     {
         return false;
+    }
+    if(state->game_authoring)
+    {
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object object;
+        if(sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,selected_entity,&id,&object)==HENKA_SUCCESS &&
+            sandbox3d_game_authoring_dialogue_protects_object(state->game_authoring,id))
+        {
+            sandbox3d_set_status(state,true,"Remove Dialogue, then use scene Save before deleting this object.");
+            return false;
+        }
     }
     deleted_authoring_object = sandbox3d_find_authoring_object(state, selected_entity);
     document = sandbox3d_authoring_asset_controller_get_document(
@@ -43783,12 +43803,113 @@ details_group_interaction:
                 authored_object.interaction.enabled ? "Disable Interaction" : "Enable Interaction") &&
             !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
         {
-            authored_object.interaction.enabled = !authored_object.interaction.enabled;
-            (void)sandbox3d_commit_game_authoring_object(
-                state,
-                entity,
-                &authored_object);
+            if(authored_object.interaction.enabled &&
+                sandbox3d_game_authoring_dialogue_protects_object(state->game_authoring,authored_document_id))
+                sandbox3d_set_status(state,true,"Remove Dialogue, then use scene Save before disabling Interaction.");
+            else
+            {
+                authored_object.interaction.enabled = !authored_object.interaction.enabled;
+                (void)sandbox3d_commit_game_authoring_object(state,entity,&authored_object);
+            }
         }
+    }
+    if(authored_object_available && state->editor_ui.details_interaction_expanded)
+    {
+        char path_id[96], bind_id[96], remove_id[96];
+        henka_ui_rect path_rect={0},bind_rect={0},remove_rect={0};
+        const unsigned long long identity=(unsigned long long)entity;
+        const unsigned long long scene_signature=(unsigned long long)sandbox3d_ui_state_signature_hash_text(
+            sandbox3d_game_authoring_get_relative_path(state->game_authoring));
+        (void)snprintf(path_id,sizeof(path_id),"dialogue.path.%llu.%llu",scene_signature,identity);
+        (void)snprintf(bind_id,sizeof(bind_id),"dialogue.bind.%llu.%llu",scene_signature,identity);
+        (void)snprintf(remove_id,sizeof(remove_id),"dialogue.remove.%llu.%llu",scene_signature,identity);
+        const char* binding=NULL;
+        const henka_result binding_result=sandbox3d_game_authoring_get_dialogue_binding(
+            state->game_authoring,authored_document_id,&binding);
+        const bool binding_present=binding!=NULL;
+        const bool path_fits=!binding || strlen(binding)<sizeof(state->dialogue_binding_form_current);
+        const char* current=path_fits && binding?binding:"";
+        const bool binding_available=binding_result==HENKA_SUCCESS;
+        if(state->dialogue_binding_form_owner!=state->game_authoring ||
+            state->dialogue_binding_form_entity!=entity ||
+            strcmp(state->dialogue_binding_form_current,current)!=0)
+        {
+            state->dialogue_binding_form_owner=state->game_authoring;
+            state->dialogue_binding_form_entity=entity;
+            (void)snprintf(state->dialogue_binding_form_current,sizeof(state->dialogue_binding_form_current),"%s",current);
+            (void)snprintf(state->dialogue_binding_form_path,sizeof(state->dialogue_binding_form_path),"%s",current);
+        }
+        char display_binding[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES+64U];
+        char wrapped[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES*2U];
+        size_t line_count=0U;
+        int text_width=0,text_height=0;
+        (void)snprintf(display_binding,sizeof(display_binding),"Dialogue: %s",!binding_available?
+            "Open the saved startup scene first.":!path_fits?"Bound path exceeds editor field capacity; removal remains available.":binding?binding:"Not bound");
+        if(sandbox3d_details_prepare_wrapped_value(state->ui,flow_desc.bounds.width-flow_desc.indent_width,
+            display_binding,wrapped,sizeof(wrapped),&line_count) &&
+            henka_ui_measure_text_for_context(state->ui,wrapped,1.0f,&text_width,&text_height)==HENKA_SUCCESS &&
+            sandbox3d_details_flow_next_row(state,flow_desc.bounds,(float)text_height+8.0f,1U,&row))
+            (void)henka_ui_label_colored(state->ui,row.x,row.y+4.0f,1.0f,wrapped,HENKA_UI_COLOR_INFO);
+        if(binding_available && (authored_object.interaction.enabled || binding))
+        {
+            if(path_fits && sandbox3d_details_flow_next_row(state,flow_desc.bounds,26.0f,1U,&row))
+                (void)henka_ui_label(state->ui,row.x,row.y+4.0f,1.0f,"Project-relative .hdlg:");
+            if(path_fits && sandbox3d_details_flow_next_row(state,flow_desc.bounds,30.0f,1U,&row))
+            {
+                bool changed=false;
+                path_rect=row;
+                (void)henka_ui_text_field(state->ui,path_id,row,
+                    state->dialogue_binding_form_path,sizeof(state->dialogue_binding_form_path),&changed);
+            }
+            if(path_fits && authored_object.interaction.enabled && sandbox3d_details_flow_next_row(state,flow_desc.bounds,30.0f,1U,&row))
+            {
+                bind_rect=row;
+                if(henka_ui_button(state->ui,bind_id,row,binding_present?"Rebind Dialogue":"Bind Dialogue"))
+                {
+                    const henka_result r=sandbox3d_game_authoring_set_dialogue_binding(state->game_authoring,
+                        authored_document_id,state->dialogue_binding_form_path);
+                    sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,r==HENKA_SUCCESS?
+                        "Dialogue binding staged. Use scene Save (top of Object Details) to keep it.":"Dialogue binding rejected: %s.",henka_result_to_string(r));
+                }
+            }
+            if(binding_present && sandbox3d_details_flow_next_row(state,flow_desc.bounds,30.0f,1U,&row))
+            {
+                remove_rect=row;
+                if(henka_ui_button(state->ui,remove_id,row,"Remove Dialogue"))
+                {
+                    const henka_result r=sandbox3d_game_authoring_set_dialogue_binding(state->game_authoring,authored_document_id,NULL);
+                    sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,false,r==HENKA_SUCCESS?
+                        "Dialogue removal staged. Use scene Save before disabling or deleting.":"Dialogue removal rejected: %s.",henka_result_to_string(r));
+                }
+            }
+        }
+        if(sandbox3d_automation_input_is_owned())
+        {
+            uint64_t signature=scene_signature;
+            signature=sandbox3d_ui_state_signature_append(signature,binding_present?1U:0U);
+            signature=sandbox3d_ui_state_signature_append(signature,authored_object.interaction.enabled?1U:0U);
+            signature=sandbox3d_ui_state_signature_append(signature,
+                sandbox3d_game_authoring_has_unsaved_project_settings(state->game_authoring)?1U:0U);
+            signature=sandbox3d_ui_state_signature_append(signature,
+                (uint64_t)sandbox3d_ui_state_signature_hash_text(state->dialogue_binding_form_path));
+            signature=sandbox3d_ui_state_signature_append(signature,bind_rect.width>0.0f?1U:0U);
+            signature=sandbox3d_ui_state_signature_append(signature,remove_rect.width>0.0f?1U:0U);
+            if(sandbox3d_ui_geometry_report_changed_with_signature(&state->dialogue_binding_form_report,
+                entity,path_rect,binding_available?1:0,signature))
+            {
+                printf("HENKA_AUTOMATION_DIAGNOSTIC dialogue_binding target=%llu available=%u bound=%u enabled=%u pending=%u path=%.1f,%.1f,%.1f,%.1f bind=%.1f,%.1f,%.1f,%.1f remove=%.1f,%.1f,%.1f,%.1f\n",
+                    (unsigned long long)authored_document_id,binding_available?1U:0U,binding_present?1U:0U,authored_object.interaction.enabled?1U:0U,
+                    sandbox3d_game_authoring_has_unsaved_project_settings(state->game_authoring)?1U:0U,
+                    path_rect.x,path_rect.y,path_rect.width,path_rect.height,bind_rect.x,bind_rect.y,bind_rect.width,bind_rect.height,
+                    remove_rect.x,remove_rect.y,remove_rect.width,remove_rect.height);
+                fflush(stdout);
+            }
+        }
+    }
+    else
+    {
+        state->dialogue_binding_form_owner=NULL;
+        state->dialogue_binding_form_entity=HENKA_INVALID_ENTITY;
     }
     }
     goto details_group_dispatch;

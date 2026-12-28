@@ -83,4 +83,21 @@ henka_result henka_script_state_store_save_file(
     const char* project_root,
     const char* relative_path);
 
+/* Explicit restart checkpoint in a caller-owned user_data_root/saves slot.
+ * project_id is a stable caller-assigned lowercase ASCII identity (1-64
+ * letters, digits, '-' or '_'); scene_path is the exact confined canonical
+ * project-relative path, using '/' and at most 511 bytes. Slot names follow
+ * the ordinary save-data slot contract. Neither operation touches project
+ * files. A missing slot succeeds with out_present=false and leaves store
+ * unchanged; wrong identity/version or malformed data fails closed. Save
+ * never replaces an existing malformed or differently identified slot.
+ * Single owner: concurrent writers/path substitution are not supported. */
+henka_result henka_script_state_checkpoint_save(
+    const henka_script_state_store* store, const char* user_data_root,
+    const char* slot, const char* project_id, const char* scene_path);
+henka_result henka_script_state_checkpoint_load(
+    henka_script_state_store* store, const char* user_data_root,
+    const char* slot, const char* project_id, const char* scene_path,
+    bool* out_present);
+
 #endif

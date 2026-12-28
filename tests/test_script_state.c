@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <assert.h>
 #include <errno.h>
 #include <math.h>
@@ -329,6 +333,166 @@ static void test_script_state_propagates_path_errors(void)
     henka_script_state_store_destroy(store);
 }
 
+static FILE* checkpoint_test_open(const char* path,const char* mode)
+{
+    FILE* file=NULL;
+#ifdef _WIN32
+    if (fopen_s(&file,path,mode)!=0) return NULL;
+#else
+    file=fopen(path,mode);
+#endif
+    return file;
+}
+
+static size_t checkpoint_test_read(const char* path,unsigned char* bytes,size_t capacity)
+{
+    FILE* file=checkpoint_test_open(path,"rb");
+    assert(file);
+    const size_t size=fread(bytes,1U,capacity,file);
+    assert(fgetc(file)==EOF && !ferror(file));
+    assert(fclose(file)==0);
+    return size;
+}
+
+static void checkpoint_test_write(const char* path,const unsigned char* bytes,size_t size)
+{
+    FILE* file=checkpoint_test_open(path,"wb");
+    assert(file);
+    assert(fwrite(bytes,1U,size,file)==size);
+    assert(fclose(file)==0);
+}
+
+static void test_restart_checkpoint(void)
+{
+    char root[128], path[192], saves[160], other_path[192];
+#ifdef _WIN32
+    const unsigned long pid = (unsigned long)GetCurrentProcessId();
+#else
+    const unsigned long pid = (unsigned long)getpid();
+#endif
+    assert(snprintf(root,sizeof(root),"restart-checkpoint-%lu",pid)>0);
+    assert(test_script_state_make_directory(root)==0);
+    assert(snprintf(path,sizeof(path),"%s/saves/chapter.save",root)>0);
+    assert(snprintf(saves,sizeof(saves),"%s/saves",root)>0);
+    assert(snprintf(other_path,sizeof(other_path),"%s/saves/home.save",root)>0);
+    henka_script_state_store *source=NULL,*loaded=NULL;
+    const henka_script_state_identity id={UINT64_MAX,UINT64_MAX-1U};
+    const henka_script_state_value checkout={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=17}};
+    const henka_script_state_value sentinel={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=91}};
+    henka_script_state_value value={0};
+    bool present=true;
+    assert(henka_script_state_store_create(&source)==HENKA_SUCCESS);
+    assert(henka_script_state_store_create(&loaded)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(source,id,1U,checkout)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(loaded,id,1U,sentinel)==HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)==HENKA_SUCCESS && !present);
+    assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==91);
+    assert(henka_script_state_checkpoint_save(source,root,"chapter","shop-project","scenes/shop.hscene")==HENKA_SUCCESS);
+    /* Distinct slots can retain equal scene-local object/behavior identities,
+     * without merging the source values. */
+    assert(henka_script_state_checkpoint_save(loaded,root,"home","shop-project","scenes/home.hscene")==HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_load(loaded,root,"home","shop-project","scenes/home.hscene",&present)==HENKA_SUCCESS && present);
+    assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==91);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","fake-project","scenes/shop.hscene",&present)!=HENKA_SUCCESS && !present);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/home.hscene",&present)!=HENKA_SUCCESS && !present);
+    assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==91);
+    assert(henka_script_state_checkpoint_save(loaded,root,"chapter","fake-project","scenes/shop.hscene")!=HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_save(loaded,root,"chapter","shop-project","scenes/home.hscene")!=HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)==HENKA_SUCCESS && present);
+    assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==17);
+    assert(henka_script_state_store_set(source,id,1U,sentinel)==HENKA_SUCCESS);
+    unsigned char before[HENKA_SCRIPT_STATE_MAX_FILE_BYTES], after[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    const size_t before_size=checkpoint_test_read(path,before,sizeof(before));
+    assert(before_size>64U);
+    assert(henka_script_state_checkpoint_save(source,root,"chapter","Shop-project","scenes/shop.hscene")==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_script_state_checkpoint_save(source,root,"chapter","shop-project","scenes/../shop.hscene")==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_script_state_checkpoint_save(source,root,"chapter","shop-project","scenes\\shop.hscene")==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_script_state_checkpoint_save(source,root,"../chapter","shop-project","scenes/shop.hscene")==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(checkpoint_test_read(path,after,sizeof(after))==before_size && memcmp(before,after,before_size)==0);
+    /* Every owned allocation boundary until first successful replacement must
+     * leave old bytes. This traverses identity, path, parse and temp creation. */
+    bool saved=false;
+    for (size_t i=0U;i<64U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=henka_script_state_checkpoint_save(source,root,"chapter","shop-project","scenes/shop.hscene");
+        henka_memory_test_disable_failures();
+        if (result==HENKA_SUCCESS) { saved=true; break; }
+        assert(result==HENKA_ERROR_OUT_OF_MEMORY);
+        assert(checkpoint_test_read(path,after,sizeof(after))==before_size && memcmp(before,after,before_size)==0);
+    }
+    assert(saved);
+    henka_script_state_store_destroy(loaded); loaded=NULL;
+    assert(henka_script_state_store_create(&loaded)==HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)==HENKA_SUCCESS && present);
+    assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==91);
+    const size_t size=checkpoint_test_read(path,before,sizeof(before));
+    assert(size>64U && size<=sizeof(before)/2U);
+    /* Failure must not replace an existing store or publish presence. */
+    assert(henka_script_state_store_set(loaded,id,1U,checkout)==HENKA_SUCCESS);
+    bool loaded_ok=false;
+    for (size_t i=0U;i<64U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present);
+        henka_memory_test_disable_failures();
+        if (result==HENKA_SUCCESS) { assert(present); loaded_ok=true; break; }
+        assert(result==HENKA_ERROR_OUT_OF_MEMORY && !present);
+        assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==17);
+    }
+    assert(loaded_ok);
+    assert(henka_script_state_store_set(loaded,id,1U,checkout)==HENKA_SUCCESS);
+    const size_t offsets[]={0U,4U,8U,12U,16U,20U,24U,size-16U};
+    for (size_t i=0U;i<sizeof(offsets)/sizeof(offsets[0]);++i)
+    {
+        memcpy(after,before,size); after[offsets[i]]^=1U;
+        checkpoint_test_write(path,after,size);
+        assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)!=HENKA_SUCCESS && !present);
+        assert(henka_script_state_checkpoint_save(source,root,"chapter","shop-project","scenes/shop.hscene")!=HENKA_SUCCESS);
+        assert(henka_script_state_store_get(loaded,id,1U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==17);
+        assert(checkpoint_test_read(path,before+size,sizeof(before)-size)==size);
+        assert(memcmp(before+size,after,size)==0);
+    }
+    checkpoint_test_write(path,before,size-1U);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)!=HENKA_SUCCESS && !present);
+    memcpy(after,before,size); after[size]=0U;
+    checkpoint_test_write(path,after,size+1U);
+    assert(henka_script_state_checkpoint_load(loaded,root,"chapter","shop-project","scenes/shop.hscene",&present)!=HENKA_SUCCESS && !present);
+    checkpoint_test_write(path,before,size);
+#ifdef _WIN32
+    HANDLE lock=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    assert(lock!=INVALID_HANDLE_VALUE);
+    assert(henka_script_state_checkpoint_save(loaded,root,"chapter","shop-project","scenes/shop.hscene")!=HENKA_SUCCESS);
+    assert(CloseHandle(lock)!=0);
+#else
+    /* Real OS write denial when unprivileged; root cannot simulate it with chmod. */
+    if (geteuid()!=0)
+    {
+        assert(chmod(saves,0500)==0);
+        assert(henka_script_state_checkpoint_save(loaded,root,"chapter","shop-project","scenes/shop.hscene")!=HENKA_SUCCESS);
+        assert(chmod(saves,0700)==0);
+    }
+#endif
+    assert(checkpoint_test_read(path,after,sizeof(after))==size && memcmp(before,after,size)==0);
+    /* Copying an otherwise valid checkpoint into another logical scene slot
+     * cannot make it the recipient's state, even when the local IDs match. */
+    checkpoint_test_write(other_path,before,size);
+    assert(henka_script_state_checkpoint_load(loaded,root,"home","shop-project","scenes/home.hscene",&present)!=HENKA_SUCCESS && !present);
+    assert(henka_script_state_checkpoint_save(loaded,root,"home","shop-project","scenes/home.hscene")!=HENKA_SUCCESS);
+#ifndef _WIN32
+    assert(remove(other_path)==0);
+    assert(symlink("chapter.save",other_path)==0);
+    assert(henka_script_state_checkpoint_load(loaded,root,"home","shop-project","scenes/shop.hscene",&present)!=HENKA_SUCCESS && !present);
+    assert(henka_script_state_checkpoint_save(loaded,root,"home","shop-project","scenes/shop.hscene")!=HENKA_SUCCESS);
+#endif
+    assert(remove(other_path)==0);
+    assert(remove(path)==0);
+    assert(test_script_state_remove_directory(saves)==0);
+    assert(test_script_state_remove_directory(root)==0);
+    henka_script_state_store_destroy(source);
+    henka_script_state_store_destroy(loaded);
+}
+
 int main(void)
 {
     const size_t allocations_before = henka_memory_get_allocation_count();
@@ -338,6 +502,7 @@ int main(void)
     test_clone_is_independent();
     test_invalid_values_and_load_retention();
     test_script_state_propagates_path_errors();
+    test_restart_checkpoint();
     assert(henka_memory_get_allocation_count() == allocations_before);
     puts("henka_script_state_tests: PASS");
     return 0;

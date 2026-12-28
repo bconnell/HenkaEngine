@@ -262,6 +262,7 @@ current public Audio workflow. Complete game project serialization remains futur
 - [Native authored dialogue assets](docs/dialogue-asset-format.md)
 - [Standalone project dialogue bindings](docs/dialogue-project-play.md)
 - [Native dialogue script consequence bridge](docs/dialogue-script-bridge.md)
+- [Identity-bound script-state restart checkpoints](docs/script-state-restart-checkpoint.md)
 - [UI and workspace](docs/ui.md)
 - [Model loading](docs/model-loading.md)
 - [Terrain](docs/terrain.md)
