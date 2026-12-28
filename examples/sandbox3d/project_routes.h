@@ -7,6 +7,14 @@
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
+typedef struct sandbox3d_project_hud_field
+{
+    char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
+    henka_script_state_identity project;
+    uint32_t key;
+    henka_script_state_value_type type;
+    char *label,*missing,*when_true,*when_false;
+} sandbox3d_project_hud_field;
 typedef struct sandbox3d_runtime_scene
 {
     char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
@@ -15,6 +23,8 @@ typedef struct sandbox3d_runtime_scene
     henka_scene_document_id player_id;
     henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
+    sandbox3d_project_hud_field* hud;
+    size_t hud_count;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route

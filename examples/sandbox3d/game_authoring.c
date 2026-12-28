@@ -646,6 +646,16 @@ static henka_result sandbox3d_game_authoring_build_object(
     }
     out_object->interaction.enabled = interaction.enabled;
     out_object->interaction.max_distance = interaction.max_distance;
+    henka_entity proxy=HENKA_INVALID_ENTITY,parent=HENKA_INVALID_ENTITY;
+    if(henka_scene_get_entity_interaction_proxy_parent(scene,entity,&proxy)!=HENKA_SUCCESS ||
+       henka_scene_get_entity_parent(scene,entity,&parent)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(proxy!=HENKA_INVALID_ENTITY)
+    {
+        const size_t proxy_index=sandbox3d_game_authoring_find_binding(authoring,proxy);
+        if(proxy!=parent || proxy_index==SIZE_MAX) return HENKA_ERROR_INVALID_STATE;
+        out_object->interaction.proxy_parent_id=authoring->bindings[proxy_index].document_id;
+    }
     written = snprintf(
         out_object->interaction.prompt,
         sizeof(out_object->interaction.prompt),
@@ -4906,6 +4916,8 @@ henka_result sandbox3d_game_authoring_unregister_entity(
         {
             continue;
         }
+        if(child_object.interaction.proxy_parent_id==document_id)
+            return HENKA_ERROR_INVALID_STATE;
         if (sandbox3d_game_authoring_get_entity_for_document_id(
                 authoring, child_object.id, &child_entity) != HENKA_SUCCESS ||
             henka_scene_get_entity_parent(

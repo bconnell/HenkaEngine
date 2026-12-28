@@ -1,5 +1,6 @@
 #include "project_dialogue_runtime.h"
 #include "play_interaction_hint.h"
+#include "project_state_hud.h"
 #include <henka/workspace.h>
 #include "editor_font_bootstrap.h"
 #include "project_progress.h"
@@ -33,6 +34,7 @@ typedef struct sandbox3d_project_player
     bool dialogue_presentation_error_reported;
     bool hint_presentation_error_reported;
     henka_scene_document_id hint_target;
+    sandbox3d_project_hud_runtime state_hud;
 } sandbox3d_project_player;
 
 static henka_result sandbox3d_project_player_sync_dialogue_font(
@@ -101,7 +103,8 @@ static henka_result sandbox3d_project_player_setup_dialogue(
         }
     }
     if (!player->dialogue.binding_count && !sandbox3d_project_player_routes_need_dialogue(player->routes) &&
-        !has_interaction && (player->check || !player->routes)) return HENKA_SUCCESS;
+        !has_interaction && !(player->route_scene && player->route_scene->hud_count) &&
+        (player->check || !player->routes)) return HENKA_SUCCESS;
     result=henka_ui_create(&player->dialogue_ui);
     if (result==HENKA_SUCCESS)
         result=henka_ui_set_theme(player->dialogue_ui,HENKA_UI_THEME_DARK);
@@ -124,6 +127,7 @@ static void sandbox3d_project_player_release_dialogue(
     henka_engine* engine,sandbox3d_project_player* player)
 {
     sandbox3d_project_dialogue_release(&player->dialogue,player->dialogue_ui);
+    sandbox3d_project_hud_release(&player->state_hud);
     if (player->dialogue_ui)
     {
         (void)henka_engine_set_ui_context(engine,NULL);
@@ -196,55 +200,88 @@ static void sandbox3d_project_player_draw_dialogue(henka_engine* engine,sandbox3
     else player->dialogue_presentation_error_reported=false;
 }
 
-/* The hint is read-only, uses the very same target query as F, and shares
- * the existing scalable UI/font and presentation primitive with the editor.
- * Never offer a target through an open/closing modal or route handoff. */
+/* One shared nonmodal UI frame. The existing interaction hint and optional
+ * authored State overlay have independent draw outcomes. HUD errors cannot
+ * remove a valid hint or mutate or block gameplay. */
 static void sandbox3d_project_player_hint(henka_engine* engine,sandbox3d_project_player* player,
     henka_scene* scene,const henka_camera* camera,henka_scene_document_id actor,
-    int width,int height,bool eligible)
+    int width,int height,bool eligible,bool hud_eligible)
 {
     henka_scene_document_id displayed=HENKA_INVALID_SCENE_DOCUMENT_ID;
     if (!player->dialogue_ui) return;
-    if (sandbox3d_project_dialogue_captures(&player->dialogue)) eligible=false;
-    if (eligible && width>0 && height>0)
+    const bool modal=sandbox3d_project_dialogue_captures(&player->dialogue);
+    const bool wants_hud=!modal && hud_eligible && player->route_scene && player->route_scene->hud_count;
+    bool wants_hint=false,hud_drawn=false;
+    henka_interaction_desc interaction={0};
+    sandbox3d_play_interaction_target target={0};
+    if (!modal && eligible && width>0 && height>0)
     {
-        sandbox3d_play_interaction_target target={0};
-        henka_interaction_desc interaction;
         const henka_ray ray={camera->position,henka_camera_get_forward(camera)};
-        if (sandbox3d_game_authoring_query_available_interaction(player->coordinator,ray,actor,&target)==HENKA_SUCCESS &&
+        wants_hint=sandbox3d_game_authoring_query_available_interaction(player->coordinator,ray,actor,&target)==HENKA_SUCCESS &&
             target.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
-            henka_scene_get_entity_interaction(scene,target.runtime_entity,&interaction)==HENKA_SUCCESS)
+            henka_scene_get_entity_interaction(scene,target.runtime_entity,&interaction)==HENKA_SUCCESS;
+    }
+    henka_result hint_result=HENKA_SUCCESS,hud_result=HENKA_SUCCESS;
+    if ((wants_hint || wants_hud) && width>0 && height>0)
+    {
+        henka_result shared=sandbox3d_project_player_sync_dialogue_font(engine,player);
+        henka_vec2 logical={0};
+        if (shared==HENKA_SUCCESS)
+            shared=henka_ui_framebuffer_to_logical(player->dialogue_ui,(henka_vec2){(float)width,(float)height},&logical);
+        if (shared==HENKA_SUCCESS)
         {
-            henka_result result=sandbox3d_project_player_sync_dialogue_font(engine,player);
-            henka_vec2 logical={0};
-            if (result==HENKA_SUCCESS)
-                result=henka_ui_framebuffer_to_logical(player->dialogue_ui,(henka_vec2){(float)width,(float)height},&logical);
-            if (result==HENKA_SUCCESS && logical.x>72.0f && logical.y>84.0f)
+            henka_ui_frame_desc frame={0};
+            frame.framebuffer_width=width;frame.framebuffer_height=height;
+            henka_ui_set_visible(player->dialogue_ui,true);
+            shared=henka_ui_begin_frame(player->dialogue_ui,&frame);
+            if (shared==HENKA_SUCCESS)
             {
-                henka_ui_frame_desc frame={0};
-                frame.framebuffer_width=width;frame.framebuffer_height=height;
-                henka_ui_set_visible(player->dialogue_ui,true);
-                result=henka_ui_begin_frame(player->dialogue_ui,&frame);
-                if (result==HENKA_SUCCESS)
+                if (wants_hint)
                 {
                     const henka_viewport viewport={0,0,(int)logical.x,(int)logical.y};
-                    result=sandbox3d_draw_interaction_hint(engine,player->dialogue_ui,viewport,&interaction);
-                    const henka_result ended=henka_ui_end_frame(player->dialogue_ui);
-                    if (result==HENKA_SUCCESS) result=ended;
+                    hint_result=sandbox3d_draw_interaction_hint(engine,player->dialogue_ui,viewport,&interaction);
+                    if (hint_result==HENKA_SUCCESS) displayed=target.document_id;
                 }
-                if (result==HENKA_SUCCESS) displayed=target.document_id;
+                if (wants_hud)
+                {
+                    hud_result=sandbox3d_project_hud_prepare(&player->state_hud,player->route_scene,player->project_state);
+                    /* The hint occupies the bottom center; reserve its
+                     * entire vertical footprint for provable non-overlap. */
+                    const float reserved=displayed!=HENKA_INVALID_SCENE_DOCUMENT_ID?68.0f:8.0f;
+                    const henka_ui_rect area={8.0f,8.0f,logical.x-16.0f,logical.y-8.0f-reserved};
+                    if (hud_result==HENKA_SUCCESS)
+                    {
+                        if (area.width<=0.0f || area.height<=0.0f) hud_result=HENKA_ERROR_LIMIT;
+                        else hud_result=henka_ui_overlay_values(player->dialogue_ui,area,player->state_hud.rows,player->state_hud.count);
+                    }
+                    hud_drawn=hud_result==HENKA_SUCCESS;
+                }
+                shared=henka_ui_end_frame(player->dialogue_ui);
             }
-            if (result!=HENKA_SUCCESS && !player->hint_presentation_error_reported)
-                fprintf(stderr,"Interaction hint presentation unavailable (%s); interaction remains available.\n",henka_result_to_string(result));
-            player->hint_presentation_error_reported=result!=HENKA_SUCCESS;
+        }
+        if (shared!=HENKA_SUCCESS)
+        {
+            if (wants_hint) hint_result=shared;
+            if (wants_hud) hud_result=shared;
+            displayed=HENKA_INVALID_SCENE_DOCUMENT_ID;hud_drawn=false;
         }
     }
-    if (!sandbox3d_project_dialogue_captures(&player->dialogue) && displayed==HENKA_INVALID_SCENE_DOCUMENT_ID)
+    else if (wants_hud) hud_result=HENKA_ERROR_LIMIT;
+    if (wants_hint && hint_result!=HENKA_SUCCESS && !player->hint_presentation_error_reported)
+        fprintf(stderr,"Interaction hint presentation unavailable (%s); interaction remains available.\n",henka_result_to_string(hint_result));
+    player->hint_presentation_error_reported=wants_hint && hint_result!=HENKA_SUCCESS;
+    if (wants_hud && hud_result!=HENKA_SUCCESS && !player->state_hud.error_reported)
+        fprintf(stderr,"Project State HUD presentation unavailable (%s); authored state and gameplay remain unchanged.\n",
+            henka_result_to_string(hud_result));
+    player->state_hud.error_reported=wants_hud && hud_result!=HENKA_SUCCESS;
+    if (!modal && displayed==HENKA_INVALID_SCENE_DOCUMENT_ID && !hud_drawn)
         henka_ui_set_visible(player->dialogue_ui,false);
+    const bool diagnostics=sandbox3d_automation_input_is_owned();
+    sandbox3d_project_hud_report(&player->state_hud,hud_drawn,diagnostics);
     if (displayed!=player->hint_target)
     {
         player->hint_target=displayed;
-        if (sandbox3d_automation_input_is_owned())
+        if (diagnostics)
         {
             printf("HENKA_AUTOMATION_DIAGNOSTIC project_play_prompt document_id=%llu visible=%u.\n",
                 (unsigned long long)displayed,displayed!=HENKA_INVALID_SCENE_DOCUMENT_ID?1U:0U);
@@ -253,8 +290,6 @@ static void sandbox3d_project_player_hint(henka_engine* engine,sandbox3d_project
     }
 }
 
-/* Route configuration remains read-only and scene-local. Validate exact
- * authored records on the selected live coordinator, not entity names. */
 static henka_result sandbox3d_project_player_validate_routes(
     const sandbox3d_project_routes* routes,const sandbox3d_runtime_scene* scene,
     const sandbox3d_game_authoring* coordinator)
@@ -608,7 +643,8 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     }
     if (player->result==HENKA_SUCCESS && !player->check)
         sandbox3d_project_player_hint(engine,player,scene,&camera,player_id,width,height,
-            !modal_at_start && !dialogue_interaction_frame && !route_neutral);
+            !modal_at_start && !dialogue_interaction_frame && !route_neutral,
+            !modal_at_start && !route_neutral);
     if (player->result != HENKA_SUCCESS) henka_engine_request_exit(engine);
     else player->submitted = true;
 }

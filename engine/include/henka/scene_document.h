@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(30)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(31)
+#define HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION UINT32_C(31)
 #define HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION UINT32_C(30)
 #define HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION UINT32_C(29)
 #define HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION UINT32_C(28)
@@ -188,6 +189,8 @@ typedef struct henka_scene_document_interaction
     bool enabled;
     float max_distance;
     char prompt[HENKA_SCENE_DOCUMENT_MAX_PROMPT_BYTES];
+    /* Explicit pinned direct parent; zero is ordinary nearest-hit behavior. */
+    henka_scene_document_id proxy_parent_id;
 } henka_scene_document_interaction;
 
 typedef struct henka_scene_document_physics

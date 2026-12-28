@@ -3558,6 +3558,86 @@ henka_result henka_ui_overlay_hint(
     return result;
 }
 
+typedef struct henka_ui_overlay_values_layout
+{
+    float width,height,gap;
+    size_t rows_per_column;
+    bool stacked;
+} henka_ui_overlay_values_layout;
+
+static bool henka_ui_overlay_values_fit(henka_ui_rect available,size_t count,float width,float height,
+    bool stacked,henka_ui_overlay_values_layout* out)
+{
+    const float gap=4.0f;
+    if (!(width>0.0f && height>0.0f) || width>available.width || height>available.height) return false;
+    const double row_capacity=floor(((double)available.height+gap)/(height+gap));
+    if (!(row_capacity>=1.0)) return false;
+    const size_t rows=row_capacity>=(double)count?count:(size_t)row_capacity;
+    const size_t columns=1U+(count-1U)/rows;
+    if ((double)columns*width+(double)(columns-1U)*gap>(double)available.width) return false;
+    *out=(henka_ui_overlay_values_layout){width,height,gap,rows,stacked};
+    return true;
+}
+
+henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
+    const henka_ui_overlay_value* values,size_t count)
+{
+    if (!context || !context->frame_active || !henka_ui_rect_is_finite(available) ||
+        available.width<=0.0f || available.height<=0.0f || (count && !values))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!count) return HENKA_SUCCESS;
+    henka_vec2 logical={0};
+    if (henka_ui_framebuffer_to_logical(context,(henka_vec2){(float)context->framebuffer_width,
+            (float)context->framebuffer_height},&logical)!=HENKA_SUCCESS ||
+        available.x<0.0f || available.y<0.0f || available.x+available.width>logical.x ||
+        available.y+available.height>logical.y) return HENKA_ERROR_LIMIT;
+    float max_label=0.0f,max_value=0.0f,line_height=0.0f;
+    for (size_t i=0U;i<count;++i)
+    {
+        int lw=0,lh=0,vw=0,vh=0;
+        if (!values[i].label || !*values[i].label || !values[i].value || !*values[i].value ||
+            strpbrk(values[i].label,"\r\n\t") || strpbrk(values[i].value,"\r\n\t"))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_result result=henka_ui_measure_text_for_context(context,values[i].label,1.0f,&lw,&lh);
+        if (result==HENKA_SUCCESS) result=henka_ui_measure_text_for_context(context,values[i].value,1.0f,&vw,&vh);
+        if (result!=HENKA_SUCCESS) return result;
+        if (lw<=0 || lh<=0 || vw<=0 || vh<=0) return HENKA_ERROR_ASSET_SOURCE;
+        max_label=fmaxf(max_label,(float)lw);max_value=fmaxf(max_value,(float)vw);
+        line_height=fmaxf(line_height,(float)(lh>vh?lh:vh));
+    }
+    const float pad_x=8.0f,pad_y=4.0f;
+    henka_ui_overlay_values_layout layout={0};
+    /* Compact measured columns first; a genuinely wide label can use a
+     * stacked row without changing the preferred font scale. */
+    if (!henka_ui_overlay_values_fit(available,count,max_label+max_value+3.0f*pad_x,
+            line_height+2.0f*pad_y,false,&layout) &&
+        !henka_ui_overlay_values_fit(available,count,fmaxf(max_label,max_value)+2.0f*pad_x,
+            2.0f*line_height+3.0f*pad_y,true,&layout))
+        return HENKA_ERROR_LIMIT;
+    henka_ui_draw_checkpoint checkpoint;
+    henka_ui_capture_checkpoint(context,&checkpoint);
+    henka_result result=HENKA_SUCCESS;
+    for (size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+    {
+        const size_t column=i/layout.rows_per_column,row=i%layout.rows_per_column;
+        const henka_ui_rect rect={available.x+(float)column*(layout.width+layout.gap),
+            available.y+(float)row*(layout.height+layout.gap),layout.width,layout.height};
+        /* Rounding at the last column/row must not overflow the admitted region. */
+        if (!henka_ui_rect_is_finite(rect) || rect.x+rect.width>available.x+available.width+.001f ||
+            rect.y+rect.height>available.y+available.height+.001f)
+        { result=HENKA_ERROR_LIMIT;break; }
+        result=henka_ui_push_rect(context,rect,g_ui_hint_fill);
+        if (result==HENKA_SUCCESS) result=henka_ui_push_border(context,rect,1.0f,g_ui_hint_border);
+        if (result==HENKA_SUCCESS) result=henka_ui_draw_text(context,rect.x+pad_x,rect.y+pad_y,
+            1.0f,values[i].label,g_ui_muted_text_color);
+        if (result==HENKA_SUCCESS)
+            result=henka_ui_draw_text(context,rect.x+(layout.stacked?pad_x:max_label+2.0f*pad_x),
+                rect.y+(layout.stacked?line_height+2.0f*pad_y:pad_y),1.0f,values[i].value,g_ui_text_color);
+    }
+    if (result!=HENKA_SUCCESS) henka_ui_restore_checkpoint(context,&checkpoint);
+    return result;
+}
+
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
 {
     return henka_ui_button_internal(

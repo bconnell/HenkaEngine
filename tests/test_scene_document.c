@@ -2642,10 +2642,104 @@ done:
 #undef WEATHER_CHECK
 }
 
+static bool test_scene_document_interaction_proxy(void)
+{
+    const char* legacy28="build/test_tmp/scene_proxy28.hscene",*legacy29="build/test_tmp/scene_proxy29.hscene";
+    const char* legacy30="build/test_tmp/scene_proxy30.hscene",*current="build/test_tmp/scene_proxy31.hscene";
+    const char* roundtrip="build/test_tmp/scene_proxy_roundtrip.hscene";
+    const char marker[]="PROXY-CODEC-WITNESS";
+    henka_scene_document *doc=NULL,*loaded=NULL,*copy=NULL;
+    henka_scene_document_id parent=0,child=0,other=0;
+    henka_scene_document_object owner=henka_scene_document_object_default(),proxy=owner,foreign=owner,seen={0};
+    const henka_scene_precipitation_desc rain={.rain=.7f,.wind={1,-.5f},.storm_phase=3.25f};
+    henka_scene_precipitation_desc weather={0};
+    const henka_scene_light_entry extended={9U,{HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true}};
+    bool passed=false,equal=false;FILE* file=NULL;uint8_t* bytes=NULL;long length=0,owner_offset=-1;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define PROXY_CHECK(e) do{if(!(e)){fprintf(stderr,"interaction proxy document %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    PROXY_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_document_create(&loaded)==HENKA_SUCCESS&&henka_scene_document_create(&copy)==HENKA_SUCCESS);
+    owner.id=UINT64_C(0x100000012);owner.interaction.enabled=true;owner.interaction.max_distance=8;
+    PROXY_CHECK(henka_scene_document_add_object(doc,&owner,&parent)==HENKA_SUCCESS);
+    proxy.parent_id=parent;memcpy(proxy.interaction.prompt,marker,sizeof(marker));
+    PROXY_CHECK(henka_scene_document_add_object(doc,&proxy,&child)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_add_object(doc,&foreign,&other)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_get_object(doc,child,&proxy)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",legacy28)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_set_extended_lights(doc,&extended,1)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",legacy29)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_set_precipitation(doc,rain)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",legacy30)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_copy(copy,doc)==HENKA_SUCCESS);
+    proxy.interaction.proxy_parent_id=other;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_ERROR_INVALID_ARGUMENT);
+    proxy.interaction.proxy_parent_id=parent;proxy.interaction.enabled=true;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_ERROR_INVALID_ARGUMENT);
+    PROXY_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    proxy.interaction.enabled=false;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_copy(copy,doc)==HENKA_SUCCESS);
+    proxy.parent_id=other;proxy.interaction.proxy_parent_id=other;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_ERROR_INVALID_ARGUMENT);
+    PROXY_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    proxy.parent_id=parent;proxy.interaction.proxy_parent_id=parent;
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    file=test_scene_document_open_file(current,"rb");
+    PROXY_CHECK(file&&fseek(file,0,SEEK_END)==0&&(length=ftell(file))>80&&fseek(file,0,SEEK_SET)==0);
+    bytes=henka_calloc((size_t)length,1U);PROXY_CHECK(bytes&&fread(bytes,1,(size_t)length,file)==(size_t)length);
+    fclose(file);file=NULL;
+    PROXY_CHECK(bytes[4]==31);
+    for(size_t i=40U;i+sizeof(marker)+8U<(size_t)length;++i)
+        if(memcmp(bytes+i,marker,sizeof(marker)-1U)==0)
+        {PROXY_CHECK(owner_offset<0);owner_offset=(long)(i+sizeof(marker)-1U);}
+    PROXY_CHECK(owner_offset>=0);
+    henka_free(bytes);bytes=NULL;
+    PROXY_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    PROXY_CHECK(henka_scene_document_get_object(loaded,child,&seen)==HENKA_SUCCESS&&seen.interaction.proxy_parent_id==parent);
+    PROXY_CHECK(henka_scene_document_get_precipitation(loaded,&weather)==HENKA_SUCCESS&&weather.rain==rain.rain&&weather.wind.y==rain.wind.y);
+    PROXY_CHECK(henka_scene_document_save_file(loaded,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(current,roundtrip));
+    /* CRC-valid wrong pinned ID, zero ID under a proxy flag, and prior version tag. */
+    PROXY_CHECK(test_scene_document_patch_u32_and_checksum(current,owner_offset,0x14U));
+    PROXY_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_ERROR_INVALID_ARGUMENT);
+    PROXY_CHECK(henka_scene_document_content_equal(loaded,copy,&equal)==HENKA_SUCCESS&&equal);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    PROXY_CHECK(test_scene_document_patch_u32_and_checksum(current,owner_offset,0U));
+    PROXY_CHECK(test_scene_document_patch_u32_and_checksum(current,owner_offset+4L,0U));
+    PROXY_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_ERROR_INVALID_ARGUMENT);
+    PROXY_CHECK(henka_scene_document_content_equal(loaded,copy,&equal)==HENKA_SUCCESS&&equal);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    PROXY_CHECK(test_scene_document_patch_u32(current,4L,30U));
+    PROXY_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_ERROR_INVALID_ARGUMENT);
+    PROXY_CHECK(henka_scene_document_content_equal(loaded,copy,&equal)==HENKA_SUCCESS&&equal);
+    proxy.interaction.proxy_parent_id=0;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(legacy30,roundtrip));
+    PROXY_CHECK(henka_scene_document_set_precipitation(doc,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(legacy29,roundtrip));
+    PROXY_CHECK(henka_scene_document_set_extended_lights(doc,NULL,0)==HENKA_SUCCESS);
+    proxy.interaction.proxy_parent_id=parent;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_get_precipitation(loaded,&weather)==HENKA_SUCCESS&&weather.rain==0);
+    proxy.interaction.proxy_parent_id=0;
+    PROXY_CHECK(henka_scene_document_set_object(doc,&proxy)==HENKA_SUCCESS);
+    PROXY_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(legacy28,roundtrip));
+    passed=true;
+done:
+    if(file)fclose(file);
+    henka_free(bytes);
+    henka_scene_document_destroy(copy);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(legacy28);(void)remove(legacy29);(void)remove(legacy30);(void)remove(current);(void)remove(roundtrip);
+    return passed&&henka_memory_get_allocation_count()==baseline;
+#undef PROXY_CHECK
+}
+
 int main(void)
 {
     if(!test_scene_document_extended_lights())return 1;
     if(!test_scene_document_precipitation())return 1;
+    if(!test_scene_document_interaction_proxy())return 1;
     const char* first_path = "build/test_tmp/scene_document_slice_b.hscene";
     const char* second_path = "build/test_tmp/scene_document_slice_b_copy.hscene";
     const char* malformed_path = "build/test_tmp/scene_document_malformed.hscene";

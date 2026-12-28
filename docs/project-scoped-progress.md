@@ -128,3 +128,40 @@ shopping transaction or arbitrary campaign database. Existing HKS1 bounds
 remain and may require separately validated capacity evolution for large
 authored inventories. Full private game integration and visual UI acceptance
 remain separate.
+
+## Explicit read-only gameplay HUD
+
+An opted-in scene may display selected existing typed project State keys
+in the nonmodal gameplay overlay. For example, the grant above can be
+shown in both shop and home by explicitly declaring a field in each:
+
+```ini
+runtime_scene.shop.hud.01-owned.identity=900:901:17
+runtime_scene.shop.hud.01-owned.label=Owned
+runtime_scene.shop.hud.01-owned.type=i32
+runtime_scene.shop.hud.01-owned.missing=0
+runtime_scene.home.hud.01-owned.identity=900:901:17
+runtime_scene.home.hud.01-owned.label=Owned
+runtime_scene.home.hud.01-owned.type=i32
+runtime_scene.home.hud.01-owned.missing=0
+```
+
+Boolean fields also require distinct single-line `true` and `false`
+display text. Fields are ordered by their canonical tokens, and each
+identity/key/type must match an authored project grant in the runtime
+scene catalog. Labels and explicit missing values are nonempty,
+single-line UTF-8; unrecognized, incomplete, duplicate-key or type-
+conflicting declarations fail admission before Play. The display has
+no script write permission and never enumerates other State fields.
+A scene without declarations keeps the previous gameplay display.
+
+The HUD reads the single live project State, including successful
+interaction/choice updates and restored progress. Missing values use
+only the authored display text, not a newly created State value. The
+HUD and interaction prompt share one scaled native UI frame, and
+dialogue modal capture hides both. The overlay uses measured text,
+flows rows into columns if needed, and rolls back its own presentation
+when the entire display cannot fit or State reading fails. A diagnostic
+describes the presentation failure; a valid interaction prompt and
+gameplay remain available. Values are not silently clipped. No new
+inventory persistence, item ownership or campaign system is introduced.

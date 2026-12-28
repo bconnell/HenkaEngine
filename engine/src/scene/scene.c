@@ -1371,6 +1371,16 @@ static bool henka_scene_presentation_transform_equal(
     return henka_scene_transform_equal(left, right);
 }
 
+static bool henka_scene_interaction_proxy_valid(const henka_scene* scene,
+    const henka_scene_entity_record* record, bool enabled, henka_entity parent)
+{
+    if(parent==HENKA_INVALID_ENTITY) return true;
+    if(enabled || record->parent!=parent || (record->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)!=0U)
+        return false;
+    const henka_scene_entity_record* owner=henka_scene_get_entity_record_const(scene,parent);
+    return owner!=NULL && (owner->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)==0U;
+}
+
 henka_result henka_scene_apply_entity_presentation(
     henka_scene* scene,
     henka_entity entity,
@@ -1397,7 +1407,11 @@ henka_result henka_scene_apply_entity_presentation(
         (record = henka_scene_get_entity_record(scene, entity)) == NULL ||
         !henka_transform_is_valid(update->transform) ||
         !henka_is_finite_float(update->interaction.max_distance) ||
-        update->interaction.max_distance < 0.0f)
+        update->interaction.max_distance < 0.0f ||
+        (update->apply_interaction_proxy_parent &&
+            !henka_scene_interaction_proxy_valid(scene,record,update->interaction.enabled,update->interaction_proxy_parent)) ||
+        (!update->apply_interaction_proxy_parent && update->interaction.enabled &&
+            record->interaction_proxy_parent!=HENKA_INVALID_ENTITY))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1416,7 +1430,9 @@ henka_result henka_scene_apply_entity_presentation(
     visible_changed = record->visible != update->visible;
     renderer_enabled_changed = update->apply_renderer_enabled &&
         record->renderer_enabled != update->renderer_enabled;
-    interaction_changed = record->interaction.enabled != update->interaction.enabled ||
+    interaction_changed =
+        (update->apply_interaction_proxy_parent && record->interaction_proxy_parent!=update->interaction_proxy_parent) ||
+        record->interaction.enabled != update->interaction.enabled ||
         record->interaction.max_distance != update->interaction.max_distance ||
         !henka_scene_presentation_text_equal(
             record->interaction.prompt,
@@ -1536,6 +1552,8 @@ henka_result henka_scene_apply_entity_presentation(
         new_prompt = NULL;
         record->interaction = update->interaction;
         record->interaction.prompt = record->interaction_prompt;
+        if(update->apply_interaction_proxy_parent)
+            record->interaction_proxy_parent=update->interaction_proxy_parent;
         (void)henka_scene_bump_render_revision(scene);
     }
     if (material_changed)
@@ -1802,6 +1820,10 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
             !henka_transform_is_valid(updates[index].transform) ||
             !henka_is_finite_float(updates[index].interaction.max_distance) ||
             updates[index].interaction.max_distance < 0.0f ||
+            (updates[index].apply_interaction_proxy_parent &&
+             !henka_scene_interaction_proxy_valid(scene,record,updates[index].interaction.enabled,updates[index].interaction_proxy_parent)) ||
+            (!updates[index].apply_interaction_proxy_parent && updates[index].interaction.enabled &&
+             record->interaction_proxy_parent!=HENKA_INVALID_ENTITY) ||
             (updates[index].apply_material &&
                 !henka_scene_material_is_valid(updates[index].material)) ||
             (material_asset_updates != NULL &&
@@ -1828,6 +1850,8 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
             updates[index].apply_renderer_enabled &&
             record->renderer_enabled != updates[index].renderer_enabled;
         prepared[index].interaction_changed =
+            (updates[index].apply_interaction_proxy_parent &&
+                record->interaction_proxy_parent!=updates[index].interaction_proxy_parent) ||
             record->interaction.enabled != updates[index].interaction.enabled ||
             record->interaction.max_distance !=
                 updates[index].interaction.max_distance ||
@@ -1958,6 +1982,8 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
             item->new_prompt = NULL;
             record->interaction = item->update.interaction;
             record->interaction.prompt = record->interaction_prompt;
+            if(item->update.apply_interaction_proxy_parent)
+                record->interaction_proxy_parent=item->update.interaction_proxy_parent;
             (void)henka_scene_bump_render_revision(scene);
         }
         if (item->material_changed)
@@ -2309,6 +2335,7 @@ static henka_result henka_scene_grow(henka_scene* scene)
         new_entities[index].has_local_bounds = false;
         new_entities[index].local_bounds = (henka_bounds){{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
         new_entities[index].interaction = (henka_interaction_desc){false, 2.0f, NULL};
+        new_entities[index].interaction_proxy_parent=HENKA_INVALID_ENTITY;
         new_entities[index].interaction_prompt = NULL;
     }
 
@@ -2741,6 +2768,7 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     record->material = henka_material_default();
     record->local_bounds = (henka_bounds){{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}};
     record->interaction = (henka_interaction_desc){false, 2.0f, NULL};
+    record->interaction_proxy_parent=HENKA_INVALID_ENTITY;
     record->selection_owner = entity;
     record->name = copy;
 
@@ -2820,6 +2848,7 @@ void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity)
     record->interaction_prompt = NULL;
     record->has_local_bounds = false;
     record->interaction = (henka_interaction_desc){false, 2.0f, NULL};
+    record->interaction_proxy_parent=HENKA_INVALID_ENTITY;
     --scene->entity_count;
     if (ordinal < scene->entity_count)
         memmove(&scene->active_slots[ordinal], &scene->active_slots[ordinal + 1U],
@@ -3215,6 +3244,15 @@ henka_result henka_scene_get_entity_interaction(const henka_scene* scene, henka_
     }
 
     *out_interaction = record->interaction;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_get_entity_interaction_proxy_parent(const henka_scene* scene,
+    henka_entity entity,henka_entity* out_parent)
+{
+    const henka_scene_entity_record* record=henka_scene_get_entity_record_const(scene,entity);
+    if(!record || !out_parent) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_parent=record->interaction_proxy_parent;
     return HENKA_SUCCESS;
 }
 
@@ -3655,6 +3693,8 @@ henka_result henka_scene_set_entity_parent(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if(record->interaction_proxy_parent!=HENKA_INVALID_ENTITY &&
+        record->interaction_proxy_parent!=parent) return HENKA_ERROR_INVALID_STATE;
     parent_record = henka_scene_get_entity_record_const(scene, parent);
     if (parent_record != NULL &&
         !henka_scene_transform_scale_is_uniform(parent_record->transform))
@@ -4185,7 +4225,8 @@ henka_result henka_scene_set_entity_interaction(henka_scene* scene, henka_entity
     record = henka_scene_get_entity_record(scene, entity);
     if (record == NULL || interaction == NULL ||
         !henka_is_finite_float(interaction->max_distance) ||
-        interaction->max_distance < 0.0f)
+        interaction->max_distance < 0.0f ||
+        (interaction->enabled && record->interaction_proxy_parent!=HENKA_INVALID_ENTITY))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4204,6 +4245,19 @@ henka_result henka_scene_set_entity_interaction(henka_scene* scene, henka_entity
     record->interaction_prompt = prompt_copy;
     record->interaction = *interaction;
     record->interaction.prompt = prompt_copy;
+    henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_set_entity_interaction_proxy_parent(henka_scene* scene,
+    henka_entity entity,henka_entity parent)
+{
+    henka_scene_entity_record* record=henka_scene_get_entity_record(scene,entity);
+    if(!record || !henka_scene_interaction_proxy_valid(scene,record,record->interaction.enabled,parent))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(record->interaction_proxy_parent==parent) return HENKA_SUCCESS;
+    if(!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
+    record->interaction_proxy_parent=parent;
     henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;
 }
@@ -4400,6 +4454,33 @@ henka_result henka_scene_test_opaque_occlusion(
 }
 #endif
 
+/* The nearest geometry remains the blocker. Resolve only the independently
+ * authored, generation-checked direct parent, never ancestors or siblings. */
+static henka_interaction_result henka_scene_resolve_interaction_hit(const henka_scene* scene,
+    henka_entity hit,henka_entity excluded,henka_vec3 observer,henka_entity* out_target)
+{
+    const henka_scene_entity_record* record=henka_scene_get_entity_record_const(scene,hit);
+    if(!record) return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+    henka_entity target=hit;
+    if(record->interaction_proxy_parent!=HENKA_INVALID_ENTITY)
+    {
+        target=record->interaction_proxy_parent;
+#if !defined(HENKA_RUNTIME_HEADLESS)
+        /* Decorative delegation in a graphical scene requires an actual
+         * rendered mesh. Ordinary mesh-less blockers keep legacy semantics. */
+        if(record->mesh==NULL) return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+#endif
+        if(!record->visible || !record->renderer_enabled || target==excluded ||
+            !henka_scene_interaction_proxy_valid(scene,record,record->interaction.enabled,target))
+            return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+        const henka_scene_entity_record* owner=henka_scene_get_entity_record_const(scene,target);
+        if(!owner || !owner->visible) return HENKA_INTERACTION_RESULT_UNAVAILABLE;
+    }
+    const henka_interaction_result result=henka_scene_can_interact(scene,target,observer);
+    if(result==HENKA_INTERACTION_RESULT_AVAILABLE) *out_target=target;
+    return result;
+}
+
 henka_interaction_result henka_scene_query_interaction(
     const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,
     henka_vec3 observer_position, henka_entity* out_target)
@@ -4411,9 +4492,7 @@ henka_interaction_result henka_scene_query_interaction(
         (excluded_actor != HENKA_INVALID_ENTITY && !henka_scene_is_entity_valid(scene, excluded_actor)) ||
         henka_scene_pick_entity_excluding(scene, ray, excluded_actor, true, &hit, NULL) != HENKA_SUCCESS)
         return HENKA_INTERACTION_RESULT_UNAVAILABLE;
-    const henka_interaction_result result = henka_scene_can_interact(scene, hit, observer_position);
-    if (result == HENKA_INTERACTION_RESULT_AVAILABLE) *out_target = hit;
-    return result;
+    return henka_scene_resolve_interaction_hit(scene,hit,excluded_actor,observer_position,out_target);
 }
 
 bool henka_scene_find_available_interaction(const henka_scene* scene,henka_ray ray,
@@ -4433,10 +4512,12 @@ bool henka_scene_find_available_interaction(const henka_scene* scene,henka_ray r
     for (size_t i=0U;i<scene->entity_capacity;++i)
     {
         const henka_scene_entity_record* record=&scene->entities[i];
-        if (!record->active || !record->interaction.enabled) continue;
+        if (!record->active || (!record->interaction.enabled &&
+            record->interaction_proxy_parent==HENKA_INVALID_ENTITY)) continue;
         const henka_entity id=henka_scene_make_entity(i,record->generation);
-        if (henka_scene_can_interact(scene,id,observer_position)!=HENKA_INTERACTION_RESULT_AVAILABLE)
-            continue;
+        henka_entity effective=HENKA_INVALID_ENTITY;
+        if (henka_scene_resolve_interaction_hit(scene,id,excluded_actor,observer_position,&effective)!=
+            HENKA_INTERACTION_RESULT_AVAILABLE) continue;
         float distance=0.0f;
         if (!henka_scene_pick_record_bounds(record,i,broad_ray,excluded_actor,true,&distance))
             continue;

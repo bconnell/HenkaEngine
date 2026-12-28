@@ -49,6 +49,7 @@ typedef struct henka_scene_entity_record
     bool has_local_bounds;
     henka_bounds local_bounds;
     henka_interaction_desc interaction;
+    henka_entity interaction_proxy_parent;
     char* interaction_prompt;
     bool renderer_enabled;
     bool has_sprite2d;

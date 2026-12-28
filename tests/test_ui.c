@@ -825,6 +825,16 @@ void henka_test_ui(void)
     HENKA_TEST_ASSERT(henka_ui_panel(ui, (henka_ui_rect){20.0f, 20.0f, 200.0f, 100.0f}, "Panel") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_ui_label(ui, 28.0f, 44.0f, 1.0f, "Status") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_ui_overlay_hint(ui, (henka_ui_rect){980.0f, 650.0f, 180.0f, 44.0f}, "F4 Panels", "F5 Layout") == HENKA_SUCCESS);
+    const henka_ui_overlay_value hud_values[]={{"Cart","Not selected"},{"Enamel owned","2147483647"}};
+    const size_t before_hud=henka_ui_get_draw_rect_count(ui);
+    HENKA_TEST_ASSERT(henka_ui_overlay_values(ui,(henka_ui_rect){8.0f,8.0f,320.0f,160.0f},hud_values,2U)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_get_draw_rect_count(ui)>before_hud);
+    const size_t after_hud=henka_ui_get_draw_rect_count(ui);
+    HENKA_TEST_ASSERT(henka_ui_overlay_values(ui,(henka_ui_rect){8,8,30,12},hud_values,2U)==HENKA_ERROR_LIMIT);
+    HENKA_TEST_ASSERT(henka_ui_get_draw_rect_count(ui)==after_hud); /* existing hint and HUD preserved */
+    const henka_ui_overlay_value bad_hud[]={{"Cart","Ready"},{"Invalid\nlabel","1"}};
+    HENKA_TEST_ASSERT(henka_ui_overlay_values(ui,(henka_ui_rect){8,8,320,160},bad_hud,2U)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_ui_get_draw_rect_count(ui)==after_hud);
     HENKA_TEST_ASSERT(henka_ui_get_wants_mouse(ui) == false);
     HENKA_TEST_ASSERT(henka_ui_get_draw_rect_count(ui) > 0U);
     HENKA_TEST_ASSERT(henka_ui_get_draw_line_count(ui) >= 3U);

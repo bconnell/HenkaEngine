@@ -154,6 +154,8 @@ typedef struct henka_scene_entity_presentation_update
     henka_material material;
     bool apply_renderer_enabled;
     bool renderer_enabled;
+    bool apply_interaction_proxy_parent;
+    henka_entity interaction_proxy_parent;
 } henka_scene_entity_presentation_update;
 
 typedef enum henka_scene_environment_mode
@@ -490,6 +492,7 @@ henka_result henka_scene_get_entity_material_asset_state(
 henka_result henka_scene_get_entity_local_bounds(const henka_scene* scene, henka_entity entity, henka_bounds* out_bounds);
 henka_result henka_scene_get_entity_world_bounds(const henka_scene* scene, henka_entity entity, henka_bounds* out_bounds);
 henka_result henka_scene_get_entity_interaction(const henka_scene* scene, henka_entity entity, henka_interaction_desc* out_interaction);
+henka_result henka_scene_get_entity_interaction_proxy_parent(const henka_scene* scene,henka_entity entity,henka_entity* out_parent);
 henka_result henka_scene_get_entity_flags(const henka_scene* scene, henka_entity entity, uint32_t* out_flags);
 /* Returns the user-facing logical owner for a render child. New entities own
  * themselves until an importer or editor assigns a valid owner. */
@@ -595,6 +598,11 @@ henka_result henka_scene_set_entity_renderer_enabled(
 henka_result henka_scene_set_entity_local_bounds(henka_scene* scene, henka_entity entity, henka_bounds bounds);
 henka_result henka_scene_clear_entity_local_bounds(henka_scene* scene, henka_entity entity);
 henka_result henka_scene_set_entity_interaction(henka_scene* scene, henka_entity entity, const henka_interaction_desc* interaction);
+/* Explicit noninteractive decorative hit delegation to the current direct
+ * parent only. A graphical child must be a rendered mesh to activate.
+ * A nonzero generation-checked parent remains pinned; clear
+ * before changing ownership. Zero removes delegation. */
+henka_result henka_scene_set_entity_interaction_proxy_parent(henka_scene* scene,henka_entity entity,henka_entity parent);
 henka_result henka_scene_set_entity_flags(henka_scene* scene, henka_entity entity, uint32_t flags);
 bool henka_scene_is_entity_helper(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_transform_locked(const henka_scene* scene, henka_entity entity);
@@ -624,6 +632,9 @@ henka_result henka_scene_test_opaque_occlusion(
  * noninteractive logic/trigger volumes do not block gameplay targeting;
  * explicitly interactive renderer-disabled proxies remain eligible.
  * Ordinary scene picking and physics/trigger behavior are unchanged.
+ * A nearest noninteractive hit delegates only when explicitly pinned to
+ * its live direct parent; a hidden, invalid, helper, excluded or disabled
+ * parent cannot be activated. No ancestor traversal or unrelated click-through.
  * Actor exclusion is optional; the
  * independent observer position controls authored range. Only AVAILABLE
  * publishes an entity; other outcomes leave it invalid. Geometry read

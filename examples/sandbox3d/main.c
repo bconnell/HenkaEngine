@@ -980,6 +980,7 @@ typedef struct sandbox3d_state
     char dialogue_binding_form_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char dialogue_binding_form_current[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     sandbox3d_ui_geometry_report dialogue_binding_form_report;
+    sandbox3d_ui_geometry_report interaction_proxy_form_report;
     sandbox3d_scene_transition_confirmation scene_transition_confirmation;
     sandbox3d_scene_path_editor scene_transition_save_as_editor;
     char scene_transition_target_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
@@ -44097,13 +44098,71 @@ details_group_interaction:
                 authored_object.interaction.enabled ? "Disable Interaction" : "Enable Interaction") &&
             !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
         {
-            if(authored_object.interaction.enabled &&
+            if(!authored_object.interaction.enabled && authored_object.interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+                sandbox3d_set_status(state,true,"Clear Parent Use before enabling direct Interaction.");
+            else if(authored_object.interaction.enabled &&
                 sandbox3d_game_authoring_dialogue_protects_object(state->game_authoring,authored_document_id))
                 sandbox3d_set_status(state,true,"Remove Dialogue, then use scene Save before disabling Interaction.");
             else
             {
                 authored_object.interaction.enabled = !authored_object.interaction.enabled;
                 (void)sandbox3d_commit_game_authoring_object(state,entity,&authored_object);
+            }
+        }
+    }
+    if(authored_object_available && state->editor_ui.details_interaction_expanded)
+    {
+        henka_entity parent_entity=HENKA_INVALID_ENTITY;
+        henka_scene_document_object parent_object={0};
+        henka_scene_document_id actual_parent=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        const bool pinned=authored_object.interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        const bool has_parent=authored_object.parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID &&
+            sandbox3d_game_authoring_get_entity_for_document_id(state->game_authoring,
+                authored_object.parent_id,&parent_entity)==HENKA_SUCCESS &&
+            sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,parent_entity,
+                &actual_parent,&parent_object)==HENKA_SUCCESS &&
+            actual_parent==authored_object.parent_id;
+        henka_mesh* proxy_mesh=NULL;
+        const bool can_bind=has_parent&&!authored_object.interaction.enabled &&
+            authored_object.visible && authored_object.renderer.enabled &&
+            parent_object.interaction.enabled && parent_object.visible &&
+            henka_scene_get_entity_mesh(state->scene,entity,&proxy_mesh)==HENKA_SUCCESS && proxy_mesh!=NULL;
+        if(has_parent || pinned)
+        {
+            char label[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES+128U];
+            char wrapped[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES*2U+256U];
+            size_t lines=0U;int tw=0,th=0;
+            (void)snprintf(label,sizeof(label),"Parent Use: %s%s%s",pinned?"Bound to ":"Not bound. ",
+                has_parent?parent_object.name:"Missing parent",
+                has_parent&&!parent_object.interaction.enabled?" (interaction disabled)":
+                has_parent&&!parent_object.visible?" (hidden)":"");
+            if(sandbox3d_details_prepare_wrapped_value(state->ui,flow_desc.bounds.width-flow_desc.indent_width,
+                label,wrapped,sizeof(wrapped),&lines) &&
+                henka_ui_measure_text_for_context(state->ui,wrapped,1.0f,&tw,&th)==HENKA_SUCCESS &&
+                sandbox3d_details_flow_next_row(state,flow_desc.bounds,(float)th+8.0f,1U,&row))
+                (void)henka_ui_label_colored(state->ui,row.x,row.y+4.0f,1.0f,wrapped,HENKA_UI_COLOR_INFO);
+            if((pinned || can_bind) && sandbox3d_details_flow_next_row(state,flow_desc.bounds,30.0f,1U,&row))
+            {
+                char action_id[112];
+                const unsigned long long scene_signature=(unsigned long long)sandbox3d_ui_state_signature_hash_text(
+                    sandbox3d_game_authoring_get_relative_path(state->game_authoring));
+                (void)snprintf(action_id,sizeof(action_id),"parent-use.%llu.%llu.%llu.%u",
+                    scene_signature,(unsigned long long)entity,(unsigned long long)authored_object.parent_id,pinned?1U:0U);
+                if(henka_ui_navigation_button(state->ui,action_id,row,pinned?"Clear Parent Use":"Bind Parent Use") &&
+                    !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
+                {
+                    authored_object.interaction.proxy_parent_id=pinned?HENKA_INVALID_SCENE_DOCUMENT_ID:authored_object.parent_id;
+                    if(sandbox3d_commit_game_authoring_object(state,entity,&authored_object))
+                        sandbox3d_set_status(state,false,pinned?
+                            "Parent Use cleared. Use scene Save to keep it.":
+                            "Parent Use bound to the displayed direct parent. Use scene Save to keep it.");
+                }
+                if(sandbox3d_automation_input_is_owned() &&
+                    sandbox3d_ui_geometry_report_changed_with_signature(&state->interaction_proxy_form_report,
+                        entity,row,pinned?1:0,(uint64_t)authored_object.parent_id))
+                    printf("HENKA_AUTOMATION_DIAGNOSTIC interaction_proxy target=%llu parent=%llu pinned=%u action=%.1f,%.1f,%.1f,%.1f\n",
+                        (unsigned long long)authored_document_id,(unsigned long long)authored_object.parent_id,
+                        pinned?1U:0U,(double)row.x,(double)row.y,(double)row.width,(double)row.height);
             }
         }
     }

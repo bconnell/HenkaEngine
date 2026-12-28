@@ -79,6 +79,45 @@ int main(void)
     henka_scene_occlusion_sample sample={ray,2.0f,false};
     VERIFY(henka_scene_test_opaque_occlusion(scene,&camera,target,HENKA_INVALID_ENTITY,&sample,1U)==HENKA_ERROR_RENDERER);
     VERIFY(sample.occluded);
+    /* Parent assembly bounds need not intersect the hit ray. Only explicit
+     * child pinning changes the disabled nearest hit; no ancestry fallback. */
+    VERIFY(henka_scene_set_entity_visible(scene,target,false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_interaction(scene,parent,&(henka_interaction_desc){true,6,"Use parent"})==HENKA_SUCCESS);
+    const henka_entity proxy=henka_scene_create_entity_named(scene,"Decorative label");VERIFY(proxy!=0);
+    t=henka_transform_identity();t.position.z=2;
+    VERIFY(henka_scene_set_entity_transform(scene,proxy,t)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_bounds(scene,proxy,bounds)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_parent(scene,proxy,parent,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_DISABLED,0);
+    VERIFY(henka_scene_set_entity_interaction_proxy_parent(scene,proxy,blocker)==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(henka_scene_set_entity_interaction_proxy_parent(scene,proxy,parent)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_AVAILABLE,parent);
+    /* An explicit visible interactive assembly may intentionally have no renderer. */
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,parent,false)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_AVAILABLE,parent);
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,parent,true)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,parent,near,HENKA_INTERACTION_RESULT_UNAVAILABLE,0);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,far,HENKA_INTERACTION_RESULT_OUT_OF_RANGE,0);
+    VERIFY(henka_scene_set_entity_visible(scene,parent,false)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_UNAVAILABLE,0);
+    VERIFY(henka_scene_set_entity_visible(scene,parent,true)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_interaction(scene,parent,&(henka_interaction_desc){false,6,"Use parent"})==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_DISABLED,0);
+    VERIFY(henka_scene_set_entity_interaction(scene,parent,&(henka_interaction_desc){true,6,"Use parent"})==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_visible(scene,blocker,true)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_DISABLED,0);
+    VERIFY(henka_scene_set_entity_visible(scene,blocker,false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_parent(scene,proxy,blocker,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(henka_scene_set_entity_interaction(scene,proxy,&(henka_interaction_desc){true,6,"Direct"})==HENKA_ERROR_INVALID_ARGUMENT);
+    henka_scene* clone=NULL;VERIFY(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
+    bool cloned=henka_scene_find_available_interaction(clone,ray,HENKA_INVALID_ENTITY,near,&hit)&&hit==parent;
+    henka_scene_destroy(clone);VERIFY(cloned);
+    henka_scene_destroy_entity(scene,parent);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_UNAVAILABLE,0);
+    VERIFY(henka_scene_set_entity_parent(scene,proxy,blocker,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(henka_scene_set_entity_interaction_proxy_parent(scene,proxy,HENKA_INVALID_ENTITY)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_parent(scene,proxy,blocker,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    VERIFY_QUERY(ray,HENKA_INVALID_ENTITY,near,HENKA_INTERACTION_RESULT_DISABLED,0);
     success=true;
 cleanup:
     henka_scene_destroy(scene);

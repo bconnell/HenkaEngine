@@ -126,8 +126,55 @@ int main(void)
     assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
     set(single_scene,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
     assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)==HENKA_SUCCESS &&
-        routes->project_state_enabled && routes->scene_count==1U && routes->route_count==0U && routes->startup==0U);
+        routes->project_state_enabled && routes->scene_count==1U && routes->route_count==0U && routes->startup==0U &&
+        routes->scenes[0].hud_count==0U);
     sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(single_scene,"runtime_scene.shop.project_state.1.2.6","900:901:18:bool:rw");
+    set(single_scene,"runtime_scene.shop.hud.02-owned.label","Blue enamel owned");
+    set(single_scene,"runtime_scene.shop.hud.02-owned.identity","900:901:17");
+    set(single_scene,"runtime_scene.shop.hud.02-owned.missing","0");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes); /* no type */
+    set(single_scene,"runtime_scene.shop.hud.02-owned.type","i32");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.label","Cart");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.identity","900:901:18");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.type","bool");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.missing","Not selected");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.true","Selected");
+    set(single_scene,"runtime_scene.shop.hud.01-cart.false","Not selected");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)==HENKA_SUCCESS &&
+        routes->scenes[0].hud_count==2U && !strcmp(routes->scenes[0].hud[0].token,"01-cart") &&
+        !strcmp(routes->scenes[0].hud[1].token,"02-owned") && routes->scenes[0].hud[1].key==17U);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    static const struct {const char* key;const char* invalid;const char* valid;} bad_hud[]={
+        {"runtime_scene.shop.hud.02-owned.label"," ","Blue enamel owned"},
+        {"runtime_scene.shop.hud.02-owned.label","\xc0\xaf","Blue enamel owned"},
+        {"runtime_scene.shop.hud.02-owned.label","A\xe2\x80\xa8" "B","Blue enamel owned"},
+        {"runtime_scene.shop.hud.02-owned.label","A\xc2\x85" "B","Blue enamel owned"},
+        {"runtime_scene.shop.hud.02-owned.identity","0900:901:17","900:901:17"},
+        {"runtime_scene.shop.hud.02-owned.identity","900:901:99","900:901:17"},
+        {"runtime_scene.shop.hud.02-owned.type","float","i32"},
+        {"runtime_scene.shop.hud.01-cart.true","Not selected","Selected"},
+        {"runtime_scene.shop.hud.01-cart.type","i32","bool"}};
+    /* The shared settings boundary itself rejects embedded line controls. */
+    assert(henka_settings_set_string(single_scene,"runtime_scene.shop.hud.02-owned.label","A\nB")==HENKA_ERROR_INVALID_ARGUMENT);
+    for (size_t i=0U;i<sizeof(bad_hud)/sizeof(bad_hud[0]);++i)
+    {
+        set(single_scene,bad_hud[i].key,bad_hud[i].invalid);
+        assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+        set(single_scene,bad_hud[i].key,bad_hud[i].valid);
+    }
+    set(single_scene,"runtime_scene.shop.hud.03-other.label","Duplicate");
+    set(single_scene,"runtime_scene.shop.hud.03-other.type","i32");
+    set(single_scene,"runtime_scene.shop.hud.03-other.identity","900:901:17");
+    set(single_scene,"runtime_scene.shop.hud.03-other.missing","0");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.03-other.label")==HENKA_SUCCESS);
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.03-other.type")==HENKA_SUCCESS);
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.03-other.identity")==HENKA_SUCCESS);
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.03-other.missing")==HENKA_SUCCESS);
+    assert(henka_settings_remove(single_scene,"project_state_enabled")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(single_scene,"project_state_enabled","true");
     set(single_scene,"runtime_scene.shop.path","home.hscene");
     assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
     set(single_scene,"runtime_scene.shop.path","shop.hscene");

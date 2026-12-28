@@ -287,6 +287,16 @@ henka_result henka_ui_value_row_colored(
     henka_ui_semantic_color label_color,
     henka_ui_semantic_color value_color);
 henka_result henka_ui_overlay_hint(henka_ui_context* context, henka_ui_rect bounds, const char* primary_text, const char* secondary_text);
+/* Measured read-only value overlay: every supplied label and value fits at
+ * the existing font scale, or the entire overlay is rolled back without
+ * disturbing earlier draw commands. Never enrolls an input control. */
+typedef struct henka_ui_overlay_value
+{
+    const char* label;
+    const char* value;
+} henka_ui_overlay_value;
+henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
+    const henka_ui_overlay_value* values,size_t count);
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 /* Same pointer and drawing contract as a button, with explicit enrollment

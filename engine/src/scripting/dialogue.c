@@ -25,7 +25,7 @@ typedef struct henka_dialogue_reverse_edge
 
 /* Validate Unicode scalar sequences before snapshotting bytes. Layout and
  * localization remain the UI/asset user's responsibility. */
-static bool henka_dialogue_text_valid(const char* text, bool allow_empty)
+bool henka_dialogue_text_is_valid(const char* text, bool allow_empty)
 {
     if (!text || (!allow_empty && !*text)) return false;
     const unsigned char* p=(const unsigned char*)text;
@@ -217,13 +217,13 @@ henka_result henka_dialogue_create(const henka_dialogue_graph* graph,henka_dialo
     {
         const henka_dialogue_node* node=&graph->nodes[i];
         if (!node->id || !node->choices || !node->choice_count ||
-            !henka_dialogue_text_valid(node->speaker,true) ||
-            !henka_dialogue_text_valid(node->text,false)) return HENKA_ERROR_INVALID_ARGUMENT;
+            !henka_dialogue_text_is_valid(node->speaker,true) ||
+            !henka_dialogue_text_is_valid(node->text,false)) return HENKA_ERROR_INVALID_ARGUMENT;
         if (node->choice_count>SIZE_MAX/sizeof(henka_dialogue_choice) ||
             node->choice_count>SIZE_MAX-choice_count) return HENKA_ERROR_LIMIT;
         choice_count+=node->choice_count;
         for (size_t c=0U;c<node->choice_count;++c)
-            if (!node->choices[c].id || !henka_dialogue_text_valid(node->choices[c].label,false))
+            if (!node->choices[c].id || !henka_dialogue_text_is_valid(node->choices[c].label,false))
                 return HENKA_ERROR_INVALID_ARGUMENT;
     }
     henka_dialogue* dialogue=henka_calloc(1U,sizeof(*dialogue));

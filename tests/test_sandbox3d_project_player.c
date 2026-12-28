@@ -343,6 +343,47 @@ static void test_saved_controller_player(bool with_dialogue)
     assert(player.hint_target==ids[3] && henka_ui_is_visible(player.dialogue_ui) &&
         henka_ui_get_draw_rect_count(player.dialogue_ui)>0U);
     assert(henka_input_automation_apply_event(&engine->input,"key W up"));
+    /* Exercise the actual standalone scaled frame callback and nonmodal
+     * coexistence independently of the already-tested manifest parser. */
+    sandbox3d_project_hud_field hud_fields[2]={
+        {.project={900U,901U},.key=17U,.type=HENKA_SCRIPT_STATE_VALUE_BOOL,
+            .label="Cart",.missing="None",.when_true="Selected",.when_false="None"},
+        {.project={900U,901U},.key=18U,.type=HENKA_SCRIPT_STATE_VALUE_I32,
+            .label="Owned",.missing="0"}};
+    memcpy(hud_fields[0].token,"cart",sizeof("cart"));
+    memcpy(hud_fields[1].token,"owned",sizeof("owned"));
+    sandbox3d_runtime_scene hud_scene={.hud=hud_fields,.hud_count=2U};
+    assert(henka_script_state_store_create(&player.project_state)==HENKA_SUCCESS);
+    player.route_scene=&hud_scene;
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.state_hud.displayed && player.hint_target==ids[3] &&
+        henka_ui_is_visible(player.dialogue_ui) && !henka_ui_get_wants_mouse(player.dialogue_ui));
+    assert(!strcmp(player.state_hud.rows[0].value,"None") && !strcmp(player.state_hud.rows[1].value,"0"));
+    assert(henka_script_state_store_set(player.project_state,(henka_script_state_identity){900U,901U},17U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(player.project_state,(henka_script_state_identity){900U,901U},18U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=1}})==HENKA_SUCCESS);
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.state_hud.displayed && !strcmp(player.state_hud.rows[0].value,"Selected") &&
+        !strcmp(player.state_hud.rows[1].value,"1") && player.hint_target==ids[3]);
+    /* A whole-overlay presentation failure keeps the genuine F hint and
+     * does not mutate authoritative State or block the engine. */
+    char oversized[800];memset(oversized,'W',sizeof(oversized)-1U);oversized[sizeof(oversized)-1U]='\0';
+    hud_fields[1].label=oversized;
+    fixture_event_frame(engine,&player,NULL);
+    assert(!player.state_hud.displayed && player.state_hud.error_reported && player.hint_target==ids[3] &&
+        henka_ui_is_visible(player.dialogue_ui) && player.result==HENKA_SUCCESS);
+    hud_fields[1].label="Owned";
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.state_hud.displayed && !player.state_hud.error_reported && player.hint_target==ids[3]);
+    /* An inconsistent field view cannot mislabel the live authoritative
+     * value; the real prompt still paints, and normal display recovers. */
+    hud_fields[1].type=HENKA_SCRIPT_STATE_VALUE_BOOL;
+    fixture_event_frame(engine,&player,NULL);
+    assert(!player.state_hud.displayed && player.state_hud.error_reported && player.hint_target==ids[3]);
+    hud_fields[1].type=HENKA_SCRIPT_STATE_VALUE_I32;
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.state_hud.displayed && !strcmp(player.state_hud.rows[1].value,"1") && player.hint_target==ids[3]);
     assert(henka_input_automation_apply_event(&engine->input,"key F down"));
     sandbox3d_project_player_frame(engine,1.0/60.0,&player);
     assert(player.result==HENKA_SUCCESS);
@@ -351,7 +392,7 @@ static void test_saved_controller_player(bool with_dialogue)
     {
         assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
             player.dialogue.last_event.graph_id==UINT64_MAX && player.dialogue.last_target==ids[3]);
-        assert(player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID);
+        assert(player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID && !player.state_hud.displayed);
         henka_camera before_modal;
         assert(henka_scene_get_camera(play,&before_modal)==HENKA_SUCCESS);
         fixture_event_frame(engine,&player,"key W down");
@@ -403,6 +444,8 @@ static void test_saved_controller_player(bool with_dialogue)
         assert(read_exact(dialogue_path,observed,capacity)==dialogue_size && memcmp(dialogue_before,observed,dialogue_size)==0);
     }
     sandbox3d_project_player_release_dialogue(engine,&player);
+    assert(!player.state_hud.rows && !player.state_hud.observations);
+    henka_script_state_store_destroy(player.project_state);player.project_state=NULL;player.route_scene=NULL;
     assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_stop_play(player.coordinator)==HENKA_SUCCESS);
     assert(read_exact(scene_path,observed,capacity)==scene_size && memcmp(original,observed,scene_size)==0);

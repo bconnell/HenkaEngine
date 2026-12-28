@@ -391,8 +391,12 @@ if (-not $sceneDocumentVersionMatch.Success) {
     $precipitationVersionMatch = [regex]::Match($sceneDocumentHeader,
         '(?m)^#define\s+HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
     $precipitationVersion = if ($precipitationVersionMatch.Success) { [int]$precipitationVersionMatch.Groups[1].Value } else { 0 }
+    $proxyVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $proxyVersion = if ($proxyVersionMatch.Success) { [int]$proxyVersionMatch.Groups[1].Value } else { 0 }
     if ($inlineLightVersion -lt 1 -or $inlineLightVersion -ge $extendedLightVersion -or
-        $extendedLightVersion -ge $precipitationVersion -or $precipitationVersion -ne $currentSceneDocumentVersion) {
+        $extendedLightVersion -ge $precipitationVersion -or $precipitationVersion -ge $proxyVersion -or
+        $proxyVersion -ne $currentSceneDocumentVersion) {
         Add-Finding "engine/include/henka/scene_document.h: conditional HSCN writer versions are invalid"
     }
     $currentSceneDocumentClaim = "HSCN v$currentSceneDocumentVersion"
@@ -445,15 +449,15 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $audioHistoryPattern = '(?is)Historically,\s*HSCN v' + $audioEmitterVersion +
             ' introduced per-object audio emitter settings and HSCN\s*v' + $audioListenerVersion +
             ' introduced the document-level listener\.\s*The current writer emits HSCN\s*v' +
-            $currentSceneDocumentVersion + ' with authored precipitation, otherwise v' + $extendedLightVersion +
+            $currentSceneDocumentVersion + ' with interaction proxy parent IDs, otherwise v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
             ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($audioDocumentation -notmatch $audioHistoryPattern) {
             Add-Finding "docs/audio.md: historical emitter/listener format milestones and current writer version must match Scene Document source"
         }
 
         $audioMatrixPattern = '(?i)Current HSCN v' + $currentSceneDocumentVersion +
-            ' writer \(v' + $extendedLightVersion + ' with extended local lights but no precipitation, v' +
-            $inlineLightVersion + ' without either extension\); Audio emitter fields introduced in v' + $audioEmitterVersion +
+            ' writer \(v' + $precipitationVersion + ' with precipitation but no proxies, v' + $extendedLightVersion + ' with extended local lights but neither proxy nor precipitation, v' +
+            $inlineLightVersion + ' without these extensions\); Audio emitter fields introduced in v' + $audioEmitterVersion +
             ' and listener in v' + $audioListenerVersion + '(?=[;|.])'
         if (-not $audioMatrixMatch.Success -or $audioMatrixMatch.Value -notmatch $audioMatrixPattern) {
             Add-Finding "docs/engine-completion-matrix.md: Audio persistence must distinguish historical field introduction from the current HSCN writer"
@@ -464,7 +468,7 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $renderResourcesVersion = [int]$renderResourcesVersionMatch.Groups[1].Value
         $renderResourcesHistoryPattern = '(?is)Historically,\s*HSCN v' + $renderResourcesVersion +
             ' introduced persisted value-owned light descriptors and\s+local reflection-probe volumes\.\s*' +
-            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with authored precipitation, otherwise v' + $extendedLightVersion +
+            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with interaction proxy parent IDs, otherwise v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
             ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($runtimeFoundations -notmatch $renderResourcesHistoryPattern) {
             Add-Finding "docs/runtime-foundations.md: render-resource format history and current writer version must match Scene Document source"

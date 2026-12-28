@@ -1,10 +1,14 @@
 #ifndef HENKA_DIALOGUE_H
 #define HENKA_DIALOGUE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <henka/result.h>
 
+/* Shared authored display-text UTF-8 scalar validation. Single-line
+ * consumers additionally reject allowed newline/tab controls. */
+bool henka_dialogue_text_is_valid(const char* text,bool allow_empty);
 typedef struct henka_dialogue henka_dialogue;
 typedef uint64_t henka_dialogue_id;
 

@@ -99,3 +99,7 @@ The loader validates:
 Invalid control configuration activates `Henka Default`. The malformed entries remain untouched during ordinary shutdown so the file can be inspected and corrected.
 
 `Reset Settings` restores the default profile.
+
+### Explicit Parent Use
+
+For a noninteractive decorative child in Object Details > Interaction, Bind Parent Use pins its current visible, interactive direct parent. The parent's name remains visible. Clear Parent Use to restore ordinary nearest-hit blocking, enable direct Interaction, or reparent; Save preserves the choice and Game Authoring Undo/Redo restores it. Play locks authored edits. Other nearer geometry continues to block, and hidden or disabled parent cannot be activated.
