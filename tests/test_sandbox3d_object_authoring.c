@@ -15030,6 +15030,20 @@ static void henka_test_sandbox3d_object_authoring_quad_recovery_workflow(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(object,&regional,&flips)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(!flips && !sandbox3d_authoring_object_has_preview(object) &&
         sandbox3d_authoring_object_get_geometry_revision(object)==original_revision);
+    const henka_authoring_modifier join={.enabled=true,.type=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS,.amount=1.1f};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(object,&join,&flips)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(flips==1 && henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_display_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==original_revision &&
+        sandbox3d_authoring_object_get_selected_component_count(object)==2);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_retopology_region(object,&join,&flips)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==2);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==1);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
     henka_authoring_mesh* patch=NULL;
     HENKA_TEST_ASSERT(henka_authoring_mesh_clone(source,&patch)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_authoring_mesh_set_vertex_position(patch,vertices[3],(henka_vec3){-1,0,0})==HENKA_SUCCESS);

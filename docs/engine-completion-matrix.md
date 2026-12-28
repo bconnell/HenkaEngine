@@ -1346,3 +1346,19 @@ tests with zero tracked allocations left. Checks include the paused cursor,
 pose restoration, rejected clip deletion, allocation failure on first
 motion and committing a manual pose. The test adapter uses CPU mesh
 buffers. Windows joint pointer input and graphical playback remain open.
+
+### Recover quads on selected faces
+
+The regional evaluator and editor previously rejected Recover Quads.
+The existing recovery pass now filters candidate pairs before ranking.
+Both live face IDs must be selected. Whole mesh recovery and saved
+recipes retain their original scope. No automatic conversion occurs.
+
+GCC with ASan and UBSan passed modifier, sculpt and quad recovery tests
+(including 25 rollback boundaries) and the CPU mesh adapter's object
+workflow with zero tracked allocations remaining. Cases cover a partial
+selection across two trapezoids, invalid IDs, triangle storage limits,
+preview cancellation, apply, undo and redo. The visible editor script
+now checks the sheared cube preview and cancellation. Windows execution
+and visual review of that capture remain open. This operation recovers
+compatible pairs only. General surface reconstruction remains open.

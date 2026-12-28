@@ -38,4 +38,12 @@ henka_result henka_authoring_face_triangles_internal(
 bool henka_authoring_mesh_face_normal_area_internal(
     const henka_authoring_mesh* mesh, const henka_authoring_face* face, double out[3]);
 
+henka_result henka_authoring_mesh_recover_quads_internal(
+    henka_authoring_mesh* mesh,
+    float minimum_normal_dot,
+    float minimum_diagonal_ratio,
+    float uv_epsilon,
+    const henka_authoring_face_id* region, size_t region_count,
+    size_t* out_merged_pairs);
+
 #endif

@@ -295,7 +295,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         sandbox3d_native_modifier_publish_list(state, &recipe, result);
     }
     if (editable && !preview && !state->native_modifier_count &&
-        (state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE ||
+        (state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS ||
+         state->native_modifier_type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE ||
          state->native_modifier_type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) &&
         sandbox3d_authoring_object_get_selection_mode(object)==SANDBOX3D_AUTHORING_SELECTION_FACE &&
         sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
@@ -309,6 +310,8 @@ static void sandbox3d_draw_native_modifier_stack(sandbox3d_state* state,
         if (r!=HENKA_SUCCESS)
             sandbox3d_set_statusf(state,true,false,"Select adjoining triangles and check the amount. %s",
                 henka_result_to_string(r));
+        else if (op.type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS)
+            sandbox3d_set_statusf(state,false,false,"Quads recovered in selection: %zu.",flips);
         else sandbox3d_set_statusf(state,false,false,"Selected region: %zu improving flips.",flips);
         return;
     }

@@ -787,6 +787,32 @@ static bool test_retopology_fan(void)
         CHECK(flips==1 && henka_authoring_mesh_get_edge(out,left) && !henka_authoring_mesh_get_edge(out,right));
         henka_authoring_mesh_destroy(out);
     }
+    const henka_authoring_modifier join={.enabled=true,.type=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS,.amount=1.1f};
+    henka_authoring_mesh* joined=NULL;
+    size_t pairs=0;
+    CHECK(henka_authoring_retopology_region_evaluate(mesh,&join,ids+1,2,&joined,&pairs)==HENKA_SUCCESS);
+    CHECK(!pairs && check_surface(joined,6,9,4,6));
+    henka_authoring_mesh_destroy(joined);
+    CHECK(henka_authoring_retopology_region_evaluate(mesh,&join,ids,3,&joined,&pairs)==HENKA_ERROR_LIMIT);
+    CHECK(!joined && !pairs);
+    henka_authoring_mesh_destroy(mesh);
+    const henka_authoring_mesh_desc wide={6,9,4,4};
+    CHECK(henka_authoring_mesh_create(&wide,&mesh)==HENKA_SUCCESS);
+    for (size_t i=0;i<6;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,p[i],(henka_vec2){p[i].x,p[i].y},0,&v[i])==HENKA_SUCCESS);
+    for (size_t i=0;i<4;++i)
+        CHECK(henka_authoring_mesh_add_face(mesh,loops[i],3,(uint32_t)(i/2),true,&ids[i])==HENKA_SUCCESS);
+    const henka_authoring_face_id invalid[]={ids[0],ids[0],HENKA_AUTHORING_INVALID_ID};
+    for (size_t i=0;i<2;++i)
+    {
+        CHECK(henka_authoring_retopology_region_evaluate(mesh,&join,invalid+i,2,&joined,&pairs)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(!joined && !pairs);
+    }
+    CHECK(henka_authoring_retopology_region_evaluate(mesh,&join,ids,3,&joined,&pairs)==HENKA_SUCCESS);
+    CHECK(pairs==1 && check_surface(joined,6,8,3,6));
+    CHECK(henka_authoring_mesh_get_edge(joined,right) && !henka_authoring_mesh_get_edge(joined,left));
+    CHECK(check_surface(mesh,6,9,4,6));
+    henka_authoring_mesh_destroy(joined);
     henka_authoring_mesh_destroy(mesh);
     return true;
 }

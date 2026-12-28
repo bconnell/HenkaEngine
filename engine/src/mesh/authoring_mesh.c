@@ -3837,6 +3837,18 @@ henka_result henka_authoring_mesh_recover_quads(
     float uv_epsilon,
     size_t* out_merged_pairs)
 {
+    return henka_authoring_mesh_recover_quads_internal(mesh, minimum_normal_dot,
+        minimum_diagonal_ratio, uv_epsilon, NULL, 0U, out_merged_pairs);
+}
+
+henka_result henka_authoring_mesh_recover_quads_internal(
+    henka_authoring_mesh* mesh,
+    float minimum_normal_dot,
+    float minimum_diagonal_ratio,
+    float uv_epsilon,
+    const henka_authoring_face_id* region, size_t region_count,
+    size_t* out_merged_pairs)
+{
     authoring_quad_candidate* candidates = NULL;
     typedef struct quad_loop
     {
@@ -3872,9 +3884,32 @@ henka_result henka_authoring_mesh_recover_quads(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (mesh->active_faces < 2U) return HENKA_SUCCESS;
+    if ((region == NULL) != (region_count == 0U) || region_count > mesh->active_faces)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (region)
+    {
+        /* Use the pairing scratch space for membership before sorting. */
+        paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
+        if (!paired) return HENKA_ERROR_OUT_OF_MEMORY;
+        for (size_t i = 0; i < region_count; ++i)
+        {
+            const size_t slot = authoring_face_slot(mesh, region[i]);
+            if (slot >= mesh->desc.max_faces || paired[slot])
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                goto cleanup;
+            }
+            paired[slot] = true;
+        }
+        if (region_count < 2U) goto cleanup;
+    }
+    if (mesh->active_faces < 2U) goto cleanup;
     candidates = henka_calloc(mesh->active_edges, sizeof(*candidates));
-    if (!candidates) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (!candidates)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
 
     for (edge_index = 0U;
          edge_index < mesh->desc.max_edges;
@@ -3888,6 +3923,18 @@ henka_result henka_authoring_mesh_recover_quads(
                 uv_epsilon,
                 &candidates[candidate_count]))
         {
+            if (region)
+            {
+                const authoring_quad_candidate* pair = &candidates[candidate_count];
+                const size_t a = authoring_face_slot(mesh, pair->first_face);
+                const size_t b = authoring_face_slot(mesh, pair->second_face);
+                if (a >= mesh->desc.max_faces || b >= mesh->desc.max_faces)
+                {
+                    result = HENKA_ERROR_INVALID_STATE;
+                    goto cleanup;
+                }
+                if (!paired[a] || !paired[b]) continue;
+            }
             ++candidate_count;
         }
     }
@@ -3910,7 +3957,8 @@ henka_result henka_authoring_mesh_recover_quads(
     }
     const size_t capacity = mesh->active_faces / 2U < candidate_count
         ? mesh->active_faces / 2U : candidate_count;
-    paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
+    if (paired) memset(paired, 0, mesh->desc.max_faces * sizeof(*paired));
+    else paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
     loops = henka_calloc(capacity, sizeof(*loops));
     updates = henka_calloc(capacity * 2U, sizeof(*updates));
     if (!paired || !loops || !updates)

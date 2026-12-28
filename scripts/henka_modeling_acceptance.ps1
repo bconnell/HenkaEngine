@@ -220,6 +220,23 @@ foreach ($hotkey in @('R','S')) {
 }
 $regionFaces = Invoke-ModelControl authoring_select_all_top
 if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection lost after history.' }
+Select-ModelModifier 16
+$quadPreview = Invoke-ModelControl native_region_preview
+Assert-ModelPreview $quadPreview $skewed.Source
+$splitCounts = $skewed.Source.Split(',')
+$mergedCounts = $quadPreview.View.Split(',')
+$recovered = [int]$splitCounts[2] - [int]$mergedCounts[2]
+if ($recovered -le 0 -or ([int]$splitCounts[1] - [int]$mergedCounts[1]) -ne $recovered -or
+    $splitCounts[0] -ne $mergedCounts[0] -or $splitCounts[4] -ne $mergedCounts[4] -or
+    $quadPreview.World -ne $regionFaces.World) {
+    throw "Selected quad recovery changed positions, owner transform or unexpected topology. $($quadPreview.Line)"
+}
+Save-ModelFrame 'region-quads'
+$cancelQuads = Invoke-ModelControl native_region_cancel
+Assert-ModelSource $cancelQuads $skewed.Source
+if ($cancelQuads.Selected -ne $regionFaces.Selected -or $cancelQuads.Revision -ne $regionFaces.Revision) {
+    throw 'Cancelling quad recovery changed the selection or source revision.'
+}
 Select-ModelModifier 15
 $localPass = Invoke-ModelControl native_region_preview
 Assert-ModelPreview $localPass $skewed.Source
