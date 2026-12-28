@@ -1362,3 +1362,21 @@ preview cancellation, apply, undo and redo. The visible editor script
 now checks the sheared cube preview and cancellation. Windows execution
 and visual review of that capture remain open. This operation recovers
 compatible pairs only. General surface reconstruction remains open.
+
+### Store framing and Play inspection
+
+For b534f4a480ad939293437ee220df8b09a06e7602, Windows run 52341262890
+passed Release (226 tests in 697.52 seconds), sanitizer runtime and
+packaged project playback. The five captures in artifact 18069114684
+show the entrance, forecourt, checkout, aisle and aisle edit. The scene
+is still a blockout. The moved planter was at the left edge in the
+editor and its center projected outside a 512 by 720 viewport (x -0.085).
+
+The aisle now aims at the reopened planter. A first adjustment still
+picked the rack spine. The corrected saved ray picked the planter at
+3.865 m in the CPU bounds probe. Its center projects to (0.500, 0.500)
+at 512 by 720 and 1280 by 720. Five near and far interaction probes
+passed including the new clay planter inspection. Native transaction
+tests passed under ASan and UBSan including 41 fault boundaries and
+115 owners. Full Play coordinator testing and replacement Windows
+captures for this change remain open.

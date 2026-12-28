@@ -342,7 +342,7 @@ static void verify_market(const char* root,bool retain,market_view view)
         {"Blue enamel",3,COURT_POST,{0.29f,0.23f,0.35f},{0.4f,0.4f,0.4f},0x285199,"Inspect enamel"},
         {"Rust paint",3,COURT_POST,{0.29f,0.23f,-0.2f},{0.4f,0.4f,0.4f},0xb64122,NULL},
         {"Brass planter",4,COURT_VESSEL,{0.28f,0.2f,0.7f},{0.4f,0.34f,0.4f},0xc79543,"Inspect planter"},
-        {"Clay planter",4,COURT_VESSEL,{0.28f,0.2f,0},{0.4f,0.34f,0.4f},0xac5030,NULL},
+        {"Clay planter",4,COURT_VESSEL,{0.28f,0.2f,0},{0.4f,0.34f,0.4f},0xac5030,"Inspect clay planter"},
         {"Fastener bay",-1,COURT_SLAB,{2,0.12f,-4.8f},{1.1f,0.24f,3},0x324755,NULL},
         {"Bin backing",11,COURT_SLAB,{0,0.95f,0},{0.09f,1.66f,3},0x476573,NULL},
         {"Bin shelf",11,COURT_SLAB,{0,0.72f,0},{1.1f,0.06f,3},0xd89032,NULL},
@@ -446,7 +446,7 @@ static void verify_market(const char* root,bool retain,market_view view)
     if (view==AISLE)
     {
         camera.position=(henka_vec3){0,1.55f,-0.55f};
-        target=(henka_vec3){-0.5f,1.08f,-4.5f};
+        target=(henka_vec3){-2.22f,1.5f,-4.0f};
     }
     if (view==CHECKOUT)
     {
@@ -576,6 +576,31 @@ static void verify_market(const char* root,bool retain,market_view view)
     assert(henka_scene_document_content_equal(doc,published,&same)==HENKA_SUCCESS && !same);
     runtime=market_materialize(doc,parts,sources,part_count,entities);
     market_check_offsets(runtime,parts,entities,part_count,-0.5f);
+    if (view==AISLE)
+    {
+        /* The editor opens the moved bay. Keep its editable subject in the
+         * central third with the side panels both shown and hidden. */
+        henka_camera restored;
+        assert(henka_scene_document_get_camera(doc,&restored)==HENKA_SUCCESS);
+        size_t subject=0;
+        while (subject<part_count && strcmp(parts[subject].name,"Clay planter")) ++subject;
+        assert(subject<part_count);
+        henka_transform world;
+        assert(henka_scene_get_entity_world_transform(runtime,entities[subject],&world)==HENKA_SUCCESS);
+        const henka_vec3 direction=henka_vec3_normalize(henka_vec3_subtract(world.position,restored.position));
+        assert(henka_vec3_dot(direction,henka_camera_get_forward(&restored))>0.99999f);
+        const int widths[]={512,1280};
+        for (size_t i=0;i<2;++i)
+        {
+            henka_vec2 screen;
+            float depth;
+            henka_camera_set_aspect_ratio(&restored,(float)widths[i]/720.0f);
+            assert(henka_camera_world_to_screen(&restored,widths[i],720,world.position,&screen,&depth)==HENKA_SUCCESS);
+            const float x=screen.x/(float)widths[i],y=screen.y/720.0f;
+            fprintf(stderr,"Aisle subject %dx720: %.3f %.3f\n",widths[i],x,y);
+            assert(x>1.0f/3 && x<2.0f/3 && y>1.0f/3 && y<2.0f/3);
+        }
+    }
     henka_scene_destroy(runtime);
     assert(count_native_files(root)==part_count);
     for (size_t i=0;i<part_count;++i)

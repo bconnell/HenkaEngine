@@ -844,8 +844,9 @@ static void verify_store_play(const char* project)
         HENKA_INVALID_SCENE_DOCUMENT_ID,&checkout_target)==HENKA_SUCCESS);
     assert(checkout_target.result==HENKA_INTERACTION_RESULT_AVAILABLE);
     const henka_ray rays[]={{{-0.85f,0.89f,-3.1f},{-1,0,0}},{{0.8f,0.65f,-1.6f},{1,0,0}},
-        {{4.0f,0.7f,3.5f},{1,0,0}},{{4.0f,0.7f,7.0f},{1,0,0}}};
-    const char* names[]={"Primer","Sales counter","South dispenser","North dispenser"};
+        {{4.0f,0.7f,3.5f},{1,0,0}},{{4.0f,0.7f,7.0f},{1,0,0}},
+        {{-0.85f,1.5f,-4.0f},{-1,0,0}}};
+    const char* names[]={"Primer","Sales counter","South dispenser","North dispenser","Clay planter"};
     for (size_t i=0;i<sizeof(rays)/sizeof(*rays);++i)
     {
         sandbox3d_play_interaction_target target;
