@@ -591,10 +591,25 @@ henka_result henka_scene_set_entity_flags(henka_scene* scene, henka_entity entit
 bool henka_scene_is_entity_helper(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_transform_locked(const henka_scene* scene, henka_entity entity);
 henka_interaction_result henka_scene_can_interact(const henka_scene* scene, henka_entity entity, henka_vec3 observer_position);
-/* Editor visibility against other opaque static mesh owners, in world units. */
-bool henka_scene_component_occluded(
-    const henka_scene* scene, henka_entity source, henka_ray ray, float distance);
 henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray, henka_entity* out_entity, float* out_distance);
+/* Client renderer geometry visibility. Samples use normalized world-space
+ * rays and strictly positive maximum distances to the target component.
+ * Opaque, depth-tested, render-enabled unrelated meshes only; helpers,
+ * the target's logical owner and the optional editor floor are excluded.
+ * Transparent/masked/transmissive surfaces are intentionally nonblocking.
+ * Returns an error if geometry cannot be inspected; outputs on failure are
+ * not authoritative. The headless runtime returns HENKA_ERROR_RENDERER with
+ * conservative occluded outputs. No persistent CPU mesh copy is retained. */
+typedef struct henka_scene_occlusion_sample
+{
+    henka_ray ray;
+    float maximum_distance;
+    bool occluded;
+} henka_scene_occlusion_sample;
+henka_result henka_scene_test_opaque_occlusion(
+    const henka_scene* scene, const henka_camera* camera, henka_entity target,
+    henka_entity excluded, henka_scene_occlusion_sample* samples, size_t count);
+
 /* Resolve the nearest visible non-helper bounds hit, without allowing a ray
  * through a nearer non-interactive object. Actor exclusion is optional; the
  * independent observer position controls authored range. Only AVAILABLE

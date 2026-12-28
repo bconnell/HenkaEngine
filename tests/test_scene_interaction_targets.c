@@ -49,6 +49,12 @@ int main(void)
     henka_scene_destroy_entity(scene,actor);
     VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);
     VERIFY(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,near,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE&&hit==target);
+    /* The headless library exposes the public scene interface but cannot
+     * claim mesh visibility without a renderer or evaluated mesh buffers. */
+    const henka_camera camera=henka_camera_create_perspective(1.0f,1.0f,.1f,100.0f);
+    henka_scene_occlusion_sample sample={ray,2.0f,false};
+    VERIFY(henka_scene_test_opaque_occlusion(scene,&camera,target,HENKA_INVALID_ENTITY,&sample,1U)==HENKA_ERROR_RENDERER);
+    VERIFY(sample.occluded);
     success=true;
 cleanup:
     henka_scene_destroy(scene);

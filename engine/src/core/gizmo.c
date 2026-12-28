@@ -778,6 +778,10 @@ henka_result henka_gizmo_build_model(
             box_handle.axis = axis;
             box_handle.type = HENKA_GIZMO_HANDLE_MOVE_BOX;
             box_handle.world_center = world_end;
+            /* A box is a complete move handle, even if the accompanying
+             * line is hidden by viewport chrome. Keep its drag projection. */
+            box_handle.screen_start = model.screen_center;
+            box_handle.screen_end = screen_end;
             box_handle.hit_tolerance = 4.0f;
             if (box_handle.visible)
             {
@@ -949,6 +953,7 @@ henka_result henka_gizmo_hit_test_model(
     henka_gizmo_handle_hit* out_hit)
 {
     float best_distance;
+    int best_priority = -1;
     size_t index;
 
     if (model == NULL || out_hit == NULL || !model->valid)
@@ -967,6 +972,7 @@ henka_result henka_gizmo_hit_test_model(
     {
         const henka_gizmo_handle_model* handle = &model->handles[index];
         float hit_distance;
+        int priority = 0;
 
         if (!handle->visible)
         {
@@ -980,6 +986,11 @@ henka_result henka_gizmo_hit_test_model(
                 if (henka_gizmo_hit_test_rect_2d(model->mouse_local, handle->screen_center, handle->screen_half_extents, handle->hit_tolerance))
                 {
                     hit_distance = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(model->mouse_local, handle->screen_center));
+                    /* A painted filled handle owns the actual pixels inside
+                     * its rectangle, before competing line/ring tolerances. */
+                    if (henka_gizmo_hit_test_rect_2d(model->mouse_local,handle->screen_center,
+                            handle->screen_half_extents,0.0f))
+                        priority = 1;
                 }
                 else
                 {
@@ -1004,8 +1015,9 @@ henka_result henka_gizmo_hit_test_model(
                 continue;
         }
 
-        if (hit_distance < best_distance)
+        if (priority > best_priority || (priority == best_priority && hit_distance < best_distance))
         {
+            best_priority = priority;
             best_distance = hit_distance;
             out_hit->hit = true;
             out_hit->axis = handle->axis;

@@ -241,7 +241,11 @@ The Sandbox exercises the first horizontal editor connection through the selecte
 
 The viewport ray picker resolves hits to authored component identities.
 
-Imported entities are not automatically authoring-enabled. The current Sandbox bridge clones validated authoring sources into independent per-entity authoring state. Duplicating an authored object produces an independent editable source. Selecting another entity activates that entity's wrapper.
+Imported entities are not automatically authoring-enabled. Make Editable welds exactly coincident render vertices; distinct nearby source positions remain distinct. Use an explicit distance-weld edit if merging nearby positions is intended. A triangle-only import retains its triangle faces; the generic primitive bridge never guesses polygon grouping from adjacent draw triangles.
+
+The opt-in native OBJ file API (`sandbox3d_authoring_object_create_from_obj`) and model-data bridge can use loader-recorded sparse polygon spans from `henka_model_data_load_obj_with_provenance`. For strictly convex planar source polygons whose actual validated triangulation matches a winding-preserving boundary fan, the bridge creates one editable polygon, rotates the boundary anchor to preserve the original renderer triangles and UV interpolation, and sizes corner capacity from source data. Concave, nonplanar, collinear-boundary or otherwise incompatible n-gons remain exactly the renderer's validated triangles; the provenance result counts these and native import logs the fallback. Independent OBJ triangle records are not merged. Renderer-only OBJ loading remains unchanged without provenance allocation. Existing coincident-position weld and imported-normal/material bridge policies remain unchanged. Sandbox Make Editable also recognizes an ordinary OBJ mesh source in a bound Game Authoring Scene Document when its live mesh matches the loaded non-fallback asset identity. The action resolves the file against the engine asset base using confined regular-file validation, not a user-selected arbitrary path. The native owner uses the same editable mesh, selection and undo controls; its Save/Save As transaction requires the explicit previous asset identity and matching replacement render, retains the original OBJ file, and publishes a separate native HAMS generation. Prefab/glTF scene sources are not implicitly detached; render-only ordinary OBJ assets do not acquire editor physics proxies. General OBJ asset insertion from the UI remains separate.
+
+The current Sandbox bridge clones validated authoring sources into independent per-entity authoring state. Duplicating an authored object produces an independent editable source. Selecting another entity activates that entity's wrapper.
 
 For objects using the Sandbox box-collider contract, a duplicate receives a separate bounded collider. The duplicate collider is retired with its object. The source body remains owned by its original descriptor.
 
@@ -254,7 +258,7 @@ Object Details Authoring exposes bounded Vertex, Edge, and Face modes.
 - `Ctrl`-click adds components to the active mode.
 - Scene View drag performs bounded box selection against projected source components.
 - Replace, Ctrl-add, and Shift-subtract operations commit atomically.
-- Normal mode accepts front-facing components proven frontmost by a source-mesh ray.
+- Normal mode accepts front-facing components proven frontmost by a source-mesh ray and excludes components behind unrelated opaque, depth-tested rendered meshes. Hidden objects, internal helpers and the editor floor do not block; transparent, masked and transmissive mesh surfaces are nonblocking.
 - X-Ray keeps the front-facing policy and permits selection through occluding mesh surfaces.
 - Renderer triangulation never appears as authored edges.
 - The Scene View reports the active topology mode and selected-component count.
@@ -294,7 +298,7 @@ Rotate Selected and Scale Selected expose:
 - local orientation;
 - face-normal orientation for rotation.
 
-Sandbox controls currently use bounded local median transforms. The public authoring API exposes the other policies.
+The viewport Move, Rotate and Scale gizmos act on the selected source components, using the active orientation and pivot rather than changing the scene entity transform. G/R/S start the same component transform workflow; X/Y/Z constrain an axis, numeric Move accepts distance, Rotate accepts degrees, and Scale accepts a multiplier. Confirm once to add one history entry, or Escape to restore the source. A zero-motion confirmation leaves history unchanged. Shared vertices cannot receive conflicting individual-face transforms; ambiguous selections are rejected. Rendering, bounds and supported collider updates remain transactional.
 
 ### Soft movement
 

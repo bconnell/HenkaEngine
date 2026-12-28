@@ -27,6 +27,34 @@ void henka_test_camera(void)
     float depth;
     float previous_yaw;
 
+    /* Selection is bounded by the real camera frustum at every screen
+     * point. Orthographic rays keep parallel direction and distinct origins. */
+    for (int projection=0; projection<2; ++projection)
+    {
+        henka_camera pick = projection==0 ?
+            henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,16.0f/9.0f,0.25f,40.0f) :
+            henka_camera_create_orthographic(10.0f,16.0f/9.0f,0.25f,40.0f);
+        const henka_vec3 f=henka_camera_get_forward(&pick);
+        const henka_vec2 positions[]={{640,360},{1,1},{1279,719}};
+        for (size_t i=0;i<sizeof(positions)/sizeof(positions[0]);++i)
+        {
+            henka_ray segment; float length=0.0f;
+            HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&pick,1280,720,positions[i],&segment,&length)==HENKA_SUCCESS);
+            const henka_vec3 start_delta=henka_vec3_subtract(segment.origin,pick.position);
+            const henka_vec3 end_delta=henka_vec3_add(start_delta,henka_vec3_scale(segment.direction,length));
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_dot(f,start_delta),pick.near_plane,0.0002f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_dot(f,end_delta),pick.far_plane,0.0002f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(segment.direction),1.0f,0.0001f);
+            if (projection==1)
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_dot(f,segment.direction),1.0f,0.0001f);
+        }
+        depth=17.0f; ray.origin=(henka_vec3){1.0f,2.0f,3.0f};
+        HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&pick,0,720,positions[0],&ray,&depth)!=HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(depth,0.0f,0.0f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(ray.origin),0.0f,0.0f);
+        HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&pick,1280,720,positions[0],NULL,&depth)!=HENKA_SUCCESS);
+    }
+
     camera = henka_camera_create_perspective(60.0f * HENKA_DEG_TO_RAD, 16.0f / 9.0f, 0.1f, 100.0f);
     HENKA_TEST_ASSERT(henka_camera_is_valid(&camera));
     camera_scene = NULL;

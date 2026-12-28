@@ -3,6 +3,7 @@
 #include "asset_file_read.h"
 
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -1231,7 +1232,135 @@ static henka_result henka_emit_face(
         &face_vertices[remaining[1]],
         &face_vertices[remaining[2]]);
 }
-henka_result henka_model_data_load_obj_from_memory(const char* source, const char* label, henka_model_data* out_model)
+/* Original ear sequence for this representable case is
+ * (last,0,1),(last,1,2),...,(n-3,n-2,last). The final cyclic rotation has
+ * identical winding and interpolation. Each index references existing
+ * immutable render-corner attributes; no duplicate geometry is stored. */
+static uint32_t henka_obj_polygon_corner_index(const henka_model_data* model,
+    henka_obj_polygon_span polygon,size_t corner,size_t corner_count)
+{
+    const size_t start=polygon.first_index;
+    if (corner<3U) return model->indices[start+corner];
+    if (corner+1U==corner_count) return model->indices[start+polygon.index_count-2U];
+    return model->indices[start+(corner-2U)*3U+2U];
+}
+
+static bool henka_obj_same_render_corner(const henka_model_vertex* a,const henka_model_vertex* b)
+{
+    /* Only identical imported corners can be represented by one boundary
+     * corner. Explicit fields avoid comparing indeterminate struct padding. */
+    return a->position.x==b->position.x && a->position.y==b->position.y && a->position.z==b->position.z &&
+        a->normal.x==b->normal.x && a->normal.y==b->normal.y && a->normal.z==b->normal.z &&
+        a->uv.x==b->uv.x && a->uv.y==b->uv.y && a->uv1_valid==b->uv1_valid &&
+        a->uv1.x==b->uv1.x && a->uv1.y==b->uv1.y &&
+        a->color.x==b->color.x && a->color.y==b->color.y && a->color.z==b->color.z && a->color.w==b->color.w &&
+        a->tangent_valid==b->tangent_valid && a->tangent.x==b->tangent.x && a->tangent.y==b->tangent.y &&
+        a->tangent.z==b->tangent.z && a->tangent.w==b->tangent.w && a->material_region==b->material_region;
+}
+
+static henka_vec3 henka_obj_polygon_position(const henka_model_data* model,
+    henka_obj_polygon_span polygon,size_t corner,size_t count)
+{
+    return model->vertices[henka_obj_polygon_corner_index(model,polygon,corner,count)].position;
+}
+
+static bool henka_obj_polygon_planar_convex(const henka_model_data* model,
+    henka_obj_polygon_span polygon,size_t count)
+{
+    const henka_vec3 a=henka_obj_polygon_position(model,polygon,0U,count);
+    const henka_vec3 b=henka_obj_polygon_position(model,polygon,1U,count);
+    const henka_vec3 c=henka_obj_polygon_position(model,polygon,2U,count);
+    const double u[3]={(double)b.x-a.x,(double)b.y-a.y,(double)b.z-a.z};
+    const double v[3]={(double)c.x-a.x,(double)c.y-a.y,(double)c.z-a.z};
+    const double n[3]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+    const int axis=fabs(n[0])>=fabs(n[1]) && fabs(n[0])>=fabs(n[2])?0:(fabs(n[1])>=fabs(n[2])?1:2);
+    if (!isfinite(n[axis]) || n[axis]==0.0) return false;
+    /* Preserve planar faces only when residual is within double arithmetic
+     * uncertainty, rather than assuming a unit-dependent warp tolerance. */
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_vec3 p=henka_obj_polygon_position(model,polygon,i,count);
+        const double d[3]={(double)p.x-a.x,(double)p.y-a.y,(double)p.z-a.z};
+        const double terms[3]={n[0]*d[0],n[1]*d[1],n[2]*d[2]};
+        if (!isfinite(p.x) || !isfinite(p.y) || !isfinite(p.z) ||
+            fabs(terms[0]+terms[1]+terms[2])>32.0*DBL_EPSILON*(fabs(terms[0])+fabs(terms[1])+fabs(terms[2])))
+            return false;
+    }
+    const double orientation=(axis==1?-n[1]:n[axis])>0.0?1.0:-1.0;
+    /* Global half-space check (not merely consistent local turns, which can
+     * accept a self-intersecting star). Strict convexity ensures the source
+     * is an honest native boundary fan. Collinear/concave faces stay tris. */
+    for (size_t i=0U;i<count;++i)
+    {
+        const size_t next=(i+1U)%count;
+        double ax,ay,bx,by;
+        henka_obj_project_position(henka_obj_polygon_position(model,polygon,i,count),axis,&ax,&ay);
+        henka_obj_project_position(henka_obj_polygon_position(model,polygon,next,count),axis,&bx,&by);
+        for (size_t j=0U;j<count;++j)
+        {
+            if (j==i || j==next) continue;
+            double x,y;
+            henka_obj_project_position(henka_obj_polygon_position(model,polygon,j,count),axis,&x,&y);
+            const double t1=(bx-ax)*(y-ay),t2=(by-ay)*(x-ax);
+            if (orientation*(t1-t2)<=8.0*DBL_EPSILON*(fabs(t1)+fabs(t2))) return false;
+        }
+    }
+    return true;
+}
+
+henka_result henka_obj_polygon_corner_indices(
+    const henka_model_data* model, henka_obj_polygon_span polygon,
+    uint32_t* out_indices, size_t capacity, size_t* out_count)
+{
+    if (!out_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_count=0U;
+    if (!model || !model->vertices || !model->indices || polygon.first_index%3U ||
+        polygon.index_count<6U || polygon.index_count%3U ||
+        polygon.first_index>model->index_count || polygon.index_count>model->index_count-polygon.first_index)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t triangle_count=polygon.index_count/3U;
+    const size_t corner_count=triangle_count+2U;
+    if ((out_indices && capacity<corner_count) || (!out_indices && capacity))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<polygon.index_count;++i)
+        if (model->indices[(size_t)polygon.first_index+i]>=model->vertex_count)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t anchor=henka_obj_polygon_corner_index(model,polygon,0U,corner_count);
+    const henka_model_vertex* first=&model->vertices[anchor];
+    for (size_t i=0U;i<triangle_count;++i)
+    {
+        const uint32_t previous=henka_obj_polygon_corner_index(model,polygon,i+1U,corner_count);
+        const uint32_t next=henka_obj_polygon_corner_index(model,polygon,i+2U,corner_count);
+        const bool last=i+1U==triangle_count;
+        const uint32_t expected[3]={last?previous:anchor,last?next:previous,last?anchor:next};
+        for (size_t k=0U;k<3U;++k)
+        {
+            const henka_model_vertex* actual=&model->vertices[model->indices[(size_t)polygon.first_index+i*3U+k]];
+            if (!henka_obj_same_render_corner(actual,&model->vertices[expected[k]]) ||
+                actual->material_region!=first->material_region ||
+                !isfinite(actual->uv.x) || !isfinite(actual->uv.y))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (!henka_obj_polygon_planar_convex(model,polygon,corner_count))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (out_indices) for (size_t i=0U;i<corner_count;++i)
+        out_indices[i]=henka_obj_polygon_corner_index(model,polygon,i,corner_count);
+    *out_count=corner_count;
+    return HENKA_SUCCESS;
+}
+
+void henka_obj_polygon_provenance_destroy(henka_obj_polygon_provenance* provenance)
+{
+    if (provenance)
+    {
+        henka_free(provenance->polygons);
+        memset(provenance,0,sizeof(*provenance));
+    }
+}
+
+static henka_result henka_model_data_load_obj_memory_internal(const char* source,const char* label,
+    henka_model_data* out_model,henka_obj_polygon_provenance* out_provenance)
 {
     henka_obj_parse_context context;
     const char* cursor;
@@ -1255,6 +1384,8 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
     uint32_t index_count = 0U;
     uint32_t vertex_count = 0U;
     henka_model_data candidate;
+    henka_obj_polygon_provenance candidate_provenance={0};
+    size_t polygon_capacity=0U;
 
     if (source == NULL || out_model == NULL)
     {
@@ -1341,7 +1472,25 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
             result = henka_parse_face_tokens(tokens, token_count, &face, &context);
             if (result == HENKA_SUCCESS)
             {
+                const size_t first_index=indices.count;
                 result = henka_emit_face(&face, &positions, &texcoords, &normals, &context, &vertices, &indices);
+                if (result==HENKA_SUCCESS && out_provenance && face.count>3)
+                {
+                    henka_model_data view={0};
+                    view.vertices=vertices.items;view.indices=indices.items;
+                    view.vertex_count=(uint32_t)vertices.count;view.index_count=(uint32_t)indices.count;
+                    const henka_obj_polygon_span span={(uint32_t)first_index,(uint32_t)(indices.count-first_index)};
+                    size_t corners;
+                    if (henka_obj_polygon_corner_indices(&view,span,NULL,0U,&corners)==HENKA_SUCCESS)
+                    {
+                        result=henka_obj_array_reserve((void**)&candidate_provenance.polygons,
+                            sizeof(*candidate_provenance.polygons),&polygon_capacity,
+                            candidate_provenance.polygon_count+1U,16U,SIZE_MAX/sizeof(*candidate_provenance.polygons));
+                        if (result==HENKA_SUCCESS)
+                            candidate_provenance.polygons[candidate_provenance.polygon_count++]=span;
+                    }
+                    else ++candidate_provenance.triangulated_polygon_count;
+                }
             }
         }
         else if (!henka_obj_is_ignored_statement(tokens[0]))
@@ -1400,6 +1549,12 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
         henka_model_data_destroy(out_model);
         *out_model = candidate;
         memset(&candidate, 0, sizeof(candidate));
+        if (out_provenance)
+        {
+            henka_obj_polygon_provenance_destroy(out_provenance);
+            *out_provenance=candidate_provenance;
+            memset(&candidate_provenance,0,sizeof(candidate_provenance));
+        }
     }
 
     henka_free(tokens);
@@ -1412,10 +1567,24 @@ henka_result henka_model_data_load_obj_from_memory(const char* source, const cha
     henka_obj_vertex_array_destroy(&vertices);
     henka_obj_index_array_destroy(&indices);
     henka_model_data_destroy(&candidate);
+    henka_obj_polygon_provenance_destroy(&candidate_provenance);
     return result;
 }
 
-henka_result henka_model_data_load_obj(const char* path, henka_model_data* out_model)
+henka_result henka_model_data_load_obj_from_memory(const char* source,const char* label,henka_model_data* out_model)
+{
+    return henka_model_data_load_obj_memory_internal(source,label,out_model,NULL);
+}
+
+henka_result henka_model_data_load_obj_from_memory_with_provenance(const char* source,const char* label,
+    henka_model_data* out_model,henka_obj_polygon_provenance* out_provenance)
+{
+    if (!out_provenance) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_model_data_load_obj_memory_internal(source,label,out_model,out_provenance);
+}
+
+static henka_result henka_model_data_load_obj_file_internal(const char* path,henka_model_data* out_model,
+    henka_obj_polygon_provenance* out_provenance)
 {
     char* source;
     henka_result result;
@@ -1432,9 +1601,21 @@ henka_result henka_model_data_load_obj(const char* path, henka_model_data* out_m
         return HENKA_ERROR_PLATFORM;
     }
 
-    result = henka_model_data_load_obj_from_memory(source, path, out_model);
+    result = henka_model_data_load_obj_memory_internal(source,path,out_model,out_provenance);
     henka_free(source);
     return result;
+}
+
+henka_result henka_model_data_load_obj(const char* path,henka_model_data* out_model)
+{
+    return henka_model_data_load_obj_file_internal(path,out_model,NULL);
+}
+
+henka_result henka_model_data_load_obj_with_provenance(const char* path,henka_model_data* out_model,
+    henka_obj_polygon_provenance* out_provenance)
+{
+    if (!out_provenance) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_model_data_load_obj_file_internal(path,out_model,out_provenance);
 }
 
 void henka_model_data_destroy(henka_model_data* model)

@@ -3108,6 +3108,11 @@ henka_result henka_authoring_mesh_face_tessellation(
     henka_authoring_vertex_id (*triangles)[3] = NULL;
     henka_vec2 (*uvs)[3] = NULL;
     henka_result result = henka_authoring_face_triangles_internal(mesh, face, &triangles, &uvs);
+    /* A pose or interactive bevel can give a retained loop no simple planar
+     * interior (e.g. an overlap or collapse). Render and query the historical
+     * triangles in that domain rather than rejecting an existing surface.
+     * Resource/representation failures must still reach the caller. */
+    if (result == HENKA_ERROR_INVALID_ARGUMENT) return HENKA_SUCCESS;
     if (result != HENKA_SUCCESS) return result;
     henka_authoring_triangle_corners* spans = henka_calloc(face->corner_count - 2U, sizeof(*spans));
     if (!spans) result = HENKA_ERROR_OUT_OF_MEMORY;

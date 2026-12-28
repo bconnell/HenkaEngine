@@ -845,6 +845,36 @@ henka_result sandbox3d_modeling_operator_begin(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_modeling_operator_begin_component_gesture(
+    sandbox3d_modeling_operator_session* session,
+    sandbox3d_authoring_object* object,
+    sandbox3d_component_gesture_tool tool,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    sandbox3d_authoring_orientation_mode orientation_mode)
+{
+    henka_vec3 pivot;
+    henka_quat basis;
+    if (!session || !object || tool<SANDBOX3D_COMPONENT_GESTURE_MOVE ||
+        tool>SANDBOX3D_COMPONENT_GESTURE_SCALE)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=sandbox3d_authoring_object_get_component_gizmo_frame(object,
+        pivot_mode,orientation_mode,&pivot,&basis);
+    if (result!=HENKA_SUCCESS) return result;
+    result=sandbox3d_modeling_operator_begin(session,object,SANDBOX3D_MODELING_OPERATOR_TRANSFORM);
+    if (result!=HENKA_SUCCESS) return result;
+    session->gesture_tool=tool;
+    session->gesture_pivot=pivot;
+    session->gesture_basis=basis;
+    session->gesture_revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    session->transform_pivot_mode=pivot_mode;
+    session->transform_orientation_mode=orientation_mode;
+    session->transform_configured=true;
+    session->axis=tool==SANDBOX3D_COMPONENT_GESTURE_MOVE ? SANDBOX3D_MODELING_OPERATOR_AXIS_X :
+        tool==SANDBOX3D_COMPONENT_GESTURE_ROTATE ? SANDBOX3D_MODELING_OPERATOR_AXIS_Y :
+        SANDBOX3D_MODELING_OPERATOR_AXIS_NONE;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_modeling_operator_set_axis(
     sandbox3d_modeling_operator_session* session,
     sandbox3d_modeling_operator_axis axis)
@@ -1167,6 +1197,75 @@ static float sandbox3d_modeling_operator_snap_amount(float amount)
     return roundf(amount / 0.25f) * 0.25f;
 }
 
+static henka_result sandbox3d_modeling_operator_preview_component_gesture(
+    sandbox3d_modeling_operator_session* session,float delta,bool snap,bool fine)
+{
+    const float next=session->amount+delta*(fine?0.2f:1.0f);
+    if (!isfinite(next) || !session->object || !session->source_snapshot ||
+        sandbox3d_authoring_object_get_geometry_revision(session->object)!=session->gesture_revision ||
+        sandbox3d_authoring_object_get_selection_mode(session->object)!=session->selection_mode ||
+        sandbox3d_authoring_object_get_active_component_id(session->object)!=session->active_component_id ||
+        sandbox3d_authoring_object_get_selected_component_count(session->object)!=session->selection_count)
+        return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<session->selection_count;++i)
+    {
+        uint32_t selected=HENKA_AUTHORING_INVALID_ID;
+        if (sandbox3d_authoring_object_get_selected_component_at(session->object,i,&selected)!=HENKA_SUCCESS ||
+            selected!=session->selection_ids[i]) return HENKA_ERROR_INVALID_STATE;
+    }
+    henka_vec3 pivot;
+    henka_quat basis;
+    henka_result result=sandbox3d_authoring_object_get_component_gizmo_frame(session->object,
+        session->transform_pivot_mode,session->transform_orientation_mode,&pivot,&basis);
+    if (result!=HENKA_SUCCESS || pivot.x!=session->gesture_pivot.x ||
+        pivot.y!=session->gesture_pivot.y || pivot.z!=session->gesture_pivot.z ||
+        basis.x!=session->gesture_basis.x || basis.y!=session->gesture_basis.y ||
+        basis.z!=session->gesture_basis.z || basis.w!=session->gesture_basis.w)
+        return HENKA_ERROR_INVALID_STATE;
+    const float increment=session->gesture_tool==SANDBOX3D_COMPONENT_GESTURE_ROTATE?15.0f:
+        session->gesture_tool==SANDBOX3D_COMPONENT_GESTURE_SCALE?0.1f:0.25f;
+    float amount=snap?roundf(next/increment)*increment:next;
+    if (!isfinite(amount) || session->preview_rebuild_count==SIZE_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    henka_vec3 translation={0},scale={1,1,1};
+    henka_quat rotation=henka_quat_identity();
+    const henka_vec3 axis=session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_X?(henka_vec3){1,0,0}:
+        session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_Z?(henka_vec3){0,0,1}:(henka_vec3){0,1,0};
+    if (session->gesture_tool==SANDBOX3D_COMPONENT_GESTURE_MOVE)
+        translation=henka_vec3_scale(session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_NONE?
+            (henka_vec3){1,0,0}:axis,amount);
+    else if (session->gesture_tool==SANDBOX3D_COMPONENT_GESTURE_ROTATE)
+        rotation=henka_quat_from_axis_angle(axis,amount*HENKA_DEG_TO_RAD);
+    else
+    {
+        const float factor=fmaxf(0.05f,1.0f+amount);
+        if (session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_NONE) scale=(henka_vec3){factor,factor,factor};
+        if (session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_X) scale.x=factor;
+        if (session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_Y) scale.y=factor;
+        if (session->axis==SANDBOX3D_MODELING_OPERATOR_AXIS_Z) scale.z=factor;
+    }
+    if (amount==0.0f)
+    {
+        if (sandbox3d_authoring_object_has_preview(session->object))
+        {
+            result=sandbox3d_authoring_object_cancel_preview(session->object);
+            if (result!=HENKA_SUCCESS) return result;
+        }
+        session->state=SANDBOX3D_MODELING_OPERATOR_STATE_BEGIN;
+        session->amount=next;
+        return HENKA_SUCCESS;
+    }
+    result=sandbox3d_authoring_object_preview_component_gizmo(session->object,
+        session->transform_pivot_mode,basis,translation,rotation,scale);
+    if (result==HENKA_SUCCESS)
+    {
+        session->state=SANDBOX3D_MODELING_OPERATOR_STATE_PREVIEW;
+        session->amount=next;
+        ++session->preview_rebuild_count;
+    }
+    return result;
+}
+
 henka_result sandbox3d_modeling_operator_preview(
     sandbox3d_modeling_operator_session* session,
     float delta,
@@ -1211,6 +1310,10 @@ henka_result sandbox3d_modeling_operator_preview(
     bool extrude_face_region_touches_unselected = false;
     henka_vec3 offset = {0.0f, 0.0f, 0.0f};
     henka_result result = HENKA_SUCCESS;
+
+    if (session && session->active && session->kind==SANDBOX3D_MODELING_OPERATOR_TRANSFORM &&
+        session->gesture_tool!=SANDBOX3D_COMPONENT_GESTURE_NONE)
+        return sandbox3d_modeling_operator_preview_component_gesture(session,delta,snap_active,fine_active);
 
     if (session == NULL || !session->active ||
         (session->kind != SANDBOX3D_MODELING_OPERATOR_MOVE &&
@@ -2684,6 +2787,11 @@ henka_result sandbox3d_modeling_operator_numeric_commit(
         !isfinite(target_amount) || !isfinite(session->amount))
     {
         return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    if (session->gesture_tool==SANDBOX3D_COMPONENT_GESTURE_SCALE)
+    {
+        if (target_amount<0.05f) return HENKA_ERROR_NUMERIC_RANGE;
+        target_amount-=1.0f; /* Numeric scale is a multiplier, not an offset. */
     }
     delta = target_amount - session->amount;
     if (!isfinite(delta))

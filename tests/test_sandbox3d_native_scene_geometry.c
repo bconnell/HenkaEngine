@@ -349,7 +349,10 @@ static void verify_market(const char* root,bool retain,market_view view)
     if (view==CHECKOUT)
     {
         camera.position=(henka_vec3){0.15f,1.6f,-2.85f};
-        target=(henka_vec3){2.65f,1.12f,-1.6f};
+        /* Aim at the checkout counter fascia. The register is a separate
+         * opaque object above it; normal interaction must not tunnel through
+         * its blocked surface merely to reach the counter. */
+        target=(henka_vec3){2.65f,0.35f,-1.6f};
     }
     assert(henka_camera_look_at(&camera,target));
     assert(henka_scene_document_set_camera(doc,&camera)==HENKA_SUCCESS);
@@ -486,6 +489,67 @@ static void verify_market(const char* root,bool retain,market_view view)
     printf("%s native scene round trip PASS (%zu objects)\n",shop?"Bay Supply":"Kiln Court",part_count);
 }
 
+/* A real public source fixture with more authored owners than the former
+ * unrelated 64-part cap. Use the existing hardware-store assets and the
+ * actual document API; alias a shared immutable mesh source intentionally.
+ * Every placement still owns an independent editable runtime object. */
+static void verify_capacity_shop(const char* root,bool retain)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    verify_market(root,true,EXTERIOR);
+    henka_scene_document *doc=NULL,*disk=NULL;
+    assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&disk)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object_count(doc)==49U);
+    henka_scene_document_object source={0};
+    char* paths[49]={0};
+    bool found=false;
+    for(size_t i=0;i<49U;++i)
+    {
+        henka_scene_document_object object;
+        assert(henka_scene_document_get_object_at(doc,i,&object)==HENKA_SUCCESS);
+        assert(object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
+        assert(henka_path_resolve_confined(root,object.source.path,&paths[i])==HENKA_SUCCESS);
+        if(!strcmp(object.name,"Primer lid")) {source=object;found=true;}
+    }
+    assert(found);
+    for(size_t i=0;i<24U;++i)
+    {
+        henka_scene_document_object added=source;
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        added.id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        added.parent_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        assert(snprintf(added.name,sizeof(added.name),"Capacity item %02zu",i)>0);
+        added.transform.position=(henka_vec3){3.0f+(float)(i%6U)*.3f,.25f,4.0f+(float)(i/6U)*.3f};
+        assert(henka_scene_document_add_object(doc,&added,&id)==HENKA_SUCCESS&&id!=HENKA_INVALID_SCENE_DOCUMENT_ID);
+    }
+    assert(henka_scene_document_save_file(doc,root,"court.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(disk,root,"court.hscene")==HENKA_SUCCESS);
+    bool same=false;
+    assert(henka_scene_document_content_equal(doc,disk,&same)==HENKA_SUCCESS&&same);
+    assert(henka_scene_document_get_object_count(disk)==73U);
+    assert(count_native_files(root)==49U);
+    for(size_t i=0;i<24U;++i)
+    {
+        henka_scene_document_object object;
+        assert(henka_scene_document_get_object_at(disk,49U+i,&object)==HENKA_SUCCESS);
+        assert(object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
+        assert(!strcmp(source.source.path,object.source.path));
+    }
+    for(size_t i=0;i<49U;++i)
+    {if(!retain) assert(remove(paths[i])==0);henka_free(paths[i]);}
+    if(!retain)
+    {
+        char path[256];
+        assert(snprintf(path,sizeof(path),"%s/court.hscene",root)>0&&remove(path)==0);
+        assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0&&remove(path)==0);
+    }
+    henka_scene_document_destroy(disk);henka_scene_document_destroy(doc);
+    assert(henka_memory_get_allocation_count()==baseline);
+    puts("Bay Supply capacity scene round trip PASS (73 distinct owners, 49 immutable mesh sources)");
+}
+
 int main(int argc,char** argv)
 {
     /* Test-only explicit export into a new caller-owned directory. Never
@@ -497,6 +561,12 @@ int main(int argc,char** argv)
         else if (!strcmp(argv[1],"--retain-shop")) view=EXTERIOR;
         else if (!strcmp(argv[1],"--retain-aisle")) view=AISLE;
         else if (!strcmp(argv[1],"--retain-checkout")) view=CHECKOUT;
+        else if (!strcmp(argv[1],"--retain-capacity-shop"))
+        {
+            if(CREATE_DIRECTORY(argv[2])!=0) return 1;
+            verify_capacity_shop(argv[2],true);
+            return 0;
+        }
         else return 1;
         if (CREATE_DIRECTORY(argv[2])!=0) return 1;
         verify_market(argv[2],true,view);
@@ -513,7 +583,7 @@ int main(int argc,char** argv)
     }
     assert(attempt<128U);
     verify_market(root,false,COURTYARD);
-    verify_market(root,false,EXTERIOR);
+    verify_capacity_shop(root,false);
     henka_scene_document *input=NULL,*saved=NULL,*disk=NULL,*next=NULL;
     henka_settings* manifest=NULL;
     henka_authoring_mesh *box=NULL,*plane=NULL;
@@ -532,7 +602,7 @@ int main(int argc,char** argv)
     memcpy(object.name,"Floor",6);
     object.transform.position.x=4;
     assert(henka_scene_document_add_object(input,&object,&second)==HENKA_SUCCESS);
-    const sandbox3d_project_native_geometry source[]={{first,box,NULL},{second,plane,NULL}};
+    const sandbox3d_project_native_geometry source[]={{first,box,NULL,NULL},{second,plane,NULL,NULL}};
     /* Existing asset ownership must not silently become a native source. */
     henka_scene_document_object prior;
     assert(henka_scene_document_get_object(input,first,&prior)==HENKA_SUCCESS);
@@ -627,7 +697,7 @@ int main(int argc,char** argv)
     assert(!next && count_native_files(root)==2);
     assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(saved,disk,&equal)==HENKA_SUCCESS && equal);
-    const sandbox3d_project_native_geometry duplicate[]={{first,box,NULL},{first,plane,NULL}};
+    const sandbox3d_project_native_geometry duplicate[]={{first,box,NULL,NULL},{first,plane,NULL,NULL}};
     assert(sandbox3d_project_save_native_geometry_transaction(saved,manifest,root,
         "scene.hscene","henka.project",true,duplicate,2,&next)!=HENKA_SUCCESS);
     assert(!next && count_native_files(root)==2);
@@ -656,7 +726,7 @@ int main(int argc,char** argv)
     assert(henka_scene_document_load_file(disk,root,"scene.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_content_equal(saved,disk,&equal)==HENKA_SUCCESS && equal);
     /* Change one object; preserve the other source and both previous files. */
-    const sandbox3d_project_native_geometry changed={first,plane,NULL};
+    const sandbox3d_project_native_geometry changed={first,plane,NULL,NULL};
     assert(sandbox3d_project_save_native_geometry_transaction(saved,manifest,root,
         "scene.hscene","henka.project",true,&changed,1,&next)==HENKA_SUCCESS);
     assert(count_native_files(root)==3);
@@ -804,7 +874,7 @@ int main(int argc,char** argv)
 #endif
     henka_settings_destroy(rendered_metadata);
     henka_settings_destroy(definition);
-    const sandbox3d_project_native_geometry rich_source={first,box,metadata};
+    const sandbox3d_project_native_geometry rich_source={first,box,metadata,NULL};
     assert(sandbox3d_project_save_native_geometry_transaction(next,manifest,root,
         "scene.hscene","henka.project",true,&rich_source,1,&rich)==HENKA_SUCCESS);
     assert(count_native_files(root)==5);
@@ -902,7 +972,7 @@ int main(int argc,char** argv)
 #endif
     henka_skin_binding_destroy(binding);
     henka_skeleton_destroy(&rig);
-    const sandbox3d_project_native_geometry bound_source={first,box,bound_settings};
+    const sandbox3d_project_native_geometry bound_source={first,box,bound_settings,NULL};
     assert(sandbox3d_project_save_native_geometry_transaction(rich,manifest,root,
         "scene.hscene","henka.project",true,&bound_source,1,&nested)==HENKA_SUCCESS);
     henka_settings_destroy(bound_settings);bound_settings=NULL;

@@ -112,6 +112,11 @@ target_link_libraries(henka_scene_interaction_target_tests PRIVATE henka_runtime
 henka_enable_project_warnings(henka_scene_interaction_target_tests)
 add_test(NAME henka_scene_interaction_target_tests COMMAND henka_scene_interaction_target_tests)
 
+add_executable(henka_ray_triangle_tests test_ray_triangle.c)
+target_link_libraries(henka_ray_triangle_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_ray_triangle_tests)
+add_test(NAME henka_ray_triangle_tests COMMAND henka_ray_triangle_tests)
+
 add_executable(henka_scene_geometry_batch_tests test_scene_geometry_batch.c)
 target_link_libraries(henka_scene_geometry_batch_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_scene_geometry_batch_tests)
@@ -516,6 +521,20 @@ add_test(
     NAME henka_sandbox3d_play_session_tests
     COMMAND henka_sandbox3d_play_session_tests
 )
+
+add_executable(henka_sandbox3d_project_player_tests
+    ../examples/sandbox3d/scene_document_bridge.c
+    ../examples/sandbox3d/play_session.c
+    ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    ../examples/sandbox3d/audio_runtime.c
+    test_sandbox3d_project_player.c)
+target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE henka)
+henka_enable_project_warnings(henka_sandbox3d_project_player_tests)
+add_test(NAME henka_sandbox3d_project_player_tests COMMAND henka_sandbox3d_project_player_tests)
+set_tests_properties(henka_sandbox3d_project_player_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 45)
 
 add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/object_authoring_tools.c
@@ -1608,6 +1627,15 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -SandboxPath $<TARGET_FILE:henka_sandbox3d>
             -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
             -CandidateIdentity market-ctest-candidate)
+
+    add_test(
+        NAME henka_sandbox3d_native_capacity_startup_smoke
+        COMMAND powershell.exe -NoProfile -File
+            ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
+            -SandboxPath $<TARGET_FILE:henka_sandbox3d>
+            -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
+            -MarketView capacity-shop
+            -CandidateIdentity capacity-ctest-candidate)
 
     foreach(view IN ITEMS shop aisle checkout)
         add_test(

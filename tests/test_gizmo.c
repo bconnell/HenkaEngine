@@ -34,6 +34,29 @@ void henka_test_gizmo(void)
     henka_vec2 screen_point;
     henka_viewport viewport;
 
+    {
+        /* A filled move box should beat a differently colored shaft passing
+         * underneath it, even if the shaft's mathematical distance is zero. */
+        henka_gizmo_model overlapping={0};
+        overlapping.valid=true;
+        overlapping.mode=HENKA_GIZMO_MODE_MOVE;
+        overlapping.handle_count=2U;
+        overlapping.mouse_local=(henka_vec2){15,8};
+        overlapping.handles[0].visible=true;
+        overlapping.handles[0].type=HENKA_GIZMO_HANDLE_MOVE_AXIS;
+        overlapping.handles[0].axis=HENKA_GIZMO_AXIS_Y;
+        overlapping.handles[0].screen_start=(henka_vec2){0,8};
+        overlapping.handles[0].screen_end=(henka_vec2){30,8};
+        overlapping.handles[0].hit_tolerance=10;
+        overlapping.handles[1].visible=true;
+        overlapping.handles[1].type=HENKA_GIZMO_HANDLE_MOVE_BOX;
+        overlapping.handles[1].axis=HENKA_GIZMO_AXIS_X;
+        overlapping.handles[1].screen_center=(henka_vec2){14,14};
+        overlapping.handles[1].screen_half_extents=(henka_vec2){6,6};
+        overlapping.handles[1].hit_tolerance=4;
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&overlapping,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.axis==HENKA_GIZMO_AXIS_X && hit.type==HENKA_GIZMO_HANDLE_MOVE_BOX);
+    }
     HENKA_TEST_ASSERT(henka_gizmo_get_axis_direction(HENKA_GIZMO_AXIS_X, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(henka_gizmo_snap_move(1.14f, 0.25f, &snapped) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(snapped, 1.25f, 0.0001f);
@@ -282,6 +305,25 @@ void henka_test_gizmo(void)
     HENKA_TEST_ASSERT(overlay.primitives[overlay_index].type == HENKA_GIZMO_OVERLAY_PRIMITIVE_RECT);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[overlay_index].center.x, model.handles[1].screen_center.x, 0.001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[overlay_index].half_extents.y, model.handles[1].screen_half_extents.y, 0.001f);
+    {
+        /* When the shaft is hidden by chrome, the visible end box must still
+         * carry a valid drag projection and move its entity. */
+        henka_gizmo_model box_only=model;
+        henka_gizmo_handle_hit box_hit;
+        henka_gizmo_drag_state box_drag;
+        box_only.handles[0]=model.handles[1];
+        box_only.handle_count=1U;
+        box_only.mouse_local=box_only.handles[0].screen_center;
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&box_only,&box_hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(box_hit.hit && box_hit.type==HENKA_GIZMO_HANDLE_MOVE_BOX);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&box_only,&box_hit,&box_drag)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(box_drag.drag_axis_screen_length>1.0f);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&box_drag,(henka_vec2){
+            box_drag.drag_start_mouse_local.x+box_drag.drag_axis_screen_direction.x*25.0f,
+            box_drag.drag_start_mouse_local.y+box_drag.drag_axis_screen_direction.y*25.0f},
+            NULL,&transformed)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(transformed.position.x!=transform.position.x);
+    }
     HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(drag.target_entity == cube);
     HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(

@@ -532,36 +532,55 @@ Private candidate positions and previously verified face normals are reused betw
 
 ### Native market startup and authored camera integrity
 
-The real Sandbox startup initially fell back to the default scene: candidate gizmo helpers were being looked up as persisted records. The coordinator now enumerates its canonical authored document and resolves the existing generation-checked binding for each record; helper entities cannot become authored owners. Native startup diagnostics preserve errors and MCP output stays JSON-only. First-frame fallback framing no longer replaces an explicitly authored camera restored by the scene bridge. The 15-object market fixture can be generated into a new owned directory for actual MCP executable acceptance; all objects must remain independently editable, the authored camera must survive startup, and a selected vessel must pass extrusion and canonical undo/redo. The Linux Mesa software OpenGL capture lane verified three distinct restored camera views and rendered native geometry. This remains a blockout/engineering test, not final art, physical GPU, private Shadowed Remains, or complete gameplay acceptance.
+The real Sandbox startup initially fell back to the default scene: candidate gizmo helpers were being looked up as persisted records. The coordinator now enumerates its canonical authored document and resolves the existing generation-checked binding for each record; helper entities cannot become authored owners. Native startup diagnostics preserve errors and MCP output stays JSON-only. First-frame fallback framing no longer replaces an explicitly authored camera restored by the scene bridge. The native 49-object market fixture can be generated into a new owned directory for actual executable acceptance. Planar and render-only objects no longer acquire invalid editor proxy boxes; authored static root boxes retain their exact validated bounds. The Linux Mesa software OpenGL editor opened all 49 independently editable objects with the saved cameras, captured three distinct views, extruded a planter, verified undo/redo, saved and reopened the edit in a new process. Actual Play input exercised movement, aiming, checkout interaction and Stop without changing the saved scene. Ordinary saved asset scenes use the same transactional startup path, so a reused entity ID cannot inherit a stale default authoring owner. This remains a blockout/engineering test, not final art, physical GPU, private Shadowed Remains, or complete gameplay acceptance.
 
-### Native selection and rig integration, 2026-12-27
+### Component selection, manipulation and visibility integrity
 
-PR #240 and its merge ba7e9568 share tree 87c7299f41692322dbbd5b0fc29416ab373823f8.
-Run 52184262130 passed all three jobs. The supplied combined audit applied to
-that tree reproduces 98d75c006ccadeba7960ef3a2b3a17a8aead3662. Its prior
-graphical and headless results cover that intermediate tree only.
+Native editor-created tree and grass panels and vessel closures preserve authored
+quad topology. Cones preserve true apex triangles while exposing longitudinal
+quad bands. All thirteen native primitive kinds were exercised; renderer
+triangulation does not split a logical authored quad into separate pick IDs.
+Existing baked sources are not silently retopologized. Opt-in OBJ provenance
+preserves validated original convex planar polygon grouping and exact draw
+triangle winding and corner attributes, without changing render-only OBJ loads.
+Concave/nonplanar source faces retain their original validated triangles with an
+explicit fallback count. The native file import API is available and Make Editable supports bound ordinary OBJ asset documents with separate native HAMS publication; actual editor Make Editable, native quad extrusion, real Save input and fresh reopening were verified without changing the original OBJ. General asset insertion and independent physical Windows acceptance remain separate. Exact coincident positions weld
+without collapsing distinct nearby features.
 
-The foreground cube regression failed before the depth repair. Four focused
-GCC ASan and UBSan cases passed with a stub graphics backend and zero live
-Henka allocations. They cover collinear face selection and blocker controls,
-selection lifecycle, component gizmo transactions and expandable history.
-Normal hover, clicks and boxes test indexed opaque triangles from other
-selection owners. Helpers, ground tags and blended or masked materials pass
-through. X-ray skips the visibility query. Rest geometry costs one vec3 per
-vertex and one unsigned integer per triangle index, shared across instances.
-Bounds reject misses before triangle testing. Deformed and alpha-tested depth,
-dense scene timings, keyboard parity, real pointer and display checks, full
-scene playback and packaging remain open on the combined candidate.
+Move, Rotate and Scale use selected source geometry, not the owning entity's
+transform. Pointer and keyboard previews commit one history entry or cancel
+without mutation; numeric identity and stationary clicks do not create edits.
+Selection IDs are revalidated after topology changes, and active pivots survive
+mode changes when still valid. The visible and hit-tested gizmo geometry share
+clipping and ownership. The cone apex ID is initialized before any dependent
+construction, retaining the successful-creation guard.
 
-PR #241 at d564980e101dfaddacc8278742a7c097c33af66d, tree
-7dd42a699f6c3c820446ff44525aca1f6b94fa02, failed hosted sanitizer compilation
-in run 52190871121. MSVC C4701 identified the cone apex. Its ID now starts
-invalid and remains guarded by successful vertex creation. Ten optimized
-GCC suites passed across modifiers, primitives, vegetation, quad recovery,
-topology, sculpt, UV, skin, skeletal animation and playback. The affected
-primitive, vegetation and modifier suites passed again after initialization.
-The 12,288 face sample recorded 1,024 flips in 38.013 ms and 588 sculpt
-changes in 42.841 ms. These are single CPU samples without viewport drawing.
+Normal click, hover and box selection share visibility rules. Unrelated opaque
+rendered triangles use actual indexed geometry, drawn LOD, materials, hierarchy,
+and culling without retaining a second permanent CPU geometry buffer. Source
+vertex/edge selection also rejects unrelated faces on the same mesh; incident
+faces preserve useful proximity behavior. X-Ray bypasses occlusion but preserves
+the editor's front-facing selection policy. A box ray already identifies its
+projected vertex or edge sample and does not repeat ambiguous pointer ranking.
+The shared public triangle intersection uses scale-aware double-precision
+arithmetic and an optional winding-culling policy. Point and edge pointer
+ranking separates proximity from depth; an exact aligned component no longer
+loses to a nearby off-axis component merely because it is closer. Parallel
+segments and endpoint-constrained rays return the correct forward depth. Headless visibility reports
+renderer unavailability rather than claiming visible geometry.
+
+Independent cloud software OpenGL gates verified actual pointer Scale, keyboard
+G/R/S, scene-owner invariance, cancel and history; native visible tree, grass and
+cone captures; normal rear-face hover/click exclusion and X-Ray selection;
+mesh openings, hierarchy, LOD, mirrored geometry and allocation/renderer
+failures. Dense fixtures verified 1,024 face, 1,089 vertex and 2,112 edge
+selection counts. A transient prepared spatial index accelerated dense perspective vertex and edge box selection from about 493 and 1,035 ms to 11 and 15 ms on the same cloud fixture, preserving the counts with about 131 KB of temporary tracked storage. Face selection reuses the prepared broad phase while preserving exact logical face and fan order, reducing the same 1,024-face fixture from about 429 to 85 ms with a source blocker and 487 to 94 ms with an external opaque blocker. An independent 8,424-case logical-ID/depth/status comparison preserved original slot-order ties. Cloud measurements do not establish laptop performance. The scoped Release
+client and renderer-free configurations passed 142 and 106 CTest entries,
+respectively, on the reconciled candidate before the separate hosted acceptance
+migration. The actual Windows package interaction and full physical play/scene
+acceptance remain independent gates; none are inferred from cloud results.
+
+### Earlier independent candidate evidence
 
 A focused sanitizer harness with injected input observed one entity write
 during component Scale. With the shared component transaction, Scale cancel
@@ -641,8 +660,15 @@ draws and dropped entities, and compares file hashes before and after.
 GCC strict syntax passed. Four sanitizer callback cases used simulated
 renderer counters and tick results with a real scene camera. Success,
 zero draws, dropped entities and failed tick behaved as expected.
-Windows package execution, visual acceptance, audio hardware, collision
-controlled navigation and a distributable project export remain open.
+Independent native software-OpenGL execution opened the copied 49-object
+project in the hidden render check, and actual F/W/F/Escape input remained
+nonfatal while moving the camera; all 51 project files stayed unchanged.
+Physical output queue saturation formerly terminated Play, despite successful
+simulation. Bounded queue/device errors now warn and retry; an invalid
+simulation delta remains fatal. A persistent native project-player test
+exercises the real bounded SDL queue, recovery and fatal negative control;
+an empty saved scene also fails the measured draw gate. Windows package execution, physical audio
+hardware, collision-controlled navigation and distributable export remain open.
 
 ### Individual face transforms and small blockers
 
@@ -666,13 +692,39 @@ passed sanitizer. Debug and Release each passed 209 of 212. The store
 round trips and native Play targeting passed. All three editor opens
 missed the required 49 records before capture. A separate sanitizer
 harness reproduced failure in the editor physics binding at Tool sign
-with zero Z extent. Using float resolution only for degenerate editor
-proxy axes restored all 49 bindings and both interaction rays in that
-harness. Geometry and authored collider dimensions remain unchanged.
+with zero Z extent. The independent repair proposed positive floating-point resolution for degenerate editor proxy axes. The reconciled scene restoration instead keeps render-only surfaces unbound and attaches only explicitly authorized, matching editor proxies; the generic helper remains confined to existing editor proxy operations. The 49-object editor-open and Play proofs above apply to the reconciled approach.
 
 Off-axis orthographic selection incorrectly used a perspective facing
 test. The repaired parallel view passed both selection modes before a
 second regression exposed selection beyond the far plane. The new screen
-segment and depth checks need hosted verification. The cloud workspace
-disconnected before these checks ran. The changes were applied through
-GitHub to parent a30b9ecee8d0b57f8362c166068fee57361960d6.
+segment and depth checks need hosted verification. The earlier independent candidate was applied to parent a30b9ecee8d0b57f8362c166068fee57361960d6. The reconciled version retains the shared near/far segment and authoritative renderer occlusion; current combined validation remains separate.
+
+
+### Native scene authoring registry capacity
+
+A valid 73-object scene formerly failed startup at the unrelated 64-part asset
+limit, leaving only the default ground. Native editor owners and optional
+physics bindings now reserve matched dynamic storage with checked sizes and
+transactional publication. The scene format's own validation remains intact;
+no arbitrary editor limit is substituted. A native graphical run opened all
+73 editable records, added a native Cube through the visible tool (74 total),
+edited the last original owner, verified undo/redo and unchanged neighbor
+geometry, saved and reopened all 74 records. A separate native Delete click
+returned to 73 without changing the original owners. Native automated coverage
+checks that partial allocation failures preserve the previous slots and that
+the registry grows past 64. The physics world's independent admission rules
+remain in force. Physical Windows acceptance of this expanded fixture is open.
+
+
+### Reconciled planar tessellation and selection
+
+The shared source-corner tessellation now drives evaluated triangles, overlays,
+paint rays, normal pointer and prepared box selection consistently. Concave
+planar notches therefore neither render nor occlude through their cutouts.
+Non-simple or dynamically deformed loops outside the strict planar
+triangulation domain retain the existing preview-compatible fan, not a
+pretended general remeshing result; allocation and capacity failures propagate.
+The renderer's actual opaque draw policy remains authoritative for other
+objects. A focused negative control restored the old prepared fan and falsely
+occluded the notch, while the reconciled code passed. Strict C17 object
+authoring and ten independent ray/mesh/UV/sculpt/modifier/vegetation suites passed.

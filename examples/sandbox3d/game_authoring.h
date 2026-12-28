@@ -197,6 +197,17 @@ henka_result sandbox3d_game_authoring_get_object_for_entity(
     henka_entity entity,
     henka_scene_document_id* out_document_id,
     henka_scene_document_object* out_object);
+/* Looks up an ordinary, currently rendered canonical OBJ asset source.
+ * A NULL out_relative_path performs the non-mutating eligibility check.
+ * The returned path is a borrowed immutable asset-manager source identity. */
+henka_result sandbox3d_game_authoring_get_editable_obj_source(
+    const sandbox3d_game_authoring* authoring, henka_entity entity,
+    const char** out_relative_path);
+/* Resolves the same authorized source against the owning engine's asset base.
+ * The caller owns the returned confined path and must free it with henka_free. */
+henka_result sandbox3d_game_authoring_resolve_editable_obj_source(
+    const sandbox3d_game_authoring* authoring, henka_entity entity,
+    char** out_path);
 /* Enumerates canonical authored records and their live generation-checked
  * entities in document order; editor-only runtime helpers are not records.
  * The object output is unchanged on error and entity is invalidated. */

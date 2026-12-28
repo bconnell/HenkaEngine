@@ -73,6 +73,9 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
     henka_transform world;
     if (henka_scene_get_entity_world_transform(state->scene,
             sandbox3d_authoring_object_get_entity(obj), &world) != HENKA_SUCCESS) return;
+    const float world_components[]={world.position.x,world.position.y,world.position.z,
+        world.rotation.x,world.rotation.y,world.rotation.z,world.rotation.w,
+        world.scale.x,world.scale.y,world.scale.z};
     printf("MODEL_FRAME %llu %llu %llu %d %zu %zu %d %llx",
         (unsigned long long)henka_engine_get_frame_index(state->engine),
         (unsigned long long)sandbox3d_authoring_object_get_entity(obj),
@@ -109,6 +112,6 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
         sandbox3d_authoring_object_get_clip_slot(obj),
         sandbox3d_authoring_object_get_clip_slot_count(obj),
         clip?henka_skeletal_clip_get_key_count(clip):0U,coverage,paint->extra+1,paint->active,
-        (unsigned long long)sandbox3d_observe_bytes(1,&world,sizeof(world)));
+        (unsigned long long)sandbox3d_observe_bytes(1,world_components,sizeof(world_components)));
     fflush(stdout);
 }

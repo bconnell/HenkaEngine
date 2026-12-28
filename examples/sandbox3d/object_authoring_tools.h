@@ -128,6 +128,16 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
     const henka_model_scene_primitive* primitive,
     size_t history_steps,
     sandbox3d_authoring_object** out_object);
+/* Native OBJ import uses explicit loader provenance, never infers polygon
+ * identity from adjacent draw triangles. Concave/nonplanar/other incompatible
+ * n-gons stay triangulated; file import releases source ownership on return. */
+henka_result sandbox3d_authoring_object_create_from_model_data(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,
+    const henka_model_data* model,const henka_obj_polygon_provenance* provenance,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
+henka_result sandbox3d_authoring_object_create_from_obj(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,const char* path,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
 /* In-place scene publication keeps the scene address stable but moves
  * its contents. Validate every owner against its destination before any
@@ -479,23 +489,36 @@ henka_result sandbox3d_authoring_object_find_component(
     henka_ray ray,
     float maximum_distance,
     uint32_t* out_component_id);
-henka_result sandbox3d_authoring_object_find_component_ex(
-    const sandbox3d_authoring_object* object,
-    henka_ray ray,
-    float maximum_distance,
-    uint32_t* out_component_id,
-    bool xray);
+henka_result sandbox3d_authoring_object_find_component_distance(
+    const sandbox3d_authoring_object* object, henka_ray ray,
+    float maximum_distance, uint32_t* out_component_id, float* out_distance);
+/* For a previously resolved component ray, normal Vertex/Edge selection
+ * tests unrelated source face triangles strictly before the hit. Incident
+ * faces and coplanar depth ties do not suppress proximity selection.
+ * Face mode retains its existing nearest-surface policy. */
+typedef struct sandbox3d_authoring_occlusion sandbox3d_authoring_occlusion;
+/* Gesture-local optional acceleration; NULL on a successful prepare means
+ * fall back to the reference source walk. Destroy before owner destruction. */
+henka_result sandbox3d_authoring_occlusion_prepare(const sandbox3d_authoring_object* object,
+    sandbox3d_authoring_occlusion** out);
+void sandbox3d_authoring_occlusion_destroy(sandbox3d_authoring_occlusion* prepared);
+size_t sandbox3d_authoring_occlusion_bytes(const sandbox3d_authoring_occlusion* prepared);
+/* Face queries preserve source slot/fan ordering and the original
+ * boundary fallback; scratch slot storage is allocated lazily per gesture. */
+henka_result sandbox3d_authoring_object_find_prepared_face_distance(
+    const sandbox3d_authoring_object* object,sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray,float maximum_distance,uint32_t* out_component_id,float* out_distance);
+henka_result sandbox3d_authoring_object_test_prepared_self_occlusion(
+    const sandbox3d_authoring_object* object,const sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray,uint32_t component_id,float candidate_distance,bool* out_occluded);
+henka_result sandbox3d_authoring_object_test_self_occlusion(
+    const sandbox3d_authoring_object* object, henka_ray ray,
+    uint32_t component_id, float candidate_distance, bool* out_occluded);
 henka_result sandbox3d_authoring_object_pick_component(
     sandbox3d_authoring_object* object,
     henka_ray ray,
     float maximum_distance,
     bool additive);
-henka_result sandbox3d_authoring_object_pick_component_ex(
-    sandbox3d_authoring_object* object,
-    henka_ray ray,
-    float maximum_distance,
-    bool additive,
-    bool xray);
 henka_result sandbox3d_authoring_object_move_selected_components(
     sandbox3d_authoring_object* object,
     henka_vec3 offset);

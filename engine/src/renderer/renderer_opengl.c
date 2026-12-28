@@ -591,6 +591,8 @@ typedef struct henka_opengl_functions
     PFNGLUNIFORM1FPROC Uniform1f;
     PFNGLGENVERTEXARRAYSPROC GenVertexArrays;
     PFNGLGENBUFFERSPROC GenBuffers;
+    PFNGLMAPBUFFERRANGEPROC MapBufferRange;
+    PFNGLUNMAPBUFFERPROC UnmapBuffer;
     PFNGLBINDVERTEXARRAYPROC BindVertexArray;
     PFNGLBINDBUFFERPROC BindBuffer;
     PFNGLBUFFERDATAPROC BufferData;
@@ -1237,6 +1239,8 @@ static bool henka_opengl_load_functions(void)
     HENKA_GL_LOAD(Uniform1f);
     HENKA_GL_LOAD(GenVertexArrays);
     HENKA_GL_LOAD(GenBuffers);
+    HENKA_GL_LOAD(MapBufferRange);
+    HENKA_GL_LOAD(UnmapBuffer);
     HENKA_GL_LOAD(BindVertexArray);
     HENKA_GL_LOAD(BindBuffer);
     HENKA_GL_LOAD(BufferData);
@@ -10423,6 +10427,230 @@ henka_result henka_opengl_renderer_set_wireframe(
     (void)enabled;
     return HENKA_SUCCESS;
 }
+static bool henka_occlusion_ray_bounds(
+    henka_scene_occlusion_sample sample, henka_bounds bounds)
+{
+    const float o[3] = {sample.ray.origin.x, sample.ray.origin.y, sample.ray.origin.z};
+    const float d[3] = {sample.ray.direction.x, sample.ray.direction.y, sample.ray.direction.z};
+    const float c[3] = {bounds.center.x,bounds.center.y,bounds.center.z};
+    const float e[3] = {bounds.extents.x,bounds.extents.y,bounds.extents.z};
+    float near_distance = 0.0f, far_distance = sample.maximum_distance;
+    for (size_t axis=0U; axis<3U; ++axis)
+    {
+        if (d[axis] == 0.0f)
+        {
+            if (o[axis] < c[axis]-e[axis] || o[axis] > c[axis]+e[axis]) return false;
+            continue;
+        }
+        const float a=(c[axis]-e[axis]-o[axis])/d[axis];
+        const float b=(c[axis]+e[axis]-o[axis])/d[axis];
+        near_distance=fmaxf(near_distance,fminf(a,b));
+        far_distance=fminf(far_distance,fmaxf(a,b));
+        if (near_distance>far_distance) return false;
+    }
+    return true;
+}
+
+static henka_vec3 henka_occlusion_world_point(henka_mat4 model, henka_vec3 p)
+{
+    /* Same column-major evaluated model matrix as the scene drawing path. */
+    return (henka_vec3){
+        model.m[0]*p.x+model.m[4]*p.y+model.m[8]*p.z+model.m[12],
+        model.m[1]*p.x+model.m[5]*p.y+model.m[9]*p.z+model.m[13],
+        model.m[2]*p.x+model.m[6]*p.y+model.m[10]*p.z+model.m[14]};
+}
+
+static bool henka_occlusion_triangle(henka_scene_occlusion_sample sample,
+    henka_vec3 a,henka_vec3 b,henka_vec3 c,bool double_sided)
+{
+    float distance;
+    if (!henka_ray_intersects_triangle_with_culling(
+            sample.ray,a,b,c,sample.maximum_distance,!double_sided,&distance,NULL))
+        return false;
+    /* The target plane itself and near-equal coplanar geometry do not hide
+     * selection. Relative float ULP tolerance only, no world-unit cutoff. */
+    const float tolerance=8.0f*FLT_EPSILON*fmaxf(fabsf(distance),fabsf(sample.maximum_distance));
+    return distance>=0.0f && distance+tolerance<sample.maximum_distance;
+}
+
+static bool henka_occlusion_material(const henka_material* m)
+{
+    return m && m->shader && m->depth_test &&
+        m->alpha_mode==HENKA_MATERIAL_ALPHA_OPAQUE &&
+        m->transmission==0.0f && m->transmission_texture==NULL;
+}
+
+static henka_result henka_occlusion_part(const henka_scene_entity_record* entity,
+    const henka_mesh_part* part, bool sections, const bool* eligible,
+    henka_scene_occlusion_sample* samples,size_t count)
+{
+    if (part->primitive!=HENKA_MESH_PRIMITIVE_TRIANGLES) return HENKA_SUCCESS;
+    size_t remaining=0U;
+    for (size_t q=0;q<count;++q) if (eligible[q] && !samples[q].occluded) ++remaining;
+    if (!remaining) return HENKA_SUCCESS;
+    const henka_opengl_mesh_data* data=part->backend_data;
+    size_t vbytes,ibytes;
+    if (!data || part->vertex_count<=0 || part->index_count<=0 ||
+        part->index_count%3 || !henka_checked_draw_buffer_size((size_t)part->vertex_count,sizeof(henka_vertex),&vbytes) ||
+        !henka_checked_draw_buffer_size((size_t)part->index_count,sizeof(unsigned int),&ibytes))
+        return HENKA_ERROR_INVALID_STATE;
+    const size_t section_count=sections && part->draw_sections && part->draw_section_count
+        ? part->draw_section_count:1U;
+    bool opaque=false;
+    for (size_t section=0;section<section_count;++section)
+    {
+        const henka_mesh_draw_section* ds=sections && part->draw_sections && part->draw_section_count
+            ? &part->draw_sections[section]:NULL;
+        const henka_material* material=ds && ds->material_asset ? &ds->material_asset->material:&entity->material;
+        opaque=opaque || henka_occlusion_material(material);
+    }
+    if (!opaque) return HENKA_SUCCESS;
+    if (SDL_GL_GetCurrentContext()==NULL || !g_gl.MapBufferRange || !g_gl.UnmapBuffer)
+        return HENKA_ERROR_INVALID_STATE;
+
+    /* The rendered vertex/index buffers are the authoritative evaluated mesh.
+     * Borrow their bytes once per part, not once per component and without a
+     * permanently duplicated vertex buffer. Preserve unrelated GL bindings. */
+    GLint previous_read=0,previous_write=0;
+    GLenum error=glGetError();
+    /* GL has no API to requeue an error. Report prior failure rather than
+     * clearing it silently or looping indefinitely on a lost context. */
+    if (error!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility rejected prior GL error 0x%x",(unsigned)error);
+        return HENKA_ERROR_RENDERER;
+    }
+    glGetIntegerv(GL_COPY_READ_BUFFER_BINDING,&previous_read);
+    glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING,&previous_write);
+    if ((error=glGetError())!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility could not capture GL bindings 0x%x",(unsigned)error);
+        return HENKA_ERROR_RENDERER;
+    }
+    const henka_vertex* vertices=NULL;
+    const unsigned int* indices=NULL;
+    henka_result result=HENKA_SUCCESS;
+    g_gl.BindBuffer(GL_COPY_READ_BUFFER,data->vertex_buffer);
+    g_gl.BindBuffer(GL_COPY_WRITE_BUFFER,data->index_buffer);
+    if ((error=glGetError())==GL_NO_ERROR)
+    {
+        vertices=g_gl.MapBufferRange(GL_COPY_READ_BUFFER,0,(GLsizeiptr)vbytes,GL_MAP_READ_BIT);
+        error=glGetError();
+        if (vertices && error==GL_NO_ERROR)
+        {
+            indices=g_gl.MapBufferRange(GL_COPY_WRITE_BUFFER,0,(GLsizeiptr)ibytes,GL_MAP_READ_BIT);
+            error=glGetError();
+        }
+    }
+    if (!vertices || !indices || error!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility could not map mesh buffers 0x%x",(unsigned)error);
+        result=HENKA_ERROR_RENDERER;
+    }
+    const henka_mat4 model=henka_transform_to_mat4(entity->transform);
+    for (size_t section=0;result==HENKA_SUCCESS && remaining && section<section_count;++section)
+    {
+        const henka_mesh_draw_section* ds=sections && part->draw_sections && part->draw_section_count
+            ? &part->draw_sections[section]:NULL;
+        const henka_material* material=ds && ds->material_asset ? &ds->material_asset->material:&entity->material;
+        if (!henka_occlusion_material(material)) continue;
+        const size_t first=ds?ds->first_index:0U,n=ds?ds->index_count:(size_t)part->index_count;
+        if (first>(size_t)part->index_count || n>(size_t)part->index_count-first || n%3)
+        { result=HENKA_ERROR_INVALID_STATE;break; }
+        for (size_t i=first;remaining && i<first+n;i+=3U)
+        {
+            if (indices[i]>=(unsigned)part->vertex_count || indices[i+1U]>=(unsigned)part->vertex_count ||
+                indices[i+2U]>=(unsigned)part->vertex_count) {result=HENKA_ERROR_INVALID_STATE;break;}
+            const henka_vec3 a=henka_occlusion_world_point(model,vertices[indices[i]].position);
+            const henka_vec3 b=henka_occlusion_world_point(model,vertices[indices[i+1U]].position);
+            const henka_vec3 c=henka_occlusion_world_point(model,vertices[indices[i+2U]].position);
+            for (size_t q=0;q<count;++q)
+                if (eligible[q] && !samples[q].occluded &&
+                    henka_occlusion_triangle(samples[q],a,b,c,material->double_sided))
+                {
+                    samples[q].occluded=true;
+                    --remaining;
+                }
+        }
+    }
+    if (indices && !g_gl.UnmapBuffer(GL_COPY_WRITE_BUFFER)) result=HENKA_ERROR_RENDERER;
+    if (vertices && !g_gl.UnmapBuffer(GL_COPY_READ_BUFFER)) result=HENKA_ERROR_RENDERER;
+    g_gl.BindBuffer(GL_COPY_READ_BUFFER,(GLuint)previous_read);
+    g_gl.BindBuffer(GL_COPY_WRITE_BUFFER,(GLuint)previous_write);
+    if ((error=glGetError())!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility GL cleanup failed 0x%x",(unsigned)error);
+        result=HENKA_ERROR_RENDERER;
+    }
+    return result;
+}
+
+henka_result henka_scene_test_opaque_occlusion(const henka_scene* scene,const henka_camera* camera,
+    henka_entity target,henka_entity excluded,henka_scene_occlusion_sample* samples,size_t count)
+{
+    if (!scene || !henka_camera_is_valid(camera) || !henka_scene_is_entity_valid(scene,target) || (count && !samples))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t q=0;q<count;++q)
+    {
+        const henka_ray ray=samples[q].ray;
+        const float length=henka_vec3_length(ray.direction);
+        if (!isfinite(length) || fabsf(length-1.0f)>0.001f ||
+            !isfinite(ray.origin.x) || !isfinite(ray.origin.y) || !isfinite(ray.origin.z) ||
+            !isfinite(samples[q].maximum_distance) || samples[q].maximum_distance<=0.0f)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        samples[q].occluded=false;
+    }
+    if (!count) return HENKA_SUCCESS;
+    bool* eligible=henka_calloc(count,sizeof(*eligible));
+    if (!eligible) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result result=HENKA_SUCCESS;
+    henka_entity target_owner=target;
+    if (henka_scene_get_entity_selection_owner(scene,target,&target_owner)!=HENKA_SUCCESS) target_owner=target;
+    for (size_t index=0;result==HENKA_SUCCESS && index<scene->entity_capacity;++index)
+    {
+        const henka_scene_entity_record* entity=&scene->entities[index];
+        if (!entity->active || !entity->visible || !entity->renderer_enabled ||
+            !entity->mesh || (entity->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)!=0U) continue;
+        const henka_entity id=henka_scene_get_entity_at_storage_index(scene,index);
+        if (id==target || id==excluded || entity->selection_owner==target_owner) continue;
+        henka_bounds world_bounds;
+        const bool has_bounds=henka_scene_get_entity_world_bounds(scene,id,&world_bounds)==HENKA_SUCCESS;
+        bool relevant=false;
+        for (size_t q=0;q<count;++q)
+        {
+            eligible[q]=!samples[q].occluded && (!has_bounds || henka_occlusion_ray_bounds(samples[q],world_bounds));
+            relevant=relevant || eligible[q];
+        }
+        if (!relevant) continue;
+
+        const henka_mesh* mesh=entity->mesh;
+        const henka_vec3 center=has_bounds ? world_bounds.center:entity->transform.position;
+        const float lod_distance=henka_vec3_length(henka_vec3_subtract(center,camera->position));
+        if (entity->lod.level_count>0U && isfinite(lod_distance))
+        {
+            const henka_mesh* selected=entity->lod.meshes[entity->lod.level_count-1U];
+            for (uint32_t i=0;i<entity->lod.level_count;++i)
+                if (lod_distance<=entity->lod.max_distances[i]) {selected=entity->lod.meshes[i];break;}
+            if (selected && selected->part_count) mesh=selected;
+        }
+        const henka_opengl_renderer_state* owner_state=mesh->renderer ? mesh->renderer->backend_state:NULL;
+        if (!owner_state || !owner_state->gl_context || SDL_GL_GetCurrentContext()!=owner_state->gl_context)
+        {
+            result=HENKA_ERROR_RENDERER;
+            break;
+        }
+        for (uint32_t i=0;i<mesh->part_count;++i)
+        {
+            result=henka_occlusion_part(entity,&mesh->parts[i],
+                !entity->material_asset_overridden && henka_opengl_mesh_requires_material_sections(mesh),
+                eligible,samples,count);
+            if (result!=HENKA_SUCCESS) break;
+        }
+    }
+    henka_free(eligible);
+    return result;
+}
+
 henka_result henka_opengl_renderer_create_mesh_from_data(
     struct henka_renderer* renderer,
     const henka_vertex* vertices,

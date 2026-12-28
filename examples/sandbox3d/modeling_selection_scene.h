@@ -23,4 +23,16 @@ henka_result sandbox3d_modeling_selection_apply_scene(
     sandbox3d_authoring_object* object,
     size_t* out_selected_count);
 
+henka_result sandbox3d_modeling_selection_apply_scene_excluding(
+    const sandbox3d_modeling_selection_session* session, bool xray_enabled,
+    const henka_camera* camera, henka_scene* scene, henka_viewport viewport,
+    sandbox3d_authoring_object* object, henka_entity excluded, size_t* out_selected_count);
+/* Read-only visibility query shared by pointer hover and click. */
+henka_result sandbox3d_modeling_selection_find_visible_component(
+    henka_scene* scene,const henka_camera* camera,sandbox3d_authoring_object* object,
+    henka_entity excluded,henka_ray ray,float maximum_distance,bool xray_enabled,uint32_t* out_id);
+henka_result sandbox3d_modeling_selection_pick_visible_component(
+    henka_scene* scene,const henka_camera* camera,sandbox3d_authoring_object* object,
+    henka_entity excluded,henka_ray ray,float maximum_distance,bool xray_enabled,bool additive);
+
 #endif

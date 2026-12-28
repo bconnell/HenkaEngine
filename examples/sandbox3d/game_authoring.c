@@ -4616,6 +4616,59 @@ henka_result sandbox3d_game_authoring_get_object_for_entity(
     return HENKA_SUCCESS;
 }
 
+static bool sandbox3d_game_authoring_obj_mesh_matches(
+    const sandbox3d_game_authoring* authoring, const henka_scene_document_object* object,
+    const henka_mesh* mesh, const char** out_relative_path)
+{
+    henka_asset_metadata live = {0};
+    henka_asset_metadata expected = {0};
+    if (!authoring || !authoring->project_assets || !mesh ||
+        !sandbox3d_project_native_geometry_import_source_supported(object) ||
+        henka_assets_get_mesh_metadata(authoring->project_assets,mesh,&live)!=HENKA_SUCCESS ||
+        !live.loaded || live.fallback || !live.source_path) return false;
+    if (strcmp(object->source.path,live.source_path)!=0 &&
+        (henka_assets_get_mesh_metadata_for_path(authoring->project_assets,object->source.path,
+             &expected)!=HENKA_SUCCESS || expected.source_path!=live.source_path))
+        return false;
+    if (out_relative_path) *out_relative_path=live.source_path;
+    return true;
+}
+
+henka_result sandbox3d_game_authoring_get_editable_obj_source(
+    const sandbox3d_game_authoring* authoring, henka_entity entity,
+    const char** out_relative_path)
+{
+    henka_scene_document_id id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_scene_document_object object;
+    henka_mesh* mesh = NULL;
+    uint32_t flags = 0U;
+    if (out_relative_path) *out_relative_path = NULL;
+    if (!authoring || !authoring->project_engine || !authoring->project_assets ||
+        !henka_scene_is_entity_valid(authoring->scene, entity) ||
+        sandbox3d_game_authoring_get_object_for_entity(authoring, entity, &id, &object) != HENKA_SUCCESS ||
+        !sandbox3d_project_native_geometry_import_source_supported(&object) ||
+        henka_scene_get_entity_flags(authoring->scene, entity, &flags) != HENKA_SUCCESS ||
+        (flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U ||
+        henka_scene_get_entity_mesh(authoring->scene, entity, &mesh) != HENKA_SUCCESS ||
+        !sandbox3d_game_authoring_obj_mesh_matches(authoring,&object,mesh,out_relative_path))
+        return HENKA_ERROR_INVALID_STATE;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_game_authoring_resolve_editable_obj_source(
+    const sandbox3d_game_authoring* authoring, henka_entity entity,
+    char** out_path)
+{
+    const char* relative_path = NULL;
+    if (!out_path) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_path = NULL;
+    const henka_result result = sandbox3d_game_authoring_get_editable_obj_source(
+        authoring, entity, &relative_path);
+    if (result != HENKA_SUCCESS) return result;
+    return henka_path_resolve_confined_file(
+        henka_engine_get_asset_base_path(authoring->project_engine),relative_path,false,out_path);
+}
+
 henka_result sandbox3d_game_authoring_get_object_at(
     const sandbox3d_game_authoring* authoring,size_t index,
     henka_entity* out_entity,henka_scene_document_object* out_object)
@@ -6412,6 +6465,30 @@ static henka_result sandbox3d_game_authoring_save_to_path(
     }
     if (native_source_count != 0U)
     {
+        /* A supplied ordinary asset may only detach from its old source
+         * after explicit conversion replaced its live manager-owned mesh.
+         * Verify the prior source witness against the same canonical asset
+         * identity used by Make Editable. */
+        for (size_t i=0U;i<native_source_count;++i)
+        {
+            henka_scene_document_object source_object;
+            result=henka_scene_document_get_object(candidate_document,native_sources[i].id,&source_object);
+            if (result!=HENKA_SUCCESS) goto cleanup;
+            if (source_object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_ASSET) continue;
+            henka_entity entity=HENKA_INVALID_ENTITY;
+            henka_mesh* current=NULL;
+            henka_asset_metadata metadata={0};
+            const henka_mesh* prior=native_sources[i].imported_asset_mesh;
+            if (!sandbox3d_game_authoring_obj_mesh_matches(authoring,&source_object,prior,NULL) ||
+                sandbox3d_game_authoring_get_entity_for_document_id(authoring,source_object.id,&entity)!=HENKA_SUCCESS ||
+                henka_scene_get_entity_mesh(authoring->scene,entity,&current)!=HENKA_SUCCESS ||
+                !current || current==prior ||
+                henka_assets_get_mesh_metadata(authoring->project_assets,current,&metadata)==HENKA_SUCCESS)
+            {
+                result=HENKA_ERROR_INVALID_STATE;
+                goto cleanup;
+            }
+        }
         henka_scene_document* prepared = NULL;
         result = sandbox3d_project_prepare_native_geometry(candidate_document,
             project_root, selected_relative_path,

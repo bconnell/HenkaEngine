@@ -453,6 +453,8 @@ The transform gizmo:
 - stops safely when viewport state changes during drag;
 - uses internal helper pieces excluded from normal runtime selection and Scene Objects.
 
+In Vertex, Edge or Face mode, Move, Rotate and Scale target the selected mesh components, not the whole object. G/R/S use the same edit session. X/Y/Z constrain an axis, numeric rotation uses degrees, and numeric scale uses a multiplier. Confirm to commit one undoable edit; Escape or lost capture cancels. Normal selection respects unrelated opaque geometry; X-Ray permits selecting through it while retaining the front-facing rule.
+
 Hidden objects are automatically transform-locked. Showing an object does not unlock it. `Unlock Transform` is explicit.
 
 Direct Transform QA controls exercise selected-object mutation through the same Action API and provide a diagnostic path when gizmo interaction needs investigation.

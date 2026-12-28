@@ -5,7 +5,7 @@ param(
     [string]$CandidateIdentity = "mcp-local-smoke",
     [string]$NativeMarketFixtureExecutable,
     [string]$StorePlayExecutable,
-    [ValidateSet('market','shop','aisle','checkout')]
+    [ValidateSet('market','shop','aisle','checkout','capacity-shop')]
     [string]$MarketView = 'market',
     [ValidateRange(5, 300)]
     [int]$HardTimeoutSeconds = 45
@@ -160,7 +160,7 @@ try
                 -WorkingDirectory $PWD.Path -Label 'Reopen native store and check isolated Play' `
                 -TimeoutMilliseconds (Get-RemainingMilliseconds)
         }
-        if ($MarketView -ne 'market') {
+        if ($MarketView -notin @('market','capacity-shop')) {
             $requestPath = Join-Path $marketRoot 'request.txt'
             $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY'] = $marketRoot
             $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_REQUEST_FILE'] = $requestPath
@@ -249,8 +249,13 @@ try
                 'Right lamp','Front left tyre','Front right tyre','Rear left tyre','Rear right tyre',
                 'Meadow','West elm','East elm','Hedgerow')
             $subject = 'Clay planter'
+            if ($MarketView -eq 'capacity-shop') {
+                $expected += @(0..23 | ForEach-Object { "Capacity item {0:D2}" -f $_ })
+                $subject = 'Capacity item 23'
+            }
             $pose = switch ($MarketView) {
                 'shop' { 5; 3.2; 12 }
+                'capacity-shop' { 5; 3.2; 12 }
                 'aisle' { 0; 1.55; -0.55 }
                 'checkout' { 0.15; 1.6; -2.85 }
             }
@@ -272,7 +277,7 @@ try
         }
         $first_object = $marketObjects | Where-Object { $_.name -ceq $subject } | Select-Object -First 1
     }
-    if ($MarketView -ne 'market') {
+    if ($MarketView -notin @('market','capacity-shop')) {
         . (Join-Path $PSScriptRoot 'henka_ui_automation_helpers.ps1')
         Send-HenkaAutomationKey -EventPath $eventPath -KeyName 'F4'
         Save-StoreObservation 1 $MarketView
@@ -408,6 +413,18 @@ try
         [int]$after_redo_object.authoring.topology.faces -ne $faces_after)
     {
         throw "Post-redo observation did not preserve the canonical extruded topology state."
+    }
+
+    if ($MarketView -eq 'capacity-shop') {
+        $capacityObjects = @($after_redo.Value.result.structuredContent.state.objects)
+        if ($capacityObjects.Count -ne 73) { throw "Capacity scene lost persistent owners during authoring." }
+        foreach ($other in @($observe_state.objects | Where-Object { [UInt64]$_.document_id -ne $document_id })) {
+            $matches = @($capacityObjects | Where-Object { [UInt64]$_.document_id -eq [UInt64]$other.document_id })
+            if ($matches.Count -ne 1 -or [UInt64]$matches[0].authoring.geometry_revision -ne [UInt64]$other.authoring.geometry_revision -or
+                    ($matches[0].authoring.topology | ConvertTo-Json -Compress) -cne ($other.authoring.topology | ConvertTo-Json -Compress)) {
+                throw "Capacity scene edit mutated an independent owner: $($other.name)"
+            }
+        }
     }
 
     $invalid_face = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":15,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_select_face`",`"arguments`":{`"document_id`":$document_id,`"face_id`":999999},$meta}}"

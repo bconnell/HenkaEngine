@@ -4349,67 +4349,32 @@ static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, 
 }
 
 
-bool henka_scene_component_occluded(
-    const henka_scene* scene, henka_entity source, henka_ray ray, float distance)
-{
-#if defined(HENKA_RUNTIME_HEADLESS)
-    /* Render meshes are unavailable in the headless runtime. */
-    (void)scene;
-    (void)source;
-    (void)ray;
-    (void)distance;
-#else
-    const henka_scene_entity_record* target = henka_scene_get_entity_record_const(scene, source);
-    if (target == NULL || !isfinite(distance) || distance <= 0.0f) return false;
-    ray.direction = henka_vec3_normalize(ray.direction);
-    for (size_t slot = 0; slot < scene->entity_capacity; ++slot)
-    {
-        const henka_scene_entity_record* record = &scene->entities[slot];
-        if (!record->active || !record->visible || record->mesh == NULL ||
-            record->selection_owner == target->selection_owner ||
-            (record->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U ||
-            record->material.alpha_mode != HENKA_MATERIAL_ALPHA_OPAQUE ||
-            (record->tag != NULL && strcmp(record->tag, "ground") == 0))
-        {
-            continue;
-        }
-        const henka_transform transform = record->transform;
-        for (uint32_t p = 0; p < record->mesh->part_count; ++p)
-        {
-            const henka_mesh_part* part = &record->mesh->parts[p];
-            henka_bounds bounds;
-            float entry;
-            if (part->primitive != HENKA_MESH_PRIMITIVE_TRIANGLES ||
-                part->pick_positions == NULL || part->pick_indices == NULL) continue;
-            if (henka_scene_try_transform_bounds(part->pick_bounds, transform, &bounds) &&
-                (!henka_scene_ray_intersects_bounds(ray, bounds, &entry) || entry >= distance)) continue;
-
-            for (int i = 0; i < part->index_count; i += 3)
-            {
-                henka_vec3 triangle[3];
-                float hit;
-                for (int k = 0; k < 3; ++k)
-                {
-                    const henka_vec3 v = part->pick_positions[part->pick_indices[i + k]];
-                    const henka_vec3 scaled = {v.x * transform.scale.x,
-                        v.y * transform.scale.y, v.z * transform.scale.z};
-                    triangle[k] = henka_vec3_add(transform.position,
-                        henka_quat_rotate_vec3(transform.rotation, scaled));
-                }
-                if (henka_ray_intersects_triangle(ray, triangle[0], triangle[1],
-                        triangle[2], distance, &hit, NULL) && hit < distance) return true;
-            }
-        }
-    }
-#endif
-    return false;
-}
-
 henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray,
     henka_entity* out_entity, float* out_distance)
 {
     return henka_scene_pick_entity_excluding(scene, ray, HENKA_INVALID_ENTITY, out_entity, out_distance);
 }
+
+#if defined(HENKA_RUNTIME_HEADLESS)
+/* Headless callers share the scene API but cannot read evaluated GPU mesh
+ * geometry. Fail closed rather than claiming unobstructed visibility. */
+henka_result henka_scene_test_opaque_occlusion(
+    const henka_scene* scene, const henka_camera* camera, henka_entity target,
+    henka_entity excluded, henka_scene_occlusion_sample* samples, size_t count)
+{
+    (void)excluded;
+    if (scene == NULL || !henka_camera_is_valid(camera) ||
+        !henka_scene_is_entity_valid(scene, target) || (count > 0U && samples == NULL))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0U; i < count; ++i)
+    {
+        samples[i].occluded = true;
+    }
+    return HENKA_ERROR_RENDERER;
+}
+#endif
 
 henka_interaction_result henka_scene_query_interaction(
     const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,

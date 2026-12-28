@@ -566,36 +566,7 @@ henka_result henka_renderer_create_mesh_from_data(
     henka_mesh_primitive primitive,
     struct henka_mesh** out_mesh)
 {
-    const henka_result result = henka_opengl_renderer_create_mesh_from_data(
-        renderer, vertices, vertex_count, indices, index_count, primitive, out_mesh);
-    if (result != HENKA_SUCCESS || primitive != HENKA_MESH_PRIMITIVE_TRIANGLES)
-    {
-        return result;
-    }
-
-    /* Backend validation established index ranges and buffer sizes. */
-    henka_mesh_part* part = &(*out_mesh)->parts[0];
-    part->pick_positions = henka_calloc((size_t)vertex_count, sizeof(*part->pick_positions));
-    part->pick_indices = henka_calloc((size_t)index_count, sizeof(*part->pick_indices));
-    if (part->pick_positions == NULL || part->pick_indices == NULL)
-    {
-        henka_renderer_destroy_mesh(*out_mesh);
-        *out_mesh = NULL;
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
-    memcpy(part->pick_indices, indices, (size_t)index_count * sizeof(*indices));
-    henka_vec3 low = vertices[0].position;
-    henka_vec3 high = low;
-    for (int i = 0; i < vertex_count; ++i)
-    {
-        const henka_vec3 v = vertices[i].position;
-        part->pick_positions[i] = v;
-        low = (henka_vec3){fminf(low.x,v.x), fminf(low.y,v.y), fminf(low.z,v.z)};
-        high = (henka_vec3){fmaxf(high.x,v.x), fmaxf(high.y,v.y), fmaxf(high.z,v.z)};
-    }
-    part->pick_bounds.center = henka_vec3_add(henka_vec3_scale(low, 0.5f), henka_vec3_scale(high, 0.5f));
-    part->pick_bounds.extents = henka_vec3_subtract(henka_vec3_scale(high, 0.5f), henka_vec3_scale(low, 0.5f));
-    return HENKA_SUCCESS;
+    return henka_opengl_renderer_create_mesh_from_data(renderer, vertices, vertex_count, indices, index_count, primitive, out_mesh);
 }
 
 void henka_renderer_destroy_mesh(struct henka_mesh* mesh)
@@ -608,8 +579,6 @@ void henka_renderer_destroy_mesh(struct henka_mesh* mesh)
              part_index < mesh->part_count && part_index < HENKA_MESH_MAX_PRIMITIVE_PARTS;
              ++part_index)
         {
-            henka_free(mesh->parts[part_index].pick_positions);
-            henka_free(mesh->parts[part_index].pick_indices);
             henka_free(mesh->parts[part_index].draw_sections);
             mesh->parts[part_index].draw_sections = NULL;
             mesh->parts[part_index].draw_section_count = 0U;

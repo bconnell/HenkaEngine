@@ -29,13 +29,27 @@ typedef struct henka_ray
     henka_vec3 direction;
 } henka_ray;
 
-/* Two sided. Ray parameter and barycentric weights are optional outputs. */
+/* Two-sided triangle intersection, inclusive edges and ray parameter range
+ * [0, maximum_distance]. Direction need not be normalized: the returned
+ * parameter is a world distance only for unit directions. Weights are the
+ * barycentric coefficients of second and third; outputs are optional and
+ * remain unchanged on misses or invalid inputs. */
 bool henka_ray_intersects_triangle(
     henka_ray ray,
     henka_vec3 first,
     henka_vec3 second,
     henka_vec3 third,
     float maximum_distance,
+    float* out_distance, henka_vec2* weights);
+/* Same intersection core, optionally rejecting back faces according to
+ * counterclockwise winding (a ray approaching its front is accepted). */
+bool henka_ray_intersects_triangle_with_culling(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    bool cull_backfaces,
     float* out_distance, henka_vec2* weights);
 
 typedef struct henka_bounds

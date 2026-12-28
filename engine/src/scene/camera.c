@@ -1,5 +1,6 @@
 #include <henka/camera.h>
 
+#include <float.h>
 #include <math.h>
 #include <float.h>
 #include <stddef.h>
@@ -1172,6 +1173,8 @@ henka_result henka_camera_screen_pick_segment(
     henka_ray* out_ray, float* out_length)
 {
     henka_ray ray;
+    if (out_ray) *out_ray=(henka_ray){{0.0f,0.0f,0.0f},{0.0f,0.0f,-1.0f}};
+    if (out_length) *out_length=0.0f;
     if (!out_ray || !out_length ||
         henka_camera_screen_point_to_ray(camera, width, height, point, &ray) != HENKA_SUCCESS)
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1408,42 +1411,86 @@ bool henka_camera_equal(
         left->fast_movement_multiplier == right->fast_movement_multiplier;
 }
 
+/* Float vertices and ray inputs are exact values in double. Form edge
+ * differences before products in double so finite tiny/large triangles
+ * retain their scale, without an absolute determinant/area threshold. */
+bool henka_ray_intersects_triangle_with_culling(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    bool cull_backfaces,
+    float* out_distance,
+    henka_vec2* weights)
+{
+    if (!isfinite(maximum_distance) || maximum_distance < 0.0f ||
+        !henka_vec3_is_finite(ray.origin) || !henka_vec3_is_finite(ray.direction) ||
+        !henka_vec3_is_finite(first) || !henka_vec3_is_finite(second) ||
+        !henka_vec3_is_finite(third))
+    {
+        return false;
+    }
+
+    const double u[3] = {(double)second.x-first.x,(double)second.y-first.y,(double)second.z-first.z};
+    const double v[3] = {(double)third.x-first.x,(double)third.y-first.y,(double)third.z-first.z};
+    const double d[3] = {ray.direction.x,ray.direction.y,ray.direction.z};
+    const double p[3] = {d[1]*v[2]-d[2]*v[1],d[2]*v[0]-d[0]*v[2],d[0]*v[1]-d[1]*v[0]};
+    const double det = u[0]*p[0]+u[1]*p[1]+u[2]*p[2];
+    /* The magnitude of the six determinant terms bounds double arithmetic
+     * uncertainty. Reject numerically unresolved parallel/degenerate rays,
+     * but scale the bound with the actual products (not triangle size). */
+    const double magnitude =
+        fabs(u[0]*d[1]*v[2])+fabs(u[0]*d[2]*v[1])+
+        fabs(u[1]*d[2]*v[0])+fabs(u[1]*d[0]*v[2])+
+        fabs(u[2]*d[0]*v[1])+fabs(u[2]*d[1]*v[0]);
+    if (!isfinite(det) || fabs(det)<=8.0*DBL_EPSILON*magnitude ||
+        (cull_backfaces && det<0.0))
+    {
+        return false;
+    }
+
+    const double s[3] = {(double)ray.origin.x-first.x,(double)ray.origin.y-first.y,(double)ray.origin.z-first.z};
+    const double q[3] = {s[1]*u[2]-s[2]*u[1],s[2]*u[0]-s[0]*u[2],s[0]*u[1]-s[1]*u[0]};
+    const double sign = det<0.0 ? -1.0 : 1.0;
+    const double positive_det = sign*det;
+    /* Compare signed numerators before division: exact zero and triangle
+     * endpoints are inclusive while genuinely outside barycentrics are not
+     * inflated by a fixed world-space or barycentric epsilon. */
+    const double bary_u = sign*(s[0]*p[0]+s[1]*p[1]+s[2]*p[2]);
+    const double bary_v = sign*(d[0]*q[0]+d[1]*q[1]+d[2]*q[2]);
+    const double ray_t = sign*(v[0]*q[0]+v[1]*q[1]+v[2]*q[2]);
+    if (!(bary_u>=0.0 && bary_v>=0.0 && bary_u+bary_v<=positive_det &&
+          ray_t>=0.0 && ray_t<=(double)maximum_distance*positive_det))
+    {
+        return false;
+    }
+    const double distance = ray_t/positive_det;
+    if (!isfinite(distance) || distance>(double)maximum_distance)
+    {
+        return false;
+    }
+    if (out_distance) *out_distance=(float)distance;
+    if (weights)
+    {
+        weights->x=(float)(bary_u/positive_det);
+        weights->y=(float)(bary_v/positive_det);
+        /* Keep the public float barycentrics inside the closed simplex if
+         * rounding the two independent double ratios crosses its edge. */
+        if (weights->x+weights->y>1.0f) weights->y=1.0f-weights->x;
+    }
+    return true;
+}
+
 bool henka_ray_intersects_triangle(
     henka_ray ray,
     henka_vec3 first,
     henka_vec3 second,
     henka_vec3 third,
     float maximum_distance,
-    float* out_distance, henka_vec2* weights)
+    float* out_distance,
+    henka_vec2* weights)
 {
-    if (!isfinite(maximum_distance) || maximum_distance < 0.0f) return false;
-    /* The determinant scales with area. Evaluate the scalar triple products
-     * in double precision and compare against their rounding scale, so a
-     * small panel and its scaled copy have the same hit policy. */
-    const double ax = (double)second.x - first.x;
-    const double ay = (double)second.y - first.y;
-    const double az = (double)second.z - first.z;
-    const double bx = (double)third.x - first.x;
-    const double by = (double)third.y - first.y;
-    const double bz = (double)third.z - first.z;
-    const double dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
-    const double px = dy*bz - dz*by, py = dz*bx - dx*bz, pz = dx*by - dy*bx;
-    const double determinant = ax*px + ay*py + az*pz;
-    const double magnitude = fabs(ax)*(fabs(dy*bz)+fabs(dz*by)) +
-        fabs(ay)*(fabs(dz*bx)+fabs(dx*bz)) + fabs(az)*(fabs(dx*by)+fabs(dy*bx));
-    if (!isfinite(determinant) || fabs(determinant) <= 8.0*DBL_EPSILON*magnitude) return false;
-
-    const double x = (double)ray.origin.x - first.x;
-    const double y = (double)ray.origin.y - first.y;
-    const double z = (double)ray.origin.z - first.z;
-    const double u = (x*px + y*py + z*pz) / determinant;
-    if (!(u >= 0.0 && u <= 1.0)) return false;
-    const double qx = y*az - z*ay, qy = z*ax - x*az, qz = x*ay - y*ax;
-    const double v = (dx*qx + dy*qy + dz*qz) / determinant;
-    if (!(v >= 0.0 && u + v <= 1.0)) return false;
-    const double distance = (bx*qx + by*qy + bz*qz) / determinant;
-    if (!(distance >= 0.0 && distance <= maximum_distance)) return false;
-    if (weights) *weights = (henka_vec2){(float)u, (float)v};
-    if (out_distance) *out_distance = (float)distance;
-    return true;
+    return henka_ray_intersects_triangle_with_culling(
+        ray,first,second,third,maximum_distance,false,out_distance,weights);
 }

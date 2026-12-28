@@ -9,6 +9,7 @@ typedef struct sandbox3d_project_player
     bool check;
     bool submitted;
     bool verified;
+    bool audio_error_reported;
 } sandbox3d_project_player;
 
 static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed, void* data)
@@ -20,10 +21,20 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     if (player->check && player->submitted)
     {
         henka_engine_diagnostics diagnostics;
-        player->verified = henka_engine_get_diagnostics(engine, &diagnostics) == HENKA_SUCCESS &&
+        const henka_result diagnostic_result = henka_engine_get_diagnostics(engine, &diagnostics);
+        player->verified = diagnostic_result == HENKA_SUCCESS &&
             diagnostics.viewport_shading_mode == HENKA_VIEWPORT_SHADING_RENDERED &&
             diagnostics.rendered_scene_draw_calls > 0U &&
             diagnostics.rendered_scene_budget_dropped_entities == 0U;
+        if (diagnostic_result == HENKA_SUCCESS)
+        {
+            printf("Project rendered check: %s draw_calls=%llu budget_dropped_entities=%llu rendered=%u.\n",
+                player->verified ? "PASS" : "FAIL",
+                (unsigned long long)diagnostics.rendered_scene_draw_calls,
+                (unsigned long long)diagnostics.rendered_scene_budget_dropped_entities,
+                diagnostics.viewport_shading_mode == HENKA_VIEWPORT_SHADING_RENDERED ? 1U : 0U);
+            fflush(stdout);
+        }
         henka_engine_request_exit(engine);
         return;
     }
@@ -57,19 +68,42 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     if (player->result == HENKA_SUCCESS && !player->check &&
         henka_input_action_was_pressed(engine, HENKA_INPUT_ACTION_INTERACT))
     {
-        sandbox3d_play_interaction_target target;
+        sandbox3d_play_interaction_target target = {0};
         const henka_ray ray = {camera.position, henka_camera_get_forward(&camera)};
         player->result = sandbox3d_game_authoring_interact(
             player->coordinator, ray, HENKA_INVALID_SCENE_DOCUMENT_ID, &target);
+        if (sandbox3d_automation_input_is_owned())
+        {
+            printf("HENKA_AUTOMATION_DIAGNOSTIC project_player_interact result=%d eligibility=%d document_id=%llu camera=%.6g,%.6g,%.6g.\n",
+                (int)player->result, (int)target.result, (unsigned long long)target.document_id,
+                (double)camera.position.x, (double)camera.position.y, (double)camera.position.z);
+            fflush(stdout);
+        }
     }
     if (player->result == HENKA_SUCCESS)
         player->result = player->check ? sandbox3d_game_authoring_tick_play(player->coordinator) :
             sandbox3d_game_authoring_advance_play(player->coordinator, elapsed);
     if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
     {
-        player->result = sandbox3d_audio_runtime_update_listener(player->audio, &camera);
-        if (player->result == HENKA_SUCCESS)
-            player->result = sandbox3d_audio_runtime_pump(player->audio, elapsed);
+        henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, &camera);
+        if (audio == HENKA_SUCCESS)
+            audio = sandbox3d_audio_runtime_pump(player->audio, elapsed);
+        /* The optional physical output has a bounded producer queue and
+         * device recovery. Expected backpressure or device loss may not
+         * terminate or roll back the already advanced Play simulation. */
+        if (audio == HENKA_ERROR_LIMIT || audio == HENKA_ERROR_PLATFORM)
+        {
+            if (!player->audio_error_reported)
+                fprintf(stderr, "Project audio output temporarily unavailable (%s); playback remains bounded and will retry.\n",
+                    henka_result_to_string(audio));
+            player->audio_error_reported = true;
+        }
+        else
+        {
+            player->audio_error_reported = false;
+            /* Unexpected audio contract errors still fail the player. */
+            player->result = audio;
+        }
     }
     if (player->result != HENKA_SUCCESS) henka_engine_request_exit(engine);
     else player->submitted = true;
