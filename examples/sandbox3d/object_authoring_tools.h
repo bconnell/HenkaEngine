@@ -282,7 +282,7 @@ henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point);
 /* A world-space ray locates the nearest exact triangle hit on the committed
- * rest mesh (same triangle fan as native face picking). Brush center is
+ * rest mesh (same tessellation as native face picking). Brush center is
  * replaced by the model-space hit. A miss never changes the weights. */
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed);
@@ -398,6 +398,13 @@ henka_result sandbox3d_authoring_object_recover_quads(
     float minimum_diagonal_ratio,
     float uv_epsilon,
     size_t* out_recovered_pairs);
+/* Borrows validated corners until the next mesh change. */
+henka_result sandbox3d_authoring_object_face_loop(
+    const sandbox3d_authoring_object* object,
+    henka_authoring_face_id face_id,
+    const henka_authoring_vertex_id** out_vertices,
+    size_t* out_count);
+
 /* Copies one active face's authoritative ordered corner loop without
  * inferring order from IDs or screen-space coordinates.  The accessor fails
  * closed when the face is missing, malformed, over the bounded capacity, or

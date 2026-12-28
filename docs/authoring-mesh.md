@@ -40,7 +40,7 @@ The current foundation provides:
 - fail-closed face validation;
 - non-manifold edge rejection;
 - deletion safety;
-- deterministic fan triangulation into caller-owned render buffers;
+- deterministic triangulation using the original fan for convex faces and ear clipping for planar concavities that reverse fan winding into caller-owned render buffers;
 - evaluated normals that honor smooth-face and hard-edge intent;
 - bounded shared topology undo/redo snapshots;
 - versioned transactional mesh-file save/load with failed-load retention.

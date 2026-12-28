@@ -8397,56 +8397,36 @@ static void sandbox3d_draw_authoring_face_fill(
     henka_authoring_face_id face_id,
     henka_vec4 color)
 {
-    henka_authoring_vertex_id corners[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
-    henka_vec2 points[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
-    const henka_authoring_mesh* mesh;
-    size_t corner_count = 0U;
-    size_t corner_index;
-
-    if (state == NULL || authoring == NULL || face_id == HENKA_AUTHORING_INVALID_ID)
-    {
+    if (!state || !authoring || face_id == HENKA_AUTHORING_INVALID_ID) return;
+    const henka_authoring_mesh* mesh = sandbox3d_authoring_object_get_mesh(authoring);
+    const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, face_id);
+    henka_authoring_triangle_corners* triangles = NULL;
+    if (!face || henka_authoring_mesh_face_tessellation(mesh, face_id, &triangles) != HENKA_SUCCESS)
         return;
-    }
-    mesh = sandbox3d_authoring_object_get_mesh(authoring);
-    if (mesh == NULL ||
-        sandbox3d_authoring_object_get_face_ordered_corners(
-            authoring,
-            face_id,
-            corners,
-            sizeof(corners) / sizeof(corners[0]),
-            &corner_count) != HENKA_SUCCESS ||
-        corner_count < 3U ||
-        corner_count > sizeof(points) / sizeof(points[0]))
-    {
-        return;
-    }
-    for (corner_index = 0U; corner_index < corner_count; ++corner_index)
-    {
-        const henka_authoring_vertex* vertex =
-            henka_authoring_mesh_get_vertex(mesh, corners[corner_index]);
-        if (vertex == NULL ||
-            !sandbox3d_project_handle_point(
-                state,
-                viewport,
-                sandbox3d_transform_authoring_point(transform, vertex->position),
-                &points[corner_index]))
-        {
-            return;
-        }
-    }
 
-    /* The UI overlay accepts triangles, but this is only a fill decomposition:
-     * no diagonal is emitted and the authored face boundary remains the only
-     * topology line visible to the user. */
-    for (corner_index = 1U; corner_index + 1U < corner_count; ++corner_index)
+    /* Only the source boundary is outlined. The fill follows the evaluated
+     * surface, including cutouts in concave polygons and large imported faces. */
+    henka_vec2 local[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
+    henka_vec2* points = face->corner_count <= sizeof(local)/sizeof(local[0])
+        ? local : henka_calloc(face->corner_count, sizeof(*points));
+    if (!points) goto cleanup;
+    for (size_t i = 0; i < face->corner_count; ++i)
     {
-        (void)henka_ui_overlay_triangle(
-            state->ui,
-            sandbox3d_viewport_local_to_framebuffer_point(viewport, points[0]),
-            sandbox3d_viewport_local_to_framebuffer_point(viewport, points[corner_index]),
-            sandbox3d_viewport_local_to_framebuffer_point(viewport, points[corner_index + 1U]),
-            color);
+        const henka_authoring_vertex* vertex = henka_authoring_mesh_get_vertex(mesh, face->vertices[i]);
+        if (!vertex || !sandbox3d_project_handle_point(state, viewport,
+                sandbox3d_transform_authoring_point(transform, vertex->position), &points[i]))
+            goto cleanup;
+        points[i] = sandbox3d_viewport_local_to_framebuffer_point(viewport, points[i]);
     }
+    for (size_t i = 0; i < face->corner_count - 2U; ++i)
+    {
+        const henka_authoring_triangle_corners tri = henka_authoring_triangle_at(triangles, i);
+        (void)henka_ui_overlay_triangle(state->ui,
+            points[tri.corner[0]], points[tri.corner[1]], points[tri.corner[2]], color);
+    }
+cleanup:
+    if (points != local) henka_free(points);
+    henka_free(triangles);
 }
 
 static bool sandbox3d_skin_viewport_active(const sandbox3d_state* state);
@@ -9486,14 +9466,13 @@ static void sandbox3d_draw_authoring_component_hover(
     }
     else
     {
-        henka_authoring_vertex_id corners[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
+        const henka_authoring_vertex_id* corners;
         size_t corner_count = 0U;
         size_t corner;
-        if (sandbox3d_authoring_object_get_face_ordered_corners(
+        if (sandbox3d_authoring_object_face_loop(
                 state->authoring_object,
                 (henka_authoring_face_id)component_id,
-                corners,
-                sizeof(corners) / sizeof(corners[0]),
+                &corners,
                 &corner_count) != HENKA_SUCCESS)
         {
             return;
@@ -10052,16 +10031,15 @@ static void sandbox3d_draw_selection_highlight(sandbox3d_state* state, henka_vie
                 }
                 else
                 {
-                    henka_authoring_vertex_id face_vertices[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
+                    const henka_authoring_vertex_id* face_vertices;
                     size_t face_corner_count = 0U;
                     henka_vec2 face_center = (henka_vec2){0.0f, 0.0f};
                     size_t projected_corner_count = 0U;
                     size_t corner;
-                    if (sandbox3d_authoring_object_get_face_ordered_corners(
+                    if (sandbox3d_authoring_object_face_loop(
                             state->authoring_object,
                             (henka_authoring_face_id)component_id,
-                            face_vertices,
-                            sizeof(face_vertices) / sizeof(face_vertices[0]),
+                            &face_vertices,
                             &face_corner_count) != HENKA_SUCCESS)
                     {
                         /* Malformed topology is never replaced by a
@@ -21550,7 +21528,7 @@ static bool sandbox3d_get_selected_authoring_face_bounds(
     const sandbox3d_authoring_object* object;
     const henka_authoring_mesh* mesh;
     henka_authoring_face_id face_id;
-    henka_authoring_vertex_id corners[HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS];
+    const henka_authoring_vertex_id* corners;
     henka_transform transform;
     henka_vec3 minimum = {0.0f, 0.0f, 0.0f};
     henka_vec3 maximum = {0.0f, 0.0f, 0.0f};
@@ -21569,11 +21547,10 @@ static bool sandbox3d_get_selected_authoring_face_bounds(
             state->scene,
             sandbox3d_authoring_object_get_entity(object),
             &transform) != HENKA_SUCCESS ||
-        sandbox3d_authoring_object_get_face_ordered_corners(
+        sandbox3d_authoring_object_face_loop(
             object,
             face_id,
-            corners,
-            sizeof(corners) / sizeof(corners[0]),
+            &corners,
             &corner_count) != HENKA_SUCCESS ||
         corner_count < 3U)
     {
@@ -21813,7 +21790,7 @@ static void sandbox3d_report_automation_face_projection(sandbox3d_state* state)
             unavailable_reason = "face-id-not-in-active-mesh";
         }
         else if (face->vertices == NULL || face->corner_count < 3U ||
-            face->corner_count > HENKA_AUTHORING_MESH_HARD_MAX_FACE_CORNERS)
+            face->corner_count > henka_authoring_mesh_get_desc(mesh).max_face_corners)
         {
             unavailable_reason = "invalid-face-geometry";
         }

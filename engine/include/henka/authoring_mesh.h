@@ -262,7 +262,26 @@ henka_result henka_authoring_mesh_recover_quads(
     float uv_epsilon,
     size_t* out_merged_pairs);
 
-/* Converts polygons to deterministic fan triangles and computes normals from
+/* Original corner offsets preserve face IDs and per-corner UVs. A successful
+ * NULL result denotes the allocation-free fan. Otherwise the caller owns
+ * corner_count - 2 triples and releases them with henka_free. */
+typedef struct henka_authoring_triangle_corners
+{
+    size_t corner[3];
+} henka_authoring_triangle_corners;
+
+henka_result henka_authoring_mesh_face_tessellation(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id,
+    henka_authoring_triangle_corners** out);
+
+static inline henka_authoring_triangle_corners henka_authoring_triangle_at(
+    const henka_authoring_triangle_corners* triangles, size_t index)
+{
+    const henka_authoring_triangle_corners fan = {{0U, index + 1U, index + 2U}};
+    return triangles ? triangles[index] : fan;
+}
+
+/* Converts polygons to deterministic triangles and computes normals from
  * winding plus smooth-face and hard-edge intent. Output buffers are borrowed.
  * Counts are cleared before validation and remain zero on failure. */
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data);

@@ -3065,6 +3065,73 @@ static bool authoring_face_has_hard_edge_at_vertex(
     return false;
 }
 
+henka_result henka_authoring_mesh_face_tessellation(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id,
+    henka_authoring_triangle_corners** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = NULL;
+    const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, id);
+    if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (face->corner_count == 3U) return HENKA_SUCCESS;
+    /* Retain the historical diagonal for convex and warped surfaces. Only
+     * change a planar fan when one of its triangles reverses winding. */
+    const henka_authoring_vertex* first = authoring_vertex_const(mesh, face->vertices[0]);
+    if (!first) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec3 origin = first->position;
+    henka_vec3 prior = {0};
+    henka_vec3 reference = {0};
+    bool reversed = false;
+    for (size_t i = 1U; i < face->corner_count; ++i)
+    {
+        const henka_authoring_vertex* v = authoring_vertex_const(mesh, face->vertices[i]);
+        if (!v) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_vec3 delta = henka_vec3_subtract(v->position, origin);
+        const henka_vec3 area = henka_vec3_cross(prior, delta);
+        if (henka_vec3_dot(area, reference) < 0.0f) reversed = true;
+        if (henka_vec3_dot(area, area) > 0.0f) reference = area;
+        prior = delta;
+    }
+    if (!reversed) return HENKA_SUCCESS;
+
+    double normal[3];
+    if (!henka_authoring_mesh_face_normal_area_internal(mesh, face, normal))
+        return HENKA_SUCCESS;
+    for (size_t i = 1U; i < face->corner_count; ++i)
+    {
+        const henka_vec3 delta = henka_vec3_subtract(
+            authoring_vertex_const(mesh, face->vertices[i])->position, origin);
+        const double offset = normal[0]*delta.x + normal[1]*delta.y + normal[2]*delta.z;
+        if (fabs(offset) > 1e-4) return HENKA_SUCCESS;
+    }
+
+    henka_authoring_vertex_id (*triangles)[3] = NULL;
+    henka_vec2 (*uvs)[3] = NULL;
+    henka_result result = henka_authoring_face_triangles_internal(mesh, face, &triangles, &uvs);
+    if (result != HENKA_SUCCESS) return result;
+    henka_authoring_triangle_corners* spans = henka_calloc(face->corner_count - 2U, sizeof(*spans));
+    if (!spans) result = HENKA_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; result == HENKA_SUCCESS && i < face->corner_count - 2U; ++i)
+    {
+        for (size_t j = 0; j < 3U; ++j)
+        {
+            size_t k = 0;
+            while (k < face->corner_count && face->vertices[k] != triangles[i][j]) ++k;
+            if (k == face->corner_count)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                break;
+            }
+            spans[i].corner[j] = k;
+        }
+    }
+    henka_free(triangles);
+    henka_free(uvs);
+    if (result == HENKA_SUCCESS) *out = spans;
+    else henka_free(spans);
+    return result;
+}
+
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data)
 {
     henka_vec3* face_normals = NULL;
@@ -3182,6 +3249,13 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
             continue;
         }
         face_normals[face_index] = authoring_face_normal(mesh, face);
+        if (face->corner_count > 3U)
+        {
+            henka_vec3 winding;
+            if (henka_authoring_mesh_get_face_normal(mesh, face->id, &winding) == HENKA_SUCCESS &&
+                henka_vec3_dot(winding, face_normals[face_index]) < 0.0f)
+                face_normals[face_index] = winding;
+        }
         if (henka_vec3_length(face_normals[face_index]) <= 0.00001f)
         {
             result = HENKA_ERROR_NUMERIC_RANGE;
@@ -3289,12 +3363,16 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
             out_data->vertices[output_vertex].tangent = (henka_vec4){1.0f, 0.0f, 0.0f, 1.0f};
             ++output_vertex;
         }
-        for (corner = 1U; corner + 1U < face->corner_count; ++corner)
+        henka_authoring_triangle_corners* triangles = NULL;
+        result = henka_authoring_mesh_face_tessellation(mesh, face->id, &triangles);
+        if (result != HENKA_SUCCESS) goto cleanup;
+        for (corner = 0; corner < face->corner_count - 2U; ++corner)
         {
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count);
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + corner);
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + corner + 1U);
+            const henka_authoring_triangle_corners tri = henka_authoring_triangle_at(triangles, corner);
+            for (size_t k = 0; k < 3U; ++k)
+                out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + tri.corner[k]);
         }
+        henka_free(triangles);
     }
     out_data->vertex_count = required_vertices;
     out_data->index_count = required_indices;

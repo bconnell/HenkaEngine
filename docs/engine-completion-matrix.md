@@ -595,3 +595,27 @@ still reject invalid selections. A separate regression showed the Normal
 handle pointing against reflected face winding. The selection and gizmo paths
 now share the cofactor transform. Positive, single and double reflection
 cases passed the focused sanitizer test. Windows revalidation remains open.
+
+### Surface selection and polygon evaluation follow-up
+
+Parent tree b3764c136cac811b3a8afe38176b08c7548e60e1 passed hosted sanitizer
+in run 52192421806. That evidence excludes the changes below.
+
+* Reproduced projected brush hits through a foreground mesh and a false
+  surface across a cutout. Brush depth now uses the eligible scene mesh
+  test. Evaluation, overlays, box sampling and ray UVs share corner indices.
+  The notched panel has area 10, six positive triangles and no hit inside
+  the opening. Allocation failure leaves UV output and selection unchanged.
+* Reproduced failure to move a face with three leading collinear corners
+  and failure to frame a 48 sided cap. Normal movement uses polygon winding.
+  Hover, selected outline and bounds borrow the validated source loop.
+  Both caps retain all corners. The small output buffer case still fails.
+* Strict GCC syntax and six focused ASan/UBSan cases passed with zero live
+  Henka allocations. Separate bounds and keyboard harnesses passed using
+  editor code with graphics stubs. Eleven optimized native suites passed.
+  One 12,288 triangle sample took 34.606 ms for retopology and 23.288 ms
+  for sculpt. This measures CPU operations, not interactive frame times.
+
+Open checks include Windows integration, physical pointer and DPI behavior,
+view dependent visibility for animated and alpha masked blockers, warped
+polygon policy, and visual review of the saved store and standalone player.

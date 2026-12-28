@@ -267,8 +267,33 @@ henka_result sandbox3d_modeling_selection_apply_scene(
         if (id_result != HENKA_SUCCESS ||
             !sandbox3d_modeling_selection_component_sample(
                 camera, transform, mesh, mode, id,
-                &world_position, &front_facing) ||
-            !sandbox3d_modeling_selection_project(
+                &world_position, &front_facing)) continue;
+        if (mode == SANDBOX3D_AUTHORING_SELECTION_FACE && front_facing)
+        {
+            henka_authoring_triangle_corners* triangles = NULL;
+            const henka_result tess = henka_authoring_mesh_face_tessellation(mesh, id, &triangles);
+            if (tess != HENKA_SUCCESS)
+            {
+                result = tess;
+                goto cleanup;
+            }
+            if (triangles)
+            {
+                /* The average corner can lie in a cutout. A triangle centroid
+                 * is strictly inside the clipped source polygon. */
+                const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, id);
+                henka_vec3 interior = {0};
+                for (size_t k = 0; k < 3U; ++k)
+                {
+                    const henka_authoring_vertex* v = henka_authoring_mesh_get_vertex(
+                        mesh, face->vertices[triangles[0].corner[k]]);
+                    interior = henka_vec3_add(interior, henka_vec3_scale(v->position, 1.0f/3.0f));
+                }
+                henka_free(triangles);
+                world_position = sandbox3d_modeling_selection_transform_point(transform, interior);
+            }
+        }
+        if (!sandbox3d_modeling_selection_project(
                 camera, viewport, world_position,
                 &candidates[candidate_count].screen_position,
                 &candidates[candidate_count].depth))
@@ -280,13 +305,19 @@ henka_result sandbox3d_modeling_selection_apply_scene(
             point.y < rect.minimum_y || point.y > rect.maximum_y) continue;
         candidates[candidate_count].component_id = id;
         candidates[candidate_count].front_facing = front_facing;
-        candidates[candidate_count].visible = xray_enabled || (
-            henka_camera_screen_point_to_ray(
-                camera, viewport.width, viewport.height,
-                candidates[candidate_count].screen_position, &ray) == HENKA_SUCCESS &&
-            sandbox3d_authoring_object_find_component(
-                object, ray, 1000000.0f, &visible_id) == HENKA_SUCCESS &&
-            visible_id == id);
+        candidates[candidate_count].visible = xray_enabled;
+        if (!xray_enabled && henka_camera_screen_point_to_ray(
+                camera, viewport.width, viewport.height, point, &ray) == HENKA_SUCCESS)
+        {
+            const henka_result pick = sandbox3d_authoring_object_find_component(
+                object, ray, 1000000.0f, &visible_id);
+            if (pick != HENKA_SUCCESS && pick != HENKA_ERROR_UNKNOWN)
+            {
+                result = pick;
+                goto cleanup;
+            }
+            candidates[candidate_count].visible = pick == HENKA_SUCCESS && visible_id == id;
+        }
         ++candidate_count;
     }
     result = sandbox3d_modeling_selection_build_result(
