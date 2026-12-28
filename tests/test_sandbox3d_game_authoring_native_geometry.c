@@ -490,6 +490,7 @@ static void test_native_play_animation(henka_engine* engine,const char* parent)
     assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS &&
         slot==1U && phase==0U && playing);
     assert(sandbox3d_game_authoring_tick_play(coordinator)!=HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_advance_play(coordinator,1.0)==HENKA_ERROR_INVALID_ARGUMENT);
     for (size_t i=0U;i<30U;++i) assert(sandbox3d_game_authoring_step_play(coordinator)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS && phase==500U && playing);
     assert(fixture_render_capture(engine,play,captures[1])==HENKA_SUCCESS);
@@ -507,6 +508,20 @@ static void test_native_play_animation(henka_engine* engine,const char* parent)
         assert(henka_scene_get_entity_mesh(authored,entities[i],&actual)==HENKA_SUCCESS && actual==rest[i]);
         assert(henka_scene_get_entity_mesh(play,entities[i],&runtime[i])==HENKA_SUCCESS && runtime[i]!=rest[i]);
     }
+    assert(sandbox3d_game_authoring_advance_play(coordinator,-1.0)==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(sandbox3d_game_authoring_advance_play(coordinator,NAN)==HENKA_ERROR_INVALID_ARGUMENT);
+    const unsigned rates[] = {30U,60U,144U};
+    for (size_t rate=0; rate<3; ++rate)
+    {
+        for (unsigned frame=0; frame<rates[rate]/2U; ++frame)
+            assert(sandbox3d_game_authoring_advance_play(coordinator,1.0/rates[rate])==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS);
+        assert(phase==(rate==1 ? 0U : 500U) && playing);
+    }
+    assert(sandbox3d_game_authoring_advance_play(coordinator,0.5)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_advance_play(coordinator,0.0)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS);
+    assert(phase==0U && playing);
     assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],1U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
     assert(henka_scene_get_entity_mesh(play,entities[0],&runtime[0])==HENKA_SUCCESS);
     henka_memory_test_fail_after(0U);

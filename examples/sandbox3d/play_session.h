@@ -13,6 +13,8 @@
 #include <henka/script.h>
 #include <henka/script_source.h>
 
+#define SANDBOX3D_PLAY_TICKS_PER_SECOND 60U
+
 typedef struct sandbox3d_play_session sandbox3d_play_session;
 typedef bool (*sandbox3d_play_input_query)(
     void* user_data,

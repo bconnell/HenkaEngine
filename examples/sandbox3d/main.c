@@ -6413,7 +6413,7 @@ static bool sandbox3d_query_game_authoring_input(
     uint32_t action_id);
 static void sandbox3d_update_game_authoring(
     henka_engine* engine,
-    sandbox3d_state* state);
+    sandbox3d_state* state, double delta_seconds);
 static bool sandbox3d_commit_game_authoring_object(
     sandbox3d_state* state,
     henka_entity entity,
@@ -14182,7 +14182,7 @@ static bool sandbox3d_query_game_authoring_input(
 
 static void sandbox3d_update_game_authoring(
     henka_engine* engine,
-    sandbox3d_state* state)
+    sandbox3d_state* state, double delta_seconds)
 {
     henka_scene* desired_scene;
 
@@ -14230,7 +14230,7 @@ static void sandbox3d_update_game_authoring(
             return;
         }
     }
-    if (sandbox3d_game_authoring_tick_play(state->game_authoring) != HENKA_SUCCESS)
+    if (sandbox3d_game_authoring_advance_play(state->game_authoring, delta_seconds) != HENKA_SUCCESS)
     {
         sandbox3d_set_status(
             state,
@@ -43683,7 +43683,7 @@ details_groups_complete:
     sandbox3d_observe_modeling(state);
     if (stop_play_requested)
     {
-        sandbox3d_update_game_authoring(engine, state);
+        sandbox3d_update_game_authoring(engine, state, 0.0);
         printf(
             "Game authoring play stopped: state=%d.\n",
             (int)sandbox3d_game_authoring_get_play_state(state->game_authoring));
@@ -51124,7 +51124,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     /* Stop destroys the runtime scene during UI dispatch.  Reconcile the
      * engine-owned scene before any frame work can dereference the previous
      * runtime pointer (environment, terrain, input, or physics). */
-    sandbox3d_update_game_authoring(engine, state);
+    sandbox3d_update_game_authoring(engine, state, delta_seconds);
     if (state != NULL && state->audio_runtime != NULL &&
         sandbox3d_audio_runtime_is_output_available(state->audio_runtime))
     {

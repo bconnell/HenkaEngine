@@ -619,3 +619,14 @@ in run 52192421806. That evidence excludes the changes below.
 Open checks include Windows integration, physical pointer and DPI behavior,
 view dependent visibility for animated and alpha masked blockers, warped
 polygon policy, and visual review of the saved store and standalone player.
+
+### Elapsed Play time
+
+An isolated editor dispatch with a counting tick callback produced 30, 60
+and 144 ticks over one second at those display rates. The fixed step now
+accumulates elapsed time and shares its rate with native rigs. A wider
+sweep caught floating point drift at 49 Hz. After compensation, all 997
+integer rates from 4 through 1000 Hz produced 60 ticks in the same harness.
+The physics admission window bounds each update and retains remaining
+time. Strict GCC syntax passed. Actual rendered rig checks for 30, 60 and
+144 Hz, pause, invalid time and retained stall time await Windows execution.

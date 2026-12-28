@@ -455,6 +455,9 @@ henka_result sandbox3d_game_authoring_play_native_clip(
 henka_result sandbox3d_game_authoring_get_native_clip_state(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
     size_t* out_slot,uint64_t* out_phase,bool* out_playing);
+/* Elapsed wall time while running. Explicit stepping remains one tick. */
+henka_result sandbox3d_game_authoring_advance_play(
+    sandbox3d_game_authoring* authoring, double delta_seconds);
 henka_result sandbox3d_game_authoring_tick_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_step_play(

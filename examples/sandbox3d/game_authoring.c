@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -79,6 +80,8 @@ struct sandbox3d_game_authoring
     henka_scene* play_scene;
     sandbox3d_scene_document_bridge* play_bridge;
     sandbox3d_play_session* play_session;
+    double pending_ticks;
+    double tick_compensation;
     sandbox3d_native_play_animation* native_play;
     henka_scene_geometry_change* native_play_changes;
     size_t native_play_count,native_play_capacity;
@@ -207,8 +210,8 @@ static henka_result sandbox3d_native_play_prepare_tick(sandbox3d_game_authoring*
     /* Skeletal clip ticks are milliseconds. Carry the exact 1000/60 fraction
      * across fixed simulation ticks, never use wall-clock/frame duration. */
     const uint32_t numerator=authoring->native_play_remainder+HENKA_SKELETAL_TICKS_PER_SECOND;
-    const uint32_t ticks=numerator/60U;
-    *count=0U;*remainder=numerator%60U;
+    const uint32_t ticks=numerator/SANDBOX3D_PLAY_TICKS_PER_SECOND;
+    *count=0U;*remainder=numerator%SANDBOX3D_PLAY_TICKS_PER_SECOND;
     for (size_t i=0U;i<authoring->native_play_count;++i)
     {
         sandbox3d_native_play_animation* entry=&authoring->native_play[i];
@@ -7236,6 +7239,8 @@ henka_result sandbox3d_game_authoring_start_play(
     henka_script_state_store_destroy(authoring->play_script_state_store);
     authoring->play_script_state_store = play_script_state_store;
     authoring->play_session = play_session;
+    authoring->pending_ticks = 0.0;
+    authoring->tick_compensation = 0.0;
     return HENKA_SUCCESS;
 }
 
@@ -7445,6 +7450,37 @@ static henka_result sandbox3d_game_authoring_tick_native_play(
         sandbox3d_play_session_pause_for_failure(authoring->play_session,r);
     }
     return r;
+}
+
+henka_result sandbox3d_game_authoring_advance_play(
+    sandbox3d_game_authoring* authoring, double delta_seconds)
+{
+    if (!authoring || !isfinite(delta_seconds) || delta_seconds < 0.0 ||
+        sandbox3d_game_authoring_get_play_state(authoring) != SANDBOX3D_PLAY_SESSION_RUNNING)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    const double increment = delta_seconds * SANDBOX3D_PLAY_TICKS_PER_SECOND - authoring->tick_compensation;
+    double pending = authoring->pending_ticks + increment;
+    if (!isfinite(pending) || pending >= 1.0 / DBL_EPSILON)
+        return HENKA_ERROR_NUMERIC_RANGE;
+
+    authoring->tick_compensation = (pending - authoring->pending_ticks) - increment;
+
+    /* Match the physics frame admission window. Retain excess work across
+     * frames so a stall never skips simulation or rig poses. */
+    const unsigned budget = SANDBOX3D_PLAY_TICKS_PER_SECOND / 4U;
+    for (unsigned i = 0; i < budget && pending >= 1.0 - SANDBOX3D_PLAY_TICKS_PER_SECOND * DBL_EPSILON; ++i)
+    {
+        const henka_result result = sandbox3d_game_authoring_tick_play(authoring);
+        if (result != HENKA_SUCCESS)
+        {
+            authoring->pending_ticks = pending;
+            return result;
+        }
+        pending = fmax(0.0, pending - 1.0);
+    }
+    authoring->pending_ticks = pending;
+    return HENKA_SUCCESS;
 }
 
 henka_result sandbox3d_game_authoring_tick_play(sandbox3d_game_authoring* authoring)
