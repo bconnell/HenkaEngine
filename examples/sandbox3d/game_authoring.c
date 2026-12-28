@@ -8132,7 +8132,11 @@ void sandbox3d_game_authoring_destroy_dialogue_bindings(
     sandbox3d_game_dialogue_binding* bindings,size_t count)
 {
     if (!bindings) return;
-    for (size_t i=0U;i<count;++i) henka_dialogue_destroy(bindings[i].dialogue);
+    for (size_t i=0U;i<count;++i)
+    {
+        henka_dialogue_destroy(bindings[i].dialogue);
+        henka_free(bindings[i].choice_gate_context);
+    }
     henka_free(bindings);
 }
 

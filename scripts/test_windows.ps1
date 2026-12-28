@@ -16,13 +16,16 @@ param(
     [ValidateRange(60, 3600)]
     [int]$CommandTimeoutSeconds = 1200,
 
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+
+    [switch]$RequireExactPreparedBuild
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_prepared_validation.ps1")
 
 $totalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $configureSeconds = 0.0
@@ -40,7 +43,16 @@ $ctest = Get-HenkaCTestPath -CMakePath $cmake
 $provenanceScript = Join-Path $PSScriptRoot "write_build_provenance.ps1"
 $commandTimeoutMilliseconds = $CommandTimeoutSeconds * 1000
 
+if ($RequireExactPreparedBuild -and (!$SkipBuild -or
+    ![string]::IsNullOrWhiteSpace($TestFilter) -or ![string]::IsNullOrWhiteSpace($BuildTarget))) {
+    throw "Exact prepared CI mode requires SkipBuild and the complete unfiltered test inventory."
+}
 if ($SkipBuild) {
+    $prepared = $null
+    if ($RequireExactPreparedBuild) {
+        $prepared = Get-HenkaPreparedValidationSnapshot -RepoRoot $repoRoot -BuildRoot $buildRoot -Configuration $Configuration
+        Write-Host "Prepared exact CI inventory: $($prepared.TestCount) registered tests."
+    }
     Assert-HenkaCTestFilterMatchesRegisteredTests `
         -BuildRoot $buildRoot `
         -TestFilter $TestFilter `
@@ -53,6 +65,7 @@ if ($SkipBuild) {
     if (-not [string]::IsNullOrWhiteSpace($TestFilter)) {
         $ctestArguments += @("-R", $TestFilter)
     }
+    if ($RequireExactPreparedBuild) { $ctestArguments += "--no-tests=error" }
     Write-Host "Build: skipped; executing tests against the already-proven candidate outputs"
     Write-Host "ctest: $ctest"
     Invoke-HenkaNative `
@@ -61,6 +74,29 @@ if ($SkipBuild) {
         -WorkingDirectory $repoRoot `
         -Label "Run Henka Engine tests without rebuild" `
         -TimeoutMilliseconds $commandTimeoutMilliseconds
+    if ($RequireExactPreparedBuild) {
+        $after = Get-HenkaPreparedValidationSnapshot -RepoRoot $repoRoot -BuildRoot $buildRoot -Configuration $Configuration
+        if ($after.Identity -cne $prepared.Identity) {
+            throw "Prepared source, executable or complete CTest inventory changed during validation."
+        }
+        $lastLog = Join-Path $buildRoot 'Testing\Temporary\LastTest.log'
+        if (Test-Path -LiteralPath $lastLog -PathType Leaf) {
+            Select-String -LiteralPath $lastLog -Pattern '^HENKA_MODEL_SAMPLE [a-z0-9_=. ]+$' |
+                ForEach-Object { Write-Host $_.Line }
+        }
+        # Re-record current runtime DLL inventory for subsequent packaging,
+        # retaining the original exact source/executable attestation.
+        $artifact = Get-HenkaBuildArtifact -BuildRoot $buildRoot -Configuration $Configuration
+        $buildStateLock = Enter-HenkaBuildStateLock
+        try {
+            Invoke-HenkaNative -FilePath "powershell.exe" -Arguments @(
+                "-NoProfile","-File",$provenanceScript,"-RepoRoot",$repoRoot,
+                "-BuildRoot",$buildRoot,"-Configuration",$Configuration,
+                "-ExecutablePath",$artifact.Path,"-CMakePath",$cmake) `
+                -WorkingDirectory $repoRoot -Label "Record validated build provenance" -TimeoutMilliseconds $commandTimeoutMilliseconds
+        } finally { Exit-HenkaBuildStateLock -Lock $buildStateLock }
+        Write-Host "Prepared exact CI inventory and source unchanged after all tests."
+    }
     exit 0
 }
 

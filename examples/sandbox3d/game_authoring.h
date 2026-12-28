@@ -509,6 +509,7 @@ typedef struct sandbox3d_game_dialogue_binding
     henka_dialogue* dialogue;
     uint64_t delivered_revision;
     bool automatic_only;
+    void* choice_gate_context; /* native host-owned context, retired after graph */
 } sandbox3d_game_dialogue_binding;
 henka_result sandbox3d_game_authoring_load_dialogue_bindings(
     const sandbox3d_game_authoring* authoring,

@@ -16,6 +16,34 @@ typedef struct sandbox3d_project_hud_field
     henka_script_state_value_type type;
     char *label,*missing,*when_true,*when_false;
 } sandbox3d_project_hud_field;
+typedef enum sandbox3d_choice_comparison
+{
+    SANDBOX3D_CHOICE_COMPARE_NONE=0,
+    SANDBOX3D_CHOICE_EQ,SANDBOX3D_CHOICE_NE,SANDBOX3D_CHOICE_LT,
+    SANDBOX3D_CHOICE_LE,SANDBOX3D_CHOICE_GT,SANDBOX3D_CHOICE_GE
+} sandbox3d_choice_comparison;
+typedef struct sandbox3d_choice_bool_term { uint32_t key; bool expected; } sandbox3d_choice_bool_term;
+typedef struct sandbox3d_choice_i32_term
+{
+    uint32_t key;
+    sandbox3d_choice_comparison comparison;
+    int32_t literal;
+} sandbox3d_choice_i32_term;
+typedef struct sandbox3d_choice_sum_term { uint32_t key; int32_t cost; } sandbox3d_choice_sum_term;
+typedef struct sandbox3d_dialogue_choice_rule
+{
+    henka_scene_document_id target,behavior;
+    henka_dialogue_id graph,node,choice;
+    sandbox3d_choice_bool_term* bool_terms;
+    sandbox3d_choice_i32_term* int_terms;
+    sandbox3d_choice_sum_term* sum_terms;
+    size_t bool_count,int_count,sum_count,threshold;
+    sandbox3d_choice_comparison sum_comparison;
+    bool fixed_budget;
+    int32_t budget;
+    uint32_t budget_key;
+} sandbox3d_dialogue_choice_rule;
+
 typedef struct sandbox3d_runtime_scene
 {
     char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
@@ -30,6 +58,8 @@ typedef struct sandbox3d_runtime_scene
     char automatic_dialogue_graph[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     henka_automatic_dialogue_trigger automatic_dialogue;
     uint32_t* automatic_dialogue_keys;
+    sandbox3d_dialogue_choice_rule* choice_rules;
+    size_t choice_rule_count;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route
@@ -61,5 +91,13 @@ const sandbox3d_runtime_scene* sandbox3d_project_routes_find_scene(const sandbox
     const char* canonical_path);
 const sandbox3d_runtime_route* sandbox3d_project_routes_find_exit(const sandbox3d_project_routes* routes,
     const sandbox3d_runtime_scene* source,henka_scene_document_id exit_id);
+
+/* Same authored runtime scope and live project State used by the player.
+ * No matching declaration preserves ordinary availability. */
+bool sandbox3d_project_scene_has_choice_rules(const sandbox3d_runtime_scene* scene,
+    henka_scene_document_id target);
+henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_scene* scene,
+    const henka_script_state_store* project_state,henka_scene_document_id target,
+    henka_dialogue_id graph,henka_dialogue_id node,henka_dialogue_id choice,bool* available);
 
 #endif

@@ -619,10 +619,160 @@ static void compact_visual_capture(const char* output)
     }
 }
 
+typedef struct choice_visibility { unsigned mask;bool error; } choice_visibility;
+static henka_result visibility_gate(void* data,henka_dialogue_id graph_id,henka_dialogue_id node,
+    henka_dialogue_id choice,bool* available)
+{
+    const choice_visibility* state=data;
+    assert(graph_id==22U && node==1U && (choice==1U || choice==2U));
+    *available=(state->mask&(1U<<(unsigned)(choice-1U)))!=0U;
+    return state->error?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
+}
+static henka_dialogue_event draw_choice_fault(henka_ui_context* ui,henka_ui_dialogue* widget,
+    henka_dialogue* dialogue,henka_ui_rect rect,henka_ui_frame_desc input,henka_result expected)
+{
+    henka_dialogue_event event;
+    assert(henka_ui_begin_frame(ui,&input)==HENKA_SUCCESS);
+    assert(henka_ui_dialogue_draw(ui,widget,dialogue,rect,false,&event)==expected);
+    assert(henka_ui_end_frame(ui)==HENKA_SUCCESS);
+    return event;
+}
+static void test_conditioned_choices(void)
+{
+    const henka_dialogue_choice choices[]={{1U,"First",0U},{2U,"Second",0U}};
+    const henka_dialogue_node node={1U,"Guide","Choose",choices,2U};
+    const henka_dialogue_graph gate_graph={22U,1U,&node,1U};
+    henka_ui_font_resource* font=NULL;henka_ui_font_raster_profile* profile=NULL;
+    make_font(&font,&profile);
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        henka_dialogue* dialogue=NULL;henka_ui_context* ui=NULL;
+        henka_dialogue_event event;henka_ui_dialogue widget={0};
+        choice_visibility state={1U,false};
+        const henka_ui_rect rect={20,20,340,300};
+        assert(henka_dialogue_create(&gate_graph,&dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_set_choice_gate(dialogue,visibility_gate,&state)==HENKA_SUCCESS);
+        assert(henka_ui_create(&ui)==HENKA_SUCCESS);henka_ui_set_visible(ui,true);
+        assert(henka_ui_context_set_font_profile(ui,profile,scale)==HENKA_SUCCESS);
+        assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+        henka_ui_frame_desc f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(ui->navigation_id_count==2U && strstr(ui->navigation_ids[0],":choice:1"));
+        const uint64_t epoch=widget.scope_epoch;
+        henka_vec2 point=first_choice_center(ui,rect);
+        f.mouse_position=(henka_vec2){point.x*(float)scale/100.0f,point.y*(float)scale/100.0f};
+        f.mouse_left_pressed=true;f.mouse_left_down=true;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        state.mask=2U; /* same count, different underlying stable ID */
+        f.mouse_left_pressed=false;f.mouse_left_down=false;f.mouse_left_released=true;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(widget.scope_epoch>epoch && ui->navigation_id_count==2U && strstr(ui->navigation_ids[0],":choice:2"));
+        f.mouse_left_released=false;f.navigation_down_pressed=true;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        state.mask=1U;f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_enter_pressed=false;f.navigation_down_pressed=true;f.mouse_position=(henka_vec2){0,0};
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        event=draw(ui,&widget,dialogue,rect,f,false);
+        assert(event.kind==HENKA_DIALOGUE_EVENT_ENDED && event.choice_id==1U);
+        assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+        state.mask=0U;f.navigation_enter_pressed=false;
+        assert(draw(ui,&widget,dialogue,rect,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(ui->navigation_id_count==1U && strstr(ui->navigation_ids[0],":cancel:"));
+        state.error=true;
+        assert(draw_choice_fault(ui,&widget,dialogue,rect,f,HENKA_ERROR_INVALID_STATE).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(ui->navigation_id_count==1U && strstr(ui->navigation_ids[0],":cancel:"));
+        f.navigation_down_pressed=true;
+        assert(draw_choice_fault(ui,&widget,dialogue,rect,f,HENKA_ERROR_INVALID_STATE).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        assert(draw_choice_fault(ui,&widget,dialogue,rect,f,HENKA_SUCCESS).kind==HENKA_DIALOGUE_EVENT_CANCELLED);
+        henka_ui_dialogue_reset(&widget,ui);henka_ui_destroy(ui);henka_dialogue_destroy(dialogue);
+    }
+    henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+}
+
+typedef struct conditioned_visual
+{
+    henka_ui_context* ui;
+    henka_dialogue* dialogue;
+    henka_ui_dialogue widget;
+    choice_visibility visibility;
+    henka_vec2 center;
+    const char* output;
+    uint16_t scale;
+    unsigned frame_index;
+} conditioned_visual;
+
+static void conditioned_visual_update(henka_engine* engine,double delta,void* data)
+{
+    conditioned_visual* v=data;(void)delta;
+    const float scale=(float)v->scale/100.0f;
+    const henka_ui_rect rect={180.0f/scale,100.0f/scale,920.0f/scale,520.0f/scale};
+    henka_ui_frame_desc input=frame();input.framebuffer_width=1280;input.framebuffer_height=720;
+    const unsigned step=v->frame_index++;
+    if(step==2U)v->visibility.mask=2U;
+    if(step>0U)
+    {
+        input.mouse_position=(henka_vec2){v->center.x*scale,v->center.y*scale};
+        input.mouse_left_pressed=step==1U || step==3U;input.mouse_left_down=input.mouse_left_pressed;
+        input.mouse_left_released=step==2U || step==4U;
+    }
+    const henka_dialogue_event event=draw(v->ui,&v->widget,v->dialogue,rect,input,false);
+    if(step==0U || step==2U)
+    {
+        char path[512];
+        assert(snprintf(path,sizeof(path),"%s/conditioned-%u-%s.bmp",v->output,(unsigned)v->scale,
+            step==0U?"first":"second")>0);
+        assert(henka_engine_request_frame_capture(engine,path)==HENKA_SUCCESS);
+        v->center=first_choice_center(v->ui,rect);
+    }
+    if(step<4U)assert(event.kind==HENKA_DIALOGUE_EVENT_NONE);
+    else
+    {
+        assert(event.kind==HENKA_DIALOGUE_EVENT_ENDED && event.choice_id==2U);
+        henka_engine_request_exit(engine);
+    }
+}
+static void conditioned_visual_capture(const char* output)
+{
+    const henka_dialogue_choice choices[]={{1U,"Before state change",0U},{2U,"After state change",0U}};
+    const henka_dialogue_node node={1U,"Guide","Choose an available option.",choices,2U};
+    const henka_dialogue_graph conditioned_graph={22U,1U,&node,1U};
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        henka_ui_font_resource* font=NULL;henka_ui_font_raster_profile* profile=NULL;
+        make_font(&font,&profile);
+        conditioned_visual v={0};v.scale=scale;v.output=output;v.visibility.mask=1U;
+        henka_engine* engine=NULL;henka_engine_config config={0};
+        henka_dialogue_event event;henka_engine_ui_font_resource_update* update=NULL;
+        config.application_name="Native conditioned dialogue visual acceptance";
+        config.window_width=1280;config.window_height=720;config.window_start_hidden=true;
+        config.asset_base_path=".";config.user_data_base_path=output;
+        config.on_update=conditioned_visual_update;config.user_data=&v;
+        assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+        assert(henka_ui_create(&v.ui)==HENKA_SUCCESS);henka_ui_set_visible(v.ui,true);
+        assert(henka_ui_set_theme(v.ui,HENKA_UI_THEME_DARK)==HENKA_SUCCESS);
+        assert(henka_engine_set_ui_context(engine,v.ui)==HENKA_SUCCESS);
+        const henka_ui_font_context_scale_binding binding={v.ui,profile};
+        assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
+        henka_engine_ui_font_resource_update_publish(engine,update);
+        assert(henka_dialogue_create(&conditioned_graph,&v.dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_set_choice_gate(v.dialogue,visibility_gate,&v.visibility)==HENKA_SUCCESS);
+        assert(henka_dialogue_start(v.dialogue,&event)==HENKA_SUCCESS);
+        assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frame_index==5U);
+        assert(henka_engine_set_ui_context(engine,NULL)==HENKA_SUCCESS);
+        henka_ui_dialogue_reset(&v.widget,v.ui);henka_ui_destroy(v.ui);henka_dialogue_destroy(v.dialogue);
+        henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+        henka_engine_destroy(engine);
+    }
+}
+
 int main(int argc,char** argv)
 {
     const size_t baseline=henka_memory_get_allocation_count();
     test_keyboard_pointer_and_revision();
+    test_conditioned_choices();
     test_pagination_bounds_and_failure();
     test_simultaneous_activation();
     test_allocation_failure();
@@ -634,6 +784,7 @@ int main(int argc,char** argv)
         visual_capture(argv[2]);
         compact_visual_capture(argv[2]);
     }
+    else if(argc==3 && strcmp(argv[1],"--visual-conditioned")==0)conditioned_visual_capture(argv[2]);
     else assert(argc==1);
     assert(henka_memory_get_allocation_count()==baseline);
     puts("native dialogue widget tests passed");

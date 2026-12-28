@@ -19,6 +19,11 @@ typedef struct henka_ui_dialogue
     uint16_t layout_app_scale;
     bool active;
     bool layout_ready;
+    /* Transient presentation-only projection of the current node's eligible
+     * choice indices; freed by Reset. No graph or State values are copied. */
+    size_t* eligible_indices;
+    size_t eligible_capacity,eligible_count;
+    bool eligible_snapshot_valid,eligible_error;
 } henka_ui_dialogue;
 
 /* The host checks this BEFORE gameplay input dispatch, even if the widget

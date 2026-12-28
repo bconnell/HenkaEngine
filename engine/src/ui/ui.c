@@ -4507,6 +4507,8 @@ typedef struct henka_ui_dialogue_layout
     size_t speaker_lines;
     size_t body_lines;
     size_t row_count;
+    const size_t* choice_indices;
+    size_t choice_count;
     float line_height;
     float header_advance;
     float button_height;
@@ -4535,6 +4537,10 @@ void henka_ui_dialogue_reset(henka_ui_dialogue* widget, henka_ui_context* contex
     widget->first_item = 0U;
     widget->active = false;
     widget->layout_ready = false;
+    henka_free(widget->eligible_indices);
+    widget->eligible_indices=NULL;
+    widget->eligible_count=widget->eligible_capacity=0U;
+    widget->eligible_snapshot_valid=false;widget->eligible_error=false;
     /* Preserve the epoch, so a same-instance replacement cannot regain old
      * pointer ownership merely by reusing graph/revision IDs. */
     if (context != NULL)
@@ -4589,7 +4595,8 @@ static henka_result henka_ui_dialogue_row(
         return HENKA_SUCCESS;
     }
     row -= layout->speaker_lines + layout->body_lines;
-    if (row >= node->choice_count) return HENKA_ERROR_INVALID_STATE;
+    if (row >= layout->choice_count) return HENKA_ERROR_INVALID_STATE;
+    if(layout->choice_indices) row=layout->choice_indices[row];
     result = henka_ui_wrap_text(context, node->choices[row].label,
         layout->width - 2.0f * HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING,
         text, HENKA_UI_TEXT_MAX_BYTES + 1U, &lines);
@@ -4606,7 +4613,7 @@ static henka_result henka_ui_dialogue_prepare(
     const henka_ui_context* context,
     const henka_dialogue_node* node,
     henka_ui_rect bounds,
-    size_t requested,
+    size_t requested,const size_t* choice_indices,size_t choice_count,
     henka_ui_dialogue_layout* layout)
 {
     const float gap = 4.0f;
@@ -4624,6 +4631,7 @@ static henka_result henka_ui_dialogue_prepare(
 
     memset(layout, 0, sizeof(*layout));
     layout->previous_start = SIZE_MAX;
+    layout->choice_indices=choice_indices;layout->choice_count=choice_count;
     if (!henka_ui_rect_is_finite(bounds) || bounds.width <= 2.0f * padding || bounds.height <= 0.0f)
         return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_ui_measure_text_for_context(context, "Cancel", 1.0f, &text_width, &text_height);
@@ -4649,7 +4657,7 @@ static henka_result henka_ui_dialogue_prepare(
         layout->body, sizeof(layout->body), &layout->body_lines);
     if (result != HENKA_SUCCESS) return result;
     if (!henka_checked_size_add(layout->speaker_lines, layout->body_lines, &layout->row_count) ||
-        !henka_checked_size_add(layout->row_count, node->choice_count, &layout->row_count))
+        !henka_checked_size_add(layout->row_count, layout->choice_count, &layout->row_count))
         return HENKA_ERROR_NUMERIC_RANGE;
     if (requested >= layout->row_count) requested = 0U;
     /* Greedy pages preserve authored order at every measured viewport width.
@@ -4767,6 +4775,44 @@ static henka_result henka_ui_dialogue_frame(
     return result;
 }
 
+/* One per-node index projection, not a second graph or authority. Compare
+ * exact ordered indices even when the number of available choices is equal.
+ * Any predicate error denies all choices but preserves the Cancel control. */
+static henka_result henka_ui_dialogue_choices(henka_ui_dialogue* widget,henka_dialogue* dialogue,
+    const henka_dialogue_view* view,bool* changed)
+{
+    *changed=false;
+    if(!henka_dialogue_has_choice_gate(dialogue)) return HENKA_SUCCESS;
+    const size_t count=view->node->choice_count;
+    if(count>SIZE_MAX/sizeof(*widget->eligible_indices)) return HENKA_ERROR_LIMIT;
+    if(count>widget->eligible_capacity)
+    {
+        size_t* next=henka_realloc(widget->eligible_indices,count*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        widget->eligible_indices=next;widget->eligible_capacity=count;
+    }
+    size_t used=0U;
+    const bool prior=widget->eligible_snapshot_valid;
+    *changed=!prior || widget->eligible_error;
+    for(size_t i=0U;i<count;++i)
+    {
+        bool visible=false;
+        const henka_result result=henka_dialogue_choice_available_at(dialogue,view->revision,i,&visible);
+        if(result!=HENKA_SUCCESS)
+        {
+            return result;
+        }
+        if(visible)
+        {
+            if(!prior || used>=widget->eligible_count || widget->eligible_indices[used]!=i) *changed=true;
+            widget->eligible_indices[used++]=i;
+        }
+    }
+    if(used!=widget->eligible_count) *changed=true;
+    widget->eligible_count=used;widget->eligible_snapshot_valid=true;widget->eligible_error=false;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_ui_dialogue_draw(
     henka_ui_context* context,
     henka_ui_dialogue* widget,
@@ -4782,6 +4828,7 @@ henka_result henka_ui_dialogue_draw(
     henka_ui_draw_checkpoint checkpoint;
     bool scope_changed;
     bool layout_changed;
+    bool choices_changed=false;
     bool old_press;
     bool old_release;
     bool old_enter;
@@ -4834,7 +4881,16 @@ henka_result henka_ui_dialogue_draw(
         return result;
     }
     if (!context->frame_active || !context->visible) return HENKA_ERROR_INVALID_STATE;
-    result = henka_ui_dialogue_prepare(context, view.node, bounds, widget->first_item, &layout);
+    const bool filtered=henka_dialogue_has_choice_gate(dialogue);
+    const henka_result availability=henka_ui_dialogue_choices(widget,dialogue,&view,&choices_changed);
+    if(availability!=HENKA_SUCCESS)
+    {
+        choices_changed=!widget->eligible_snapshot_valid || !widget->eligible_error || widget->eligible_count!=0U;
+        widget->eligible_count=0U;widget->eligible_snapshot_valid=true;widget->eligible_error=true;
+    }
+    if(choices_changed) widget->first_item=0U;
+    result = henka_ui_dialogue_prepare(context, view.node, bounds, widget->first_item,
+        filtered?widget->eligible_indices:NULL,filtered?widget->eligible_count:view.node->choice_count,&layout);
     if (result != HENKA_SUCCESS)
     {
         widget->layout_ready = false;
@@ -4842,7 +4898,7 @@ henka_result henka_ui_dialogue_draw(
         henka_ui_clear_active_id(context);
         return result;
     }
-    layout_changed = !widget->layout_ready ||
+    layout_changed = choices_changed || !widget->layout_ready ||
         widget->layout_bounds.x != bounds.x || widget->layout_bounds.y != bounds.y ||
         widget->layout_bounds.width != bounds.width || widget->layout_bounds.height != bounds.height ||
         widget->layout_font_profile != context->font_profile ||
@@ -4892,7 +4948,9 @@ henka_result henka_ui_dialogue_draw(
         if (result != HENKA_SUCCESS) goto failed;
         if (choice)
         {
-            const henka_dialogue_choice* c = &view.node->choices[row - layout.speaker_lines - layout.body_lines];
+            size_t choice_index=row-layout.speaker_lines-layout.body_lines;
+            if(layout.choice_indices)choice_index=layout.choice_indices[choice_index];
+            const henka_dialogue_choice* c=&view.node->choices[choice_index];
             const henka_ui_rect button = {bounds.x + padding, y, layout.width, height};
             henka_ui_dialogue_control_id(widget, "choice", c->id, id);
             result = henka_ui_dialogue_button(context, id, button, text, true, false, &clicked);
@@ -4965,7 +5023,9 @@ henka_result henka_ui_dialogue_draw(
         henka_ui_dialogue_reset(widget, context);
         context->navigation_id_count = 0U;
     }
-    return result;
+    /* A failed predicate paints only the body and Cancel, reporting the
+     * fault without releasing modal capture or accepting another choice. */
+    return result==HENKA_SUCCESS && out_event->kind==HENKA_DIALOGUE_EVENT_NONE ? availability : result;
 
 failed:
     henka_ui_restore_checkpoint(context, &checkpoint);

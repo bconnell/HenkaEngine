@@ -81,3 +81,15 @@ registered with CTest and run against the shared native runtime.
 
 `henka_dialogue_ui_tests` covers measured layout, pagination, focus, stable
 choice identification, stale input, cancellation and failure containment.
+
+### Optional native choice authority
+
+Before first Start, a trusted native host can bind one immutable choice
+predicate using `henka_dialogue_set_choice_gate`. The context is borrowed
+until graph destruction; its callback is read-only, and reentrant cursor
+mutation is rejected. The graph's authored nodes, choices and ordering are
+unchanged. The UI uses `henka_dialogue_choice_available_at` at the current
+revision; `henka_dialogue_choose` independently rechecks the same gate before
+publishing a transition. A false or failed gate leaves the cursor and event
+unchanged. Legacy graphs with no installed gate keep their original behavior.
+Cancel remains independent of all gates.

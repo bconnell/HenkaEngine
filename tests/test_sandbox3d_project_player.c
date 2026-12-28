@@ -667,6 +667,96 @@ static void write_automatic_routed_project(const char* root)
     assert(fwrite(routes,1U,strlen(routes),manifest)==strlen(routes) && fclose(manifest)==0);
 }
 
+/* A distinct graph on an ordinary F target changes its eligible set
+ * after each genuine authored interaction, with the same visible count.
+ * No stored total/can-pay flag exists. */
+static void write_conditioned_project(const char* root)
+{
+    write_automatic_project(root);
+    const henka_dialogue_choice choices[]={{1U,"Continue",0U},{2U,"Adjust",0U},{3U,"Leave",0U}};
+    const henka_dialogue_node nodes[]={{1U,"Guide","Choose an option.",choices,3U}};
+    const henka_dialogue_graph graph={42U,1U,nodes,1U};
+    assert(henka_dialogue_asset_save_file(&graph,root,"automatic.hdlg")==HENKA_SUCCESS);
+    char path[512];(void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    replace_owned_manifest(path,
+        "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=1\nplayer_eye_height=0.6\n"
+        "dialogue.3=automatic.hdlg\nproject_state_enabled=true\nruntime_scene.main.path=main.hscene\n"
+        "runtime_scene.main.project_state.3.5.1=900:901:1:bool:rw\nruntime_scene.main.project_state.3.5.2=900:901:2:bool:rw\n"
+        "runtime_scene.main.choice.3.1.1.graph_id=42\nruntime_scene.main.choice.3.1.1.behavior=5\n"
+        "runtime_scene.main.choice.3.1.1.bool.1=true\nruntime_scene.main.choice.3.1.1.bool.2=true\n"
+        "runtime_scene.main.choice.3.1.2.graph_id=42\nruntime_scene.main.choice.3.1.2.behavior=5\n"
+        "runtime_scene.main.choice.3.1.2.sum.1=3\nruntime_scene.main.choice.3.1.2.sum.2=3\n"
+        "runtime_scene.main.choice.3.1.2.sum_budget=5\nruntime_scene.main.choice.3.1.2.sum_compare=le\n");
+}
+
+static void test_conditioned_player(void)
+{
+    char root[256];(void)snprintf(root,sizeof(root),"native-conditioned-player-%llu",(unsigned long long)time(NULL));
+    write_conditioned_project(root);
+    sandbox3d_project_player player={0};
+    henka_engine_config config={0};
+    config.application_name="Native conditioned choice fixture";config.asset_base_path=".";
+    config.window_width=640;config.window_height=480;config.window_start_hidden=true;
+    henka_engine* engine=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&player.edit,&player.coordinator)==HENKA_SUCCESS);
+    henka_settings* manifest=NULL;sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_game_authoring_read_runtime_manifest(player.coordinator,&manifest)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,manifest,"main.hscene",&routes)==HENKA_SUCCESS);
+    henka_settings_destroy(manifest);
+    player.routes=routes;player.route_scene=&routes->scenes[routes->startup];player.route_project_root=root;
+    assert(henka_script_state_store_create(&player.project_state)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
+        player.route_scene->project_grants,player.route_scene->project_grant_count)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_setup_dialogue(engine,&player)==HENKA_SUCCESS);
+    assert(player.dialogue.binding_count==1U && henka_dialogue_has_choice_gate(player.dialogue.bindings[0].dialogue));
+    assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_set_spawn_camera(engine,player.coordinator,1U)==HENKA_SUCCESS);
+    assert(henka_engine_set_scene(engine,sandbox3d_game_authoring_get_play_scene(player.coordinator))==HENKA_SUCCESS);
+    engine->input.automation_input_owned=true;
+    fixture_event_frame(engine,&player,NULL);
+    for(unsigned i=0U;i<2U;++i)
+    {
+        fixture_event_frame(engine,&player,"key F down");
+        fixture_event_frame(engine,&player,"key F up");
+        assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED);
+        const uint64_t revision=player.dialogue.last_event.revision;
+        bool available=true;henka_dialogue_event rejected;
+        const size_t hidden=i==0U?0U:1U;
+        assert(henka_dialogue_choice_available_at(player.dialogue.active,revision,hidden,&available)==HENKA_SUCCESS && !available);
+        assert(henka_dialogue_choose(player.dialogue.active,revision,hidden+1U,&rejected)==HENKA_ERROR_INVALID_STATE &&
+            rejected.kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(player.dialogue.widget.eligible_count==2U && player.dialogue.widget.eligible_indices[0]==(i==0U?1U:0U) &&
+            player.dialogue.widget.eligible_indices[1]==2U);
+        fixture_event_frame(engine,&player,"key DOWN down");
+        fixture_event_frame(engine,&player,"key DOWN up");
+        fixture_event_frame(engine,&player,"key ENTER down");
+        assert(!player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_ENDED &&
+            player.dialogue.last_event.choice_id==(i==0U?2U:1U));
+        fixture_event_frame(engine,&player,"key ENTER up");
+    }
+    assert(henka_script_state_store_get_count(player.project_state)==2U);
+    sandbox3d_project_player_release_dialogue(engine,&player);
+    assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(player.coordinator)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(player.coordinator);henka_scene_destroy(player.edit);
+    henka_script_state_store_destroy(player.project_state);sandbox3d_project_routes_destroy(routes);
+    henka_engine_destroy(engine);
+    static const char* files[]={"henka.project","main.hscene","switch.lua","logic.lua","automatic.hdlg"};
+    for(size_t i=0U;i<sizeof(files)/sizeof(files[0]);++i)
+    {
+        char path[512];(void)snprintf(path,sizeof(path),"%s/%s",root,files[i]);assert(remove(path)==0);
+    }
+#ifdef _WIN32
+    assert(_rmdir(root)==0);
+#else
+    assert(rmdir(root)==0);
+#endif
+    puts("Conditioned dialogue actual F, hidden direct-choice denial and keyboard alternatives PASS");
+}
+
+
 static void test_automatic_player(void)
 {
     char root[256];
@@ -774,9 +864,12 @@ int main(int argc,char** argv)
     { write_automatic_project(argv[2]);return 0; }
     if(argc==3 && !strcmp(argv[1],"--retain-routed-automatic-dialogue"))
     { write_automatic_routed_project(argv[2]);return 0; }
+    if(argc==3 && !strcmp(argv[1],"--retain-conditioned-dialogue"))
+    { write_conditioned_project(argv[2]);return 0; }
     assert(argc==1);
     test_progress_lock_and_paths();
     test_automatic_player();
+    test_conditioned_player();
     assert(!sandbox3d_automation_input_is_owned());
     const size_t baseline=henka_memory_get_allocation_count();
     sandbox3d_project_player player={0};

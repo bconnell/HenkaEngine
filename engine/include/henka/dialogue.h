@@ -89,6 +89,20 @@ void henka_dialogue_destroy(henka_dialogue* dialogue);
 henka_result henka_dialogue_claim_event(const henka_dialogue* dialogue,
     const henka_dialogue_event* event,uint64_t* delivered_revision);
 
+/* Optional immutable native choice authority installed before the first
+ * Start. The trusted host callback is a read-only predicate borrowing its
+ * context; it must neither mutate nor destroy the dialogue. The caller owns
+ * that context until dialogue destruction. Unbound graphs retain legacy
+ * availability. Core Choose always rechecks the predicate at the exact
+ * active revision, including selections not originating from the UI. */
+typedef henka_result (*henka_dialogue_choice_gate)(void* context,henka_dialogue_id graph,
+    henka_dialogue_id node,henka_dialogue_id choice,bool* available);
+henka_result henka_dialogue_set_choice_gate(henka_dialogue* dialogue,
+    henka_dialogue_choice_gate gate,void* context);
+bool henka_dialogue_has_choice_gate(const henka_dialogue* dialogue);
+henka_result henka_dialogue_choice_available_at(henka_dialogue* dialogue,
+    uint64_t expected_revision,size_t choice_index,bool* available);
+
 /* All transitions are allocation-free and produce one value event only on
  * success. An inactive view has no node, but retains state and revision.
  * Borrowed graph data remains valid until the instance is destroyed.

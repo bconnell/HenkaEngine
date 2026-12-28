@@ -15,6 +15,9 @@ struct henka_dialogue
     henka_dialogue_state state;
     uint64_t revision;
     henka_dialogue_event latest_event;
+    henka_dialogue_choice_gate choice_gate;
+    void* choice_context;
+    bool evaluating_gate;
 };
 
 typedef struct henka_dialogue_reverse_edge
@@ -277,12 +280,44 @@ henka_result henka_dialogue_get_view(const henka_dialogue* dialogue,henka_dialog
     return HENKA_SUCCESS;
 }
 
+henka_result henka_dialogue_set_choice_gate(henka_dialogue* dialogue,
+    henka_dialogue_choice_gate gate,void* context)
+{
+    if(!dialogue || !gate || dialogue->revision || dialogue->choice_gate || dialogue->evaluating_gate)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    dialogue->choice_gate=gate;dialogue->choice_context=context;
+    return HENKA_SUCCESS;
+}
+
+bool henka_dialogue_has_choice_gate(const henka_dialogue* dialogue)
+{
+    return dialogue && dialogue->choice_gate;
+}
+
+henka_result henka_dialogue_choice_available_at(henka_dialogue* dialogue,
+    uint64_t expected_revision,size_t choice_index,bool* available)
+{
+    if(!available) return HENKA_ERROR_INVALID_ARGUMENT;
+    *available=false;
+    if(!dialogue || dialogue->state!=HENKA_DIALOGUE_ACTIVE || dialogue->revision!=expected_revision ||
+        dialogue->evaluating_gate) return HENKA_ERROR_INVALID_STATE;
+    const henka_dialogue_node* node=&dialogue->nodes[dialogue->current];
+    if(choice_index>=node->choice_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!dialogue->choice_gate){*available=true;return HENKA_SUCCESS;}
+    dialogue->evaluating_gate=true;
+    const henka_result result=dialogue->choice_gate(dialogue->choice_context,dialogue->graph_id,
+        node->id,node->choices[choice_index].id,available);
+    dialogue->evaluating_gate=false;
+    if(result!=HENKA_SUCCESS) *available=false;
+    return result;
+}
+
 henka_result henka_dialogue_start(henka_dialogue* dialogue,henka_dialogue_event* out_event)
 {
     if (!out_event) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_event=(henka_dialogue_event){0};
     if (!dialogue) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (dialogue->state==HENKA_DIALOGUE_ACTIVE) return HENKA_ERROR_INVALID_STATE;
+    if (dialogue->state==HENKA_DIALOGUE_ACTIVE || dialogue->evaluating_gate) return HENKA_ERROR_INVALID_STATE;
     if (dialogue->revision==UINT64_MAX) return HENKA_ERROR_LIMIT;
     dialogue->current=dialogue->entry;
     dialogue->state=HENKA_DIALOGUE_ACTIVE;
@@ -299,7 +334,7 @@ henka_result henka_dialogue_choose(henka_dialogue* dialogue,uint64_t expected_re
     if (!out_event) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_event=(henka_dialogue_event){0};
     if (!dialogue || !choice_id) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (dialogue->state!=HENKA_DIALOGUE_ACTIVE || dialogue->revision!=expected_revision)
+    if (dialogue->state!=HENKA_DIALOGUE_ACTIVE || dialogue->revision!=expected_revision || dialogue->evaluating_gate)
         return HENKA_ERROR_INVALID_STATE;
     if (dialogue->revision==UINT64_MAX) return HENKA_ERROR_LIMIT;
     const henka_dialogue_node* node=&dialogue->nodes[dialogue->current];
@@ -307,6 +342,14 @@ henka_result henka_dialogue_choose(henka_dialogue* dialogue,uint64_t expected_re
     for (size_t i=0U;i<node->choice_count;++i)
         if (node->choices[i].id==choice_id) {choice=&node->choices[i];break;}
     if (!choice) return HENKA_ERROR_INVALID_ARGUMENT;
+    if(dialogue->choice_gate)
+    {
+        bool available=false;
+        const henka_result result=henka_dialogue_choice_available_at(dialogue,expected_revision,
+            (size_t)(choice-node->choices),&available);
+        if(result!=HENKA_SUCCESS) return result;
+        if(!available) return HENKA_ERROR_INVALID_STATE;
+    }
     const size_t next=choice->target_node?henka_dialogue_find_node(dialogue,choice->target_node):SIZE_MAX;
     if (choice->target_node && next==SIZE_MAX) return HENKA_ERROR_INVALID_STATE;
     ++dialogue->revision;
@@ -323,7 +366,7 @@ henka_result henka_dialogue_cancel(henka_dialogue* dialogue,uint64_t expected_re
     if (!out_event) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_event=(henka_dialogue_event){0};
     if (!dialogue) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (dialogue->state!=HENKA_DIALOGUE_ACTIVE || dialogue->revision!=expected_revision)
+    if (dialogue->state!=HENKA_DIALOGUE_ACTIVE || dialogue->revision!=expected_revision || dialogue->evaluating_gate)
         return HENKA_ERROR_INVALID_STATE;
     if (dialogue->revision==UINT64_MAX) return HENKA_ERROR_LIMIT;
     const henka_dialogue_id from=dialogue->nodes[dialogue->current].id;

@@ -115,6 +115,10 @@ jobs:
         shell: powershell
         run: .\scripts\test_source_provenance_windows.ps1
 
+      - name: Check exact prepared validation admission
+        shell: powershell
+        run: .\scripts\test_prepared_validation_windows.ps1
+
       - name: Check runtime package license notice integrity
         shell: powershell
         run: .\scripts\test_package_license_policy_windows.ps1
@@ -134,7 +138,7 @@ jobs:
       - name: Build Debug
         shell: powershell
         timeout-minutes: 15
-        run: .\scripts\build_windows.ps1 -Configuration Debug
+        run: .\scripts\build_windows.ps1 -Configuration Debug -ValidationBuild
 
       - name: Prepare pinned software OpenGL fallback
         shell: powershell
@@ -155,11 +159,14 @@ jobs:
 
       - name: Run tests
         shell: powershell
-        timeout-minutes: 15
+        # Actual complete Windows runs exceed fifteen minutes with the expanded
+        # native editor/scene suite. Keep a bounded 25-minute command and avoid
+        # rebuilding the already-proven candidate in this test step.
+        timeout-minutes: 27
         run: |
           $env:HENKA_STORE_FRAMES = Join-Path $env:RUNNER_TEMP "henka-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $env:HENKA_STORE_FRAMES -ErrorAction Stop | Out-Null
-          .\scripts\test_windows.ps1
+          .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
           foreach ($view in 'shop','aisle','checkout','aisle-edit') {
             if (!(Test-Path -LiteralPath (Join-Path $env:HENKA_STORE_FRAMES "$view.png") -PathType Leaf)) {
               throw "Missing native store frame $view"
@@ -267,21 +274,35 @@ jobs:
     # on its own stable Windows image so it does not extend the Debug critical
     # path, while retaining the same pinned software OpenGL fallback contract.
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 50
 
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      - name: Build Release
+        shell: powershell
+        timeout-minutes: 15
+        run: .\scripts\build_windows.ps1 -Configuration Release -ValidationBuild
+
       - name: Prepare pinned software OpenGL fallback
         shell: powershell
         timeout-minutes: 5
-        run: .\scripts\setup_windows_software_opengl.ps1
+        run: |
+          $repoRoot = (Resolve-Path .).Path
+          . .\scripts\henka_script_common.ps1
+          $buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+          $targets = @(
+            (Join-Path $buildRoot "tests\Release"),
+            (Join-Path $buildRoot "examples\sandbox3d\Release")
+          )
+          .\scripts\setup_windows_software_opengl.ps1 -TargetDirectory $targets
 
       - name: Run Release tests
         shell: powershell
-        timeout-minutes: 20
-        run: .\scripts\test_windows.ps1 -Configuration Release
+        # Build completed in its own bounded step. Test all registered cases.
+        timeout-minutes: 27
+        run: .\scripts\test_windows.ps1 -Configuration Release -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
 
   sanitizer-runtime:
     runs-on: windows-2022

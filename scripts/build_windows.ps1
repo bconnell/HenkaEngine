@@ -6,7 +6,9 @@ param(
 
     [string]$BuildTarget = "",
 
-    [string]$BuildRoot = ""
+    [string]$BuildRoot = "",
+
+    [switch]$ValidationBuild
 )
 
 Set-StrictMode -Version Latest
@@ -47,7 +49,9 @@ $fetchContent = Get-HenkaCMakeFetchContentArguments `
     -NoSharedDependencyCache:($dependencySelection.Mode -eq "explicit") `
     -Providers @("SDL3", "KTXSOFTWARE", "ENET", "LUA", "MINIAUDIO", "STB") `
     -PinnedRevisions (Get-HenkaCMakeDependencyPins -RepositoryRoot $repoRoot)
-$configureArguments = @("-S", $repoRoot, "-B", $buildRoot) + @($fetchContent.Arguments)
+$configureArguments = @("-S", $repoRoot, "-B", $buildRoot)
+if ($ValidationBuild) { $configureArguments += "-DCMAKE_VS_GLOBALS=TrackFileAccess=true" }
+$configureArguments += @($fetchContent.Arguments)
 Write-HenkaCMakeFetchContentStatus -Resolution $fetchContent
 
 Write-Host "cmake: $cmake"
@@ -72,6 +76,12 @@ try {
     $buildArguments = @("--build", $buildRoot, "--config", $Configuration)
     if (-not [string]::IsNullOrWhiteSpace($BuildTarget)) {
         $buildArguments += @("--target", $BuildTarget)
+    }
+    # Retain the prior Release validation build's hosted-only parallel admission.
+    if ($ValidationBuild -and $env:GITHUB_ACTIONS -eq 'true' -and
+        $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $Configuration -eq 'Release' -and
+        !$env:CMAKE_BUILD_PARALLEL_LEVEL) {
+        $buildArguments += @('--parallel', [string][Environment]::ProcessorCount)
     }
 
     Invoke-HenkaNative `

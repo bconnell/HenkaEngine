@@ -163,9 +163,51 @@ static void test_large_graph(void)
     assert(henka_memory_get_allocation_count()==before);
 }
 
+typedef struct gate_fixture { bool allow,error;unsigned calls;henka_dialogue* owner; } gate_fixture;
+static henka_result test_gate(void* context,henka_dialogue_id graph_id,henka_dialogue_id node,
+    henka_dialogue_id choice,bool* available)
+{
+    gate_fixture* f=context;
+    assert(graph_id==5U && node==10U && choice==71U);
+    ++f->calls;
+    henka_dialogue_event event;
+    assert(henka_dialogue_cancel(f->owner,1U,&event)==HENKA_ERROR_INVALID_STATE);
+    *available=f->allow;
+    return f->error?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
+}
+static void test_authoritative_choice_gate(void)
+{
+    henka_dialogue* dialogue=NULL;
+    assert(henka_dialogue_create(&graph,&dialogue)==HENKA_SUCCESS);
+    gate_fixture fixture={false,false,0U,dialogue};
+    assert(henka_dialogue_set_choice_gate(dialogue,test_gate,&fixture)==HENKA_SUCCESS);
+    assert(henka_dialogue_has_choice_gate(dialogue));
+    assert(henka_dialogue_set_choice_gate(dialogue,test_gate,&fixture)!=HENKA_SUCCESS);
+    henka_dialogue_event event;henka_dialogue_view view;
+    assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+    bool available=true;
+    assert(henka_dialogue_choice_available_at(dialogue,1U,0U,&available)==HENKA_SUCCESS && !available);
+    assert(henka_dialogue_choose(dialogue,1U,71U,&event)==HENKA_ERROR_INVALID_STATE && event.kind==HENKA_DIALOGUE_EVENT_NONE);
+    fixture.allow=true;
+    assert(henka_dialogue_choice_available_at(dialogue,1U,0U,&available)==HENKA_SUCCESS && available);
+    fixture.allow=false; /* formerly visible, now denied by direct Choose */
+    assert(henka_dialogue_choose(dialogue,1U,71U,&event)==HENKA_ERROR_INVALID_STATE && event.kind==HENKA_DIALOGUE_EVENT_NONE);
+    fixture.error=true;fixture.allow=true;
+    assert(henka_dialogue_choose(dialogue,1U,71U,&event)==HENKA_ERROR_INVALID_STATE && event.kind==HENKA_DIALOGUE_EVENT_NONE);
+    assert(henka_dialogue_get_view(dialogue,&view)==HENKA_SUCCESS && view.revision==1U && view.node->id==10U);
+    assert(fixture.calls==5U);
+    fixture.error=false;
+    henka_memory_test_fail_after(0U);
+    assert(henka_dialogue_choose(dialogue,1U,71U,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_CHOICE && event.revision==2U);
+    assert(henka_dialogue_cancel(dialogue,2U,&event)==HENKA_SUCCESS);
+    henka_memory_test_disable_failures();
+    henka_dialogue_destroy(dialogue);
+}
+
 int main(void)
 {
     test_lifecycle();
+    test_authoritative_choice_gate();
     test_graph_validation();
     test_ownership_and_allocation_failures();
     test_large_graph();

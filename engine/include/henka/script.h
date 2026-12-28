@@ -177,6 +177,15 @@ typedef struct henka_script_project_state_grant
 } henka_script_project_state_grant;
 henka_result henka_script_project_state_validate_grants(
     const henka_script_project_state_grant* grants,size_t count);
+/* Trusted native declaration readers; scripts still use their existing
+ * execution context and permission phase. Missing Boolean values are read
+ * as absent, never a fabricated stored value. Present mismatched types fail. */
+const henka_script_project_state_grant* henka_script_project_state_find_grant(
+    const henka_script_project_state_grant* grants,size_t count,
+    henka_script_state_identity requester,uint32_t requester_key);
+henka_result henka_script_project_state_read_grant(const henka_script_state_store* store,
+    const henka_script_project_state_grant* grant,henka_script_state_value_type expected,
+    henka_script_state_value* out_value,bool* present);
 henka_result henka_script_host_set_project_state(henka_script_host* host,
     henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
 

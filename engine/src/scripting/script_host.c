@@ -512,13 +512,37 @@ void henka_script_host_lua_api_failed(henka_script_host* host,bool project_api)
     if (project_api) host->project_access_failed=true;
 }
 
+const henka_script_project_state_grant* henka_script_project_state_find_grant(
+    const henka_script_project_state_grant* grants,size_t count,
+    henka_script_state_identity requester,uint32_t requester_key)
+{
+    if(!grants || !requester.entity_id || !requester.behavior_id || !requester_key) return NULL;
+    for(size_t i=0U;i<count;++i)
+        if(project_identity_equal(grants[i].requester,requester) && grants[i].requester_key==requester_key)
+            return &grants[i];
+    return NULL;
+}
+henka_result henka_script_project_state_read_grant(const henka_script_state_store* store,
+    const henka_script_project_state_grant* grant,henka_script_state_value_type expected,
+    henka_script_state_value* out_value,bool* present)
+{
+    if(!out_value || !present)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_value=(henka_script_state_value){0};*present=false;
+    if(!store || !grant || grant->type!=expected ||
+        (expected!=HENKA_SCRIPT_STATE_VALUE_BOOL && expected!=HENKA_SCRIPT_STATE_VALUE_I32))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_script_state_store_get(store,grant->project,grant->project_key,out_value,present);
+    if(result!=HENKA_SUCCESS || (*present && out_value->type!=expected))
+    {
+        *out_value=(henka_script_state_value){0};*present=false;
+        return result==HENKA_SUCCESS?HENKA_ERROR_INVALID_STATE:result;
+    }
+    return HENKA_SUCCESS;
+}
 static const henka_script_project_state_grant* automatic_grant(const henka_script_host* host,
     henka_script_state_identity requester,uint32_t key)
 {
-    for (size_t i=0U;i<host->project_grant_count;++i)
-        if (project_identity_equal(host->project_grants[i].requester,requester) &&
-            host->project_grants[i].requester_key==key) return &host->project_grants[i];
-    return NULL;
+    return henka_script_project_state_find_grant(host->project_grants,host->project_grant_count,requester,key);
 }
 static bool automatic_grant_same(const henka_script_project_state_grant* a,
     const henka_script_project_state_grant* b)
@@ -529,9 +553,7 @@ static henka_result automatic_bool(const henka_script_state_store* store,
     const henka_script_project_state_grant* grant,bool* value)
 {
     henka_script_state_value actual={0};bool present=false;
-    henka_result result=henka_script_state_store_get(store,grant->project,grant->project_key,&actual,&present);
-    if (result==HENKA_SUCCESS && present && actual.type!=HENKA_SCRIPT_STATE_VALUE_BOOL)
-        result=HENKA_ERROR_INVALID_STATE;
+    henka_result result=henka_script_project_state_read_grant(store,grant,HENKA_SCRIPT_STATE_VALUE_BOOL,&actual,&present);
     *value=result==HENKA_SUCCESS && present && actual.as.boolean;
     return result;
 }

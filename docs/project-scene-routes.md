@@ -188,3 +188,58 @@ replaying a partially executed callback; the standalone player does not save
 failed playback. A successful claim remains true after cancel, end, scene
 handoff and a restored explicit HCP3 checkpoint. This is not wall-clock
 scheduling, automatic persistence or editor Preview support.
+
+### State-conditioned native choices
+
+An explicitly opted-in Project State scene can attach conditions to an
+existing ordinary or automatic-only HDLG choice. The namespace uses the
+exact target object, node ID and choice ID; the graph ID and enabled Lua
+requester behavior identify the authored binding and grants. All values
+below are generic authored examples.
+
+```ini
+runtime_scene.main.choice.3.1.7.graph_id=42
+runtime_scene.main.choice.3.1.7.behavior=5
+runtime_scene.main.choice.3.1.7.bool.1=true
+runtime_scene.main.choice.3.1.7.bool.2=false
+runtime_scene.main.choice.3.1.7.threshold=1
+runtime_scene.main.choice.3.1.7.i32.9.ge=2
+runtime_scene.main.choice.3.1.7.sum.3=500
+runtime_scene.main.choice.3.1.7.sum.4=750
+runtime_scene.main.choice.3.1.7.sum_compare=le
+runtime_scene.main.choice.3.1.7.sum_budget_key=10
+```
+
+The rule's Boolean, integer and sum groups are conjunctive. Boolean rules
+count distinct matched expected values (missing Boolean values count as
+false); omission of threshold requires every listed condition. An explicit
+threshold is positive and cannot exceed the number of Boolean terms. Exact
+signed i32 comparisons use `eq`, `ne`, `lt`, `le`, `gt`, or `ge`;
+a missing integer does not satisfy any comparison. The optional sum uses
+distinct Boolean-selected nonnegative i32 costs, with checked signed 64-bit
+addition; there is no separately stored total, inferred permission or
+arbitrary expression evaluator. It compares against exactly one signed i32
+fixed `sum_budget` or an explicitly granted `sum_budget_key`. A missing
+typed budget cannot admit a choice. Duplicate or aliased terms within a
+group, wrong types, unknown requester/graph/node/choice, empty conditions,
+incompletely authored sum and overflow fail closed. The internal automatic
+dialogue once key cannot be a condition or budget.
+
+Choices without a rule retain their existing ordered behavior. A rule reads
+the same live, authoritative Project State store through the exact typed
+grant reader used by automatic-dialogue admission. The standalone player
+installs a native read-only predicate on each affected runtime graph before
+Start. Both UI projection and the core Choose transition query it; the
+latter rechecks the current graph, node, choice and revision before changing
+the cursor, including if a caller bypasses the widget. The actual interaction
+and transactional Lua callback remain independently authoritative.
+
+Unavailable choices are omitted from the measured page and keyboard focus
+list; no condition names, values, costs, or budget are rendered implicitly.
+The exact ordered available set (not merely its size) invalidates the old
+page/focus/pointer capture and consumes no stale Enter or click release.
+No eligible choices leaves dialogue active with Cancel/Escape. Predicate
+errors similarly deny every choice, permit cancellation, and report the
+error without committing a transition. This is configured standalone
+runtime behavior, not a separate dialogue editor, hidden campaign store or
+a generic arbitrary script execution feature.

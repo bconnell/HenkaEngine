@@ -261,6 +261,88 @@ int main(void)
         assert(!routes && henka_memory_get_allocation_count()==auto_allocations);
     }
     assert(auto_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(automatic,"runtime_scene.shop.project_state.3.4.9","990:991:4:i32:r");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.graph_id","1");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.behavior","4");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.bool.6","true");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.bool.7","false");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.threshold","1");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.i32.9.ge","2");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.6","5");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.7","6");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum_compare","le");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget_key","9");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    source=sandbox3d_project_routes_find_scene(routes,"shop.hscene");
+    assert(sandbox3d_project_scene_has_choice_rules(source,3U));
+    henka_script_state_store* choice_state=NULL;
+    assert(henka_script_state_store_create(&choice_state)==HENKA_SUCCESS);
+    bool available=true;
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_SUCCESS && !available);
+    const henka_script_state_identity identity={990U,991U};
+    assert(henka_script_state_store_set(choice_state,identity,4U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=5}})==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(choice_state,identity,1U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_SUCCESS && available);
+    assert(henka_script_state_store_set(choice_state,identity,2U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_SUCCESS && !available);
+    assert(henka_script_state_store_set(choice_state,identity,4U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=11}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_SUCCESS && available);
+    assert(henka_script_state_store_set(choice_state,identity,4U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_ERROR_INVALID_STATE && !available);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,2U,1U,1U,&available)==HENKA_ERROR_INVALID_ARGUMENT && !available);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,2U,&available)==HENKA_SUCCESS && available);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;henka_script_state_store_destroy(choice_state);choice_state=NULL;
+    static const struct {const char* key,*bad,*good;} bad_choices[]={
+        {"runtime_scene.shop.choice.3.1.1.graph_id","2","1"},
+        {"runtime_scene.shop.choice.3.1.1.behavior","2","4"},
+        {"runtime_scene.shop.choice.3.1.1.threshold","3","1"},
+        {"runtime_scene.shop.choice.3.1.1.sum_compare","bad","le"},
+        {"runtime_scene.shop.choice.3.1.1.sum.6","-1","5"},
+        {"runtime_scene.shop.choice.3.1.1.sum_budget_key","6","9"},
+        {"runtime_scene.shop.choice.3.1.1.sum_budget_key","8","9"},
+        {"runtime_scene.shop.project_state.3.4.9","990:991:4:bool:r","990:991:4:i32:r"}};
+    for(size_t i=0U;i<sizeof(bad_choices)/sizeof(bad_choices[0]);++i)
+    {
+        set(automatic,bad_choices[i].key,bad_choices[i].bad);
+        assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+        set(automatic,bad_choices[i].key,bad_choices[i].good);
+    }
+    set(automatic,"runtime_scene.shop.choice.3.1.1.bool.8","true");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.choice.3.1.1.bool.8")==HENKA_SUCCESS);
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget","5");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget_key")==HENKA_SUCCESS);
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.6","2147483647");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.7","2147483647");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget","2147483647");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    source=sandbox3d_project_routes_find_scene(routes,"shop.hscene");
+    assert(henka_script_state_store_create(&choice_state)==HENKA_SUCCESS);
+    for(uint32_t k=1U;k<=2U;++k)
+        assert(henka_script_state_store_set(choice_state,identity,k,
+            (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(choice_state,identity,4U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=INT32_MAX}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_scene_choice_available(source,choice_state,3U,1U,1U,1U,&available)==HENKA_SUCCESS && !available);
+    henka_script_state_store_destroy(choice_state);choice_state=NULL;
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    const size_t choice_allocations=henka_memory_get_allocation_count();
+    bool choice_loaded=false;
+    for(size_t i=0U;i<512U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS){assert(routes);choice_loaded=true;break;}
+        assert(!routes && henka_memory_get_allocation_count()==choice_allocations);
+    }
+    assert(choice_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
     henka_settings_destroy(automatic);
     char auto_path[160];
     assert(snprintf(auto_path,sizeof(auto_path),"%s/automatic.hdlg",root)>0);
