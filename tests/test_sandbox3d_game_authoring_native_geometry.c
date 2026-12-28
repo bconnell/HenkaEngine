@@ -1627,8 +1627,28 @@ static void test_persisted_obj_make_editable(const char* root)
 }
 #endif
 
+static void test_native_surface_reload_ownership(void)
+{
+    sandbox3d_sculpt_capture sculpt={0};
+    sandbox3d_projection_stroke projection={0};
+    sculpt.viewport=true;
+    assert(!sandbox3d_native_surface_busy(&sculpt,&projection,false,false,false));
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,true,false,false));
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,false,true,false));
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,false,false,true));
+    projection.active=true;
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,false,false,false));
+    projection.active=false;
+    sculpt.armed=true;
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,false,false,false));
+    sculpt.armed=false;
+    sculpt.active=true;
+    assert(sandbox3d_native_surface_busy(&sculpt,&projection,false,false,false));
+}
+
 int main(int argc,char** argv)
 {
+    test_native_surface_reload_ownership();
 #ifdef _WIN32
     /* A failed assertion must terminate the hosted gate, not wait behind an
      * unattended Windows debug-runtime message box until CTest times out. */

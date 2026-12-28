@@ -32855,7 +32855,10 @@ static henka_result sandbox3d_prepare_native_reload(
     if (!root || !state->physics.world || state->modeling_operator.active ||
         state->transform_session.active || state->gizmo.drag.dragging ||
         state->native_rig_drag_active || state->uv_drag.captured || state->paint_drag.captured ||
-        state->painting || state->modeling_selection.active || state->closed_authoring_document || sandbox3d_authoring_asset_controller_get_document(state->authoring_asset_controller))
+        sandbox3d_native_surface_busy(&state->sculpt_capture,&state->projection,state->project_ink,
+            state->native_skin_stroke_active,state->native_skin_stroke_closing) ||
+        state->modeling_selection.active || state->closed_authoring_document ||
+        sandbox3d_authoring_asset_controller_get_document(state->authoring_asset_controller))
         return HENKA_ERROR_INVALID_STATE;
     context->capacity=state->authoring_capacity;
     if(context->capacity)

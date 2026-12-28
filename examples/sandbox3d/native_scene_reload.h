@@ -2,6 +2,16 @@
 #define SANDBOX3D_NATIVE_SCENE_RELOAD_H
 #include "object_authoring_tools.h"
 
+/* A persistent panel preference holds no mesh reference. Pending input
+ * and queued deformation work still belong to the outgoing owner. */
+static inline bool sandbox3d_native_surface_busy(
+    const sandbox3d_sculpt_capture* sculpt, const sandbox3d_projection_stroke* projection,
+    bool projection_armed, bool skin_active, bool skin_closing)
+{
+    return sculpt->armed || sculpt->active || projection_armed ||
+        projection->active || skin_active || skin_closing;
+}
+
 /* A persisted native render owner is independent of simulation. Only a
  * deliberately authored, contact-free static root BOX that exactly tracks
  * the editable mesh bounds participates in the editor's box-physics bridge.

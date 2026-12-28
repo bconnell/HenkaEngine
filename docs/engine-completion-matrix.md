@@ -1287,3 +1287,15 @@ and accepted ordinary publication. The ASan and UBSan selection suite
 and strict syntax checks passed. Hosted replacement layer execution
 and visual acceptance remain open. The address check distinguishes
 concurrent owners. Reload still relies on cancelling gesture state.
+
+### Native scene reload ownership
+
+Parent a3cb711ad77557b7357cefe7a5e104d34ca803fd, tree
+18059b093ef0909f0cde4bc59b7f4f1970aaa03a. In an isolated check of
+the editor reload preconditions, an idle paint preference blocked
+reload. Armed or active projection, armed or active sculpt and active
+or closing skin input could each pass the same check with painting off.
+The editor now checks those operations directly. All 14 gate combinations
+passed after seven failures before the repair. GCC syntax checks passed.
+The probe controlled the asset controller and path lookup. Full reload
+with replacement owners and interactive cancellation remains open.
