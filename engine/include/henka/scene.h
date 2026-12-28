@@ -229,9 +229,10 @@ typedef struct henka_scene_cloud_desc
     float shadow_strength;
 } henka_scene_cloud_desc;
 
-/* Transient weather presentation. Rain/snow/storm strength in [0,1].
+/* Value-owned weather presentation. Rain/snow/storm strength in [0,1].
  * Wind is world units per second. Rain and snow offsets are periodic world
- * cells in [0,256); storm phase is seconds in [0,16). Not HSCN document data.
+ * cells in [0,256); storm phase is seconds in [0,16). Authored initial values
+ * can be persisted independently of runtime advancement in HSCN v30.
  * Zero initialization disables every effect. */
 typedef struct henka_scene_precipitation_desc
 {
@@ -683,7 +684,9 @@ henka_result henka_scene_advance_environment_time(
     float delta_seconds);
 /* Runtime precipitation is value-owned and cloned with a scene. Applications
  * drive the independent clock explicitly, even with paused solar time.
- * No allocation, implicit wall clock, collision or precipitation persistence. */
+ * No allocation, implicit wall clock or collision. The Scene Document owns
+ * authored initial values; advancing a Play clone does not change them. */
+bool henka_scene_precipitation_is_valid(const henka_scene_precipitation_desc* precipitation);
 henka_result henka_scene_set_precipitation(
     henka_scene* scene, henka_scene_precipitation_desc precipitation);
 henka_result henka_scene_get_precipitation(

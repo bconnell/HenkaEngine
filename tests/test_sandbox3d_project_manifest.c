@@ -3147,6 +3147,53 @@ cleanup:
 #endif
 }
 
+static int test_authored_precipitation_project_transaction(void)
+{
+    const char* root="build/test_tmp/precipitation_project_fixture";
+    const char* scene_path="build/test_tmp/precipitation_project_fixture/storm.hscene";
+    const char* manifest_path="build/test_tmp/precipitation_project_fixture/henka.project";
+    const henka_scene_precipitation_desc weather={.rain=.8f,.snow=.2f,.wind={1,-2},.rain_offset={10,20,30},
+        .snow_offset={40,50,60},.storm_strength=.5f,.storm_phase=3.5f};
+    henka_scene *scene=NULL,*reopened=NULL;sandbox3d_game_authoring *authoring=NULL,*other=NULL;
+    henka_scene_precipitation_desc seen={0};bool dirty=false;int ok=0,owned=0;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define PRECIP_CHECK(e) do{if(!(e)){fprintf(stderr,"precipitation project line %d: %s\n",__LINE__,#e);goto cleanup;}}while(0)
+    PRECIP_CHECK(test_ensure_directory("build/test_tmp")&&test_create_directory(root));owned=1;
+    PRECIP_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_create(scene,"storm.hscene",&authoring)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    PRECIP_CHECK(henka_scene_set_precipitation(scene,weather)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS&&dirty);
+    PRECIP_CHECK(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS&&!dirty);
+    PRECIP_CHECK(sandbox3d_game_authoring_open_project(root,&reopened,&other)==HENKA_SUCCESS);
+    PRECIP_CHECK(henka_scene_get_precipitation(reopened,&seen)==HENKA_SUCCESS&&seen.rain==weather.rain&&seen.snow==weather.snow&&
+        seen.wind.x==weather.wind.x&&seen.wind.y==weather.wind.y&&seen.rain_offset.z==weather.rain_offset.z&&
+        seen.snow_offset.z==weather.snow_offset.z&&seen.storm_strength==weather.storm_strength&&seen.storm_phase==weather.storm_phase);
+    PRECIP_CHECK(sandbox3d_game_authoring_start_play(other)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(other);
+    PRECIP_CHECK(play&&play!=reopened&&henka_scene_get_precipitation(play,&seen)==HENKA_SUCCESS&&seen.rain==weather.rain);
+    PRECIP_CHECK(sandbox3d_game_authoring_pause_play(other)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_advance_play(other,1.0)==HENKA_ERROR_INVALID_ARGUMENT);
+    PRECIP_CHECK(henka_scene_get_precipitation(play,&seen)==HENKA_SUCCESS&&seen.storm_phase==weather.storm_phase);
+    PRECIP_CHECK(sandbox3d_game_authoring_step_play(other)==HENKA_SUCCESS);
+    PRECIP_CHECK(henka_scene_get_precipitation(play,&seen)==HENKA_SUCCESS&&seen.storm_phase>weather.storm_phase);
+    const float stepped_phase=seen.storm_phase;
+    PRECIP_CHECK(sandbox3d_game_authoring_resume_play(other)==HENKA_SUCCESS);
+    PRECIP_CHECK(sandbox3d_game_authoring_advance_play(other,1.0/60.0)==HENKA_SUCCESS);
+    PRECIP_CHECK(henka_scene_get_precipitation(play,&seen)==HENKA_SUCCESS&&seen.storm_phase>stepped_phase);
+    PRECIP_CHECK(sandbox3d_game_authoring_stop_play(other)==HENKA_SUCCESS);
+    PRECIP_CHECK(henka_scene_get_precipitation(reopened,&seen)==HENKA_SUCCESS&&seen.storm_phase==weather.storm_phase);
+    PRECIP_CHECK(sandbox3d_game_authoring_has_unsaved_changes(other,&dirty)==HENKA_SUCCESS&&!dirty);
+    ok=1;
+cleanup:
+    sandbox3d_game_authoring_destroy(other);henka_scene_destroy(reopened);
+    sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);
+    if(owned){(void)remove(scene_path);(void)remove(manifest_path);(void)test_remove_directory(root);}
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef PRECIP_CHECK
+}
+
 static int test_dialogue_binding_project_transaction(void)
 {
     const char* root="build/test_tmp/dialogue_binding_root";
@@ -3303,6 +3350,7 @@ int main(void)
     henka_result reloader_register_result = HENKA_ERROR_UNKNOWN;
     int result = 1;
 
+    if(!test_authored_precipitation_project_transaction()) return 1;
     if(!test_dialogue_binding_project_transaction()) return 1;
     authored_transform.position.x = 4.0f;
     changed_transform.position.x = 11.0f;

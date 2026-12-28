@@ -3164,6 +3164,12 @@ static henka_result sandbox3d_game_authoring_apply_document_render_state(
     {
         result = henka_scene_set_environment(scene, environment);
     }
+    if(result==HENKA_SUCCESS)
+    {
+        henka_scene_precipitation_desc precipitation={0};
+        result=henka_scene_document_get_precipitation(document,&precipitation);
+        if(result==HENKA_SUCCESS) result=henka_scene_set_precipitation(scene,precipitation);
+    }
     if (result == HENKA_SUCCESS)
     {
         result = henka_scene_document_get_render_settings(
@@ -3197,15 +3203,17 @@ static henka_result sandbox3d_game_authoring_sync_document_environment(
     const henka_scene* scene)
 {
     henka_scene_environment_desc effective_environment;
+    henka_scene_precipitation_desc precipitation={0};
 
     if (document == NULL || scene == NULL ||
-        henka_scene_get_environment(scene, &effective_environment) !=
-            HENKA_SUCCESS)
+        henka_scene_get_environment(scene, &effective_environment) != HENKA_SUCCESS ||
+        henka_scene_get_precipitation(scene,&precipitation)!=HENKA_SUCCESS)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    return henka_scene_document_set_environment(
-        document, effective_environment);
+    henka_result result=henka_scene_document_set_environment(document,effective_environment);
+    if(result==HENKA_SUCCESS) result=henka_scene_document_set_precipitation(document,precipitation);
+    return result;
 }
 
 static henka_result sandbox3d_game_authoring_create_document_snapshot(
@@ -6757,6 +6765,12 @@ static henka_result sandbox3d_game_authoring_build_document_candidate(
         result = henka_scene_document_set_environment(
             candidate_document,
             current_environment);
+    }
+    if(result==HENKA_SUCCESS)
+    {
+        henka_scene_precipitation_desc precipitation={0};
+        result=henka_scene_get_precipitation(authoring->scene,&precipitation);
+        if(result==HENKA_SUCCESS) result=henka_scene_document_set_precipitation(candidate_document,precipitation);
     }
     if (result == HENKA_SUCCESS)
     {

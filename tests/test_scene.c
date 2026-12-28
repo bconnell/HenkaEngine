@@ -2917,6 +2917,9 @@ void henka_test_scene(void)
         weather.storm_strength = 0.4f;
         weather.storm_phase = 15.5f;
         HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_SUCCESS);
+        revision=henka_scene_get_render_revision(scene);
+        HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==revision);
         HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, 1.0f) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(henka_scene_get_precipitation(scene, &read_weather) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain_offset.x, 2.0f, 0.0001f);

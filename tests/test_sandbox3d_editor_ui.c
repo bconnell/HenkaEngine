@@ -816,7 +816,7 @@ void henka_test_sandbox3d_editor_ui(void)
         HENKA_TEST_ASSERT(settings_layout.environment_row_count == 1U);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             settings_layout.content_height,
-            570.0f,
+            808.0f,
             0.0001f);
         HENKA_TEST_ASSERT(
             !sandbox3d_utility_settings_rect_is_fully_visible(
@@ -1011,6 +1011,23 @@ void henka_test_sandbox3d_editor_ui(void)
                     SANDBOX3D_UTILITY_SETTINGS_CONTROL_EXPOSURE_MORE].y +
                     30.0f,
                 0.0001f);
+            /* Every weather field and both actions remain in order and
+             * within the same scroll authority at every responsive width. */
+            HENKA_TEST_ASSERT(settings_layout.weather_heading.y>
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_SKY_PRESET].y);
+            HENKA_TEST_ASSERT(settings_layout.compass_heading.y>
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR].y);
+            for(size_t weather_field=0U;weather_field<5U;++weather_field)
+            {
+                const size_t row=(size_t)SANDBOX3D_UTILITY_SETTINGS_ROW_WEATHER_RAIN+weather_field;
+                const size_t minus=(size_t)SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RAIN_LESS+2U*weather_field;
+                const henka_ui_rect label=settings_layout.rows[row];
+                const henka_ui_rect low=settings_layout.controls[minus],high=settings_layout.controls[minus+1U];
+                HENKA_TEST_ASSERT(label.y<=low.y&&low.y<=high.y);
+                HENKA_TEST_ASSERT(low.y!=high.y || low.x+low.width<=high.x);
+                if(weather_field<4U)
+                    HENKA_TEST_ASSERT(high.y+high.height<=settings_layout.rows[row+1U].y);
+            }
             for (control_index = 0U;
                  control_index < SANDBOX3D_UTILITY_SETTINGS_CONTROL_COUNT;
                  ++control_index)

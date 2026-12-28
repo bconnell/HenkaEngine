@@ -528,7 +528,7 @@ static void test_multi_scene_progress(void)
     assert(snprintf(second,sizeof(second),"%s/saves/second.save",root)>0);
     assert(snprintf(legacy,sizeof(legacy),"%s/saves/legacy.save",root)>0);
     assert(snprintf(saves,sizeof(saves),"%s/saves",root)>0);
-    henka_script_progress *progress=NULL,*loaded=NULL,*reverse=NULL,*small=NULL;
+    henka_script_progress *progress=NULL,*loaded=NULL,*reverse=NULL,*single_scene_limit_progress=NULL;
     henka_script_state_store *shop=NULL,*home=NULL,*copy=NULL,*reverse_shop=NULL;
     const henka_script_state_identity id={UINT64_MAX,UINT64_MAX-1U};
     const henka_script_state_value checkout={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=17}};
@@ -538,7 +538,7 @@ static void test_multi_scene_progress(void)
     assert(henka_script_progress_create(2U,&progress)==HENKA_SUCCESS);
     assert(henka_script_progress_create(2U,&loaded)==HENKA_SUCCESS);
     assert(henka_script_progress_create(2U,&reverse)==HENKA_SUCCESS);
-    assert(henka_script_progress_create(1U,&small)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(1U,&single_scene_limit_progress)==HENKA_SUCCESS);
     henka_script_progress* invalid=NULL;
     assert(henka_script_progress_create(0U,&invalid)==HENKA_ERROR_INVALID_ARGUMENT && !invalid);
     assert(henka_script_state_store_create(&shop)==HENKA_SUCCESS);
@@ -609,17 +609,17 @@ static void test_multi_scene_progress(void)
     assert(checkpoint_test_read(path,other_bytes,sizeof(other_bytes))==size && !memcmp(first_bytes,other_bytes,size));
     /* Saving an incomplete collection over an existing slot cannot silently
      * discard the previously saved home snapshot. */
-    assert(henka_script_progress_put_scene(small,"scenes/shop.hscene",shop)==HENKA_SUCCESS);
-    assert(henka_script_progress_set_active_scene(small,"scenes/shop.hscene")==HENKA_SUCCESS);
-    assert(henka_script_progress_save(small,root,"chapter","shop-project",NULL)!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_scene(single_scene_limit_progress,"scenes/shop.hscene",shop)==HENKA_SUCCESS);
+    assert(henka_script_progress_set_active_scene(single_scene_limit_progress,"scenes/shop.hscene")==HENKA_SUCCESS);
+    assert(henka_script_progress_save(single_scene_limit_progress,root,"chapter","shop-project",NULL)!=HENKA_SUCCESS);
     henka_script_progress* subset=NULL;
     assert(henka_script_progress_create(2U,&subset)==HENKA_SUCCESS);
     assert(henka_script_progress_put_scene(subset,"scenes/shop.hscene",shop)==HENKA_SUCCESS);
     assert(henka_script_progress_set_active_scene(subset,"scenes/shop.hscene")==HENKA_SUCCESS);
     assert(henka_script_progress_save(subset,root,"chapter","shop-project",NULL)==HENKA_ERROR_INVALID_STATE);
     henka_script_progress_destroy(subset);
-    assert(henka_script_progress_load(small,root,"chapter","shop-project",NULL,&present)==HENKA_ERROR_LIMIT && !present);
-    assert(henka_script_progress_get_scene_count(small)==1U && !strcmp(henka_script_progress_get_active_scene(small),"scenes/shop.hscene"));
+    assert(henka_script_progress_load(single_scene_limit_progress,root,"chapter","shop-project",NULL,&present)==HENKA_ERROR_LIMIT && !present);
+    assert(henka_script_progress_get_scene_count(single_scene_limit_progress)==1U && !strcmp(henka_script_progress_get_active_scene(single_scene_limit_progress),"scenes/shop.hscene"));
     assert(checkpoint_test_read(path,other_bytes,sizeof(other_bytes))==size && !memcmp(first_bytes,other_bytes,size));
     /* A validated active scene change must not commit under OOM. */
     assert(henka_script_progress_set_active_scene(loaded,"scenes/shop.hscene")==HENKA_SUCCESS);
@@ -733,7 +733,7 @@ static void test_multi_scene_progress(void)
     assert(remove(path)==0 && remove(second)==0 && remove(legacy)==0);
     assert(test_script_state_remove_directory(saves)==0 && test_script_state_remove_directory(root)==0);
     henka_script_progress_destroy(progress);henka_script_progress_destroy(loaded);henka_script_progress_destroy(reverse);
-    henka_script_progress_destroy(small);
+    henka_script_progress_destroy(single_scene_limit_progress);
     henka_script_state_store_destroy(shop);henka_script_state_store_destroy(home);henka_script_state_store_destroy(reverse_shop);
 }
 

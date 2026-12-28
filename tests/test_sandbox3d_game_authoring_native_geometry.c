@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
 #include "../engine/src/henka_internal.h"
 #include "../engine/src/core/memory_internal.h"
@@ -864,6 +865,80 @@ static void test_interaction_geometry_gap(henka_engine* engine)
     assert(henka_memory_get_allocation_count()==baseline);
     puts("Native interaction geometry gap and true occluder PASS");
 }
+static size_t fixture_weather_changed_channels(const char* left,const char* right)
+{
+    size_t as=0,bs=0,changed=0;
+    unsigned char* a=fixture_read_capture(left,&as),*b=fixture_read_capture(right,&bs);
+    assert(as==bs);
+    for(size_t i=54U;i<as;++i) if(abs((int)a[i]-(int)b[i])>3) ++changed;
+    henka_free(a);henka_free(b);return changed;
+}
+
+static void test_authored_weather_capture(const char* parent)
+{
+    char root[256],scene_path[512],manifest_path[512],captures[7][512];
+    const char* labels[]={"clear","rain","snow","storm","play-rain","play-rain-moved","clear-restored"};
+    assert(snprintf(root,sizeof(root),"%s/weather-capture",parent)>0 && CREATE_DIRECTORY(root)==0);
+    assert(snprintf(scene_path,sizeof(scene_path),"%s/storm.hscene",root)>0);
+    assert(snprintf(manifest_path,sizeof(manifest_path),"%s/henka.project",root)>0);
+    for(size_t i=0;i<7U;++i) assert(snprintf(captures[i],sizeof(captures[i]),"%s/%s.bmp",root,labels[i])>0);
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_engine* engine=NULL;henka_scene* scene=NULL;sandbox3d_game_authoring* authoring=NULL;
+    henka_engine_config config={0};config.application_name="Authored weather render";config.asset_base_path=".";
+    config.user_data_base_path=root;config.window_width=320;config.window_height=240;config.window_start_hidden=true;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assert(henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)==HENKA_SUCCESS);
+    assert(henka_scene_create(&scene)==HENKA_SUCCESS);
+    henka_camera camera=henka_camera_create_perspective(1.0f,4.0f/3.0f,.1f,100.0f);
+    camera.position=(henka_vec3){0,0,0};assert(henka_camera_look_at(&camera,(henka_vec3){0,0,-1}));
+    assert(henka_scene_set_camera(scene,&camera)==HENKA_SUCCESS);
+    henka_scene_environment_desc env=henka_scene_environment_default();env.mode=HENKA_SCENE_ENVIRONMENT_GRADIENT;
+    env.ground_color=(henka_vec3){.05f,.05f,.05f};env.horizon_color=env.ground_color;env.zenith_color=env.ground_color;
+    assert(henka_scene_set_environment(scene,env)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_create_with_engine(scene,"storm.hscene",engine,&authoring)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,captures[0])==HENKA_SUCCESS);
+    const henka_scene_precipitation_desc conditions[]={{.rain=1.0f,.wind={1,-2}},
+        {.snow=1.0f,.wind={1,-2}},{.storm_strength=1.0f,.storm_phase=4.3f}};
+    for(size_t i=0;i<3U;++i)
+    {
+        assert(henka_scene_set_precipitation(scene,conditions[i])==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+        sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);authoring=NULL;scene=NULL;
+        assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&scene,&authoring)==HENKA_SUCCESS);
+        henka_scene_precipitation_desc actual={0};assert(henka_scene_get_precipitation(scene,&actual)==HENKA_SUCCESS);
+        assert(actual.rain==conditions[i].rain&&actual.snow==conditions[i].snow&&
+            actual.storm_strength==conditions[i].storm_strength&&actual.storm_phase==conditions[i].storm_phase);
+        assert(fixture_render_capture(engine,scene,captures[i+1U])==HENKA_SUCCESS);
+        assert(fixture_weather_changed_channels(captures[0],captures[i+1U])>24U);
+        if(i==0U)
+        {
+            assert(sandbox3d_game_authoring_start_play(authoring)==HENKA_SUCCESS);
+            henka_scene* play=sandbox3d_game_authoring_get_play_scene(authoring);assert(play&&play!=scene);
+            assert(henka_scene_get_precipitation(play,&actual)==HENKA_SUCCESS&&actual.rain==1);
+            assert(fixture_render_capture(engine,play,captures[4])==HENKA_SUCCESS);
+            assert(sandbox3d_game_authoring_tick_play(authoring)==HENKA_SUCCESS);
+            assert(fixture_render_capture(engine,play,captures[5])==HENKA_SUCCESS);
+            assert(fixture_weather_changed_channels(captures[4],captures[5])>24U);
+            assert(sandbox3d_game_authoring_stop_play(authoring)==HENKA_SUCCESS);
+            assert(henka_scene_get_precipitation(scene,&actual)==HENKA_SUCCESS&&actual.rain_offset.x==0);
+            bool dirty=true;assert(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS&&!dirty);
+        }
+    }
+    assert(fixture_weather_changed_channels(captures[1],captures[2])>24U);
+    assert(henka_scene_set_precipitation(scene,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);authoring=NULL;scene=NULL;
+    assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&scene,&authoring)==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,captures[6])==HENKA_SUCCESS);
+    assert(fixture_weather_changed_channels(captures[0],captures[6])==0U);
+    sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_engine_destroy(engine);
+    assert(henka_memory_get_allocation_count()==baseline);
+    for(size_t i=0;i<7U;++i) assert(remove(captures[i])==0);
+    assert(remove(scene_path)==0&&remove(manifest_path)==0&&REMOVE_DIRECTORY(root)==0);
+    puts("Authored weather Save/Open/Play fixed-step and actual framebuffer PASS");
+}
+
 static void test_default_native_material(const char* parent)
 {
     char root[256],path[512];
@@ -1136,6 +1211,7 @@ int main(int argc,char** argv)
     }
     assert(attempt<128U);
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    test_authored_weather_capture(root);
     test_default_native_material(root);
     test_persisted_obj_make_editable(root);
 #endif

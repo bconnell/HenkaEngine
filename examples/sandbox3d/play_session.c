@@ -1852,6 +1852,14 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
             session->behavior_runtime,
             &report);
     }
+    if(result==HENKA_SUCCESS)
+    {
+        /* One bounded deterministic weather advance on the isolated Play
+         * scene. Paused sessions only advance via explicit fixed Step. The
+         * authored editing scene and HSCN baseline are never modified. */
+        henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
+        result=henka_scene_advance_precipitation(scene,SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS);
+    }
     if (result != HENKA_SUCCESS)
     {
         session->state = SANDBOX3D_PLAY_SESSION_PAUSED_ERROR;

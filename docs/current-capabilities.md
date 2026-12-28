@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v29, applying versioned defaults for fields absent from HSCN v1-v28 files. Saves use v29 with an extended local-light collection, otherwise retain v28.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v30, applying versioned defaults for fields absent from HSCN v1-v29 files. Saves use HSCN v30 when authored precipitation is nonzero, v29 for an extended local-light collection without precipitation, otherwise retain v28.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v29 persists a sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v30 persists authored initial rain, snow, wind, periodic offsets and storm phase alongside the v29 sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -1091,7 +1091,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v29 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v30 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 

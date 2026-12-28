@@ -6,6 +6,7 @@
 #include <math.h>
 
 #include <henka/core.h>
+#include <henka/memory.h>
 #include <henka/camera.h>
 #include <henka/scene.h>
 #include <henka/scene_document.h>
@@ -792,8 +793,9 @@ static bool test_scene_document_read_name_extension_size(
         *out_extension_size = 0U;
         return true;
     }
-    if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
-         format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
+    /* This downgrade fixture only supports the name-at-tail v17-v28 layout;
+     * conditional v29/v30 appended trailers have separate regression tests. */
+    if ((format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
@@ -2521,9 +2523,129 @@ done:
 #undef LIGHT_CHECK
 }
 
+/* Shorten the extension while keeping both header payload size and checksum
+ * internally consistent; the schema, not generic file integrity, must reject. */
+static bool test_scene_document_truncate_precipitation(const char* path)
+{
+    FILE* file=test_scene_document_open_file(path,"rb");
+    unsigned char* bytes=NULL;bool ok=false;long length=0;
+    if(!file || fseek(file,0,SEEK_END)!=0 || (length=ftell(file))<=41 || fseek(file,0,SEEK_SET)!=0)
+        goto cleanup;
+    bytes=malloc((size_t)length);
+    if(!bytes || fread(bytes,1U,(size_t)length,file)!=(size_t)length) goto cleanup;
+    if(fclose(file)!=0){file=NULL;goto cleanup;}file=NULL;
+    const size_t shortened=(size_t)length-1U;
+    if(!test_scene_document_legacy_write_u64(bytes,shortened,&(size_t){12U},shortened-40U) ||
+        !test_scene_document_legacy_write_u32(bytes,shortened,&(size_t){32U},
+            test_scene_document_legacy_checksum(bytes+40U,shortened-40U))) goto cleanup;
+    file=test_scene_document_open_file(path,"wb");
+    if(!file || fwrite(bytes,1U,shortened,file)!=shortened) goto cleanup;
+    if(fclose(file)!=0){file=NULL;goto cleanup;}file=NULL;
+    ok=true;
+cleanup:
+    if(file)fclose(file);
+    free(bytes);return ok;
+}
+
+static bool test_scene_document_precipitation(void)
+{
+    const char* v28="build/test_tmp/scene_document_weather_legacy28.hscene";
+    const char* v29="build/test_tmp/scene_document_weather_legacy29.hscene";
+    const char* v30="build/test_tmp/scene_document_weather30.hscene";
+    const char* roundtrip="build/test_tmp/scene_document_weather_roundtrip.hscene";
+    henka_scene_document *doc=NULL,*loaded=NULL,*copy=NULL;
+    const henka_scene_precipitation_desc weather={.rain=.8f,.snow=.2f,.wind={-4,6},.rain_offset={255.5f,2,3},
+        .snow_offset={4,5,6},.storm_strength=.7f,.storm_phase=15.5f};
+    henka_scene_precipitation_desc seen={0},invalid=weather;
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true};
+    const henka_scene_light_entry extended={9U,light};const henka_scene_light_entry* entries=NULL;
+    size_t count=0;bool equal=false,pass=false;
+    FILE* file=NULL;long length=0;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define WEATHER_CHECK(e) do{if(!(e)){fprintf(stderr,"precipitation document line %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    WEATHER_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_create(&copy)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",v28)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(v28,"rb");WEATHER_CHECK(file&&fread(header,1,8,file)==8&&header[4]==28);fclose(file);file=NULL;}
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,weather)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",v30)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(v30,"rb");WEATHER_CHECK(file&&fread(header,1,8,file)==8&&header[4]==30);fclose(file);file=NULL;}
+    WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v30)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    WEATHER_CHECK(henka_scene_document_get_precipitation(loaded,&seen)==HENKA_SUCCESS&&seen.rain==weather.rain &&
+        seen.snow==weather.snow && seen.wind.x==weather.wind.x && seen.wind.y==weather.wind.y &&
+        seen.rain_offset.x==weather.rain_offset.x && seen.rain_offset.y==weather.rain_offset.y && seen.rain_offset.z==weather.rain_offset.z &&
+        seen.snow_offset.x==weather.snow_offset.x && seen.snow_offset.y==weather.snow_offset.y && seen.snow_offset.z==weather.snow_offset.z &&
+        seen.storm_strength==weather.storm_strength && seen.storm_phase==weather.storm_phase);
+    WEATHER_CHECK(henka_scene_document_copy(copy,doc)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    invalid.rain=NAN;
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,invalid)==HENKA_ERROR_INVALID_ARGUMENT);
+    WEATHER_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    invalid=weather;invalid.snow_offset.z=256.0f;
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,invalid)==HENKA_ERROR_INVALID_ARGUMENT);
+    WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v28)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_get_precipitation(loaded,&seen)==HENKA_SUCCESS&&seen.rain==0.0f&&seen.snow==0.0f&&seen.storm_phase==0.0f);
+    WEATHER_CHECK(henka_scene_document_save_file(loaded,".",roundtrip)==HENKA_SUCCESS);
+    WEATHER_CHECK(test_scene_document_files_equal(v28,roundtrip));
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS);
+    WEATHER_CHECK(test_scene_document_files_equal(v28,roundtrip));
+    WEATHER_CHECK(henka_scene_document_set_extended_lights(doc,&extended,1)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",v29)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(v29,"rb");WEATHER_CHECK(file&&fread(header,1,8,file)==8&&header[4]==29);fclose(file);file=NULL;}
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,weather)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",v30)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v30)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    WEATHER_CHECK(henka_scene_document_get_extended_lights(loaded,&entries,&count)==HENKA_SUCCESS&&count==1&&entries[0].index==9U);
+    WEATHER_CHECK(henka_scene_document_save_file(loaded,".",roundtrip)==HENKA_SUCCESS);
+    WEATHER_CHECK(test_scene_document_files_equal(v30,roundtrip));
+    for(size_t budget=0;budget<3U;++budget)
+    {
+        henka_memory_test_fail_after(budget);
+        const henka_result result=henka_scene_document_load_file(loaded,".",v30);
+        henka_memory_test_disable_failures();
+        WEATHER_CHECK(result==HENKA_ERROR_OUT_OF_MEMORY);
+        WEATHER_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    }
+    file=test_scene_document_open_file(v30,"rb");WEATHER_CHECK(file&&fseek(file,0,SEEK_END)==0);
+    length=ftell(file);WEATHER_CHECK(length>52);fclose(file);file=NULL;
+    /* Valid CRC, malformed rain range, nonfinite storm phase, and mismatched light count. */
+    const long offsets[]={length-48L,length-4L,length-48L-68L-4L};
+    const uint32_t values[]={UINT32_C(0x40000000),UINT32_C(0x7fc00000),UINT32_MAX};
+    for(size_t i=0;i<3U;++i)
+    {
+        WEATHER_CHECK(henka_scene_document_save_file(doc,".",v30)==HENKA_SUCCESS);
+        WEATHER_CHECK(test_scene_document_patch_u32_and_checksum(v30,offsets[i],values[i]));
+        WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v30)==HENKA_ERROR_INVALID_ARGUMENT);
+        WEATHER_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    }
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",v30)==HENKA_SUCCESS);
+    WEATHER_CHECK(test_scene_document_truncate_precipitation(v30));
+    WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v30)==HENKA_ERROR_INVALID_ARGUMENT);
+    WEATHER_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    WEATHER_CHECK(henka_scene_document_set_precipitation(doc,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS);
+    WEATHER_CHECK(test_scene_document_files_equal(v29,roundtrip));
+    WEATHER_CHECK(henka_scene_document_load_file(loaded,".",v29)==HENKA_SUCCESS);
+    WEATHER_CHECK(henka_scene_document_get_precipitation(loaded,&seen)==HENKA_SUCCESS&&seen.rain==0&&seen.wind.x==0);
+    WEATHER_CHECK(henka_scene_document_save_file(loaded,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(v29,roundtrip));
+    pass=true;
+done:
+    if(file)fclose(file);
+    henka_memory_test_disable_failures();
+    henka_scene_document_destroy(copy);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(v28);(void)remove(v29);(void)remove(v30);(void)remove(roundtrip);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef WEATHER_CHECK
+}
+
 int main(void)
 {
     if(!test_scene_document_extended_lights())return 1;
+    if(!test_scene_document_precipitation())return 1;
     const char* first_path = "build/test_tmp/scene_document_slice_b.hscene";
     const char* second_path = "build/test_tmp/scene_document_slice_b_copy.hscene";
     const char* malformed_path = "build/test_tmp/scene_document_malformed.hscene";

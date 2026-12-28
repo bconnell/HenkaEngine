@@ -5048,9 +5048,9 @@ static bool henka_scene_precipitation_offset(henka_vec3 offset)
         isfinite(offset.z) && offset.z >= 0.0f && offset.z < 256.0f;
 }
 
-static bool henka_scene_precipitation_valid(const henka_scene_precipitation_desc* value)
+bool henka_scene_precipitation_is_valid(const henka_scene_precipitation_desc* value)
 {
-    return henka_scene_precipitation_unit(value->rain) &&
+    return value!=NULL && henka_scene_precipitation_unit(value->rain) &&
         henka_scene_precipitation_unit(value->snow) &&
         henka_scene_precipitation_unit(value->storm_strength) &&
         isfinite(value->wind.x) && fabsf(value->wind.x) <= 100.0f &&
@@ -5061,11 +5061,22 @@ static bool henka_scene_precipitation_valid(const henka_scene_precipitation_desc
         value->storm_phase < 16.0f;
 }
 
+static bool henka_scene_precipitation_equal(const henka_scene_precipitation_desc* p,
+    const henka_scene_precipitation_desc* q)
+{
+    return p->rain==q->rain && p->snow==q->snow && p->wind.x==q->wind.x && p->wind.y==q->wind.y &&
+        p->rain_offset.x==q->rain_offset.x && p->rain_offset.y==q->rain_offset.y &&
+        p->rain_offset.z==q->rain_offset.z && p->snow_offset.x==q->snow_offset.x &&
+        p->snow_offset.y==q->snow_offset.y && p->snow_offset.z==q->snow_offset.z &&
+        p->storm_strength==q->storm_strength && p->storm_phase==q->storm_phase;
+}
+
 henka_result henka_scene_set_precipitation(
     henka_scene* scene, henka_scene_precipitation_desc precipitation)
 {
-    if (scene == NULL || !henka_scene_precipitation_valid(&precipitation))
+    if (scene == NULL || !henka_scene_precipitation_is_valid(&precipitation))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if(henka_scene_precipitation_equal(&scene->precipitation,&precipitation)) return HENKA_SUCCESS;
     if (!henka_scene_render_revision_available(scene))
         return HENKA_ERROR_LIMIT;
     scene->precipitation = precipitation;
@@ -5119,7 +5130,7 @@ static bool henka_scene_weather_state_valid(const henka_scene_weather_state* sta
 {
     return state!=NULL &&
         henka_scene_weather_cloud_valid(&state->clouds,state->aerial_perspective_density) &&
-        henka_scene_precipitation_valid(&state->precipitation);
+        henka_scene_precipitation_is_valid(&state->precipitation);
 }
 static henka_vec3 henka_scene_weather_offset_mix(henka_vec3 a,henka_vec3 b,float factor)
 {
@@ -5205,11 +5216,7 @@ static bool henka_scene_weather_equal(const henka_scene_weather_state* a,const h
         x->base_height==y->base_height && x->thickness==y->thickness && x->horizontal_scale==y->horizontal_scale &&
         x->wind.x==y->wind.x && x->wind.y==y->wind.y && x->offset.x==y->offset.x &&
         x->offset.y==y->offset.y && x->shadow_strength==y->shadow_strength &&
-        p->rain==q->rain && p->snow==q->snow && p->wind.x==q->wind.x && p->wind.y==q->wind.y &&
-        p->rain_offset.x==q->rain_offset.x && p->rain_offset.y==q->rain_offset.y &&
-        p->rain_offset.z==q->rain_offset.z && p->snow_offset.x==q->snow_offset.x &&
-        p->snow_offset.y==q->snow_offset.y && p->snow_offset.z==q->snow_offset.z &&
-        p->storm_strength==q->storm_strength && p->storm_phase==q->storm_phase;
+        henka_scene_precipitation_equal(p,q);
 }
 henka_result henka_scene_get_weather(const henka_scene* scene,henka_scene_weather_state* out)
 {

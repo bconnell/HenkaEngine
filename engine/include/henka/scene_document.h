@@ -15,7 +15,9 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(29)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(30)
+#define HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION UINT32_C(30)
+#define HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION UINT32_C(29)
 #define HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
@@ -436,6 +438,12 @@ henka_result henka_scene_document_set_environment(
 henka_result henka_scene_document_get_environment(
     const henka_scene_document* document,
     henka_scene_environment_desc* out_environment);
+/* Authored initial precipitation. Older documents default to zero; runtime
+ * advancement is not a document write. Invalid values are non-mutating. */
+henka_result henka_scene_document_set_precipitation(henka_scene_document* document,
+    henka_scene_precipitation_desc precipitation);
+henka_result henka_scene_document_get_precipitation(const henka_scene_document* document,
+    henka_scene_precipitation_desc* out_precipitation);
 /* The authored render settings contain direct lighting and fog values.
  * Value-owned local lights and probe volumes are stored separately; renderer
  * owned textures, shaders, and captured probe resources are not serialized.

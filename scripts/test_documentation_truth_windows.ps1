@@ -145,7 +145,7 @@ try {
     $matrixSource = [System.IO.File]::ReadAllText($matrixPath)
     $matrixAudioProbe = [regex]::Replace(
         $matrixSource,
-        '(?i)Current HSCN v\d+ writer \(v\d+ without extended local lights\); Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
+        '(?i)Current HSCN v\d+ writer \(v\d+ with extended local lights but no precipitation, v\d+ without either extension\); Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
         'Scene Document v6',
         1)
     if ($matrixAudioProbe -eq $matrixSource) {
@@ -169,7 +169,7 @@ try {
     Write-Host "[pass] Documentation truth rejected a stale render-resource writer-format claim."
     [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
     $unconditionalWriter = [regex]::Replace($runtimeFoundationsSource,
-        '(?i) with extended local lights; otherwise v\d+\.', '.')
+        '(?i) with authored precipitation, otherwise v\d+ with extended local lights or v\d+\.', '.')
     if ($unconditionalWriter -eq $runtimeFoundationsSource) {
         throw "Documentation truth regression could not locate conditional local-light writer claim."
     }

@@ -114,6 +114,7 @@ typedef struct henka_scene_document_storage
     uint64_t next_id;
     henka_audio_listener audio_listener;
     henka_scene_document_environment_value environment;
+    henka_scene_precipitation_desc precipitation;
     henka_scene_render_settings render_settings;
     henka_scene_render_resources render_resources;
     henka_local_light_extension extended_lights;
@@ -126,6 +127,24 @@ struct henka_scene_document
 {
     henka_scene_document_storage* storage;
 };
+
+#define HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES (12U*sizeof(uint32_t))
+
+static bool henka_scene_document_has_precipitation(const henka_scene_document_storage* storage)
+{
+    const henka_scene_precipitation_desc* p=&storage->precipitation;
+    return p->rain!=0.0f || p->snow!=0.0f || p->wind.x!=0.0f || p->wind.y!=0.0f ||
+        p->rain_offset.x!=0.0f || p->rain_offset.y!=0.0f || p->rain_offset.z!=0.0f ||
+        p->snow_offset.x!=0.0f || p->snow_offset.y!=0.0f || p->snow_offset.z!=0.0f ||
+        p->storm_strength!=0.0f || p->storm_phase!=0.0f;
+}
+
+static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
+{
+    if(henka_scene_document_has_precipitation(storage)) return HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION;
+    return storage->extended_lights.count?HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION:
+        HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION;
+}
 
 typedef struct henka_scene_document_writer
 {
@@ -1049,6 +1068,7 @@ static henka_result henka_scene_document_validate_storage(
         (storage->next_id == 0U && storage->object_count == 0U) ||
         !henka_scene_document_valid_audio_listener(storage->audio_listener) ||
         !henka_scene_document_validate_environment_value(&storage->environment) ||
+        !henka_scene_precipitation_is_valid(&storage->precipitation) ||
         henka_scene_render_settings_validate(&storage->render_settings) != HENKA_SUCCESS ||
         henka_scene_render_resources_validate(&storage->render_resources) != HENKA_SUCCESS ||
         henka_local_light_validate_extension(storage->extended_lights.entries,storage->extended_lights.count)!=HENKA_SUCCESS ||
@@ -2038,6 +2058,25 @@ henka_result henka_scene_document_get_environment(
     return HENKA_SUCCESS;
 }
 
+henka_result henka_scene_document_set_precipitation(henka_scene_document* document,
+    henka_scene_precipitation_desc precipitation)
+{
+    if(!document || !document->storage || !henka_scene_precipitation_is_valid(&precipitation))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    document->storage->precipitation=precipitation;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document_get_precipitation(const henka_scene_document* document,
+    henka_scene_precipitation_desc* out_precipitation)
+{
+    if(!document || !document->storage || !out_precipitation ||
+        !henka_scene_precipitation_is_valid(&document->storage->precipitation))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_precipitation=document->storage->precipitation;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_scene_document_set_render_settings(
     henka_scene_document* document,
     henka_scene_render_settings settings)
@@ -2441,12 +2480,14 @@ static bool henka_scene_document_payload_size(
     {
         return false;
     }
-    if(storage->extended_lights.count){
+    const bool weather=henka_scene_document_has_precipitation(storage);
+    if(storage->extended_lights.count || weather){
         const size_t record_bytes=(1U+HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT)*sizeof(uint32_t);
         if(storage->extended_lights.count>UINT32_MAX || storage->extended_lights.count>SIZE_MAX/record_bytes ||
             !henka_scene_document_size_add(&size,sizeof(uint32_t)) ||
             !henka_scene_document_size_add(&size,storage->extended_lights.count*record_bytes))return false;
     }
+    if(weather && !henka_scene_document_size_add(&size,HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES))return false;
     *out_size = size;
     return size <= HENKA_SCENE_DOCUMENT_MAX_FILE_BYTES - HENKA_SCENE_DOCUMENT_HEADER_BYTES;
 }
@@ -3930,13 +3971,23 @@ static bool henka_scene_document_make_payload(
     henka_scene_document_encode_weather(&writer, &storage->environment);
     henka_scene_document_writer_float(&writer, storage->environment.moon_dark_fraction);
     henka_scene_document_writer_string(&writer, storage->scene_name);
-    if(storage->extended_lights.count){
+    const bool weather=henka_scene_document_has_precipitation(storage);
+    if(storage->extended_lights.count || weather){
         henka_scene_document_writer_u32(&writer,(uint32_t)storage->extended_lights.count);
         for(size_t i=0;i<storage->extended_lights.count;++i){
             const henka_scene_light_entry* entry=&storage->extended_lights.entries[i];
             henka_scene_document_writer_u32(&writer,entry->index);
             henka_scene_document_encode_light(&writer,&entry->light,true);
         }
+    }
+    if(weather)
+    {
+        const henka_scene_precipitation_desc* p=&storage->precipitation;
+        const float fields[]={p->rain,p->snow,p->wind.x,p->wind.y,
+            p->rain_offset.x,p->rain_offset.y,p->rain_offset.z,
+            p->snow_offset.x,p->snow_offset.y,p->snow_offset.z,p->storm_strength,p->storm_phase};
+        for(size_t i=0;i<sizeof(fields)/sizeof(fields[0]);++i)
+            henka_scene_document_writer_float(&writer,fields[i]);
     }
     if (writer.failed || writer.position != payload_size)
     {
@@ -4077,7 +4128,7 @@ henka_result henka_scene_document_save_file(
     header[1] = HENKA_SCENE_DOCUMENT_MAGIC_1;
     header[2] = HENKA_SCENE_DOCUMENT_MAGIC_2;
     header[3] = HENKA_SCENE_DOCUMENT_MAGIC_3;
-    henka_scene_document_write_u32(header + 4U, document->storage->extended_lights.count?HENKA_SCENE_DOCUMENT_FORMAT_VERSION:HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION);
+    henka_scene_document_write_u32(header + 4U, henka_scene_document_writer_version(document->storage));
     henka_scene_document_write_u32(header + 8U, HENKA_SCENE_DOCUMENT_HEADER_BYTES);
     henka_scene_document_write_u64(header + 12U, (uint64_t)payload_size);
     henka_scene_document_write_u32(header + 20U, (uint32_t)document->storage->object_count);
@@ -4233,6 +4284,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4384,18 +4436,24 @@ henka_result henka_scene_document_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
-    if(format_version>=HENKA_SCENE_DOCUMENT_FORMAT_VERSION){
+    if(format_version>=HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION){
         uint32_t count=0;
+        const bool weather=format_version>=HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION;
         const size_t record_bytes=(1U+HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT)*sizeof(uint32_t);
-        if(!henka_scene_document_reader_u32(&reader,&count) || !count ||
-            count>(reader.size-reader.position)/record_bytes ||
-            (size_t)count*record_bytes!=reader.size-reader.position){
+        const size_t weather_bytes=weather?HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES:0U;
+        if(!henka_scene_document_reader_u32(&reader,&count) || (!weather && !count) ||
+            reader.size-reader.position<weather_bytes ||
+            count>(reader.size-reader.position-weather_bytes)/record_bytes ||
+            (size_t)count*record_bytes!=reader.size-reader.position-weather_bytes){
             result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
         }
-        candidate->extended_lights.entries=henka_calloc(count,sizeof(*candidate->extended_lights.entries));
-        if(!candidate->extended_lights.entries){result=HENKA_ERROR_OUT_OF_MEMORY;goto load_cleanup;}
-        candidate->extended_lights.count=count;
-        candidate->extended_lights.capacity=count;
+        if(count)
+        {
+            candidate->extended_lights.entries=henka_calloc(count,sizeof(*candidate->extended_lights.entries));
+            if(!candidate->extended_lights.entries){result=HENKA_ERROR_OUT_OF_MEMORY;goto load_cleanup;}
+            candidate->extended_lights.count=count;
+            candidate->extended_lights.capacity=count;
+        }
         for(size_t i=0;i<count;++i){
             bool active=false;
             henka_scene_light_entry* entry=&candidate->extended_lights.entries[i];
@@ -4403,6 +4461,17 @@ henka_result henka_scene_document_load_file(
                 !henka_scene_document_decode_light(&reader,&entry->light,&active)||!active){
                 result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
             }
+        }
+        if(weather)
+        {
+            henka_scene_precipitation_desc* p=&candidate->precipitation;
+            float* fields[]={&p->rain,&p->snow,&p->wind.x,&p->wind.y,
+                &p->rain_offset.x,&p->rain_offset.y,&p->rain_offset.z,
+                &p->snow_offset.x,&p->snow_offset.y,&p->snow_offset.z,&p->storm_strength,&p->storm_phase};
+            for(size_t i=0;i<sizeof(fields)/sizeof(fields[0]);++i)
+                if(!henka_scene_document_reader_float(&reader,fields[i])){
+                    result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+                }
         }
     }
     if (reader.failed || reader.position != reader.size ||
@@ -4472,7 +4541,7 @@ henka_result henka_scene_document_format_inspection(
             buffer_capacity,
             &size,
             "HSCN version=%u name=%s objects=%zu next_id=%llu\n",
-            (unsigned int)(document->storage->extended_lights.count?HENKA_SCENE_DOCUMENT_FORMAT_VERSION:HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION),
+            (unsigned int)henka_scene_document_writer_version(document->storage),
             document->storage->scene_name,
             document->storage->object_count,
             (unsigned long long)document->storage->next_id))

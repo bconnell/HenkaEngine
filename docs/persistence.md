@@ -74,7 +74,7 @@ The key/value settings and save-slot layer is distinct from the versioned binary
 
 | Format | Current writer | Authority and supported boundary |
 | --- | --- | --- |
-| `.hscene` / HSCN | v28 / v29 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v29; optional native geometry metadata references were added in v28. v29 stores sparse extended local-light IDs and values; documents without an extension retain the exact v28 wire form. |
+| `.hscene` / HSCN | v28 / v29 / v30 | [Scene Authoring Architecture](scene-authoring-architecture.md); bounded authored scene, hierarchy, supported components and environment. Reads v1-v30; optional native geometry metadata references were added in v28. v29 stores sparse extended local-light IDs and values. v30 stores authored initial precipitation as twelve finite floats after the counted light extension (which may be empty in v30). Older scenes default to zero; zero-precipitation documents retain their exact v28 or v29 wire form. |
 | HAMS | v8 | [Authoring Mesh](authoring-mesh.md); editable mesh topology, UV seams, capacities and material bindings. Reads supported v2-v8. |
 | `.hprefab` | Versioned | [Current Capabilities](current-capabilities.md#prefabs--reusable-scene-objects); reusable source snapshot and provenance. |
 | H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |

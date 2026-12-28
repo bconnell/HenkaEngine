@@ -330,7 +330,7 @@ New/remapped owners, active edit gestures, unsupported bodies, contacts,
 joints or transforms/bounds changed on an unlisted linked body are rejected
 before publication. Broader structural and contact reconciliation remain open.
 
-HSCN v29 persists extended local lights as well as lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v30 persists authored initial precipitation as well as the v29 extended local lights, lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -339,9 +339,9 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v29 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v30 and applies defaults
 for fields absent from older versions without rewriting the source file.
-The writer emits v29 only with a nonempty sparse local-light extension and otherwise preserves v28 byte layout. v29 appends a count and ascending distinct slot IDs beyond the four legacy slots after the scene-name field; each record includes its full active light descriptor, including the independently enabled flag. Unknown, duplicate or malformed slots and invalid/truncated lengths fail closed before replacing the document.
+The writer emits v30 only when an authored precipitation field is nonzero, v29 with a nonempty sparse local-light extension and zero precipitation, and otherwise preserves v28 byte layout. v29 appends a nonzero count and ascending distinct slot IDs beyond the four legacy slots after the scene-name field; each record includes its full active light descriptor, including the independently enabled flag. v30 permits a zero light count and appends twelve little-endian floats (rain, snow, wind x/y, rain offset x/y/z, snow offset x/y/z, storm strength, storm phase). Unknown, duplicate or malformed slots, nonfinite/out-of-range weather values and invalid/truncated lengths fail closed before replacing the document. Pre-v30 scenes default to zero precipitation. Utility Settings provides authored rain, snow, storm and horizontal wind adjustments, phase reset and clear; these edit the active scene only when Play is stopped. Save persists the descriptor; the isolated Play clock advances the clone, leaving authored data unchanged.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.
 Version-gated migrations include the v7 controller default, v8 controller

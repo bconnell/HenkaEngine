@@ -5540,6 +5540,76 @@ static bool sandbox3d_utility_settings_button(
         henka_ui_button(ui, id, rect, label);
 }
 
+static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3d_utility_settings_layout* layout)
+{
+    if(!state || !state->ui || !state->scene || !layout) return;
+    henka_scene_precipitation_desc weather={0};
+    if(henka_scene_get_precipitation(state->scene,&weather)!=HENKA_SUCCESS) return;
+    const bool locked=state->game_authoring && sandbox3d_game_authoring_is_play_locked(state->game_authoring);
+    if(sandbox3d_utility_settings_rect_visible(layout,layout->weather_heading))
+        (void)henka_ui_value_row(state->ui,layout->weather_heading,"Weather",
+            locked?"Stop Play to edit":"Saved with scene");
+    const char* labels[]={"Rain","Snow","Storm","Wind X","Wind Z"};
+    const char* less_ids[]={"weather_rain_less","weather_snow_less","weather_storm_less","weather_wind_x_less","weather_wind_z_less"};
+    const char* more_ids[]={"weather_rain_more","weather_snow_more","weather_storm_more","weather_wind_x_more","weather_wind_z_more"};
+    const char* less_labels[]={"Rain -","Snow -","Storm -","Wind X -","Wind Z -"};
+    const char* more_labels[]={"Rain +","Snow +","Storm +","Wind X +","Wind Z +"};
+    float* values[]={&weather.rain,&weather.snow,&weather.storm_strength,&weather.wind.x,&weather.wind.y};
+    bool changed=false;
+    for(size_t i=0U;i<5U;++i)
+    {
+        char value[48];
+        const sandbox3d_utility_settings_row row=(sandbox3d_utility_settings_row)((size_t)SANDBOX3D_UTILITY_SETTINGS_ROW_WEATHER_RAIN+i);
+        if(i<3U) (void)snprintf(value,sizeof(value),"%.1f%%",(double)(*values[i]*100.0f));
+        else (void)snprintf(value,sizeof(value),"%.2f u/s",(double)*values[i]);
+        sandbox3d_utility_settings_draw_value_row(state->ui,layout,row,labels[i],value);
+        if(locked) continue;
+        const size_t less=(size_t)SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RAIN_LESS+i*2U;
+        const henka_ui_rect low=layout->controls[less],high=layout->controls[less+1U];
+        const bool decrement=sandbox3d_utility_settings_rect_visible(layout,low) &&
+            henka_ui_navigation_button(state->ui,less_ids[i],low,less_labels[i]);
+        const bool increment=sandbox3d_utility_settings_rect_visible(layout,high) &&
+            henka_ui_navigation_button(state->ui,more_ids[i],high,more_labels[i]);
+        if(decrement!=increment)
+        {
+            const float before=*values[i];
+            const float step=i<3U?0.1f:1.0f;
+            *values[i]=fminf(i<3U?1.0f:100.0f,fmaxf(i<3U?0.0f:-100.0f,before+(increment?step:-step)));
+            changed=changed||*values[i]!=before;
+        }
+    }
+    if(!locked)
+    {
+        const henka_ui_rect reset=layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RESET_PHASE];
+        const henka_ui_rect clear=layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR];
+        if(sandbox3d_utility_settings_rect_visible(layout,reset) &&
+            henka_ui_navigation_button(state->ui,"weather_reset_phase",reset,"Reset weather phase"))
+        {
+            weather.rain_offset=(henka_vec3){0};weather.snow_offset=(henka_vec3){0};weather.storm_phase=0.0f;
+            changed=true;
+        }
+        if(sandbox3d_utility_settings_rect_visible(layout,clear) &&
+            henka_ui_navigation_button(state->ui,"weather_clear",clear,"Clear weather"))
+        {
+            weather=(henka_scene_precipitation_desc){0};
+            changed=true;
+        }
+        if(changed)
+        {
+            const henka_result result=henka_scene_set_precipitation(state->scene,weather);
+            sandbox3d_set_status(state,result!=HENKA_SUCCESS,result==HENKA_SUCCESS?
+                "Weather updated in the editing scene. Save to persist.":"Weather change rejected.");
+            if(sandbox3d_automation_input_is_owned())
+            {
+                printf("HENKA_AUTOMATION_DIAGNOSTIC authored_weather_changed result=%d rain=%.6g snow=%.6g storm=%.6g wind=%.6g,%.6g phase=%.6g.\n",
+                    (int)result,(double)weather.rain,(double)weather.snow,(double)weather.storm_strength,
+                    (double)weather.wind.x,(double)weather.wind.y,(double)weather.storm_phase);
+                fflush(stdout);
+            }
+        }
+    }
+}
+
 static bool sandbox3d_utility_settings_toggle(
     henka_ui_context* ui,
     const sandbox3d_utility_settings_layout* layout,
@@ -5774,6 +5844,16 @@ static void sandbox3d_report_utility_settings_layout(
         smooth_rect.height,
         smooth_visible ? 1U : 0U,
         smooth_enabled ? 1U : 0U);
+    henka_scene_precipitation_desc weather={0};
+    if(state->scene && henka_scene_get_precipitation(state->scene,&weather)==HENKA_SUCCESS)
+    {
+        const henka_ui_rect rain=layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RAIN_MORE];
+        const henka_ui_rect clear=layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR];
+        printf("HENKA_AUTOMATION_DIAGNOSTIC authored_weather_controls rain_more=%.1f,%.1f,%.1f,%.1f rain_visible=%u clear=%.1f,%.1f,%.1f,%.1f clear_visible=%u rain=%.6g snow=%.6g storm=%.6g wind=%.6g,%.6g.\n",
+            rain.x,rain.y,rain.width,rain.height,sandbox3d_utility_settings_rect_visible(layout,rain)?1U:0U,
+            clear.x,clear.y,clear.width,clear.height,sandbox3d_utility_settings_rect_visible(layout,clear)?1U:0U,
+            (double)weather.rain,(double)weather.snow,(double)weather.storm_strength,(double)weather.wind.x,(double)weather.wind.y);
+    }
     fflush(stdout);
     state->automation_diagnostic_utility_settings_layout_reported = true;
     state->automation_diagnostic_utility_settings_viewport = layout->viewport;
@@ -46924,6 +47004,7 @@ static void sandbox3d_draw_utility_panel(
                     sandbox3d_set_status(state, true, "Environment preset was rejected.");
                 }
             }
+            sandbox3d_draw_utility_weather(state,&settings_layout);
             if (sandbox3d_utility_settings_rect_visible(
                     &settings_layout,
                     settings_layout.compass_heading))
