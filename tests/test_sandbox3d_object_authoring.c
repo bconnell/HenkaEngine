@@ -6224,6 +6224,30 @@ static void henka_test_sandbox3d_owned_clip_timeline(void)
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,1.0)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(player.active_phase==500U && !player.playing);
+    /* A joint drag over a paused clip may be cancelled. The visible pose
+     * and timeline cursor must both return to the pre-drag state. */
+    henka_skeleton_pose moved_pose={0};
+    HENKA_TEST_ASSERT(henka_skeleton_pose_clone(&pose,&moved_pose)==HENKA_SUCCESS);
+    moved_pose.local[0].position.y+=0.25f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_joint_drag(object,&moved_pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_resume_animation(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_discard_clip(object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_finish_joint_drag(object,&pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(sandbox3d_authoring_object_borrow_skin_preview_pose(object)->local[0].position.y,1.0f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active==clip && player.active_phase==500U && !player.playing);
+    henka_memory_test_fail_after(0U);
+    const henka_result failed_joint=sandbox3d_authoring_object_preview_joint_drag(object,&moved_pose);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed_joint==HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(player.active==clip && player.active_phase==500U && !player.playing);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_joint_drag(object,&moved_pose)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_finish_joint_drag(object,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(sandbox3d_authoring_object_borrow_skin_preview_pose(object)->local[0].position.y,1.25f,0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_start_animation(object,500U,HENKA_SKELETAL_CLAMP,false)==HENKA_SUCCESS);
+    henka_skeleton_pose_destroy(&moved_pose);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_resume_animation(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_tick_animation(object,1.0e30)==HENKA_ERROR_NUMERIC_RANGE);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS);

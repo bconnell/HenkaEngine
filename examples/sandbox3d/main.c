@@ -25754,9 +25754,6 @@ static void sandbox3d_apply_gizmo_drag(henka_engine* engine, sandbox3d_state* st
 
     if (state->native_rig_drag_active)
     {
-        if (!state->native_rig_drag_published &&
-            current_mouse_local.x==state->gizmo.drag.drag_start_mouse_local.x &&
-            current_mouse_local.y==state->gizmo.drag.drag_start_mouse_local.y) return;
         const henka_result r=sandbox3d_apply_rig_drag(state,transform);
         if (r!=HENKA_SUCCESS)
         {

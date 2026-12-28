@@ -1329,3 +1329,20 @@ writing infinity. A decimal tie regression caught during review preserves
 the existing 0.25 to 0.3 behavior on a 0.1 grid. Strict focused checks
 and the full gizmo test function passed with GCC ASan and UBSan in the
 cloud harness. Windows and visible input remain open for this change.
+
+### Paused rig cancellation
+
+Parent d3a27a943473b6a89fcaa3af42a5bc303fdb14f7, tree
+c091c3c1eb6fe92952a0f140ab7240eeff188028. Moving a joint and restoring
+the original pose through the previous manual preview path discarded
+the paused clip cursor at tick 500. The editor now retains playback state
+during provisional joint updates. Cancellation or returning to the start
+restores the baseline. Acceptance leaves a manual pose. Clip mutation and
+resume are blocked during the gesture. If pose restoration fails, the
+last valid pose remains manual and the failure is reported.
+
+Cloud ASan and UBSan passed the owned clip, playback and skin preview
+tests with zero tracked allocations left. Checks include the paused cursor,
+pose restoration, rejected clip deletion, allocation failure on first
+motion and committing a manual pose. The test adapter uses CPU mesh
+buffers. Windows joint pointer input and graphical playback remain open.

@@ -310,6 +310,12 @@ const henka_skeleton_pose* sandbox3d_authoring_object_borrow_skin_preview_pose(
 /* Deep copy into an initialized owning pose; failure preserves output. */
 henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
     henka_skeleton_pose* out);
+/* Joint motion is provisional. Keep a paused cursor until release.
+ * A non-null baseline restores a previous preview on cancellation. */
+henka_result sandbox3d_authoring_object_preview_joint_drag(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* pose);
+henka_result sandbox3d_authoring_object_finish_joint_drag(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* baseline);
 henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
     const henka_skeleton_pose* pose);
 /* Exact rig compatibility is mandatory for clip previews. Playback cursor
