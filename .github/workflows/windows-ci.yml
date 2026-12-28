@@ -167,7 +167,7 @@ jobs:
           $env:HENKA_STORE_FRAMES = Join-Path $env:RUNNER_TEMP "henka-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $env:HENKA_STORE_FRAMES -ErrorAction Stop | Out-Null
           .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
-          foreach ($view in 'shop','aisle','checkout','aisle-edit') {
+          foreach ($view in 'shop','aisle','checkout','forecourt','aisle-edit') {
             if (!(Test-Path -LiteralPath (Join-Path $env:HENKA_STORE_FRAMES "$view.png") -PathType Leaf)) {
               throw "Missing native store frame $view"
             }
@@ -232,7 +232,29 @@ jobs:
       - name: Verify visible native modeling workflow
         shell: powershell
         timeout-minutes: 12
-        run: .\scripts\test_visible_native_modeling_windows.ps1
+        id: visible_modeling
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\scripts\henka_script_common.ps1
+          $repo = (Resolve-Path .).Path
+          $root = Join-Path (Get-HenkaTestTemporaryRoot -RepositoryRoot $repo) "visible-native-modeling"
+          $output = "$root-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $output) { throw "Modeling evidence directory already exists." }
+          "frames=$($output.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          .\scripts\test_visible_native_modeling_windows.ps1 -OutputDirectory $output
+          foreach ($label in 'region-quads','region-preview','viewport-inflate','projected-ink','material-overlay','rig-reload') {
+            $frames = @(Get-ChildItem -Path "$output\runtime-*\model-$label.png" -File)
+            if ($frames.Count -ne 1 -or !$frames[0].Length) { throw "Expected one native modeling capture for $label." }
+          }
+
+      - name: Preserve native modeling framebuffers
+        if: (success() || failure()) && steps.visible_modeling.outputs.frames != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-modeling-${{ github.sha }}
+          path: ${{ steps.visible_modeling.outputs.frames }}/runtime-*/model-*.png
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Test bounded packaged smoke progress
         shell: powershell
