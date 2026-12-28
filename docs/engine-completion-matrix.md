@@ -1224,3 +1224,18 @@ optimized 49,152 face run measured 407.099 ms CPU for 4,096 flips and
 288.268 ms for 16 dabs affecting 2,465 vertices. These are single CPU
 observations, not viewport latency. Windows and rendered acceptance
 remain open.
+
+### Sculpt release after a short move
+
+On b11a729eec7b99821477c68435605d7750f1f47a, tree
+a3acb47d730ac76f6c9c533720b5ac9f2b869084, a short move followed by
+a stationary frame and release lost the final dab. The isolated update
+handler with a controlled surface sample at x=11 recorded one sample
+and zero endpoint applications. It now applies that endpoint once without
+another surface query. Returning to the previous center clears it. Failed
+segments restore the prior pending hit and cancellation clears it.
+
+The selection suite passed with ASan and UBSan including 256 frame
+transitions. Strict GCC syntax passed with platform declarations supplied
+by the cloud harness. The isolated handler used simulated preview calls.
+A real editor release and resulting mesh still require Windows validation.

@@ -367,8 +367,9 @@ void henka_test_sandbox3d_modeling_selection(void)
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0},false)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0.1f,0,0},false)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stroke.count==1);
+    HENKA_TEST_ASSERT(stroke.has_deferred_center && stroke.deferred_center.x==0.1f);
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){0.1f,0,0},true)==HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(stroke.count==2);
+    HENKA_TEST_ASSERT(stroke.count==2 && !stroke.has_deferred_center);
     HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){NAN,0,0},true)==HENKA_ERROR_INVALID_ARGUMENT);
     for (int i = 2; i < 64; ++i)
         HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke, (henka_vec3){(float)i,0,0}, false) == HENKA_SUCCESS);
@@ -397,9 +398,16 @@ void henka_test_sandbox3d_modeling_selection(void)
         sandbox3d_sculpt_accept_frame(&stroke);
         HENKA_TEST_ASSERT(stroke.processed==frame+1 && stroke.count==0);
         HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,(henka_vec3){center.x+0.1f,0,0},false)==HENKA_SUCCESS);
-        HENKA_TEST_ASSERT(!stroke.count);
+        HENKA_TEST_ASSERT(!stroke.count && stroke.has_deferred_center);
+        HENKA_TEST_ASSERT(stroke.deferred_center.x==center.x+0.1f);
+        if (frame==0)
+        {
+            HENKA_TEST_ASSERT(sandbox3d_sculpt_sample(&stroke,center,false)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!stroke.count && !stroke.has_deferred_center);
+        }
     }
     sandbox3d_sculpt_finish(&stroke);
+    HENKA_TEST_ASSERT(!stroke.has_deferred_center);
     HENKA_TEST_ASSERT(!stroke.processed && henka_memory_get_allocation_count()==live_before_stroke);
     sandbox3d_paint tile={0};
     HENKA_TEST_ASSERT(sandbox3d_paint_line(&tile.image,63,0,0,63,15));

@@ -5054,6 +5054,8 @@ henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
     const int width=stroke->bounds.width,height=stroke->bounds.height;
     const size_t steps=sandbox3d_segment_steps(width,height,start,end);
     if (!steps) return HENKA_ERROR_INVALID_ARGUMENT;
+    const bool deferred=stroke->has_deferred_center;
+    const henka_vec3 previous_endpoint=stroke->deferred_center;
     const size_t before=stroke->count;
     henka_result r=HENKA_SUCCESS;
     /* Capture against the surface displayed at frame start. Do not raycast
@@ -5075,7 +5077,12 @@ henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
         r=sandbox3d_preview_sculpt_from(source,object,stroke->samples+before,stroke->count-before,NULL);
         if (r==HENKA_SUCCESS) stroke->live=sandbox3d_authoring_object_has_sculpt_preview(object);
     }
-    if (r!=HENKA_SUCCESS) stroke->count=before;
+    if (r!=HENKA_SUCCESS)
+    {
+        stroke->count=before;
+        stroke->has_deferred_center=deferred;
+        stroke->deferred_center=previous_endpoint;
+    }
     return r;
 }
 

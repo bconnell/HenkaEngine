@@ -51787,7 +51787,22 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     const bool stationary = stroke->processed && mouse.x == stroke->sampled_mouse.x &&
         mouse.y == stroke->sampled_mouse.y;
     henka_result r = HENKA_SUCCESS;
-    if (!stationary)
+    if (stationary && released && stroke->has_deferred_center)
+    {
+        henka_authoring_sculpt_dab endpoint=stroke->brush;
+        endpoint.center=stroke->deferred_center;
+        if (stroke->processed==SIZE_MAX) r=HENKA_ERROR_LIMIT;
+        else if (stroke->live)
+            r=sandbox3d_authoring_object_extend_sculpt(object,&endpoint,NULL);
+        else
+            r=sandbox3d_authoring_object_preview_sculpt(object,&endpoint,1U,NULL);
+        if (r==HENKA_SUCCESS)
+        {
+            ++stroke->processed;
+            stroke->live=sandbox3d_authoring_object_has_sculpt_preview(object);
+        }
+    }
+    else if (!stationary)
     {
         henka_vec2 local = {0};
         henka_vec2 previous = {0};
