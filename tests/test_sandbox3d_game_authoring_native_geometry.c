@@ -10,6 +10,7 @@
 #include <henka/terrain_edit_history.h>
 #include <henka/terrain_physics.h>
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -679,7 +680,7 @@ static void verify_store_play(const char* project)
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
     assert(henka_scene_document_load_file(document,project,"court.hscene")==HENKA_SUCCESS);
-    assert(henka_scene_document_get_object_count(document)==75U);
+    assert(henka_scene_document_get_object_count(document)==91U);
     assert(sandbox3d_game_authoring_open_project_with_engine(project,engine,&edit,&coordinator)==HENKA_SUCCESS);
     /* Exercise the exact editor-attachment helper separately from the Play
      * coordinator. Valid planar lettering is editable without a fabricated
@@ -689,10 +690,11 @@ static void verify_store_play(const char* project)
     assert(henka_scene_get_camera(edit,&actual_camera)==HENKA_SUCCESS && henka_camera_equal(&saved_camera,&actual_camera));
     henka_physics_world* editor_world=NULL;
     assert(henka_physics_world_create(&editor_world)==HENKA_SUCCESS);
-    sandbox3d_authoring_object* owners[75]={0};
+    sandbox3d_authoring_object* owners[91]={0};
+    henka_physics_body_id panes[2]={HENKA_INVALID_PHYSICS_BODY_ID,HENKA_INVALID_PHYSICS_BODY_ID};
     size_t bodies=0U,visual_only=0U;
     henka_scene_document_id sign_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
-    for (size_t i=0;i<75U;++i)
+    for (size_t i=0;i<91U;++i)
     {
         henka_scene_document_object object;
         henka_entity entity;henka_bounds before,after;henka_material material_before,material_after;
@@ -741,6 +743,15 @@ static void verify_store_play(const char* project)
             material_before.base_color.y==material_after.base_color.y &&
             material_before.base_color.z==material_after.base_color.z &&
             material_before.metallic==material_after.metallic && material_before.roughness==material_after.roughness);
+        if (!strcmp(object.name,"West glazing") || !strcmp(object.name,"East glazing"))
+        {
+            assert(body!=HENKA_INVALID_PHYSICS_BODY_ID);
+            panes[object.transform.position.x<0 ? 0 : 1]=body;
+            assert(material_before.alpha_mode==HENKA_MATERIAL_ALPHA_BLENDED &&
+                material_after.alpha_mode==material_before.alpha_mode &&
+                material_before.base_color.w==0.28f && material_after.base_color.w==0.28f &&
+                material_after.roughness==0.12f);
+        }
         if (!strcmp(object.name,"Tool sign"))
         {
             sign_id=object.id;
@@ -755,7 +766,16 @@ static void verify_store_play(const char* project)
         }
     }
     assert(bodies>0U && visual_only>0U && sign_id!=HENKA_INVALID_SCENE_DOCUMENT_ID);
-    for (size_t i=0;i<75U;++i)
+    /* The two transparent windows are physical. The open entrance is clear. */
+    for (int side=-1;side<=1;++side)
+    {
+        henka_physics_raycast_hit hit={0};
+        const henka_ray ray={{3.0f*(float)side,1.5f,1.0f},{0,0,-1}};
+        assert(henka_physics_world_raycast(editor_world,ray,2.0f,HENKA_PHYSICS_ALL_LAYERS,&hit)==HENKA_SUCCESS);
+        if (side==0) assert(!hit.hit);
+        else assert(hit.hit && hit.body==panes[side<0 ? 0 : 1] && fabsf(hit.distance-0.9875f)<0.0001f);
+    }
+    for (size_t i=0;i<91U;++i)
     {
         sandbox3d_authoring_object_unbind_physics(owners[i]);
         sandbox3d_authoring_object_destroy(owners[i]);
@@ -782,7 +802,7 @@ static void verify_store_play(const char* project)
         henka_physics_world_get_body_count(reload.physics)==0U);
     sandbox3d_authoring_object_destroy(reload.owner);
     henka_physics_world_destroy(reload.physics);
-    printf("Bay Supply native editor restore: 75 editable owners, %zu actual editor boxes, %zu no-collider objects, camera/material/bounds/planar edit/rollback/reload PASS\n",bodies,visual_only);
+    printf("Bay Supply native editor restore: 91 editable owners, %zu actual editor boxes, %zu no-collider objects, camera/material/bounds/planar edit/rollback/reload PASS\n",bodies,visual_only);
     assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
     henka_scene* play=sandbox3d_game_authoring_get_play_scene(coordinator);
     assert(play && play!=edit);

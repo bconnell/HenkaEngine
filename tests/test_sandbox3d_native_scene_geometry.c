@@ -105,7 +105,7 @@ static void rewrite_scene_version_27(const char* root,const char* relative)
 /* A public outdoor ceramic stall. Local child offsets keep the merchandise
  * on its display when the entire stand moves. Dimensions are in metres. */
 typedef enum market_shape { COURT_SLAB, COURT_VESSEL, COURT_CANOPY, COURT_POST, COURT_FOLIAGE,
-    SHOP_CAB, SHOP_WHEEL, SHOP_TREE, SHOP_GROUND, SHOP_HOSE, SHOP_LETTERS } market_shape;
+    SHOP_CAB, SHOP_WHEEL, SHOP_TREE, SHOP_GROUND, SHOP_HOSE, SHOP_GLASS, SHOP_LETTERS } market_shape;
 typedef struct market_part
 {
     const char* name;
@@ -237,6 +237,7 @@ static henka_authoring_mesh* market_source(const market_part* part)
             }
             break;
         }
+        case SHOP_GLASS:
         case COURT_SLAB:
             assert(henka_authoring_mesh_create_box(&desc,d.x,d.y,d.z,&mesh)==HENKA_SUCCESS);
             break;
@@ -355,8 +356,8 @@ static void verify_market(const char* root,bool retain,market_view view)
         {"West wall",-1,COURT_SLAB,{-5,1.8f,-4},{0.2f,3.6f,8},0xc2b99e,NULL},
         {"East wall",-1,COURT_SLAB,{5,1.8f,-4},{0.2f,3.6f,8},0xc2b99e,NULL},
         {"Rear wall",-1,COURT_SLAB,{0,1.8f,-8},{10,3.6f,0.2f},0x9a826a,NULL},
-        {"West facade",-1,COURT_SLAB,{-3,1.8f,0},{4,3.6f,0.2f},0x884732,NULL},
-        {"East facade",-1,COURT_SLAB,{3,1.8f,0},{4,3.6f,0.2f},0x884732,NULL},
+        {"West facade",-1,COURT_SLAB,{-3,0.375f,0},{4,0.75f,0.2f},0x884732,NULL},
+        {"East facade",-1,COURT_SLAB,{3,0.375f,0},{4,0.75f,0.2f},0x884732,NULL},
         {"Lintel",-1,COURT_SLAB,{0,3,0},{2,1.2f,0.2f},0x884732,NULL},
         {"Roof",-1,COURT_SLAB,{0,3.7f,-4},{10.8f,0.2f,9},0x34424b,NULL},
         {"Canopy",26,COURT_SLAB,{0,-0.55f,0.83f},{8,0.14f,1.6f},0x1c5859,NULL},
@@ -405,7 +406,23 @@ static void verify_market(const char* root,bool retain,market_view view)
         {"Pine stain",3,COURT_POST,{0.29f,0.21f,-0.76f},{0.34f,0.36f,0.34f},0x947253,"Inspect stain"},
         {"Pine stain lid",71,COURT_POST,{0,0.19f,0},{0.36f,0.02f,0.36f},0xded8cd,NULL},
         {"Oak stain",3,COURT_POST,{0.29f,0.21f,-1.2f},{0.34f,0.36f,0.34f},0x684838,"Inspect stain"},
-        {"Oak stain lid",73,COURT_POST,{0,0.19f,0},{0.36f,0.02f,0.36f},0xded8cd,NULL}
+        {"Oak stain lid",73,COURT_POST,{0,0.19f,0},{0.36f,0.02f,0.36f},0xded8cd,NULL},
+        {"West header",-1,COURT_SLAB,{-3,3,0},{4,1.2f,0.2f},0x884732,NULL},
+        {"West left pier",-1,COURT_SLAB,{-4.85f,1.575f,0},{0.3f,1.65f,0.2f},0x80442d,NULL},
+        {"West right pier",-1,COURT_SLAB,{-1.15f,1.575f,0},{0.3f,1.65f,0.2f},0x80442d,NULL},
+        {"West glazing",-1,SHOP_GLASS,{-3,1.575f,0},{3.4f,1.65f,0.025f},0x73bfc9,NULL},
+        {"West sill",78,COURT_SLAB,{0,-0.79f,0.03f},{3.45f,0.07f,0.24f},0xc1b39c,NULL},
+        {"West transom",78,COURT_SLAB,{0,0.48f,0},{3.4f,0.05f,0.1f},0x17343a,NULL},
+        {"West left mullion",78,COURT_SLAB,{-0.57f,0,0},{0.05f,1.65f,0.09f},0x17343a,NULL},
+        {"West right mullion",78,COURT_SLAB,{0.57f,0,0},{0.05f,1.65f,0.09f},0x17343a,NULL},
+        {"East header",-1,COURT_SLAB,{3,3,0},{4,1.2f,0.2f},0x884732,NULL},
+        {"East left pier",-1,COURT_SLAB,{1.15f,1.575f,0},{0.3f,1.65f,0.2f},0x80442d,NULL},
+        {"East right pier",-1,COURT_SLAB,{4.85f,1.575f,0},{0.3f,1.65f,0.2f},0x80442d,NULL},
+        {"East glazing",-1,SHOP_GLASS,{3,1.575f,0},{3.4f,1.65f,0.025f},0x73bfc9,NULL},
+        {"East sill",86,COURT_SLAB,{0,-0.79f,0.03f},{3.45f,0.07f,0.24f},0xc1b39c,NULL},
+        {"East transom",86,COURT_SLAB,{0,0.48f,0},{3.4f,0.05f,0.1f},0x17343a,NULL},
+        {"East left mullion",86,COURT_SLAB,{-0.57f,0,0},{0.05f,1.65f,0.09f},0x17343a,NULL},
+        {"East right mullion",86,COURT_SLAB,{0.57f,0,0},{0.05f,1.65f,0.09f},0x17343a,NULL}
     };
     const market_part* parts=shop?hardware:pottery;
     const size_t part_count=shop?sizeof(hardware)/sizeof(*hardware):sizeof(pottery)/sizeof(*pottery);
@@ -472,7 +489,13 @@ static void verify_market(const char* root,bool retain,market_view view)
         o.renderer.base_color=(henka_vec4){(float)(part->rgb>>16)/255.0f,
             (float)((part->rgb>>8)&255U)/255.0f,(float)(part->rgb&255U)/255.0f,1};
         o.renderer.roughness=part->shape==COURT_VESSEL ? 0.19f : 0.78f;
-        if (part->shape==COURT_SLAB && part->parent<0)
+        if (part->shape==SHOP_GLASS)
+        {
+            o.renderer.alpha_mode=HENKA_MATERIAL_ALPHA_BLENDED;
+            o.renderer.base_color.w=0.28f;
+            o.renderer.roughness=0.12f;
+        }
+        if ((part->shape==COURT_SLAB || part->shape==SHOP_GLASS) && part->parent<0)
         {
             o.physics.enabled=true;
             o.physics.body_type=HENKA_PHYSICS_BODY_STATIC;
@@ -586,11 +609,11 @@ static void verify_capacity_shop(const char* root,bool retain)
     assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
     assert(henka_scene_document_create(&disk)==HENKA_SUCCESS);
     assert(henka_scene_document_load_file(doc,root,"court.hscene")==HENKA_SUCCESS);
-    assert(henka_scene_document_get_object_count(doc)==75U);
+    assert(henka_scene_document_get_object_count(doc)==91U);
     henka_scene_document_object source={0};
-    char* paths[75]={0};
+    char* paths[91]={0};
     bool found=false;
-    for(size_t i=0;i<75U;++i)
+    for(size_t i=0;i<91U;++i)
     {
         henka_scene_document_object object;
         assert(henka_scene_document_get_object_at(doc,i,&object)==HENKA_SUCCESS);
@@ -613,16 +636,16 @@ static void verify_capacity_shop(const char* root,bool retain)
     assert(henka_scene_document_load_file(disk,root,"court.hscene")==HENKA_SUCCESS);
     bool same=false;
     assert(henka_scene_document_content_equal(doc,disk,&same)==HENKA_SUCCESS&&same);
-    assert(henka_scene_document_get_object_count(disk)==99U);
-    assert(count_native_files(root)==75U);
+    assert(henka_scene_document_get_object_count(disk)==115U);
+    assert(count_native_files(root)==91U);
     for(size_t i=0;i<24U;++i)
     {
         henka_scene_document_object object;
-        assert(henka_scene_document_get_object_at(disk,75U+i,&object)==HENKA_SUCCESS);
+        assert(henka_scene_document_get_object_at(disk,91U+i,&object)==HENKA_SUCCESS);
         assert(object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
         assert(!strcmp(source.source.path,object.source.path));
     }
-    for(size_t i=0;i<75U;++i)
+    for(size_t i=0;i<91U;++i)
     {if(!retain) assert(remove(paths[i])==0);henka_free(paths[i]);}
     if(!retain)
     {
@@ -632,7 +655,7 @@ static void verify_capacity_shop(const char* root,bool retain)
     }
     henka_scene_document_destroy(disk);henka_scene_document_destroy(doc);
     assert(henka_memory_get_allocation_count()==baseline);
-    puts("Bay Supply capacity scene round trip PASS (99 distinct owners, 75 immutable mesh sources)");
+    puts("Bay Supply capacity scene round trip PASS (115 distinct owners, 91 immutable mesh sources)");
 }
 
 int main(int argc,char** argv)

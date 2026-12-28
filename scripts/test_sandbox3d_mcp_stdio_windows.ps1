@@ -254,7 +254,11 @@ try
                 'North meter','North readout','North crown','North nozzle',
                 'North hose','North keypad','North left guard','North right guard',
                 'Blue lid','Rust lid','Pine stain','Pine stain lid',
-                'Oak stain','Oak stain lid')
+                'Oak stain','Oak stain lid',
+                'West header','West left pier','West right pier','West glazing',
+                'West sill','West transom','West left mullion','West right mullion',
+                'East header','East left pier','East right pier','East glazing',
+                'East sill','East transom','East left mullion','East right mullion')
             $subject = 'Clay planter'
             if ($MarketView -eq 'capacity-shop') {
                 $expected += @(0..23 | ForEach-Object { "Capacity item {0:D2}" -f $_ })
@@ -425,7 +429,7 @@ try
 
     if ($MarketView -eq 'capacity-shop') {
         $capacityObjects = @($after_redo.Value.result.structuredContent.state.objects)
-        if ($capacityObjects.Count -ne 99) { throw "Capacity scene lost persistent owners during authoring." }
+        if ($capacityObjects.Count -ne 115) { throw "Capacity scene lost persistent owners during authoring." }
         foreach ($other in @($observe_state.objects | Where-Object { [UInt64]$_.document_id -ne $document_id })) {
             $matches = @($capacityObjects | Where-Object { [UInt64]$_.document_id -eq [UInt64]$other.document_id })
             if ($matches.Count -ne 1 -or [UInt64]$matches[0].authoring.geometry_revision -ne [UInt64]$other.authoring.geometry_revision -or

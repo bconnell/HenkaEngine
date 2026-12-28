@@ -1253,3 +1253,20 @@ The instrumented controls now pass all five projection cases and all
 four sculpt transitions. Strict GCC syntax passed. The Windows modeling
 gate now checks actual press and release, delayed paint publication,
 geometry isolation, capture and undo/redo. Its result remains open.
+
+### Public storefront glazing
+
+Parent 1fe91d01975ee4521f27538a513892e6bf87fda1, tree
+e59c13478524ccaa80ff1eaeb16aa928ffe2350e. The earlier store captures
+in Windows run 52289600574, artifact 18047438719, show solid front
+walls on both sides of the entrance. The fixture now has two openings
+with independent glazing, piers, sills, transoms and mullions. Visible
+trim has no implicit physics. Each pane has a saved static box.
+
+The GCC ASan and UBSan transaction suite passed all four 91 object views
+and the 115 owner case with 91 mesh files. A separate cloud probe loaded
+the saved materials and HAMS bounds, used the saved box helper with the
+owner lookup and binding isolated, and checked real physics rays. Both
+panes were hit at 0.9875 metres, the entrance was clear and all four
+interaction range probes still passed. Graphical blending, editor binding,
+movement, Play and packaging require the updated Windows candidate.
