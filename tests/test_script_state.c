@@ -800,6 +800,125 @@ static void test_multi_scene_streaming_limit(void)
     henka_script_state_store_destroy(store);
 }
 
+/* The same stable identity and numeric key may occur in the global domain
+ * and each scene. Their values must never alias or implicitly migrate. */
+static void test_project_scoped_progress(void)
+{
+    const char* root="henka-project-progress-test";
+    const char* saves="henka-project-progress-test/saves";
+    const char* path="henka-project-progress-test/saves/campaign.save";
+    const char* plain="henka-project-progress-test/saves/plain.save";
+    const char* identical="henka-project-progress-test/saves/identical.save";
+    assert(test_script_state_make_directory(root)==0);
+    henka_script_state_store *scene=NULL,*global=NULL,*copy=NULL;
+    henka_script_progress *legacy=NULL,*world=NULL,*loaded=NULL,*ordinary=NULL;
+    assert(henka_script_state_store_create(&scene)==HENKA_SUCCESS);
+    assert(henka_script_state_store_create(&global)==HENKA_SUCCESS);
+    henka_script_state_value local={.type=HENKA_SCRIPT_STATE_VALUE_I32,.as.i32=17};
+    henka_script_state_value item={.type=HENKA_SCRIPT_STATE_VALUE_I32,.as.i32=3};
+    henka_script_state_value out={0};
+    const henka_script_state_identity id={11U,101U};
+    bool present=false;
+    assert(henka_script_state_store_set(scene,id,5U,local)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(global,id,5U,item)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&legacy)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&world)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&loaded)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&ordinary)==HENKA_SUCCESS);
+    assert(henka_script_progress_put_scene(legacy,"shop.hscene",scene)==HENKA_SUCCESS);
+    assert(henka_script_progress_set_active_scene(legacy,"shop.hscene")==HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(legacy,global)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_progress_save(legacy,root,"plain","shop-project",NULL)==HENKA_SUCCESS);
+    unsigned char a[2048],b[2048];
+    size_t n=checkpoint_test_read(plain,a,sizeof(a)); assert(!memcmp(a,"HCP2",4));
+    assert(henka_script_progress_enable_project_state(world)==HENKA_SUCCESS);
+    assert(henka_script_progress_enable_project_state(loaded)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(world,root,"plain","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(world,&copy,&present)==HENKA_SUCCESS&&!present&&!copy);
+    /* Opt-in alone preserves old file bytes; no implicit global data. */
+    assert(henka_script_progress_save(world,root,"identical","shop-project",NULL)==HENKA_SUCCESS);
+    assert(checkpoint_test_read(identical,b,sizeof(b))==n&&!memcmp(a,b,n));
+    henka_memory_test_fail_after(0U);
+    assert(henka_script_progress_put_project_state(world,global)==HENKA_ERROR_OUT_OF_MEMORY);
+    henka_memory_test_disable_failures();
+    assert(henka_script_progress_put_project_state(world,global)==HENKA_SUCCESS);
+    assert(henka_script_progress_clone_project_state(world,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get(copy,id,5U,&out,&present)==HENKA_SUCCESS&&present&&out.as.i32==3);
+    assert(henka_script_state_store_set(copy,id,5U,local)==HENKA_SUCCESS);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    assert(henka_script_progress_clone_scene(world,"shop.hscene",&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get(copy,id,5U,&out,&present)==HENKA_SUCCESS&&present&&out.as.i32==17);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    assert(henka_script_progress_save(world,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    n=checkpoint_test_read(path,a,sizeof(a));assert(!memcmp(a,"HCP3",4));
+    assert(henka_script_progress_load(ordinary,root,"campaign","shop-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+    assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get(copy,id,5U,&out,&present)==HENKA_SUCCESS&&present&&out.as.i32==3);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    assert(henka_script_progress_save(legacy,root,"campaign","shop-project",NULL)!=HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    assert(henka_script_progress_enable_project_state(legacy)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(legacy,root,"campaign","shop-project",NULL)==HENKA_ERROR_INVALID_STATE);
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    /* Canonical exact bytes survive independent round-trip and allocation-free
+     * existing scope update. Invalid/truncated HCP3 must retain the receiver. */
+    assert(henka_script_progress_save(loaded,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    item.as.i32=8;assert(henka_script_state_store_set(global,id,5U,item)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    assert(henka_script_progress_replace_existing_project_state(loaded,global)==HENKA_SUCCESS);
+    henka_memory_test_disable_failures();
+    const size_t global_length_offset=32U+checkpoint_test_u32(a+8U)+checkpoint_test_u32(a+12U);
+    const uint32_t global_bytes=checkpoint_test_u32(a+global_length_offset);
+    assert(global_bytes>=16U && global_length_offset+4U+global_bytes<n);
+    for(size_t defect=0U;defect<4U;++defect)
+    {
+        memcpy(b,a,n);
+        if(defect==0U)checkpoint_test_set_u32(b+global_length_offset,0U);
+        else if(defect==1U)checkpoint_test_set_u32(b+global_length_offset,HENKA_SCRIPT_STATE_MAX_FILE_BYTES+1U);
+        else if(defect==2U)b[global_length_offset+4U]^=1U;
+        else checkpoint_test_set_u32(b+4U,2U); /* HCP3 magic and wrong version */
+        checkpoint_test_crc_v2(b,n);
+        checkpoint_test_write(path,b,n);
+        assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+        assert(henka_script_progress_save(loaded,root,"campaign","shop-project",NULL)!=HENKA_SUCCESS);
+    }
+    checkpoint_test_write(path,a,n-1U);
+    assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+    assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get(copy,id,5U,&out,&present)==HENKA_SUCCESS&&present&&out.as.i32==8);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    checkpoint_test_write(path,a,n);
+    assert(henka_script_progress_save(loaded,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(world,root,"campaign","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(world,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get(copy,id,5U,&out,&present)==HENKA_SUCCESS&&present&&out.as.i32==8);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    n=checkpoint_test_read(path,a,sizeof(a));
+    henka_memory_test_fail_after(0U);
+    assert(henka_script_progress_load(world,root,"campaign","shop-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+    assert(henka_script_progress_save(world,root,"campaign","shop-project",NULL)!=HENKA_SUCCESS);
+    henka_memory_test_disable_failures();
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    /* Explicit empty global scope is still present, versioned and protected
+     * against a legacy caller silently dropping that authority. */
+    henka_script_state_store_clear(global);
+    assert(henka_script_progress_put_project_state(world,global)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(world,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    n=checkpoint_test_read(path,a,sizeof(a));assert(!memcmp(a,"HCP3",4));
+    assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get_count(copy)==0U);henka_script_state_store_destroy(copy);
+    assert(henka_script_progress_save(legacy,root,"campaign","shop-project",NULL)==HENKA_ERROR_INVALID_STATE);
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    henka_script_progress_destroy(legacy);henka_script_progress_destroy(world);
+    henka_script_progress_destroy(loaded);henka_script_progress_destroy(ordinary);
+    henka_script_state_store_destroy(scene);henka_script_state_store_destroy(global);
+    assert(remove(path)==0&&remove(plain)==0&&remove(identical)==0);
+    assert(test_script_state_remove_directory(saves)==0&&test_script_state_remove_directory(root)==0);
+}
+
 int main(void)
 {
     const size_t allocations_before = henka_memory_get_allocation_count();
@@ -812,6 +931,7 @@ int main(void)
     test_restart_checkpoint();
     test_multi_scene_progress();
     test_multi_scene_streaming_limit();
+    test_project_scoped_progress();
     assert(henka_memory_get_allocation_count() == allocations_before);
     puts("henka_script_state_tests: PASS");
     return 0;

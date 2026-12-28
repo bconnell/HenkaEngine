@@ -108,7 +108,7 @@ function Test-RendererTargetFailureStateContract {
     foreach ($entry in @(
         @{ Name = 'HDR target'; Function = 'henka_opengl_create_hdr_target'; Marker = 'if (framebuffer == 0U || color_texture == 0U'; Patterns = $common + @('g_gl\.DeleteFramebuffers\(1, &framebuffer\);') },
         @{ Name = 'bloom target'; Function = 'henka_opengl_create_bloom_target'; Marker = 'if (framebuffer == 0U || blur_framebuffer == 0U'; Patterns = $common + @('g_gl\.DeleteFramebuffers\(1, &framebuffer\);') },
-        @{ Name = 'directional shadow target'; Function = 'henka_opengl_create_shadow_target'; Marker = 'if (framebuffer == 0U || depth_texture == 0U'; Patterns = $common + $drawRead },
+        @{ Name = 'shared directional/weather depth raster'; Function = 'henka_opengl_allocate_depth_raster'; Marker = 'if (framebuffer == 0U || depth_texture == 0U'; Patterns = $common + $drawRead },
         @{ Name = 'local shadow target'; Function = 'henka_opengl_create_local_shadow_target'; Marker = 'if (framebuffer == 0U || depth_texture == 0U'; Patterns = $common + $drawRead },
         @{ Name = 'cascade shadow target'; Function = 'henka_opengl_create_cascade_shadow_target'; Marker = 'if (framebuffer == 0U || depth_texture == 0U'; Patterns = $common + $drawRead },
         @{ Name = 'point shadow target'; Function = 'henka_opengl_create_point_shadow_target'; Marker = 'if (framebuffer == 0U || depth_texture == 0U'; Patterns = @(
@@ -120,6 +120,23 @@ function Test-RendererTargetFailureStateContract {
     )) {
         $body = Get-FunctionBody -Source $Source -FunctionName $entry.Function
         foreach ($failure in (Test-AllocationFailureState -Name $entry.Name -Body $body -AllocationMarker $entry.Marker -Patterns $entry.Patterns)) {
+            $missing.Add($failure)
+        }
+    }
+
+    # The directional and shelter callers now share the allocator. Both
+    # must reject failure before retiring the prior ready allocation.
+    $directional = Get-FunctionBody -Source $Source -FunctionName 'henka_opengl_create_shadow_target'
+    $shelter = Get-FunctionBody -Source $Source -FunctionName 'henka_opengl_prepare_weather_shelter'
+    if ($directional -notmatch 'result\s*=\s*henka_opengl_allocate_depth_raster\(resolution,resolution,\s*&framebuffer,&depth_texture,state->shadow_failure_reason,sizeof\(state->shadow_failure_reason\)\);\s*if\s*\(result\s*!=\s*HENKA_SUCCESS\)\s*return\s+result\s*;\s*henka_opengl_delete_shadow_target\(state\);') {
+        $missing.Add('directional target must retain old allocation on shared depth failure')
+    }
+    if ($shelter -notmatch 'result\s*=\s*henka_opengl_allocate_depth_raster\(candidate.width,candidate.height,\s*&candidate.framebuffer,&candidate.texture,reason,sizeof\(reason\)\);\s*if\s*\(result\s*!=\s*HENKA_SUCCESS\)\s*\{\s*HENKA_LOG_ERROR\([^;]+;\s*break\s*;\s*\}\s*henka_opengl_delete_weather_target\(state,target\);\s*\*target\s*=\s*candidate\s*;') {
+        $missing.Add('weather target must retain old allocation on shared depth failure')
+    }
+    $sharedDepth = Get-FunctionBody -Source $Source -FunctionName 'henka_opengl_allocate_depth_raster'
+    foreach ($marker in @('if (texture_storage_result != HENKA_SUCCESS)', 'if (g_gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)')) {
+        foreach ($failure in (Test-AllocationFailureState -Name "shared depth raster $marker" -Body $sharedDepth -AllocationMarker $marker -Patterns ($common + $drawRead + @('glDeleteTextures\(1, &depth_texture\);','g_gl\.DeleteFramebuffers\(1, &framebuffer\);','return\s+\w+\s*;')))) {
             $missing.Add($failure)
         }
     }
@@ -153,7 +170,7 @@ function Test-RendererTargetFailureStateContract {
 
     foreach ($entry in @(
         @{ Name = 'HDR target'; Function = 'henka_opengl_create_hdr_target'; Operation = 'HDR target texture storage'; Count = 5 },
-        @{ Name = 'directional shadow target'; Function = 'henka_opengl_create_shadow_target'; Operation = 'directional shadow texture storage'; Count = 1 },
+        @{ Name = 'shared directional/weather depth raster'; Function = 'henka_opengl_allocate_depth_raster'; Operation = 'depth raster texture storage'; Count = 1 },
         @{ Name = 'local shadow target'; Function = 'henka_opengl_create_local_shadow_target'; Operation = 'local shadow texture storage'; Count = 1 },
         @{ Name = 'cascade shadow target'; Function = 'henka_opengl_create_cascade_shadow_target'; Operation = 'cascade shadow texture storage'; Count = 1 },
         @{ Name = 'point shadow target'; Function = 'henka_opengl_create_point_shadow_target'; Operation = 'point shadow texture storage'; Count = 1 }
@@ -222,9 +239,9 @@ if ($negativeMissing.Count -eq 0) {
     throw 'Renderer bloom allocation-error negative control unexpectedly passed.'
 }
 
-$shadowBody = Get-FunctionBody -Source $renderer -FunctionName 'henka_opengl_create_shadow_target'
+$shadowBody = Get-FunctionBody -Source $renderer -FunctionName 'henka_opengl_allocate_depth_raster'
 $negativeShadowBody = $shadowBody.Replace(
-    '    texture_storage_result = henka_opengl_collect_texture_errors("directional shadow texture storage");',
+    '    texture_storage_result = henka_opengl_collect_texture_errors("depth raster texture storage");',
     '    /* deliberate negative-control omission */')
 if ($negativeShadowBody -eq $shadowBody) {
     throw 'Renderer shadow allocation-error negative control could not remove error collection.'
@@ -233,6 +250,19 @@ $negativeRenderer = $renderer.Replace($shadowBody, $negativeShadowBody)
 $negativeMissing = Test-RendererTargetFailureStateContract -Source $negativeRenderer
 if ($negativeMissing.Count -eq 0) {
     throw 'Renderer shadow allocation-error negative control unexpectedly passed.'
+}
+
+# Independently remove each caller's failure barrier. Neither may
+# silently overwrite a live raster with a rejected candidate.
+foreach ($case in @(
+    @{ Function='henka_opengl_create_shadow_target'; Text='if (result != HENKA_SUCCESS) return result;' },
+    @{ Function='henka_opengl_prepare_weather_shelter'; Text='if(result!=HENKA_SUCCESS){HENKA_LOG_ERROR("Weather shelter allocation: %s",reason);break;}' }
+)) {
+    $body = Get-FunctionBody -Source $renderer -FunctionName $case.Function
+    $edited = $body.Replace($case.Text, '/* deliberate negative-control omission */')
+    if ($edited -eq $body) { throw "Failed to mutate $($case.Function)" }
+    $negativeMissing = Test-RendererTargetFailureStateContract -Source ($renderer.Replace($body,$edited))
+    if ($negativeMissing.Count -eq 0) { throw "Unprotected $($case.Function) passed." }
 }
 
 Write-Output 'Renderer target allocation-failure state contract passed.'

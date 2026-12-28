@@ -37,7 +37,7 @@ static void write_script(const char* root,const char* name,const char* source)
     assert(fclose(file)==0);
 }
 static const char good_script[]=
-    "function OnInteract(other, kind) State.SetI32(90, kind) end\n"
+    "function OnInteract(other, kind) State.SetI32(90, kind); if kind==999 then pcall(function() ProjectState.GetI32(5) end) end end\n"
     "function OnDialogue(e)\n"
     " assert(type(e.graph_id)=='string' and e.graph_id=='18446744073709551615')\n"
     " assert(e.target_id=='1' and e.actor_id=='18446744073709551615')\n"
@@ -61,6 +61,8 @@ typedef struct fixture
     henka_scene_behavior_runtime* runtime;
     henka_script_host* host;
     henka_script_state_store* store;
+    henka_script_state_store* project_store;
+    bool project_enabled,project_start_fails;
     henka_dialogue* dialogue;
     henka_scene_document_id target,other,good_behavior,second_behavior;
     uint64_t receipt;
@@ -89,6 +91,19 @@ static void make_fixture(fixture* f,const char* root,const char* second,henka_sc
     assert(henka_script_host_create(&f->host)==HENKA_SUCCESS);
     assert(henka_script_state_store_create(&f->store)==HENKA_SUCCESS);
     assert(henka_script_host_set_state_store(f->host,f->store)==HENKA_SUCCESS);
+    if (f->project_enabled)
+    {
+        assert(henka_script_state_store_create(&f->project_store)==HENKA_SUCCESS);
+        const henka_script_project_state_grant grants[]={
+            {{f->target,f->second_behavior},{UINT64_MAX,UINT64_MAX-1U},5U,17U,HENKA_SCRIPT_STATE_VALUE_I32,true},
+            {{f->target,f->second_behavior},{UINT64_MAX,UINT64_MAX-1U},6U,18U,HENKA_SCRIPT_STATE_VALUE_BOOL,false}};
+        assert(henka_script_host_set_project_state(f->host,f->project_store,grants,2U)==HENKA_SUCCESS);
+        henka_script_project_state_grant invalid[2]={grants[0],grants[0]};
+        assert(henka_script_host_set_project_state(f->host,f->project_store,invalid,2U)==HENKA_ERROR_INVALID_ARGUMENT);
+        henka_memory_test_fail_after(0U);
+        assert(henka_script_host_set_project_state(f->host,f->project_store,grants,2U)==HENKA_ERROR_OUT_OF_MEMORY);
+        henka_memory_test_disable_failures();
+    }
     const henka_script_api_function* functions=NULL;size_t count=0U;
     assert(henka_script_api_schema_get(&functions,&count)==HENKA_SUCCESS);
     for(size_t i=0U;i<count;++i)
@@ -98,7 +113,8 @@ static void make_fixture(fixture* f,const char* root,const char* second,henka_sc
     }
     assert(henka_scene_behavior_runtime_create_with_host(f->document,root,1024U,f->host,&f->runtime)==HENKA_SUCCESS);
     assert(henka_scene_behavior_runtime_dispatch(f->runtime,HENKA_SCRIPT_LIFECYCLE_CREATE,0,0,NULL)==HENKA_SUCCESS);
-    assert(henka_scene_behavior_runtime_dispatch(f->runtime,HENKA_SCRIPT_LIFECYCLE_START,0,0,NULL)==HENKA_SUCCESS);
+    const henka_result start=henka_scene_behavior_runtime_dispatch(f->runtime,HENKA_SCRIPT_LIFECYCLE_START,0,0,NULL);
+    assert(f->project_start_fails ? start!=HENKA_SUCCESS : start==HENKA_SUCCESS);
     assert(henka_dialogue_create(&graph,&f->dialogue)==HENKA_SUCCESS);
 }
 static void destroy_fixture(fixture* f)
@@ -107,6 +123,7 @@ static void destroy_fixture(fixture* f)
     henka_scene_behavior_runtime_destroy(f->runtime);
     henka_script_host_destroy(f->host);
     henka_script_state_store_destroy(f->store);
+    henka_script_state_store_destroy(f->project_store);
     henka_scene_document_destroy(f->document);
 }
 static henka_result deliver(fixture* f,henka_dialogue_event event)
@@ -211,6 +228,71 @@ static void test_ignored_capacity_failure(const char* root)
     destroy_fixture(&f);
 }
 
+static void project_quantity(fixture* f,bool expected,int32_t quantity)
+{
+    henka_script_state_value value={0};bool present=false;
+    assert(henka_script_state_store_get(f->project_store,(henka_script_state_identity){UINT64_MAX,UINT64_MAX-1U},
+        17U,&value,&present)==HENKA_SUCCESS);
+    assert(present==expected && (!present || (value.type==HENKA_SCRIPT_STATE_VALUE_I32 && value.as.i32==quantity)));
+}
+static void test_project_granted_transactions(const char* root)
+{
+    fixture f={.project_enabled=true};make_fixture(&f,root,"project-good.lua",HENKA_SCRIPT_LANGUAGE_LUA);
+    project_quantity(&f,false,0);
+    assert(henka_scene_behavior_runtime_dispatch_signal_for_entity(f.runtime,f.target,HENKA_SCRIPT_LIFECYCLE_INTERACT,
+        0,1U,0U,1U,1U,3U,NULL)==HENKA_SUCCESS);
+    project_quantity(&f,true,3);
+    state_equals(&f,f.good_behavior,90U,true,3);
+    state_equals(&f,f.second_behavior,88U,true,3);
+    henka_dialogue_event event;
+    assert(henka_dialogue_start(f.dialogue,&event)==HENKA_SUCCESS && deliver(&f,event)==HENKA_SUCCESS);
+    assert(henka_dialogue_choose(f.dialogue,1U,UINT64_MAX-3U,&event)==HENKA_SUCCESS && deliver(&f,event)==HENKA_SUCCESS);
+    project_quantity(&f,true,4);
+    state_equals(&f,f.good_behavior,101U,true,1);
+    state_equals(&f,f.second_behavior,88U,true,4);
+    assert(henka_script_state_store_get_count(f.project_store)==1U);
+    /* Public context impersonation alone does not admit project operations. */
+    assert(henka_script_host_set_execution_context(f.host,(henka_script_state_identity){f.target,f.second_behavior})==HENKA_SUCCESS);
+    henka_script_api_value key={HENKA_SCRIPT_API_VALUE_STATE_KEY,{.state_key=5U},false},out={0};
+    assert(henka_script_host_invoke(f.host,HENKA_SCRIPT_API_PROJECT_STATE_GET_I32,&key,1U,&out)!=HENKA_SUCCESS);
+    assert(henka_script_host_set_execution_context(f.host,(henka_script_state_identity){0U,0U})==HENKA_SUCCESS);
+    destroy_fixture(&f);
+}
+static void test_project_wrong_requester(const char* root)
+{
+    fixture f={.project_enabled=true};make_fixture(&f,root,"project-good.lua",HENKA_SCRIPT_LANGUAGE_LUA);
+    assert(henka_scene_behavior_runtime_dispatch_signal_for_entity(f.runtime,f.target,HENKA_SCRIPT_LIFECYCLE_INTERACT,
+        0,1U,0U,1U,1U,999U,NULL)!=HENKA_SUCCESS);
+    project_quantity(&f,false,0);
+    state_equals(&f,f.good_behavior,90U,false,0);
+    state_equals(&f,f.second_behavior,88U,false,0);
+    destroy_fixture(&f);
+}
+static void test_project_read_only_phase(const char* root,const char* script,henka_script_lifecycle_event event)
+{
+    fixture f={.project_enabled=true};make_fixture(&f,root,script,HENKA_SCRIPT_LANGUAGE_LUA);
+    assert(henka_scene_behavior_runtime_dispatch(f.runtime,event,0,1U,NULL)!=HENKA_SUCCESS);
+    project_quantity(&f,false,0);
+    destroy_fixture(&f);
+}
+static void test_project_rejected_transactions(const char* root,const char* script,bool start_failure)
+{
+    fixture f={.project_enabled=true,.project_start_fails=start_failure};
+    make_fixture(&f,root,script,HENKA_SCRIPT_LANGUAGE_LUA);
+    project_quantity(&f,false,0);
+    if (!start_failure)
+    {
+        assert(henka_scene_behavior_runtime_dispatch_signal_for_entity(f.runtime,f.target,HENKA_SCRIPT_LIFECYCLE_INTERACT,
+            0,1U,0U,1U,1U,3U,NULL)!=HENKA_SUCCESS);
+        /* First behavior's ordinary local mutation and later purchase both roll back. */
+        state_equals(&f,f.good_behavior,90U,false,0);
+        state_equals(&f,f.second_behavior,88U,false,0);
+        project_quantity(&f,false,0);
+    }
+    assert(henka_script_host_get_pending_event_count(f.host)==0U);
+    destroy_fixture(&f);
+}
+
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
@@ -231,13 +313,46 @@ int main(void)
     write_script(root,"effects.lua",side_effect_script);
     write_script(root,"unsupported.hks",hks_script);
     write_script(root,"capacity.lua",capacity_script);
+    write_script(root,"project-good.lua",
+        "function OnStart() local v,p=ProjectState.GetI32(5); assert(v==0 and not p) end\n"
+        "function OnInteract(other,kind) assert(ProjectState.SetI32(5,3)==0); assert(State.SetI32(88,3)==0) end\n"
+        "function OnDialogue(e) local n,p=ProjectState.GetI32(5); assert(p and n==3); assert(ProjectState.SetI32(5,n+1)==0); State.SetI32(88,n+1) end");
+    write_script(root,"project-throw.lua",
+        "function OnInteract() ProjectState.SetI32(5,3); State.SetI32(88,3); error('rollback') end");
+    write_script(root,"project-effect.lua",
+        "function OnInteract() ProjectState.SetI32(5,3); State.SetI32(88,3); pcall(function() Audio.Play('malformed') end) end");
+    write_script(root,"project-ungranted.lua",
+        "function OnInteract() ProjectState.SetI32(5,3); State.SetI32(88,3); pcall(function() ProjectState.SetI32(7,8) end) end");
+    write_script(root,"project-wrong-type.lua",
+        "function OnInteract() ProjectState.SetI32(5,3); State.SetI32(88,3); pcall(function() ProjectState.SetBool(5,true) end) end");
+    write_script(root,"project-readonly.lua",
+        "function OnInteract() ProjectState.SetI32(5,3); State.SetI32(88,3); pcall(function() ProjectState.SetBool(6,true) end) end");
+    write_script(root,"project-start-write.lua",
+        "function OnStart() pcall(function() ProjectState.SetI32(5,99) end) end");
+    write_script(root,"project-update-write.lua",
+        "function OnUpdate() pcall(function() ProjectState.SetI32(5,99) end) end");
+    write_script(root,"project-stop-write.lua",
+        "function OnStop() pcall(function() ProjectState.SetI32(5,99) end) end");
+    test_project_granted_transactions(root);
+    test_project_wrong_requester(root);
+    test_project_read_only_phase(root,"project-update-write.lua",HENKA_SCRIPT_LIFECYCLE_UPDATE);
+    test_project_read_only_phase(root,"project-stop-write.lua",HENKA_SCRIPT_LIFECYCLE_STOP);
+    test_project_rejected_transactions(root,"project-throw.lua",false);
+    test_project_rejected_transactions(root,"project-effect.lua",false);
+    test_project_rejected_transactions(root,"project-ungranted.lua",false);
+    test_project_rejected_transactions(root,"project-wrong-type.lua",false);
+    test_project_rejected_transactions(root,"project-readonly.lua",false);
+    test_project_rejected_transactions(root,"project-start-write.lua",true);
     test_success(root);
     test_failed_batch(root,"fail.lua",HENKA_SCRIPT_LANGUAGE_LUA);
     test_failed_batch(root,"effects.lua",HENKA_SCRIPT_LANGUAGE_LUA);
     test_failed_batch(root,"unsupported.hks",HENKA_SCRIPT_LANGUAGE_HENKASCRIPT);
     test_unadmitted_consequence(root);
     test_ignored_capacity_failure(root);
-    const char* files[]={"good.lua","fail.lua","effects.lua","unsupported.hks","capacity.lua"};
+    const char* files[]={"good.lua","fail.lua","effects.lua","unsupported.hks","capacity.lua",
+        "project-good.lua","project-throw.lua","project-effect.lua","project-ungranted.lua",
+        "project-wrong-type.lua","project-readonly.lua","project-start-write.lua",
+        "project-update-write.lua","project-stop-write.lua"};
     for(size_t i=0U;i<sizeof(files)/sizeof(files[0]);++i)
     {
         char path[512];(void)snprintf(path,sizeof(path),"%s/%s",root,files[i]);

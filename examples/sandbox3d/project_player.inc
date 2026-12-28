@@ -1,4 +1,5 @@
 #include "project_dialogue_runtime.h"
+#include "play_interaction_hint.h"
 #include <henka/workspace.h>
 #include "editor_font_bootstrap.h"
 #include "project_progress.h"
@@ -23,12 +24,15 @@ typedef struct sandbox3d_project_player
     const sandbox3d_project_routes* routes;
     const sandbox3d_runtime_scene* route_scene;
     henka_script_progress* snapshots;
+    henka_script_state_store* project_state;
     sandbox3d_project_dialogue_runtime dialogue;
     henka_ui_context* dialogue_ui;
     henka_ui_font_resource* dialogue_font;
     henka_ui_font_raster_profile* dialogue_profile;
     uint32_t dialogue_scale_numerator,dialogue_scale_denominator;
     bool dialogue_presentation_error_reported;
+    bool hint_presentation_error_reported;
+    henka_scene_document_id hint_target;
 } sandbox3d_project_player;
 
 static henka_result sandbox3d_project_player_sync_dialogue_font(
@@ -83,7 +87,21 @@ static henka_result sandbox3d_project_player_setup_dialogue(
     henka_engine* engine,sandbox3d_project_player* player)
 {
     henka_result result=sandbox3d_project_dialogue_load(&player->dialogue,player->coordinator,false);
-    if (result!=HENKA_SUCCESS || (!player->dialogue.binding_count && !sandbox3d_project_player_routes_need_dialogue(player->routes))) return result;
+    if (result!=HENKA_SUCCESS) return result;
+    bool has_interaction=false;
+    if (!player->check)
+    {
+        for (size_t index=0U;index<sandbox3d_game_authoring_get_object_count(player->coordinator);++index)
+        {
+            henka_scene_document_object object;
+            henka_entity entity;
+            result=sandbox3d_game_authoring_get_object_at(player->coordinator,index,&entity,&object);
+            if (result!=HENKA_SUCCESS) return result;
+            if (object.interaction.enabled) { has_interaction=true; break; }
+        }
+    }
+    if (!player->dialogue.binding_count && !sandbox3d_project_player_routes_need_dialogue(player->routes) &&
+        !has_interaction && (player->check || !player->routes)) return HENKA_SUCCESS;
     result=henka_ui_create(&player->dialogue_ui);
     if (result==HENKA_SUCCESS)
         result=henka_ui_set_theme(player->dialogue_ui,HENKA_UI_THEME_DARK);
@@ -178,6 +196,63 @@ static void sandbox3d_project_player_draw_dialogue(henka_engine* engine,sandbox3
     else player->dialogue_presentation_error_reported=false;
 }
 
+/* The hint is read-only, uses the very same target query as F, and shares
+ * the existing scalable UI/font and presentation primitive with the editor.
+ * Never offer a target through an open/closing modal or route handoff. */
+static void sandbox3d_project_player_hint(henka_engine* engine,sandbox3d_project_player* player,
+    henka_scene* scene,const henka_camera* camera,henka_scene_document_id actor,
+    int width,int height,bool eligible)
+{
+    henka_scene_document_id displayed=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    if (!player->dialogue_ui) return;
+    if (sandbox3d_project_dialogue_captures(&player->dialogue)) eligible=false;
+    if (eligible && width>0 && height>0)
+    {
+        sandbox3d_play_interaction_target target={0};
+        henka_interaction_desc interaction;
+        const henka_ray ray={camera->position,henka_camera_get_forward(camera)};
+        if (sandbox3d_game_authoring_query_available_interaction(player->coordinator,ray,actor,&target)==HENKA_SUCCESS &&
+            target.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
+            henka_scene_get_entity_interaction(scene,target.runtime_entity,&interaction)==HENKA_SUCCESS)
+        {
+            henka_result result=sandbox3d_project_player_sync_dialogue_font(engine,player);
+            henka_vec2 logical={0};
+            if (result==HENKA_SUCCESS)
+                result=henka_ui_framebuffer_to_logical(player->dialogue_ui,(henka_vec2){(float)width,(float)height},&logical);
+            if (result==HENKA_SUCCESS && logical.x>72.0f && logical.y>84.0f)
+            {
+                henka_ui_frame_desc frame={0};
+                frame.framebuffer_width=width;frame.framebuffer_height=height;
+                henka_ui_set_visible(player->dialogue_ui,true);
+                result=henka_ui_begin_frame(player->dialogue_ui,&frame);
+                if (result==HENKA_SUCCESS)
+                {
+                    const henka_viewport viewport={0,0,(int)logical.x,(int)logical.y};
+                    result=sandbox3d_draw_interaction_hint(engine,player->dialogue_ui,viewport,&interaction);
+                    const henka_result ended=henka_ui_end_frame(player->dialogue_ui);
+                    if (result==HENKA_SUCCESS) result=ended;
+                }
+                if (result==HENKA_SUCCESS) displayed=target.document_id;
+            }
+            if (result!=HENKA_SUCCESS && !player->hint_presentation_error_reported)
+                fprintf(stderr,"Interaction hint presentation unavailable (%s); interaction remains available.\n",henka_result_to_string(result));
+            player->hint_presentation_error_reported=result!=HENKA_SUCCESS;
+        }
+    }
+    if (!sandbox3d_project_dialogue_captures(&player->dialogue) && displayed==HENKA_INVALID_SCENE_DOCUMENT_ID)
+        henka_ui_set_visible(player->dialogue_ui,false);
+    if (displayed!=player->hint_target)
+    {
+        player->hint_target=displayed;
+        if (sandbox3d_automation_input_is_owned())
+        {
+            printf("HENKA_AUTOMATION_DIAGNOSTIC project_play_prompt document_id=%llu visible=%u.\n",
+                (unsigned long long)displayed,displayed!=HENKA_INVALID_SCENE_DOCUMENT_ID?1U:0U);
+            fflush(stdout);
+        }
+    }
+}
+
 /* Route configuration remains read-only and scene-local. Validate exact
  * authored records on the selected live coordinator, not entity names. */
 static henka_result sandbox3d_project_player_validate_routes(
@@ -221,6 +296,7 @@ typedef struct sandbox3d_project_route_candidate
     sandbox3d_game_authoring* coordinator;
     sandbox3d_audio_runtime* audio;
     sandbox3d_project_dialogue_runtime dialogue;
+    henka_script_state_store* project_state;
 } sandbox3d_project_route_candidate;
 
 static void sandbox3d_project_player_destroy_route_candidate(sandbox3d_project_route_candidate* candidate)
@@ -229,6 +305,7 @@ static void sandbox3d_project_player_destroy_route_candidate(sandbox3d_project_r
     sandbox3d_game_authoring_destroy(candidate->coordinator);
     sandbox3d_audio_runtime_destroy(candidate->audio);
     henka_scene_destroy(candidate->edit);
+    henka_script_state_store_destroy(candidate->project_state);
     *candidate=(sandbox3d_project_route_candidate){0};
 }
 
@@ -277,6 +354,13 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         engine,&candidate.edit,&candidate.coordinator);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_configure_runtime_scope(candidate.coordinator,destination->scope);
+    if (result==HENKA_SUCCESS && player->project_state)
+    {
+        result=henka_script_state_store_clone(player->project_state,&candidate.project_state);
+        if (result==HENKA_SUCCESS)
+            result=sandbox3d_game_authoring_configure_project_state(candidate.coordinator,candidate.project_state,
+                destination->project_grants,destination->project_grant_count);
+    }
     if (result==HENKA_SUCCESS)
         result=sandbox3d_project_player_validate_routes(player->routes,destination,candidate.coordinator);
     if (result==HENKA_SUCCESS)
@@ -323,6 +407,8 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     sandbox3d_audio_runtime_destroy(player->audio);
     henka_scene_destroy(player->edit);
     player->coordinator=candidate.coordinator;player->edit=candidate.edit;player->audio=candidate.audio;
+    henka_script_state_store_destroy(player->project_state);
+    player->project_state=candidate.project_state;
     player->dialogue=candidate.dialogue;candidate=(sandbox3d_project_route_candidate){0};
     player->route_scene=destination;
     player->submitted=false;player->route_release_input=true;player->route_render_pending=true;
@@ -520,6 +606,9 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->result = audio;
         }
     }
+    if (player->result==HENKA_SUCCESS && !player->check)
+        sandbox3d_project_player_hint(engine,player,scene,&camera,player_id,width,height,
+            !modal_at_start && !dialogue_interaction_frame && !route_neutral);
     if (player->result != HENKA_SUCCESS) henka_engine_request_exit(engine);
     else player->submitted = true;
 }
@@ -570,6 +659,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         memcpy(canonical_scene,player.route_scene->path,strlen(player.route_scene->path)+1U);
         result=henka_script_progress_create(routes->scene_count,&snapshots);
         if (result==HENKA_SUCCESS) player.snapshots=snapshots;
+        if (result==HENKA_SUCCESS && routes->project_state_enabled)
+            result=henka_script_progress_enable_project_state(snapshots);
     }
     else if (result==HENKA_SUCCESS && progress)
         result=sandbox3d_project_progress_canonical_scene(root,
@@ -622,9 +713,27 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         }
         else fprintf(stderr,"Project progress restore failed (%s); checkpoint not replaced.\n",henka_result_to_string(result));
     }
+    if (result==HENKA_SUCCESS && routes && routes->project_state_enabled)
+    {
+        bool present=false;
+        result=henka_script_progress_clone_project_state(snapshots,&player.project_state,&present);
+        if (result==HENKA_SUCCESS && !present) result=henka_script_state_store_create(&player.project_state);
+        for (size_t i=0U;result==HENKA_SUCCESS && i<routes->scene_count;++i)
+        for (size_t j=0U;result==HENKA_SUCCESS && j<routes->scenes[i].project_grant_count;++j)
+        {
+            const henka_script_project_state_grant* grant=&routes->scenes[i].project_grants[j];
+            henka_script_state_value value={0};
+            result=henka_script_state_store_get(player.project_state,grant->project,grant->project_key,&value,&present);
+            if (result==HENKA_SUCCESS && present && value.type!=grant->type) result=HENKA_ERROR_INVALID_STATE;
+        }
+        if (result==HENKA_SUCCESS) result=henka_script_progress_put_project_state(snapshots,player.project_state);
+    }
     if (result==HENKA_SUCCESS && routes)
     {
         result=sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope);
+        if (result==HENKA_SUCCESS && player.project_state)
+            result=sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
+                player.route_scene->project_grants,player.route_scene->project_grant_count);
         if (result==HENKA_SUCCESS) result=sandbox3d_project_player_validate_routes(routes,player.route_scene,player.coordinator);
         bool present=false;
         if (result==HENKA_SUCCESS) result=sandbox3d_game_authoring_restore_progress_snapshot(
@@ -678,6 +787,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
                 if (routes)
                 {
                     result=sandbox3d_game_authoring_commit_progress_snapshot(player.coordinator,snapshots,player.route_scene->path);
+                    if (result==HENKA_SUCCESS && player.project_state)
+                        result=henka_script_progress_replace_existing_project_state(snapshots,player.project_state);
                     if (result==HENKA_SUCCESS) result=henka_script_progress_save(snapshots,
                         sandbox3d_project_progress_lock_get_io_root(progress_lock),slot,project_id,migrate_hcp1?canonical_scene:NULL);
                 }
@@ -696,6 +807,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
     }
     if (player.audio) sandbox3d_audio_runtime_destroy(player.audio);
     if (player.edit) henka_scene_destroy(player.edit);
+    henka_script_state_store_destroy(player.project_state);
     henka_script_progress_destroy(snapshots);
     sandbox3d_project_routes_destroy(routes);
     sandbox3d_project_progress_lock_release(progress_lock);

@@ -75,6 +75,9 @@ struct sandbox3d_game_authoring
     sandbox3d_scene_document_bridge* bridge;
     henka_physics_world* play_world;
     henka_script_state_store* script_state_store;
+    henka_script_state_store* project_state_store;
+    const henka_script_project_state_grant* project_grants;
+    size_t project_grant_count;
     /* Edit-owned state is never borrowed by a live Play host.  The last
      * stopped Play store is retained only for an explicit save operation. */
     henka_script_state_store* play_script_state_store;
@@ -7709,6 +7712,28 @@ henka_result sandbox3d_game_authoring_configure_runtime_scope(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_game_authoring_configure_project_state(sandbox3d_game_authoring* authoring,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count)
+{
+    if (!authoring || !authoring->runtime_scope || authoring->project_state_store || !store ||
+        store==authoring->script_state_store || authoring->play_script_state_store ||
+        sandbox3d_game_authoring_is_play_locked(authoring))
+        return HENKA_ERROR_INVALID_STATE;
+    henka_result result=henka_script_project_state_validate_grants(grants,count);
+    for (size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+    {
+        henka_scene_document_behavior behavior;
+        result=henka_scene_document_get_behavior(authoring->document,grants[i].requester.entity_id,
+            grants[i].requester.behavior_id,&behavior);
+        if (result==HENKA_SUCCESS && (!behavior.enabled || behavior.language!=HENKA_SCRIPT_LANGUAGE_LUA))
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result==HENKA_SUCCESS)
+    {
+        authoring->project_state_store=store;authoring->project_grants=grants;authoring->project_grant_count=count;
+    }
+    return result;
+}
 static henka_result sandbox3d_game_authoring_progress_scene_matches(
     const sandbox3d_game_authoring* authoring,const char* scene)
 {
@@ -7855,6 +7880,32 @@ henka_result sandbox3d_game_authoring_get_player_eye(
     return sandbox3d_play_session_get_player_eye(authoring->play_session,out_id,out_eye);
 }
 
+/* The same activation path is used by explicit Play commands and opt-in
+ * persisted startup clips, before the candidate session runs callbacks. */
+static henka_result sandbox3d_game_authoring_publish_native_clip(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    sandbox3d_native_scene_metadata* decoded,size_t slot,henka_skeletal_playback mode);
+
+static henka_result sandbox3d_game_authoring_prepare_startup_clips(sandbox3d_game_authoring* authoring)
+{
+    henka_result r=HENKA_SUCCESS;
+    for(size_t i=0U;r==HENKA_SUCCESS && i<authoring->binding_count;++i)
+    {
+        henka_scene_document_object object;
+        r=henka_scene_document_get_object(authoring->document,authoring->bindings[i].document_id,&object);
+        if(r!=HENKA_SUCCESS || !object.source.native_metadata_path[0])continue;
+        sandbox3d_native_scene_metadata decoded={0};
+        henka_settings* metadata=NULL;
+        r=sandbox3d_scene_metadata_load_mesh_mode(NULL,authoring->project_root,&object,&metadata,&decoded,true);
+        if(r==HENKA_SUCCESS && decoded.startup_clip_enabled)
+            r=sandbox3d_game_authoring_publish_native_clip(authoring,object.id,&decoded,
+                decoded.startup_clip_slot,decoded.startup_clip_mode);
+        sandbox3d_scene_metadata_destroy(&decoded);
+        henka_settings_destroy(metadata);
+    }
+    return r;
+}
+
 henka_result sandbox3d_game_authoring_start_play(
     sandbox3d_game_authoring* authoring)
 {
@@ -7898,6 +7949,8 @@ henka_result sandbox3d_game_authoring_start_play(
             authoring->bindings[index].document_id,
             authoring->bindings[index].entity);
     }
+    if(result==HENKA_SUCCESS)
+        result=sandbox3d_game_authoring_prepare_startup_clips(authoring);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_create_with_project_root(
@@ -7912,6 +7965,9 @@ henka_result sandbox3d_game_authoring_start_play(
             play_session,
             play_script_state_store);
     }
+    if (result==HENKA_SUCCESS && authoring->project_state_store)
+        result=sandbox3d_play_session_set_project_state(play_session,authoring->project_state_store,
+            authoring->project_grants,authoring->project_grant_count);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_set_audio_system(
@@ -7969,6 +8025,7 @@ henka_result sandbox3d_game_authoring_start_play(
         sandbox3d_play_session_destroy(play_session);
         sandbox3d_scene_document_bridge_destroy(authoring->play_bridge);
         henka_scene_destroy(authoring->play_scene);
+        sandbox3d_game_authoring_clear_native_play(authoring);
         henka_script_state_store_destroy(play_script_state_store);
         authoring->play_bridge = NULL;
         authoring->play_scene = NULL;
@@ -8175,6 +8232,14 @@ henka_result sandbox3d_game_authoring_query_interaction(
         authoring == NULL ? NULL : authoring->play_session,ray,actor_id,out_target);
 }
 
+henka_result sandbox3d_game_authoring_query_available_interaction(
+    const sandbox3d_game_authoring* authoring,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target)
+{
+    return sandbox3d_play_session_query_available_interaction(
+        authoring ? authoring->play_session : NULL,ray,actor_id,out_target);
+}
+
 henka_result sandbox3d_game_authoring_interact(
     sandbox3d_game_authoring* authoring, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target)
@@ -8183,31 +8248,20 @@ henka_result sandbox3d_game_authoring_interact(
         authoring == NULL ? NULL : authoring->play_session,ray,actor_id,out_target);
 }
 
-henka_result sandbox3d_game_authoring_play_native_clip(
+static henka_result sandbox3d_game_authoring_publish_native_clip(
     sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
-    size_t slot,henka_skeletal_playback mode)
+    sandbox3d_native_scene_metadata* decoded,size_t slot,henka_skeletal_playback mode)
 {
-    if (!authoring || !authoring->play_scene || !authoring->play_bridge || !authoring->project_engine ||
-        (sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING &&
-         sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_PAUSED))
-        return HENKA_ERROR_INVALID_STATE;
-    if (mode < HENKA_SKELETAL_CLAMP || mode > HENKA_SKELETAL_PING_PONG)
+    if(!authoring || !authoring->play_scene || !authoring->play_bridge ||
+        !authoring->project_engine || !decoded || !decoded->binding ||
+        slot>=decoded->slots || !decoded->clips[slot] ||
+        mode<HENKA_SKELETAL_CLAMP || mode>HENKA_SKELETAL_PING_PONG)
         return HENKA_ERROR_INVALID_ARGUMENT;
-
     sandbox3d_native_play_animation candidate={0};
-    sandbox3d_native_scene_metadata decoded={0};
-    henka_settings* metadata=NULL;
-    henka_scene_document_object object;
     henka_scene_geometry_change change={0};
-    henka_result r=henka_scene_document_get_object(authoring->document,document_id,&object);
-    if (r==HENKA_SUCCESS)
-        r=sandbox3d_scene_document_bridge_get_entity(authoring->play_bridge,document_id,&candidate.entity);
-    if (r==HENKA_SUCCESS && !henka_scene_is_entity_valid(authoring->play_scene,candidate.entity))
+    henka_result r=sandbox3d_scene_document_bridge_get_entity(authoring->play_bridge,document_id,&candidate.entity);
+    if(r==HENKA_SUCCESS && !henka_scene_is_entity_valid(authoring->play_scene,candidate.entity))
         r=HENKA_ERROR_INVALID_ARGUMENT;
-    if (r==HENKA_SUCCESS)
-        r=sandbox3d_scene_metadata_load(authoring->project_root,&object,&metadata,&decoded);
-    if (r==HENKA_SUCCESS && (!decoded.binding || slot>=decoded.slots || !decoded.clips[slot]))
-        r=HENKA_ERROR_ASSET_SOURCE;
 
     size_t position=0U;
     while (position<authoring->native_play_count &&
@@ -8219,8 +8273,8 @@ henka_result sandbox3d_game_authoring_play_native_clip(
     if (r==HENKA_SUCCESS)
     {
         candidate.document_id=document_id;candidate.slot=slot;
-        candidate.binding=decoded.binding;decoded.binding=NULL;
-        candidate.clip=decoded.clips[slot];decoded.clips[slot]=NULL;
+        candidate.binding=decoded->binding;decoded->binding=NULL;
+        candidate.clip=decoded->clips[slot];decoded->clips[slot]=NULL;
         r=henka_skeletal_player_start(&candidate.player,candidate.clip,mode,0U,true,&candidate.scratch);
     }
     if (r==HENKA_SUCCESS)
@@ -8242,6 +8296,30 @@ henka_result sandbox3d_game_authoring_play_native_clip(
         candidate=(sandbox3d_native_play_animation){0};
     }
     sandbox3d_native_play_release(&candidate);
+    return r;
+}
+
+henka_result sandbox3d_game_authoring_play_native_clip(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t slot,henka_skeletal_playback mode)
+{
+    if (!authoring || !authoring->play_scene || !authoring->play_bridge || !authoring->project_engine ||
+        (sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING &&
+         sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_PAUSED))
+        return HENKA_ERROR_INVALID_STATE;
+    if (mode < HENKA_SKELETAL_CLAMP || mode > HENKA_SKELETAL_PING_PONG)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    sandbox3d_native_scene_metadata decoded={0};
+    henka_settings* metadata=NULL;
+    henka_scene_document_object object;
+    henka_result r=henka_scene_document_get_object(authoring->document,document_id,&object);
+    if(r==HENKA_SUCCESS)
+        r=sandbox3d_scene_metadata_load(authoring->project_root,&object,&metadata,&decoded);
+    if(r==HENKA_SUCCESS && (!decoded.binding || slot>=decoded.slots || !decoded.clips[slot]))
+        r=HENKA_ERROR_ASSET_SOURCE;
+    if(r==HENKA_SUCCESS)
+        r=sandbox3d_game_authoring_publish_native_clip(authoring,document_id,&decoded,slot,mode);
     sandbox3d_scene_metadata_destroy(&decoded);
     henka_settings_destroy(metadata);
     return r;

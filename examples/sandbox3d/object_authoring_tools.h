@@ -331,6 +331,14 @@ henka_result sandbox3d_authoring_object_crossfade_clip(sandbox3d_authoring_objec
 henka_result sandbox3d_authoring_object_resume_animation(sandbox3d_authoring_object* object);
 const henka_skeletal_clip* sandbox3d_authoring_object_get_clip(const sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* object,uint32_t duration);
+/* Explicit authored gameplay start is independent of editor clip selection.
+ * An occupied slot and current skin binding are required to enable it.
+ * Disable before discarding its configured clip or unbinding the skin. */
+henka_result sandbox3d_authoring_object_get_startup_clip(
+    const sandbox3d_authoring_object* object,bool* enabled,size_t* slot,
+    henka_skeletal_playback* mode);
+henka_result sandbox3d_authoring_object_set_startup_clip(
+    sandbox3d_authoring_object* object,bool enabled,size_t slot,henka_skeletal_playback mode);
 henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_load_clip(sandbox3d_authoring_object* object,const char* path);
 henka_result sandbox3d_authoring_object_save_clip(const sandbox3d_authoring_object* object,const char* path);

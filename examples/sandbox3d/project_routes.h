@@ -13,6 +13,8 @@ typedef struct sandbox3d_runtime_scene
     char path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     henka_settings* scope; /* owned normalized read-only runtime binding view */
     henka_scene_document_id player_id;
+    henka_script_project_state_grant* project_grants;
+    size_t project_grant_count;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route
@@ -31,6 +33,7 @@ typedef struct sandbox3d_project_routes
     sandbox3d_runtime_scene* scenes;
     sandbox3d_runtime_route* routes;
     size_t scene_count,route_count,startup;
+    bool project_state_enabled;
 } sandbox3d_project_routes;
 
 /* Manifest has already passed the existing unique settings/schema reader.

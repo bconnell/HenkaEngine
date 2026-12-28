@@ -66,6 +66,9 @@ struct sandbox3d_authoring_object
     size_t animation_slot_count;
     size_t animation_slot_capacity;
     size_t animation_slot;
+    bool startup_clip_enabled;
+    size_t startup_clip_slot;
+    henka_skeletal_playback startup_clip_mode;
     henka_skeletal_player animation_player;
     double animation_fraction_ms;
     henka_authoring_modifier_recipe modifier_recipe;
@@ -2865,7 +2868,13 @@ static henka_result sandbox3d_checkpoint_animation_state(
         return HENKA_ERROR_INVALID_STATE;
     if (object->animation_player.playing || object->animation_player.incoming)
         return HENKA_ERROR_INVALID_STATE;
-    *store_slots=object->animation_slot_count!=8U || object->animation_slot!=0U;
+    if(object->startup_clip_enabled && (!object->skin_binding ||
+        object->startup_clip_slot>=object->animation_slot_count ||
+        !object->animation_clips[object->startup_clip_slot] ||
+        object->startup_clip_mode<HENKA_SKELETAL_CLAMP ||
+        object->startup_clip_mode>HENKA_SKELETAL_PING_PONG))
+        return HENKA_ERROR_INVALID_STATE;
+    *store_slots=object->startup_clip_enabled || object->animation_slot_count!=8U || object->animation_slot!=0U;
     for (size_t i=0;i<object->animation_slot_count;++i)
     {
         if (!object->animation_clips[i]) continue;
@@ -2908,6 +2917,8 @@ henka_result sandbox3d_authoring_object_get_scene_source_snapshot(
         if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(metadata,object->skin_binding);
         if (r==HENKA_SUCCESS && store_slots) r=sandbox3d_scene_metadata_attach_clips(
             metadata,object->animation_clips,object->animation_slot_count,object->animation_slot);
+        if(r==HENKA_SUCCESS && object->startup_clip_enabled)r=sandbox3d_scene_metadata_attach_startup_clip(
+            metadata,object->animation_clips,object->animation_slot_count,object->startup_clip_slot,object->startup_clip_mode);
         if (r!=HENKA_SUCCESS) {henka_settings_destroy(metadata);return r;}
     }
     if (!force && document_object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
@@ -3019,6 +3030,9 @@ static void sandbox3d_take_editable_metadata(sandbox3d_authoring_object* object,
         decoded->slots=0;
     }
     object->animation_slot=decoded->active_slot;
+    object->startup_clip_enabled=decoded->startup_clip_enabled;
+    object->startup_clip_slot=decoded->startup_clip_slot;
+    object->startup_clip_mode=decoded->startup_clip_mode;
     henka_skin_binding_destroy(object->skin_binding);
     object->skin_binding=decoded->binding;
     object->skin_bind_revision=decoded->binding?object->geometry_revision:0;
@@ -3486,7 +3500,8 @@ henka_result sandbox3d_authoring_object_create_from_binding_file(henka_engine* e
 henka_result sandbox3d_authoring_object_unbind_skin(sandbox3d_authoring_object* object)
 {
     if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (object->preview_active || !object->skin_binding || sandbox3d_authoring_object_has_weight_edit(object))
+    if (object->startup_clip_enabled || object->preview_active || !object->skin_binding ||
+        sandbox3d_authoring_object_has_weight_edit(object))
         return HENKA_ERROR_INVALID_STATE;
     henka_skin_binding_destroy(object->skin_binding);
     object->skin_binding=NULL;
@@ -3790,10 +3805,38 @@ henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* 
     return r;
 }
 
+henka_result sandbox3d_authoring_object_get_startup_clip(
+    const sandbox3d_authoring_object* object,bool* enabled,size_t* slot,
+    henka_skeletal_playback* mode)
+{
+    if(!object||!enabled||!slot||!mode)return HENKA_ERROR_INVALID_ARGUMENT;
+    *enabled=object->startup_clip_enabled;
+    *slot=object->startup_clip_slot;
+    *mode=object->startup_clip_mode;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_set_startup_clip(
+    sandbox3d_authoring_object* object,bool enabled,size_t slot,henka_skeletal_playback mode)
+{
+    if(!object || mode<HENKA_SKELETAL_CLAMP || mode>HENKA_SKELETAL_PING_PONG)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!sandbox3d_animation_editable(object))return HENKA_ERROR_INVALID_STATE;
+    if(enabled && (slot>=object->animation_slot_count || !object->animation_clips[slot] ||
+        !sandbox3d_authoring_object_skin_binding_is_current(object) ||
+        henka_skin_binding_weight_edit_active(object->skin_binding)))
+        return HENKA_ERROR_INVALID_STATE;
+    object->startup_clip_enabled=enabled;
+    object->startup_clip_slot=enabled?slot:0U;
+    object->startup_clip_mode=enabled?mode:HENKA_SKELETAL_CLAMP;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object)
 {
     if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!sandbox3d_animation_editable(object) || !object->animation_clips[object->animation_slot]) return HENKA_ERROR_INVALID_STATE;
+    if (!sandbox3d_animation_editable(object) || !object->animation_clips[object->animation_slot] ||
+        (object->startup_clip_enabled && object->startup_clip_slot==object->animation_slot)) return HENKA_ERROR_INVALID_STATE;
     sandbox3d_animation_reset_player(object);
     henka_skeletal_clip_destroy(object->animation_clips[object->animation_slot]);
     object->animation_clips[object->animation_slot]=NULL;
@@ -11061,6 +11104,8 @@ static henka_result sandbox3d_write_editable_project(
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(nested,object->skin_binding);
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_clips(
         nested,object->animation_clips,object->animation_slot_count,object->animation_slot);
+    if(r==HENKA_SUCCESS && object->startup_clip_enabled)r=sandbox3d_scene_metadata_attach_startup_clip(
+        nested,object->animation_clips,object->animation_slot_count,object->startup_clip_slot,object->startup_clip_mode);
     if (r==HENKA_SUCCESS) r=henka_settings_set_int(settings,"project.version",5);
     if (r==HENKA_SUCCESS) r=sandbox3d_project_editable_settings(nested,settings,true);
     henka_settings_destroy(nested);

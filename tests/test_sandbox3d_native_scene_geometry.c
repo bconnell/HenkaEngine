@@ -937,6 +937,54 @@ int main(int argc,char** argv)
     sample.tick=10U;
     assert(henka_skeletal_clip_set_key(slots[1],&sample)==HENKA_SUCCESS);
     assert(sandbox3d_scene_metadata_attach_clips(bound_settings,slots,2U,1U)==HENKA_SUCCESS);
+    /* v7 opt-in is deliberately independent from selected editor slot.
+     * Build a separate candidate so legacy v6 coverage below is untouched. */
+    henka_settings* startup=NULL;
+    assert(sandbox3d_scene_metadata_encode_rig(&recipe,&working,NULL,NULL,NULL,&rig,&startup)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_binding(startup,binding)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_clips(startup,slots,2U,0U)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_startup_clip(startup,slots,2U,0U,HENKA_SKELETAL_LOOP)==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_settings_get_int(startup,"native_scene.version",0)==6);
+    assert(sandbox3d_scene_metadata_attach_startup_clip(startup,slots,2U,1U,HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded)==HENKA_SUCCESS);
+    assert(decoded.startup_clip_enabled && decoded.startup_clip_slot==1U &&
+        decoded.startup_clip_mode==HENKA_SKELETAL_LOOP && decoded.active_slot==0U);
+    sandbox3d_scene_metadata_destroy(&decoded);
+    assert(henka_settings_set_string(startup,"gameplay.startup_slot","0")==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(!decoded.binding && !decoded.clips);
+    assert(henka_settings_set_string(startup,"gameplay.startup_slot","1")==HENKA_SUCCESS);
+    assert(henka_settings_set_int(startup,"gameplay.startup_mode",3)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_set_int(startup,"gameplay.startup_mode",HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+    assert(henka_settings_set_int(startup,"native_scene.version",6)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+    assert(henka_settings_set_int(startup,"native_scene.version",7)==HENKA_SUCCESS);
+#if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
+    fault_calls=0;
+    assert(sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded)==HENKA_SUCCESS);
+    const size_t startup_boundaries=fault_calls;
+    sandbox3d_scene_metadata_destroy(&decoded);
+    size_t startup_fallback=0;
+    for(size_t i=0U;i<startup_boundaries;++i)
+    {
+        const size_t before=henka_memory_get_allocation_count();
+        fault_calls=0;fault_index=i;
+        const henka_result result=sandbox3d_scene_metadata_decode_mesh(startup,box,&decoded);
+        fault_index=SIZE_MAX;
+        if(result==HENKA_SUCCESS)
+        {
+            assert(decoded.startup_clip_enabled && decoded.startup_clip_slot==1U &&
+                decoded.startup_clip_mode==HENKA_SKELETAL_LOOP && decoded.active_slot==0U);
+            sandbox3d_scene_metadata_destroy(&decoded);++startup_fallback;
+        }
+        else assert(!decoded.binding && !decoded.clips && !decoded.rig.bones);
+        assert(henka_memory_get_allocation_count()==before);
+    }
+    printf("Gameplay startup metadata boundaries: %zu, exact optional fallback results: %zu\n",
+        startup_boundaries,startup_fallback);
+#endif
+    henka_settings_destroy(startup);
     henka_skeletal_clip_destroy(slots[1]);
 #if defined(HENKA_NATIVE_SCENE_FAULT_INJECTION)
     fault_calls=0;

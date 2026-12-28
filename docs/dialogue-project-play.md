@@ -45,6 +45,14 @@ F dispatches the existing native interaction once, including any current
 `OnInteract` behavior. The actual available target's bound dialogue then opens;
 unbound, occluded, disabled and out-of-range targets do not open dialogue.
 A project with no bindings retains the existing standalone interaction path.
+The standalone player and editor also show the authored interaction prompt
+and currently configured interact binding only when the same native target
+resolver admits the target. The hint is read-only and uses the existing
+scaled UI/font; it disappears for unavailable/occluded targets and during
+dialogue opening, closing and route handoffs. Visibility-only polling
+can reject impossible candidates before expensive geometry reads; any
+possible candidate still delegates to the full authoritative query.
+An explicit press always retains the original detailed eligibility result.
 When bindings are present, F resolves before camera movement on that frame;
 a bound target receives neutral gameplay input during the opening interaction.
 

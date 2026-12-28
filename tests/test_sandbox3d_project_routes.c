@@ -60,6 +60,15 @@ int main(void)
     assert(snprintf(home,sizeof(home),"%s/home.hscene",root)>0);
     henka_scene_document* doc=NULL;
     assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    memcpy(object.name,"Inventory owner",sizeof("Inventory owner"));
+    henka_scene_document_id owner=0U;
+    assert(henka_scene_document_add_object(doc,&object,&owner)==HENKA_SUCCESS && owner==1U);
+    henka_scene_document_behavior behavior=henka_scene_document_behavior_default();
+    behavior.language=HENKA_SCRIPT_LANGUAGE_LUA;
+    memcpy(behavior.asset_path,"inventory.lua",sizeof("inventory.lua"));
+    henka_scene_document_behavior_id behavior_id=0U;
+    assert(henka_scene_document_add_behavior(doc,owner,&behavior,&behavior_id)==HENKA_SUCCESS && behavior_id==2U);
     assert(henka_scene_document_save_file(doc,root,"shop.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_save_file(doc,root,"home.hscene")==HENKA_SUCCESS);
     henka_scene_document_destroy(doc);
@@ -79,6 +88,55 @@ int main(void)
         route->condition_key==3U && route->condition_value.type==HENKA_SCRIPT_STATE_VALUE_I32 &&
         route->condition_value.as.i32==-7);
     sandbox3d_project_routes_destroy(routes);routes=NULL;
+    henka_settings* project=manifest();
+    set(project,"project_state_enabled","true");
+    set(project,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    set(project,"runtime_scene.home.project_state.1.2.7","900:901:17:i32:r");
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)==HENKA_SUCCESS && routes->project_state_enabled);
+    source=sandbox3d_project_routes_find_scene(routes,"shop.hscene");
+    destination=sandbox3d_project_routes_find_scene(routes,"home.hscene");
+    assert(source->project_grant_count==1U && destination->project_grant_count==1U &&
+        source->project_grants[0].write && !destination->project_grants[0].write &&
+        source->project_grants[0].project.entity_id==900U && destination->project_grants[0].project_key==17U);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    const char* grant_key="runtime_scene.home.project_state.1.2.7";
+    set(project,grant_key,"900:901:17:bool:r"); /* same domain key, conflicting type */
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(project,grant_key,"900:901:17:i32:r");
+    assert(henka_settings_remove(project,"project_state_enabled")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(project,"project_state_enabled","true");
+    assert(henka_settings_remove(project,grant_key)==HENKA_SUCCESS);
+    set(project,"runtime_scene.home.project_state.9.2.7","900:901:17:i32:r"); /* unbound owner */
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(project,"runtime_scene.home.project_state.9.2.7")==HENKA_SUCCESS);
+    set(project,"runtime_scene.home.project_state.01.2.7","900:901:17:i32:r"); /* alias */
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(project,"runtime_scene.home.project_state.01.2.7")==HENKA_SUCCESS);
+    set(project,grant_key,"900:901:17:i32:write"); /* malformed direction */
+    assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    henka_settings_destroy(project);
+    henka_settings* single_scene=NULL;
+    assert(henka_settings_create(&single_scene)==HENKA_SUCCESS);
+    set(single_scene,"schema_version","1");set(single_scene,"startup_scene","shop.hscene");
+    set(single_scene,"player_mode","controller");set(single_scene,"player_controller_id","1");
+    set(single_scene,"player_eye_height","0.6");set(single_scene,"runtime_scene.shop.path","shop.hscene");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(single_scene,"project_state_enabled","true");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(single_scene,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)==HENKA_SUCCESS &&
+        routes->project_state_enabled && routes->scene_count==1U && routes->route_count==0U && routes->startup==0U);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(single_scene,"runtime_scene.shop.path","home.hscene");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(single_scene,"runtime_scene.shop.path","shop.hscene");
+    set(single_scene,"runtime_scene.home.path","home.hscene");
+    set(single_scene,"runtime_scene.home.player_mode","controller");
+    set(single_scene,"runtime_scene.home.player_controller_id","2");
+    set(single_scene,"runtime_scene.home.player_eye_height","0.6");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    henka_settings_destroy(single_scene);
     static const struct {const char* key;const char* value;} bad[]={
         {"Runtime_scene.shop.path","shop.hscene"},{"runtime_scene.shop.unknown","1"},
         {"runtime_scene.shop.player_controller_id","1"},{"runtime_scene.home.path","../home.hscene"},

@@ -4278,6 +4278,22 @@ henka_interaction_result henka_scene_can_interact(const henka_scene* scene, henk
     return HENKA_INTERACTION_RESULT_AVAILABLE;
 }
 
+/* The broad phase is shared by the ordinary picker and the availability-
+ * only preflight. It must never discard a possible exact gameplay target. */
+static bool henka_scene_pick_record_bounds(const henka_scene_entity_record* record,
+    size_t index, henka_ray ray, henka_entity excluded, bool interaction_query,
+    float* out_distance)
+{
+    henka_bounds world_bounds;
+    if (!record->active || !record->visible || !record->has_local_bounds ||
+        (record->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U ||
+        henka_scene_make_entity(index,record->generation)==excluded ||
+        (interaction_query && !record->renderer_enabled && !record->interaction.enabled))
+        return false;
+    return henka_scene_try_transform_bounds(record->local_bounds,record->transform,&world_bounds) &&
+        henka_scene_ray_intersects_bounds(ray,world_bounds,out_distance);
+}
+
 static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, henka_ray ray,
     henka_entity excluded, bool interaction_query, henka_entity* out_entity, float* out_distance)
 {
@@ -4313,22 +4329,11 @@ static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, 
     found = false;
     for (index = 0U; index < scene->entity_capacity; ++index)
     {
-        henka_bounds world_bounds;
         float distance;
         const henka_scene_entity_record* record = &scene->entities[index];
 
-        if (!record->active || !record->visible || !record->has_local_bounds || (record->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U ||
-            henka_scene_make_entity(index, record->generation) == excluded ||
-            (interaction_query && !record->renderer_enabled && !record->interaction.enabled))
-        {
+        if (!henka_scene_pick_record_bounds(record,index,ray,excluded,interaction_query,&distance))
             continue;
-        }
-
-        if (!henka_scene_try_transform_bounds(record->local_bounds, record->transform, &world_bounds) ||
-            !henka_scene_ray_intersects_bounds(ray, world_bounds, &distance))
-        {
-            continue;
-        }
 
 #if !defined(HENKA_RUNTIME_HEADLESS)
         /* Bounds are broad phase only for rendered gameplay geometry. An
@@ -4409,6 +4414,38 @@ henka_interaction_result henka_scene_query_interaction(
     const henka_interaction_result result = henka_scene_can_interact(scene, hit, observer_position);
     if (result == HENKA_INTERACTION_RESULT_AVAILABLE) *out_target = hit;
     return result;
+}
+
+bool henka_scene_find_available_interaction(const henka_scene* scene,henka_ray ray,
+    henka_entity excluded_actor,henka_vec3 observer_position,henka_entity* out_target)
+{
+    if (out_target==NULL) return false;
+    *out_target=HENKA_INVALID_ENTITY;
+    if (scene==NULL || !henka_scene_vec3_is_finite(observer_position) ||
+        !henka_scene_vec3_is_finite(ray.origin) || !henka_scene_vec3_is_finite(ray.direction) ||
+        (excluded_actor!=HENKA_INVALID_ENTITY && !henka_scene_is_entity_valid(scene,excluded_actor)))
+        return false;
+    /* Match the exact resolver's normalization. Pass the original ray to
+     * the exact resolver so its floating-point tie policy is unchanged. */
+    henka_ray broad_ray=ray;
+    broad_ray.direction=henka_vec3_normalize(ray.direction);
+    if (henka_vec3_length(broad_ray.direction)<=0.000001f) return false;
+    for (size_t i=0U;i<scene->entity_capacity;++i)
+    {
+        const henka_scene_entity_record* record=&scene->entities[i];
+        if (!record->active || !record->interaction.enabled) continue;
+        const henka_entity id=henka_scene_make_entity(i,record->generation);
+        if (henka_scene_can_interact(scene,id,observer_position)!=HENKA_INTERACTION_RESULT_AVAILABLE)
+            continue;
+        float distance=0.0f;
+        if (!henka_scene_pick_record_bounds(record,i,broad_ray,excluded_actor,true,&distance))
+            continue;
+        /* A possible target requires the exact nearer blocker/triangle
+         * query, including failure handling and stable winner selection. */
+        return henka_scene_query_interaction(scene,ray,excluded_actor,observer_position,out_target)==
+            HENKA_INTERACTION_RESULT_AVAILABLE;
+    }
+    return false;
 }
 
 henka_result henka_scene_set_camera(henka_scene* scene, const henka_camera* camera)
@@ -5115,10 +5152,10 @@ henka_result henka_scene_advance_precipitation(
         return HENKA_SUCCESS;
     if (candidate.rain > 0.0f)
         candidate.rain_offset = henka_scene_precipitation_advance_offset(
-            candidate.rain_offset, candidate.wind, (double)delta_seconds, 18.0);
+            candidate.rain_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_RAIN_FALL_SPEED);
     if (candidate.snow > 0.0f)
         candidate.snow_offset = henka_scene_precipitation_advance_offset(
-            candidate.snow_offset, candidate.wind, (double)delta_seconds, 2.0);
+            candidate.snow_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_SNOW_FALL_SPEED);
     if (candidate.storm_strength > 0.0f)
         candidate.storm_phase = henka_scene_wrap_environment_phase(
             (double)candidate.storm_phase + (double)delta_seconds, 16.0);

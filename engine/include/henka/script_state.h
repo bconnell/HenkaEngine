@@ -125,10 +125,23 @@ henka_result henka_script_progress_replace_existing_scene(henka_script_progress*
  * mutable ownership with the caller. */
 henka_result henka_script_progress_clone_scene(const henka_script_progress* progress,const char* scene,
     henka_script_state_store** out_store,bool* present);
-/* HCP2 slot: one atomic envelope, existing typed payloads, active scene.
+/* Opt-in project-scoped typed State is an independent authority from every
+ * scene snapshot. Its identities are assigned by the authenticated project
+ * host; opting in grants no access to scene scripts. An absent scope remains
+ * absent and serializes exact HCP2 bytes. A present scope (even when empty)
+ * serializes HCP3 in the same atomic slot, using the existing HKS1 codec.
+ * Ordinary callers without this explicit opt-in refuse HCP3. */
+henka_result henka_script_progress_enable_project_state(henka_script_progress* progress);
+henka_result henka_script_progress_put_project_state(henka_script_progress* progress,
+    const henka_script_state_store* store);
+henka_result henka_script_progress_replace_existing_project_state(henka_script_progress* progress,
+    const henka_script_state_store* store);
+henka_result henka_script_progress_clone_project_state(const henka_script_progress* progress,
+    henka_script_state_store** out_store,bool* present);
+/* HCP2/HCP3 slot: one atomic envelope, existing typed payloads, active scene.
  * A non-NULL legacy_scene deliberately permits HCP1 migration only from
  * the exact project and scene; NULL never interprets HCP1 as multi-scene.
- * Save refuses to silently drop any previously persisted scene. Existing
+ * Save refuses to silently drop any previously persisted scene or project scope. Existing
  * HCP1 APIs never interpret HCP2. Missing load leaves collection unchanged. */
 henka_result henka_script_progress_load(henka_script_progress* progress,const char* user_data_root,
     const char* slot,const char* project_id,const char* legacy_scene,bool* present);

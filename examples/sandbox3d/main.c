@@ -28099,6 +28099,8 @@ static void sandbox3d_draw_viewport_debug_strip(
             sandbox3d_debug_action_color(workspace_action));
     }
 }
+#include "play_interaction_hint.h"
+
 /* In-Play hint is derived directly from the same runtime target resolver as
  * the press command. It never retains a borrowed prompt or authored pointer. */
 static void sandbox3d_draw_play_interaction_hint(henka_engine* engine,
@@ -28114,24 +28116,13 @@ static void sandbox3d_draw_play_interaction_hint(henka_engine* engine,
         henka_scene_document_id actor=HENKA_INVALID_SCENE_DOCUMENT_ID;
         henka_vec3 eye=state->camera.position;
         (void)sandbox3d_game_authoring_get_player_eye(state->game_authoring,&actor,&eye);
-        if (sandbox3d_game_authoring_query_interaction(state->game_authoring,ray,
+        if (sandbox3d_game_authoring_query_available_interaction(state->game_authoring,ray,
                 actor,&target) == HENKA_SUCCESS &&
             target.result == HENKA_INTERACTION_RESULT_AVAILABLE &&
             henka_scene_get_entity_interaction(state->scene,target.runtime_entity,&interaction) == HENKA_SUCCESS &&
             viewport.width > 72 && viewport.height > 84)
         {
-            const float width = fminf((float)viewport.width-24.0f,360.0f);
-            henka_ui_rect bounds = {(float)viewport.x+((float)viewport.width-width)*0.5f,
-                (float)(viewport.y+viewport.height)-68.0f,width,44.0f};
-            const char* key = NULL;
-            char binding[64];
-            if (henka_input_get_action_key_binding_count(engine,HENKA_INPUT_ACTION_INTERACT) != 0U)
-                key = henka_input_key_get_name(henka_input_get_action_key_binding(engine,HENKA_INPUT_ACTION_INTERACT,0U));
-            else if (henka_input_get_action_mouse_button_binding_count(engine,HENKA_INPUT_ACTION_INTERACT) != 0U)
-                key = henka_input_mouse_button_get_name(henka_input_get_action_mouse_button_binding(engine,HENKA_INPUT_ACTION_INTERACT,0U));
-            snprintf(binding,sizeof(binding),"%s%s",key ? "Interact: " : "",key ? key : "Interact (unbound)");
-            if (henka_ui_overlay_hint(state->ui,bounds,
-                    interaction.prompt != NULL && interaction.prompt[0] != '\0' ? interaction.prompt : "Interact",binding) == HENKA_SUCCESS)
+            if (sandbox3d_draw_interaction_hint(engine,state->ui,viewport,&interaction)==HENKA_SUCCESS)
                 displayed = target.document_id;
         }
     }

@@ -748,6 +748,8 @@ henka_result henka_script_state_checkpoint_save(
 /* HCP2 retains the one HKS1 codec, using an ordered scene-keyed envelope. */
 #define HENKA_PROGRESS_MAGIC UINT32_C(0x32504348)
 #define HENKA_PROGRESS_VERSION UINT32_C(2)
+#define HENKA_PROGRESS_PROJECT_MAGIC UINT32_C(0x33504348)
+#define HENKA_PROGRESS_PROJECT_VERSION UINT32_C(3)
 #define HENKA_PROGRESS_HEADER_BYTES 32U
 #define HENKA_PROGRESS_ENTRY_HEADER_BYTES 8U
 
@@ -772,6 +774,8 @@ struct henka_script_progress
 {
     size_t limit,count,capacity,active;
     henka_script_progress_scene* scenes;
+    henka_script_state_store* project_store;
+    bool project_scope_allowed;
 };
 
 henka_result henka_script_progress_create(size_t limit,henka_script_progress** out)
@@ -793,6 +797,7 @@ static void henka_progress_clear(henka_script_progress* progress)
         henka_script_state_store_destroy(progress->scenes[i].store);
     henka_free(progress->scenes);
     progress->scenes=NULL; progress->count=0U; progress->capacity=0U; progress->active=SIZE_MAX;
+    henka_script_state_store_destroy(progress->project_store);progress->project_store=NULL;
 }
 
 void henka_script_progress_destroy(henka_script_progress* progress)
@@ -948,6 +953,49 @@ henka_result henka_script_progress_clone_scene(const henka_script_progress* prog
     return result;
 }
 
+henka_result henka_script_progress_enable_project_state(henka_script_progress* progress)
+{
+    if (!progress) return HENKA_ERROR_INVALID_ARGUMENT;
+    progress->project_scope_allowed=true;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_script_progress_put_project_state(henka_script_progress* progress,
+    const henka_script_state_store* store)
+{
+    if (!progress || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress->project_scope_allowed) return HENKA_ERROR_INVALID_STATE;
+    henka_script_state_store* candidate=NULL;
+    const henka_result result=henka_script_state_store_clone(store,&candidate);
+    if (result==HENKA_SUCCESS)
+    {
+        henka_script_state_store_destroy(progress->project_store);
+        progress->project_store=candidate;
+    }
+    return result;
+}
+
+henka_result henka_script_progress_replace_existing_project_state(henka_script_progress* progress,
+    const henka_script_state_store* store)
+{
+    if (!progress || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress->project_scope_allowed || !progress->project_store) return HENKA_ERROR_INVALID_STATE;
+    return henka_script_state_store_commit_candidate(progress->project_store,store);
+}
+
+henka_result henka_script_progress_clone_project_state(const henka_script_progress* progress,
+    henka_script_state_store** out,bool* present)
+{
+    if (!present) return HENKA_ERROR_INVALID_ARGUMENT;
+    *present=false;
+    if (!progress || !out || *out) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress->project_scope_allowed) return HENKA_ERROR_INVALID_STATE;
+    if (!progress->project_store) return HENKA_SUCCESS;
+    const henka_result result=henka_script_state_store_clone(progress->project_store,out);
+    if (result==HENKA_SUCCESS) *present=true;
+    return result;
+}
+
 typedef struct henka_progress_stream
 {
     FILE* file;
@@ -974,10 +1022,26 @@ static henka_result henka_progress_write_body(henka_progress_stream* stream,cons
     return HENKA_SUCCESS;
 }
 
+/* A single canonical HKS payload decoder for named scene and explicit
+ * project domains. No scene key can be reinterpreted as project State. */
+static henka_result henka_progress_decode_store(const unsigned char* payload,size_t length,
+    henka_script_state_store** out)
+{
+    henka_script_state_store* store=NULL;
+    henka_result result=henka_script_state_store_create(&store);
+    if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,length);
+    for (size_t j=1U;result==HENKA_SUCCESS && j<store->count;++j)
+        if (henka_progress_state_entry_compare(&store->entries[j-1U],&store->entries[j])>=0)
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+    if (result==HENKA_SUCCESS) *out=store;
+    else henka_script_state_store_destroy(store);
+    return result;
+}
+
 /* Header layout: magic/version/project length/active length/count/body byte
  * length (u64)/CRC32. Body path and HKS1 records are streamed independently. */
-static henka_result henka_progress_decode_v2(FILE* file,const unsigned char first[4],
-    const char* project,size_t project_length,henka_script_progress* candidate)
+static henka_result henka_progress_decode_envelope(FILE* file,const unsigned char first[4],
+    const char* project,size_t project_length,henka_script_progress* candidate,bool global)
 {
     unsigned char header[HENKA_PROGRESS_HEADER_BYTES];
     memcpy(header,first,4U);
@@ -987,7 +1051,8 @@ static henka_result henka_progress_decode_v2(FILE* file,const unsigned char firs
     const uint32_t count=henka_script_state_read_u32(header+16U);
     const uint64_t body_length=henka_script_state_read_u64(header+20U);
     const uint32_t crc=henka_script_state_read_u32(header+28U);
-    if (henka_script_state_read_u32(header+4U)!=HENKA_PROGRESS_VERSION ||
+    if (global && !candidate->project_scope_allowed) return HENKA_ERROR_INVALID_STATE;
+    if (henka_script_state_read_u32(header+4U)!=(global?HENKA_PROGRESS_PROJECT_VERSION:HENKA_PROGRESS_VERSION) ||
         henka_script_state_read_u32(header+8U)!=(uint32_t)project_length ||
         !active_length || active_length>HENKA_CHECKPOINT_SCENE_PATH_BYTES ||
         !count)
@@ -998,7 +1063,10 @@ static henka_result henka_progress_decode_v2(FILE* file,const unsigned char firs
     const uint64_t min_entry=HENKA_PROGRESS_ENTRY_HEADER_BYTES+1U+HENKA_SCRIPT_STATE_HEADER_BYTES;
     const uint64_t max_entry=HENKA_PROGRESS_ENTRY_HEADER_BYTES+HENKA_CHECKPOINT_SCENE_PATH_BYTES+
         HENKA_SCRIPT_STATE_MAX_FILE_BYTES;
-    if (body_length<fixed+(uint64_t)count*min_entry || body_length>fixed+(uint64_t)count*max_entry)
+    const uint64_t global_min=global?4U+HENKA_SCRIPT_STATE_HEADER_BYTES:0U;
+    const uint64_t global_max=global?4U+HENKA_SCRIPT_STATE_MAX_FILE_BYTES:0U;
+    if (body_length<fixed+global_min+(uint64_t)count*min_entry ||
+        body_length>fixed+global_max+(uint64_t)count*max_entry)
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_progress_stream stream={file,body_length,UINT32_MAX};
     unsigned char identity[HENKA_CHECKPOINT_PROJECT_ID_BYTES];
@@ -1014,6 +1082,18 @@ static henka_result henka_progress_decode_v2(FILE* file,const unsigned char firs
         if (result==HENKA_SUCCESS && checked_length!=active_length) result=HENKA_ERROR_INVALID_ARGUMENT;
     }
     unsigned char payload[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    if (global && result==HENKA_SUCCESS)
+    {
+        unsigned char length[4];
+        result=henka_progress_read_body(&stream,length,sizeof(length));
+        if (result==HENKA_SUCCESS)
+        {
+            const uint32_t size=henka_script_state_read_u32(length);
+            if (size<HENKA_SCRIPT_STATE_HEADER_BYTES || size>sizeof(payload)) result=HENKA_ERROR_INVALID_ARGUMENT;
+            else result=henka_progress_read_body(&stream,payload,size);
+            if (result==HENKA_SUCCESS) result=henka_progress_decode_store(payload,size,&candidate->project_store);
+        }
+    }
     char scene[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
     for (uint32_t i=0U;i<count && result==HENKA_SUCCESS;++i)
     {
@@ -1033,11 +1113,7 @@ static henka_result henka_progress_decode_v2(FILE* file,const unsigned char firs
             (i && strcmp(candidate->scenes[i-1U].path,scene)>=0))) result=HENKA_ERROR_INVALID_ARGUMENT;
         if (result==HENKA_SUCCESS) result=henka_progress_read_body(&stream,payload,payload_length);
         henka_script_state_store* store=NULL;
-        if (result==HENKA_SUCCESS) result=henka_script_state_store_create(&store);
-        if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,payload_length);
-        for (size_t j=1U;result==HENKA_SUCCESS && j<store->count;++j)
-            if (henka_progress_state_entry_compare(&store->entries[j-1U],&store->entries[j])>=0)
-                result=HENKA_ERROR_INVALID_ARGUMENT;
+        if (result==HENKA_SUCCESS) result=henka_progress_decode_store(payload,payload_length,&store);
         if (result==HENKA_SUCCESS) result=henka_progress_insert_owned(candidate,scene,store,false);
         if (result!=HENKA_SUCCESS) henka_script_state_store_destroy(store);
     }
@@ -1075,7 +1151,7 @@ static henka_result henka_progress_decode_v1(FILE* file,const unsigned char firs
 }
 
 static henka_result henka_progress_read_path(const char* path,const char* project,size_t p,
-    const char* legacy,size_t n,size_t limit,henka_script_progress** out)
+    const char* legacy,size_t n,size_t limit,bool allow_project,henka_script_progress** out)
 {
     *out=NULL;
     FILE* file=NULL;
@@ -1088,8 +1164,10 @@ static henka_result henka_progress_read_path(const char* path,const char* projec
     if (result==HENKA_SUCCESS) result=henka_script_progress_create(limit,&candidate);
     if (result==HENKA_SUCCESS)
     {
+        candidate->project_scope_allowed=allow_project;
         const uint32_t magic=henka_script_state_read_u32(first);
-        if (magic==HENKA_PROGRESS_MAGIC) result=henka_progress_decode_v2(file,first,project,p,candidate);
+        if (magic==HENKA_PROGRESS_MAGIC || magic==HENKA_PROGRESS_PROJECT_MAGIC)
+            result=henka_progress_decode_envelope(file,first,project,p,candidate,magic==HENKA_PROGRESS_PROJECT_MAGIC);
         else if (magic==HENKA_CHECKPOINT_MAGIC) result=henka_progress_decode_v1(file,first,project,p,legacy,n,candidate);
         else result=HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1106,6 +1184,14 @@ typedef struct henka_progress_write_context
     size_t project_length;
 } henka_progress_write_context;
 
+static henka_result henka_progress_encode_store(const henka_script_state_store* store,
+    unsigned char* payload,size_t capacity,size_t* length)
+{
+    henka_script_state_store ordered=*store;
+    qsort(ordered.entries,ordered.count,sizeof(ordered.entries[0]),henka_progress_state_entry_compare);
+    return henka_script_state_encode(&ordered,payload,capacity,length);
+}
+
 static henka_result henka_progress_write(FILE* file,const void* raw)
 {
     const henka_progress_write_context* data=raw;
@@ -1119,15 +1205,22 @@ static henka_result henka_progress_write(FILE* file,const void* raw)
     henka_result result=henka_progress_write_body(&stream,(const unsigned char*)data->project,data->project_length);
     if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,(const unsigned char*)active,active_length);
     unsigned char payload[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    if (progress->project_store && result==HENKA_SUCCESS)
+    {
+        size_t size=0U;
+        result=henka_progress_encode_store(progress->project_store,payload,sizeof(payload),&size);
+        unsigned char length[4];
+        henka_script_state_write_u32(length,(uint32_t)size);
+        if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,length,sizeof(length));
+        if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,payload,size);
+    }
     for (size_t i=0U;i<progress->count && result==HENKA_SUCCESS;++i)
     {
         const size_t path_length=strlen(progress->scenes[i].path);
         size_t payload_length=0U;
         /* Canonical record order for HCP2, without changing the HKS1 editor
          * serializer or the authoritative caller-owned State store. */
-        henka_script_state_store ordered=*progress->scenes[i].store;
-        qsort(ordered.entries,ordered.count,sizeof(ordered.entries[0]),henka_progress_state_entry_compare);
-        result=henka_script_state_encode(&ordered,payload,sizeof(payload),&payload_length);
+        result=henka_progress_encode_store(progress->scenes[i].store,payload,sizeof(payload),&payload_length);
         unsigned char entry[HENKA_PROGRESS_ENTRY_HEADER_BYTES];
         henka_script_state_write_u32(entry,(uint32_t)path_length);
         henka_script_state_write_u32(entry+4U,(uint32_t)payload_length);
@@ -1138,8 +1231,8 @@ static henka_result henka_progress_write(FILE* file,const void* raw)
     }
     if (result==HENKA_SUCCESS)
     {
-        henka_script_state_write_u32(header,HENKA_PROGRESS_MAGIC);
-        henka_script_state_write_u32(header+4U,HENKA_PROGRESS_VERSION);
+        henka_script_state_write_u32(header,progress->project_store?HENKA_PROGRESS_PROJECT_MAGIC:HENKA_PROGRESS_MAGIC);
+        henka_script_state_write_u32(header+4U,progress->project_store?HENKA_PROGRESS_PROJECT_VERSION:HENKA_PROGRESS_VERSION);
         henka_script_state_write_u32(header+8U,(uint32_t)data->project_length);
         henka_script_state_write_u32(header+12U,(uint32_t)active_length);
         henka_script_state_write_u32(header+16U,(uint32_t)progress->count);
@@ -1163,7 +1256,7 @@ henka_result henka_script_progress_load(henka_script_progress* progress,const ch
     char* path=NULL;
     if (result==HENKA_SUCCESS) result=henka_checkpoint_path(root,slot,&path);
     henka_script_progress* candidate=NULL;
-    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,&candidate);
+    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,progress->project_scope_allowed,&candidate);
     henka_free(path);
     if (result==HENKA_SUCCESS && candidate)
     {
@@ -1183,9 +1276,11 @@ henka_result henka_script_progress_save(const henka_script_progress* progress,co
     char* path=NULL;
     if (result==HENKA_SUCCESS) result=henka_checkpoint_path(root,slot,&path);
     henka_script_progress* existing=NULL;
-    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,&existing);
+    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,progress->project_scope_allowed,&existing);
     /* Existing scene snapshots must not be silently discarded, including
      * the original HCP1 scene when an explicit migration is requested. */
+    if (result==HENKA_SUCCESS && existing && existing->project_store && !progress->project_store)
+        result=HENKA_ERROR_INVALID_STATE;
     size_t retained=0U;
     for (size_t i=0U;result==HENKA_SUCCESS && existing && i<existing->count;++i)
     {

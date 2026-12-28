@@ -135,9 +135,51 @@ static henka_result scope_field(henka_settings* scope,const char* field,const ch
     return result==HENKA_SUCCESS ? henka_settings_set_string(scope,field,value) : result;
 }
 
+static henka_result parse_grant_id(const char** cursor,char separator,uint64_t maximum,uint64_t* out)
+{
+    const char* start=*cursor;
+    const char* end=separator?strchr(start,separator):start+strlen(start);
+    if (!end || end==start || (size_t)(end-start)>20U) return HENKA_ERROR_INVALID_ARGUMENT;
+    char number[21];
+    memcpy(number,start,(size_t)(end-start));number[end-start]='\0';
+    const henka_result result=numeric_id(number,maximum,out);
+    if (result==HENKA_SUCCESS) *cursor=end+(separator?1U:0U);
+    return result;
+}
+
+static henka_result scene_project_grant(sandbox3d_runtime_scene* scene,const char* key,const char* value)
+{
+    const char *k=key,*v=value;
+    uint64_t requester_key=0U,project_key=0U;
+    henka_script_project_state_grant grant={0};
+    henka_result result=parse_grant_id(&k,'.',UINT64_MAX,&grant.requester.entity_id);
+    if (result==HENKA_SUCCESS) result=parse_grant_id(&k,'.',UINT64_MAX,&grant.requester.behavior_id);
+    if (result==HENKA_SUCCESS) result=parse_grant_id(&k,0,UINT32_MAX,&requester_key);
+    if (result==HENKA_SUCCESS) result=parse_grant_id(&v,':',UINT64_MAX,&grant.project.entity_id);
+    if (result==HENKA_SUCCESS) result=parse_grant_id(&v,':',UINT64_MAX,&grant.project.behavior_id);
+    if (result==HENKA_SUCCESS) result=parse_grant_id(&v,':',UINT32_MAX,&project_key);
+    if (result!=HENKA_SUCCESS) return result;
+    grant.requester_key=(uint32_t)requester_key;grant.project_key=(uint32_t)project_key;
+    if (!strncmp(v,"i32:",4U)) { grant.type=HENKA_SCRIPT_STATE_VALUE_I32;v+=4U; }
+    else if (!strncmp(v,"bool:",5U)) { grant.type=HENKA_SCRIPT_STATE_VALUE_BOOL;v+=5U; }
+    else return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!strcmp(v,"rw")) grant.write=true;
+    else if (strcmp(v,"r")) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (scene->project_grant_count>=SIZE_MAX/sizeof(grant)) return HENKA_ERROR_LIMIT;
+    henka_script_project_state_grant* next=henka_realloc(scene->project_grants,
+        (scene->project_grant_count+1U)*sizeof(grant));
+    if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+    scene->project_grants=next;next[scene->project_grant_count++]=grant;
+    return HENKA_SUCCESS;
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
+    const char* grant_key=NULL;
+    const henka_result result=namespace_key(field,"project_state",&grant_key);
+    if (result!=HENKA_SUCCESS) return result;
+    if (grant_key) return scene_project_grant(scene,grant_key,value);
     return scope_field(scene->scope,field,value);
 }
 
@@ -204,6 +246,47 @@ static henka_result validate_scene_scope(sandbox3d_runtime_scene* scene,const ch
     return result;
 }
 
+static henka_result validate_project_grant_document(const sandbox3d_runtime_scene* scene,const char* root)
+{
+    if (!scene->project_grant_count) return HENKA_SUCCESS;
+    henka_scene_document* document=NULL;
+    henka_result result=henka_scene_document_create(&document);
+    if (result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
+    for (size_t i=0U;result==HENKA_SUCCESS && i<scene->project_grant_count;++i)
+    {
+        const henka_script_project_state_grant* grant=&scene->project_grants[i];
+        henka_scene_document_behavior behavior;
+        result=henka_scene_document_get_behavior(document,grant->requester.entity_id,grant->requester.behavior_id,&behavior);
+        if (result==HENKA_SUCCESS && (!behavior.enabled || behavior.language!=HENKA_SCRIPT_LANGUAGE_LUA))
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    henka_scene_document_destroy(document);
+    return result;
+}
+
+static henka_result validate_project_state_grants(sandbox3d_project_routes* routes,bool enabled)
+{
+    bool any=false;
+    for (size_t i=0U;i<routes->scene_count;++i)
+    {
+        const sandbox3d_runtime_scene* scene=&routes->scenes[i];
+        any=any || scene->project_grant_count!=0U;
+        const henka_result validation=henka_script_project_state_validate_grants(scene->project_grants,scene->project_grant_count);
+        if (validation!=HENKA_SUCCESS) return validation;
+        for (size_t j=0U;j<scene->project_grant_count;++j)
+        for (size_t k=0U;k<i;++k)
+        for (size_t l=0U;l<routes->scenes[k].project_grant_count;++l)
+        {
+            const henka_script_project_state_grant *a=&scene->project_grants[j],*b=&routes->scenes[k].project_grants[l];
+            if (a->project.entity_id==b->project.entity_id && a->project.behavior_id==b->project.behavior_id &&
+                a->project_key==b->project_key && a->type!=b->type) return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (any!=enabled) return HENKA_ERROR_INVALID_ARGUMENT;
+    routes->project_state_enabled=enabled;
+    return HENKA_SUCCESS;
+}
+
 static henka_result validate_scene_paths(const char* root,const char* startup,const henka_settings* manifest,
     sandbox3d_project_routes* routes)
 {
@@ -236,6 +319,7 @@ static henka_result validate_scene_paths(const char* root,const char* startup,co
             else { routes->startup=i;result=inherit_startup_scope(scene->scope,manifest); }
         }
         if (result==HENKA_SUCCESS) result=validate_scene_scope(scene,root);
+        if (result==HENKA_SUCCESS) result=validate_project_grant_document(scene,root);
     }
     if (result==HENKA_SUCCESS && routes->startup==SIZE_MAX) result=HENKA_ERROR_INVALID_ARGUMENT;
     henka_free(catalog);
@@ -285,10 +369,22 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
         return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_project_routes* routes=NULL;
     henka_result result=HENKA_SUCCESS;
+    bool project_enabled=false;
     for (size_t i=0U;i<henka_settings_get_entry_count(manifest) && result==HENKA_SUCCESS;++i)
     {
         const char *key=NULL,*value=NULL,*scene_suffix=NULL,*route_suffix=NULL,*field=NULL;
         result=henka_settings_get_entry_at(manifest,i,&key,&value);
+        if (result!=HENKA_SUCCESS) break;
+        if (!strcmp(key,"project_state_enabled"))
+        {
+            if (strcmp(value,"true")) { result=HENKA_ERROR_INVALID_ARGUMENT;break; }
+            project_enabled=true;continue;
+        }
+        const char* malformed_project=NULL;
+        result=namespace_key(key,"project_state_enabled",&malformed_project);
+        if (result!=HENKA_SUCCESS || malformed_project) { result=HENKA_ERROR_INVALID_ARGUMENT;break; }
+        result=namespace_key(key,"project_state",&malformed_project);
+        if (result!=HENKA_SUCCESS || malformed_project) { result=HENKA_ERROR_INVALID_ARGUMENT;break; }
         if (result==HENKA_SUCCESS) result=namespace_key(key,"runtime_scene",&scene_suffix);
         if (result==HENKA_SUCCESS) result=namespace_key(key,"runtime_route",&route_suffix);
         if (result!=HENKA_SUCCESS || (!scene_suffix && !route_suffix)) continue;
@@ -315,10 +411,16 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
     }
     if (result==HENKA_SUCCESS && routes)
     {
-        if (!routes->scene_count || !routes->route_count) result=HENKA_ERROR_INVALID_ARGUMENT;
+        /* An explicitly admitted one-scene project State domain needs no
+         * invented exit. Legacy route catalogs and multi-scene catalogs
+         * still require authored edges and exact startup reachability. */
+        if (!routes->scene_count || (!routes->route_count &&
+            (!project_enabled || routes->scene_count!=1U))) result=HENKA_ERROR_INVALID_ARGUMENT;
+        if (result==HENKA_SUCCESS) result=validate_project_state_grants(routes,project_enabled);
         if (result==HENKA_SUCCESS) result=validate_scene_paths(root,startup,manifest,routes);
         if (result==HENKA_SUCCESS) result=validate_routes(routes);
     }
+    if (result==HENKA_SUCCESS && project_enabled && !routes) result=HENKA_ERROR_INVALID_ARGUMENT;
     if (result==HENKA_SUCCESS) *out=routes;
     else sandbox3d_project_routes_destroy(routes);
     return result;
@@ -327,7 +429,11 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
 void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
 {
     if (!routes) return;
-    for (size_t i=0U;i<routes->scene_count;++i) henka_settings_destroy(routes->scenes[i].scope);
+    for (size_t i=0U;i<routes->scene_count;++i)
+    {
+        henka_settings_destroy(routes->scenes[i].scope);
+        henka_free(routes->scenes[i].project_grants);
+    }
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
 }
 

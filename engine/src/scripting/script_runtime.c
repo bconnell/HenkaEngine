@@ -5,6 +5,7 @@
 
 #include <henka/memory.h>
 #include "script_runtime_internal.h"
+#include "script_host_internal.h"
 
 typedef struct henka_script_behavior_slot
 {
@@ -316,6 +317,9 @@ static henka_result henka_script_behavior_dispatch_one(
         }
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (slot->host)
+        henka_script_host_begin_project_callback(slot->host,slot->language==HENKA_SCRIPT_LANGUAGE_LUA,
+            event==HENKA_SCRIPT_LIFECYCLE_INTERACT || event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE);
     runtime->dispatching = true;
     callback_result = slot->callback(&context, slot->user_data, &instructions_used);
     runtime->dispatching = false;
@@ -324,6 +328,8 @@ static henka_result henka_script_behavior_dispatch_one(
         host_context_clear_result = henka_script_host_set_execution_context(
             slot->host,
             (henka_script_state_identity){0U, 0U});
+        const henka_result project_result=henka_script_host_end_project_callback(slot->host);
+        if (host_context_clear_result==HENKA_SUCCESS) host_context_clear_result=project_result;
     }
     if (instructions_used > slot->instruction_budget ||
         callback_result == HENKA_SCRIPT_CALLBACK_BUDGET_EXHAUSTED)

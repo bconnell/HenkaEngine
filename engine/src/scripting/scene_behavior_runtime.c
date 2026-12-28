@@ -254,17 +254,21 @@ henka_result henka_scene_behavior_runtime_dispatch_signal_for_entity(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    return henka_script_behavior_runtime_dispatch_signal_for_entity(
-        runtime->behavior_runtime,
-        entity_id,
-        event,
-        delta_seconds,
-        frame_index,
-        event_id,
-        source_entity,
-        other_entity,
-        event_type,
-        out_report);
+    const bool transactional=event==HENKA_SCRIPT_LIFECYCLE_INTERACT &&
+        henka_script_host_entity_has_project_write(runtime->host,entity_id);
+    henka_result result=transactional?henka_script_host_begin_dialogue_state(runtime->host):HENKA_SUCCESS;
+    if (result==HENKA_SUCCESS)
+    {
+        result=henka_script_behavior_runtime_dispatch_signal_for_entity(runtime->behavior_runtime,
+            entity_id,event,delta_seconds,frame_index,event_id,source_entity,other_entity,event_type,out_report);
+        if (transactional)
+        {
+            const henka_result commit=henka_script_host_end_dialogue_state(runtime->host,result==HENKA_SUCCESS);
+            if (result==HENKA_SUCCESS) result=commit;
+        }
+    }
+    if (out_report && transactional) out_report->first_error=result;
+    return result;
 }
 
 henka_result henka_scene_behavior_runtime_dispatch_dialogue(

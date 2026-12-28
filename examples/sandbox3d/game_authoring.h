@@ -454,6 +454,10 @@ henka_result sandbox3d_game_authoring_validate_runtime_scope(
     const henka_settings* scope,const char* project_root,henka_scene_document_id* out_player);
 henka_result sandbox3d_game_authoring_configure_runtime_scope(
     sandbox3d_game_authoring* authoring,const henka_settings* scope);
+/* Standalone-only borrowed project State and authenticated manifest grants;
+ * owner outlives this coordinator and every Play host. */
+henka_result sandbox3d_game_authoring_configure_project_state(sandbox3d_game_authoring* authoring,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
 henka_result sandbox3d_game_authoring_restore_progress_snapshot(
     sandbox3d_game_authoring* authoring,const henka_script_progress* progress,const char* scene,bool* present);
 henka_result sandbox3d_game_authoring_stage_progress_snapshot(
@@ -525,6 +529,9 @@ henka_result sandbox3d_game_authoring_dispatch_dialogue(
 henka_result sandbox3d_game_authoring_query_interaction(
     const sandbox3d_game_authoring* authoring, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+henka_result sandbox3d_game_authoring_query_available_interaction(
+    const sandbox3d_game_authoring* authoring,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target);
 henka_result sandbox3d_game_authoring_interact(
     sandbox3d_game_authoring* authoring, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);

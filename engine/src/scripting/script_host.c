@@ -22,6 +22,11 @@ struct henka_script_host
     bool dispatching;
     henka_script_state_store* state_store;
     henka_script_state_store* dialogue_original_state;
+    henka_script_state_store* project_store;
+    henka_script_state_store* dialogue_original_project;
+    henka_script_project_state_grant* project_grants;
+    size_t project_grant_count;
+    bool project_callback,project_write_phase,project_access_failed;
     bool dialogue_state_failed;
     henka_script_state_identity state_identity;
     bool state_context_active;
@@ -238,7 +243,15 @@ static const henka_script_api_function g_schema[] =
         2U,
         {HENKA_SCRIPT_API_VALUE_ENTITY, HENKA_SCRIPT_API_VALUE_I32,
          HENKA_SCRIPT_API_VALUE_VOID, HENKA_SCRIPT_API_VALUE_VOID}
-    }
+    },
+    {HENKA_SCRIPT_API_PROJECT_STATE_GET_I32,"ProjectState.GetI32",HENKA_SCRIPT_API_DOMAIN_STATE,
+        HENKA_SCRIPT_API_VALUE_I32,1U,{HENKA_SCRIPT_API_VALUE_STATE_KEY}},
+    {HENKA_SCRIPT_API_PROJECT_STATE_SET_I32,"ProjectState.SetI32",HENKA_SCRIPT_API_DOMAIN_STATE,
+        HENKA_SCRIPT_API_VALUE_RESULT,2U,{HENKA_SCRIPT_API_VALUE_STATE_KEY,HENKA_SCRIPT_API_VALUE_I32}},
+    {HENKA_SCRIPT_API_PROJECT_STATE_GET_BOOL,"ProjectState.GetBool",HENKA_SCRIPT_API_DOMAIN_STATE,
+        HENKA_SCRIPT_API_VALUE_BOOL,1U,{HENKA_SCRIPT_API_VALUE_STATE_KEY}},
+    {HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL,"ProjectState.SetBool",HENKA_SCRIPT_API_DOMAIN_STATE,
+        HENKA_SCRIPT_API_VALUE_RESULT,2U,{HENKA_SCRIPT_API_VALUE_STATE_KEY,HENKA_SCRIPT_API_VALUE_BOOL}}
 };
 
 static const size_t g_schema_count = sizeof(g_schema) / sizeof(g_schema[0]);
@@ -350,6 +363,8 @@ henka_result henka_script_host_create(henka_script_host** out_host)
 void henka_script_host_destroy(henka_script_host* host)
 {
     if (host && host->dialogue_original_state) henka_script_state_store_destroy(host->state_store);
+    if (host && host->dialogue_original_project) henka_script_state_store_destroy(host->project_store);
+    if (host) henka_free(host->project_grants);
     henka_free(host);
 }
 
@@ -408,17 +423,118 @@ size_t henka_script_host_get_binding_count(const henka_script_host* host)
     return host == NULL ? 0U : host->binding_count;
 }
 
+static bool project_identity_equal(henka_script_state_identity a,henka_script_state_identity b)
+{
+    return a.entity_id==b.entity_id && a.behavior_id==b.behavior_id;
+}
+
+henka_result henka_script_project_state_validate_grants(const henka_script_project_state_grant* grants,size_t count)
+{
+    if ((count && !grants) || count>SIZE_MAX/sizeof(*grants)) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_script_project_state_grant* g=&grants[i];
+        if (!g->requester.entity_id || !g->requester.behavior_id || !g->project.entity_id ||
+            !g->project.behavior_id || !g->requester_key || !g->project_key ||
+            (g->type!=HENKA_SCRIPT_STATE_VALUE_I32 && g->type!=HENKA_SCRIPT_STATE_VALUE_BOOL))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0U;j<i;++j)
+        {
+            const henka_script_project_state_grant* previous=&grants[j];
+            if ((project_identity_equal(g->requester,previous->requester) &&
+                 g->requester_key==previous->requester_key) ||
+                (project_identity_equal(g->project,previous->project) &&
+                 g->project_key==previous->project_key && g->type!=previous->type))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_script_host_set_project_state(henka_script_host* host,henka_script_state_store* store,
+    const henka_script_project_state_grant* grants,size_t count)
+{
+    if (!host || host->dispatching || host->state_context_active || host->dialogue_original_state ||
+        host->project_callback || (count && !store) || (store && store==host->state_store))
+        return HENKA_ERROR_INVALID_STATE;
+    henka_result result=henka_script_project_state_validate_grants(grants,count);
+    if (result!=HENKA_SUCCESS) return result;
+    henka_script_project_state_grant* copy=NULL;
+    if (count)
+    {
+        copy=henka_malloc(count*sizeof(*copy));
+        if (!copy) return HENKA_ERROR_OUT_OF_MEMORY;
+        memcpy(copy,grants,count*sizeof(*copy));
+    }
+    henka_free(host->project_grants);host->project_grants=copy;
+    host->project_grant_count=count;host->project_store=store;
+    return HENKA_SUCCESS;
+}
+
+bool henka_script_host_entity_has_project_write(const henka_script_host* host,uint64_t entity_id)
+{
+    if (!host || !host->project_store) return false;
+    for (size_t i=0U;i<host->project_grant_count;++i)
+        if (host->project_grants[i].requester.entity_id==entity_id && host->project_grants[i].write)
+            return true;
+    return false;
+}
+
+void henka_script_host_begin_project_callback(henka_script_host* host,bool lua,bool writable)
+{
+    if (!host) return;
+    host->project_callback=lua;
+    host->project_write_phase=lua && writable;
+    host->project_access_failed=false;
+}
+
+henka_result henka_script_host_end_project_callback(henka_script_host* host)
+{
+    if (!host) return HENKA_ERROR_INVALID_ARGUMENT;
+    const bool failed=host->project_access_failed;
+    host->project_callback=host->project_write_phase=host->project_access_failed=false;
+    return failed ? HENKA_ERROR_INVALID_STATE : HENKA_SUCCESS;
+}
+
+bool henka_script_host_preflight_lua_api(henka_script_host* host,bool state_api)
+{
+    if (host && host->dialogue_original_state && !state_api)
+    {
+        host->dialogue_state_failed=true;
+        return false;
+    }
+    return true;
+}
+void henka_script_host_lua_api_failed(henka_script_host* host,bool project_api)
+{
+    if (!host) return;
+    if (host->dialogue_original_state) host->dialogue_state_failed=true;
+    if (project_api) host->project_access_failed=true;
+}
+
 henka_result henka_script_host_begin_dialogue_state(henka_script_host* host)
 {
     if (!host || host->dispatching || host->state_context_active ||
         !host->state_store || host->dialogue_original_state) return HENKA_ERROR_INVALID_STATE;
-    henka_script_state_store* candidate=NULL;
-    const henka_result result=henka_script_state_store_clone(host->state_store,&candidate);
+    henka_script_state_store *candidate=NULL,*project_candidate=NULL;
+    henka_result result=henka_script_state_store_clone(host->state_store,&candidate);
+    if (result==HENKA_SUCCESS && host->project_store)
+        result=henka_script_state_store_clone(host->project_store,&project_candidate);
     if (result==HENKA_SUCCESS)
     {
         host->dialogue_original_state=host->state_store;
         host->state_store=candidate;
+        if (project_candidate)
+        {
+            host->dialogue_original_project=host->project_store;
+            host->project_store=project_candidate;
+        }
         host->dialogue_state_failed=false;
+    }
+    else
+    {
+        henka_script_state_store_destroy(candidate);
+        henka_script_state_store_destroy(project_candidate);
     }
     return result;
 }
@@ -435,9 +551,22 @@ henka_result henka_script_host_end_dialogue_state(henka_script_host* host,bool c
     host->dialogue_state_failed=false;
     host->state_context_active=false;
     host->state_identity=(henka_script_state_identity){0U,0U};
+    henka_script_state_store* project_candidate=host->dialogue_original_project?host->project_store:NULL;
+    henka_script_state_store* project_original=host->dialogue_original_project;
+    if (project_original) host->project_store=project_original;
+    host->dialogue_original_project=NULL;
     henka_result result=failed?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
-    if (commit && !failed) result=henka_script_state_store_commit_candidate(original,candidate);
+    /* Both candidates were independently allocated by this transaction. The
+     * bounded codec's copy commit has no allocation or other failure point
+     * for those valid distinct stores. */
+    if (commit && !failed)
+    {
+        result=henka_script_state_store_commit_candidate(original,candidate);
+        if (result==HENKA_SUCCESS && project_original)
+            result=henka_script_state_store_commit_candidate(project_original,project_candidate);
+    }
     henka_script_state_store_destroy(candidate);
+    henka_script_state_store_destroy(project_candidate);
     return result;
 }
 
@@ -450,6 +579,7 @@ henka_result henka_script_host_set_state_store(
         if (host && host->dialogue_original_state) host->dialogue_state_failed=true;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (store && store==host->project_store) return HENKA_ERROR_INVALID_ARGUMENT;
     host->state_store = store;
     return HENKA_SUCCESS;
 }
@@ -523,7 +653,52 @@ static bool henka_script_host_is_state_api(uint32_t api_id)
     return api_id == HENKA_SCRIPT_API_STATE_GET_I32 ||
         api_id == HENKA_SCRIPT_API_STATE_SET_I32 ||
         api_id == HENKA_SCRIPT_API_STATE_GET_BOOL ||
-        api_id == HENKA_SCRIPT_API_STATE_SET_BOOL;
+        api_id == HENKA_SCRIPT_API_STATE_SET_BOOL ||
+        (api_id>=HENKA_SCRIPT_API_PROJECT_STATE_GET_I32 && api_id<=HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL);
+}
+
+static bool project_state_api(uint32_t api_id)
+{
+    return api_id>=HENKA_SCRIPT_API_PROJECT_STATE_GET_I32 && api_id<=HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL;
+}
+
+static henka_result invoke_project_state(henka_script_host* host,uint32_t api_id,
+    const henka_script_api_value* arguments,henka_script_api_value* out)
+{
+    if (!host->project_callback || !host->state_context_active || !host->project_store)
+        return HENKA_ERROR_INVALID_STATE;
+    const bool write=api_id==HENKA_SCRIPT_API_PROJECT_STATE_SET_I32 || api_id==HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL;
+    const bool integer=api_id==HENKA_SCRIPT_API_PROJECT_STATE_GET_I32 || api_id==HENKA_SCRIPT_API_PROJECT_STATE_SET_I32;
+    const henka_script_state_value_type type=integer?HENKA_SCRIPT_STATE_VALUE_I32:HENKA_SCRIPT_STATE_VALUE_BOOL;
+    const henka_script_project_state_grant* grant=NULL;
+    for (size_t i=0U;i<host->project_grant_count;++i)
+        if (project_identity_equal(host->project_grants[i].requester,host->state_identity) &&
+            host->project_grants[i].requester_key==arguments[0].as.state_key)
+        { grant=&host->project_grants[i];break; }
+    if (!grant || grant->type!=type || (write && (!grant->write || !host->project_write_phase ||
+        !host->dialogue_original_state || !host->dialogue_original_project)))
+        return HENKA_ERROR_INVALID_STATE;
+    henka_script_state_value value={0};
+    bool present=false;
+    henka_result result=henka_script_state_store_get(host->project_store,grant->project,grant->project_key,&value,&present);
+    if (result!=HENKA_SUCCESS) return result;
+    if (present && value.type!=type) return HENKA_ERROR_INVALID_STATE;
+    if (write)
+    {
+        value.type=type;
+        if (integer) value.as.i32=arguments[1].as.i32;
+        else value.as.boolean=arguments[1].as.boolean;
+        result=henka_script_state_store_set(host->project_store,grant->project,grant->project_key,value);
+        out->type=HENKA_SCRIPT_API_VALUE_RESULT;out->as.result=result;out->present=true;
+    }
+    else
+    {
+        out->type=integer?HENKA_SCRIPT_API_VALUE_I32:HENKA_SCRIPT_API_VALUE_BOOL;
+        if (integer) out->as.i32=present?value.as.i32:0;
+        else out->as.boolean=present&&value.as.boolean;
+        out->present=present;
+    }
+    return result;
 }
 
 static henka_result henka_script_host_invoke_state(
@@ -701,6 +876,7 @@ henka_result henka_script_host_invoke(
         (argument_count != 0U && arguments == NULL) ||
         (function->return_type != HENKA_SCRIPT_API_VALUE_VOID && out_value == NULL))
     {
+        henka_script_host_lua_api_failed(host,project_state_api(api_id));
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     for (index = 0U; index < argument_count; ++index)
@@ -708,6 +884,7 @@ henka_result henka_script_host_invoke(
         if (arguments[index].type != function->parameters[index] ||
             !henka_script_api_value_is_valid(&arguments[index]))
         {
+            henka_script_host_lua_api_failed(host,project_state_api(api_id));
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
@@ -717,10 +894,12 @@ henka_result henka_script_host_invoke(
     }
     if (henka_script_host_is_state_api(api_id))
     {
-        result=henka_script_host_invoke_state(host,api_id,arguments,out_value);
-        if (host->dialogue_original_state && (result!=HENKA_SUCCESS ||
-            (out_value && out_value->type==HENKA_SCRIPT_API_VALUE_RESULT && out_value->as.result!=HENKA_SUCCESS)))
-            host->dialogue_state_failed=true;
+        const bool project=project_state_api(api_id);
+        result=project?invoke_project_state(host,api_id,arguments,out_value):
+            henka_script_host_invoke_state(host,api_id,arguments,out_value);
+        if (result!=HENKA_SUCCESS ||
+            (out_value && out_value->type==HENKA_SCRIPT_API_VALUE_RESULT && out_value->as.result!=HENKA_SUCCESS))
+            henka_script_host_lua_api_failed(host,project);
         return result;
     }
     if (api_id == HENKA_SCRIPT_API_EVENTS_EMIT && host->dispatcher == NULL)

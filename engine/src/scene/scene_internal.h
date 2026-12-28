@@ -63,6 +63,10 @@ typedef struct henka_scene_hierarchy_frame
     bool entered;
 } henka_scene_hierarchy_frame;
 
+/* Authoritative procedural precipitation fall speeds, world units/sec. */
+#define HENKA_PRECIPITATION_RAIN_FALL_SPEED 18.0
+#define HENKA_PRECIPITATION_SNOW_FALL_SPEED 2.0
+
 struct henka_scene
 {
     henka_scene_entity_record* entities;

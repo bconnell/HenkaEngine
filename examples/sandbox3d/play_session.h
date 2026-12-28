@@ -89,6 +89,8 @@ henka_result sandbox3d_play_session_create_with_project_root(
 henka_result sandbox3d_play_session_set_script_state_store(
     sandbox3d_play_session* session,
     henka_script_state_store* store);
+henka_result sandbox3d_play_session_set_project_state(sandbox3d_play_session* session,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
 /* The audio system is borrowed and must outlive the session. Play instantiates
  * persisted emitters only when this system is configured; enabled authored
  * Audio therefore fails closed instead of being silently omitted. */
@@ -134,6 +136,11 @@ typedef struct sandbox3d_play_interaction_target
 henka_result sandbox3d_play_session_query_interaction(
     const sandbox3d_play_session* session, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+/* For visibility-only polling: AVAILABLE or UNAVAILABLE, never a reason
+ * code. The exact action path continues to return every native reason. */
+henka_result sandbox3d_play_session_query_available_interaction(
+    const sandbox3d_play_session* session,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target);
 /* Dispatch one explicit press command to only the resolved Play target.
  * No eligible target is a successful no-op. No dispatch outside Running. */
 henka_result sandbox3d_play_session_interact(

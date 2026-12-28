@@ -631,6 +631,14 @@ henka_result henka_scene_test_opaque_occlusion(
 henka_interaction_result henka_scene_query_interaction(
     const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,
     henka_vec3 observer_position, henka_entity* out_target);
+/* Availability-only projection of the exact interaction resolver for HUD
+ * polling. If no enabled, in-range, visible non-helper candidate bounds
+ * intersect the ray, no evaluated mesh read is needed. Otherwise the full
+ * authoritative resolver selects the exact nearer hit and blockers. False
+ * includes all non-AVAILABLE outcomes and leaves out_target invalid; use
+ * henka_scene_query_interaction to preserve explicit action failure reasons. */
+bool henka_scene_find_available_interaction(const henka_scene* scene,
+    henka_ray ray, henka_entity excluded_actor, henka_vec3 observer_position, henka_entity* out_target);
 /* Identical camera values are a successful no-op and do not advance the scene revision. */
 henka_result henka_scene_set_camera(henka_scene* scene, const henka_camera* camera);
 henka_result henka_scene_get_camera(const henka_scene* scene, henka_camera* out_camera);

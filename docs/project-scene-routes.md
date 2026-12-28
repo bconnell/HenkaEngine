@@ -98,8 +98,9 @@ A source Stop/Destroy failure after retirement is terminal: the old VM cannot
 be reconstructed, the candidate is destroyed, an error is reported and no
 checkpoint is written. This is not a claimed exact rollback of arbitrary VM
 lifecycle effects. Route diagnostics report denial, candidate rejection,
-successful commit or retirement failure. Gameplay feedback beyond existing
-authored prompts/dialogue is not a new UI feature in this slice.
+successful commit or retirement failure. The standalone interaction hint exposes only the currently admitted
+authored prompt and input binding; the transition does not display stale
+source-scene prompts or add new objective or inventory UI.
 
 ## Save and resume
 

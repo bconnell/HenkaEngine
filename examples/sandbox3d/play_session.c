@@ -36,6 +36,9 @@ struct sandbox3d_play_session
     sandbox3d_play_joint_config joints[HENKA_PHYSICS_MAX_JOINTS];
     henka_script_host* script_host;
     henka_script_state_store* script_state_store;
+    henka_script_state_store* project_state_store;
+    const henka_script_project_state_grant* project_grants;
+    size_t project_grant_count;
     henka_scene_behavior_runtime* behavior_runtime;
     sandbox3d_play_input_query input_query;
     void* input_user_data;
@@ -702,6 +705,14 @@ static henka_result sandbox3d_play_session_bind_script_host(
         session->script_host = NULL;
         return result;
     }
+    if (session->project_state_store)
+        result=henka_script_host_set_project_state(session->script_host,session->project_state_store,
+            session->project_grants,session->project_grant_count);
+    if (result!=HENKA_SUCCESS)
+    {
+        henka_script_host_destroy(session->script_host);session->script_host=NULL;
+        return result;
+    }
     return henka_script_host_set_dispatcher(
         session->script_host,
         sandbox3d_play_session_script_dispatch,
@@ -1014,7 +1025,8 @@ henka_result sandbox3d_play_session_set_script_state_store(
     sandbox3d_play_session* session,
     henka_script_state_store* store)
 {
-    if (session == NULL || session->state != SANDBOX3D_PLAY_SESSION_STOPPED)
+    if (session == NULL || session->state != SANDBOX3D_PLAY_SESSION_STOPPED ||
+        (store && store==session->project_state_store))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1022,6 +1034,16 @@ henka_result sandbox3d_play_session_set_script_state_store(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_play_session_set_project_state(sandbox3d_play_session* session,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count)
+{
+    if (!session || session->state!=SANDBOX3D_PLAY_SESSION_STOPPED || !store ||
+        store==session->script_state_store) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_script_project_state_validate_grants(grants,count);
+    if (result!=HENKA_SUCCESS) return result;
+    session->project_state_store=store;session->project_grants=grants;session->project_grant_count=count;
+    return HENKA_SUCCESS;
+}
 henka_result sandbox3d_play_session_set_audio_system(
     sandbox3d_play_session* session,
     henka_audio_system* audio_system)
@@ -1130,9 +1152,10 @@ henka_result sandbox3d_play_session_validate_player_spawn(
     return result==HENKA_SUCCESS && hit.hit && hit.penetration>0.0f ? HENKA_ERROR_INVALID_STATE : result;
 }
 
-henka_result sandbox3d_play_session_query_interaction(
+static henka_result sandbox3d_play_session_resolve_interaction(
     const sandbox3d_play_session* session, henka_ray ray,
-    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target)
+    henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target,
+    bool availability_only)
 {
     henka_entity actor = HENKA_INVALID_ENTITY;
     henka_entity hit = HENKA_INVALID_ENTITY;
@@ -1160,7 +1183,10 @@ henka_result sandbox3d_play_session_query_interaction(
         if (!session->observer_position_valid) return HENKA_SUCCESS;
         observer = session->observer_position;
     }
-    out_target->result = henka_scene_query_interaction(scene,ray,actor,observer,&hit);
+    out_target->result=availability_only
+        ? (henka_scene_find_available_interaction(scene,ray,actor,observer,&hit)
+            ? HENKA_INTERACTION_RESULT_AVAILABLE : HENKA_INTERACTION_RESULT_UNAVAILABLE)
+        : henka_scene_query_interaction(scene,ray,actor,observer,&hit);
     if (out_target->result == HENKA_INTERACTION_RESULT_AVAILABLE)
     {
         for (size_t i=0U;i<session->snapshot_count;++i)
@@ -1176,6 +1202,20 @@ henka_result sandbox3d_play_session_query_interaction(
         out_target->result = HENKA_INTERACTION_RESULT_UNAVAILABLE;
     }
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_play_session_query_interaction(
+    const sandbox3d_play_session* session,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target)
+{
+    return sandbox3d_play_session_resolve_interaction(session,ray,actor_id,out_target,false);
+}
+
+henka_result sandbox3d_play_session_query_available_interaction(
+    const sandbox3d_play_session* session,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target)
+{
+    return sandbox3d_play_session_resolve_interaction(session,ray,actor_id,out_target,true);
 }
 
 henka_result sandbox3d_play_session_interact(

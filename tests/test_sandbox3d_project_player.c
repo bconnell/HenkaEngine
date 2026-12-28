@@ -306,6 +306,10 @@ static void test_saved_controller_player(bool with_dialogue)
     /* Native engine input parser and production frame callback, not manually
      * setting actor transforms or invoking script signal/interaction helpers. */
     engine->input.automation_input_owned=true;
+    assert(player.dialogue_ui!=NULL);
+    sandbox3d_project_player_frame(engine,1.0/60.0,&player);
+    assert(player.result==HENKA_SUCCESS && player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID &&
+        !henka_ui_is_visible(player.dialogue_ui));
     assert(henka_input_automation_apply_event(&engine->input,"key W down"));
     for (unsigned int i=0;i<60U;++i)
     {
@@ -334,6 +338,10 @@ static void test_saved_controller_player(bool with_dialogue)
     assert(henka_scene_get_entity_transform(play,other,&other_transform)==HENKA_SUCCESS);
     assert(fabsf(other_transform.position.x)<0.01f && fabsf(other_transform.position.z-8)<0.01f &&
         other_transform.position.y<1.9f);
+    /* Actual player frame produces a visible nonempty shared hint at the same
+     * target as F, including an interaction-only project without dialogue. */
+    assert(player.hint_target==ids[3] && henka_ui_is_visible(player.dialogue_ui) &&
+        henka_ui_get_draw_rect_count(player.dialogue_ui)>0U);
     assert(henka_input_automation_apply_event(&engine->input,"key W up"));
     assert(henka_input_automation_apply_event(&engine->input,"key F down"));
     sandbox3d_project_player_frame(engine,1.0/60.0,&player);
@@ -343,6 +351,7 @@ static void test_saved_controller_player(bool with_dialogue)
     {
         assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
             player.dialogue.last_event.graph_id==UINT64_MAX && player.dialogue.last_target==ids[3]);
+        assert(player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID);
         henka_camera before_modal;
         assert(henka_scene_get_camera(play,&before_modal)==HENKA_SUCCESS);
         fixture_event_frame(engine,&player,"key W down");
@@ -373,6 +382,7 @@ static void test_saved_controller_player(bool with_dialogue)
         /* The engine polls Escape after the app update; the modal owns and consumes it. */
         assert(!henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
         assert(!player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_CANCELLED);
+        assert(player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID && !henka_ui_is_visible(player.dialogue_ui));
         assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS &&
             fabsf(camera.position.x-before_modal.position.x)<0.01f &&
             fabsf(camera.position.z-before_modal.position.z)<0.01f);

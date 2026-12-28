@@ -87,6 +87,9 @@
 #ifndef GL_MAX_COLOR_ATTACHMENTS
 #define GL_MAX_COLOR_ATTACHMENTS 0x8CDF
 #endif
+#ifndef GL_DEPTH_CLAMP
+#define GL_DEPTH_CLAMP 0x864F
+#endif
 #ifndef GL_MAX_TEXTURE_SIZE
 #define GL_MAX_TEXTURE_SIZE 0x0D33
 #endif
@@ -173,6 +176,13 @@ typedef struct henka_opengl_shader_data
         GLint location;
     } locations[144]; /* 130 distinct current material uniform names, plus bounded headroom. */
 } henka_opengl_shader_data;
+
+typedef struct henka_opengl_weather_depth_target
+{
+    GLuint framebuffer, texture;
+    int width, height;
+    henka_mat4 matrix;
+} henka_opengl_weather_depth_target;
 
 typedef struct henka_opengl_renderer_state
 {
@@ -303,6 +313,7 @@ typedef struct henka_opengl_renderer_state
     bool reflection_fallback_active;
     GLuint shadow_program;
     henka_opengl_shader_data shadow_shader_data;
+    henka_opengl_weather_depth_target weather_depth[2];
     GLuint shadow_framebuffer;
     GLuint shadow_depth_texture;
     int shadow_resolution;
@@ -3571,6 +3582,17 @@ static void henka_opengl_sync_ibl_resources(
     }
 }
 
+static void henka_opengl_delete_weather_target(henka_opengl_renderer_state* state,
+    henka_opengl_weather_depth_target* target)
+{
+    if (target->texture != 0U) glDeleteTextures(1, &target->texture);
+    if (target->framebuffer != 0U) g_gl.DeleteFramebuffers(1, &target->framebuffer);
+    if (target->width > 0 && target->height > 0)
+        henka_opengl_memory_remove_category(state, &state->tracked_render_target_bytes,
+            (uint64_t)target->width * (uint64_t)target->height * 4U);
+    *target = (henka_opengl_weather_depth_target){0};
+}
+
 static void henka_opengl_delete_shadow_target(henka_opengl_renderer_state* state)
 {
     uint64_t target_bytes = 0U;
@@ -3856,9 +3878,9 @@ static henka_result henka_opengl_create_hdr_target(
     return HENKA_SUCCESS;
 }
 
-static henka_result henka_opengl_create_shadow_target(
-    henka_opengl_renderer_state* state,
-    int resolution)
+/* Shared depth-only raster allocation for lighting and weather. */
+static henka_result henka_opengl_allocate_depth_raster(int width, int height,
+    GLuint* out_framebuffer, GLuint* out_texture, char* reason, size_t reason_size)
 {
     GLuint depth_texture = 0U;
     GLuint framebuffer = 0U;
@@ -3869,16 +3891,7 @@ static henka_result henka_opengl_create_shadow_target(
     GLint previous_read_buffer = GL_BACK;
     henka_result texture_storage_result = HENKA_SUCCESS;
 
-    if (state == NULL || resolution <= 0)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (resolution > 4096)
-    {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow resolution exceeds limit");
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    henka_opengl_discard_prior_texture_errors("directional shadow texture storage");
+    henka_opengl_discard_prior_texture_errors("depth raster texture storage");
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_framebuffer);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previous_active_texture);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
@@ -3890,7 +3903,7 @@ static henka_result henka_opengl_create_shadow_target(
     {
         if (depth_texture != 0U) glDeleteTextures(1, &depth_texture);
         if (framebuffer != 0U) g_gl.DeleteFramebuffers(1, &framebuffer);
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "GPU object allocation failed");
+        (void)snprintf(reason, reason_size, "GPU object allocation failed");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3911,11 +3924,11 @@ static henka_result henka_opengl_create_shadow_target(
         const float border_color[] = {1.0f, 1.0f, 1.0f, 1.0f};
         glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border_color);
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, resolution, resolution, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-    texture_storage_result = henka_opengl_collect_texture_errors("directional shadow texture storage");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    texture_storage_result = henka_opengl_collect_texture_errors("depth raster texture storage");
     if (texture_storage_result != HENKA_SUCCESS)
     {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow texture allocation failed");
+        (void)snprintf(reason, reason_size, "shadow texture allocation failed");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3930,7 +3943,7 @@ static henka_result henka_opengl_create_shadow_target(
     glReadBuffer(GL_NONE);
     if (g_gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "incomplete shadow framebuffer");
+        (void)snprintf(reason, reason_size, "incomplete shadow framebuffer");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3945,6 +3958,24 @@ static henka_result henka_opengl_create_shadow_target(
     glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
     glDrawBuffer((GLenum)previous_draw_buffer);
     glReadBuffer((GLenum)previous_read_buffer);
+    *out_framebuffer = framebuffer;
+    *out_texture = depth_texture;
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_opengl_create_shadow_target(
+    henka_opengl_renderer_state* state, int resolution)
+{
+    GLuint framebuffer=0U, depth_texture=0U;
+    if (state == NULL || resolution <= 0) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (resolution > 4096)
+    {
+        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow resolution exceeds limit");
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    henka_result result=henka_opengl_allocate_depth_raster(resolution,resolution,
+        &framebuffer,&depth_texture,state->shadow_failure_reason,sizeof(state->shadow_failure_reason));
+    if (result != HENKA_SUCCESS) return result;
     henka_opengl_delete_shadow_target(state);
     state->shadow_framebuffer = framebuffer;
     state->shadow_depth_texture = depth_texture;
@@ -4285,7 +4316,7 @@ static henka_result henka_opengl_create_point_shadow_target(
 static henka_result henka_opengl_create_render_programs(
     henka_opengl_renderer_state* state)
 {
-    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationSnowOffset"};
+    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
     static const char* bloom_extract_uniforms[] = {"hdrTexture", "threshold"};
     static const char* bloom_blur_uniforms[] = {"sourceTexture", "direction"};
     static const char* ibl_conversion_uniforms[] = {"equirectangularTexture", "rotation", "viewProjection"};
@@ -4310,7 +4341,7 @@ static henka_result henka_opengl_create_render_programs(
     static const char* const tone_fragment[] = {
         "#version 330 core\n",
         "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
-        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationSnowOffset;\n",
+        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
         "float materialRoughnessAt(vec2 at){ return clamp(texture(roughnessTexture, at).r, 0.045, 1.0); }\n",
         "#define ssrRoughness materialRoughnessAt(at)\n",
         "uniform bool useScreenSpaceIndirect; uniform float ssgiRadius; uniform float ssgiThickness; uniform float ssgiIntensity; uniform float ssgiMaxRadiance;",
@@ -4360,6 +4391,11 @@ static henka_result henka_opengl_create_render_programs(
         "    return clamp(strength, 0.0, 1.0) *\n",
         "        smoothstep(4.0, 4.30, phase) * (1.0 - smoothstep(4.30, 5.20, phase));\n",
         "}\n",
+        "float precipitationExposure(vec3 world, mat4 shelterMatrix, sampler2D shelterDepth)\n",
+        "{\n",
+        "    vec3 samplePoint = (shelterMatrix * vec4(world, 1.0)).xyz * 0.5 + 0.5;\n",
+        "    return samplePoint.z <= texture(shelterDepth, samplePoint.xy).r + 0.000001 ? 1.0 : 0.0;\n",
+        "}\n",
         "vec3 precipitationComposite(vec3 color, vec2 at, float depth)\n",
         "{\n",
         "    if (max(max(precipitationStrength.x, precipitationStrength.y), precipitationStrength.z) <= 0.0)\n",
@@ -4370,22 +4406,22 @@ static henka_result henka_opengl_create_render_programs(
         "    float sceneDistance = depth >= 0.9999 ? -farPoint.z : -viewPosition(at, depth).z;\n",
         "    float rain = 0.0;\n",
         "    float snow = 0.0;\n",
-        "    const float planes[3] = float[3](1.5, 3.5, 7.5);\n",
         "    for (int layer = 0; layer < 3; ++layer)\n",
         "    {\n",
-        "        float distance = planes[layer];\n",
+        "        float distance = precipitationSamplePlanes[layer];\n",
         "        if (distance <= -nearPoint.z || distance >= -farPoint.z || distance >= sceneDistance)\n",
         "            continue;\n",
         "        vec3 point = mix(nearPoint, farPoint, clamp((nearPoint.z + distance) / span, 0.0, 1.0));\n",
-        "        vec3 world = mod(precipitationCamera, 256.0) + precipitationRight * point.x +\n",
-        "            precipitationUp * point.y - precipitationForward * point.z;\n",
+        "        vec3 relative = precipitationRight * point.x + precipitationUp * point.y - precipitationForward * point.z;\n",
+        "        vec3 world = mod(precipitationCamera, 256.0) + relative;\n",
+        "        vec3 shelterPoint = precipitationCamera + relative;\n",
         "        float weight = 1.0 - float(layer) * 0.2;\n",
-        "        if (precipitationStrength.x > 0.0)\n",
-        "            rain = max(rain, precipitationParticle(world, precipitationRainOffset,\n",
-        "                precipitationStrength.x, false) * weight);\n",
-        "        if (precipitationStrength.y > 0.0)\n",
-        "            snow = max(snow, precipitationParticle(world, precipitationSnowOffset,\n",
-        "                precipitationStrength.y, true) * weight);\n",
+        "        if (precipitationStrength.x > 0.0) {\n",
+        "            float particle = precipitationParticle(world, precipitationRainOffset, precipitationStrength.x, false);\n",
+        "            if (particle > 0.0) rain = max(rain, particle * weight * precipitationExposure(shelterPoint, rainShelterMatrix, rainShelterTexture)); }\n",
+        "        if (precipitationStrength.y > 0.0) {\n",
+        "            float particle = precipitationParticle(world, precipitationSnowOffset, precipitationStrength.y, true);\n",
+        "            if (particle > 0.0) snow = max(snow, particle * weight * precipitationExposure(shelterPoint, snowShelterMatrix, snowShelterTexture)); }\n",
         "    }\n",
         "    color = mix(color, vec3(0.62, 0.74, 0.88), 0.38 * rain);\n",
         "    color = mix(color, vec3(0.91, 0.94, 1.0), 0.70 * snow);\n",
@@ -4946,21 +4982,24 @@ static henka_mat4 henka_opengl_get_spot_light_matrix(const henka_scene_light_des
 
 static bool henka_opengl_mesh_requires_material_sections(const henka_mesh* mesh);
 
+static const henka_mesh* henka_ray_evaluated_mesh(const henka_scene_entity_record* entity,
+    henka_vec3 center,henka_vec3 camera_position);
+
 static void henka_opengl_draw_shadow_pass(
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
     henka_mat4 light_matrix,
     GLuint framebuffer,
-    int resolution)
+    int width, int height, bool shelter)
 {
     size_t index;
 
-    if (framebuffer == 0U || resolution <= 0 || state->shadow_program == 0U)
+    if (framebuffer == 0U || width <= 0 || height <= 0 || state->shadow_program == 0U)
     {
         return;
     }
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, resolution, resolution);
+    glViewport(0, 0, width, height);
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -4977,21 +5016,30 @@ static void henka_opengl_draw_shadow_pass(
         {
             continue;
         }
-        if (henka_mesh_get_part_count(entity->mesh) == 0U)
+        const henka_mesh* mesh=entity->mesh;
+        if (shelter)
+        {
+            henka_bounds bounds;
+            const henka_entity id=henka_scene_get_entity_at_storage_index(scene,index);
+            const henka_vec3 center=henka_scene_get_entity_world_bounds(scene,id,&bounds)==HENKA_SUCCESS ?
+                bounds.center : entity->transform.position;
+            mesh=henka_ray_evaluated_mesh(entity,center,scene->camera.position);
+        }
+        if (henka_mesh_get_part_count(mesh) == 0U)
         {
             continue;
         }
         material_sections_active = !entity->material_asset_overridden &&
-            henka_opengl_mesh_requires_material_sections(entity->mesh);
+            henka_opengl_mesh_requires_material_sections(mesh);
         henka_set_uniform_mat4_owned(
             state->shadow_program,
             &state->shadow_shader_data,
             "model",
             henka_transform_to_mat4(entity->transform));
         henka_set_uniform_mat4_owned(state->shadow_program, &state->shadow_shader_data, "lightMatrix", light_matrix);
-        for (part_index = 0U; part_index < henka_mesh_get_part_count(entity->mesh); ++part_index)
+        for (part_index = 0U; part_index < henka_mesh_get_part_count(mesh); ++part_index)
         {
-            const henka_mesh_part* part = &entity->mesh->parts[part_index];
+            const henka_mesh_part* part = &mesh->parts[part_index];
             const henka_opengl_mesh_data* mesh_data =
                 (const henka_opengl_mesh_data*)part->backend_data;
             const size_t section_count = material_sections_active && part->draw_sections != NULL &&
@@ -5031,13 +5079,18 @@ static void henka_opengl_draw_shadow_pass(
                     first_index = section->first_index;
                     index_count = section->index_count;
                 }
-                if (!material->cast_shadows || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
+                /* Shelter is distinct from light shadow authoring. Alpha-masked
+                 * geometry uses the same texture threshold; blended materials
+                 * are explicitly nonblocking until physical permeability is
+                 * authored independently of optical transparency. */
+                if ((!shelter && !material->cast_shadows) || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
                     ((entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U &&
-                        !material->terrain_layers_enabled) || index_count == 0U)
+                        !material->terrain_layers_enabled) || index_count == 0U ||
+                    (shelter && mesh_data->primitive_mode != GL_TRIANGLES))
                 {
                     continue;
                 }
-                if (material->double_sided)
+                if (shelter || material->double_sided)
                 {
                     glDisable(GL_CULL_FACE);
                 }
@@ -5071,14 +5124,14 @@ static void henka_opengl_draw_shadow_pass(
                     (GLsizei)index_count,
                     GL_UNSIGNED_INT,
                     (const void*)(uintptr_t)(first_index * sizeof(uint32_t)));
-                if (state->scene_shadow_draw_calls < UINT64_MAX)
+                if (!shelter && state->scene_shadow_draw_calls < UINT64_MAX)
                 {
                     state->scene_shadow_draw_calls += 1U;
                 }
                 terrain_shadow_drawn = terrain_shadow_drawn || material->terrain_layers_enabled;
             }
         }
-        if (!state->reflection_probe_capture_active && terrain_shadow_drawn)
+        if (!shelter && !state->reflection_probe_capture_active && terrain_shadow_drawn)
         {
             state->scene_terrain_shadow_draw_calls += 1U;
             state->scene_terrain_pass_flags |= HENKA_RENDERED_TERRAIN_PASS_SHADOW;
@@ -5242,6 +5295,149 @@ static void henka_opengl_draw_point_shadow_pass(
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, 0U);
 }
 
+/* The procedural precipitation currently samples these three camera depth
+ * planes. One authority drives both shelter coverage and the tone shader. */
+static const float henka_weather_sample_planes[3]={1.5f,3.5f,7.5f};
+
+static henka_result henka_opengl_weather_project(const henka_camera* camera,
+    henka_vec2 wind, float fall_speed, int max_texture, henka_opengl_weather_depth_target* out)
+{
+    const henka_vec3 direction=henka_vec3_normalize((henka_vec3){wind.x,-fall_speed,wind.y});
+    const henka_vec3 up_hint=fabsf(direction.y)>.94f ? (henka_vec3){1,0,0} : (henka_vec3){0,1,0};
+    const henka_vec3 right=henka_vec3_normalize(henka_vec3_cross(direction,up_hint));
+    const henka_vec3 up=henka_vec3_cross(right,direction);
+    const henka_vec3 camera_right=henka_camera_get_right(camera);
+    const henka_vec3 camera_up=henka_camera_get_up(camera);
+    const henka_vec3 camera_forward=henka_camera_get_forward(camera);
+    float lo[3]={FLT_MAX,FLT_MAX,FLT_MAX},hi[3]={-FLT_MAX,-FLT_MAX,-FLT_MAX};
+    for(size_t i=0;i<3U;++i)
+    {
+        const float distance=henka_weather_sample_planes[i];
+        if(distance<=camera->near_plane||distance>=camera->far_plane) continue;
+        const float half_height=camera->projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC ?
+            camera->orthographic_height*.5f : tanf(camera->field_of_view_radians*.5f)*distance;
+        const float half_width=half_height*camera->aspect_ratio;
+        for(int x=-1;x<=1;x+=2) for(int y=-1;y<=1;y+=2)
+        {
+            const henka_vec3 relative=henka_vec3_add(henka_vec3_scale(camera_forward,distance),
+                henka_vec3_add(henka_vec3_scale(camera_right,(float)x*half_width),
+                    henka_vec3_scale(camera_up,(float)y*half_height)));
+            const float v[3]={henka_vec3_dot(relative,right),henka_vec3_dot(relative,up),
+                henka_vec3_dot(relative,direction)};
+            for(size_t k=0;k<3U;++k){lo[k]=fminf(lo[k],v[k]);hi[k]=fmaxf(hi[k],v[k]);}
+        }
+    }
+    *out=(henka_opengl_weather_depth_target){0};
+    if(lo[0]==FLT_MAX) return HENKA_SUCCESS; /* Camera clips all sample planes. */
+    /* Half the narrow rain radius is the maximum shelter texel footprint.
+     * Two-texel guard prevents edge lookup error; align map origin to
+     * world-space texels to avoid moving-camera shelter shimmer. */
+    const float texel=.0325f;
+    const float camera_xy[2]={henka_vec3_dot(camera->position,right),henka_vec3_dot(camera->position,up)};
+    int dimensions[2]={0,0};
+    for(size_t k=0;k<2U;++k)
+    {
+        const double lower=floor(((double)camera_xy[k]+(double)lo[k])/(double)texel)-2.0;
+        const double upper=ceil(((double)camera_xy[k]+(double)hi[k])/(double)texel)+2.0;
+        const double required=upper-lower;
+        if(!isfinite(required)||required<1.0||required>(double)max_texture) return HENKA_ERROR_LIMIT;
+        /* Round allocation to 64-texel blocks, without losing requested
+         * precision at the actual driver limit. */
+        const double padded=fmin(ceil(required/64.0)*64.0,(double)max_texture);
+        dimensions[k]=(int)padded;
+        lo[k]=(float)(lower*(double)texel-(double)camera_xy[k]);
+        hi[k]=lo[k]+(float)dimensions[k]*texel;
+    }
+    const float near_margin=1.0f;
+    const henka_vec3 eye=henka_vec3_add(camera->position,
+        henka_vec3_scale(direction,lo[2]-near_margin));
+    out->matrix=henka_mat4_multiply(henka_mat4_orthographic(lo[0],hi[0],lo[1],hi[1],.1f,
+        hi[2]-lo[2]+2.0f*near_margin),henka_mat4_look_at(eye,henka_vec3_add(eye,direction),up));
+    for(size_t i=0;i<16U;++i) if(!isfinite(out->matrix.m[i])) return HENKA_ERROR_LIMIT;
+    out->width=dimensions[0];out->height=dimensions[1];
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_opengl_prepare_weather_shelter(henka_opengl_renderer_state* state,const henka_scene* scene)
+{
+    const henka_scene_precipitation_desc* weather=&scene->precipitation;
+    const bool separate=weather->rain>0.0f && weather->snow>0.0f &&
+        (weather->wind.x!=0.0f || weather->wind.y!=0.0f);
+    const size_t count=separate ? 2U : weather->rain>0.0f || weather->snow>0.0f ? 1U : 0U;
+    for(size_t i=count;i<2U;++i) henka_opengl_delete_weather_target(state,&state->weather_depth[i]);
+    if(count==0U) return HENKA_SUCCESS;
+    if(state->shadow_program==0U || glGetError()!=GL_NO_ERROR) return HENKA_ERROR_RENDERER;
+    GLint max_texture=0,viewport[4]={0},program=0,vao=0,draw_fbo=0,read_fbo=0,active=0,texture0=0;
+    GLint depth_func=GL_LESS,cull_mode=GL_BACK,polygon[2]={GL_FILL,GL_FILL};
+    GLboolean depth_mask=GL_TRUE;
+    GLdouble clear_depth=1.0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max_texture);
+    GLint max_viewport[2]={0};glGetIntegerv(GL_MAX_VIEWPORT_DIMS,max_viewport);
+    if(max_viewport[0]<max_texture)max_texture=max_viewport[0];
+    if(max_viewport[1]<max_texture)max_texture=max_viewport[1];
+    GLint max_units=0;glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&max_units);
+    if(max_texture<=0 || max_units<10) return HENKA_ERROR_LIMIT;
+    glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw_fbo);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read_fbo);glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glGetIntegerv(GL_DEPTH_FUNC,&depth_func);glGetIntegerv(GL_CULL_FACE_MODE,&cull_mode);
+    glGetIntegerv(GL_POLYGON_MODE,polygon);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_mask);
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE,&clear_depth);
+    const GLboolean depth_test=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE);
+    const GLboolean clamp=glIsEnabled(GL_DEPTH_CLAMP),scissor=glIsEnabled(GL_SCISSOR_TEST);
+    g_gl.ActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture0);
+    /* Orthographic upstream triangles beyond the fitted near interval clamp
+     * to depth 0; downstream triangles clamp to 1 and cannot shelter. This
+     * covers tall roofs without expanding the depth interval to arbitrary
+     * world bounds or relying on their AABBs. */
+    glEnable(GL_DEPTH_CLAMP);glDisable(GL_SCISSOR_TEST);glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);glClearDepth(1.0);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    henka_result result=glGetError()==GL_NO_ERROR?HENKA_SUCCESS:HENKA_ERROR_RENDERER;
+    for(size_t i=0;i<count && result==HENKA_SUCCESS;++i)
+    {
+        henka_opengl_weather_depth_target candidate={0};
+        henka_opengl_weather_depth_target* target=&state->weather_depth[i];
+        result=henka_opengl_weather_project(&scene->camera,weather->wind,
+            i==0U && weather->rain>0.0f?(float)HENKA_PRECIPITATION_RAIN_FALL_SPEED:
+                (float)HENKA_PRECIPITATION_SNOW_FALL_SPEED,max_texture,&candidate);
+        if(result!=HENKA_SUCCESS) break;
+        if(candidate.width==0){henka_opengl_delete_weather_target(state,target);continue;}
+        if(target->width!=candidate.width||target->height!=candidate.height)
+        {
+            char reason[96]={0};
+            result=henka_opengl_allocate_depth_raster(candidate.width,candidate.height,
+                &candidate.framebuffer,&candidate.texture,reason,sizeof(reason));
+            if(result!=HENKA_SUCCESS){HENKA_LOG_ERROR("Weather shelter allocation: %s",reason);break;}
+            henka_opengl_delete_weather_target(state,target);
+            *target=candidate;
+            henka_opengl_memory_add_category(state,&state->tracked_render_target_bytes,
+                (uint64_t)target->width*(uint64_t)target->height*4U);
+        }
+        target->matrix=candidate.matrix;
+        henka_opengl_draw_shadow_pass(state,scene,target->matrix,target->framebuffer,
+            target->width,target->height,true);
+        if(glGetError()!=GL_NO_ERROR) result=HENKA_ERROR_RENDERER;
+    }
+    g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER,(GLuint)draw_fbo);
+    g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER,(GLuint)read_fbo);
+    g_gl.UseProgram((GLuint)program);g_gl.BindVertexArray((GLuint)vao);
+    g_gl.ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,(GLuint)texture0);
+    g_gl.ActiveTexture((GLenum)active);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    glDepthFunc((GLenum)depth_func);glClearDepth(clear_depth);glDepthMask(depth_mask);
+    glCullFace((GLenum)cull_mode);glPolygonMode(GL_FRONT_AND_BACK,(GLenum)polygon[0]);
+    if(depth_test) glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+    if(cull) glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
+    if(scissor) glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+    if(clamp) glEnable(GL_DEPTH_CLAMP);else glDisable(GL_DEPTH_CLAMP);
+    if(glGetError()!=GL_NO_ERROR) result=HENKA_ERROR_RENDERER;
+    if(result!=HENKA_SUCCESS)
+    {
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
+    }
+    return result;
+}
+
 static bool henka_opengl_precipitation_active(const henka_scene* scene)
 {
     return scene->precipitation.rain > 0.0f || scene->precipitation.snow > 0.0f ||
@@ -5333,6 +5529,14 @@ static void henka_opengl_present_hdr(
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationForward", henka_camera_get_forward(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationRainOffset", weather->rain_offset);
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationSnowOffset", weather->snow_offset);
+            const bool separate=weather->rain>0.0f && weather->snow>0.0f &&
+                (weather->wind.x!=0.0f || weather->wind.y!=0.0f);
+            henka_set_uniform_vec3_owned(state->tone_program,&state->tone_shader_data,"precipitationSamplePlanes",
+                (henka_vec3){henka_weather_sample_planes[0],henka_weather_sample_planes[1],henka_weather_sample_planes[2]});
+            henka_set_uniform_int_owned(state->tone_program,&state->tone_shader_data,"rainShelterTexture",8);
+            henka_set_uniform_int_owned(state->tone_program,&state->tone_shader_data,"snowShelterTexture",separate?9:8);
+            henka_set_uniform_mat4_owned(state->tone_program,&state->tone_shader_data,"rainShelterMatrix",state->weather_depth[0].matrix);
+            henka_set_uniform_mat4_owned(state->tone_program,&state->tone_shader_data,"snowShelterMatrix",state->weather_depth[separate?1:0].matrix);
         }
     }
     henka_set_uniform_int_owned(state->tone_program, &state->tone_shader_data, "hdrTexture", 0);
@@ -5437,9 +5641,17 @@ static void henka_opengl_present_hdr(
         state->screen_space_reflections_active ?
             state->hdr_roughness_texture :
             0U);
+    g_gl.ActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, use_precipitation ? state->weather_depth[0].texture : 0U);
+    g_gl.ActiveTexture(GL_TEXTURE9);
+    glBindTexture(GL_TEXTURE_2D, use_precipitation ? state->weather_depth[1].texture : 0U);
     g_gl.BindVertexArray(state->tone_vertex_array);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     g_gl.BindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0U);
+    g_gl.ActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, 0U);
+    g_gl.ActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0U);
     g_gl.ActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0U);
@@ -5705,6 +5917,8 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
         henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
@@ -5828,6 +6042,8 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
         henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
@@ -7508,6 +7724,11 @@ henka_result henka_opengl_renderer_draw_scene(
     local_shadow_matrix=spot_shadow_light?henka_opengl_get_spot_light_matrix(spot_shadow_light):henka_mat4_identity();
     if (!state->reflection_probe_capture_active)
         state->celestial_shadow_moon = false;
+    if (!state->reflection_probe_capture_active && (!rendered || !policy.use_hdr_presentation))
+    {
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
+    }
     if (policy.use_hdr_presentation && !state->reflection_probe_capture_active)
     {
         henka_viewport scene_viewport = henka_renderer_get_scene_viewport(renderer);
@@ -7522,6 +7743,11 @@ henka_result henka_opengl_renderer_draw_scene(
                 &scene_target_policy))
         {
             policy.use_hdr_presentation = false;
+            if(rendered && henka_opengl_precipitation_active(scene))
+            {
+                HENKA_LOG_ERROR("Weather shelter unavailable: rendered HDR scene target required");
+                return HENKA_ERROR_RENDERER;
+            }
             HENKA_LOG_WARN(
                 "Scene View HDR target unavailable; falling back to direct framebuffer rendering");
         }
@@ -7533,20 +7759,26 @@ henka_result henka_opengl_renderer_draw_scene(
             state->celestial_shadow_moon = directional_shadows_for_scene && shadow_source_moon;
             henka_opengl_draw_shadow_pass(
                 state, scene, light_matrix,
-                state->shadow_framebuffer, state->shadow_resolution);
+                state->shadow_framebuffer, state->shadow_resolution, state->shadow_resolution, false);
             if (state->cascade_shadow_framebuffer_complete)
             {
                 henka_opengl_draw_shadow_pass(
                     state, scene, cascade_shadow_matrix,
-                    state->cascade_shadow_framebuffer, state->cascade_shadow_resolution);
+                    state->cascade_shadow_framebuffer, state->cascade_shadow_resolution, state->cascade_shadow_resolution, false);
             }
             if (local_shadow_light_index >= 0 && state->local_shadow_framebuffer_complete)
             {
                 henka_opengl_draw_shadow_pass(
                     state, scene, local_shadow_matrix,
-                    state->local_shadow_framebuffer, state->local_shadow_resolution);
+                    state->local_shadow_framebuffer, state->local_shadow_resolution, state->local_shadow_resolution, false);
             }
             if(point_shadow_light)henka_opengl_draw_point_shadow_pass(state,scene,point_shadow_light);
+            const henka_result shelter_result=henka_opengl_prepare_weather_shelter(state,scene);
+            if(shelter_result!=HENKA_SUCCESS)
+            {
+                HENKA_LOG_ERROR("Weather shelter unavailable: %s",henka_result_to_string(shelter_result));
+                return shelter_result;
+            }
         }
         if (policy.use_hdr_presentation)
         {

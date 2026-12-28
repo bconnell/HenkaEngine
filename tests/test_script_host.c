@@ -214,7 +214,7 @@ int main(void)
     int result = 1;
 
     if (henka_script_api_schema_get(&functions, &count) != HENKA_SUCCESS ||
-        functions == NULL || count != 23U)
+        functions == NULL || count != 27U)
     {
         goto cleanup;
     }

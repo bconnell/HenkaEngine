@@ -101,5 +101,6 @@ allocation-free with final State only after successful Stop, and switch the
 active canonical scene. Only the player's explicit Save & Exit policy
 should atomically publish the resulting multi-scene checkpoint. Returning
 to a prior scene restores only its own State. The host validates scene-specific player/dialogue bindings and authored
-spawn, and can save/restore the active scene. Shared cross-scene script
-condition access and broader campaign state remain separate work.
+spawn, and can save/restore the active scene. Shared cross-scene script condition access remains separate work. The optional
+[project-scoped typed State foundation](project-scoped-progress.md) is a
+separate explicit domain in the same atomic slot; scene-local IDs remain isolated.
