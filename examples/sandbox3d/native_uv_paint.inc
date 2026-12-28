@@ -175,7 +175,8 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
     const sandbox3d_uv_drag now={.frame=henka_engine_get_frame_index(state->engine),
         .owner=sandbox3d_authoring_object_get_entity(state->authoring_object),
         .revision=sandbox3d_authoring_object_get_geometry_revision(state->authoring_object),
-        .mode=state->ink + (paint->fill_mode ? 16U : 0U) + 32U*paint->radius,.hit=0,.corner=paint->active,.rect=rect,.start=mouse};
+        .paint_owner=(uintptr_t)paint,.paint_revision=paint->edit_revision,.paint_layer=paint->active,
+        .mode=state->ink + (paint->fill_mode ? 16U : 0U) + 32U*paint->radius,.hit=0,.rect=rect,.start=mouse};
     henka_vec2 unused;
     const sandbox3d_uv_gesture g=sandbox3d_uv_drag_step(drag,now,interaction,
         inside && !sandbox3d_layer_hidden(paint,paint->active) && !henka_input_was_key_pressed(state->engine,HENKA_KEY_ESCAPE),&unused);
@@ -203,6 +204,7 @@ static bool sandbox3d_paint_canvas(sandbox3d_state* state,henka_ui_rect rect,
         candidate=&state->paint_candidate;
     }
     if (!candidate && state->projection.active && state->projection.layer==paint->active &&
+        state->projection.paint_owner==(uintptr_t)paint && state->projection.paint_revision==paint->edit_revision &&
         state->projection.owner==sandbox3d_authoring_object_get_entity(state->authoring_object))
         candidate=&state->projection.candidate;
     sandbox3d_tile composite;

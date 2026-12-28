@@ -269,6 +269,8 @@ henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* ob
 typedef struct sandbox3d_projection_stroke
 {
     sandbox3d_tile initial, candidate;
+    uintptr_t paint_owner;
+    uint64_t paint_revision;
     henka_entity owner;
     uint64_t revision;
     size_t layer;

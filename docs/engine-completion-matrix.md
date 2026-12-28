@@ -1270,3 +1270,20 @@ owner lookup and binding isolated, and checked real physics rays. Both
 panes were hit at 0.9875 metres, the entrance was clear and all four
 interaction range probes still passed. Graphical blending, editor binding,
 movement, Play and packaging require the updated Windows candidate.
+
+### Paint target continuity
+
+Parent 5a8d1a8facd044e7e3ac756ff6be7bb02e353203, tree
+73e58ec5c1c5a8bf1503dd7311904a1202481036. A controlled projection probe
+accepted two stale commits. A different live owner had the same entity
+number and geometry revision. A deleted layer was replaced with a blank
+layer at the same index. Pixel comparison alone missed both changes.
+
+Canvas and projection gestures now check the transient paint binding,
+layer index and edit revision. Successful changes and history traversal
+advance that revision. No address is written to the saved project.
+The isolated probe rejected both stale commits and a history round trip,
+and accepted ordinary publication. The ASan and UBSan selection suite
+and strict syntax checks passed. Hosted replacement layer execution
+and visual acceptance remain open. The address check distinguishes
+concurrent owners. Reload still relies on cancelling gesture state.

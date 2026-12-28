@@ -4942,7 +4942,9 @@ static bool sandbox3d_projection_matches(const sandbox3d_projection_stroke* stro
     sandbox3d_authoring_object* object)
 {
     sandbox3d_paint* paint = sandbox3d_authoring_paint(object);
-    return paint && !sandbox3d_authoring_object_has_preview(object) &&
+    return paint && stroke->paint_owner==(uintptr_t)paint &&
+        stroke->paint_revision==paint->edit_revision &&
+        !sandbox3d_authoring_object_has_preview(object) &&
         stroke->owner == sandbox3d_authoring_object_get_entity(object) &&
         stroke->revision == sandbox3d_authoring_object_get_geometry_revision(object) &&
         paint->active == stroke->layer && paint->fill_mode == stroke->fill && paint->radius == stroke->radius &&
@@ -4971,6 +4973,8 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
     if (!stroke->active)
     {
+        stroke->paint_owner=(uintptr_t)paint;
+        stroke->paint_revision=paint->edit_revision;
         stroke->initial = *sandbox3d_active_tile(paint);
         stroke->candidate = stroke->initial;
         stroke->owner = sandbox3d_authoring_object_get_entity(object);

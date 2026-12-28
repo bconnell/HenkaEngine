@@ -46,6 +46,7 @@ typedef struct sandbox3d_paint
     sandbox3d_paint_edit* undo;
     sandbox3d_paint_edit* redo;
     unsigned radius;
+    uint64_t edit_revision; /* Transient gesture guard, independent of serialized pixels. */
     bool fill_mode; /* Per-object tool preference, outside the image history. */
 } sandbox3d_paint;
 
@@ -214,6 +215,7 @@ static inline henka_result sandbox3d_layer_change(sandbox3d_paint* paint, sandbo
     sandbox3d_paint_clear_stack(&paint->redo);
     edit->next = paint->undo;
     paint->undo = edit;
+    ++paint->edit_revision;
     return HENKA_SUCCESS;
 }
 
@@ -264,6 +266,7 @@ static inline henka_result sandbox3d_paint_commit(sandbox3d_paint* paint, const 
     sandbox3d_paint_clear_stack(&paint->redo);
     edit->next = paint->undo;
     paint->undo = edit;
+    ++paint->edit_revision;
     *sandbox3d_active_tile(paint) = *image;
     return HENKA_SUCCESS;
 }
@@ -332,6 +335,7 @@ static inline bool sandbox3d_paint_move_history(sandbox3d_paint* paint, bool und
     *from = edit->next;
     edit->next = *to;
     *to = edit;
+    ++paint->edit_revision;
     return true;
 }
 

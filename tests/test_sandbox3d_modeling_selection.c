@@ -38,7 +38,7 @@ static void test_uv_drag(void)
         HENKA_TEST_ASSERT(!drag.captured && drag.hit==9 && drag.corner==3);
         HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,true,&delta)==SANDBOX3D_UV_IDLE);
     }
-    for (size_t i=0;i<10;++i)
+    for (size_t i=0;i<13;++i)
     {
         now=start;
         HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,press,true,&delta)==SANDBOX3D_UV_IDLE);
@@ -53,6 +53,9 @@ static void test_uv_drag(void)
         if (i==6) now.island=true;
         if (i==7) ++now.selected;
         if (i==8) now.start.x=NAN;
+        if (i==10) ++now.paint_owner;
+        if (i==11) ++now.paint_revision;
+        if (i==12) ++now.paint_layer;
         HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,release,i!=9,&delta)==SANDBOX3D_UV_IDLE);
         HENKA_TEST_ASSERT(!drag.captured);
     }

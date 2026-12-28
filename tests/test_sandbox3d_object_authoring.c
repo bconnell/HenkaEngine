@@ -5459,6 +5459,16 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     sandbox3d_authoring_object* islands=NULL;
     const henka_entity target=henka_scene_create_entity_named(scene,"Separated UV islands");
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,target,source,8U,&islands)==HENKA_SUCCESS);
+    /* Replacing an empty layer can retain both its index and every pixel. */
+    sandbox3d_paint* stack=sandbox3d_authoring_paint(islands);
+    sandbox3d_projection_stroke stale_paint={0};
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(stack,SANDBOX3D_LAYER_ADD)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stale_paint,islands,ray,2,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(stack,SANDBOX3D_LAYER_DELETE)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(stack,SANDBOX3D_LAYER_ADD)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_projection_commit(&stale_paint,islands)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_active_tile(stack)->pixel[47][16]==0);
+    HENKA_TEST_ASSERT(sandbox3d_layer_change(stack,SANDBOX3D_LAYER_DELETE)==HENKA_SUCCESS);
     sandbox3d_projection_stroke drag={0};
     HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,center,center,5)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,center,outside_mesh,5)==HENKA_SUCCESS);
