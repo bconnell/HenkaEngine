@@ -1380,3 +1380,17 @@ passed including the new clay planter inspection. Native transaction
 tests passed under ASan and UBSan including 41 fault boundaries and
 115 owners. Full Play coordinator testing and replacement Windows
 captures for this change remain open.
+
+### Projected stroke transform ownership
+
+The editor checked the target transform between frames, but the direct
+projection API accepted a second sample after the object moved 0.125 m.
+Mesh and paint revisions were unchanged. The stroke now owns the world
+transform used by both the editor and the API. Changed transforms reject
+sampling and release without modifying pixels or advancing paint history.
+
+The failing sample regression passed after repair. Strict GCC syntax and
+12 object tests with ASan and UBSan on CPU buffers passed with zero live
+tracked allocations. The instrumented 1024 face occlusion case took
+284.948 ms. Windows run 52341262890 passed visible modeling on the earlier
+b534f4a4 candidate. It does not cover the new stroke guard.

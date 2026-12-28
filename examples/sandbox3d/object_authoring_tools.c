@@ -4970,7 +4970,10 @@ static bool sandbox3d_projection_matches(const sandbox3d_projection_stroke* stro
     sandbox3d_authoring_object* object)
 {
     sandbox3d_paint* paint = sandbox3d_authoring_paint(object);
+    henka_transform world;
     return paint && stroke->paint_owner==(uintptr_t)paint &&
+        henka_scene_get_entity_world_transform(object->scene,object->entity,&world)==HENKA_SUCCESS &&
+        memcmp(&world,&stroke->world_at_press,sizeof(world))==0 &&
         stroke->paint_revision==paint->edit_revision &&
         !sandbox3d_authoring_object_has_preview(object) &&
         stroke->owner == sandbox3d_authoring_object_get_entity(object) &&
@@ -5001,6 +5004,9 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
     if (!stroke->active)
     {
+        /* Parent motion can change the projection without touching the mesh revision. */
+        if (henka_scene_get_entity_world_transform(object->scene,object->entity,
+                &stroke->world_at_press)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_STATE;
         stroke->paint_owner=(uintptr_t)paint;
         stroke->paint_revision=paint->edit_revision;
         stroke->initial = *sandbox3d_active_tile(paint);

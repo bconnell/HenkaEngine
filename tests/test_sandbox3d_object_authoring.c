@@ -5478,6 +5478,17 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     HENKA_TEST_ASSERT(sandbox3d_projection_segment(&drag,islands,&brush,320,240,outside_mesh,
         (henka_vec2){NAN,120},5)==HENKA_ERROR_INVALID_ARGUMENT);
     sandbox3d_authoring_object_destroy(islands);
+    henka_transform before_stamp;
+    HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene,entity,&before_stamp)==HENKA_SUCCESS);
+    henka_transform shifted=before_stamp;
+    shifted.position.x+=0.125f;
+    HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stroke,object,ray,2,9)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,shifted)==HENKA_SUCCESS);
+    const uint64_t paint_before_move=surface->edit_revision;
+    HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stroke,object,ray,2,9)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(sandbox3d_projection_commit(&stroke,object)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(surface->edit_revision==paint_before_move && surface->image.pixel[47][16]==7);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,before_stamp)==HENKA_SUCCESS);
     henka_ray moved=ray;
     moved.origin.x=0.5f;
     HENKA_TEST_ASSERT(sandbox3d_projection_sample(&stroke,object,ray,2,8)==HENKA_SUCCESS);

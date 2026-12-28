@@ -16,7 +16,7 @@ static bool sandbox3d_update_projection(sandbox3d_state* state, bool allowed,
             state->projection_bounds.x!=bounds.x || state->projection_bounds.y!=bounds.y ||
             state->projection_bounds.width!=bounds.width || state->projection_bounds.height!=bounds.height ||
             !sandbox3d_skin_same_camera(&state->camera,&state->projection_camera) ||
-            !sandbox3d_skin_same_transform(transform,state->projection_transform))))
+            !sandbox3d_skin_same_transform(transform,stroke->world_at_press))))
     {
         stroke->active = false;
         if (continuing) sandbox3d_set_status(state,false,"Projection cancelled. No pixels changed.");
@@ -26,7 +26,6 @@ static bool sandbox3d_update_projection(sandbox3d_state* state, bool allowed,
     if (!continuing)
     {
         state->projection_camera = state->camera;
-        state->projection_transform = transform;
         state->projection_bounds = bounds;
     }
     henka_result result = HENKA_SUCCESS;

@@ -636,7 +636,6 @@ typedef struct sandbox3d_state
     sandbox3d_uv_drag uv_drag;
     sandbox3d_projection_stroke projection;
     henka_camera projection_camera;
-    henka_transform projection_transform;
     henka_viewport projection_bounds;
     henka_vec2 projection_mouse;
     uint64_t projection_frame;
