@@ -98,6 +98,10 @@ henka_result henka_camera_screen_point_to_ray(
     int framebuffer_height,
     henka_vec2 screen_position,
     henka_ray* out_ray);
+/* Normalized screen ray from the near plane to the far plane. */
+henka_result henka_camera_screen_pick_segment(
+    const henka_camera* camera, int width, int height, henka_vec2 point,
+    henka_ray* out_ray, float* out_length);
 henka_result henka_camera_world_to_screen(
     const henka_camera* camera,
     int framebuffer_width,

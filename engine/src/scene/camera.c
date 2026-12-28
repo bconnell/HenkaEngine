@@ -1167,6 +1167,25 @@ henka_result henka_camera_screen_point_to_ray(
     return HENKA_SUCCESS;
 }
 
+henka_result henka_camera_screen_pick_segment(
+    const henka_camera* camera, int width, int height, henka_vec2 point,
+    henka_ray* out_ray, float* out_length)
+{
+    henka_ray ray;
+    if (!out_ray || !out_length ||
+        henka_camera_screen_point_to_ray(camera, width, height, point, &ray) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const float cosine = henka_vec3_dot(henka_camera_get_forward(camera), ray.direction);
+    if (!(cosine > 0.0f)) return HENKA_ERROR_NUMERIC_RANGE;
+    const float length = (camera->far_plane - camera->near_plane) / cosine;
+    ray.origin = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, camera->near_plane / cosine));
+    if (!isfinite(length) || length <= 0.0f || !henka_vec3_is_finite(ray.origin))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out_ray = ray;
+    *out_length = length;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_camera_world_to_screen(
     const henka_camera* camera,
     int framebuffer_width,

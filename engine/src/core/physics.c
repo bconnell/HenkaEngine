@@ -5547,6 +5547,18 @@ static bool physics_checkpoint_transform_equal(henka_transform a,henka_transform
         a.rotation.z==b.rotation.z && a.rotation.w==b.rotation.w;
 }
 
+henka_vec3 henka_physics_editor_box_extents(henka_bounds bounds)
+{
+    /* A planar authored surface has no thickness. Only the editor proxy
+     * needs a positive radius. Use float resolution at the local scale. */
+    henka_vec3 e = bounds.extents;
+    const float span = fmaxf(1.0f, fmaxf(e.x, fmaxf(e.y, e.z)));
+    if (e.x == 0.0f) e.x = FLT_EPSILON * fmaxf(span, fabsf(bounds.center.x));
+    if (e.y == 0.0f) e.y = FLT_EPSILON * fmaxf(span, fabsf(bounds.center.y));
+    if (e.z == 0.0f) e.z = FLT_EPSILON * fmaxf(span, fabsf(bounds.center.z));
+    return e;
+}
+
 henka_result henka_physics_world_validate_editor_box_checkpoints(
     const henka_physics_world* world,const henka_scene* linked_scene,const henka_scene* prepared_scene,
     const henka_physics_editor_box_checkpoint* entries,size_t count)
@@ -5572,7 +5584,7 @@ henka_result henka_physics_world_validate_editor_box_checkpoints(
             !physics_checkpoint_vec3_equal(bounds.center,entry->bounds.center) ||
             !physics_checkpoint_vec3_equal(bounds.extents,entry->bounds.extents)) return HENKA_ERROR_INVALID_ARGUMENT;
         henka_physics_collider_desc collider=record->state.collider;
-        collider.offset=bounds.center;collider.data.box.half_extents=bounds.extents;
+        collider.offset=bounds.center;collider.data.box.half_extents=henka_physics_editor_box_extents(bounds);
         if (!henka_physics_transform_valid(transform) || !henka_physics_collider_valid(collider))
             return HENKA_ERROR_INVALID_ARGUMENT;
         transform.rotation=henka_quat_normalize(transform.rotation);
@@ -5638,7 +5650,7 @@ henka_result henka_physics_world_apply_editor_box_checkpoints(
         transform.rotation=henka_quat_normalize(transform.rotation);
         record->state.transform=transform;record->state.initial_transform=transform;
         record->state.collider.offset=entries[i].bounds.center;
-        record->state.collider.data.box.half_extents=entries[i].bounds.extents;
+        record->state.collider.data.box.half_extents=henka_physics_editor_box_extents(entries[i].bounds);
         record->state.linear_velocity=(henka_vec3){0};record->state.angular_velocity=(henka_vec3){0};
         record->state.grounded=false;record->state.colliding=false;
         record->force=(henka_vec3){0};record->torque=(henka_vec3){0};

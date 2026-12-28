@@ -256,7 +256,7 @@ try
             }
         }
         if ([int]$observe_state.object_count -ne $expected.Count -or $marketObjects.Count -ne $expected.Count) {
-            throw "Native market scene did not open with exactly $($expected.Count) authored records."
+            throw "Expected $($expected.Count) authored records. Editor reported $($observe_state.object_count) and returned $($marketObjects.Count). Names: $($marketObjects.name -join ', ')"
         }
         foreach ($name in $expected) {
             $matching = @($marketObjects | Where-Object { $_.name -ceq $name })

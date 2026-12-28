@@ -15651,6 +15651,29 @@ static void henka_test_sandbox3d_collinear_face_box_selection(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.x,0.8f,1e-5f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.y,-1.2f,1e-5f);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    henka_camera ortho = henka_camera_create_orthographic(12,1,0.1f,100);
+    ortho.position = camera.position;
+    HENKA_TEST_ASSERT(henka_camera_look_at(&ortho,(henka_vec3){0,0,0}));
+    transform.position.x = 4;
+    transform.rotation = henka_quat_from_axis_angle((henka_vec3){0,1,0},1.2f);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,transform)==HENKA_SUCCESS);
+    for (unsigned xray=0;xray<2;++xray)
+    {
+        HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,xray!=0,&ortho,scene,
+            (henka_viewport){0,0,240,240},object,&selected)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(selected==1U);
+    }
+    transform = henka_transform_identity();
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,transform)==HENKA_SUCCESS);
+    ortho.far_plane = 3.0f;
+    HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,false,&ortho,scene,
+        (henka_viewport){0,0,240,240},object,&selected)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(selected==0U);
+    ortho.far_plane = 100.0f;
+    ortho.near_plane = 6.0f;
+    HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,true,&ortho,scene,
+        (henka_viewport){0,0,240,240},object,&selected)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(selected==0U);
     /* Reflection changes the world-space winding. X-Ray still intentionally
      * filters rear-facing source surfaces, including mirrored transforms. */
     transform.scale = (henka_vec3){-1,2,1};

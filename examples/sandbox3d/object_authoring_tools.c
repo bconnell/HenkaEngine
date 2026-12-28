@@ -234,7 +234,7 @@ static henka_result sandbox3d_authoring_set_physics_bounds(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     body_state.collider.offset = bounds->center;
-    body_state.collider.data.box.half_extents = bounds->extents;
+    body_state.collider.data.box.half_extents = henka_physics_editor_box_extents(*bounds);
     return henka_physics_body_set_collider(
         object->physics_world, object->physics_body, body_state.collider);
 }
@@ -2698,7 +2698,7 @@ henka_result sandbox3d_authoring_object_bind_physics(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     body_state.collider.offset = bounds.center;
-    body_state.collider.data.box.half_extents = bounds.extents;
+    body_state.collider.data.box.half_extents = henka_physics_editor_box_extents(bounds);
     if (henka_physics_body_set_collider(world, body, body_state.collider) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;

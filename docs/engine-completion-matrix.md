@@ -658,3 +658,21 @@ products. Center, short ray and outside controls passed. Strict GCC syntax
 and the six focused sanitizer cases passed with zero live Henka allocations.
 The scene query harness still hit Primer and Sales counter on reopened
 geometry. Actual editor depth and precision review remain open.
+
+### Store restore and camera clipping
+
+Windows run 52192421806 at 664fcdbc895dc45caf4f1a3f46ef2d3fb9e93c85
+passed sanitizer. Debug and Release each passed 209 of 212. The store
+round trips and native Play targeting passed. All three editor opens
+missed the required 49 records before capture. A separate sanitizer
+harness reproduced failure in the editor physics binding at Tool sign
+with zero Z extent. Using float resolution only for degenerate editor
+proxy axes restored all 49 bindings and both interaction rays in that
+harness. Geometry and authored collider dimensions remain unchanged.
+
+Off-axis orthographic selection incorrectly used a perspective facing
+test. The repaired parallel view passed both selection modes before a
+second regression exposed selection beyond the far plane. The new screen
+segment and depth checks need hosted verification. The cloud workspace
+disconnected before these checks ran. The changes were applied through
+GitHub to parent a30b9ecee8d0b57f8362c166068fee57361960d6.

@@ -13895,7 +13895,7 @@ static henka_result sandbox3d_bind_authoring_physics(
     body_desc.material = source_body.material;
     body_desc.collider = source_body.collider;
     body_desc.collider.offset = bounds.center;
-    body_desc.collider.data.box.half_extents = bounds.extents;
+    body_desc.collider.data.box.half_extents = henka_physics_editor_box_extents(bounds);
     body_desc.linked_scene = state->scene;
     body_desc.linked_entity = entity;
     if (henka_physics_body_create(state->physics.world, &body_desc, &body) != HENKA_SUCCESS ||
@@ -24611,6 +24611,7 @@ static void sandbox3d_update_authoring_component_hover(
     henka_vec2 mouse_framebuffer;
     henka_vec2 mouse_local;
     henka_ray ray;
+    float pick_length = 0.0f;
     uint32_t component_id = HENKA_AUTHORING_INVALID_ID;
 
     if (state == NULL)
@@ -24639,12 +24640,12 @@ static void sandbox3d_update_authoring_component_hover(
             engine, state->ui, viewport, &mouse_framebuffer, &mouse_local) ||
         !henka_viewport_contains_point(viewport, mouse_framebuffer) ||
         sandbox3d_ui_owns_mouse_at_point(state, mouse_framebuffer) ||
-        henka_camera_screen_point_to_ray(
+        henka_camera_screen_pick_segment(
             &state->camera,
             viewport.width,
             viewport.height,
             mouse_local,
-            &ray) != HENKA_SUCCESS)
+            &ray, &pick_length) != HENKA_SUCCESS)
     {
         return;
     }
@@ -24664,7 +24665,7 @@ static void sandbox3d_update_authoring_component_hover(
     if (sandbox3d_authoring_object_find_component_ex(
             state->authoring_object,
             ray,
-            1000000.0f,
+            pick_length,
             &component_id, state->modeling_toolbar.xray_enabled) == HENKA_SUCCESS)
     {
         state->native_authoring_hovered_component_id = component_id;
@@ -24686,6 +24687,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
     henka_entity visual_hit_entity;
     henka_entity authoring_entity = HENKA_INVALID_ENTITY;
     henka_ray ray;
+    float pick_length = 0.0f;
     float distance;
     bool object_hit;
     bool authoring_component_hit = false;
@@ -24706,12 +24708,12 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
         !henka_viewport_is_valid(scene_viewport) ||
         !sandbox3d_try_get_mouse_viewport_local(engine, state->ui, scene_viewport, &mouse_framebuffer, &mouse_local) ||
         !henka_viewport_contains_point(scene_viewport, mouse_framebuffer) ||
-        henka_camera_screen_point_to_ray(
+        henka_camera_screen_pick_segment(
             &state->camera,
             scene_viewport.width,
             scene_viewport.height,
             mouse_local,
-            &ray) != HENKA_SUCCESS)
+            &ray, &pick_length) != HENKA_SUCCESS)
     {
         sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_CURSOR_OUTSIDE_VIEWPORT, false);
         return false;
@@ -24852,7 +24854,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
             sandbox3d_authoring_object_pick_component_ex(
                 state->authoring_object,
                 ray,
-                1000000.0f,
+                pick_length,
                 henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL), state->modeling_toolbar.xray_enabled);
         if (component_result == HENKA_SUCCESS)
         {
@@ -24904,7 +24906,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
     }
 
     object_hit = henka_scene_pick_entity(state->scene, ray, &picked_entity, &distance) == HENKA_SUCCESS &&
-        sandbox3d_is_selectable_entity(state, picked_entity);
+        distance <= pick_length && sandbox3d_is_selectable_entity(state, picked_entity);
     visual_hit_entity = object_hit ? picked_entity : HENKA_INVALID_ENTITY;
     if (object_hit)
     {
@@ -24928,7 +24930,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
         authoring_entity = sandbox3d_authoring_object_get_entity(state->authoring_object);
         picked_entity = authoring_entity;
     }
-    terrain_hit_valid = sandbox3d_try_pick_terrain(state, ray, &terrain_hit);
+    terrain_hit_valid = sandbox3d_try_pick_terrain(state, ray, &terrain_hit) && terrain_hit.distance <= pick_length;
     if (sandbox3d_should_prefer_terrain_hit(
             terrain_hit_valid,
             terrain_hit.distance,
@@ -24964,7 +24966,7 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
                 sandbox3d_authoring_object_pick_component_ex(
                     state->authoring_object,
                     ray,
-                    1000000.0f,
+                    pick_length,
                 henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL), state->modeling_toolbar.xray_enabled);
             if (component_result == HENKA_SUCCESS)
             {

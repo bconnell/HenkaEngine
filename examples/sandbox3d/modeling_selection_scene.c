@@ -81,9 +81,10 @@ static bool sandbox3d_modeling_selection_face_sample(
     if (!sandbox3d_authoring_transform_winding_normal(transform, normal, &normal))
         return false;
     *out_center = center;
-    *out_front_facing = henka_vec3_dot(
-        normal,
-        henka_vec3_subtract(camera->position, center)) > 0.0f;
+    const henka_vec3 toward_view = camera->projection_mode == HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC
+        ? henka_vec3_scale(henka_camera_get_forward(camera), -1.0f)
+        : henka_vec3_subtract(camera->position, center);
+    *out_front_facing = henka_vec3_dot(normal, toward_view) > 0.0f;
     return true;
 }
 
@@ -301,16 +302,20 @@ henka_result sandbox3d_modeling_selection_apply_scene(
             continue;
         }
         const henka_vec2 point = candidates[candidate_count].screen_position;
+        const float depth = henka_vec3_dot(henka_vec3_subtract(world_position, camera->position),
+            henka_camera_get_forward(camera));
+        if (depth < camera->near_plane || depth > camera->far_plane) continue;
         if (!front_facing || point.x < rect.minimum_x || point.x > rect.maximum_x ||
             point.y < rect.minimum_y || point.y > rect.maximum_y) continue;
         candidates[candidate_count].component_id = id;
         candidates[candidate_count].front_facing = front_facing;
         candidates[candidate_count].visible = xray_enabled;
-        if (!xray_enabled && henka_camera_screen_point_to_ray(
-                camera, viewport.width, viewport.height, point, &ray) == HENKA_SUCCESS)
+        float pick_length = 0.0f;
+        if (!xray_enabled && henka_camera_screen_pick_segment(
+                camera, viewport.width, viewport.height, point, &ray, &pick_length) == HENKA_SUCCESS)
         {
             const henka_result pick = sandbox3d_authoring_object_find_component(
-                object, ray, 1000000.0f, &visible_id);
+                object, ray, pick_length, &visible_id);
             if (pick != HENKA_SUCCESS && pick != HENKA_ERROR_UNKNOWN)
             {
                 result = pick;

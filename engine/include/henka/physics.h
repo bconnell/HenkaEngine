@@ -318,6 +318,8 @@ typedef struct henka_physics_editor_box_checkpoint
     henka_transform transform;
     henka_bounds bounds;
 } henka_physics_editor_box_checkpoint;
+/* Editor proxy only. Preserve exact geometry bounds and user colliders. */
+henka_vec3 henka_physics_editor_box_extents(henka_bounds bounds);
 henka_result henka_physics_world_validate_editor_box_checkpoints(
     const henka_physics_world* world,const henka_scene* linked_scene,const henka_scene* prepared_scene,
     const henka_physics_editor_box_checkpoint* entries,size_t count);
