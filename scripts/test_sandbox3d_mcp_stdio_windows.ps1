@@ -170,7 +170,7 @@ try
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_OWNED'] = '1'
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_FILE'] = $eventPath
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_USER_DATA_BASE_PATH'] = $marketProject
-        $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '0'
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '1'
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_START_HIDDEN'] = '1'
     }
     $started = $process.Start()
@@ -441,13 +441,30 @@ try
 
     $exit = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":17,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.exit`",`"arguments`":{},$meta}}"
     Assert-McpSuccess $exit 17 "henka.exit"
+    # Drain and verify the entire remaining protocol stream, including
+    # renderer shutdown diagnostics that arrive after the final response.
+    $stdout_tail_task = $process.StandardOutput.ReadToEndAsync()
     if (-not $process.WaitForExit((Get-RemainingMilliseconds)))
     {
         throw "Sandbox did not exit after henka.exit before the hard deadline."
     }
-    if ($stderr_task.Wait(2000))
+    if (-not $stdout_tail_task.Wait((Get-RemainingMilliseconds)))
     {
-        $stderr_text = $stderr_task.Result
+        throw "MCP protocol stdout did not close before the hard deadline."
+    }
+    if ($stdout_tail_task.Result.Length -ne 0)
+    {
+        throw "MCP stdout contained trailing non-protocol output: $($stdout_tail_task.Result)"
+    }
+    if (-not $stderr_task.Wait((Get-RemainingMilliseconds)))
+    {
+        throw "MCP diagnostics stderr did not close before the hard deadline."
+    }
+    $stderr_text = $stderr_task.Result
+    if ($null -ne $marketRoot -and $MarketView -notin @('market','capacity-shop') -and
+        $stderr_text -notmatch 'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested')
+    {
+        throw "Actual frame-capture diagnostics were not delivered on stderr."
     }
     if ($process.ExitCode -ne 0)
     {

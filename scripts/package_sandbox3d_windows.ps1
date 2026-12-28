@@ -14,6 +14,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 . (Join-Path $PSScriptRoot "henka_package_user_data.ps1")
 . (Join-Path $PSScriptRoot "henka_typography_package_policy.ps1")
+. (Join-Path $PSScriptRoot "henka_package_license_policy.ps1")
 
 $repoRoot = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..")))
 $git = Get-HenkaGitPath
@@ -165,7 +166,10 @@ function Test-HenkaPackageDirectoryComplete {
         $assetViolation = Get-HenkaTypographyPackageAssetViolation `
             -PackageRoot $Path `
             -IncludeComparisonFonts:$includeComparison
-        return ($null -eq $assetViolation)
+        $licenseMatch = [regex]::Match($packageInfo, '(?im)^Runtime notice manifest SHA-256:\s*([0-9a-fA-F]{64})\s*$')
+        $providerMatch = [regex]::Match($packageInfo, '(?im)^Runtime notice provider pins:\s*([^\r\n]+)\s*$')
+        return ($null -eq $assetViolation -and $licenseMatch.Success -and $providerMatch.Success -and
+            (Test-HenkaPackageLicenseManifest -PackageRoot $Path -ExpectedHash $licenseMatch.Groups[1].Value -ProviderPins $providerMatch.Groups[1].Value.Trim()))
     }
     catch {
         return $false
@@ -306,6 +310,9 @@ try {
     $stagingReadme = Join-Path $stagingRoot "README.txt"
     [System.IO.Directory]::CreateDirectory($stagingHelpDir) | Out-Null
 
+    $licensePlan = @(Get-HenkaPackageLicensePlan -RepositoryRoot $repoRoot -BuildRoot $buildRoot)
+    $licenseManifestHash = Copy-HenkaPackageLicensePlan -Plan $licensePlan -PackageRoot $stagingRoot
+    $licenseProviderPins = (($licensePlan | ForEach-Object { "$($_.Provider)@$($_.Revision)" } | Select-Object -Unique) -join ', ')
     Copy-Item -LiteralPath $expectedExeFull -Destination $stagingExe
     Copy-Item -LiteralPath $assetsSource -Destination $stagingRoot -Recurse
     $stagingFontDirectory = Join-Path $stagingRoot "assets\ui\fonts"
@@ -441,6 +448,8 @@ Typography font SHA-256: $($fontMetadata.Sha256)
 Typography license: $($fontMetadata.LicenseRelativePath)
 Typography license SHA-256: $($fontMetadata.LicenseSha256)
 Typography comparison candidates: $comparisonFontDisposition
+Runtime notice manifest SHA-256: $licenseManifestHash
+Runtime notice provider pins: $licenseProviderPins
 "@
     Write-HenkaUtf8NoBom -Path $stagingInfo -Text ($packageInfo.TrimStart() + [Environment]::NewLine)
 
@@ -457,7 +466,7 @@ Typography comparison candidates: $comparisonFontDisposition
         }
     }
     if (-not (Test-HenkaPackageDirectoryComplete -Path $stagingRoot)) {
-        throw "The staged package does not satisfy its recorded typography asset contract."
+        throw "The staged package does not satisfy its typography and runtime notice contracts."
     }
 
     if (Test-Path -LiteralPath $packageRoot) {

@@ -89,7 +89,7 @@ static void observation_controls(henka_engine* engine,catalog_preview* s)
     else
     {
         star_preview_options next=s->options;
-        const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
+        const bool shift=henka_input_is_shift_down(engine);
         const int hours=(shift?24:1)*((henka_input_was_key_pressed(engine,HENKA_KEY_E)?1:0)-
             (henka_input_was_key_pressed(engine,HENKA_KEY_Q)?1:0));
         if (hours && !star_preview_shift(&next,hours,&next)) r=HENKA_ERROR_NUMERIC_RANGE;

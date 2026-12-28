@@ -115,6 +115,10 @@ jobs:
         shell: powershell
         run: .\scripts\test_source_provenance_windows.ps1
 
+      - name: Check runtime package license notice integrity
+        shell: powershell
+        run: .\scripts\test_package_license_policy_windows.ps1
+
       - name: Check exact candidate validation orchestration
         shell: powershell
         run: .\scripts\test_exact_candidate_validation_windows.ps1

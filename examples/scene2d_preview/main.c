@@ -309,7 +309,7 @@ static void edit_controls(henka_engine* engine, preview_state* s)
                 (preview_edit_value){o.id,o.transform,o.sprite2d.region.pivot,o.sprite2d.tint.w,
                     o.sprite2d.layer,o.sprite2d.order,o.visible,o.sprite2d.region.flip_x,o.sprite2d.region.flip_y};
             preview_edit_value after = before;
-            const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
+            const bool shift=henka_input_is_shift_down(engine);
             const bool alt=henka_input_is_key_down(engine,HENKA_KEY_LEFT_ALT);
             const float delta=shift?1.0f:0.1f;
             const float dx=(henka_input_was_key_pressed(engine,HENKA_KEY_RIGHT)?1.0f:0.0f)-

@@ -1323,7 +1323,7 @@ void henka_camera_move_fly(henka_camera* camera, const struct henka_engine* engi
     }
 
     speed = camera->movement_speed;
-    if (henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT))
+    if (henka_input_is_shift_down(engine))
     {
         speed *= camera->fast_movement_multiplier;
     }

@@ -36,6 +36,7 @@ static bool sandbox3d_editor_key_is_supported(henka_key key)
         key == HENKA_KEY_ENTER ||
         key == HENKA_KEY_LEFT_CTRL ||
         key == HENKA_KEY_LEFT_SHIFT ||
+        key == HENKA_KEY_RIGHT_SHIFT ||
         key == HENKA_KEY_M ||
         key == HENKA_KEY_G ||
         key == HENKA_KEY_R ||
@@ -122,6 +123,7 @@ static void sandbox3d_editor_build_preset(sandbox3d_editor_preset preset, sandbo
     sandbox3d_editor_add_mouse(&profile->bindings[HENKA_INPUT_ACTION_CANCEL_TRANSFORM], HENKA_MOUSE_BUTTON_RIGHT);
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_SNAP_MODIFIER], HENKA_KEY_LEFT_CTRL);
     sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER], HENKA_KEY_LEFT_SHIFT);
+    sandbox3d_editor_add_key(&profile->bindings[HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER], HENKA_KEY_RIGHT_SHIFT);
 }
 
 const char* sandbox3d_editor_preset_name(sandbox3d_editor_preset preset)

@@ -68,6 +68,20 @@ try {
         throw "Documentation truth baseline unexpectedly failed."
     }
 
+    $withoutComplianceLink = $readmeSource.Replace("docs/compliance-and-accessibility.md", "docs/current-capabilities.md")
+    if ($withoutComplianceLink -eq $readmeSource) { throw "Public compliance link fixture is missing." }
+    [System.IO.File]::WriteAllText($readmePath, $withoutComplianceLink)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing public compliance navigation." }
+    Write-Host "[pass] Documentation truth rejected missing public compliance navigation."
+    [System.IO.File]::WriteAllText($readmePath, $readmeSource)
+
+    $compliancePath = Join-Path $probeRoot "docs\compliance-and-accessibility.md"
+    $complianceSource = [System.IO.File]::ReadAllText($compliancePath)
+    [System.IO.File]::WriteAllText($compliancePath, $complianceSource.Replace("## Accessibility status", "## Feature progress"))
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing accessibility status." }
+    Write-Host "[pass] Documentation truth rejected missing accessibility status."
+    [System.IO.File]::WriteAllText($compliancePath, $complianceSource)
+
     $matrixLineEndingPath = Join-Path $probeRoot "docs\engine-completion-matrix.md"
     $matrixLineEndingSource = [System.IO.File]::ReadAllText($matrixLineEndingPath)
     $matrixCrlfSource = [regex]::Replace($matrixLineEndingSource, "`r?`n", "`r`n")

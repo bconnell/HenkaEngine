@@ -4581,7 +4581,8 @@ static henka_result sandbox3d_authoring_object_find_face_component_filtered(
     uint32_t* out_component_id,
     float* out_surface_distance, henka_vec2* out_uv, bool allow_boundary_fallback,
     const sandbox3d_authoring_face_ray_exclusion* exclusion,
-    const size_t* face_slots,size_t face_slot_count)
+    const size_t* face_slots,size_t face_slot_count,
+    sandbox3d_authoring_component_accept_fn accept,void* context)
 {
     const henka_authoring_mesh_desc desc = henka_authoring_mesh_get_desc(mesh);
     henka_authoring_face_id nearest_face = HENKA_AUTHORING_INVALID_ID;
@@ -4599,7 +4600,8 @@ static henka_result sandbox3d_authoring_object_find_face_component_filtered(
         size_t corner;
         if (face == NULL || face->vertices == NULL || face->corner_count < 3U ||
             face->corner_count > desc.max_face_corners ||
-            sandbox3d_authoring_face_ray_excluded(face,exclusion))
+            sandbox3d_authoring_face_ray_excluded(face,exclusion) ||
+            (accept && !accept(context,face_id)))
         {
             continue;
         }
@@ -4670,7 +4672,8 @@ static henka_result sandbox3d_authoring_object_find_face_component_filtered(
                     : NULL;
             size_t corner;
             if (face == NULL || face->vertices == NULL || face->corner_count < 3U ||
-                face->corner_count > desc.max_face_corners)
+                face->corner_count > desc.max_face_corners ||
+                (accept && !accept(context,face_id)))
             {
                 continue;
             }
@@ -4712,7 +4715,7 @@ static henka_result sandbox3d_authoring_object_find_face_component(
     bool allow_boundary_fallback,const sandbox3d_authoring_face_ray_exclusion* exclusion)
 {
     return sandbox3d_authoring_object_find_face_component_filtered(mesh,ray,transform,
-        maximum_distance,out_component_id,out_surface_distance,out_uv,allow_boundary_fallback,exclusion,NULL,0U);
+        maximum_distance,out_component_id,out_surface_distance,out_uv,allow_boundary_fallback,exclusion,NULL,0U,NULL,NULL);
 }
 
 struct sandbox3d_weight_stroke_segment
@@ -5072,11 +5075,12 @@ henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_objec
     return sandbox3d_authoring_object_paint_skin(object,&dab,changed);
 }
 
-henka_result sandbox3d_authoring_object_find_component_distance(
+henka_result sandbox3d_authoring_object_find_component_distance_filtered(
     const sandbox3d_authoring_object* object,
     henka_ray ray,
     float maximum_distance,
-    uint32_t* out_component_id, float* out_distance)
+    uint32_t* out_component_id, float* out_distance,
+    sandbox3d_authoring_component_accept_fn accept,void* context)
 {
     henka_transform transform;
     henka_authoring_mesh_desc desc;
@@ -5102,8 +5106,8 @@ henka_result sandbox3d_authoring_object_find_component_distance(
     desc = henka_authoring_mesh_get_desc(object->mesh);
     if (object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
     {
-        return sandbox3d_authoring_object_find_face_component(
-            object->mesh, ray, transform, maximum_distance, out_component_id, out_distance, NULL, true, NULL);
+        return sandbox3d_authoring_object_find_face_component_filtered(
+            object->mesh,ray,transform,maximum_distance,out_component_id,out_distance,NULL,true,NULL,NULL,0U,accept,context);
     }
     for (slot = 0U; slot < desc.max_vertices &&
         object->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX; ++slot)
@@ -5121,7 +5125,8 @@ henka_result sandbox3d_authoring_object_find_component_distance(
                 maximum_distance,
                 &distance,&score) &&
             (score<nearest_score || (score==nearest_score &&
-                (distance<nearest_distance || (distance==nearest_distance && vertex_id<nearest_id)))))
+                (distance<nearest_distance || (distance==nearest_distance && vertex_id<nearest_id)))) &&
+            (!accept || accept(context,vertex_id)))
         {
             nearest_score=score;
             nearest_distance = distance;
@@ -5154,7 +5159,8 @@ henka_result sandbox3d_authoring_object_find_component_distance(
                     maximum_distance,
                     &distance,&score) &&
                 (score<nearest_score || (score==nearest_score &&
-                    (distance<nearest_distance || (distance==nearest_distance && edge_id<nearest_id)))))
+                    (distance<nearest_distance || (distance==nearest_distance && edge_id<nearest_id)))) &&
+                (!accept || accept(context,edge_id)))
             {
                 nearest_score=score;
                 nearest_distance = distance;
@@ -5169,6 +5175,14 @@ henka_result sandbox3d_authoring_object_find_component_distance(
     *out_component_id = nearest_id;
     if (out_distance) *out_distance = nearest_distance;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_authoring_object_find_component_distance(
+    const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
+    uint32_t* out_component_id,float* out_distance)
+{
+    return sandbox3d_authoring_object_find_component_distance_filtered(object,ray,maximum_distance,
+        out_component_id,out_distance,NULL,NULL);
 }
 
 /* Gesture-local source acceleration. Leaves retain stable logical face IDs
@@ -5489,7 +5503,7 @@ henka_result sandbox3d_authoring_object_find_prepared_face_distance(
      * The unfiltered boundary fallback remains the original reference scan. */
     if(count>1U) qsort(prepared->face_slots,count,sizeof(*prepared->face_slots),sandbox3d_authoring_occlusion_compare_slots);
     return sandbox3d_authoring_object_find_face_component_filtered(object->mesh,ray,transform,
-        maximum_distance,out_component_id,out_distance,NULL,true,NULL,prepared->face_slots,count);
+        maximum_distance,out_component_id,out_distance,NULL,true,NULL,prepared->face_slots,count,NULL,NULL);
 }
 
 henka_result sandbox3d_authoring_object_test_prepared_self_occlusion(

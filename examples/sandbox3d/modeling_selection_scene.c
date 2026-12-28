@@ -147,7 +147,8 @@ static bool sandbox3d_modeling_selection_component_sample(
         }
         *out_position = sandbox3d_modeling_selection_transform_point(
             transform, vertex->position);
-        *out_front_facing = edge_count == 0U;
+        bool has_surface=false;
+        *out_front_facing = false;
         for (edge_index = 0U; edge_index < edge_count && !*out_front_facing; ++edge_index)
         {
             henka_authoring_edge_id edge_id;
@@ -158,8 +159,9 @@ static bool sandbox3d_modeling_selection_component_sample(
                     edge_index, &edge_id) != HENKA_SUCCESS ||
                 (edge = henka_authoring_mesh_get_edge(mesh, edge_id)) == NULL)
             {
-                continue;
+                return false;
             }
+            if(edge->face_count) has_surface=true;
             for (face = 0U; face < edge->face_count; ++face)
             {
                 henka_vec3 unused_center;
@@ -173,8 +175,29 @@ static bool sandbox3d_modeling_selection_component_sample(
                 }
             }
         }
+        /* A vertex incident only to standalone edges has no winding to
+         * cull, just like the standalone edge itself. A vertex with an
+         * actual supporting surface still observes its surface winding. */
+        if(!has_surface) *out_front_facing=true;
         return true;
     }
+}
+
+typedef struct sandbox3d_modeling_selection_facing
+{
+    const henka_camera* camera;
+    henka_transform transform;
+    const henka_authoring_mesh* mesh;
+    sandbox3d_authoring_selection_mode mode;
+} sandbox3d_modeling_selection_facing;
+
+static bool sandbox3d_modeling_selection_accept_front(void* context,uint32_t id)
+{
+    const sandbox3d_modeling_selection_facing* facing=context;
+    henka_vec3 position;
+    bool front=false;
+    return sandbox3d_modeling_selection_component_sample(facing->camera,facing->transform,
+        facing->mesh,facing->mode,id,&position,&front)&&front;
 }
 
 henka_result sandbox3d_modeling_selection_apply_scene_excluding(
@@ -437,11 +460,26 @@ henka_result sandbox3d_modeling_selection_find_visible_component(
 {
     if (!out_id) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_id=HENKA_AUTHORING_INVALID_ID;
+    sandbox3d_modeling_selection_facing facing={0};
+    if(!scene||!object||!henka_camera_is_valid(camera)||
+        !(facing.mesh=sandbox3d_authoring_object_get_mesh(object))||
+        henka_scene_get_entity_transform(scene,sandbox3d_authoring_object_get_entity(object),
+            &facing.transform)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    facing.camera=camera;facing.mode=sandbox3d_authoring_object_get_selection_mode(object);
     uint32_t id;
     float distance;
-    const henka_result hit=sandbox3d_authoring_object_find_component_distance(
-        object,ray,maximum_distance,&id,&distance);
+    /* Normal face selection must still resolve the frontmost actual source
+     * surface, even if its winding makes it ineligible. X-Ray removes the
+     * occlusion barrier, never winding eligibility. Proximity-ranked edge
+     * and vertex candidates filter winding before ranking; unrelated source
+     * occlusion is then checked independently for the actual candidate. */
+    const bool require_frontmost_face=!xray_enabled&&facing.mode==SANDBOX3D_AUTHORING_SELECTION_FACE;
+    const henka_result hit=sandbox3d_authoring_object_find_component_distance_filtered(
+        object,ray,maximum_distance,&id,&distance,
+        require_frontmost_face?NULL:sandbox3d_modeling_selection_accept_front,&facing);
     if (hit!=HENKA_SUCCESS) return hit;
+    if(require_frontmost_face&&!sandbox3d_modeling_selection_accept_front(&facing,id))
+        return HENKA_ERROR_UNKNOWN;
     if (!xray_enabled && distance>0.0f)
     {
         ray.direction=henka_vec3_normalize(ray.direction);

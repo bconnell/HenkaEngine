@@ -1563,6 +1563,10 @@ add_test(NAME henka_sandbox3d_automation_frame_capture_tests COMMAND henka_tests
 add_test(NAME henka_sandbox3d_editor_layout_tests COMMAND henka_tests --group sandbox3d_editor_layout)
 add_test(NAME henka_sandbox3d_transform_inspector_tests COMMAND henka_tests --group sandbox3d_transform_inspector)
 add_test(NAME henka_platform_display_scale_tests COMMAND henka_tests --group platform_display_scale)
+# These two invocations run the same object-authoring fixtures, some
+# with shared relative paths. Unrelated focused groups may still run in parallel.
+set_tests_properties(henka_tests henka_sandbox3d_object_authoring_tests
+    PROPERTIES RESOURCE_LOCK henka_object_authoring_fixtures)
 set_tests_properties(henka_ui_font_tests henka_sandbox3d_editor_layout_tests PROPERTIES
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )

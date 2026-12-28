@@ -323,6 +323,10 @@ are outside sponsorship terms. Feature decisions remain based on stability,
 maintainability, scope, and usefulness to the wider engine. See
 [SUPPORT.md](SUPPORT.md) for the full terms and other ways to help.
 
+## Compliance and accessibility
+
+See the [compliance and accessibility status](docs/compliance-and-accessibility.md) for release controls, current accessibility evidence, open gates, security reporting, licensing and package provenance.
+
 ## License
 
 Henka Engine is available under the [MIT License](LICENSE).

@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "mcp_server.h"
 
 #include <ctype.h>
@@ -9,9 +12,13 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <io.h>
+#include <fcntl.h>
 #else
 #include <sys/select.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
 #endif
 
 #include <henka/memory.h>
@@ -911,15 +918,81 @@ static size_t sandbox3d_mcp_read_available(sandbox3d_mcp_server* server)
 #endif
 }
 
-bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server)
+henka_result sandbox3d_mcp_stdio_isolate(FILE** out_protocol)
 {
-    if (!server) return false;
+    if (!out_protocol || *out_protocol) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* No runtime code may still have buffered protocol bytes here. */
+    if (fflush(stdout) != 0 || fflush(stderr) != 0) return HENKA_ERROR_PLATFORM;
+#if defined(_WIN32)
+    const int output=_fileno(stdout), diagnostics=_fileno(stderr);
+    if (output < 0 || diagnostics < 0 || output == diagnostics)
+        return HENKA_ERROR_PLATFORM;
+    const int protocol_fd=_dup(output);
+    if (protocol_fd < 0) return HENKA_ERROR_PLATFORM;
+    const intptr_t protocol_handle=_get_osfhandle(protocol_fd);
+    if (protocol_handle == -1 ||
+        !SetHandleInformation((HANDLE)protocol_handle,HANDLE_FLAG_INHERIT,0U) ||
+        _setmode(protocol_fd,_O_BINARY) == -1)
+    {
+        (void)_close(protocol_fd);
+        return HENKA_ERROR_PLATFORM;
+    }
+    FILE* protocol=_fdopen(protocol_fd,"wb");
+    if (!protocol) { (void)_close(protocol_fd); return HENKA_ERROR_PLATFORM; }
+    if (_dup2(diagnostics,output) != 0)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+    /* SDL and Win32 code may bypass the CRT. Never leave the process's
+     * Win32 stdout pointing at the protocol pipe or a closed handle. */
+    const intptr_t redirected_handle=_get_osfhandle(output);
+    if (redirected_handle == -1 ||
+        !SetStdHandle(STD_OUTPUT_HANDLE,(HANDLE)redirected_handle))
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+#else
+    const int output=fileno(stdout), diagnostics=fileno(stderr);
+    if (output < 0 || diagnostics < 0 || output == diagnostics)
+        return HENKA_ERROR_PLATFORM;
+    const int protocol_fd=dup(output);
+    if (protocol_fd < 0) return HENKA_ERROR_PLATFORM;
+    if (fcntl(protocol_fd,F_SETFD,FD_CLOEXEC) == -1)
+    {
+        (void)close(protocol_fd);
+        return HENKA_ERROR_PLATFORM;
+    }
+    FILE* protocol=fdopen(protocol_fd,"wb");
+    if (!protocol) { (void)close(protocol_fd); return HENKA_ERROR_PLATFORM; }
+    if (dup2(diagnostics,output) == -1)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+    /* Broken client pipes must become checked output errors, not skip the
+     * engine and scene shutdown by delivering a fatal process signal. */
+    if (signal(SIGPIPE,SIG_IGN) == SIG_ERR)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+#endif
+    *out_protocol=protocol;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_mcp_server_poll(
+    sandbox3d_mcp_server* server, FILE* protocol_output)
+{
+    if (!server || !protocol_output) return HENKA_ERROR_INVALID_ARGUMENT;
     if (server->pending_offset==server->pending_length)
     {
-        if (server->stdin_closed) return false;
+        if (server->stdin_closed) return HENKA_SUCCESS;
         server->pending_offset=0U;
         server->pending_length=sandbox3d_mcp_read_available(server);
-        if (!server->pending_length) return false;
+        if (!server->pending_length) return HENKA_SUCCESS;
     }
     char response[SANDBOX3D_MCP_MAX_RESPONSE_BYTES];
     size_t consumed=0U;
@@ -929,7 +1002,9 @@ bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server)
     server->pending_offset+=consumed;
     if (completed && response[0])
     {
-        fputs(response,stdout);fputc('\n',stdout);fflush(stdout);
+        if (fputs(response,protocol_output) == EOF ||
+            fputc('\n',protocol_output) == EOF || fflush(protocol_output) != 0)
+            return HENKA_ERROR_PLATFORM;
     }
-    return completed;
+    return HENKA_SUCCESS;
 }

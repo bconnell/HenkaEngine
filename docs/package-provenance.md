@@ -23,6 +23,15 @@ Detached checkouts are valid. This is required for pull-request validation, wher
 
 The file stays under the ignored project-owned build root and is not committed.
 
+The Windows sandbox package includes the repository license and a
+`licenses/` directory populated from verified pinned, enabled dependencies.
+`LICENSES.sha256` records exact notice bytes and the package metadata records
+its digest and provider revision list. Activation and backup recovery reject
+missing, changed or unlisted required notice entries. This complements the
+font notice policy; it does not independently certify every copied runtime
+DLL or game-specific distribution obligation.
+
+
 ## Package checks
 
 The package command requires an explicit validated build configuration. It rejects:

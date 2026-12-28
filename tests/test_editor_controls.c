@@ -27,6 +27,8 @@ void henka_test_editor_controls(void)
         snprintf(preset_id, sizeof(preset_id), "preset-%d", preset);
         HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_active(&controls, preset_id) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(strcmp(sandbox3d_editor_controls_get_active_profile_name(&controls), sandbox3d_editor_preset_name((sandbox3d_editor_preset)preset)) == 0);
+        sandbox3d_editor_controls_format_binding(&controls, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER, binding, sizeof(binding));
+        HENKA_TEST_ASSERT(strcmp(binding, "Left Shift, Right Shift") == 0);
     }
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_MOVE_TOOL, "M") == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_active(&controls, "preset-0-extra") == HENKA_ERROR_INVALID_ARGUMENT);
@@ -56,10 +58,13 @@ void henka_test_editor_controls(void)
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_delete_custom(&controls, "profile-secondary") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(strcmp(sandbox3d_editor_controls_get_active_profile_name(&controls), "Renamed Controls") == 0);
 
+    HENKA_TEST_ASSERT(sandbox3d_editor_controls_set_binding_text(&controls, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER, "Right Shift") == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_create(&settings) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_save(&controls, settings) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_load(&loaded, settings) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(strcmp(sandbox3d_editor_controls_get_active_profile_name(&loaded), "Renamed Controls") == 0);
+    sandbox3d_editor_controls_format_binding(&loaded, HENKA_INPUT_ACTION_FINE_ADJUSTMENT_MODIFIER, binding, sizeof(binding));
+    HENKA_TEST_ASSERT(strcmp(binding, "Right Shift") == 0);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_reset_current(&loaded) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_editor_controls_delete_custom(&loaded, id_before) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(strcmp(sandbox3d_editor_controls_get_active_profile_name(&loaded), "Henka Default") == 0);

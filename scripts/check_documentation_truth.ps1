@@ -54,6 +54,22 @@ $dedicatedServerDocs = Get-RepositoryText "docs/dedicated-server.md"
 $externalProjectDocs = Get-RepositoryText "docs/external-game-projects.md"
 $packageProvenanceDocs = Get-RepositoryText "docs/package-provenance.md"
 $securityPolicy = Get-RepositoryText "SECURITY.md"
+$complianceIndex = Get-RepositoryText "docs/compliance-and-accessibility.md"
+
+if ($readme -notmatch '\]\(docs/compliance-and-accessibility\.md\)') {
+    Add-Finding "README.md: the public compliance and accessibility status must be directly linked"
+}
+foreach ($heading in @("Governance and public records", "Accessibility status", "Distribution and compliance boundaries", "Verification and regression gates")) {
+    if ($complianceIndex -notmatch ("(?m)^## " + [regex]::Escape($heading) + "$")) {
+        Add-Finding "docs/compliance-and-accessibility.md: required public section is missing: $heading"
+    }
+}
+foreach ($link in @("../LICENSE", "../SECURITY.md", "engine-completion-matrix.md", "package-provenance.md", "ui.md", "qa/sandbox3d-manual-checklist.md")) {
+    if ($complianceIndex -notmatch ("\]\(" + [regex]::Escape($link) + "\)")) {
+        Add-Finding "docs/compliance-and-accessibility.md: required evidence link is missing: $link"
+    }
+}
+
 $realismDocs = Get-RepositoryText "docs/realism.md"
 $nextPhases = Get-RepositoryText "docs/roadmap-next-phases.md"
 $scriptCommon = Get-RepositoryText "scripts/henka_script_common.ps1"

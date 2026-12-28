@@ -728,3 +728,37 @@ The renderer's actual opaque draw policy remains authoritative for other
 objects. A focused negative control restored the old prepared fan and falsely
 occluded the notch, while the reconciled code passed. Strict C17 object
 authoring and ten independent ray/mesh/UV/sculpt/modifier/vegetation suites passed.
+
+
+### MCP transport and viewport parity
+
+MCP mode reserves an exclusive, non-inherited copy of its original protocol
+output before initialization. Runtime CRT, engine, SDL, typography and
+capture diagnostics use the process-local diagnostic stream, leaving JSON-RPC
+responses on their own checked and flushed stream through shutdown. An actual
+captured 49-object scene reproduced non-JSON diagnostic pollution in the
+previous process; isolation removed it without suppressing the diagnostics
+or changing existing authored files. Normal non-MCP output is unchanged.
+
+Normal and X-Ray hover/click now use the same transformed source-winding
+eligibility as box selection in perspective and orthographic views. X-Ray
+still bypasses occluders, but cannot choose rear-facing components. Loose-edge
+endpoints have no adjacent winding to reject, and are selectable. A mirrored,
+nonuniform source exposed the former disagreement; a focused overlapping
+layer test preserved Normal selection when the eligible surface was hidden
+and chose the eligible farther component in X-Ray. Screen-pixel-proportional
+proximity and broader clipped-polygon selection remain independent concerns.
+
+
+### Learned validation safeguards
+
+The earlier Windows Debug native-geometry test timed out after an assertion
+compared a current rig mesh against a stale pre-rate-sweep pointer. The
+failure-injection witness now captures both current runtime mesh identities
+and phases immediately before injection, preserving the same rollback
+assertions. Windows test assertions report to stderr rather than an unattended
+modal dialog. Fixed-name exclusive test-file reservations now use unique
+owned paths, so a failed character fixture cannot poison a later invocation.
+An isolated test preserved all preexisting sentinel files through concurrent
+and repeated executions. The aggregate and overlapping object-authoring
+suite share a narrow fixture resource lock.

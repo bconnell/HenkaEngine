@@ -86,19 +86,17 @@ static void sandbox3d_idle_wait(void)
 #endif
 }
 
-static bool g_sandbox3d_mcp_stdio = false;
-
-static int sandbox3d_product_printf(const char* format, ...)
+/* Protocol output is owned by this process, independently of every CRT,
+ * SDL and engine diagnostic stream. Keep stdout redirected through exit. */
+static FILE* g_sandbox3d_mcp_output = NULL;
+static void sandbox3d_mcp_close_protocol(void)
 {
-    va_list arguments;
-    int result;
-    va_start(arguments, format);
-    result = vfprintf(g_sandbox3d_mcp_stdio ? stderr : stdout, format, arguments);
-    va_end(arguments);
-    return result;
+    if (g_sandbox3d_mcp_output != NULL)
+    {
+        (void)fclose(g_sandbox3d_mcp_output);
+        g_sandbox3d_mcp_output = NULL;
+    }
 }
-
-#define printf(...) sandbox3d_product_printf(__VA_ARGS__)
 
 /* HENKA_COMMERCIAL_AUTHORING_INSPECTOR_V2
  * Modeling controls prioritize readable names, predictable hierarchy,
@@ -974,6 +972,7 @@ typedef struct sandbox3d_state
     henka_result scene_transition_terrain_dirty_query_result;
     sandbox3d_mcp_server* mcp_server;
     bool mcp_stdio;
+    bool mcp_transport_failed;
     sandbox3d_audio_runtime* audio_runtime;
     bool audio_runtime_error_reported;
     bool audio_smoke_test;
@@ -22454,7 +22453,7 @@ static bool sandbox3d_handle_workspace_input(
 
     if (henka_input_was_key_pressed(engine, HENKA_KEY_TAB))
     {
-        const int direction = henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT) ? -1 : 1;
+        const int direction = henka_input_is_shift_down(engine) ? -1 : 1;
         sandbox3d_workspace_panel_id candidate = state->workspace.model.keyboard_focus_panel;
         int attempts;
 
@@ -51303,7 +51302,15 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     }
     if (state != NULL && state->mcp_server != NULL)
     {
-        (void)sandbox3d_mcp_server_poll(state->mcp_server);
+        const henka_result transport = sandbox3d_mcp_server_poll(
+            state->mcp_server,g_sandbox3d_mcp_output);
+        if (transport != HENKA_SUCCESS)
+        {
+            state->mcp_transport_failed = true;
+            HENKA_LOG_ERROR("MCP protocol output failed: %s", henka_result_to_string(transport));
+            henka_engine_request_exit(engine);
+            return;
+        }
     }
     if (state != NULL &&
         (state->scene_transition_confirmation !=
@@ -52022,10 +52029,10 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     if (ui_visible && !transform_input_active && henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL))
     {
         const bool undo_shortcut = henka_input_was_key_pressed(engine, HENKA_KEY_Z) &&
-            !henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT);
+            !henka_input_is_shift_down(engine);
         const bool redo_shortcut = henka_input_was_key_pressed(engine, HENKA_KEY_Y) ||
             (henka_input_was_key_pressed(engine, HENKA_KEY_Z) &&
-             henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT));
+             henka_input_is_shift_down(engine));
         if (undo_shortcut)
         {
             henka_input_consume_key_press(engine, HENKA_KEY_Z);
@@ -52492,7 +52499,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
                     (float)state->frame_layout.scene_viewport.height,
                     sandbox3d_modeling_selection_operation_from_modifiers(
                         henka_input_is_key_down(engine, HENKA_KEY_LEFT_CTRL),
-                        henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT))) == HENKA_SUCCESS)
+                        henka_input_is_shift_down(engine))) == HENKA_SUCCESS)
             {
                 state->view_navigation.empty_viewport_drag_candidate = false;
                 navigation_active = true;
@@ -54025,7 +54032,16 @@ int main(int argc, char** argv)
     }
 #endif
 
-    g_sandbox3d_mcp_stdio = mcp_stdio;
+    if (mcp_stdio)
+    {
+        if (sandbox3d_mcp_stdio_isolate(&g_sandbox3d_mcp_output) != HENKA_SUCCESS ||
+            atexit(sandbox3d_mcp_close_protocol) != 0)
+        {
+            sandbox3d_mcp_close_protocol();
+            fprintf(stderr,"Unable to isolate MCP protocol stdout.\n");
+            return 1;
+        }
+    }
     memset(&state, 0, sizeof(state));
     {
         char diagnostics_value[8];
@@ -54233,5 +54249,5 @@ int main(int argc, char** argv)
     }
 
     henka_engine_destroy(engine);
-    return state.smoke_validation_failed ? 1 : 0;
+    return state.smoke_validation_failed || state.mcp_transport_failed ? 1 : 0;
 }

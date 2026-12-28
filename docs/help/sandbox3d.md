@@ -115,7 +115,7 @@ With a visible unlocked selection:
 | `Enter` / `Left Mouse` | Confirm |
 | `Escape` / `Right Mouse` | Cancel and restore original transform |
 | `Left Ctrl` | Stepped adjustment |
-| `Left Shift` | Finer movement |
+| Either `Shift` | Finer movement |
 
 Changing selection, clearing selection, hiding or locking the target, or changing tools cancels the active transform session.
 

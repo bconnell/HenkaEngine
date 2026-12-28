@@ -19,6 +19,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #include <process.h>
+#include <stdlib.h>
 #define CREATE_DIRECTORY(p) _mkdir(p)
 #define REMOVE_DIRECTORY(p) _rmdir(p)
 #define PROCESS_ID() _getpid()
@@ -525,7 +526,14 @@ static void test_native_play_animation(henka_engine* engine,const char* parent)
     assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS);
     assert(phase==0U && playing);
     assert(sandbox3d_game_authoring_play_native_clip(coordinator,ids[0],1U,HENKA_SKELETAL_CLAMP)==HENKA_SUCCESS);
-    assert(henka_scene_get_entity_mesh(play,entities[0],&runtime[0])==HENKA_SUCCESS);
+    /* Rate sweeps legitimately replace both runtime meshes. Capture their
+     * current authoritative identities immediately before failure injection,
+     * not a stale pointer from a previously destroyed pose mesh. */
+    for (size_t i=0U;i<2U;++i)
+    {
+        assert(henka_scene_get_entity_mesh(play,entities[i],&runtime[i])==HENKA_SUCCESS && runtime[i]!=rest[i]);
+        assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[i],&slot,&phase,&playing)==HENKA_SUCCESS && phase==0U);
+    }
     henka_memory_test_fail_after(0U);
     const henka_result failed=sandbox3d_game_authoring_tick_play(coordinator);
     henka_memory_test_disable_failures();
@@ -907,6 +915,11 @@ static void test_persisted_obj_make_editable(const char* root)
 
 int main(int argc,char** argv)
 {
+#ifdef _WIN32
+    /* A failed assertion must terminate the hosted gate, not wait behind an
+     * unattended Windows debug-runtime message box until CTest times out. */
+    (void)_set_error_mode(_OUT_TO_STDERR);
+#endif
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
     if (argc==3 && !strcmp(argv[1],"--check-store"))
     {

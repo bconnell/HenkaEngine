@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <henka/result.h>
 
@@ -84,8 +85,16 @@ bool sandbox3d_mcp_server_consume_bytes(
     const unsigned char* bytes,size_t byte_count,size_t* out_consumed,
     char* out_response,size_t out_response_capacity);
 
-/* Polls local stdio without blocking the engine frame.  At most one request
- * is consumed per call.  Responses are written to stdout and flushed. */
-bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server);
+/* Process-local MCP stdio isolation, before engine/SDL startup. Keep an
+ * exclusive non-inherited duplicate of the original stdout for protocol
+ * responses; redirect ordinary stdout (including CRT and platform writes)
+ * to stderr for the remaining process lifetime. Caller closes the returned
+ * stream after the engine is destroyed. No global environment is changed. */
+henka_result sandbox3d_mcp_stdio_isolate(FILE** out_protocol);
+/* Polls local stdio without blocking the engine frame. At most one request
+ * is consumed per call. Responses use the explicitly supplied isolated
+ * protocol stream and are checked and flushed before returning. */
+henka_result sandbox3d_mcp_server_poll(
+    sandbox3d_mcp_server* server, FILE* protocol_output);
 
 #endif

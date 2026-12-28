@@ -17,7 +17,7 @@ The Sandbox provides local action-based transform controls for selected visible 
 | Apply | `Enter` or `Left Mouse` |
 | Cancel and restore original transform | `Escape` or `Right Mouse` |
 | Stepped adjustment | Hold `Left Ctrl` |
-| Fine adjustment | Hold `Left Shift` |
+| Fine adjustment | Hold either `Shift` |
 
 Move the mouse after starting a transform to preview the result.
 

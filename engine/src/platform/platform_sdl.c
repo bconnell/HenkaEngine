@@ -951,6 +951,8 @@ static henka_key henka_translate_key(SDL_Keycode keycode)
             return HENKA_KEY_LEFT_ALT;
         case SDLK_LSHIFT:
             return HENKA_KEY_LEFT_SHIFT;
+        case SDLK_RSHIFT:
+            return HENKA_KEY_RIGHT_SHIFT;
         case SDLK_HOME:
             return HENKA_KEY_HOME;
         case SDLK_UP:
