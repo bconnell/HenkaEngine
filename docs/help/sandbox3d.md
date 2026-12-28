@@ -1172,3 +1172,17 @@ The bounded Prefab workflow is available through the normal editor surfaces:
 - use **Delete Instance** to remove the complete mapped instance.
 
 Apply does not silently rewrite the reusable `.hprefab` source. Instance Apply/Revert participates in the existing Game Authoring undo/redo authority. Unsupported or ambiguous provenance fails closed.
+
+### Play a saved project
+
+Run `HenkaSandbox3D.exe --play-project "C:\Games\MyProject"` from the
+package directory. Choose the directory containing the Henka project.
+The player opens the startup scene in Rendered mode. It uses a separate
+Play scene and leaves the editor closed. Move with WASD, hold the right
+mouse button to look around, press F to interact and Esc to exit.
+This is a free camera. It can pass through walls.
+
+For automated testing, `--check-project` opens the same project hidden,
+steps Play once and checks the rendered draw count and resource drops.
+It requires a visible subject in the saved view. A successful check does
+not evaluate visual quality or guarantee that every level is playable.

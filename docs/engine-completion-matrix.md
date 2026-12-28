@@ -630,3 +630,16 @@ integer rates from 4 through 1000 Hz produced 60 ticks in the same harness.
 The physics admission window bounds each update and retains remaining
 time. Strict GCC syntax passed. Actual rendered rig checks for 30, 60 and
 144 Hz, pause, invalid time and retained stall time await Windows execution.
+
+### Direct project player
+
+The sandbox executable now accepts a saved project directory with
+`--play-project`. It uses the project loader, Play clone, camera controls,
+interaction dispatch, audio runtime and fixed simulation without editor UI.
+The package test creates an aisle project, checks one rendered frame for
+draws and dropped entities, and compares file hashes before and after.
+GCC strict syntax passed. Four sanitizer callback cases used simulated
+renderer counters and tick results with a real scene camera. Success,
+zero draws, dropped entities and failed tick behaved as expected.
+Windows package execution, visual acceptance, audio hardware, collision
+controlled navigation and a distributable project export remain open.

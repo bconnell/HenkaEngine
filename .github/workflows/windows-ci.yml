@@ -184,6 +184,31 @@ jobs:
           $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaSandbox3D"
           .\scripts\install_windows_software_opengl.ps1 -SourceDirectory "$env:HENKA_CI_SOFTWARE_OPENGL_ROOT" -TargetDirectory $packageRoot
 
+      - name: Play a saved project through the packaged executable
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\scripts\henka_script_common.ps1
+          $repo = (Resolve-Path .).Path
+          $package = Get-HenkaPackageRoot -RepositoryRoot $repo -PackageName HenkaSandbox3D
+          $fixture = Join-Path (Get-HenkaBuildRoot -RepositoryRoot $repo) 'tests\Debug\henka_sandbox3d_native_scene_geometry_tests.exe'
+          $temp = New-HenkaTemporaryDirectory -RepositoryRoot $repo -Purpose 'project-player'
+          try {
+            $project = Join-Path $temp 'shop'
+            Invoke-HenkaNative -FilePath $fixture -Arguments @('--retain-aisle',$project) -WorkingDirectory $temp -TimeoutMilliseconds 15000 -Label 'Create native project'
+            function Get-ProjectSnapshot {
+              Get-ChildItem -LiteralPath $project -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
+                $_.FullName + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash
+              }
+            }
+            $before = @(Get-ProjectSnapshot)
+            Invoke-HenkaNative -FilePath (Join-Path $package 'HenkaSandbox3D.exe') -Arguments @('--check-project',$project) -WorkingDirectory $package -TimeoutMilliseconds 90000 -Label 'Rendered project playback'
+            if (!$before.Count -or (Compare-Object $before @(Get-ProjectSnapshot))) { throw 'Playback changed authored project files.' }
+          } finally {
+            Remove-Item -LiteralPath $temp -Recurse -Force
+          }
+
       - name: Verify packaged product-startup Add Cube and Game Authoring
         shell: powershell
         timeout-minutes: 12
