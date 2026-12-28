@@ -246,6 +246,14 @@ jobs:
         timeout-minutes: 5
         run: .\scripts\test_external_server_template_windows.ps1 -NoLocalProviders
 
+      - name: Verify dedicated server package provenance and isolated recovery
+        shell: powershell
+        timeout-minutes: 8
+        run: |
+          .\scripts\build_windows.ps1 -BuildTarget henka_dedicated_server -Configuration Debug
+          .\scripts\package_dedicated_server_windows.ps1 -Configuration Debug
+          .\scripts\check_packaged_dedicated_server_windows.ps1
+
       - name: Check generated output lifecycle
         shell: powershell
         run: .\scripts\check_generated_output_lifecycle_windows.ps1

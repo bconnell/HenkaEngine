@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_external_template_notice_policy.ps1")
 
 function Write-Step {
     param([string]$Message)
@@ -25,6 +26,12 @@ function Invoke-ExternalNativeDirect {
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $templateRoot = Join-Path $repoRoot "templates\external_game_minimal"
+$templateLicense = Join-Path $templateRoot 'HENKA_TEMPLATE_LICENSE.txt'
+$engineLicense = Join-Path $repoRoot 'LICENSE'
+if ((Get-FileHash -LiteralPath $templateLicense -Algorithm SHA256).Hash -ne
+    (Get-FileHash -LiteralPath $engineLicense -Algorithm SHA256).Hash) {
+    throw "Template source MIT notice differs from its engine source authority."
+}
 $templateScriptRoot = Join-Path $templateRoot "assets\scripts"
 $validationParent = Join-Path (Get-HenkaBuildRoot -RepositoryRoot $repoRoot) "tv"
 $validationRoot = Join-Path $validationParent "external_game_minimal"
@@ -128,6 +135,18 @@ $templateExe = Join-Path $validationBuild "Debug\external_game_minimal.exe"
 if (-not (Test-Path -LiteralPath $templateExe -PathType Leaf)) {
     throw "The external game template executable was not produced: $templateExe"
 }
+$noticeOutputRoot = Split-Path -Parent $templateExe
+$developmentMarkerSource = Join-Path $templateRoot 'DEVELOPMENT-ONLY.txt'
+Assert-HenkaExternalTemplateNotices -RuntimeRoot $noticeOutputRoot -EngineLicense $engineLicense -DevelopmentMarkerSource $developmentMarkerSource
+Write-Host "[pass] External consumer development notices; not a distribution package"
+$validationSourceIdentity = Get-HenkaSourceIdentity -RepoRoot $repoRoot
+Write-Host ("External consumer validation-only engine source identity: " + $validationSourceIdentity.source_identity)
+Write-Host ("External consumer validation-only executable SHA-256: " + (Get-FileHash -LiteralPath $templateExe -Algorithm SHA256).Hash.ToLowerInvariant())
+Write-Host ("External consumer engine notice SHA-256: " + (Get-FileHash -LiteralPath $engineLicense -Algorithm SHA256).Hash.ToLowerInvariant())
+
+Test-HenkaExternalTemplateNoticeControls -FixtureParent $validationRoot -EngineLicense $engineLicense -DevelopmentMarkerSource $developmentMarkerSource
+
+
 $templateRuntimeRoot = Split-Path -Parent $templateExe
 foreach ($runtimeAsset in @(
     "assets\scripts\publisher.hks",

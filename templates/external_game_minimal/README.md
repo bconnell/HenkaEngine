@@ -83,3 +83,22 @@ rig test is a generic two-joint prop, not a complete character pipeline.
   Terrain render owner; renderer-private types are not part of this template's
   contract. CMake copies the generic shader fixtures from the selected engine
   checkout beside the validation executable so the smoke is self-contained.
+
+
+## Distribution boundary
+
+This is a **development starter**, not an install/export or distribution
+packager. Keep [HENKA_TEMPLATE_LICENSE.txt](HENKA_TEMPLATE_LICENSE.txt) when
+copying the starter source into another repository. Your own game code and
+content may have separate license terms.
+
+The build places the selected engine's exact MIT notice at
+`third_party/henka-engine/LICENSE` beside the executable and a
+`DEVELOPMENT-ONLY.txt` marker. Those files do not certify the final linked
+component inventory, third-party notices, asset licenses, or binary provenance.
+Do not distribute the whole validation directory, including CI-only software
+renderers, test assets, and local user data. Create a separate game-owned
+release staging directory, verify the exact binaries, assets, dependency
+notices, rights, and platform requirements, and retain the relevant notices.
+See the engine checkout's `docs/compliance-and-accessibility.md` for the
+engine's current compliance scope and release gates.

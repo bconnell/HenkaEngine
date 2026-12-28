@@ -32961,6 +32961,7 @@ static bool sandbox3d_request_scene_transition(
 
     state->scene_transition_confirmation = transition;
     state->scene_transition_save_as_active = false;
+    henka_ui_reset_navigation_focus(state->ui);
     sandbox3d_scene_path_editor_reset(
         &state->scene_transition_save_as_editor);
     memset(&state->scene_transition_confirmation_report, 0,
@@ -33463,6 +33464,10 @@ static void sandbox3d_draw_scene_transition_modal(
     {
         const float button_width =
             (width - padding * 2.0f - gap * 2.0f) / 3.0f;
+        (void)henka_ui_label(state->ui, left + padding, top + 108.0f,
+            1.0f, "Tab / Shift+Tab: focus");
+        (void)henka_ui_label(state->ui, left + padding, top + 130.0f,
+            1.0f, "Enter: choose | Esc: cancel");
         const henka_ui_rect save_bounds = {
             left + padding, button_y, button_width, button_height};
         const henka_ui_rect discard_bounds = {
@@ -33471,11 +33476,11 @@ static void sandbox3d_draw_scene_transition_modal(
         const henka_ui_rect cancel_bounds = {
             left + padding + (button_width + gap) * 2.0f,
             button_y, button_width, button_height};
-        const bool save_clicked = henka_ui_button(
+        const bool save_clicked = henka_ui_navigation_button(
             state->ui, "scene_transition_save", save_bounds, "Save");
-        const bool discard_clicked = henka_ui_button(
+        const bool discard_clicked = henka_ui_navigation_button(
             state->ui, "scene_transition_discard", discard_bounds, "Discard");
-        const bool cancel_clicked = henka_ui_button(
+        const bool cancel_clicked = henka_ui_navigation_button(
             state->ui, "scene_transition_cancel", cancel_bounds, "Cancel");
         henka_result save_result;
 
@@ -47109,12 +47114,16 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
     sandbox3d_workspace_layout layout;
     const sandbox3d_workspace_panel* workspace_panel;
     unsigned int z_order;
+    bool scene_choice_modal;
 
     if (engine == NULL || state == NULL || state->ui == NULL)
     {
         return;
     }
 
+    scene_choice_modal = state->scene_transition_confirmation !=
+        SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE &&
+        !state->scene_transition_save_as_active;
     frame_desc.framebuffer_width = 0;
     frame_desc.framebuffer_height = 0;
     if (henka_engine_get_framebuffer_size(engine, &frame_desc.framebuffer_width, &frame_desc.framebuffer_height) != HENKA_SUCCESS)
@@ -47142,9 +47151,13 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
     frame_desc.mouse_left_pressed = henka_input_was_mouse_button_pressed(engine, HENKA_MOUSE_BUTTON_LEFT);
     frame_desc.mouse_left_released = henka_input_was_mouse_button_released(engine, HENKA_MOUSE_BUTTON_LEFT);
     frame_desc.navigation_up_pressed =
-        henka_input_was_key_pressed(engine, HENKA_KEY_UP);
+        henka_input_was_key_pressed(engine, HENKA_KEY_UP) ||
+        (scene_choice_modal && henka_input_was_key_pressed(engine, HENKA_KEY_TAB) &&
+         henka_input_is_shift_down(engine));
     frame_desc.navigation_down_pressed =
-        henka_input_was_key_pressed(engine, HENKA_KEY_DOWN);
+        henka_input_was_key_pressed(engine, HENKA_KEY_DOWN) ||
+        (scene_choice_modal && henka_input_was_key_pressed(engine, HENKA_KEY_TAB) &&
+         !henka_input_is_shift_down(engine));
     frame_desc.navigation_left_pressed =
         henka_input_was_key_pressed(engine, HENKA_KEY_LEFT);
     frame_desc.navigation_right_pressed =
@@ -47159,6 +47172,11 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
     if (henka_ui_begin_frame(state->ui, &frame_desc) != HENKA_SUCCESS)
     {
         return;
+    }
+
+    if (scene_choice_modal)
+    {
+        henka_ui_set_navigation_wrap(state->ui, true);
     }
 
     if (sandbox3d_workspace_layout_is_valid(&state->frame_layout))
@@ -47465,6 +47483,11 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         const unsigned int navigation_mask =
             henka_ui_get_consumed_navigation_mask(state->ui);
 
+        if (scene_choice_modal &&
+            (navigation_mask & (HENKA_UI_NAVIGATION_UP | HENKA_UI_NAVIGATION_DOWN)) != 0U)
+        {
+            henka_input_consume_key_press(engine, HENKA_KEY_TAB);
+        }
         if ((navigation_mask & HENKA_UI_NAVIGATION_UP) != 0U)
         {
             henka_input_consume_key_press(engine, HENKA_KEY_UP);
@@ -51126,18 +51149,9 @@ static void sandbox3d_drain_native_skin_stroke(sandbox3d_state* state,
     sandbox3d_weight_stroke_sample sample;
     while (sandbox3d_weight_stroke_peek(&state->native_skin_stroke_queue,&sample))
     {
-        henka_ray ray;
         size_t changed=0U;
-        henka_result r=henka_camera_screen_point_to_ray(&sample.camera,
-            sample.width,sample.height,sample.point,&ray);
-        if (r==HENKA_SUCCESS)
-        {
-            /* Ray picking uses a world-space distance, not the camera's
-             * axial far-plane distance or an arbitrary fixed scene radius. */
-            r=sandbox3d_authoring_object_paint_skin_ray(object,ray,
-                FLT_MAX,&sample.brush,&changed);
-            if (r==HENKA_ERROR_UNKNOWN) r=HENKA_SUCCESS;
-        }
+        henka_result r=sandbox3d_authoring_object_paint_skin_screen_sample(object,&sample,&changed);
+        if (r==HENKA_ERROR_UNKNOWN) r=HENKA_SUCCESS;
         if (r!=HENKA_SUCCESS)
         {
             sandbox3d_finish_native_skin_stroke(state,object,true);

@@ -106,6 +106,7 @@ struct henka_ui_context
     bool navigation_left_pressed;
     bool navigation_right_pressed;
     bool navigation_enter_pressed;
+    bool navigation_wrap;
     unsigned int consumed_navigation_mask;
     henka_ui_draw_rect* draw_rects;
     size_t draw_rect_count;

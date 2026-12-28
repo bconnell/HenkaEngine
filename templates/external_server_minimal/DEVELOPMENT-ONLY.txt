@@ -1,0 +1,8 @@
+Henka external consumer development output
+
+This build directory is a local development and validation fixture, not a
+verified distribution package. The engine notice beside this file comes
+from the selected Henka source checkout; this does not establish the final
+linked component inventory, third-party notices, or rights to your assets.
+Do not distribute this directory wholesale, including user data or CI-only
+runtime libraries. Prepare and verify a separate consumer release package.

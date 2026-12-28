@@ -5510,6 +5510,43 @@ static void henka_test_sandbox3d_sculpt_preview(void)
     capture.brush=(henka_authoring_sculpt_dab){HENKA_AUTHORING_SCULPT_GRAB,
         {0,0,0},.18f,.25f,{0,0,.02f},false};
     const henka_vec2 from={110,170},to={235,170};
+    /* A selected owner may be beyond the actual camera frustum even though
+     * its source remains editable. A screen brush must not reach through
+     * near/far clipping. The raw programmatic ray API remains unbounded. */
+    const henka_camera original_camera=capture.camera;
+    henka_ray historical_ray={0};
+    henka_vec3 old_center={0};
+    capture.camera.far_plane=0.5f;
+    HENKA_TEST_ASSERT(henka_camera_screen_point_to_ray(&capture.camera,320,240,from,&historical_ray)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_sculpt_hit(object,historical_ray,FLT_MAX,&old_center)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,from,false)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!capture.live && !capture.count && !sandbox3d_authoring_object_has_preview(object));
+    capture.camera=original_camera;capture.camera.near_plane=1.5f;
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,from,false)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!capture.live && !capture.count && !sandbox3d_authoring_object_has_preview(object));
+    capture.camera=original_camera;
+    sandbox3d_projection_stroke clipped_paint={0};
+    henka_camera clipped_camera=brush;clipped_camera.far_plane=0.5f;
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&clipped_paint,object,&clipped_camera,320,240,from,from,5)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!clipped_paint.active);
+    clipped_camera=brush;clipped_camera.near_plane=1.5f;
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&clipped_paint,object,&clipped_camera,320,240,from,from,5)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!clipped_paint.active);
+    henka_camera ortho_camera=henka_camera_create_orthographic(1.0f,320.0f/240.0f,0.01f,0.5f);
+    ortho_camera.position=brush.position;
+    HENKA_TEST_ASSERT(henka_camera_look_at(&ortho_camera,(henka_vec3){.25f,.25f,0}));
+    capture.camera=ortho_camera;
+    const henka_vec2 brush_center={160,120};
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,brush_center,brush_center,false)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!capture.live && !capture.count && !sandbox3d_authoring_object_has_preview(object));
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&clipped_paint,object,&ortho_camera,320,240,brush_center,brush_center,5)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!clipped_paint.active);
+    ortho_camera.far_plane=100.0f;ortho_camera.near_plane=1.5f;capture.camera=ortho_camera;
+    HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,brush_center,brush_center,false)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!capture.live && !capture.count && !sandbox3d_authoring_object_has_preview(object));
+    HENKA_TEST_ASSERT(sandbox3d_projection_segment(&clipped_paint,object,&ortho_camera,320,240,brush_center,brush_center,5)==HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(!clipped_paint.active);
+    capture.camera=original_camera;
     HENKA_TEST_ASSERT(sandbox3d_sculpt_segment(&capture,object,from,from,false)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(capture.live && capture.count==1);
     const henka_authoring_mesh* prior=sandbox3d_authoring_object_get_display_mesh(object);
@@ -5891,6 +5928,33 @@ static void henka_test_sandbox3d_rig_weight_authoring(void)
      * corner. A distant miss must not publish any new weight record. */
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_set_skin_weights(object,selected,&root_weight)==HENKA_SUCCESS);
     const henka_ray hit={(henka_vec3){center.x,center.y,center.z*3.0f},(henka_vec3){0,0,center.z>0?-1.0f:1.0f}};
+    /* Exact queued screen sample, not direct ray: a clipped owner must not
+     * add a weight or a history record. A visible sample still edits normally. */
+    sandbox3d_weight_stroke_sample sample={0};
+    sample.camera=henka_camera_create_orthographic(4.0f,320.0f/240.0f,0.1f,0.5f);
+    /* Aim a little inside the face, not precisely on its numerical corner. */
+    const henka_vec3 interior={center.x*0.98f,center.y*0.98f,center.z};
+    sample.camera.position=(henka_vec3){interior.x,interior.y,hit.origin.z};
+    HENKA_TEST_ASSERT(henka_camera_look_at(&sample.camera,interior));
+    sample.width=320;sample.height=240;sample.point=(henka_vec2){160,120};sample.brush=brush;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_begin_weight_edit(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_screen_sample(object,&sample,&changed)==HENKA_ERROR_UNKNOWN && changed==0U);
+    sample.camera.near_plane=5.0f;sample.camera.far_plane=10.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_screen_sample(object,&sample,&changed)==HENKA_ERROR_UNKNOWN && changed==0U);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS &&
+        weights.count==1U && weights.influences[0].bone==0U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_finish_weight_edit(object,false)==HENKA_SUCCESS);
+    sample.camera.near_plane=0.1f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_screen_sample(object,&sample,&changed)==HENKA_SUCCESS && changed==1U);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS);
+    float child_weight=0.0f,total_weight=0.0f;
+    for(size_t i=0;i<weights.count;++i){total_weight+=weights.influences[i].weight;if(weights.influences[i].bone==1U)child_weight=weights.influences[i].weight;}
+    HENKA_TEST_ASSERT(child_weight>0.0f && child_weight<1.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(total_weight,1.0f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo_weights(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_skin_binding_get_weights(sandbox3d_authoring_object_get_skin_binding(object),selected,&weights)==HENKA_SUCCESS &&
+        weights.count==1U && weights.influences[0].bone==0U);
+    /* The independently supplied world ray remains unaffected. */
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_ray(object,hit,10.0f,&brush,&changed)==HENKA_SUCCESS && changed==1U);
     const henka_ray miss={(henka_vec3){100,100,100},(henka_vec3){0,0,-1}};
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_paint_skin_ray(object,miss,10.0f,&brush,&changed)==HENKA_ERROR_UNKNOWN && changed==0U);

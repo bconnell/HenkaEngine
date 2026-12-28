@@ -296,6 +296,9 @@ henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_
  * replaced by the model-space hit. A miss never changes the weights. */
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed);
+/* Apply the queued camera/pixel brush sample exactly as the viewport does. */
+henka_result sandbox3d_authoring_object_paint_skin_screen_sample(sandbox3d_authoring_object* object,
+    const sandbox3d_weight_stroke_sample* sample,size_t* changed);
 henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
     henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
 bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);

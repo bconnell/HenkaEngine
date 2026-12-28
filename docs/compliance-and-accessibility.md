@@ -24,7 +24,7 @@ acceptance are independent release considerations.
 | Area | Current evidence | Open acceptance |
 | --- | --- | --- |
 | Typography and UI scale | Bundled readable font, license and integrity checks, global UI scale, layout and typography tests. | Physical high-DPI monitor and scaling review across supported display configurations. |
-| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift and right-Ctrl now support their built-in modifier behavior. Right Alt remains separately addressable without automatic Left Alt or Ctrl aliasing, preserving AltGr text input; native event and persistence regressions verify the key routes. Actual focused-panel Ctrl+M maximize/restore passed at 100% and 200% UI scale; the existing packaged gate now checks this behavior. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
+| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift and right-Ctrl now support their built-in modifier behavior. Right Alt remains separately addressable without automatic Left Alt or Ctrl aliasing, preserving AltGr text input; native event and persistence regressions verify the key routes. Actual focused-panel Ctrl+M maximize/restore passed at 100% and 200% UI scale; the existing packaged gate now checks this behavior. Dirty-scene confirmation has verified visible keyboard focus and Save/Discard/Cancel at 100% and 200% scale without an unsafe default Enter action; saved edits survive a fresh process. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
 | Visual feedback | Source topology markers and explicit state labels; narrower selection overlays and consistent winding selection have been tested. | Independent contrast, color-independent status, legibility under varied display conditions, and physical high-DPI interaction acceptance. Native screen-space picking and simulated DPI transitions are covered. |
 | Assistive technology | No complete independently verified assistive-technology result. | Screen-reader exposure, accessible names/roles/states and platform assistive-technology integration. |
 | Game-facing accessibility | The roadmap documents scalable UI, input remapping, captions, contrast and motion options. | Native product acceptance of these features in real exported games. |
@@ -49,9 +49,16 @@ undeclared, missing or altered DLLs are rejected. CI-only software OpenGL is
 excluded only through its verified pinned-source and target ownership receipt.
 Windows and serviced MSVC runtime dependencies are a separate distribution
 review. Existing local user-data preservation is not a sanitized distributable
-export; the package metadata identifies that scope. Dedicated-server notice
-coverage and other distribution surfaces remain open.
-Project-specific privacy, consumer protection, publishing, content and
+export; the package metadata identifies that scope. The dedicated server uses
+a target-specific build receipt and separate configured notice matrix, without
+client SDL/KTX notices. Its local operator settings and saves remain distinct
+from distributable files; smoke uses a separate owned save root. Portable
+policy checks have passed, and the included Windows CI now includes a bounded
+server package and isolated recovery gate. Actual Windows server package execution and
+final linked-object inventory remain open. External game and server templates
+preserve the selected engine notice without replacing project licensing, and
+mark their build output as development-only. Full distribution and asset-rights
+verification are separate. Project-specific privacy, consumer protection, publishing, content and
 advertising obligations require separate evidence before commercial use.
 An engine demonstration does not establish these obligations for a particular
 game or deployment.

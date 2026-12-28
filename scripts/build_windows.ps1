@@ -93,6 +93,17 @@ try {
             "-CMakePath", $cmake) `
         -WorkingDirectory $repoRoot `
         -Label "Record build provenance"
+    if ([string]::IsNullOrWhiteSpace($BuildTarget)) {
+        $serverArtifact = Get-HenkaBuildArtifact -BuildRoot $buildRoot -Configuration $Configuration -BuildTarget "henka_dedicated_server"
+        if ((Select-String -LiteralPath (Join-Path $buildRoot "CMakeCache.txt") -Pattern "^HENKA_BUILD_DEDICATED_SERVER:BOOL=ON$") -and
+            (Test-Path -LiteralPath $serverArtifact.Path -PathType Leaf)) {
+            Invoke-HenkaNative -FilePath "powershell.exe" -Arguments @(
+                "-NoProfile", "-File", $provenanceScript, "-RepoRoot", $repoRoot,
+                "-BuildRoot", $buildRoot, "-Configuration", $Configuration,
+                "-ExecutablePath", $serverArtifact.Path, "-ArtifactKind", "executable",
+                "-CMakePath", $cmake) -WorkingDirectory $repoRoot -Label "Record dedicated server build provenance"
+        }
+    }
 } finally {
     Exit-HenkaBuildStateLock -Lock $buildStateLock
 }

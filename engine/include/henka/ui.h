@@ -188,6 +188,10 @@ henka_result henka_ui_custom_interaction(
     henka_ui_interaction_state* out_state);
 unsigned int henka_ui_get_consumed_navigation_mask(
     const henka_ui_context* context);
+/* Reset retained keyboard focus when entering a distinct interaction scope.
+ * A modal can opt into wrapping its current frame's navigation inventory. */
+void henka_ui_reset_navigation_focus(henka_ui_context* context);
+void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap);
 size_t henka_ui_get_draw_rect_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_line_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_triangle_count(const henka_ui_context* context);
@@ -268,6 +272,9 @@ henka_result henka_ui_value_row_colored(
 henka_result henka_ui_overlay_hint(henka_ui_context* context, henka_ui_rect bounds, const char* primary_text, const char* secondary_text);
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
+/* Same pointer and drawing contract as a button, with explicit enrollment
+ * in the current keyboard navigation inventory. Enter activates only focus. */
+bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_selectable(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label, bool selected);
 /* Logical horizontal text inset consumed inside henka_ui_tab bounds.
  * Layout callers reserve this inset on both sides of measured text. */

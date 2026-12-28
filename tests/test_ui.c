@@ -443,10 +443,107 @@ static void henka_test_ui_text_field_focus_and_bounded_edits(void)
     henka_ui_destroy(ui);
 }
 
+static void henka_test_ui_navigation_button_frame(
+    henka_ui_context* ui, henka_ui_frame_desc frame,
+    bool wrap, int expected_clicked)
+{
+    const henka_ui_rect save = {20.0f, 20.0f, 110.0f, 28.0f};
+    const henka_ui_rect discard = {140.0f, 20.0f, 110.0f, 28.0f};
+    const henka_ui_rect cancel = {260.0f, 20.0f, 110.0f, 28.0f};
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    henka_ui_set_navigation_wrap(ui, wrap);
+    HENKA_TEST_ASSERT(henka_ui_navigation_button(ui, "choice_save", save, "Save") ==
+        (expected_clicked == 0));
+    HENKA_TEST_ASSERT(henka_ui_navigation_button(ui, "choice_discard", discard, "Discard") ==
+        (expected_clicked == 1));
+    HENKA_TEST_ASSERT(henka_ui_navigation_button(ui, "choice_cancel", cancel, "Cancel") ==
+        (expected_clicked == 2));
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+}
+
+static void henka_test_ui_navigation_button_contract(void)
+{
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    frame.framebuffer_width = 640;
+    frame.framebuffer_height = 480;
+    frame.mouse_position = (henka_vec2){600.0f, 440.0f};
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    henka_ui_set_visible(ui, true);
+
+    /* A fresh or reset modal has no destructive default action. */
+    frame.navigation_enter_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(henka_ui_get_consumed_navigation_mask(ui) == 0U);
+
+    /* Navigation plus Enter in one frame must not activate the old target. */
+    frame.navigation_down_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(strcmp(ui->focused_navigation_id, "choice_save") == 0);
+    frame.navigation_down_pressed = false;
+    henka_test_ui_navigation_button_frame(ui, frame, true, 0);
+    HENKA_TEST_ASSERT((henka_ui_get_consumed_navigation_mask(ui) &
+        HENKA_UI_NAVIGATION_ENTER) != 0U);
+
+    frame.navigation_up_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(strcmp(ui->focused_navigation_id, "choice_cancel") == 0);
+    frame.navigation_up_pressed = false;
+    henka_test_ui_navigation_button_frame(ui, frame, true, 2);
+
+    /* Focus is visible as a thicker outline, not merely a hue change. */
+    frame.navigation_enter_pressed = false;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!henka_ui_navigation_button(ui, "choice_cancel",
+        (henka_ui_rect){260.0f, 20.0f, 110.0f, 28.0f}, "Cancel"));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_rects[1U].bounds.height, 2.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+
+    frame.navigation_down_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(strcmp(ui->focused_navigation_id, "choice_save") == 0);
+
+    /* Existing nonmodal default navigation remains clamped at the boundary. */
+    frame.navigation_down_pressed = false;
+    frame.navigation_up_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, false, -1);
+    HENKA_TEST_ASSERT(strcmp(ui->focused_navigation_id, "choice_save") == 0);
+    frame.navigation_up_pressed = false;
+
+    /* Pointer activation and focus still share the original hit rectangle. */
+    frame.mouse_position = (henka_vec2){160.0f, 30.0f};
+    frame.mouse_left_down = frame.mouse_left_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(strcmp(ui->focused_navigation_id, "choice_discard") == 0);
+    frame.mouse_left_down = frame.mouse_left_pressed = false;
+    frame.mouse_left_released = true;
+    frame.navigation_enter_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, 1);
+    HENKA_TEST_ASSERT((henka_ui_get_consumed_navigation_mask(ui) &
+        HENKA_UI_NAVIGATION_ENTER) == 0U);
+
+    frame.mouse_left_released = false;
+    frame.mouse_position = (henka_vec2){600.0f, 440.0f};
+    henka_ui_reset_navigation_focus(ui);
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    frame.navigation_enter_pressed = false;
+    frame.navigation_down_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    HENKA_TEST_ASSERT(ui->focused_navigation_id_set);
+    frame.navigation_down_pressed = false;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!ui->focused_navigation_id_set);
+    frame.navigation_enter_pressed = true;
+    henka_test_ui_navigation_button_frame(ui, frame, true, -1);
+    henka_ui_destroy(ui);
+}
+
 void henka_test_ui(void)
 {
     henka_test_ui_theme_is_light_by_default_and_context_local();
     henka_test_ui_control_chrome_contract();
+    henka_test_ui_navigation_button_contract();
     henka_test_ui_value_row_keeps_multiline_detail_readable();
     henka_test_ui_bitmap_fallback_scale_is_resolution_independent();
     henka_test_ui_overlay_circle_primitives();

@@ -7,6 +7,7 @@ Henka Engine is the engine repository. Games built with Henka should live in sep
 ## Contents
 
 - [Repository boundary](#repository-boundary)
+- [Distribution boundary](#distribution-boundary)
 - [External game template](#external-game-template)
 - [Current public API coverage](#current-public-api-coverage)
 - [Audio validation](#audio-validation)
@@ -44,6 +45,27 @@ A game repository should own:
 - project-specific scenes and configuration.
 
 This separation keeps Henka generic and lets game projects maintain their own history, content policy, release process, and engine upgrade cadence.
+
+## Distribution boundary
+
+Both external templates are local development starters and bounded public-API
+validation consumers. Neither CMake template installs or exports a standalone
+game or server distribution. Preserve the included `HENKA_TEMPLATE_LICENSE.txt`
+when copying template source. Builds synchronize the selected engine's exact
+MIT notice at `third_party/henka-engine/LICENSE` beside the executable, together
+with `DEVELOPMENT-ONLY.txt`.
+
+The notice copy does not verify the final linked component set, dependency or
+asset license coverage, or release provenance. A consumer release must be
+prepared in separate project-owned staging, retaining the applicable engine,
+dependency and asset notices and verifying exact binaries, assets and rights.
+Do not archive development validation folders, CI-only rendering DLLs, local
+settings, operator configuration or saves as a distributable product.
+
+See [Compliance and accessibility](compliance-and-accessibility.md) for the
+engine's current compliance scope and release gates. The bundled Sandbox and
+dedicated-server package workflows do not automatically certify independent
+consumer projects.
 
 ## External game template
 

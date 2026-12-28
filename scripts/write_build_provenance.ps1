@@ -23,6 +23,7 @@ $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 . (Join-Path $PSScriptRoot "henka_package_runtime_dll_policy.ps1")
+. (Join-Path $PSScriptRoot "henka_dedicated_server_package_policy.ps1")
 
 $git = Get-HenkaGitPath
 
@@ -124,7 +125,13 @@ $manifest = [ordered]@{
     generated_utc = [DateTime]::UtcNow.ToString("o")
 }
 
-$manifestPath = Join-Path $resolvedBuildRoot "henka-build-info.json"
+$isDedicated = $relativeExe -ieq "examples/dedicated_server/$Configuration/henka_dedicated_server.exe"
+if ($isDedicated) {
+    Assert-HenkaDedicatedServerStaticRuntime -BuildRoot $resolvedBuildRoot -Configuration $Configuration -ExecutablePath $exePath
+    $manifest['dedicated_cache_sha256'] = (Get-FileHash -LiteralPath (Join-Path $resolvedBuildRoot 'CMakeCache.txt') -Algorithm SHA256).Hash
+}
+$manifestName = if ($isDedicated) { "henka-dedicated-build-info-$Configuration.json" } else { "henka-build-info.json" }
+$manifestPath = Join-Path $resolvedBuildRoot $manifestName
 $tempPath = $manifestPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
 $backupPath = $manifestPath + "." + [Guid]::NewGuid().ToString("N") + ".bak"
 try {

@@ -849,6 +849,13 @@ function Get-HenkaBuildArtifact {
             Target = if ([string]::IsNullOrWhiteSpace($target)) { "default" } else { $target }
         }
     }
+    if ($target -eq "henka_dedicated_server") {
+        return [pscustomobject]@{
+            Path = Join-Path $BuildRoot "examples\dedicated_server\$Configuration\henka_dedicated_server.exe"
+            Kind = "executable"
+            Target = $target
+        }
+    }
     if ($target -eq "henka" -or $target -eq "henka_runtime") {
         return [pscustomobject]@{
             Path = Join-Path $BuildRoot "engine\$Configuration\$target.lib"

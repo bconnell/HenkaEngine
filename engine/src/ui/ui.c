@@ -258,8 +258,13 @@ static void henka_ui_finalize_navigation(
     size_t focused_index;
     bool has_focus;
 
-    if (context == NULL || context->navigation_id_count == 0U)
+    if (context == NULL)
     {
+        return;
+    }
+    if (context->navigation_id_count == 0U)
+    {
+        henka_ui_clear_focused_navigation_id(context);
         return;
     }
 
@@ -283,9 +288,10 @@ static void henka_ui_finalize_navigation(
                 context,
                 context->navigation_ids[focused_index]);
         }
-        else if (focused_index > 0U)
+        else if (focused_index > 0U || context->navigation_wrap)
         {
-            focused_index -= 1U;
+            focused_index = focused_index > 0U
+                ? focused_index - 1U : context->navigation_id_count - 1U;
             (void)henka_ui_set_focused_navigation_id(
                 context,
                 context->navigation_ids[focused_index]);
@@ -304,9 +310,11 @@ static void henka_ui_finalize_navigation(
                 context,
                 context->navigation_ids[focused_index]);
         }
-        else if (focused_index + 1U < context->navigation_id_count)
+        else if (focused_index + 1U < context->navigation_id_count ||
+                 context->navigation_wrap)
         {
-            focused_index += 1U;
+            focused_index = focused_index + 1U < context->navigation_id_count
+                ? focused_index + 1U : 0U;
             (void)henka_ui_set_focused_navigation_id(
                 context,
                 context->navigation_ids[focused_index]);
@@ -1475,10 +1483,13 @@ static bool henka_ui_button_internal(
     henka_vec4 hover_fill,
     henka_vec4 active_fill,
     henka_vec4 accent_color,
-    bool emphasized)
+    bool emphasized,
+    bool keyboard_navigation)
 {
     bool active;
     bool clicked;
+    bool focused = false;
+    bool keyboard_clicked = false;
     bool had_active;
     bool hot;
     bool owns_active;
@@ -1499,12 +1510,27 @@ static bool henka_ui_button_internal(
     }
 
     henka_ui_capture_checkpoint(context, &checkpoint);
+    if (keyboard_navigation)
+    {
+        if (!henka_ui_register_navigation_id(context, id))
+        {
+            henka_ui_restore_checkpoint(context, &checkpoint);
+            return false;
+        }
+        focused = henka_ui_focused_navigation_id_equals(context, id);
+        keyboard_clicked = focused && context->navigation_enter_pressed &&
+            !context->navigation_up_pressed && !context->navigation_down_pressed &&
+            !context->navigation_left_pressed && !context->navigation_right_pressed &&
+            !context->mouse_left_pressed && !context->mouse_left_down &&
+            !context->mouse_left_released &&
+            (context->consumed_navigation_mask & HENKA_UI_NAVIGATION_ENTER) == 0U;
+    }
     hot = henka_ui_control_is_hot(context, bounds);
     pressed = hot && context->mouse_left_pressed;
     had_active = henka_ui_active_id_equals(context, id);
     owns_active = had_active || pressed;
     active = context->mouse_left_down && owns_active;
-    clicked = hot && context->mouse_left_released && owns_active;
+    clicked = (hot && context->mouse_left_released && owns_active) || keyboard_clicked;
 
     result = henka_ui_push_rect(
         context,
@@ -1512,7 +1538,7 @@ static bool henka_ui_button_internal(
         active ? active_fill : (hot ? hover_fill : idle_fill));
 
     border_color =
-        emphasized || hot || active
+        emphasized || hot || active || focused
             ? accent_color
             : g_ui_panel_border;
 
@@ -1521,7 +1547,7 @@ static bool henka_ui_button_internal(
         result = henka_ui_push_border(
             context,
             bounds,
-            1.0f,
+            focused ? 2.0f : 1.0f,
             border_color);
     }
 
@@ -1540,7 +1566,8 @@ static bool henka_ui_button_internal(
         return false;
     }
 
-    if (pressed && !henka_ui_set_active_id(context, id))
+    if (pressed && (!henka_ui_set_active_id(context, id) ||
+        (keyboard_navigation && !henka_ui_set_focused_navigation_id(context, id))))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
@@ -1548,6 +1575,10 @@ static bool henka_ui_button_internal(
     if (context->mouse_left_released && owns_active)
     {
         henka_ui_clear_active_id(context);
+    }
+    if (keyboard_clicked)
+    {
+        context->consumed_navigation_mask |= HENKA_UI_NAVIGATION_ENTER;
     }
     return clicked;
 }
@@ -1667,6 +1698,7 @@ henka_result henka_ui_begin_frame(
         frame_desc->navigation_right_pressed;
     context->navigation_enter_pressed =
         frame_desc->navigation_enter_pressed;
+    context->navigation_wrap = false;
     context->consumed_navigation_mask = 0U;
     if (!context->mouse_left_down && !context->mouse_left_released)
     {
@@ -1705,6 +1737,19 @@ void henka_ui_set_visible(henka_ui_context* context, bool visible)
             context->consumed_navigation_mask = 0U;
             context->wants_mouse = false;
         }
+    }
+}
+
+void henka_ui_reset_navigation_focus(henka_ui_context* context)
+{
+    henka_ui_clear_focused_navigation_id(context);
+}
+
+void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap)
+{
+    if (context != NULL && context->frame_active)
+    {
+        context->navigation_wrap = wrap;
     }
 }
 
@@ -3370,7 +3415,7 @@ bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bo
         g_ui_button_hover,
         g_ui_button_active,
         g_ui_heading_color,
-        false);
+        false, false);
 }
 
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
@@ -3384,7 +3429,21 @@ bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui
         g_ui_primary_hover,
         g_ui_primary_active,
         g_ui_heading_color,
-        true);
+        true, false);
+}
+
+bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
+{
+    return henka_ui_button_internal(
+        context,
+        id,
+        bounds,
+        label,
+        g_ui_button_fill,
+        g_ui_button_hover,
+        g_ui_button_active,
+        g_ui_heading_color,
+        false, true);
 }
 
 bool henka_ui_selectable(

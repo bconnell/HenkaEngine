@@ -70,7 +70,9 @@ Terrain storage confines paths. Normal deployments should keep storage paths rel
 
 ## Terrain storage
 
-The shipped `server.conf.example` leaves the optional `world` setting unset. The packaged smoke command therefore needs only its operator-owned `save/` directory.
+The shipped `server.conf.example` leaves the optional `world` setting unset.
+The packaged smoke command uses a separate owned temporary save root, not an
+operator's existing `save/` directory.
 
 Supply `--world PATH` or add `world=PATH` to a copied configuration when deploying a validated read-only base Terrain world.
 
@@ -134,9 +136,12 @@ Each iteration uses fresh server/client processes and an isolated save root. The
 
 ## Packaging
 
-Create the headless deployment package with:
+Build the exact dedicated target and create its package using the build
+receipt. For a previously configured server-only build, pass that same
+project-owned root to both commands using `-BuildRoot`.
 
 ```powershell
+.\scripts\build_windows.ps1 -BuildTarget henka_dedicated_server -Configuration Release
 .\scripts\package_dedicated_server_windows.ps1 -Configuration Release
 ```
 
@@ -152,8 +157,17 @@ It contains:
 - the dedicated executable;
 - sample configuration;
 - server documentation;
-- provenance marker;
-- operator-owned `save/` directory.
+- target-specific executable and source provenance marker;
+- root and configured runtime provider notices with a verified hash manifest;
+- operator-owned `save/` directory and any preserved local `.conf` files.
+
+A local package refresh preserves operator configurations and saves, unless
+the operator explicitly selects the existing save reset option. A differing
+prior sample configuration is retained without overwriting user changes.
+Do not redistribute a package containing operator-specific data. The current
+server target declares no app-local DLLs; the gate rejects unexpected ones.
+This is not an independently measured final-link inventory or Windows CRT
+redistribution determination.
 
 Run the package validation afterward:
 

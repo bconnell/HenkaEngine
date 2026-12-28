@@ -4862,9 +4862,9 @@ static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring
         fabsf(transform.scale.x)<0.000001f || fabsf(transform.scale.y)<0.000001f ||
         fabsf(transform.scale.z)<0.000001f)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    uint32_t face;
-    float distance;
-    henka_vec2 hit_uv;
+    uint32_t face=HENKA_AUTHORING_INVALID_ID;
+    float distance=0.0f;
+    henka_vec2 hit_uv={0};
     const henka_result r=sandbox3d_authoring_object_find_face_component(
         object->preview_active ? object->preview_mesh : object->mesh, ray, transform, maximum_distance, &face, &distance, uv ? &hit_uv : NULL, false, NULL);
     if (r!=HENKA_SUCCESS) return r;
@@ -4990,9 +4990,11 @@ henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
     {
         const henka_vec2 point=sandbox3d_segment_point(start,end,i,steps);
         henka_ray ray={0};
-        henka_result r=henka_camera_screen_point_to_ray(camera,width,height,point,&ray);
+        /* A screen brush can only address the rendered camera segment. */
+        float maximum_distance=0.0f;
+        henka_result r=henka_camera_screen_pick_segment(camera,width,height,point,&ray,&maximum_distance);
         if (r!=HENKA_SUCCESS) return r;
-        r=sandbox3d_projection_sample(stroke,object,ray,FLT_MAX,ink);
+        r=sandbox3d_projection_sample(stroke,object,ray,maximum_distance,ink);
         if (r==HENKA_ERROR_UNKNOWN && stroke->active) continue;
         if (r!=HENKA_SUCCESS) return r;
     }
@@ -5018,8 +5020,9 @@ henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
         const henka_vec2 pixel=sandbox3d_segment_point(start,end,i,steps);
         henka_ray ray={0};
         henka_vec3 center={0};
-        r=henka_camera_screen_point_to_ray(&stroke->camera,width,height,pixel,&ray);
-        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_sculpt_hit(object,ray,FLT_MAX,&center);
+        float maximum_distance=0.0f;
+        r=henka_camera_screen_pick_segment(&stroke->camera,width,height,pixel,&ray,&maximum_distance);
+        if (r==HENKA_SUCCESS) r=sandbox3d_authoring_object_sculpt_hit(object,ray,maximum_distance,&center);
         if (r==HENKA_SUCCESS) r=sandbox3d_sculpt_sample(stroke,center,final && i==steps);
         if (r!=HENKA_SUCCESS) break;
     }
@@ -5073,6 +5076,18 @@ henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_objec
     const henka_result result=sandbox3d_authoring_object_surface_point(object,ray,maximum_distance,&dab.center);
     if (result!=HENKA_SUCCESS) return result;
     return sandbox3d_authoring_object_paint_skin(object,&dab,changed);
+}
+
+henka_result sandbox3d_authoring_object_paint_skin_screen_sample(sandbox3d_authoring_object* object,
+    const sandbox3d_weight_stroke_sample* sample,size_t* changed)
+{
+    if(changed)*changed=0U;
+    if(!object||!sample)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_ray ray={0};
+    float maximum_distance=0.0f;
+    const henka_result r=henka_camera_screen_pick_segment(&sample->camera,sample->width,sample->height,
+        sample->point,&ray,&maximum_distance);
+    return r==HENKA_SUCCESS ? sandbox3d_authoring_object_paint_skin_ray(object,ray,maximum_distance,&sample->brush,changed) : r;
 }
 
 henka_result sandbox3d_authoring_object_find_face_surface_distance(

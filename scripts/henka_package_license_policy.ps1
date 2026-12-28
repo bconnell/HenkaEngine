@@ -1,23 +1,30 @@
 function Get-HenkaPackageEnabledLicenseProviders {
-    param([hashtable]$Cache)
+    param([hashtable]$Cache,[ValidateSet("Sandbox","DedicatedServer")][string]$Target="Sandbox")
     foreach ($option in @('HENKA_BUILD_CLIENT','HENKA_ENABLE_NETWORK','HENKA_ENABLE_LUA','HENKA_ENABLE_KTX2_TRANSCODER')) {
         if (-not $cache.ContainsKey($option) -or $cache[$option] -notmatch '^(ON|OFF)$') { throw "Unproven runtime feature: $option" }
     }
-    if ($cache['HENKA_BUILD_CLIENT'] -ne 'ON') { throw 'Sandbox package requires a client build' }
-    $providers = @('SDL3','MINIAUDIO','STB')
+    $providers = @('MINIAUDIO','STB')
+    if ($Target -eq 'Sandbox') {
+        if ($cache['HENKA_BUILD_CLIENT'] -ne 'ON') { throw 'Sandbox package requires a client build' }
+        $providers = @('SDL3') + $providers
+    } else {
+        if (-not $cache.ContainsKey('HENKA_BUILD_DEDICATED_SERVER') -or $cache['HENKA_BUILD_DEDICATED_SERVER'] -ne 'ON') {
+            throw 'Dedicated server package requires a configured server target'
+        }
+    }
     if ($cache['HENKA_ENABLE_NETWORK'] -eq 'ON') { $providers += 'ENET' }
     if ($cache['HENKA_ENABLE_LUA'] -eq 'ON') { $providers += 'LUA' }
-    if ($cache['HENKA_ENABLE_KTX2_TRANSCODER'] -eq 'ON') { $providers = @('KTXSOFTWARE') + $providers }
+    if ($Target -eq 'Sandbox' -and $cache['HENKA_ENABLE_KTX2_TRANSCODER'] -eq 'ON') { $providers = @('KTXSOFTWARE') + $providers }
     return $providers
 }
 
 function Get-HenkaPackageLicensePlan {
-    param([string]$RepositoryRoot, [string]$BuildRoot)
+    param([string]$RepositoryRoot, [string]$BuildRoot,[ValidateSet("Sandbox","DedicatedServer")][string]$Target="Sandbox")
     $cache = @{}
     foreach ($line in Get-Content -LiteralPath (Join-Path $BuildRoot 'CMakeCache.txt')) {
         if ($line -match '^([^#/][^:]*):[^=]+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
     }
-    $providers = @(Get-HenkaPackageEnabledLicenseProviders -Cache $cache)
+    $providers = @(Get-HenkaPackageEnabledLicenseProviders -Cache $cache -Target $Target)
     $definitions = Get-HenkaCMakeFetchContentDefinitions
     $pins = Get-HenkaCMakeFetchContentPins -PinSourceRoot $RepositoryRoot
     $plan = @([pscustomobject]@{Provider='Henka'; Revision='repository-source'; Source=(Join-Path $RepositoryRoot 'LICENSE'); Relative='LICENSE'})
@@ -76,7 +83,7 @@ function Copy-HenkaPackageLicensePlan {
 }
 
 function Test-HenkaPackageLicenseManifest {
-    param([string]$PackageRoot,[string]$ExpectedHash,[string]$ProviderPins)
+    param([string]$PackageRoot,[string]$ExpectedHash,[string]$ProviderPins,[ValidateSet("Sandbox","DedicatedServer")][string]$Target="Sandbox")
     try {
         $providers = @{}
         foreach ($entry in @($ProviderPins -split ', ')) {
@@ -85,7 +92,10 @@ function Test-HenkaPackageLicenseManifest {
             if ($providers.ContainsKey($provider) -or (($provider -eq 'Henka') -ne ($revision -eq 'repository-source'))) { return $false }
             $providers[$provider] = $true
         }
-        foreach ($required in @('Henka','SDL3','MINIAUDIO','STB')) {
+        $requiredProviders = @('Henka','MINIAUDIO','STB')
+        if ($Target -eq 'Sandbox') { $requiredProviders += 'SDL3' }
+        elseif ($providers.ContainsKey('SDL3') -or $providers.ContainsKey('KTXSOFTWARE')) { return $false }
+        foreach ($required in $requiredProviders) {
             if (-not $providers.ContainsKey($required)) { return $false }
         }
         $manifest = Join-Path $PackageRoot 'LICENSES.sha256'
@@ -102,10 +112,12 @@ function Test-HenkaPackageLicenseManifest {
             Assert-NoReparsePoints -Path $path -Description 'License package verification'
             if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { return $false }
         }
-        $requiredNotices = @('LICENSE','licenses/SDL3/LICENSE.txt','licenses/SDL3/src/hidapi/LICENSE.txt',
-            'licenses/SDL3/src/hidapi/LICENSE-bsd.txt','licenses/SDL3/src/hidapi/LICENSE-gpl3.txt',
-            'licenses/SDL3/src/hidapi/LICENSE-orig.txt','licenses/SDL3/src/video/yuv2rgb/LICENSE',
-            'licenses/MINIAUDIO/LICENSE','licenses/STB/LICENSE')
+        $requiredNotices = @('LICENSE','licenses/MINIAUDIO/LICENSE','licenses/STB/LICENSE')
+        if ($Target -eq 'Sandbox') {
+            $requiredNotices += @('licenses/SDL3/LICENSE.txt','licenses/SDL3/src/hidapi/LICENSE.txt',
+                'licenses/SDL3/src/hidapi/LICENSE-bsd.txt','licenses/SDL3/src/hidapi/LICENSE-gpl3.txt',
+                'licenses/SDL3/src/hidapi/LICENSE-orig.txt','licenses/SDL3/src/video/yuv2rgb/LICENSE')
+        }
         if ($providers.ContainsKey('ENET')) { $requiredNotices += 'licenses/ENET/LICENSE' }
         if ($providers.ContainsKey('LUA')) { $requiredNotices += 'licenses/LUA/lua.h' }
         if ($providers.ContainsKey('KTXSOFTWARE')) {

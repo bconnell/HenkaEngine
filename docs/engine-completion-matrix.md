@@ -806,3 +806,45 @@ an already active modal transform, Escape restoration and captured-camera
 input remained intact in independent negative controls. The packaged
 typography lane checks the exact header expansion and restoration without
 an additional renderer launch.
+
+
+### Screen brush bounds and keyboard-safe dirty-scene decisions
+
+Screen-space sculpt, projection-paint and queued skin-weight routing now
+use the same camera near-to-far segment as selection rather than an
+effectively unbounded ray.
+A real orthographic viewport stroke previously produced an identical preview
+on visible and far-clipped geometry. The clipped stroke now leaves both
+source and displayed geometry unchanged, while the visible stroke produces
+an editable preview and retains the source until Apply. Native actual
+Cancel, repeated stroke, Apply, Undo and Redo retained exact expected
+positions and topology; a saved native authoring generation was reloaded
+and published through real scene Save, then reopened in a fresh application
+with the edited positions and material topology intact. Native controls
+cover both perspective and orthographic clipping and preserve existing
+brush history and raw programmatic-ray contracts. A real two-bone native
+fixture also reproduced a clipped queued sample altering weights; near and
+far clipped samples now preserve weights, while a visible sample produces
+a normalized blend and undo restores the previous binding.
+
+The dirty-scene Save/Discard/Cancel dialog formerly required a pointer for
+all three actions apart from Escape. Its opt-in navigation buttons now use
+the existing UI action/focus path. Enter without a focused option remains
+inert. Actual native scene editing and keyboard Cancel retained the dirty
+mesh and source files; keyboard Discard reloaded the original topology;
+keyboard Save published a new generation; real in-process reload and an
+independent fresh process both restored the edit while preserving original
+HAMS bytes. Actual 100% and 200% UI scale flows passed and the visible focus
+border was measured in native capture. The existing packaged authoring
+test checks keyboard Cancel and Discard. Broader keyboard-only and physical
+assistive technology acceptance remain open.
+
+
+A representative real two-face Retriangulate workflow passed additive viewport
+selection, preview, Cancel, repeated preview, Apply, Undo, Redo, scene Save
+and fresh reopening. A separate native read of original and saved HAMS
+confirmed all six vertex identities/positions, all four face identities and
+material/smoothing records, and the two neighboring faces' ordered vertices,
+edges and corner UVs remained intact; only the selected diagonal changed.
+This is selected-region acceptance on the tested fixture, not generalized
+automatic retopology completion.

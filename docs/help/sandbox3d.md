@@ -600,7 +600,7 @@ Current fields include:
 
 ### New Scene
 
-In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document, Terrain, or project startup-scene selection has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If all three are clean, the new scene opens immediately. Cancel retains the current scene and edits. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
+In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document, Terrain, or project startup-scene selection has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If all three are clean, the new scene opens immediately. Cancel retains the current scene and edits. In this prompt, Tab and Shift+Tab (or Down and Up) move visible focus through Save, Discard, and Cancel; Enter activates the focused choice, and Escape cancels. No choice is preselected for Enter when the prompt opens or reopens. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
 
 The new scene has no saved path. Save and Reload fail closed until a path exists; use **Save As** to choose a project-relative scene path. A successful Save As writes the new `.hscene` file and selects it as the project's startup scene.
 
