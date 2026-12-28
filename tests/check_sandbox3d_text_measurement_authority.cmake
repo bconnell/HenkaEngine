@@ -97,12 +97,29 @@ if(source_guard_start LESS 0 OR source_helpers_start LESS source_guard_start OR
 endif()
 
 file(READ "${UI_TEXT_LAYOUT_SOURCE}" ui_text_layout_source)
-string(REGEX MATCHALL "henka_ui_text_decode_utf8[ \t\r\n]*\\(" utf8_decoder_references "${ui_text_layout_source}")
+# The shared wrapper may ask the canonical decoder for byte boundaries only.
+# Permit the exact segmentation helper, not a second glyph-metrics traversal.
+# Its callers still measure candidate widths through the active-font API.
+set(wrap_boundary_helper [=[static size_t henka_ui_wrap_next_boundary(const char* text, size_t offset, size_t length)
+{
+    const henka_ui_utf8_decoded decoded = henka_ui_text_decode_utf8((const uint8_t*)text + offset, length - offset);
+    return offset + decoded.byte_count;
+}]=])
+string(FIND "${ui_text_layout_source}" "${wrap_boundary_helper}" wrap_boundary_position)
+if(wrap_boundary_position LESS 0)
+    message(FATAL_ERROR "Shared wrapping must delegate Unicode segmentation to the canonical byte-boundary helper")
+endif()
+string(LENGTH "${wrap_boundary_helper}" wrap_boundary_length)
+math(EXPR wrap_boundary_end "${wrap_boundary_position} + ${wrap_boundary_length}")
+string(SUBSTRING "${ui_text_layout_source}" 0 ${wrap_boundary_position} ui_text_layout_before_boundary)
+string(SUBSTRING "${ui_text_layout_source}" ${wrap_boundary_end} -1 ui_text_layout_after_boundary)
+set(ui_text_layout_metrics_source "${ui_text_layout_before_boundary}${ui_text_layout_after_boundary}")
+string(REGEX MATCHALL "henka_ui_text_decode_utf8[ \t\r\n]*\\(" utf8_decoder_references "${ui_text_layout_metrics_source}")
 list(LENGTH utf8_decoder_references utf8_decoder_reference_count)
 if(NOT utf8_decoder_reference_count EQUAL 2)
     message(FATAL_ERROR
         "UI measurement and glyph placement must share one UTF-8/font-metrics traversal; "
-        "expected one decoder declaration plus one traversal, found ${utf8_decoder_reference_count} references")
+        "expected one decoder declaration plus one metrics traversal outside shared segmentation, found ${utf8_decoder_reference_count} references")
 endif()
 
 if(violations)

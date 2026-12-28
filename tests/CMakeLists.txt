@@ -336,6 +336,11 @@ henka_enable_project_warnings(henka_script_host_tests)
 
 add_test(NAME henka_script_host_tests COMMAND henka_script_host_tests)
 
+add_executable(henka_dialogue_asset_tests test_dialogue_asset.c)
+target_link_libraries(henka_dialogue_asset_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_dialogue_asset_tests)
+add_test(NAME henka_dialogue_asset_tests COMMAND henka_dialogue_asset_tests)
+
 add_executable(henka_dialogue_tests test_dialogue.c)
 target_link_libraries(henka_dialogue_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_dialogue_tests)
@@ -1456,6 +1461,12 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_dialogue_ui_tests test_dialogue_ui.c)
+target_link_libraries(henka_dialogue_ui_tests PRIVATE henka)
+henka_enable_project_warnings(henka_dialogue_ui_tests)
+add_test(NAME henka_dialogue_ui_tests COMMAND henka_dialogue_ui_tests)
+set_tests_properties(henka_dialogue_ui_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 add_executable(henka_tests
     ../examples/sandbox3d/editor_automation_frame_capture.c
     ../examples/sandbox3d/editor_controls.c

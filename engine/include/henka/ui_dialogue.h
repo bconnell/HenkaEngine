@@ -1,0 +1,49 @@
+#ifndef HENKA_UI_DIALOGUE_H
+#define HENKA_UI_DIALOGUE_H
+
+#include <henka/dialogue.h>
+#include <henka/ui.h>
+
+/* Presentation-only navigation state. Zero-initialize before first use.
+ * The dialogue remains the only authority for active node, choices and
+ * revisions. Reset before replacing/destroying a bound dialogue instance. */
+typedef struct henka_ui_dialogue
+{
+    const henka_dialogue* owner;
+    uint64_t revision;
+    uint64_t scope_epoch;
+    size_t first_item;
+    henka_ui_rect layout_bounds;
+    const void* layout_font_profile;
+    float layout_output_scale;
+    uint16_t layout_app_scale;
+    bool active;
+    bool layout_ready;
+} henka_ui_dialogue;
+
+/* The host checks this BEFORE gameplay input dispatch, even if the widget
+ * cannot be drawn. While true, suppress underlying gameplay/UI activation,
+ * route Escape to cancel_pressed, and draw this widget as the exclusive
+ * pointer and keyboard navigation scope. Do not enroll background controls.
+ * Use a dedicated UI context if other windows need their own focus. */
+bool henka_ui_dialogue_captures_input(const henka_dialogue* dialogue);
+
+void henka_ui_dialogue_reset(henka_ui_dialogue* widget, henka_ui_context* context);
+
+/* Render a measured, paged dialogue inside logical bounds. Back/More are
+ * presentation-only; Cancel/Escape explicitly cancel the runtime dialogue.
+ * Each successful choice or cancel returns exactly one runtime event.
+ * No transition is made on a render/layout failure or a stale press/release.
+ * Input/output match the shared UI renderer text bound; an oversized item or
+ * unusably small viewport returns an explicit error instead of clipping it.
+ * Escape works even when layout fails. Host retains game capture until the
+ * authoritative runtime view is no longer ACTIVE. */
+henka_result henka_ui_dialogue_draw(
+    henka_ui_context* context,
+    henka_ui_dialogue* widget,
+    henka_dialogue* dialogue,
+    henka_ui_rect bounds,
+    bool cancel_pressed,
+    henka_dialogue_event* out_event);
+
+#endif

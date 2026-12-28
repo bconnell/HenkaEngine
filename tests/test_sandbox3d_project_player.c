@@ -114,7 +114,7 @@ static void test_saved_controller_player(void)
         object.source.primitive_dimensions=(henka_vec3){1,2,1};
         if (i<2U)
         {
-            object.transform.position=(henka_vec3){0,2,i==0U?0:8};
+            object.transform.position=(henka_vec3){0,2,i==0U?0.0f:8.0f};
             object.character_controller.enabled=true;
             object.character_controller.radius=0.45f;
             object.character_controller.half_height=0.5f;

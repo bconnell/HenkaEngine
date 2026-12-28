@@ -56,13 +56,19 @@ The runtime does not perform game consequences, queue audio, send network
 messages or read/write any files. An adapter may use returned events to update
 the game's existing script/campaign state, drive an authored audio cue, or
 select a later graph. Authoring data is supplied by the game; this API does not
-introduce a separate dialogue asset format or persistent state store.
+introduce its own persistence state. The separate [authored dialogue asset](dialogue-asset-format.md) stores only immutable graph definitions, not runtime cursors.
 
-Launching conversation from an authored interaction, authoring/serialization,
-actual runtime dialogue widgets, input focus/gameplay suppression, subtitle and
-audio integration, save/reopen of campaign consequences, and level transitions
-are separate integration gates. This foundation is not a finished dialogue
-authoring editor, gameplay chapter or visual acceptance claim.
+The shared native UI widget in `henka/ui_dialogue.h` displays measured, paged
+choices with keyboard and pointer input, explicit cancellation, and revision
+checks. It returns runtime events rather than storing campaign consequences.
+The game host must consult its capture predicate before dispatching underlying
+gameplay and present it as an exclusive navigation scope, including when layout
+fails.
+
+Launching conversation from an authored interaction, editor asset authoring,
+game-host input routing, subtitle/audio integration, save/reopen of campaign
+consequences, and level transitions remain separate integration gates. This
+foundation is not a finished dialogue authoring editor or gameplay chapter.
 
 ## Validation
 
@@ -71,3 +77,6 @@ authored order, deterministic start/choose/end/cancel/reentry, stale views,
 unreachable and trapped nodes, ownership of copied data, and allocation fault
 recovery. It also verifies transitions are allocation-free. The tests are
 registered with CTest and run against the shared native runtime.
+
+`henka_dialogue_ui_tests` covers measured layout, pagination, focus, stable
+choice identification, stale input, cancellation and failure containment.

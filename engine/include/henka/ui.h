@@ -209,6 +209,17 @@ henka_result henka_ui_measure_text_for_context(
     float scale,
     int* out_width,
     int* out_height);
+/* Measured UTF-8 wrapping, shared by editor and game interfaces. Explicit
+ * newlines are preserved; ordinary whitespace separates words. The same
+ * renderer text limit applies to both input and complete wrapped output.
+ * On failure out_line_count is zero and out_text must not be consumed. */
+henka_result henka_ui_wrap_text(
+    const henka_ui_context* context,
+    const char* text,
+    float maximum_width,
+    char* out_text,
+    size_t out_capacity,
+    size_t* out_line_count);
 /* Return the exact logical x position of a UTF-8 byte boundary in a single
  * line, including kerning before the glyph at that boundary. This is the
  * shared position authority for caret, hit testing, and segmented drawing. */
