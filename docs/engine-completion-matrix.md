@@ -1206,3 +1206,21 @@ The normal build also passed exact endpoint and adjacent shorter segment
 checks. Four shop bounds probes still pass. The broader local scene
 suite stopped at managed prefab shader setup because the isolated engine
 adapter has no asset manager. Full graphics and Windows tests remain open.
+
+### Dense ordered stroke evaluation
+
+Parent fc2bbfa8d5193dd9cb10995f4ac3397abeaf4331, tree
+e4d252f23d0914385e36782939cd401c2de6c0e9. An explicit 16 dab stroke
+failed after regional retopology of 49,152 faces. A 64 dab path on
+12,288 faces also returned a limit before validating its invalid final
+radius. Offline transactions now validate the supplied array and retain
+one private candidate independent of path length. The interactive frame
+budget still applies. Dense interactive scheduling remains open.
+
+Strict GCC ASan and UBSan sculpt and modifier suites passed, including
+exact position parity against eight shorter strokes for all 6,146
+vertices. LeakSanitizer could not run under the cloud tracer. A separate
+optimized 49,152 face run measured 407.099 ms CPU for 4,096 flips and
+288.268 ms for 16 dabs affecting 2,465 vertices. These are single CPU
+observations, not viewport latency. Windows and rendered acceptance
+remain open.

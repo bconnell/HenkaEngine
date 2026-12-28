@@ -874,6 +874,38 @@ static bool test_modeling_workload(unsigned levels)
     const clock_t end=clock();
     CHECK(report.applied_dabs==8 && check_surface(out,vertices,edges,faces,0));
     if (levels) CHECK(report.changed_vertices>0);
+    if (levels==5)
+    {
+        /* A single offline stroke may span multiple interactive frames. */
+        henka_authoring_mesh* reference=NULL;
+        CHECK(henka_authoring_mesh_clone(out,&reference)==HENKA_SUCCESS);
+        henka_authoring_sculpt_dab path[64];
+        for (size_t i=0;i<64;++i)
+        {
+            path[i]=dabs[i%8];
+            path[i].direction.z=0.0001f;
+        }
+        henka_authoring_sculpt_report long_report={0};
+        path[63].radius=NAN;
+        CHECK(henka_authoring_mesh_sculpt_stroke(out,path,64,&long_report)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(!long_report.applied_dabs && !long_report.changed_vertices);
+        path[63].radius=dabs[7].radius;
+        CHECK(henka_authoring_mesh_sculpt_stroke(out,path,64,&long_report)==HENKA_SUCCESS);
+        CHECK(long_report.applied_dabs==64 && long_report.changed_vertices>0);
+        for (size_t i=0;i<64;i+=8)
+            CHECK(henka_authoring_mesh_sculpt_stroke(reference,path+i,8,NULL)==HENKA_SUCCESS);
+        for (size_t i=0;i<vertices;++i)
+        {
+            henka_authoring_vertex_id id;
+            CHECK(henka_authoring_mesh_get_vertex_id_at(reference,i,&id)==HENKA_SUCCESS);
+            const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(out,id);
+            const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(reference,id);
+            CHECK(a && b && a->position.x==b->position.x &&
+                a->position.y==b->position.y && a->position.z==b->position.z);
+        }
+        CHECK(check_surface(out,vertices,edges,faces,0));
+        henka_authoring_mesh_destroy(reference);
+    }
     CHECK(begin!=(clock_t)-1 && evaluated>=begin && start>=evaluated && end>=start);
     printf("HENKA_MODEL_SAMPLE faces=%zu vertices=%zu flips=%zu changed=%zu retopo_ms=%.3f sculpt_ms=%.3f\n",
         faces,vertices,flips,report.changed_vertices,1000.0*(double)(evaluated-begin)/CLOCKS_PER_SEC,
