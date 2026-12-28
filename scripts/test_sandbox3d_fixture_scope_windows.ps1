@@ -136,6 +136,54 @@ if ($windowsCiWorkflowText -notmatch '(?m)check_packaged_sandbox3d_windows\.ps1\
     throw "Hosted Windows validation must execute the packaged clean-default startup gate independently of the gallery workflow."
 }
 
+# Both existing editor processes have independent deadlines in CI. The
+# default direct invocation must still run both; splitting cannot skip either.
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $genericModelingScriptPath, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "Visible modeling script parser errors: $errors" }
+$last = $ast.EndBlock.Statements[-1]
+if ($last -isnot [System.Management.Automation.Language.IfStatementAst]) {
+    throw "Missing modeling dispatch guard."
+}
+$dispatch = $last.Clauses[0].Item1.Extent.Text
+$evaluate = [scriptblock]::Create($dispatch)
+foreach ($case in @(
+    @{ Focused = $false; Baseline = $false; Expected = $true },
+    @{ Focused = $true; Baseline = $false; Expected = $false },
+    @{ Focused = $false; Baseline = $true; Expected = $false }
+)) {
+    $FocusedModeling = $case.Focused
+    $BaselineOnly = $case.Baseline
+    if ((& $evaluate) -ne $case.Expected) { throw "Modeling process dispatch regression." }
+}
+try {
+    & $genericModelingScriptPath -FocusedModeling -BaselineOnly
+    throw "Conflicting modeling modes were not rejected."
+} catch {
+    if ($_.Exception.Message -ne "Choose either focused modeling or baseline-only mode.") { throw }
+}
+function Test-ModelingWorkflowSplit([string]$Workflow) {
+    $blocks = [regex]::Split($Workflow, '(?m)^      - name: ')
+    $baseline = @($blocks | Where-Object { $_ -match '^Verify visible native modeling baseline\r?\n' })
+    $focused = @($blocks | Where-Object { $_ -match '^Verify focused native modeling workflow\r?\n' })
+    if ($baseline.Count -ne 1 -or $focused.Count -ne 1) { return $false }
+    foreach ($block in @($baseline[0],$focused[0])) {
+        if ($block -notmatch '(?m)^        timeout-minutes: [1-9][0-9]*\r?$' -or
+            $block -match '(?m)^        (if|continue-on-error):') { return $false }
+    }
+    return $baseline[0] -match 'test_visible_native_modeling_windows\.ps1 -OutputDirectory \$output -BaselineOnly' -and
+        $focused[0] -match 'test_visible_native_modeling_windows\.ps1 -OutputDirectory \$output -FocusedModeling' -and
+        $focused[0] -match "'region-quads','region-preview','viewport-inflate','projected-ink','material-overlay','rig-reload'"
+}
+if (-not (Test-ModelingWorkflowSplit $windowsCiWorkflowText) -or
+    (Test-ModelingWorkflowSplit ($windowsCiWorkflowText.Replace('-OutputDirectory $output -FocusedModeling','-OutputDirectory $output -BaselineOnly'))) -or
+    (Test-ModelingWorkflowSplit ($windowsCiWorkflowText.Replace('        timeout-minutes: 12','        continue-on-error: true')))) {
+    throw "Independent required native modeling workflow regression."
+}
+Write-Output "[pass] Native modeling baseline and focused lanes have independent required deadlines; dispatch and negative controls passed."
+
 Write-Output "[pass] Sandbox3D residency fixtures are excluded from normal builds and generated only by the explicit stress target."
 Write-Output "[pass] Visible native modeling explicitly uses the bounded primitive gallery; quote-style parser controls passed."
 Write-Output "[pass] Hosted packaged startup retains an independent clean product-native default-scene gate."

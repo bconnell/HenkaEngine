@@ -2,11 +2,13 @@
 param(
     [string]$ExecutablePath = "",
     [string]$OutputDirectory = "",
-    [switch]$FocusedModeling
+    [switch]$FocusedModeling,
+    [switch]$BaselineOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+if ($FocusedModeling -and $BaselineOnly) { throw "Choose either focused modeling or baseline-only mode." }
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
@@ -2844,6 +2846,6 @@ Write-Output "[pass] Evidence scope: PRODUCT_NATIVE_GENERIC; the bounded --primi
 Write-Output "[pass] Runtime evidence retained: $runtimeDirectory"
 
 # Keep the baseline and the focused checks in separate product processes and user roots.
-if (!$FocusedModeling) {
+if (!$FocusedModeling -and !$BaselineOnly) {
     & $PSCommandPath -ExecutablePath $executable -OutputDirectory $outputRoot -FocusedModeling
 }
