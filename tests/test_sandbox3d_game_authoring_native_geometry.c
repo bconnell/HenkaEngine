@@ -540,8 +540,84 @@ static void test_native_play_animation(henka_engine* engine,const char* parent)
 }
 #endif
 
-int main(void)
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+static void verify_store_play(const char* project)
 {
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_engine_config config={0};
+    config.application_name="Native store Play";
+    config.window_width=640;
+    config.window_height=360;
+    config.window_start_hidden=true;
+    config.asset_base_path=".";
+    henka_engine* engine=NULL;
+    henka_scene* edit=NULL;
+    sandbox3d_game_authoring* coordinator=NULL;
+    henka_scene_document* document=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,project,"court.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object_count(document)==49U);
+    assert(sandbox3d_game_authoring_open_project_with_engine(project,engine,&edit,&coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(coordinator);
+    assert(play && play!=edit);
+    for (size_t i=0;i<henka_scene_document_get_object_count(document);++i)
+    {
+        henka_scene_document_object object;
+        henka_entity entity;
+        henka_bounds a,b;
+        assert(henka_scene_document_get_object_at(document,i,&object)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_get_entity_for_document_id(coordinator,object.id,&entity)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_local_bounds(edit,entity,&a)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_local_bounds(play,entity,&b)==HENKA_SUCCESS);
+        assert(a.center.x==b.center.x && a.center.y==b.center.y && a.center.z==b.center.z);
+        assert(a.extents.x==b.extents.x && a.extents.y==b.extents.y && a.extents.z==b.extents.z);
+    }
+    const henka_ray rays[]={{{-0.85f,0.89f,-3.1f},{-1,0,0}},{{0.8f,0.65f,-1.6f},{1,0,0}}};
+    const char* names[]={"Primer","Sales counter"};
+    for (size_t i=0;i<2;++i)
+    {
+        sandbox3d_play_interaction_target target;
+        assert(sandbox3d_game_authoring_set_play_input_context(coordinator,NULL,NULL,
+            (henka_vec3){0,1,9})==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_query_interaction(coordinator,rays[i],
+            HENKA_INVALID_SCENE_DOCUMENT_ID,&target)==HENKA_SUCCESS);
+        assert(target.result==HENKA_INTERACTION_RESULT_OUT_OF_RANGE);
+        assert(sandbox3d_game_authoring_set_play_input_context(coordinator,NULL,NULL,rays[i].origin)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_interact(coordinator,rays[i],
+            HENKA_INVALID_SCENE_DOCUMENT_ID,&target)==HENKA_SUCCESS);
+        assert(target.result==HENKA_INTERACTION_RESULT_AVAILABLE);
+        henka_scene_document_object object;
+        assert(henka_scene_document_get_object(document,target.document_id,&object)==HENKA_SUCCESS);
+        assert(strcmp(object.name,names[i])==0);
+        assert(henka_scene_set_entity_visible(play,target.runtime_entity,false)==HENKA_SUCCESS);
+        assert(henka_scene_is_entity_visible(edit,target.runtime_entity));
+    }
+    assert(sandbox3d_game_authoring_stop_play(coordinator)==HENKA_SUCCESS);
+    bool dirty=true;
+    assert(sandbox3d_game_authoring_has_unsaved_changes(coordinator,&dirty)==HENKA_SUCCESS && !dirty);
+    sandbox3d_game_authoring_destroy(coordinator);
+    henka_scene_destroy(edit);
+    henka_scene_document_destroy(document);
+    henka_engine_destroy(engine);
+    assert(henka_memory_get_allocation_count()==baseline);
+    puts("Bay Supply native Play targeting, range and isolation PASS");
+}
+#endif
+
+int main(int argc,char** argv)
+{
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    if (argc==3 && !strcmp(argv[1],"--check-store"))
+    {
+        verify_store_play(argv[2]);
+        return 0;
+    }
+#else
+    (void)argv;
+#endif
+    if (argc!=1) return 1;
     const size_t baseline=henka_memory_get_allocation_count();
     char root[96];
     unsigned int attempt=0;

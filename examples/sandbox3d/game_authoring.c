@@ -1968,41 +1968,13 @@ static henka_result sandbox3d_game_authoring_materialize_source(
             default:
                 return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        if (result == HENKA_SUCCESS)
-        {
-            result = henka_mesh_create_from_authoring_mesh(
-                engine,
-                authoring_mesh,
-                &mesh);
-        }
-        henka_authoring_mesh_destroy(authoring_mesh);
         if (result != HENKA_SUCCESS)
         {
+            henka_authoring_mesh_destroy(authoring_mesh);
             return result;
         }
-        result = henka_scene_set_entity_mesh(scene, entity, mesh);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_mesh_destroy(mesh);
-            return result;
-        }
-        result = sandbox3d_game_authoring_materialize_material(
-            assets,
-            scene,
-            entity,
-            object);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_mesh_destroy(mesh);
-            return result;
-        }
-        if (out_owned_mesh != NULL)
-        {
-            *out_owned_mesh = mesh;
-        }
-        return HENKA_SUCCESS;
     }
-    if (object->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
+    else if (object->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
     {
         char* resolved_path = NULL;
 
@@ -2027,26 +1999,30 @@ static henka_result sandbox3d_game_authoring_materialize_source(
         {
             return result;
         }
-        result = henka_mesh_create_from_authoring_mesh(
-            engine,
-            authoring_mesh,
-            &mesh);
+    }
+    if (authoring_mesh != NULL)
+    {
+        /* Project loads must establish picking bounds even when no editor
+         * authoring object will be attached, including standalone Play. */
+        henka_scene_geometry_change geometry = {0};
+        geometry.entity = entity;
+        result = henka_authoring_mesh_get_bounds(
+            authoring_mesh, &geometry.bounds.center, &geometry.bounds.extents);
+        if (result == HENKA_SUCCESS)
+        {
+            result = henka_mesh_create_from_authoring_mesh(engine, authoring_mesh, &mesh);
+        }
         henka_authoring_mesh_destroy(authoring_mesh);
         if (result != HENKA_SUCCESS)
         {
             return result;
         }
-        result = henka_scene_set_entity_mesh(scene, entity, mesh);
-        if (result != HENKA_SUCCESS)
+        result = sandbox3d_game_authoring_materialize_material(assets, scene, entity, object);
+        if (result == HENKA_SUCCESS)
         {
-            henka_mesh_destroy(mesh);
-            return result;
+            geometry.mesh = mesh;
+            result = henka_scene_set_geometry_batch(scene, &geometry, 1U);
         }
-        result = sandbox3d_game_authoring_materialize_material(
-            assets,
-            scene,
-            entity,
-            object);
         if (result != HENKA_SUCCESS)
         {
             henka_mesh_destroy(mesh);

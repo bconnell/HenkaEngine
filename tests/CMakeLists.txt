@@ -1609,6 +1609,18 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
             -CandidateIdentity market-ctest-candidate)
 
+    foreach(view IN ITEMS shop aisle checkout)
+        add_test(
+            NAME henka_sandbox3d_native_store_${view}
+            COMMAND powershell.exe -NoProfile -File
+                ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
+                -SandboxPath $<TARGET_FILE:henka_sandbox3d>
+                -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
+                -StorePlayExecutable $<TARGET_FILE:henka_sandbox3d_game_authoring_native_geometry_tests>
+                -MarketView ${view}
+                -CandidateIdentity store-${view}-ctest)
+    endforeach()
+
     add_test(
         NAME henka_sandbox3d_fixture_scope_tests
         COMMAND powershell.exe -NoProfile -File

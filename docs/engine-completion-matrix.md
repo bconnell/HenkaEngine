@@ -569,3 +569,22 @@ and Rotate confirm followed by undo and redo produced zero entity writes and
 zero outstanding tracked allocations. The Windows visible workflow now checks
 both keys against source, preview, history and world transform observations.
 That graphical gate and the MSVC repair still require a new hosted result.
+
+### Bay Supply project and interaction checks
+
+Run 52191392678 on 1468903b3232fe0c982cb2fa16bd3fc09e43a390 passed the
+Windows sanitizer job after the cone repair. That result predates Bay Supply.
+The new public project uses 49 editable sources. Three camera exports passed
+GCC ASan and UBSan scene round trips along with the original 15 object market.
+Tests verify unique saved sources, world and local shelf offsets, moving stock
+with a parent, duplicate ownership rejection and unchanged geometry files.
+The native scene transaction suite exercised 41 allocation boundaries, plus
+292 runtime definition, 308 rig, 192 rich metadata and 225 animation boundaries.
+
+The direct project loader omitted local bounds. A focused loader harness
+using stub graphics failed on the first reopened object. Publishing mesh and
+bounds together restored all 49 and resolved the primer and sales counter
+from the aisle. Windows tests exercise opening the project, interaction range,
+isolated Play, selection and face history. Exterior, aisle, checkout and edit
+captures require independent review. The fixture has no purchase logic,
+cashier behavior, player route or standalone package acceptance yet.

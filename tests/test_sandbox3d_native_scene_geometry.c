@@ -1,6 +1,7 @@
 #include "../examples/sandbox3d/native_scene_metadata.h"
 #include <henka/authoring_modeling.h>
 #include <henka/memory.h>
+#include <henka/authoring_vegetation.h>
 #include <henka/persistence.h>
 #include <henka/scene.h>
 #include <math.h>
@@ -102,7 +103,8 @@ static void rewrite_scene_version_27(const char* root,const char* relative)
 
 /* A public outdoor ceramic stall. Local child offsets keep the merchandise
  * on its display when the entire stand moves. Dimensions are in metres. */
-typedef enum market_shape { COURT_SLAB, COURT_VESSEL, COURT_CANOPY, COURT_POST, COURT_FOLIAGE } market_shape;
+typedef enum market_shape { COURT_SLAB, COURT_VESSEL, COURT_CANOPY, COURT_POST, COURT_FOLIAGE,
+    SHOP_CAB, SHOP_WHEEL, SHOP_TREE, SHOP_GROUND, SHOP_LETTERS } market_shape;
 typedef struct market_part
 {
     const char* name;
@@ -115,11 +117,72 @@ typedef struct market_part
 
 static henka_authoring_mesh* market_source(const market_part* part)
 {
-    const henka_authoring_mesh_desc desc={256,512,256,16};
+    const henka_authoring_mesh_desc desc={256,512,256,24};
     henka_authoring_mesh* mesh=NULL;
     const henka_vec3 d=part->size;
     switch (part->shape)
     {
+        case SHOP_LETTERS:
+        {
+            /* Raised gold lettering on the front face of the dark sign. */
+            static const char* rows[]={
+                "11111011100111001000001111",
+                "00100100011000101000010000",
+                "00100100011000101000001110",
+                "00100100011000101000000001",
+                "00100011100111001111011110"
+            };
+            const henka_authoring_mesh_desc lettering={520,520,130,4};
+            assert(henka_authoring_mesh_create(&lettering,&mesh)==HENKA_SUCCESS);
+            for (size_t y=0;y<5;++y)
+                for (size_t x=0;x<strlen(rows[y]);++x)
+                {
+                    if (rows[y][x]!='1') continue;
+                    henka_authoring_vertex_id corners[4];
+                    henka_authoring_face_id face;
+                    for (size_t k=0;k<4;++k)
+                    {
+                        const float u=(k==1 || k==2)?1.0f:0.0f;
+                        const float v=k>=2?1.0f:0.0f;
+                        const henka_vec3 pt={d.x*(((float)x+u)/26.0f-0.5f),
+                            d.y*((4.0f-(float)y+v)/5.0f-0.5f),d.z};
+                        assert(henka_authoring_mesh_add_vertex(mesh,pt,(henka_vec2){u,v},0,&corners[k])==HENKA_SUCCESS);
+                    }
+                    assert(henka_authoring_mesh_add_face(mesh,corners,4,0,false,&face)==HENKA_SUCCESS);
+                }
+            break;
+        }
+        case SHOP_TREE:
+        {
+            const henka_authoring_mesh_desc capacity={1024,4096,2048,8};
+            const henka_authoring_tree_desc tree={d.y,0.19f,d.x,5,8,(uint32_t)(d.y*100)};
+            assert(henka_authoring_mesh_create_tree(&capacity,&tree,&mesh)==HENKA_SUCCESS);
+            break;
+        }
+        case SHOP_CAB:
+        case SHOP_WHEEL:
+        case SHOP_GROUND:
+        {
+            if (part->shape==SHOP_GROUND)
+                assert(henka_authoring_mesh_create_grid(&desc,d.x,d.z,12,12,&mesh)==HENKA_SUCCESS);
+            else if (part->shape==SHOP_WHEEL)
+                assert(henka_authoring_mesh_create_cylinder(&desc,d.x/2,d.y,24,&mesh)==HENKA_SUCCESS);
+            else
+                assert(henka_authoring_mesh_create_box(&desc,d.x,d.y,d.z,&mesh)==HENKA_SUCCESS);
+            const size_t count=henka_authoring_mesh_get_counts(mesh).vertices;
+            for (size_t i=0;i<count;++i)
+            {
+                henka_authoring_vertex_id id;
+                assert(henka_authoring_mesh_get_vertex_id_at(mesh,i,&id)==HENKA_SUCCESS);
+                henka_vec3 v=henka_authoring_mesh_get_vertex(mesh,id)->position;
+                if (part->shape==SHOP_WHEEL) v=(henka_vec3){v.y,-v.x,v.z};
+                else if (part->shape==SHOP_GROUND)
+                    v.y=d.y*(0.55f*sinf(v.x*0.5f)+0.45f*cosf(v.z*0.7f));
+                else if (v.y>0 && v.z>0) v.z-=0.28f;
+                assert(henka_authoring_mesh_set_vertex_position(mesh,id,v)==HENKA_SUCCESS);
+            }
+            break;
+        }
         case COURT_SLAB:
             assert(henka_authoring_mesh_create_box(&desc,d.x,d.y,d.z,&mesh)==HENKA_SUCCESS);
             break;
@@ -189,9 +252,12 @@ static void market_check_offsets(henka_scene* scene,const market_part* parts,
     }
 }
 
-static void verify_market(const char* root,bool retain)
+typedef enum market_view { COURTYARD, EXTERIOR, AISLE, CHECKOUT } market_view;
+
+static void verify_market(const char* root,bool retain,market_view view)
 {
-    static const market_part parts[]={
+    const bool shop=view!=COURTYARD;
+    static const market_part pottery[]={
         {"Courtyard",-1,COURT_SLAB,{0,-0.1f,0},{12,0.2f,10},0xb4a490,NULL},
         {"West display",-1,COURT_SLAB,{-1.6f,0.42f,0},{1.2f,0.84f,3},0x634336,NULL},
         {"East display",-1,COURT_SLAB,{1.6f,0.42f,0},{1.2f,0.84f,3},0x634336,NULL},
@@ -208,18 +274,84 @@ static void verify_market(const char* root,bool retain)
         {"Pine crown",12,COURT_FOLIAGE,{0,1.65f,0},{2.5f,3.4f,2.5f},0x225d43,NULL},
         {"Entry marker",-1,COURT_SLAB,{2.8f,1,3},{1.1f,2,0.12f},0x176062,"Read market hours"}
     };
-    enum { part_count=sizeof(parts)/sizeof(parts[0]) };
+    /* Bay Supply. The entrance faces positive Z. The shelving is assembled
+     * in local metres so moving a bay also moves its stock and price rails. */
+    static const market_part hardware[]={
+        {"Polished floor",-1,COURT_SLAB,{0,-0.1f,-4},{10,0.2f,8},0xb2aaa0,NULL},
+        {"Paint bay",-1,COURT_SLAB,{-2,0.12f,-4},{1.1f,0.24f,3},0x324755,NULL},
+        {"Paint rack spine",1,COURT_SLAB,{0,0.95f,0},{0.09f,1.66f,3},0x476573,NULL},
+        {"Lower shelf",1,COURT_SLAB,{0,0.54f,0},{1.1f,0.06f,3},0xd89032,NULL},
+        {"Upper shelf",1,COURT_SLAB,{0,1.18f,0},{1.1f,0.06f,3},0xd89032,NULL},
+        {"Primer",3,COURT_POST,{0.29f,0.23f,0.9f},{0.4f,0.4f,0.4f},0xf6edcf,"Inspect primer"},
+        {"Primer lid",5,COURT_POST,{0,0.21f,0},{0.42f,0.02f,0.42f},0x547d90,NULL},
+        {"Blue enamel",3,COURT_POST,{0.29f,0.23f,0.35f},{0.4f,0.4f,0.4f},0x285199,"Inspect enamel"},
+        {"Rust paint",3,COURT_POST,{0.29f,0.23f,-0.2f},{0.4f,0.4f,0.4f},0xb64122,NULL},
+        {"Brass planter",4,COURT_VESSEL,{0.28f,0.2f,0.7f},{0.4f,0.34f,0.4f},0xc79543,"Inspect planter"},
+        {"Clay planter",4,COURT_VESSEL,{0.28f,0.2f,0},{0.4f,0.34f,0.4f},0xac5030,NULL},
+        {"Fastener bay",-1,COURT_SLAB,{2,0.12f,-4.8f},{1.1f,0.24f,3},0x324755,NULL},
+        {"Bin backing",11,COURT_SLAB,{0,0.95f,0},{0.09f,1.66f,3},0x476573,NULL},
+        {"Bin shelf",11,COURT_SLAB,{0,0.72f,0},{1.1f,0.06f,3},0xd89032,NULL},
+        {"Nails",13,COURT_SLAB,{-0.3f,0.18f,1},{0.4f,0.3f,0.6f},0xb74623,"Inspect nails"},
+        {"Screws",13,COURT_SLAB,{-0.3f,0.18f,0.28f},{0.4f,0.3f,0.6f},0xf3ba33,NULL},
+        {"Bolts",13,COURT_SLAB,{-0.3f,0.18f,-0.44f},{0.4f,0.3f,0.6f},0x426290,NULL},
+        {"Sales counter",-1,COURT_SLAB,{2.65f,0.5f,-1.6f},{2.3f,1,0.85f},0x74503a,"Check out"},
+        {"Countertop",17,COURT_SLAB,{0,0.54f,0},{2.42f,0.08f,0.97f},0xd1b27b,NULL},
+        {"Register",18,COURT_SLAB,{-0.6f,0.14f,0},{0.48f,0.2f,0.4f},0x24282a,NULL},
+        {"Till display",19,COURT_SLAB,{0,0.22f,0.14f},{0.42f,0.24f,0.05f},0x4c94a8,NULL},
+        {"West wall",-1,COURT_SLAB,{-5,1.8f,-4},{0.2f,3.6f,8},0xc2b99e,NULL},
+        {"East wall",-1,COURT_SLAB,{5,1.8f,-4},{0.2f,3.6f,8},0xc2b99e,NULL},
+        {"Rear wall",-1,COURT_SLAB,{0,1.8f,-8},{10,3.6f,0.2f},0x9a826a,NULL},
+        {"West facade",-1,COURT_SLAB,{-3,1.8f,0},{4,3.6f,0.2f},0x884732,NULL},
+        {"East facade",-1,COURT_SLAB,{3,1.8f,0},{4,3.6f,0.2f},0x884732,NULL},
+        {"Lintel",-1,COURT_SLAB,{0,3,0},{2,1.2f,0.2f},0x884732,NULL},
+        {"Roof",-1,COURT_SLAB,{0,3.7f,-4},{10.8f,0.2f,9},0x34424b,NULL},
+        {"Canopy",26,COURT_SLAB,{0,-0.55f,0.83f},{8,0.14f,1.6f},0x1c5859,NULL},
+        {"Fascia",26,COURT_SLAB,{0,0.06f,0.17f},{4,0.9f,0.12f},0x182f36,"Read tool department sign"},
+        {"Tool sign",29,SHOP_LETTERS,{0,0,0.065f},{3,0.6f,0.02f},0xfdd065,NULL},
+        {"Parking",-1,COURT_SLAB,{0,-0.1f,5.15f},{15,0.2f,10.3f},0x4c5053,NULL},
+        {"Bay line one",31,COURT_SLAB,{-4.8f,0.104f,0},{0.1f,0.008f,5.5f},0xe6dfaa,NULL},
+        {"Bay line two",31,COURT_SLAB,{-1.8f,0.104f,0},{0.1f,0.008f,5.5f},0xe6dfaa,NULL},
+        {"Service van",-1,COURT_SLAB,{-3.3f,0.76f,5.1f},{1.88f,0.62f,4.55f},0x9c422c,"Inspect service van"},
+        {"Cargo shell",34,COURT_SLAB,{0,0.87f,-0.88f},{1.85f,1.12f,2.76f},0xbc5834,NULL},
+        {"Cab",34,SHOP_CAB,{0,0.77f,1.01f},{1.76f,0.92f,1.02f},0x243541,NULL},
+        {"Cab roof",34,COURT_SLAB,{0,1.27f,0.87f},{1.86f,0.08f,0.74f},0xb55231,NULL},
+        {"Front bumper",34,COURT_SLAB,{0,-0.17f,2.32f},{1.92f,0.18f,0.12f},0x252a2c,NULL},
+        {"Left lamp",34,COURT_SLAB,{-0.67f,0.14f,2.29f},{0.37f,0.16f,0.05f},0xffeab3,NULL},
+        {"Right lamp",34,COURT_SLAB,{0.67f,0.14f,2.29f},{0.37f,0.16f,0.05f},0xffeab3,NULL},
+        {"Front left tyre",34,SHOP_WHEEL,{-0.9f,-0.4f,1.43f},{0.72f,0.24f,0.72f},0x202124,NULL},
+        {"Front right tyre",34,SHOP_WHEEL,{0.9f,-0.4f,1.43f},{0.72f,0.24f,0.72f},0x202124,NULL},
+        {"Rear left tyre",34,SHOP_WHEEL,{-0.9f,-0.4f,-1.5f},{0.72f,0.24f,0.72f},0x202124,NULL},
+        {"Rear right tyre",34,SHOP_WHEEL,{0.9f,-0.4f,-1.5f},{0.72f,0.24f,0.72f},0x202124,NULL},
+        {"Meadow",-1,SHOP_GROUND,{0,-0.22f,0},{36,0.14f,32},0x637349,NULL},
+        {"West elm",-1,SHOP_TREE,{-8,-0.22f,1},{1.9f,5.6f,0},0x355735,NULL},
+        {"East elm",-1,SHOP_TREE,{8,-0.22f,4},{2.2f,6.7f,0},0x456d39,NULL},
+        {"Hedgerow",-1,SHOP_TREE,{7,-0.22f,-5},{1.6f,4.4f,0},0x36594b,NULL}
+    };
+    const market_part* parts=shop?hardware:pottery;
+    const size_t part_count=shop?sizeof(hardware)/sizeof(*hardware):sizeof(pottery)/sizeof(*pottery);
+    enum { capacity=(sizeof(hardware)>sizeof(pottery)?sizeof(hardware):sizeof(pottery))/sizeof(market_part) };
     const size_t baseline=henka_memory_get_allocation_count();
     henka_scene_document *doc=NULL,*published=NULL,*reopened=NULL,*changed=NULL;
     henka_settings* manifest=NULL;
-    henka_authoring_mesh* meshes[part_count]={0};
-    sandbox3d_project_native_geometry sources[part_count]={0};
+    henka_authoring_mesh* meshes[capacity]={0};
+    sandbox3d_project_native_geometry sources[capacity]={0};
     assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
     assert(henka_scene_document_create(&reopened)==HENKA_SUCCESS);
-    assert(henka_scene_document_set_name(doc,"Kiln Court")==HENKA_SUCCESS);
+    assert(henka_scene_document_set_name(doc,shop?"Bay Supply":"Kiln Court")==HENKA_SUCCESS);
     henka_camera camera=henka_camera_create_perspective(1.04719755f,16.0f/9.0f,0.05f,100.0f);
-    camera.position=(henka_vec3){9,7,10};
-    assert(henka_camera_look_at(&camera,(henka_vec3){0,0.8f,0}));
+    camera.position=shop?(henka_vec3){5,3.2f,12}:(henka_vec3){9,7,10};
+    henka_vec3 target={0,0.8f,0};
+    if (view==AISLE)
+    {
+        camera.position=(henka_vec3){0,1.55f,-0.55f};
+        target=(henka_vec3){-0.5f,1.08f,-4.5f};
+    }
+    if (view==CHECKOUT)
+    {
+        camera.position=(henka_vec3){0.15f,1.6f,-2.85f};
+        target=(henka_vec3){2.65f,1.12f,-1.6f};
+    }
+    assert(henka_camera_look_at(&camera,target));
     assert(henka_scene_document_set_camera(doc,&camera)==HENKA_SUCCESS);
     assert(henka_settings_create(&manifest)==HENKA_SUCCESS);
     assert(henka_settings_set_int(manifest,"schema_version",1)==HENKA_SUCCESS);
@@ -277,10 +409,10 @@ static void verify_market(const char* root,bool retain)
     assert(henka_scene_document_content_equal(reopened,published,&same)==HENKA_SUCCESS && same);
     assert(henka_scene_document_get_object_count(reopened)==part_count);
     assert(count_native_files(root)==part_count);
-    henka_entity entities[part_count]={0};
+    henka_entity entities[capacity]={0};
     henka_scene* runtime=market_materialize(reopened,parts,sources,part_count,entities);
     market_check_offsets(runtime,parts,entities,part_count,0);
-    char* paths[part_count]={0};
+    char* paths[capacity]={0};
     for (size_t i=0;i<part_count;++i)
     {
         henka_scene_document_object o;
@@ -351,17 +483,23 @@ static void verify_market(const char* root,bool retain)
     henka_scene_document_destroy(doc);
     henka_settings_destroy(manifest);
     assert(henka_memory_get_allocation_count()==baseline);
-    puts("Kiln Court native scene round trip PASS");
+    printf("%s native scene round trip PASS (%zu objects)\n",shop?"Bay Supply":"Kiln Court",part_count);
 }
 
 int main(int argc,char** argv)
 {
     /* Test-only explicit export into a new caller-owned directory. Never
      * replace an existing project when generating the public fixture. */
-    if (argc==3 && strcmp(argv[1],"--retain-market")==0)
+    if (argc==3)
     {
+        market_view view;
+        if (!strcmp(argv[1],"--retain-market")) view=COURTYARD;
+        else if (!strcmp(argv[1],"--retain-shop")) view=EXTERIOR;
+        else if (!strcmp(argv[1],"--retain-aisle")) view=AISLE;
+        else if (!strcmp(argv[1],"--retain-checkout")) view=CHECKOUT;
+        else return 1;
         if (CREATE_DIRECTORY(argv[2])!=0) return 1;
-        verify_market(argv[2],true);
+        verify_market(argv[2],true,view);
         return 0;
     }
     if (argc!=1) return 1;
@@ -374,7 +512,8 @@ int main(int argc,char** argv)
         if (CREATE_DIRECTORY(root)==0) break;
     }
     assert(attempt<128U);
-    verify_market(root,false);
+    verify_market(root,false,COURTYARD);
+    verify_market(root,false,EXTERIOR);
     henka_scene_document *input=NULL,*saved=NULL,*disk=NULL,*next=NULL;
     henka_settings* manifest=NULL;
     henka_authoring_mesh *box=NULL,*plane=NULL;

@@ -148,7 +148,24 @@ jobs:
       - name: Run tests
         shell: powershell
         timeout-minutes: 15
-        run: .\scripts\test_windows.ps1
+        run: |
+          $env:HENKA_STORE_FRAMES = Join-Path $env:RUNNER_TEMP "henka-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $env:HENKA_STORE_FRAMES -ErrorAction Stop | Out-Null
+          .\scripts\test_windows.ps1
+          foreach ($view in 'shop','aisle','checkout','aisle-edit') {
+            if (!(Test-Path -LiteralPath (Join-Path $env:HENKA_STORE_FRAMES "$view.png") -PathType Leaf)) {
+              throw "Missing native store frame $view"
+            }
+          }
+
+      - name: Preserve native store editor captures
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-store-${{ github.sha }}
+          path: ${{ runner.temp }}/henka-store-${{ github.run_id }}-${{ github.run_attempt }}/*.png
+          retention-days: 1
+          if-no-files-found: warn
 
       - name: Build packaged sandbox
         shell: powershell
