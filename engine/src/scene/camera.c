@@ -1,6 +1,7 @@
 #include <henka/camera.h>
 
 #include <math.h>
+#include <float.h>
 #include <stddef.h>
 
 #include <henka/core.h>
@@ -1397,28 +1398,33 @@ bool henka_ray_intersects_triangle(
     float* out_distance, henka_vec2* weights)
 {
     if (!isfinite(maximum_distance) || maximum_distance < 0.0f) return false;
-    const henka_vec3 edge_one = henka_vec3_subtract(second, first);
-    const henka_vec3 edge_two = henka_vec3_subtract(third, first);
-    const henka_vec3 cross_direction = henka_vec3_cross(ray.direction, edge_two);
-    const float determinant = henka_vec3_dot(edge_one, cross_direction);
-    if (!isfinite(determinant) || fabsf(determinant) <= 0.000001f) return false;
-    const float inverse_determinant = 1.0f / determinant;
-    const henka_vec3 origin_offset = henka_vec3_subtract(ray.origin, first);
-    const float barycentric_u = henka_vec3_dot(origin_offset, cross_direction) * inverse_determinant;
-    const henka_vec3 cross_offset = henka_vec3_cross(origin_offset, edge_one);
-    const float barycentric_v = henka_vec3_dot(ray.direction, cross_offset) * inverse_determinant;
-    const float distance = henka_vec3_dot(edge_two, cross_offset) * inverse_determinant;
+    /* The determinant scales with area. Evaluate the scalar triple products
+     * in double precision and compare against their rounding scale, so a
+     * small panel and its scaled copy have the same hit policy. */
+    const double ax = (double)second.x - first.x;
+    const double ay = (double)second.y - first.y;
+    const double az = (double)second.z - first.z;
+    const double bx = (double)third.x - first.x;
+    const double by = (double)third.y - first.y;
+    const double bz = (double)third.z - first.z;
+    const double dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+    const double px = dy*bz - dz*by, py = dz*bx - dx*bz, pz = dx*by - dy*bx;
+    const double determinant = ax*px + ay*py + az*pz;
+    const double magnitude = fabs(ax)*(fabs(dy*bz)+fabs(dz*by)) +
+        fabs(ay)*(fabs(dz*bx)+fabs(dx*bz)) + fabs(az)*(fabs(dx*by)+fabs(dy*bx));
+    if (!isfinite(determinant) || fabs(determinant) <= 8.0*DBL_EPSILON*magnitude) return false;
 
-    if (!isfinite(barycentric_u) || !isfinite(barycentric_v) || !isfinite(distance) ||
-        barycentric_u < 0.0f || barycentric_u > 1.0f || barycentric_v < 0.0f ||
-        barycentric_u + barycentric_v > 1.0f || distance < 0.0f || distance > maximum_distance)
-    {
-        return false;
-    }
-    if (weights) *weights = (henka_vec2){barycentric_u, barycentric_v};
-    if (out_distance != NULL)
-    {
-        *out_distance = distance;
-    }
+    const double x = (double)ray.origin.x - first.x;
+    const double y = (double)ray.origin.y - first.y;
+    const double z = (double)ray.origin.z - first.z;
+    const double u = (x*px + y*py + z*pz) / determinant;
+    if (!(u >= 0.0 && u <= 1.0)) return false;
+    const double qx = y*az - z*ay, qy = z*ax - x*az, qz = x*ay - y*ax;
+    const double v = (dx*qx + dy*qy + dz*qz) / determinant;
+    if (!(v >= 0.0 && u + v <= 1.0)) return false;
+    const double distance = (bx*qx + by*qy + bz*qz) / determinant;
+    if (!(distance >= 0.0 && distance <= maximum_distance)) return false;
+    if (weights) *weights = (henka_vec2){(float)u, (float)v};
+    if (out_distance) *out_distance = (float)distance;
     return true;
 }

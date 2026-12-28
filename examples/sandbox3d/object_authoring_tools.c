@@ -7786,6 +7786,23 @@ static henka_result sandbox3d_authoring_gizmo_transform_vertex(
     return henka_authoring_mesh_set_vertex_position(candidate, id, local);
 }
 
+/* Individual origins require disjoint faces. The selected vertex set is
+ * unique, so any excess corners would transform a shared vertex twice. */
+static bool sandbox3d_individual_faces_disjoint(
+    const sandbox3d_authoring_object* object, const uint32_t* ids,
+    size_t face_count, size_t remaining_vertices)
+{
+    if (object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE || !ids || !face_count)
+        return false;
+    for (size_t i = 0; i < face_count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(object->mesh, ids[i]);
+        if (!face || face->corner_count > remaining_vertices) return false;
+        remaining_vertices -= face->corner_count;
+    }
+    return remaining_vertices == 0;
+}
+
 henka_result sandbox3d_authoring_object_preview_component_gizmo(
     sandbox3d_authoring_object* object,
     sandbox3d_authoring_pivot_mode pivot_mode,
@@ -7813,20 +7830,9 @@ henka_result sandbox3d_authoring_object_preview_component_gizmo(
     result = henka_authoring_mesh_clone(object->mesh, &candidate);
     if (result == HENKA_SUCCESS && pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL)
     {
-        /* Independent face origins are ambiguous for a shared vertex.
-         * Reject rather than write it twice around inconsistent pivots. */
-        size_t face_count = 0U, corner_total = 0U;
+        size_t face_count = 0U;
         const uint32_t* face_ids = sandbox3d_authoring_selected_ids_const(object, &face_count);
-        if (object->selection_mode != SANDBOX3D_AUTHORING_SELECTION_FACE)
-            result = HENKA_ERROR_INVALID_ARGUMENT;
-        for (size_t i=0U; result==HENKA_SUCCESS && i<face_count; ++i)
-        {
-            const henka_authoring_face* face = henka_authoring_mesh_get_face(object->mesh, face_ids[i]);
-            if (!face || face->corner_count > count-corner_total)
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-            else corner_total += face->corner_count;
-        }
-        if (result == HENKA_SUCCESS && corner_total != count)
+        if (!sandbox3d_individual_faces_disjoint(object, face_ids, face_count, count))
             result = HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t i=0U; result==HENKA_SUCCESS && i<face_count; ++i)
         {
@@ -7913,8 +7919,14 @@ static henka_result sandbox3d_authoring_apply_component_transform_candidate(
     {
         return result;
     }
-    result = sandbox3d_authoring_get_orientation_axis(
-        object, axis, orientation_mode, &local_axis);
+    const bool per_face_normal = pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL &&
+        orientation_mode == SANDBOX3D_AUTHORING_ORIENTATION_NORMAL;
+    /* Opposing selected faces need no common rotation axis. */
+    result = sandbox3d_authoring_get_orientation_axis(object, axis,
+        per_face_normal ? SANDBOX3D_AUTHORING_ORIENTATION_LOCAL : orientation_mode, &local_axis);
+    if (pivot_mode == SANDBOX3D_AUTHORING_PIVOT_INDIVIDUAL &&
+        !sandbox3d_individual_faces_disjoint(object, selected_ids, selected_count, vertex_count))
+        result = HENKA_ERROR_INVALID_ARGUMENT;
     if (result != HENKA_SUCCESS)
     {
         henka_free(vertex_ids);
@@ -7945,47 +7957,29 @@ static henka_result sandbox3d_authoring_apply_component_transform_candidate(
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 break;
             }
+            henka_vec3 face_axis = local_axis;
+            if (per_face_normal)
+            {
+                result = henka_authoring_mesh_get_face_normal(object->mesh, face->id, &face_axis);
+                if (result != HENKA_SUCCESS) break;
+            }
+            const henka_quat face_rotation = henka_quat_from_axis_angle(face_axis, radians);
             for (corner = 0U; corner < face->corner_count && result == HENKA_SUCCESS; ++corner)
             {
                 const henka_authoring_vertex_id vertex_id = face->vertices[corner];
                 const henka_authoring_vertex* candidate_vertex = henka_authoring_mesh_get_vertex(
                     candidate, vertex_id);
-                henka_vec3 face_axis = local_axis;
                 henka_vec3 transformed;
                 if (candidate_vertex == NULL)
                 {
                     result = HENKA_ERROR_INVALID_ARGUMENT;
                     break;
                 }
-                if (orientation_mode == SANDBOX3D_AUTHORING_ORIENTATION_NORMAL)
-                {
-                    const henka_authoring_vertex* first = henka_authoring_mesh_get_vertex(
-                        object->mesh, face->vertices[0]);
-                    const henka_authoring_vertex* second = henka_authoring_mesh_get_vertex(
-                        object->mesh, face->vertices[1]);
-                    const henka_authoring_vertex* third = henka_authoring_mesh_get_vertex(
-                        object->mesh, face->vertices[2]);
-                    if (first == NULL || second == NULL || third == NULL)
-                    {
-                        result = HENKA_ERROR_INVALID_ARGUMENT;
-                        break;
-                    }
-                    face_axis = henka_vec3_cross(
-                        henka_vec3_subtract(second->position, first->position),
-                        henka_vec3_subtract(third->position, first->position));
-                    if (!sandbox3d_authoring_finite_vec3(face_axis) ||
-                        henka_vec3_length(face_axis) <= 0.000001f)
-                    {
-                        result = HENKA_ERROR_INVALID_ARGUMENT;
-                        break;
-                    }
-                    face_axis = henka_vec3_normalize(face_axis);
-                }
                 transformed = sandbox3d_authoring_apply_component_transform(
                     candidate_vertex->position,
                     pivot,
                     scale,
-                    henka_quat_from_axis_angle(face_axis, radians));
+                    face_rotation);
                 result = henka_authoring_mesh_set_vertex_position(
                     candidate, vertex_id, transformed);
             }

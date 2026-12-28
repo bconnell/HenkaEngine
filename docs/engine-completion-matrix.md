@@ -643,3 +643,18 @@ renderer counters and tick results with a real scene camera. Success,
 zero draws, dropped entities and failed tick behaved as expected.
 Windows package execution, visual acceptance, audio hardware, collision
 controlled navigation and a distributable project export remain open.
+
+### Individual face transforms and small blockers
+
+Individual Normal rotation failed on the collinear source and numeric
+rotation could transform shared corners repeatedly. Both routes now use
+the gizmo's disjoint face rule. Normal rotation computes winding once
+per face. The regression checks quarter turn coordinates, undo and
+rejection without a revision change on 50 connected faces.
+
+An opaque 0.5 mm panel missed a center ray. The shared triangle predicate
+now uses double precision and a determinant tolerance relative to its
+products. Center, short ray and outside controls passed. Strict GCC syntax
+and the six focused sanitizer cases passed with zero live Henka allocations.
+The scene query harness still hit Primer and Sales counter on reopened
+geometry. Actual editor depth and precision review remain open.
