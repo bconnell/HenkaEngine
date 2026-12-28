@@ -2581,6 +2581,175 @@ done:
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==before);
 }
 
+/* A real oblique point-lit receiver crosses the cube-face seam. Compare
+ * the unchanged receiver against its own no-receive image, then enable
+ * only the separate caster. A no-shadow workaround cannot pass the latter.
+ * Near, tilted, mapped and grazing controls preserve ordinary rendering. */
+static void henka_test_point_shadow_receiver_plane(void)
+{
+    const size_t before = henka_memory_get_allocation_count();
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_scene* scene = NULL;
+    henka_mesh* mesh = NULL;
+    henka_shader* shader = NULL;
+    henka_texture* normal = NULL;
+    henka_scene_render_settings settings = {0};
+    henka_scene_environment_desc environment = {0};
+    henka_camera camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 4.0f / 3.0f, 0.1f, 100.0f);
+    henka_material material = henka_material_default();
+    henka_transform receiver_transform = henka_transform_identity();
+    henka_transform caster_transform = henka_transform_identity();
+    henka_texture_descriptor descriptor = henka_texture_descriptor_default_normal();
+    const unsigned char normal_pixel[4] = {195U, 96U, 224U, 255U};
+    henka_scene_light_desc light = {
+        HENKA_SCENE_LIGHT_POINT, {-2.0f, 1.2f, 1.8f}, {0,0,-1},
+        {1,1,1}, 8.0f, 12.0f, 1.0f, 0.5f, true};
+    uint32_t light_id = 0U;
+    henka_entity receiver = HENKA_INVALID_ENTITY;
+    henka_entity caster = HENKA_INVALID_ENTITY;
+    const char* captures[3] = {"build/test_tmp/point-receiver-reference.bmp",
+        "build/test_tmp/point-receiver-self.bmp", "build/test_tmp/point-receiver-caster.bmp"};
+    const char* stage = "create";
+    bool frame = false, passed = false;
+    config.application_name = "Henka point-shadow receiver plane";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.asset_base_path = ".";
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS ||
+        henka_assets_load_shader(henka_engine_get_asset_manager(engine),
+            "assets/shaders/basic_lit.vert", "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_mesh_create_cube(engine, &mesh) != HENKA_SUCCESS ||
+        henka_texture_create_from_rgba8_with_descriptor(
+            engine, 1, 1, normal_pixel, &descriptor, &normal) != HENKA_SUCCESS ||
+        henka_scene_get_render_settings(scene, &settings) != HENKA_SUCCESS ||
+        henka_scene_get_environment(scene, &environment) != HENKA_SUCCESS) goto done;
+    settings.light_intensity = 0;
+    settings.ambient_color = (henka_vec3){0,0,0};
+    environment.intensity = 0;
+    environment.sun.intensity = 0;
+    environment.moon.intensity = 0;
+    camera.position = (henka_vec3){0,0,4};
+    stage = "configure scene";
+    if (!henka_camera_look_at(&camera, (henka_vec3){0,0,0}) ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_scene_set_render_settings(scene, settings) != HENKA_SUCCESS ||
+        henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        henka_engine_set_viewport_shading_mode(engine,
+            HENKA_VIEWPORT_SHADING_RENDERED) != HENKA_SUCCESS) goto done;
+    material.shader = shader;
+    material.base_color = (henka_vec4){0.7f,0.7f,0.7f,1};
+    material.use_lighting = true;
+    material.cast_shadows = true;
+    material.metallic = 0;
+    material.roughness = 0.7f;
+    receiver = henka_scene_create_entity_named(scene, "Receiver plane");
+    caster = henka_scene_create_entity_named(scene, "Separate caster");
+    receiver_transform.scale = (henka_vec3){4,3,0.03f};
+    caster_transform.position = (henka_vec3){-0.4f,0.25f,0.65f};
+    caster_transform.scale = (henka_vec3){0.4f,0.45f,0.4f};
+    if (receiver == HENKA_INVALID_ENTITY || caster == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_mesh(scene, receiver, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_mesh(scene, caster, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_transform(scene, caster, caster_transform) != HENKA_SUCCESS ||
+        henka_scene_add_light(scene, light, &light_id) != HENKA_SUCCESS) goto done;
+    for (size_t scenario = 0U; scenario < 5U; ++scenario)
+    {
+        uint32_t self_errors = 0U, caster_pixels = 0U, reference_sum = 0U, samples = 0U;
+        stage = "configure point receiver scenario";
+        light.position = (henka_vec3){-2.0f,1.2f,1.8f};
+        light.intensity = 8.0f;
+        material.normal_texture = NULL;
+        receiver_transform.rotation = henka_transform_identity().rotation;
+        if (scenario == 1U || scenario == 3U)
+        {
+            /* Far oblique point source: x/z dominance changes inside the
+             * sampled image, and offset radial taps used to self-shadow. */
+            light.position = (henka_vec3){-5.0f,2.5f,5.0f};
+            light.intensity = 28.0f;
+        }
+        if (scenario == 2U)
+            receiver_transform.rotation = henka_quat_from_axis_angle((henka_vec3){0,1,0}, 0.35f);
+        if (scenario == 3U)
+        {
+            material.normal_texture = normal;
+            material.normal_scale = 1.0f;
+        }
+        if (scenario == 4U)
+        {
+            light.position = (henka_vec3){-3,0,0.24f};
+            light.intensity = 14.0f;
+        }
+        if (henka_scene_update_light(scene, light_id, light) != HENKA_SUCCESS ||
+            henka_scene_set_entity_transform(scene, receiver, receiver_transform) != HENKA_SUCCESS) goto done;
+        for (size_t pass = 0U; pass < 3U; ++pass)
+        {
+            material.receive_shadows = pass != 0U;
+            henka_material caster_material = material;
+            caster_material.cast_shadows = pass == 2U;
+            caster_material.receive_shadows = false;
+            caster_material.normal_texture = NULL;
+            stage = "draw point receiver and independent caster";
+            if (henka_scene_set_entity_material(scene, receiver, material) != HENKA_SUCCESS ||
+                henka_scene_set_entity_material(scene, caster, caster_material) != HENKA_SUCCESS) goto done;
+            for (size_t sample = 0U; sample < 2U; ++sample)
+            {
+                uint64_t point_draws = 0U;
+                if (sample == 1U && henka_engine_request_frame_capture(engine, captures[pass]) != HENKA_SUCCESS)
+                    goto done;
+                if (henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS) goto done;
+                frame = true;
+                henka_renderer_clear_frame(engine->renderer);
+                if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS) goto done;
+                henka_opengl_renderer_get_shadow_draw_diagnostics(engine->renderer, NULL, &point_draws);
+                if (point_draws == 0U || henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS) goto done;
+                frame = false;
+            }
+        }
+        stage = "read actual point-shadow pixels";
+        for (uint32_t y = 65U; y < 175U; y += 5U)
+        {
+            for (uint32_t x = 85U; x < 235U; x += 5U)
+            {
+                unsigned char rgb[3][3] = {{0}};
+                for (size_t pass = 0U; pass < 3U; ++pass)
+                    if (!henka_test_read_bmp_pixel_rgb(captures[pass], x, y, rgb[pass])) goto done;
+                if (abs((int)rgb[0][0] - (int)rgb[1][0]) > 3 ||
+                    abs((int)rgb[0][1] - (int)rgb[1][1]) > 3 ||
+                    abs((int)rgb[0][2] - (int)rgb[1][2]) > 3) ++self_errors;
+                if ((int)rgb[1][0] - (int)rgb[2][0] > 10 ||
+                    (int)rgb[1][1] - (int)rgb[2][1] > 10 ||
+                    (int)rgb[1][2] - (int)rgb[2][2] > 10) ++caster_pixels;
+                reference_sum += (uint32_t)rgb[0][0] + (uint32_t)rgb[0][1] + (uint32_t)rgb[0][2];
+                ++samples;
+            }
+        }
+        fprintf(stderr, "point receiver case %zu: sampled=%u self-error=%u caster-dark=%u reference-sum=%u\n",
+            scenario, samples, self_errors, caster_pixels, reference_sum);
+        stage = "preserve lit receiver and genuine caster shadow";
+        if (samples == 0U || reference_sum < samples * 9U || caster_pixels == 0U) goto done;
+        /* Deliberately broad tolerances permit pixel variation between GL
+         * implementations, but reject widespread false plane shadow and
+         * any implementation that merely suppresses the shadow comparison. */
+        if (scenario == 1U &&
+            (self_errors > samples / 10U || caster_pixels < samples / 40U)) goto done;
+        if (scenario == 3U && self_errors > samples / 10U) goto done;
+    }
+    passed = true;
+done:
+    if (frame) (void)henka_renderer_abort_frame(engine->renderer);
+    henka_scene_destroy(scene);
+    henka_texture_destroy(normal);
+    henka_mesh_destroy(mesh);
+    henka_engine_destroy(engine);
+    for (size_t pass = 0U; pass < 3U; ++pass) (void)remove(captures[pass]);
+    if (!passed) fprintf(stderr, "point receiver plane failed: %s\n", stage);
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == before);
+}
+
 void henka_test_model(void)
 {
     static const char* valid_gltf =
@@ -3215,4 +3384,5 @@ void henka_test_model(void)
     henka_test_gltf_triangle_strip_and_fan_import();
     henka_test_gltf_scene_import();
     henka_test_extended_local_light_pixels();
+    henka_test_point_shadow_receiver_plane();
 }

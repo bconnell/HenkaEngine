@@ -44,6 +44,26 @@ typedef struct sandbox3d_dialogue_choice_rule
     uint32_t budget_key;
 } sandbox3d_dialogue_choice_rule;
 
+typedef struct sandbox3d_dialogue_summary_label
+{
+    uint32_t key;
+    char* label;
+} sandbox3d_dialogue_summary_label;
+typedef struct sandbox3d_dialogue_summary
+{
+    henka_scene_document_id target;
+    henka_dialogue_id node,choice;
+    char *title,*total_label,*budget_label,*prefix;
+    bool format_declared,cents;
+    sandbox3d_dialogue_summary_label* labels;
+    size_t label_count,rule_index;
+} sandbox3d_dialogue_summary;
+typedef struct sandbox3d_dialogue_sum
+{
+    int64_t total,budget;
+    bool budget_present;
+} sandbox3d_dialogue_sum;
+
 typedef struct sandbox3d_runtime_scene
 {
     char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
@@ -60,6 +80,8 @@ typedef struct sandbox3d_runtime_scene
     uint32_t* automatic_dialogue_keys;
     sandbox3d_dialogue_choice_rule* choice_rules;
     size_t choice_rule_count;
+    sandbox3d_dialogue_summary* summaries;
+    size_t summary_count;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route
@@ -100,4 +122,9 @@ henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_sc
     const henka_script_state_store* project_state,henka_scene_document_id target,
     henka_dialogue_id graph,henka_dialogue_id node,henka_dialogue_id choice,bool* available);
 
+const sandbox3d_dialogue_summary* sandbox3d_project_scene_find_summary(const sandbox3d_runtime_scene* scene,
+    henka_scene_document_id target,henka_dialogue_id graph,henka_dialogue_id node);
+henka_result sandbox3d_project_dialogue_evaluate_sum(const sandbox3d_runtime_scene* scene,
+    const henka_script_state_store* state,const sandbox3d_dialogue_choice_rule* rule,
+    bool* selected,size_t selected_count,sandbox3d_dialogue_sum* out_sum);
 #endif

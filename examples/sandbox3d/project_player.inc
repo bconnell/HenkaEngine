@@ -1,6 +1,7 @@
 #include "project_dialogue_runtime.h"
 #include "play_interaction_hint.h"
 #include "project_state_hud.h"
+#include "project_dialogue_summary.h"
 #include <henka/workspace.h>
 #include "editor_font_bootstrap.h"
 #include "project_progress.h"
@@ -35,6 +36,7 @@ typedef struct sandbox3d_project_player
     bool hint_presentation_error_reported;
     henka_scene_document_id hint_target;
     sandbox3d_project_hud_runtime state_hud;
+    sandbox3d_project_dialogue_summary_runtime summary;
 } sandbox3d_project_player;
 
 static henka_result sandbox3d_project_player_sync_dialogue_font(
@@ -174,6 +176,7 @@ static void sandbox3d_project_player_release_dialogue(
     henka_engine* engine,sandbox3d_project_player* player)
 {
     sandbox3d_project_dialogue_release(&player->dialogue,player->dialogue_ui);
+    sandbox3d_project_dialogue_summary_release(&player->summary);
     sandbox3d_project_hud_release(&player->state_hud);
     if (player->dialogue_ui)
     {
@@ -192,7 +195,11 @@ static henka_result sandbox3d_project_player_dialogue_event(
 {
     const henka_result result=sandbox3d_project_dialogue_event(&player->dialogue,player->coordinator,
         event,sandbox3d_automation_input_is_owned(),"project_dialogue");
-    if(!sandbox3d_project_dialogue_captures(&player->dialogue)) henka_ui_set_visible(player->dialogue_ui,false);
+    if(!sandbox3d_project_dialogue_captures(&player->dialogue))
+    {
+        henka_ui_set_visible(player->dialogue_ui,false);
+        sandbox3d_project_dialogue_summary_release(&player->summary);
+    }
     return result;
 }
 
@@ -224,9 +231,26 @@ static void sandbox3d_project_player_draw_dialogue(henka_engine* engine,sandbox3
     henka_ui_frame_desc frame={0};
     henka_ui_rect bounds={0};
     if(result==HENKA_SUCCESS) result=sandbox3d_project_dialogue_frame(engine,player->dialogue_ui,width,height,&frame,&bounds);
-    const henka_result render=sandbox3d_project_dialogue_draw(&player->dialogue,player->dialogue_ui,
-        result==HENKA_SUCCESS?&frame:NULL,bounds,cancel_pressed,&event,&begun);
+    const henka_ui_dialogue_summary* summary=NULL;
+    henka_result summary_result=HENKA_SUCCESS;
+    henka_dialogue_view view={0};
+    if(result==HENKA_SUCCESS && !cancel_pressed &&
+        henka_dialogue_get_view(player->dialogue.active,&view)==HENKA_SUCCESS && view.node)
+    {
+        const sandbox3d_dialogue_summary* source=sandbox3d_project_scene_find_summary(player->route_scene,
+            player->dialogue.target,view.graph_id,view.node->id);
+        if(source)
+        {
+            summary_result=sandbox3d_project_dialogue_summary_prepare(&player->summary,player->route_scene,
+                player->project_state,source);
+            if(player->summary.view.revision)summary=&player->summary.view;
+        }
+        else sandbox3d_project_dialogue_summary_release(&player->summary);
+    }
+    const henka_result render=sandbox3d_project_dialogue_draw_with_summary(&player->dialogue,player->dialogue_ui,
+        result==HENKA_SUCCESS?&frame:NULL,bounds,summary,cancel_pressed,&event,&begun);
     if(result==HENKA_SUCCESS || cancel_pressed) result=render;
+    if(result==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE)result=summary_result;
     const henka_result consequence=sandbox3d_project_player_dialogue_event(player,event);
     if (consequence!=HENKA_SUCCESS)
     {
@@ -484,6 +508,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         return result;
     }
     sandbox3d_project_dialogue_release(&player->dialogue,player->dialogue_ui);
+    sandbox3d_project_dialogue_summary_release(&player->summary);
     if (player->dialogue_ui) henka_ui_set_visible(player->dialogue_ui,false);
     sandbox3d_game_authoring_destroy(player->coordinator);
     sandbox3d_audio_runtime_destroy(player->audio);

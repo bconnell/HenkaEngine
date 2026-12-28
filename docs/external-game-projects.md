@@ -295,3 +295,36 @@ Current external-project work still leaves these areas open:
 - additional gameplay systems beyond the current public foundations.
 
 Platform plans and validation requirements are documented in [platform-support.md](platform-support.md). The broader project/tooling direction is maintained in [roadmap.md](roadmap.md).
+
+### Native authored camera paths
+
+`henka/camera_path.h` accepts a caller-authored, strictly time-ordered array
+of poses (world position, yaw, pitch, roll). The created path owns a copy of
+the keys; it does not modify the source scene or the caller's array. A game
+can sample absolute elapsed seconds, or apply the sample through its existing
+scene camera authority. The first key is at zero; negative/late finite
+samples clamp to the first/last pose. A single key or repeated positions are
+valid holds. Invalid/nonfinite inputs or unrepresentable camera samples fail
+without changing the previous camera. Sampling performs no allocations and
+uses binary search. The selected segment timing can be linear or cubic
+ease-in/out, with shortest yaw/roll arcs and direct pitch interpolation.
+Linear corners deliberately do not imply continuous velocity; ease-in/out
+stops at each key. Lens/projection settings belong to the scene camera.
+This is a camera animation API, not a vehicle, terrain collision, character
+movement, scene-route trigger, persisted timeline editor or vehicle physics
+system. The caller owns the authored key source, elapsed clock, collision
+and travel policy, and arrival gating; for a cinematic traversal, bind
+the sampled path to the project session's explicit time and grant arrival
+only after the final frame and authoritative project-state conditions.
+
+The optional runtime player captures the starting pose, applies key zero, then
+advances only on finite nonnegative deltas while playing. The caller must
+serialize camera ownership (one player per scene) and suppress its normal
+camera movement during the lease; paused time is not accumulated. Completion
+is exposed only after the scene setter accepted the final sample. Commit
+releases a completed path, while cancellation restores the pre-play pose.
+Both detect an externally replaced pose and refuse to overwrite it. Resized
+projection settings are retained. Explicit abandonment releases a conflicted
+lease without altering the scene. Destroy is rejected for an active lease.
+This does not install physical input hooks, switch scenes, grant arrival,
+or simulate vehicle dynamics.

@@ -768,11 +768,183 @@ static void conditioned_visual_capture(const char* output)
     }
 }
 
+static henka_dialogue_event draw_summary(henka_ui_context* ui,henka_ui_dialogue* widget,
+    henka_dialogue* dialogue,henka_ui_rect rect,const henka_ui_dialogue_summary* summary,
+    henka_ui_frame_desc input,bool cancel)
+{
+    henka_dialogue_event event;
+    assert(henka_ui_begin_frame(ui,&input)==HENKA_SUCCESS);
+    assert(henka_ui_dialogue_draw_with_summary(ui,widget,dialogue,rect,summary,cancel,&event)==HENKA_SUCCESS);
+    assert(henka_ui_end_frame(ui)==HENKA_SUCCESS);
+    return event;
+}
+
+static void test_dialogue_summary(void)
+{
+    const henka_dialogue_choice choice={1U,"Continue",0U};
+    const henka_dialogue_node node={1U,"Guide","Choose",&choice,1U};
+    const henka_dialogue_graph summary_graph={52U,1U,&node,1U};
+    const henka_ui_rect rect={20,20,340,300};
+    henka_ui_font_resource* font=NULL;henka_ui_font_raster_profile* profile=NULL;
+    make_font(&font,&profile);
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        henka_dialogue* dialogue=NULL;henka_ui_context* ui=NULL;henka_ui_dialogue widget={0};
+        henka_dialogue_event event;
+        assert(henka_dialogue_create(&summary_graph,&dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+        assert(henka_ui_create(&ui)==HENKA_SUCCESS);henka_ui_set_visible(ui,true);
+        assert(henka_ui_context_set_font_profile(ui,profile,scale)==HENKA_SUCCESS);
+        henka_ui_dialogue_summary_row rows[]={{"Selected item","3.00",false},{"Total","3.00",true},{"Available","5.00",true}};
+        henka_ui_dialogue_summary summary={rows,1U,"Selection","$",rows,3U,true};
+        henka_ui_frame_desc f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(ui->navigation_id_count==2U && strstr(ui->navigation_ids[0],":choice:1"));
+        const uint64_t epoch=widget.scope_epoch;
+        const henka_vec2 point=first_choice_center(ui,rect);
+        f.mouse_position=(henka_vec2){point.x*(float)scale/100.0f,point.y*(float)scale/100.0f};
+        f.mouse_left_pressed=true;f.mouse_left_down=true;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        rows[0].value="4.00";rows[1].value="4.00";++summary.revision;
+        f.mouse_left_pressed=false;f.mouse_left_down=false;f.mouse_left_released=true;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE && widget.scope_epoch>epoch);
+        f.mouse_left_released=false;f.navigation_down_pressed=true;f.mouse_position=(henka_vec2){0,0};
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        rows[2].value="6.00";++summary.revision;
+        f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        summary.available=false;summary.rows=NULL;summary.row_count=0U;++summary.revision;
+        f.navigation_enter_pressed=false;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        assert(ui->navigation_id_count==1U && strstr(ui->navigation_ids[0],":cancel:"));
+        f.navigation_down_pressed=true;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_CANCELLED);
+        henka_ui_dialogue_reset(&widget,ui);henka_ui_destroy(ui);henka_dialogue_destroy(dialogue);
+    }
+    /* Small logical viewport: summary rows paginate in the same authority,
+     * including the final choice, rather than clipping or overlaying it. */
+    henka_dialogue* dialogue=NULL;henka_ui_context* ui=NULL;henka_ui_dialogue widget={0};
+    henka_dialogue_event event;assert(henka_dialogue_create(&summary_graph,&dialogue)==HENKA_SUCCESS);
+    assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+    assert(henka_ui_create(&ui)==HENKA_SUCCESS);henka_ui_set_visible(ui,true);
+    const henka_ui_dialogue_summary_row rows[]={{"Item A","1.00",false},{"Item B","2.00",false},
+        {"Item C","3.00",false},{"Item D","4.00",false},{"Total","10.00",true},{"Available","12.00",true}};
+    const henka_ui_dialogue_summary summary={rows,1U,"Selection","$",rows,6U,true};
+    const henka_ui_rect compact_summary_bounds={10,10,300,190};
+    henka_ui_frame_desc f=frame();f.framebuffer_width=320;f.framebuffer_height=240;
+    bool reached=false;
+    for(unsigned page=0U;page<12U && !reached;++page)
+    {
+        assert(draw_summary(ui,&widget,dialogue,compact_summary_bounds,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        size_t more=SIZE_MAX;
+        for(size_t i=0U;i<ui->navigation_id_count;++i)
+        {
+            if(strstr(ui->navigation_ids[i],":choice:1"))reached=true;
+            if(strstr(ui->navigation_ids[i],":more:"))more=i;
+        }
+        for(size_t i=0U;i<ui->draw_quad_count;++i)
+        {
+            const henka_ui_rect b=ui->draw_quads[i].bounds;
+            assert(b.x>=compact_summary_bounds.x-.01f && b.y>=compact_summary_bounds.y-.01f &&
+                b.x+b.width<=compact_summary_bounds.x+compact_summary_bounds.width+.01f && b.y+b.height<=compact_summary_bounds.y+compact_summary_bounds.height+.01f);
+        }
+        if(reached)break;
+        assert(more!=SIZE_MAX);
+        for(size_t i=0U;i<=more;++i)
+        {
+            f.navigation_down_pressed=true;
+            assert(draw_summary(ui,&widget,dialogue,compact_summary_bounds,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        }
+        f.navigation_down_pressed=false;f.navigation_enter_pressed=true;
+        assert(draw_summary(ui,&widget,dialogue,compact_summary_bounds,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_enter_pressed=false;
+    }
+    assert(reached);
+    assert(draw_summary(ui,&widget,dialogue,compact_summary_bounds,&summary,f,true).kind==HENKA_DIALOGUE_EVENT_CANCELLED);
+    henka_ui_dialogue_reset(&widget,ui);henka_ui_destroy(ui);henka_dialogue_destroy(dialogue);
+    henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+}
+
+typedef struct summary_visual
+{
+    henka_ui_context* ui;henka_dialogue* dialogue;henka_ui_dialogue widget;
+    henka_ui_dialogue_summary summary;henka_ui_dialogue_summary_row rows[3];
+    henka_vec2 center;const char* output;uint16_t scale;unsigned frame_index;
+} summary_visual;
+static void summary_visual_update(henka_engine* engine,double delta,void* data)
+{
+    summary_visual* v=data;(void)delta;const float scale=(float)v->scale/100.0f;
+    const henka_ui_rect rect={160.0f/scale,60.0f/scale,960.0f/scale,600.0f/scale};
+    henka_ui_frame_desc f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+    const unsigned step=v->frame_index++;
+    if(step==2U)
+    {
+        v->rows[0].label="Other selected item";v->rows[0].value="7.25";v->rows[1].value="7.25";
+        ++v->summary.revision;
+    }
+    if(step>0U)
+    {
+        f.mouse_position=(henka_vec2){v->center.x*scale,v->center.y*scale};
+        f.mouse_left_pressed=step==1U || step==3U;f.mouse_left_down=f.mouse_left_pressed;
+        f.mouse_left_released=step==2U || step==4U;
+    }
+    const henka_dialogue_event event=draw_summary(v->ui,&v->widget,v->dialogue,rect,&v->summary,f,false);
+    if(step==0U || step==2U)
+    {
+        char path[512];assert(snprintf(path,sizeof(path),"%s/summary-%u-%s.bmp",v->output,(unsigned)v->scale,
+            step==0U?"first":"second")>0);
+        assert(henka_engine_request_frame_capture(engine,path)==HENKA_SUCCESS);
+        v->center=first_choice_center(v->ui,rect);
+    }
+    if(step<4U)assert(event.kind==HENKA_DIALOGUE_EVENT_NONE);
+    else
+    {
+        assert(event.kind==HENKA_DIALOGUE_EVENT_ENDED && event.choice_id==1U);
+        henka_engine_request_exit(engine);
+    }
+}
+static void summary_visual_capture(const char* output)
+{
+    const henka_dialogue_choice choice={1U,"Continue",0U};
+    const henka_dialogue_node node={1U,"Guide","Review your selection.",&choice,1U};
+    const henka_dialogue_graph graph={52U,1U,&node,1U};
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        henka_ui_font_resource* font=NULL;henka_ui_font_raster_profile* profile=NULL;make_font(&font,&profile);
+        summary_visual v={0};v.output=output;v.scale=scale;
+        v.rows[0]=(henka_ui_dialogue_summary_row){"Selected item","3.00",false};
+        v.rows[1]=(henka_ui_dialogue_summary_row){"Total","3.00",true};
+        v.rows[2]=(henka_ui_dialogue_summary_row){"Available","5.00",true};
+        v.summary=(henka_ui_dialogue_summary){v.rows,1U,"Selection","$",v.rows,3U,true};
+        henka_engine* engine=NULL;henka_engine_config config={0};
+        henka_dialogue_event event;henka_engine_ui_font_resource_update* update=NULL;
+        config.application_name="Native dialogue summary visual acceptance";
+        config.window_width=1280;config.window_height=720;config.window_start_hidden=true;
+        config.asset_base_path=".";config.user_data_base_path=output;config.on_update=summary_visual_update;config.user_data=&v;
+        assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+        assert(henka_ui_create(&v.ui)==HENKA_SUCCESS);henka_ui_set_visible(v.ui,true);
+        assert(henka_ui_set_theme(v.ui,HENKA_UI_THEME_DARK)==HENKA_SUCCESS);
+        assert(henka_engine_set_ui_context(engine,v.ui)==HENKA_SUCCESS);
+        const henka_ui_font_context_scale_binding binding={v.ui,profile};
+        assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
+        henka_engine_ui_font_resource_update_publish(engine,update);
+        assert(henka_dialogue_create(&graph,&v.dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_start(v.dialogue,&event)==HENKA_SUCCESS);
+        assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frame_index==5U);
+        assert(henka_engine_set_ui_context(engine,NULL)==HENKA_SUCCESS);
+        henka_ui_dialogue_reset(&v.widget,v.ui);henka_ui_destroy(v.ui);henka_dialogue_destroy(v.dialogue);
+        henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);henka_engine_destroy(engine);
+    }
+}
+
 int main(int argc,char** argv)
 {
     const size_t baseline=henka_memory_get_allocation_count();
     test_keyboard_pointer_and_revision();
     test_conditioned_choices();
+    test_dialogue_summary();
     test_pagination_bounds_and_failure();
     test_simultaneous_activation();
     test_allocation_failure();
@@ -785,6 +957,7 @@ int main(int argc,char** argv)
         compact_visual_capture(argv[2]);
     }
     else if(argc==3 && strcmp(argv[1],"--visual-conditioned")==0)conditioned_visual_capture(argv[2]);
+    else if(argc==3 && strcmp(argv[1],"--visual-summary")==0)summary_visual_capture(argv[2]);
     else assert(argc==1);
     assert(henka_memory_get_allocation_count()==baseline);
     puts("native dialogue widget tests passed");

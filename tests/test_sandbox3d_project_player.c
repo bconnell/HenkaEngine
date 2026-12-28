@@ -685,8 +685,12 @@ static void write_conditioned_project(const char* root)
         "runtime_scene.main.choice.3.1.1.graph_id=42\nruntime_scene.main.choice.3.1.1.behavior=5\n"
         "runtime_scene.main.choice.3.1.1.bool.1=true\nruntime_scene.main.choice.3.1.1.bool.2=true\n"
         "runtime_scene.main.choice.3.1.2.graph_id=42\nruntime_scene.main.choice.3.1.2.behavior=5\n"
-        "runtime_scene.main.choice.3.1.2.sum.1=3\nruntime_scene.main.choice.3.1.2.sum.2=3\n"
-        "runtime_scene.main.choice.3.1.2.sum_budget=5\nruntime_scene.main.choice.3.1.2.sum_compare=le\n");
+        "runtime_scene.main.choice.3.1.2.sum.1=300\nruntime_scene.main.choice.3.1.2.sum.2=300\n"
+        "runtime_scene.main.choice.3.1.2.sum_budget=500\nruntime_scene.main.choice.3.1.2.sum_compare=le\n"
+        "runtime_scene.main.summary.3.1.2.title=Selection\nruntime_scene.main.summary.3.1.2.format=cents\n"
+        "runtime_scene.main.summary.3.1.2.prefix=$\nruntime_scene.main.summary.3.1.2.total_label=Total\n"
+        "runtime_scene.main.summary.3.1.2.budget_label=Available\nruntime_scene.main.summary.3.1.2.term.1=First item\n"
+        "runtime_scene.main.summary.3.1.2.term.2=Second item\n");
 }
 
 static void test_conditioned_player(void)
@@ -729,6 +733,10 @@ static void test_conditioned_player(void)
             rejected.kind==HENKA_DIALOGUE_EVENT_NONE);
         assert(player.dialogue.widget.eligible_count==2U && player.dialogue.widget.eligible_indices[0]==(i==0U?1U:0U) &&
             player.dialogue.widget.eligible_indices[1]==2U);
+        assert(player.summary.view.available && player.summary.view.row_count==(i==0U?3U:4U) &&
+            !strcmp(player.summary.view.rows[0].label,"First item") &&
+            !strcmp(player.summary.view.rows[i==0U?1U:2U].value,i==0U?"3.00":"6.00") &&
+            !strcmp(player.summary.view.rows[i==0U?2U:3U].value,"5.00"));
         fixture_event_frame(engine,&player,"key DOWN down");
         fixture_event_frame(engine,&player,"key DOWN up");
         fixture_event_frame(engine,&player,"key ENTER down");

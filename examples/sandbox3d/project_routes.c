@@ -393,6 +393,53 @@ static henka_result scene_choice_field(sandbox3d_runtime_scene* scene,const char
     return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
+static henka_result scene_summary_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
+{
+    uint64_t target=0U,node=0U,choice=0U,key=0U;
+    henka_result result=parse_grant_id(&field,'.',UINT64_MAX,&target);
+    if(result==HENKA_SUCCESS)result=parse_grant_id(&field,'.',UINT64_MAX,&node);
+    if(result==HENKA_SUCCESS)result=parse_grant_id(&field,'.',UINT64_MAX,&choice);
+    if(result!=HENKA_SUCCESS)return result;
+    sandbox3d_dialogue_summary* summary=NULL;
+    for(size_t i=0U;i<scene->summary_count;++i)
+        if(scene->summaries[i].target==target && scene->summaries[i].node==node)
+        {
+            if(scene->summaries[i].choice!=choice)return HENKA_ERROR_INVALID_ARGUMENT;
+            summary=&scene->summaries[i];break;
+        }
+    if(!summary)
+    {
+        if(scene->summary_count>=SIZE_MAX/sizeof(*summary))return HENKA_ERROR_LIMIT;
+        sandbox3d_dialogue_summary* next=henka_realloc(scene->summaries,(scene->summary_count+1U)*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        scene->summaries=next;summary=&next[scene->summary_count++];
+        *summary=(sandbox3d_dialogue_summary){0};summary->target=target;summary->node=node;summary->choice=choice;
+        summary->rule_index=SIZE_MAX;
+    }
+    if(!strcmp(field,"title"))return hud_text(&summary->title,value);
+    if(!strcmp(field,"total_label"))return hud_text(&summary->total_label,value);
+    if(!strcmp(field,"budget_label"))return hud_text(&summary->budget_label,value);
+    if(!strcmp(field,"prefix"))return hud_text(&summary->prefix,value);
+    if(!strcmp(field,"format"))
+    {
+        if(summary->format_declared || (strcmp(value,"cents") && strcmp(value,"integer")))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        summary->format_declared=true;summary->cents=!strcmp(value,"cents");return HENKA_SUCCESS;
+    }
+    const char* term=NULL;
+    result=namespace_key(field,"term",&term);
+    if(result!=HENKA_SUCCESS || !term)return HENKA_ERROR_INVALID_ARGUMENT;
+    result=numeric_id(term,UINT32_MAX,&key);
+    if(result!=HENKA_SUCCESS)return result;
+    for(size_t i=0U;i<summary->label_count;++i)
+        if(summary->labels[i].key==(uint32_t)key)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(summary->label_count>=SIZE_MAX/sizeof(*summary->labels))return HENKA_ERROR_LIMIT;
+    sandbox3d_dialogue_summary_label* next=henka_realloc(summary->labels,(summary->label_count+1U)*sizeof(*next));
+    if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+    summary->labels=next;next[summary->label_count++]=(sandbox3d_dialogue_summary_label){(uint32_t)key,NULL};
+    return hud_text(&next[summary->label_count-1U].label,value);
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
@@ -412,6 +459,10 @@ static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field
     const henka_result choice_result=namespace_key(field,"choice",&choice_key);
     if(choice_result!=HENKA_SUCCESS)return choice_result;
     if(choice_key)return scene_choice_field(scene,choice_key,value);
+    const char* summary_key=NULL;
+    const henka_result summary_result=namespace_key(field,"summary",&summary_key);
+    if(summary_result!=HENKA_SUCCESS)return summary_result;
+    if(summary_key)return scene_summary_field(scene,summary_key,value);
     return scope_field(scene->scope,field,value);
 }
 
@@ -651,7 +702,7 @@ static henka_result validate_automatic_dialogues(const sandbox3d_project_routes*
         henka_scene_document* document=NULL;
         henka_result result=henka_scene_document_create(&document);
         if(result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
-        henka_scene_document_object object;
+        henka_scene_document_object object={0};
         if(result==HENKA_SUCCESS) result=henka_scene_document_get_object(document,trigger->requester.entity_id,&object);
         if(result==HENKA_SUCCESS && object.interaction.enabled) result=HENKA_ERROR_INVALID_ARGUMENT;
         henka_scene_document_destroy(document);
@@ -765,6 +816,57 @@ static henka_result validate_choice_rules(const sandbox3d_project_routes* routes
     return HENKA_SUCCESS;
 }
 
+static henka_result validate_summaries(sandbox3d_project_routes* routes)
+{
+    for(size_t i=0U;i<routes->scene_count;++i)
+    {
+        sandbox3d_runtime_scene* scene=&routes->scenes[i];
+        for(size_t j=0U;j<scene->summary_count;++j)
+        {
+            sandbox3d_dialogue_summary* summary=&scene->summaries[j];
+            if(!summary->title || !summary->total_label || !summary->budget_label || !summary->format_declared ||
+                !strcmp(summary->total_label,summary->budget_label))return HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t k=0U;k<scene->choice_rule_count;++k)
+            {
+                const sandbox3d_dialogue_choice_rule* rule=&scene->choice_rules[k];
+                if(rule->target==summary->target && rule->node==summary->node && rule->choice==summary->choice)
+                {summary->rule_index=k;break;}
+            }
+            if(summary->rule_index==SIZE_MAX)return HENKA_ERROR_INVALID_ARGUMENT;
+            const sandbox3d_dialogue_choice_rule* rule=&scene->choice_rules[summary->rule_index];
+            if(!rule->sum_count || rule->sum_count!=summary->label_count)return HENKA_ERROR_INVALID_ARGUMENT;
+            /* Reorder labels to the validated authoritative sum-term ordering.
+             * Definitions contain labels only; the rule owns every amount. */
+            for(size_t k=0U;k<rule->sum_count;++k)
+            {
+                size_t match=k;
+                while(match<summary->label_count && summary->labels[match].key!=rule->sum_terms[k].key)++match;
+                if(match==summary->label_count)return HENKA_ERROR_INVALID_ARGUMENT;
+                const sandbox3d_dialogue_summary_label tmp=summary->labels[k];
+                summary->labels[k]=summary->labels[match];summary->labels[match]=tmp;
+                if(!summary->labels[k].label || !strcmp(summary->labels[k].label,summary->total_label) ||
+                    !strcmp(summary->labels[k].label,summary->budget_label))return HENKA_ERROR_INVALID_ARGUMENT;
+                for(size_t n=0U;n<k;++n)
+                    if(!strcmp(summary->labels[n].label,summary->labels[k].label))return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
+const sandbox3d_dialogue_summary* sandbox3d_project_scene_find_summary(const sandbox3d_runtime_scene* scene,
+    henka_scene_document_id target,henka_dialogue_id graph,henka_dialogue_id node)
+{
+    if(!scene)return NULL;
+    for(size_t i=0U;i<scene->summary_count;++i)
+    {
+        const sandbox3d_dialogue_summary* summary=&scene->summaries[i];
+        if(summary->target==target && summary->node==node && summary->rule_index<scene->choice_rule_count &&
+            scene->choice_rules[summary->rule_index].graph==graph)return summary;
+    }
+    return NULL;
+}
+
 bool sandbox3d_project_scene_has_choice_rules(const sandbox3d_runtime_scene* scene,henka_scene_document_id target)
 {
     if(!scene)return false;
@@ -777,6 +879,40 @@ static henka_result choice_read(const sandbox3d_runtime_scene* scene,const henka
 {
     return henka_script_project_state_read_grant(state,choice_grant(scene,rule,key,type),type,value,present);
 }
+henka_result sandbox3d_project_dialogue_evaluate_sum(const sandbox3d_runtime_scene* scene,
+    const henka_script_state_store* state,const sandbox3d_dialogue_choice_rule* rule,
+    bool* selected,size_t selected_count,sandbox3d_dialogue_sum* out_sum)
+{
+    if(!out_sum)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_sum=(sandbox3d_dialogue_sum){0};
+    if(!scene || !state || !rule || !rule->sum_count || (selected && selected_count<rule->sum_count))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    int64_t sum=0,budget=rule->budget;
+    bool present=false,budget_present=rule->fixed_budget;
+    henka_script_state_value value={0};
+    henka_result result=HENKA_SUCCESS;
+    for(size_t i=0U;result==HENKA_SUCCESS && i<rule->sum_count;++i)
+    {
+        result=choice_read(scene,state,rule,rule->sum_terms[i].key,HENKA_SCRIPT_STATE_VALUE_BOOL,&value,&present);
+        const bool included=result==HENKA_SUCCESS && present && value.as.boolean;
+        if(selected)selected[i]=included;
+        if(included)
+        {
+            if(rule->sum_terms[i].cost<0 || sum>INT64_MAX-rule->sum_terms[i].cost)
+                result=HENKA_ERROR_NUMERIC_RANGE;
+            else sum+=rule->sum_terms[i].cost;
+        }
+    }
+    if(result==HENKA_SUCCESS && rule->budget_key)
+    {
+        result=choice_read(scene,state,rule,rule->budget_key,HENKA_SCRIPT_STATE_VALUE_I32,&value,&present);
+        budget_present=result==HENKA_SUCCESS && present;
+        if(budget_present)budget=value.as.i32;
+    }
+    if(result==HENKA_SUCCESS)*out_sum=(sandbox3d_dialogue_sum){sum,budget,budget_present};
+    return result;
+}
+
 henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_scene* scene,
     const henka_script_state_store* state,henka_scene_document_id target,
     henka_dialogue_id graph,henka_dialogue_id node,henka_dialogue_id choice,bool* available)
@@ -808,24 +944,13 @@ henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_sc
         if(result==HENKA_SUCCESS && (!present || !choice_compare(value.as.i32,rule->int_terms[i].comparison,rule->int_terms[i].literal)))
             checks=false;
     }
-    int64_t sum=0,budget=rule->budget;
-    for(size_t i=0U;result==HENKA_SUCCESS && i<rule->sum_count;++i)
+    if(result==HENKA_SUCCESS && rule->sum_count)
     {
-        result=choice_read(scene,state,rule,rule->sum_terms[i].key,HENKA_SCRIPT_STATE_VALUE_BOOL,&value,&present);
-        if(result==HENKA_SUCCESS && present && value.as.boolean)
-        {
-            if(rule->sum_terms[i].cost<0 || sum>INT64_MAX-rule->sum_terms[i].cost)
-                result=HENKA_ERROR_NUMERIC_RANGE;
-            else sum+=rule->sum_terms[i].cost;
-        }
+        sandbox3d_dialogue_sum sum={0};
+        result=sandbox3d_project_dialogue_evaluate_sum(scene,state,rule,NULL,0U,&sum);
+        if(result==HENKA_SUCCESS && (!sum.budget_present || !choice_compare(sum.total,rule->sum_comparison,sum.budget)))
+            checks=false;
     }
-    if(result==HENKA_SUCCESS && rule->budget_key)
-    {
-        result=choice_read(scene,state,rule,rule->budget_key,HENKA_SCRIPT_STATE_VALUE_I32,&value,&present);
-        if(!present)checks=false;
-        else budget=value.as.i32;
-    }
-    if(rule->sum_count && !choice_compare(sum,rule->sum_comparison,budget))checks=false;
     *available=result==HENKA_SUCCESS && checks;
     return result;
 }
@@ -925,6 +1050,7 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
         if (result==HENKA_SUCCESS) result=validate_routes(routes);
         if (result==HENKA_SUCCESS) result=validate_automatic_dialogues(routes,root);
         if (result==HENKA_SUCCESS) result=validate_choice_rules(routes,root);
+        if (result==HENKA_SUCCESS) result=validate_summaries(routes);
     }
     if (result==HENKA_SUCCESS && project_enabled && !routes) result=HENKA_ERROR_INVALID_ARGUMENT;
     if (result==HENKA_SUCCESS) *out=routes;
@@ -954,6 +1080,14 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
             henka_free(routes->scenes[i].choice_rules[j].sum_terms);
         }
         henka_free(routes->scenes[i].choice_rules);
+        for(size_t j=0U;j<routes->scenes[i].summary_count;++j)
+        {
+            sandbox3d_dialogue_summary* summary=&routes->scenes[i].summaries[j];
+            henka_free(summary->title);henka_free(summary->total_label);henka_free(summary->budget_label);henka_free(summary->prefix);
+            for(size_t k=0U;k<summary->label_count;++k)henka_free(summary->labels[k].label);
+            henka_free(summary->labels);
+        }
+        henka_free(routes->scenes[i].summaries);
     }
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
 }

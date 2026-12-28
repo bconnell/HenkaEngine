@@ -1333,7 +1333,8 @@ static void test_authored_interaction_proxy(const char* parent,bool retain)
     const henka_scene_precipitation_desc rain={.rain=.4f,.wind={1,-.5f}};
     assert(henka_scene_set_precipitation(scene,rain)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
-    unsigned char header[8];FILE* file=fopen(path,"rb");assert(file&&fread(header,1,sizeof(header),file)==sizeof(header)&&fclose(file)==0&&header[4]==31U);
+    size_t header_size=0U;unsigned char* header=fixture_read_bytes(path,&header_size);
+    assert(header_size>=8U&&fixture_bmp_u32(header+4U)==31U);henka_free(header);
     sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_mesh_destroy(mesh);
     scene=NULL;authoring=NULL;mesh=NULL;
     assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&scene,&authoring)==HENKA_SUCCESS);
@@ -1351,7 +1352,8 @@ static void test_authored_interaction_proxy(const char* parent,bool retain)
     assert(sandbox3d_game_authoring_update_object_for_entity(authoring,child,&object)==HENKA_SUCCESS);
     assert(henka_scene_query_interaction(scene,ray,0,ray.origin,&hit)==HENKA_INTERACTION_RESULT_DISABLED&&hit==0);
     assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
-    file=fopen(path,"rb");assert(file&&fread(header,1,sizeof(header),file)==sizeof(header)&&fclose(file)==0&&header[4]==30U);
+    header=fixture_read_bytes(path,&header_size);
+    assert(header_size>=8U&&fixture_bmp_u32(header+4U)==30U);henka_free(header);
     sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_engine_destroy(engine);
     assert(henka_memory_get_allocation_count()==baseline);
     if(!retain) assert(remove(path)==0&&remove(manifest)==0&&REMOVE_DIRECTORY(root)==0);

@@ -60,6 +60,7 @@ add_library(henka_runtime STATIC
     $<$<BOOL:${HENKA_ENABLE_LUA}>:src/scripting/lua_backend.c>
     src/scene/camera.c
     src/scene/camera_follow.c
+    src/scene/camera_path.c
     src/scene/scene.c
     src/mesh/authoring_mesh.c
     src/mesh/authoring_topology.c
@@ -149,6 +150,7 @@ if(HENKA_BUILD_CLIENT)
         $<$<BOOL:${HENKA_ENABLE_KTX2_TRANSCODER}>:src/renderer/ktx_boundary.c>
         src/scene/camera.c
         src/scene/camera_follow.c
+        src/scene/camera_path.c
         src/scene/scene.c
         src/ui/ui.c
         src/ui/ui_font.c

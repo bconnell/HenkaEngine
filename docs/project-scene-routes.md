@@ -243,3 +243,44 @@ errors similarly deny every choice, permit cancellation, and report the
 error without committing a transition. This is configured standalone
 runtime behavior, not a separate dialogue editor, hidden campaign store or
 a generic arbitrary script execution feature.
+
+### Optional selected-items summary inside a dialogue
+
+A scene may explicitly display the sum already owned by one conditioned
+choice rule on the active graph node. The summary references the exact
+`target.node.choice` of that rule, even if the referenced choice itself is
+currently unavailable. A node can have at most one summary. For the preceding
+example with sum terms 3 and 4:
+
+```ini
+runtime_scene.main.summary.3.1.7.title=Selection
+runtime_scene.main.summary.3.1.7.format=cents
+runtime_scene.main.summary.3.1.7.prefix=$
+runtime_scene.main.summary.3.1.7.total_label=Total
+runtime_scene.main.summary.3.1.7.budget_label=Available
+runtime_scene.main.summary.3.1.7.term.3=First item
+runtime_scene.main.summary.3.1.7.term.4=Second item
+```
+
+Every referenced sum term requires exactly one nonblank, distinct,
+player-facing label using its existing requester-local Boolean grant key.
+The summary contains no new costs, conditions, grants or budget; the already
+validated sum rule is the sole authority. It uses the same checked integer
+sum evaluator as the choice gate. Only true selections have item labels
+shown, in the rule's authored order. Absent Boolean selection fields mean
+unselected, consistently with the choice rule. The total is the computed
+sum; the available value is the exact same fixed or typed rule budget.
+`format=integer` renders signed integers, while `format=cents` converts
+integer cents to signed fixed two-decimal display without floating point.
+The optional display prefix is authored text, not a currency conversion.
+
+The host submits only an ephemeral presentation view to the existing
+measured, paged dialogue. Exact selected identities, totals, available values
+and validity changes update the view revision; stale pointer release or
+Enter cannot activate the reflowed controls. A missing typed budget, wrong
+type, overflow or display allocation failure shows no item/total/budget
+values, explicitly presents an unavailable summary and suppresses dialogue
+choice controls until recovered. Body/page navigation and Cancel/Escape
+remain owned by the modal. No hidden State fields are rendered, no local or
+project State is mutated, and a summary is not a replacement for the
+independent core choice authorization or transactional gameplay scripts.

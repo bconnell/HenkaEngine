@@ -93,3 +93,13 @@ revision; `henka_dialogue_choose` independently rechecks the same gate before
 publishing a transition. A false or failed gate leaves the cursor and event
 unchanged. Legacy graphs with no installed gate keep their original behavior.
 Cancel remains independent of all gates.
+
+The optional `henka_ui_dialogue_draw_with_summary` view provides authored
+read-only labels/values between the body and choices using the same shared
+measured layout and page navigation. Its trusted native owner increments the
+presentation revision when the exact ordered display changes. The widget
+invalidates previous focus and pointer activation on a changed summary.
+An unavailable view displays an explicit notice without values, omits
+choices and retains modal cancellation; no runtime cursor or State is changed
+by rendering a summary. Without a summary the original Draw entry point
+retains its behavior.

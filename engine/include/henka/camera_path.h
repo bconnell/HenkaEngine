@@ -1,0 +1,86 @@
+#ifndef HENKA_CAMERA_PATH_H
+#define HENKA_CAMERA_PATH_H
+
+#include <henka/scene.h>
+
+typedef struct henka_camera_path henka_camera_path;
+
+typedef enum henka_camera_path_curve
+{
+    HENKA_CAMERA_PATH_LINEAR = 0,
+    HENKA_CAMERA_PATH_EASE_IN_OUT
+} henka_camera_path_curve;
+
+typedef struct henka_camera_path_key
+{
+    double seconds;
+    henka_vec3 position;
+    float yaw_radians;
+    float pitch_radians;
+    float roll_radians;
+    /* Curve leaving this key (unused for the last key). */
+    henka_camera_path_curve outgoing;
+} henka_camera_path_key;
+
+/* Copies the complete authored sequence. Time starts at zero, then increases
+ * strictly. One key is a valid stationary path. No fixed key count limit.
+ * On failure, *out_path is unchanged; on success the caller owns the path. */
+henka_result henka_camera_path_create(const henka_camera_path_key* keys,
+    size_t count, henka_camera_path** out_path);
+void henka_camera_path_destroy(henka_camera_path* path);
+
+/* Samples absolute elapsed seconds (clamped at the endpoints); nonfinite
+ * times fail. Position follows the straight segment with the selected timing
+ * curve; yaw/roll follow shortest angular arcs, pitch interpolates directly.
+ * At a corner, linear timing has a velocity discontinuity; easing stops at
+ * each key. Angles at keys are exact, and intermediate orientations are
+ * continuous modulo full turns. Projection and movement settings remain
+ * unchanged. The camera is never changed on failure. No sample allocations. */
+henka_result henka_camera_path_sample(const henka_camera_path* path,
+    double seconds, henka_camera* camera);
+
+/* Samples and atomically updates the existing scene-owned camera through
+ * its authoritative setter, without mutating authored path data. */
+henka_result henka_camera_path_apply(const henka_camera_path* path,
+    double seconds, henka_scene* scene);
+
+/* Playback is a caller-owned runtime lease, not an input handler or a
+ * persisted project condition. The immutable path and scene must outlive it; callers must serialize
+ * camera authority (one playback owner per scene). */
+typedef struct henka_camera_path_player henka_camera_path_player;
+typedef enum henka_camera_path_player_state
+{
+    HENKA_CAMERA_PATH_PLAYING = 0,
+    HENKA_CAMERA_PATH_PAUSED,
+    HENKA_CAMERA_PATH_COMPLETED,
+    HENKA_CAMERA_PATH_COMMITTED,
+    HENKA_CAMERA_PATH_CANCELLED,
+    HENKA_CAMERA_PATH_ABANDONED
+} henka_camera_path_player_state;
+
+/* Captures the scene pose before applying the first key; failure leaves the
+ * scene and output unchanged. Stationary zero-duration paths immediately
+ * complete. A caller should suppress ordinary camera movement while playing,
+ * paused or complete, and leave the existing application input authority in
+ * charge of Escape/cancel. This API never advances project routes. */
+henka_result henka_camera_path_player_begin(const henka_camera_path* path,
+    henka_scene* scene, henka_camera_path_player** out_player);
+henka_result henka_camera_path_player_get(const henka_camera_path_player* player,
+    henka_camera_path_player_state* state, double* elapsed, double* duration);
+/* Monotonic, finite nonnegative delta; elapsed only advances if the complete
+ * candidate camera validates. Delta after pause/completion is rejected, not
+ * silently accumulated. */
+henka_result henka_camera_path_player_advance(henka_camera_path_player* player, double delta_seconds);
+henka_result henka_camera_path_player_pause(henka_camera_path_player* player, bool paused);
+/* Cancel restores the original pose (not lens settings). Commit requires the
+ * final pose, and is separate from any authoritative project arrival grant.
+ * Both refuse to clobber a pose externally modified since playback began. */
+henka_result henka_camera_path_player_cancel(henka_camera_path_player* player);
+henka_result henka_camera_path_player_commit(henka_camera_path_player* player);
+/* Explicitly relinquish the lease without scene mutation (for external edit
+ * conflicts). No action is implied by deletion; active leases cannot be
+ * destroyed until committed, cancelled, or explicitly abandoned. */
+henka_result henka_camera_path_player_abandon(henka_camera_path_player* player);
+henka_result henka_camera_path_player_destroy(henka_camera_path_player* player);
+
+#endif

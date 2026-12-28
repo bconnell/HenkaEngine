@@ -22,6 +22,7 @@
 #include <henka/persistence.h>
 #include <henka/scene_document.h>
 #include "../examples/sandbox3d/project_routes.h"
+#include "../examples/sandbox3d/project_dialogue_summary.h"
 #include "../engine/src/core/memory_internal.h"
 
 static void set(henka_settings* s,const char* key,const char* value)
@@ -343,6 +344,95 @@ int main(void)
         assert(!routes && henka_memory_get_allocation_count()==choice_allocations);
     }
     assert(choice_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.6","500");
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum.7","625");
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget")==HENKA_SUCCESS);
+    set(automatic,"runtime_scene.shop.choice.3.1.1.sum_budget_key","9");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.title","Selection");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.format","cents");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.prefix","$");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.total_label","Total");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.budget_label","Available");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.term.7","Second item");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(automatic,"runtime_scene.shop.summary.3.1.1.term.6","First item");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    source=sandbox3d_project_routes_find_scene(routes,"shop.hscene");
+    const sandbox3d_dialogue_summary* summary=sandbox3d_project_scene_find_summary(source,3U,1U,1U);
+    assert(summary && summary->label_count==2U && summary->cents &&
+        !sandbox3d_project_scene_find_summary(source,3U,2U,1U));
+    assert(henka_script_state_store_create(&choice_state)==HENKA_SUCCESS);
+    sandbox3d_project_dialogue_summary_runtime presentation={0};
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_ERROR_INVALID_STATE);
+    assert(!presentation.view.available && presentation.view.row_count==0U && !presentation.view.rows);
+    const uint64_t missing_revision=presentation.view.revision;
+    assert(henka_script_state_store_set(choice_state,identity,4U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=-123}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_SUCCESS &&
+        presentation.view.available && presentation.view.revision>missing_revision && presentation.view.row_count==2U);
+    assert(!strcmp(presentation.view.rows[0].value,"0.00") && !strcmp(presentation.view.rows[1].value,"-1.23"));
+    assert(henka_script_state_store_set(choice_state,identity,1U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_SUCCESS &&
+        presentation.view.row_count==3U && !strcmp(presentation.view.rows[0].label,"First item") &&
+        !strcmp(presentation.view.rows[0].value,"5.00") && !strcmp(presentation.view.rows[1].value,"5.00"));
+    const uint64_t first_revision=presentation.view.revision;
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_SUCCESS &&
+        presentation.view.revision==first_revision);
+    assert(henka_script_state_store_set(choice_state,identity,1U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=false}})==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(choice_state,identity,2U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_SUCCESS &&
+        presentation.view.revision>first_revision && presentation.view.row_count==3U &&
+        !strcmp(presentation.view.rows[0].label,"Second item") && !strcmp(presentation.view.rows[1].value,"6.25"));
+    assert(henka_script_state_store_set(choice_state,identity,2U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=1}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_ERROR_INVALID_STATE &&
+        !presentation.view.available && !presentation.view.rows);
+    char formatted[32];
+    assert(sandbox3d_project_dialogue_summary_format(formatted,INT64_MIN,true)==HENKA_SUCCESS && !strcmp(formatted,"-92233720368547758.08"));
+    assert(sandbox3d_project_dialogue_summary_format(formatted,INT64_MAX,false)==HENKA_SUCCESS && !strcmp(formatted,"9223372036854775807"));
+    sandbox3d_project_dialogue_summary_release(&presentation);
+    assert(henka_script_state_store_set(choice_state,identity,2U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+    {
+        const size_t allocations=henka_memory_get_allocation_count();
+        henka_memory_test_fail_after(i);
+        const henka_result result=sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary);
+        henka_memory_test_disable_failures();
+        assert(result==HENKA_ERROR_OUT_OF_MEMORY && !presentation.view.available && !presentation.view.rows);
+        sandbox3d_project_dialogue_summary_release(&presentation);
+        assert(henka_memory_get_allocation_count()==allocations);
+    }
+    assert(sandbox3d_project_dialogue_summary_prepare(&presentation,source,choice_state,summary)==HENKA_SUCCESS && presentation.view.available);
+    sandbox3d_project_dialogue_summary_release(&presentation);
+    henka_script_state_store_destroy(choice_state);choice_state=NULL;
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(automatic,"runtime_scene.shop.summary.3.1.1.term.6","Second item");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(automatic,"runtime_scene.shop.summary.3.1.1.term.6","First item");
+    set(automatic,"runtime_scene.shop.summary.3.1.1.term.8","Hidden claim");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.summary.3.1.1.term.8")==HENKA_SUCCESS);
+    set(automatic,"runtime_scene.shop.summary.3.1.2.title","Conflicting summary");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.summary.3.1.2.title")==HENKA_SUCCESS);
+    set(automatic,"runtime_scene.shop.summary.3.1.1.format","float");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(automatic,"runtime_scene.shop.summary.3.1.1.format","integer");
+    const size_t summary_allocations=henka_memory_get_allocation_count();
+    bool summary_loaded=false;
+    for(size_t i=0U;i<512U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS){assert(routes);summary_loaded=true;break;}
+        assert(!routes && henka_memory_get_allocation_count()==summary_allocations);
+    }
+    assert(summary_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
     henka_settings_destroy(automatic);
     char auto_path[160];
     assert(snprintf(auto_path,sizeof(auto_path),"%s/automatic.hdlg",root)>0);

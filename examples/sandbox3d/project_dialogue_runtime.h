@@ -166,9 +166,9 @@ static inline henka_result sandbox3d_project_dialogue_frame(henka_engine* engine
 
 /* Every event comes from the same runtime/widget revision; Escape remains
  * valid even without an admissible drawing surface. Host dispatches once. */
-static inline henka_result sandbox3d_project_dialogue_draw(sandbox3d_project_dialogue_runtime* runtime,
-    henka_ui_context* ui,const henka_ui_frame_desc* frame,henka_ui_rect bounds,bool cancel,
-    henka_dialogue_event* out_event,bool* out_begun)
+static inline henka_result sandbox3d_project_dialogue_draw_with_summary(sandbox3d_project_dialogue_runtime* runtime,
+    henka_ui_context* ui,const henka_ui_frame_desc* frame,henka_ui_rect bounds,
+    const henka_ui_dialogue_summary* summary,bool cancel,henka_dialogue_event* out_event,bool* out_begun)
 {
     *out_event=(henka_dialogue_event){0};*out_begun=false;
     henka_result result=HENKA_ERROR_INVALID_STATE;
@@ -180,12 +180,18 @@ static inline henka_result sandbox3d_project_dialogue_draw(sandbox3d_project_dia
     }
     if(*out_begun)
     {
-        result=henka_ui_dialogue_draw(ui,&runtime->widget,runtime->active,bounds,cancel,out_event);
+        result=henka_ui_dialogue_draw_with_summary(ui,&runtime->widget,runtime->active,bounds,summary,cancel,out_event);
         const henka_result end=henka_ui_end_frame(ui);
         if(result==HENKA_SUCCESS) result=end;
     }
     else if(cancel)
         result=henka_ui_dialogue_draw(ui,&runtime->widget,runtime->active,(henka_ui_rect){0},true,out_event);
     return result;
+}
+static inline henka_result sandbox3d_project_dialogue_draw(sandbox3d_project_dialogue_runtime* runtime,
+    henka_ui_context* ui,const henka_ui_frame_desc* frame,henka_ui_rect bounds,bool cancel,
+    henka_dialogue_event* out_event,bool* out_begun)
+{
+    return sandbox3d_project_dialogue_draw_with_summary(runtime,ui,frame,bounds,NULL,cancel,out_event,out_begun);
 }
 #endif
