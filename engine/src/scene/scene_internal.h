@@ -216,4 +216,9 @@ void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner);
 henka_result henka_scene_acquire_audio_link(henka_scene* scene);
 void henka_scene_release_audio_link(henka_scene* scene);
 bool henka_scene_is_destroyed(const henka_scene* scene);
+/* Shared broad phase for picking, gameplay and renderer occlusion.
+ * The interval includes both the origin and the supplied endpoint. */
+bool henka_scene_ray_intersects_bounds(henka_ray ray, henka_bounds bounds,
+    float maximum_distance, float* out_distance);
+
 #endif

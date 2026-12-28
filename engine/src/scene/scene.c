@@ -876,66 +876,39 @@ static henka_transform henka_transform_sanitize(henka_transform transform)
     return transform;
 }
 
-static bool henka_scene_ray_intersects_bounds(henka_ray ray, henka_bounds bounds, float* out_distance)
+bool henka_scene_ray_intersects_bounds(henka_ray ray, henka_bounds bounds,
+    float maximum_distance, float* out_distance)
 {
-    const float epsilon = 0.00001f;
-    henka_vec3 minimum;
-    henka_vec3 maximum;
-    float tmin;
-    float tmax;
-    int axis;
+    const float origins[] = {ray.origin.x, ray.origin.y, ray.origin.z};
+    const float directions[] = {ray.direction.x, ray.direction.y, ray.direction.z};
+    const float centers[] = {bounds.center.x, bounds.center.y, bounds.center.z};
+    const float extents[] = {bounds.extents.x, bounds.extents.y, bounds.extents.z};
+    double near_distance = 0.0;
+    double far_distance = maximum_distance;
 
-    minimum = henka_vec3_subtract(bounds.center, bounds.extents);
-    maximum = henka_vec3_add(bounds.center, bounds.extents);
-    tmin = 0.0f;
-    tmax = 1000000.0f;
-
-    for (axis = 0; axis < 3; ++axis)
+    /* Even a shallow ray can enter the slab before the target. Widen
+     * before subtracting and dividing to avoid intermediate overflow. */
+    for (size_t axis = 0; axis < 3; ++axis)
     {
-        const float origin = axis == 0 ? ray.origin.x : (axis == 1 ? ray.origin.y : ray.origin.z);
-        const float direction = axis == 0 ? ray.direction.x : (axis == 1 ? ray.direction.y : ray.direction.z);
-        const float min_value = axis == 0 ? minimum.x : (axis == 1 ? minimum.y : minimum.z);
-        const float max_value = axis == 0 ? maximum.x : (axis == 1 ? maximum.y : maximum.z);
-
-        if (fabsf(direction) < epsilon)
+        const double origin = origins[axis];
+        const double direction = directions[axis];
+        const double minimum = (double)centers[axis] - extents[axis];
+        const double maximum = (double)centers[axis] + extents[axis];
+        if (direction == 0.0)
         {
-            if (origin < min_value || origin > max_value)
-            {
-                return false;
-            }
-
+            if (origin < minimum || origin > maximum) return false;
             continue;
         }
-
-        {
-            float t0 = (min_value - origin) / direction;
-            float t1 = (max_value - origin) / direction;
-            float near_value = t0 < t1 ? t0 : t1;
-            float far_value = t0 > t1 ? t0 : t1;
-
-            if (near_value > tmin)
-            {
-                tmin = near_value;
-            }
-
-            if (far_value < tmax)
-            {
-                tmax = far_value;
-            }
-
-            if (tmax < tmin)
-            {
-                return false;
-            }
-        }
+        const double a = (minimum - origin) / direction;
+        const double b = (maximum - origin) / direction;
+        const double entry = a < b ? a : b;
+        const double exit_distance = a > b ? a : b;
+        if (entry > near_distance) near_distance = entry;
+        if (exit_distance < far_distance) far_distance = exit_distance;
+        if (near_distance > far_distance) return false;
     }
-
-    if (out_distance != NULL)
-    {
-        *out_distance = tmin >= 0.0f ? tmin : tmax;
-    }
-
-    return tmax >= 0.0f;
+    if (out_distance != NULL) *out_distance = (float)near_distance;
+    return true;
 }
 
 static const henka_scene_entity_record* henka_scene_get_entity_record_const(const henka_scene* scene, henka_entity entity)
@@ -4345,7 +4318,7 @@ static bool henka_scene_pick_record_bounds(const henka_scene_entity_record* reco
         (interaction_query && !record->renderer_enabled && !record->interaction.enabled))
         return false;
     return henka_scene_try_transform_bounds(record->local_bounds,record->transform,&world_bounds) &&
-        henka_scene_ray_intersects_bounds(ray,world_bounds,out_distance);
+        henka_scene_ray_intersects_bounds(ray,world_bounds,FLT_MAX,out_distance);
 }
 
 static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, henka_ray ray,
@@ -4379,7 +4352,7 @@ static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, 
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    best_distance = 1000000.0f;
+    best_distance = FLT_MAX;
     found = false;
     for (index = 0U; index < scene->entity_capacity; ++index)
     {

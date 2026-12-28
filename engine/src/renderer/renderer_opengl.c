@@ -10821,30 +10821,6 @@ henka_result henka_opengl_renderer_set_wireframe(
     (void)enabled;
     return HENKA_SUCCESS;
 }
-static bool henka_occlusion_ray_bounds(
-    henka_scene_occlusion_sample sample, henka_bounds bounds)
-{
-    const float o[3] = {sample.ray.origin.x, sample.ray.origin.y, sample.ray.origin.z};
-    const float d[3] = {sample.ray.direction.x, sample.ray.direction.y, sample.ray.direction.z};
-    const float c[3] = {bounds.center.x,bounds.center.y,bounds.center.z};
-    const float e[3] = {bounds.extents.x,bounds.extents.y,bounds.extents.z};
-    float near_distance = 0.0f, far_distance = sample.maximum_distance;
-    for (size_t axis=0U; axis<3U; ++axis)
-    {
-        if (d[axis] == 0.0f)
-        {
-            if (o[axis] < c[axis]-e[axis] || o[axis] > c[axis]+e[axis]) return false;
-            continue;
-        }
-        const float a=(c[axis]-e[axis]-o[axis])/d[axis];
-        const float b=(c[axis]+e[axis]-o[axis])/d[axis];
-        near_distance=fmaxf(near_distance,fminf(a,b));
-        far_distance=fminf(far_distance,fmaxf(a,b));
-        if (near_distance>far_distance) return false;
-    }
-    return true;
-}
-
 static henka_vec3 henka_occlusion_world_point(henka_mat4 model, henka_vec3 p)
 {
     /* Same column-major evaluated model matrix as the scene drawing path. */
@@ -11104,7 +11080,8 @@ henka_result henka_scene_test_opaque_occlusion(const henka_scene* scene,const he
         bool relevant=false;
         for (size_t q=0;q<count;++q)
         {
-            eligible[q]=!samples[q].occluded && (!has_bounds || henka_occlusion_ray_bounds(samples[q],world_bounds));
+            eligible[q]=!samples[q].occluded && (!has_bounds || henka_scene_ray_intersects_bounds(
+                samples[q].ray,world_bounds,samples[q].maximum_distance,NULL));
             relevant=relevant || eligible[q];
         }
         if (!relevant) continue;

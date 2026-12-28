@@ -1189,3 +1189,20 @@ primer, counter and both dispensers nearby and rejected each from afar.
 That probe bypasses graphical mesh refinement. Hosted editor capture,
 mesh picking, Play isolation, packaged behavior and visual quality remain
 open for these changes. This scene is still a modeling fixture.
+
+### Shallow and distant scene rays
+
+On a9ad229555396336f6c89d4ada6c50878f28741f, tree
+d60016e456356734880a8cbc9ee220f01b8126d2, both signs of a 0.000005
+lateral direction missed a panel 2.5 units ahead. A direct ray from
+2,000,000 units also missed. All three failed at the public picker.
+The scene and renderer now use one slab interval with an explicit
+endpoint. The unbounded picker uses the representable float distance
+range. Gameplay reach and camera clipping remain separate.
+
+Cloud GCC ASan and UBSan passed all three focused cases in normal and
+headless scene builds, including availability and negative controls.
+The normal build also passed exact endpoint and adjacent shorter segment
+checks. Four shop bounds probes still pass. The broader local scene
+suite stopped at managed prefab shader setup because the isolated engine
+adapter has no asset manager. Full graphics and Windows tests remain open.

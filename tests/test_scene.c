@@ -2829,8 +2829,41 @@ static void henka_test_scene_render_resources(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_scene_ray_interval(float origin_z, float slope)
+{
+    henka_scene* scene = NULL;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    const henka_entity target = henka_scene_create_entity_named(scene, "Inspection panel");
+    const henka_bounds bounds = {{0,0,0},{1,1,1}};
+    const henka_interaction_desc action = {true, 4.0f, "Inspect"};
+    HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene, target, bounds) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction(scene, target, &action) == HENKA_SUCCESS);
+    henka_ray ray = {{slope == 0 ? 0 : -copysignf(1.00001f, slope),0,origin_z},{slope,0,-1}};
+    henka_entity hit = HENKA_INVALID_ENTITY;
+    float distance = 0;
+    HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &hit, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit == target && distance == origin_z - 1.0f);
+    HENKA_TEST_ASSERT(henka_scene_ray_intersects_bounds(ray, bounds, distance, NULL));
+    HENKA_TEST_ASSERT(!henka_scene_ray_intersects_bounds(ray, bounds, nextafterf(distance, 0.0f), NULL));
+    const henka_vec3 observer = {0,0,2};
+    HENKA_TEST_ASSERT(henka_scene_query_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit) == HENKA_INTERACTION_RESULT_AVAILABLE && hit == target);
+    HENKA_TEST_ASSERT(henka_scene_find_available_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit) && hit == target);
+    ray.origin.x = 1.00001f;
+    ray.direction.x = 0;
+    HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &hit, NULL) == HENKA_ERROR_UNKNOWN);
+    ray.direction.x = 0.000005f;
+    HENKA_TEST_ASSERT(!henka_scene_find_available_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit));
+    henka_scene_destroy(scene);
+}
+
 void henka_test_scene(void)
 {
+    henka_test_scene_ray_interval(3.5f, 0.000005f);
+    henka_test_scene_ray_interval(3.5f, -0.000005f);
+    henka_test_scene_ray_interval(2000000.0f, 0);
     henka_bounds bounds;
     henka_camera camera;
     uint32_t flags;
