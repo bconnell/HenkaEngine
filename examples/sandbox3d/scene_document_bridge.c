@@ -453,7 +453,7 @@ static bool sandbox3d_scene_document_bridge_vec4_equal(
         left.z == right.z && left.w == right.w;
 }
 
-static bool sandbox3d_scene_document_bridge_material_scalars_equal(
+bool sandbox3d_scene_document_bridge_material_scalars_equal(
     const henka_material* left,
     const henka_material* right)
 {

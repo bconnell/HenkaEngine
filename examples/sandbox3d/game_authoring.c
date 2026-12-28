@@ -460,6 +460,17 @@ static henka_result sandbox3d_game_authoring_capture_texture_overrides(
     return HENKA_SUCCESS;
 }
 
+/* Native geometry has no file-level shader fallback when the document omits
+ * an explicit material. Preserve this implicit renderer authority: enabling
+ * a default shader is not itself an authored scalar/texture override. */
+static bool sandbox3d_game_authoring_implicit_native_renderer(const henka_scene_document_object* object)
+{
+    return object && !object->renderer.material_override && !object->renderer.material_path[0] &&
+        !object->renderer.texture_override_mask &&
+        (object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE ||
+         object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH);
+}
+
 static henka_result sandbox3d_game_authoring_build_object(
     const sandbox3d_game_authoring* authoring,
     henka_entity entity,
@@ -605,6 +616,23 @@ static henka_result sandbox3d_game_authoring_build_object(
         material_asset_overridden ||
         out_object->renderer.texture_override_mask != 0U ||
         (material_asset == NULL && material.shader != NULL);
+    if (material_asset==NULL && material.shader && !out_object->renderer.texture_override_mask &&
+        authoring->project_assets && sandbox3d_native_basic_material(authoring->project_assets,&material))
+    {
+        const size_t binding=sandbox3d_game_authoring_find_binding(authoring,entity);
+        henka_scene_document_object original = {0};
+        const henka_material defaults=henka_material_default();
+        if (binding!=SIZE_MAX && authoring->document &&
+            henka_scene_document_get_object(authoring->document,authoring->bindings[binding].document_id,&original)==HENKA_SUCCESS &&
+            sandbox3d_game_authoring_implicit_native_renderer(&original) &&
+            sandbox3d_scene_document_bridge_material_scalars_equal(&material,&defaults))
+        {
+            /* Existing document default is unchanged. Preserve even its
+             * ignored inline values rather than rewriting on load/save. */
+            out_object->renderer=original.renderer;
+            out_object->renderer.enabled=info.renderer_enabled;
+        }
+    }
     out_object->interaction.enabled = interaction.enabled;
     out_object->interaction.max_distance = interaction.max_distance;
     written = snprintf(
@@ -1789,7 +1817,7 @@ static henka_result sandbox3d_game_authoring_materialize_material(
     {
         henka_shader* default_shader = NULL;
 
-        if (!object->renderer.material_override)
+        if (!object->renderer.material_override && !sandbox3d_game_authoring_implicit_native_renderer(object))
         {
             return HENKA_SUCCESS;
         }

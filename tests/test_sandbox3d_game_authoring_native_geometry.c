@@ -759,6 +759,85 @@ static void verify_store_play(const char* project)
 #endif
 
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+/* Default native document objects have an enabled visible renderer and no
+ * explicit inline/material-asset override. The runtime fallback must render
+ * and occlude without silently converting the document into an override. */
+static void test_default_native_material(const char* parent)
+{
+    char root[256],path[512];
+    assert(snprintf(root,sizeof(root),"%s/default-material",parent)>0);
+    assert(CREATE_DIRECTORY(root)==0);
+    henka_authoring_mesh* source=NULL;
+    assert(henka_authoring_mesh_create_box(&(henka_authoring_mesh_desc){32,64,32,8},2,2,2,&source)==HENKA_SUCCESS);
+    assert(snprintf(path,sizeof(path),"%s/cover.hams",root)>0);
+    assert(henka_authoring_mesh_save_file(source,path)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    henka_scene_document_object cover=henka_scene_document_object_default(),target=cover;
+    (void)snprintf(cover.name,sizeof(cover.name),"Native default cover");cover.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    (void)snprintf(cover.source.path,sizeof(cover.source.path),"cover.hams");
+    (void)snprintf(target.name,sizeof(target.name),"Primitive default target");target.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+    target.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;target.transform.position.z=-3.0f;
+    henka_scene_document_id cover_id=0,target_id=0;
+    assert(henka_scene_document_add_object(document,&cover,&cover_id)==HENKA_SUCCESS);
+    assert(henka_scene_document_add_object(document,&target,&target_id)==HENKA_SUCCESS);
+    henka_camera camera=henka_camera_create_orthographic(5,1,0.1f,20.0f);camera.position.z=5;
+    assert(henka_camera_look_at(&camera,(henka_vec3){0,0,0}));
+    assert(henka_scene_document_set_camera(document,&camera)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(document,root,"default.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    henka_engine_config cfg={0};cfg.application_name="Native implicit material regression";cfg.asset_base_path=".";
+    cfg.user_data_base_path=root;cfg.window_width=320;cfg.window_height=240;cfg.window_start_hidden=true;
+    henka_engine* engine=NULL;henka_scene* scene=NULL;sandbox3d_game_authoring* authoring=NULL;
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"default.hscene",engine,&scene,&authoring)==HENKA_SUCCESS);
+    henka_entity cover_entity=HENKA_INVALID_ENTITY,target_entity=HENKA_INVALID_ENTITY;
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(authoring,cover_id,&cover_entity)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(authoring,target_id,&target_entity)==HENKA_SUCCESS);
+    henka_material material=henka_material_default();
+    assert(henka_scene_get_entity_material(scene,cover_entity,&material)==HENKA_SUCCESS && material.shader);
+    assert(henka_scene_get_entity_material(scene,target_entity,&material)==HENKA_SUCCESS && material.shader);
+    henka_scene_occlusion_sample sample={0};
+    assert(henka_camera_screen_pick_segment(&camera,320,240,(henka_vec2){160,120},&sample.ray,&sample.maximum_distance)==HENKA_SUCCESS);
+    assert(henka_scene_test_opaque_occlusion(scene,&camera,target_entity,HENKA_INVALID_ENTITY,&sample,1)==HENKA_SUCCESS && sample.occluded);
+    bool dirty=true;
+    assert(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS && !dirty);
+    assert(sandbox3d_game_authoring_start_play(authoring)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(authoring);
+    assert(play && play!=scene && henka_scene_get_entity_material(play,cover_entity,&material)==HENKA_SUCCESS && material.shader);
+    sample.occluded=false;
+    assert(henka_scene_test_opaque_occlusion(play,&camera,target_entity,HENKA_INVALID_ENTITY,&sample,1)==HENKA_SUCCESS && sample.occluded);
+    assert(sandbox3d_game_authoring_stop_play(authoring)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS && !dirty);
+    assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"default.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(document,cover_id,&cover)==HENKA_SUCCESS && !cover.renderer.material_override && !cover.renderer.material_path[0]);
+    assert(henka_scene_document_get_object(document,target_id,&target)==HENKA_SUCCESS && !target.renderer.material_override && !target.renderer.material_path[0]);
+    henka_scene_document_destroy(document);document=NULL;
+    /* Real edits on the implicit default become explicit material overrides
+     * instead of being lost under the canonical default preservation rule. */
+    assert(henka_scene_get_entity_material(scene,cover_entity,&material)==HENKA_SUCCESS);
+    material.base_color=(henka_vec4){0.2f,0.4f,0.6f,1.0f};
+    assert(henka_scene_set_entity_material(scene,cover_entity,material)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_has_unsaved_changes(authoring,&dirty)==HENKA_SUCCESS && dirty);
+    assert(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"default.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(document,cover_id,&cover)==HENKA_SUCCESS && cover.renderer.material_override && cover.renderer.base_color.x==0.2f);
+    assert(henka_scene_document_get_object(document,target_id,&target)==HENKA_SUCCESS && !target.renderer.material_override);
+    henka_scene_document_destroy(document);
+    sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_engine_destroy(engine);
+    assert(snprintf(path,sizeof(path),"%s/cover.hams",root)>0);assert(remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/default.hscene",root)>0);assert(remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/henka.project",root)>0);assert(remove(path)==0);
+    assert(REMOVE_DIRECTORY(root)==0);
+    puts("Implicit native material shader, real opaque occlusion and no override/dirty mutation PASS");
+}
+#endif
+
+#ifndef HENKA_HEADLESS_COORDINATOR_PROBE
 static void test_persisted_obj_make_editable(const char* root)
 {
     char obj_root[256];
@@ -940,6 +1019,7 @@ int main(int argc,char** argv)
     }
     assert(attempt<128U);
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+    test_default_native_material(root);
     test_persisted_obj_make_editable(root);
 #endif
 
@@ -1104,6 +1184,7 @@ int main(int argc,char** argv)
      * base schema + applied paint and reopen with no cached definition. */
     const henka_material_asset* previous_definition=NULL;
     assert(henka_scene_get_entity_material_asset(reopened_scene,reopened_wall,&previous_definition)==HENKA_SUCCESS && previous_definition);
+    assert(!sandbox3d_native_editable_material_asset(assets,reopened_scene,reopened_wall));
     henka_material runtime_base={0};
     assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS);
     runtime_base.roughness=0.25f;
@@ -1155,6 +1236,7 @@ int main(int argc,char** argv)
     assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&reopened_scene,&reopened)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_get_entity_for_document_id(reopened,wall_id,&reopened_wall)==HENKA_SUCCESS);
     assert(henka_scene_get_entity_material_asset(reopened_scene,reopened_wall,&previous_definition)==HENKA_SUCCESS && previous_definition);
+    assert(sandbox3d_native_editable_material_asset(assets,reopened_scene,reopened_wall)==previous_definition);
     assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS);
     assert(henka_scene_get_entity_material(reopened_scene,reopened_wall,&runtime_override)==HENKA_SUCCESS);
     assert(runtime_base.roughness==0.25f && !runtime_base.base_color_texture &&

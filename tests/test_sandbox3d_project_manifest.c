@@ -240,7 +240,6 @@ static int test_file_matches_text_wide(
 }
 #endif
 
-#if defined(_WIN32)
 static int test_copy_file(const char* source_path, const char* destination_path)
 {
     unsigned char buffer[4096];
@@ -327,8 +326,6 @@ cleanup:
     if (right != NULL) fclose(right);
     return equal;
 }
-
-#endif
 
 static int test_ensure_directory(const char* path)
 {
@@ -586,12 +583,18 @@ cleanup:
 
 static int test_project_reopen_materializes_primitives(void)
 {
-    const char* project_root = "build/test_tmp/project_primitive_reopen_root";
+    const char* project_root = "build/test_tmp/project_primitive_render_reopen_root";
     const char* scene_path = "primitive_scene.hscene";
     const char* manifest_path =
-        "build/test_tmp/project_primitive_reopen_root/henka.project";
+        "build/test_tmp/project_primitive_render_reopen_root/henka.project";
     const char* scene_file_path =
-        "build/test_tmp/project_primitive_reopen_root/primitive_scene.hscene";
+        "build/test_tmp/project_primitive_render_reopen_root/primitive_scene.hscene";
+    const char* shader_directory = "build/test_tmp/project_primitive_render_reopen_root/assets/shaders";
+    const char* assets_directory = "build/test_tmp/project_primitive_render_reopen_root/assets";
+    const char* vertex_path = "build/test_tmp/project_primitive_render_reopen_root/assets/shaders/basic_lit.vert";
+    const char* fragment_path = "build/test_tmp/project_primitive_render_reopen_root/assets/shaders/basic_lit.frag";
+    const char* scene_snapshot = "build/test_tmp/project_primitive_render_reopen_root/scene.snapshot";
+    const char* manifest_snapshot = "build/test_tmp/project_primitive_render_reopen_root/manifest.snapshot";
     const char* names[3] = {"Project Box", "Project Sphere", "Project Plane"};
     const henka_scene_document_source_kind source_kind[3] = {
         HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE,
@@ -622,11 +625,14 @@ static int test_project_reopen_materializes_primitives(void)
     henka_scene_document_id reopened_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_scene_document_object object;
     henka_mesh* mesh = NULL;
+    henka_material material = henka_material_default();
     size_t index;
     int success = 0;
 
+    /* This fixture owns only a newly created directory. Do not remove any
+     * pre-existing source or shader bytes from an interrupted run. */
     if (!test_ensure_directory("build/test_tmp") ||
-        !test_ensure_directory(project_root)) goto cleanup;
+        !test_create_directory(project_root)) return 0;
     camera = henka_camera_create_perspective(
         60.0f * HENKA_DEG_TO_RAD,
         1.0f,
@@ -676,8 +682,28 @@ static int test_project_reopen_materializes_primitives(void)
     config.window_height = 240;
     config.enable_vsync = false;
     config.asset_base_path = project_root;
-    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS ||
+    /* This fixture intentionally selects a custom asset root, not the
+     * installed engine asset directory. A renderer-enabled native object
+     * cannot silently open invisible when its required shader is absent.
+     * Preserve the existing project bytes and fail without publishing a
+     * scene; then stage the same real shader that the product packages. */
+    if (test_file_exists(vertex_path) || test_file_exists(fragment_path) ||
+        !test_copy_file(scene_file_path, scene_snapshot) ||
+        !test_copy_file(manifest_path, manifest_snapshot) ||
+        henka_engine_create(&config, &engine) != HENKA_SUCCESS ||
         sandbox3d_game_authoring_open_project_with_engine(
+            project_root, engine, &reopened_scene, &reopened_authoring) == HENKA_SUCCESS ||
+        reopened_scene != NULL || reopened_authoring != NULL ||
+        !test_files_equal(scene_file_path, scene_snapshot) ||
+        !test_files_equal(manifest_path, manifest_snapshot) ||
+        !test_ensure_directory(assets_directory) ||
+        !test_ensure_directory(shader_directory) ||
+        !test_copy_file("assets/shaders/basic_lit.vert", vertex_path) ||
+        !test_copy_file("assets/shaders/basic_lit.frag", fragment_path))
+    {
+        goto cleanup;
+    }
+    if (sandbox3d_game_authoring_open_project_with_engine(
             project_root,
             engine,
             &reopened_scene,
@@ -708,11 +734,15 @@ static int test_project_reopen_materializes_primitives(void)
                 reopened_scene,
                 reopened_entity,
                 &mesh) != HENKA_SUCCESS ||
-            mesh == NULL)
+            mesh == NULL ||
+            henka_scene_get_entity_material(reopened_scene, reopened_entity, &material) != HENKA_SUCCESS ||
+            material.shader == NULL || object.renderer.material_override || object.renderer.material_path[0] != '\0')
         {
             goto cleanup;
         }
     }
+    if (!test_files_equal(scene_file_path, scene_snapshot) ||
+        !test_files_equal(manifest_path, manifest_snapshot)) goto cleanup;
     success = 1;
 
 cleanup:
@@ -723,7 +753,13 @@ cleanup:
     henka_engine_destroy(engine);
     (void)remove(manifest_path);
     (void)remove(scene_file_path);
-    (void)remove(project_root);
+    (void)remove(scene_snapshot);
+    (void)remove(manifest_snapshot);
+    (void)remove(vertex_path);
+    (void)remove(fragment_path);
+    (void)test_remove_directory(shader_directory);
+    (void)test_remove_directory(assets_directory);
+    (void)test_remove_directory(project_root);
     return success;
 }
 

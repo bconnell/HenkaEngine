@@ -192,6 +192,9 @@ unsigned int henka_ui_get_consumed_navigation_mask(
  * A modal can opt into wrapping its current frame's navigation inventory. */
 void henka_ui_reset_navigation_focus(henka_ui_context* context);
 void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap);
+/* Restrict keyboard enrollment/activation while drawing other regions.
+ * Pointer rendering and activation continue. Enabled by default each frame. */
+void henka_ui_set_navigation_enrollment(henka_ui_context* context, bool enabled);
 size_t henka_ui_get_draw_rect_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_line_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_triangle_count(const henka_ui_context* context);
@@ -276,6 +279,8 @@ bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui
  * in the current keyboard navigation inventory. Enter activates only focus. */
 bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_selectable(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label, bool selected);
+/* Same selection and pointer contract, plus opt-in keyboard enrollment. */
+bool henka_ui_navigation_selectable(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label, bool selected);
 /* Logical horizontal text inset consumed inside henka_ui_tab bounds.
  * Layout callers reserve this inset on both sides of measured text. */
 #define HENKA_UI_TAB_TEXT_HORIZONTAL_PADDING 10.0f

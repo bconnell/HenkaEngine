@@ -866,6 +866,7 @@ Scene View remains the main viewport and is not detachable yet.
 - Studio and Assembly provide two additional bounded local layout snapshots.
 - Restoring a slot redocks detached panels before applying the snapshot.
 - `Tab` / `Shift+Tab` cycles focus across visible workspace panels.
+- With Scene Objects focused, Up and Down move the visible row focus without changing the active object. Enter selects the focused object through the same hierarchy action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
 - The focused header shows a green accent.
 - Merged workspace tabs can activate, reorder, and accept dropped panels.
 - Tools > Undo Layout / Redo Layout operate on bounded workspace history.

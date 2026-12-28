@@ -13,6 +13,7 @@ const char* const sandbox3d_modeling_toolbar_pivot_labels[3] = {
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define SANDBOX3D_EDITOR_LAYOUT_MAX_TOOL_ITEMS 64U
@@ -3579,18 +3580,110 @@ henka_result sandbox3d_editor_layout_controls_status_page(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_editor_layout_scene_pager_for_context(
+    const henka_ui_context* ui,
+    henka_ui_rect bounds,
+    int maximum_count,
+    int page,
+    int page_count,
+    sandbox3d_editor_scene_pager_layout* out_layout)
+{
+    sandbox3d_editor_scene_pager_layout candidate = {0};
+    int prev_width, prev_height, next_width, next_height, label_width, label_height;
+    int digit_width = 0;
+    char widest = '0';
+    char digits[16];
+    char text[64];
+    size_t digit_count, i;
+    int width, height;
+    float button_height, button_minimum, button_width;
+    const float gap = 6.0f;
+    const char* format = "Page %u/%u";
+    const char* worst_format = "Page %s/%s";
+    bool stacked;
+    if (out_layout == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_layout = candidate;
+    if (ui == NULL || !isfinite(bounds.x) || !isfinite(bounds.y) ||
+        !isfinite(bounds.width) || bounds.width <= 0.0f ||
+        maximum_count < 1 || page_count < 1 || page_count > maximum_count ||
+        page < 1 || page > page_count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_ui_measure_text_for_context(ui, "Prev", 1.0f, &prev_width, &prev_height) != HENKA_SUCCESS ||
+        henka_ui_measure_text_for_context(ui, "Next", 1.0f, &next_width, &next_height) != HENKA_SUCCESS)
+        return HENKA_ERROR_LIMIT;
+    button_minimum = fmaxf((float)prev_width, (float)next_width) + 16.0f;
+    button_height = fmaxf(24.0f, fmaxf((float)prev_height, (float)next_height) + 8.0f);
+    (void)snprintf(digits, sizeof(digits), "%u", (unsigned int)maximum_count);
+    digit_count = strlen(digits);
+    for (i = 0U; i < 10U; ++i)
+    {
+        char digit[2] = {(char)('0' + i), '\0'};
+        if (henka_ui_measure_text_for_context(ui, digit, 1.0f, &width, &height) != HENKA_SUCCESS)
+            return HENKA_ERROR_LIMIT;
+        if (width > digit_width) { digit_width = width; widest = digit[0]; }
+    }
+    memset(digits, widest, digit_count);
+    (void)snprintf(text, sizeof(text), worst_format, digits, digits);
+    if (henka_ui_measure_text_for_context(ui, text, 1.0f, &label_width, &label_height) != HENKA_SUCCESS)
+        return HENKA_ERROR_LIMIT;
+    button_width = fminf(fmaxf(74.0f, button_minimum),
+        (bounds.width - (float)label_width - 2.0f * gap) * 0.5f);
+    stacked = button_width < button_minimum;
+    if (stacked)
+    {
+        button_width = (bounds.width - gap) * 0.5f;
+        if (button_width < button_minimum) return HENKA_ERROR_LIMIT;
+        if ((float)label_width > bounds.width)
+        {
+            format = "Page %u/\n%u";
+            worst_format = "Page %s/\n%s";
+            (void)snprintf(text, sizeof(text), worst_format, digits, digits);
+            if (henka_ui_measure_text_for_context(ui, text, 1.0f, &label_width, &label_height) != HENKA_SUCCESS)
+                return HENKA_ERROR_LIMIT;
+        }
+        if ((float)label_width > bounds.width)
+        {
+            format = "Page\n%u/\n%u";
+            worst_format = "Page\n%s/\n%s";
+            (void)snprintf(text, sizeof(text), worst_format, digits, digits);
+            if (henka_ui_measure_text_for_context(ui, text, 1.0f, &label_width, &label_height) != HENKA_SUCCESS)
+                return HENKA_ERROR_LIMIT;
+        }
+        if ((float)label_width > bounds.width) return HENKA_ERROR_LIMIT;
+    }
+    (void)snprintf(candidate.counter_text, sizeof(candidate.counter_text), format,
+        (unsigned int)page, (unsigned int)page_count);
+    if (henka_ui_measure_text_for_context(ui, candidate.counter_text, 1.0f, &width, &height) != HENKA_SUCCESS ||
+        width > label_width || height > label_height)
+        return HENKA_ERROR_LIMIT;
+    candidate.required_height = stacked
+        ? (float)label_height + gap + button_height + 4.0f
+        : fmaxf(button_height, (float)label_height) + 4.0f;
+    candidate.previous = (henka_ui_rect){bounds.x,
+        bounds.y + (stacked ? (float)label_height + gap : 0.0f), button_width, button_height};
+    candidate.next = candidate.previous;
+    candidate.next.x = bounds.x + bounds.width - button_width;
+    candidate.counter = (henka_ui_rect){
+        bounds.x + (bounds.width - (float)width) * 0.5f,
+        bounds.y + (stacked ? 0.0f : (button_height - (float)height) * 0.5f),
+        (float)width, (float)height};
+    *out_layout = candidate;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_editor_layout_scene_objects_regions(
     henka_ui_rect panel_bounds,
     float measured_line_height,
     float measured_scene_name_label_width,
     float desired_actions_content_height,
+    float measured_footer_height,
     sandbox3d_editor_scene_objects_layout* out_layout)
 {
     sandbox3d_editor_scene_objects_layout candidate = {0};
     const float name_left = panel_bounds.x + 14.0f;
     const float name_width = panel_bounds.width - 28.0f;
     const float name_top = panel_bounds.y + 60.0f;
-    const float footer_y = panel_bounds.y + panel_bounds.height - 34.0f;
+    const float footer_y = panel_bounds.y + panel_bounds.height - measured_footer_height - 6.0f;
     const float content_bottom = footer_y - 6.0f;
     const float name_label_height = fmaxf(measured_line_height, 16.0f);
     const float name_control_height = fmaxf(measured_line_height + 10.0f, 28.0f);
@@ -3629,7 +3722,8 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
         !sandbox3d_editor_layout_float_is_valid(desired_actions_content_height) ||
         panel_bounds.width <= 40.0f || panel_bounds.height <= 0.0f ||
         measured_line_height <= 0.0f || measured_scene_name_label_width <= 0.0f ||
-        desired_actions_content_height < 0.0f || name_width < 90.0f)
+        desired_actions_content_height < 0.0f ||
+        !isfinite(measured_footer_height) || measured_footer_height < 28.0f || name_width < 90.0f)
     {
         return HENKA_ERROR_LIMIT;
     }
@@ -3731,7 +3825,7 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
         panel_bounds.x + 14.0f,
         footer_y,
         panel_bounds.width - 28.0f,
-        28.0f};
+        measured_footer_height};
 
     if (!sandbox3d_editor_layout_float_is_valid(candidate.actions_viewport.x) ||
         !sandbox3d_editor_layout_float_is_valid(candidate.actions_viewport.y) ||

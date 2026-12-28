@@ -1052,6 +1052,14 @@ bool sandbox3d_view_compass_draw(
         changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){0.0f, -1.0f, 0.0f}, "compass_top", "", false, SANDBOX3D_VIEW_COMPASS_TOP, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
     }
 
+    /* Draw the shared backing before either of its controls. The ordered
+     * quad stream otherwise composites it over the projection's label and
+     * hover feedback, making an actionable control appear disabled. */
+    if (preferences->show_info)
+    {
+        (void)henka_ui_overlay_rect(ui, layout.info_bounds, (henka_vec4){0.035f, 0.050f, 0.075f, 0.96f});
+    }
+
     projection_interaction = (henka_ui_interaction_state){0};
     (void)henka_ui_custom_interaction(
         ui,
@@ -1140,7 +1148,6 @@ bool sandbox3d_view_compass_draw(
                 snprintf(info, sizeof(info), "%03.0f  %+03.0f", heading_value, pitch_degrees);
                 break;
         }
-        (void)henka_ui_overlay_rect(ui, layout.info_bounds, (henka_vec4){0.035f, 0.050f, 0.075f, 0.96f});
         (void)henka_ui_overlay_line(ui,
             (henka_vec2){layout.info_bounds.x, layout.info_bounds.y},
             (henka_vec2){layout.info_bounds.x + layout.info_bounds.width, layout.info_bounds.y},

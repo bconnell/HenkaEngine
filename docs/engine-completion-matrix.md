@@ -814,8 +814,8 @@ Screen-space sculpt, projection-paint and queued skin-weight routing now
 use the same camera near-to-far segment as selection rather than an
 effectively unbounded ray.
 A real orthographic viewport stroke previously produced an identical preview
-on visible and far-clipped geometry. The clipped stroke now leaves both
-source and displayed geometry unchanged, while the visible stroke produces
+on in-frustum and far-clipped source geometry. The clipped stroke now leaves
+both source and displayed geometry unchanged, while the in-frustum stroke produces
 an editable preview and retains the source until Apply. Native actual
 Cancel, repeated stroke, Apply, Undo and Redo retained exact expected
 positions and topology; a saved native authoring generation was reloaded
@@ -848,3 +848,77 @@ material/smoothing records, and the two neighboring faces' ordered vertices,
 edges and corner UVs remained intact; only the selected diagonal changed.
 This is selected-region acceptance on the tested fixture, not generalized
 automatic retopology completion.
+
+
+### Scene Objects keyboard selection and focus
+
+The active Scene Objects panel now enrolls its real rows and page controls
+in the shared UI navigation inventory. The prior 256-item navigation limit
+is replaced by checked demand growth under the existing UI draw-resource
+ceiling. The actual 49-object native scene exercised Tab, Down, Enter,
+Next and Previous pages, nested-object selection, focus departure and
+pointer selection. Page changes preserve the selected object, an unfocused
+Enter cannot activate a stale row, and modal actions do not activate the
+old hierarchy focus. Original authored project and mesh bytes remained
+unchanged. A separate native 200% scale run selected the first reachable
+row and measured its focus border; the full 100% flow exercised nested
+selection and paging. The packaged authoring gate now requires canonical
+keyboard selection for the Ground row. Tree expansion/collapse, broader
+keyboard-only authoring and platform assistive-technology acceptance are
+still open.
+
+
+### Implicit native rendering and projection control visibility
+
+An enabled native authoring mesh or primitive with no explicit material path
+or override could open without a shader, leaving valid geometry absent from
+the rendered scene. The native authoring coordinator now materializes the
+same basic shader used by the default native material. Unmodified implicit
+material state stays implicit and clean when saved; a real color change
+becomes an explicit override without changing neighboring objects. Native
+regressions cover both source kinds, actual opaque occlusion, isolated Play,
+clean-state checks and document save. Actual rendered viewport captures
+confirmed the default opaque blocker rejects a projected paint stroke, a
+visible sculpt stroke changes the displayed geometry, and the selected-region
+Retriangulate preview survives real Apply/Undo/Redo/Save and fresh reopen.
+The earlier clipping-only fixture did not establish rendered visibility until
+this shader correction was independently exercised.
+
+The view compass originally emitted its projection label and button before
+the nearly opaque shared information backing, obscuring the interactive
+Persp/Ortho control. The backing is now emitted first, preserving the existing
+interaction and camera paths. The native ordered-quad regression covers idle,
+hover and hidden information states. A matched 200% actual viewport capture
+showed the previously dim label region become legible: 166 bright pixels
+versus zero before the repair, without asserting generalized contrast
+conformance.
+
+
+### Responsive hierarchy paging and native paint ownership
+
+Actual 1280x720 at 200% UI scale exposed overlapping Previous/Next hit targets
+and a page counter outside the Scene Objects panel. The shared measured pager
+now reserves space for a single-row counter where it fits and stacks the
+counter above nonoverlapping full-size buttons in a narrow panel. Tests
+cover logical widths 90 through 500 and counts through INT_MAX. Actual
+keyboard and pointer Next/Previous at 100% and 200% preserve the selected
+object and authored bytes; the existing packaged telemetry parser now rejects
+overlapping hit rectangles.
+
+Fresh reopen of a scene with applied and independently edited working paint
+layers restored the effective manager-owned texture but lost the editor's
+native material owner binding. Reselecting now reuses only the existing
+valid manager-owned identity, without promotion or allocation of a second
+material. An unrelated default-material neighbor remains unowned. Actual
+projected/layered paint and UV apply/cancel/history, Save, fresh reopen,
+selection switching, and Apply of the working layer directly after reopen
+retained source and working state, changed only the intended applied texture,
+and preserved the original HAMS and native metadata generation. A second
+fresh process recovered the new applied texture and existing material identity.
+
+The custom asset-root primitive fixture now separately verifies a missing
+required shader rejects scene construction without publishing a live scene or
+changing the persisted manifest/scene. The same supplied distribution shader
+is staged into the fixture's explicitly configured root and real primitive
+reopen then verifies the shader, original identities, dimensions and implicit
+material state. It never searches an untrusted working directory at runtime.

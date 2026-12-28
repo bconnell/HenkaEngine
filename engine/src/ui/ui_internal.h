@@ -9,7 +9,6 @@
 
 #include "ui_font_internal.h"
 
-#define HENKA_UI_MAX_NAVIGATION_ITEMS 256U
 #define HENKA_UI_MAX_SCALE 64.0f
 #define HENKA_UI_MAX_DRAW_ITEMS ((size_t)1048576U)
 
@@ -97,8 +96,9 @@ struct henka_ui_context
     bool focused_text_id_set;
     char focused_text_id[256];
     henka_ui_flow_state flow;
-    char navigation_ids[HENKA_UI_MAX_NAVIGATION_ITEMS][256];
+    char (*navigation_ids)[256];
     size_t navigation_id_count;
+    size_t navigation_id_capacity;
     bool focused_navigation_id_set;
     char focused_navigation_id[256];
     bool navigation_up_pressed;
@@ -107,6 +107,7 @@ struct henka_ui_context
     bool navigation_right_pressed;
     bool navigation_enter_pressed;
     bool navigation_wrap;
+    bool navigation_enrollment_enabled;
     unsigned int consumed_navigation_mask;
     henka_ui_draw_rect* draw_rects;
     size_t draw_rect_count;

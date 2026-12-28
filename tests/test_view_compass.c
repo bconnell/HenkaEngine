@@ -7,6 +7,7 @@
 #include <henka/persistence.h>
 #include <henka/ui.h>
 
+#include "../engine/src/ui/ui_internal.h"
 #include "../examples/sandbox3d/editor_preferences.h"
 #include "../examples/sandbox3d/view_compass.h"
 
@@ -131,6 +132,68 @@ static void henka_test_view_compass_ui_capture(void)
     henka_ui_destroy(ui);
 }
 
+static bool henka_test_compass_same_rect(henka_ui_rect left, henka_ui_rect right)
+{
+    return fabsf(left.x - right.x) < 0.001f && fabsf(left.y - right.y) < 0.001f &&
+        fabsf(left.width - right.width) < 0.001f && fabsf(left.height - right.height) < 0.001f;
+}
+
+static void henka_test_view_compass_projection_paint_order(void)
+{
+    const henka_viewport viewport = {0, 0, 640, 480};
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    sandbox3d_view_compass_preferences preferences;
+    sandbox3d_view_compass_layout layout;
+    sandbox3d_view_compass_state state = {0};
+    henka_camera camera = henka_camera_create_perspective(60.0f * HENKA_DEG_TO_RAD, 1.5f, 0.1f, 100.0f);
+    henka_vec3 target = {0.0f, 0.0f, 0.0f};
+    bool target_valid = true;
+    unsigned int pass;
+
+    sandbox3d_view_compass_preferences_defaults(&preferences);
+    camera.position = (henka_vec3){7.0f, 5.0f, 9.0f};
+    HENKA_TEST_ASSERT(henka_camera_look_at(&camera, target));
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    if (ui == NULL) return;
+    henka_ui_set_visible(ui, true);
+    frame.framebuffer_width = 640;
+    frame.framebuffer_height = 480;
+    HENKA_TEST_ASSERT(sandbox3d_view_compass_compute_layout(viewport, &preferences, &layout));
+    for (pass = 0U; pass < 3U; ++pass)
+    {
+        size_t i;
+        size_t background = SIZE_MAX;
+        size_t projection = SIZE_MAX;
+        preferences.show_info = pass != 2U;
+        frame.mouse_position = pass == 0U ? (henka_vec2){0.0f, 0.0f} :
+            (henka_vec2){layout.projection_bounds.x + 5.0f, layout.projection_bounds.y + 5.0f};
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+        (void)sandbox3d_view_compass_draw(ui, viewport, &camera, &target, &target_valid,
+            &state, &preferences, false, 0.0);
+        for (i = 0U; i < ui->draw_quad_count; ++i)
+        {
+            const henka_ui_draw_quad* quad = &ui->draw_quads[i];
+            if (quad->kind == HENKA_UI_DRAW_QUAD_SOLID)
+            {
+                if (henka_test_compass_same_rect(quad->bounds, layout.info_bounds)) background = i;
+                if (henka_test_compass_same_rect(quad->bounds, layout.projection_bounds)) projection = i;
+            }
+        }
+        HENKA_TEST_ASSERT(projection != SIZE_MAX);
+        if (preferences.show_info)
+        {
+            HENKA_TEST_ASSERT(background != SIZE_MAX);
+            /* The label and its hover background must be painted above the
+             * translucent info backing, not hidden underneath it. */
+            HENKA_TEST_ASSERT(background < projection);
+        }
+        else HENKA_TEST_ASSERT(background == SIZE_MAX);
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    }
+    henka_ui_destroy(ui);
+}
+
 void henka_test_view_compass(void)
 {
     sandbox3d_view_compass_layout layout;
@@ -148,4 +211,5 @@ void henka_test_view_compass(void)
     henka_test_view_compass_preferences();
     henka_test_view_compass_camera_math();
     henka_test_view_compass_ui_capture();
+    henka_test_view_compass_projection_paint_order();
 }

@@ -519,6 +519,16 @@ try {
     }
     Write-Output "[pass] Incomplete pager telemetry cannot authorize a synthetic page click"
 
+    $overlappingPagerPath = Join-Path $temporaryRoot "scene-objects-pager-overlapping.log"
+    [System.IO.File]::WriteAllText(
+        $overlappingPagerPath,
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=49 can_previous=0 can_next=1 previous_rect=26.0,314.0,74.0,24.0 next_rect=62.0,314.0,74.0,24.0.`r`n",
+        $encoding)
+    if ($null -ne (Get-HenkaSceneObjectsPagerReport -Path $overlappingPagerPath)) {
+        throw "Overlapping Scene Objects pager hit targets were accepted."
+    }
+    Write-Output "[pass] Overlapping pager hit targets cannot authorize a synthetic page click"
+
     $controlReportPath = Join-Path $temporaryRoot "scene-objects-control-geometry.log"
     $controlRecords = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_control id=cone available=1 asset_open=1 rect=123.0,81.0,62.0,24.0.",

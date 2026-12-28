@@ -6288,6 +6288,7 @@ static henka_result sandbox3d_replace_scene_document(
     }
 
     state->scene = candidate_scene;
+    henka_ui_reset_navigation_focus(state->ui);
     state->camera = candidate_camera;
     state->actions = candidate_actions;
     state->physics.world = candidate_physics;
@@ -18986,6 +18987,42 @@ static bool sandbox3d_entities_share_selection_owner(
     return left_owner != HENKA_INVALID_ENTITY && left_owner == right_owner;
 }
 
+static void sandbox3d_set_native_authoring_material_ui(sandbox3d_state* state,
+    henka_entity entity,henka_material_asset* native_asset)
+{
+    state->native_authoring_material_asset = native_asset;
+    state->native_authoring_material_entity = native_asset?entity:HENKA_INVALID_ENTITY;
+    state->native_authoring_material_editor_reported = false;
+    state->native_authoring_material_editor_reported_source_fully_visible = false;
+    state->native_authoring_material_editor_reported_x = -FLT_MAX;
+    state->native_authoring_material_editor_reported_y = -FLT_MAX;
+    state->native_authoring_material_editor_reported_width = -FLT_MAX;
+    state->native_authoring_material_editor_reported_rows = 0U;
+    state->native_authoring_material_optical_reported = false;
+    state->native_authoring_material_optical_reported_y = -FLT_MAX;
+    state->native_authoring_material_thickness_reported = false;
+    state->native_authoring_material_thickness_reported_y = -FLT_MAX;
+    state->native_authoring_material_subsurface_tint_reported = false;
+    state->native_authoring_material_subsurface_tint_reported_y = -FLT_MAX;
+    state->native_authoring_material_history_reported = false;
+    state->native_authoring_material_history_reported_y = -FLT_MAX;
+}
+
+static void sandbox3d_rebind_existing_native_authoring_material(henka_engine* engine,
+    sandbox3d_state* state,henka_entity entity)
+{
+    const henka_material_asset* asset=sandbox3d_native_editable_material_asset(
+        henka_engine_get_asset_manager(engine),state->scene,entity);
+    sandbox3d_material_editor_binding* binding=sandbox3d_find_material_binding(state,entity);
+    /* The general editor binding was prepared independently from the actual
+     * scene instance. Never fabricate ownership or replace its overrides. */
+    if (!asset || !binding || !binding->instance || binding->asset!=asset ||
+        binding->instance->definition!=asset) asset=NULL;
+    if (state->native_authoring_material_asset!=(henka_material_asset*)asset ||
+        state->native_authoring_material_entity!=(asset?entity:HENKA_INVALID_ENTITY))
+        sandbox3d_set_native_authoring_material_ui(state,entity,(henka_material_asset*)asset);
+}
+
 static bool sandbox3d_promote_authoring_material(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -19008,9 +19045,7 @@ static bool sandbox3d_promote_authoring_material(
         return true;
     }
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
-    henka_asset_metadata existing={0};
-    if (previous_asset && henka_assets_get_material_metadata(assets,previous_asset,&existing)==HENKA_SUCCESS &&
-        !existing.reload_supported && sandbox3d_scene_runtime_material_path(existing.source_path))
+    if (previous_asset && sandbox3d_native_editable_material_asset(assets,state->scene,entity)==previous_asset)
     {
         /* An opened native scene already has its original definition and
          * instance overrides. Never promote the effective value over it. */
@@ -19019,22 +19054,7 @@ static bool sandbox3d_promote_authoring_material(
     else if (sandbox3d_adopt_scene_editable_material(assets,&material,entity,&native_asset)!=HENKA_SUCCESS ||
         !native_asset || henka_scene_set_entity_material_asset(state->scene,entity,native_asset)!=HENKA_SUCCESS)
         return false;
-    state->native_authoring_material_asset = native_asset;
-    state->native_authoring_material_entity = entity;
-    state->native_authoring_material_editor_reported = false;
-    state->native_authoring_material_editor_reported_source_fully_visible = false;
-    state->native_authoring_material_editor_reported_x = -FLT_MAX;
-    state->native_authoring_material_editor_reported_y = -FLT_MAX;
-    state->native_authoring_material_editor_reported_width = -FLT_MAX;
-    state->native_authoring_material_editor_reported_rows = 0U;
-    state->native_authoring_material_optical_reported = false;
-    state->native_authoring_material_optical_reported_y = -FLT_MAX;
-    state->native_authoring_material_thickness_reported = false;
-    state->native_authoring_material_thickness_reported_y = -FLT_MAX;
-    state->native_authoring_material_subsurface_tint_reported = false;
-    state->native_authoring_material_subsurface_tint_reported_y = -FLT_MAX;
-    state->native_authoring_material_history_reported = false;
-    state->native_authoring_material_history_reported_y = -FLT_MAX;
+    sandbox3d_set_native_authoring_material_ui(state,entity,native_asset);
     state->native_authoring_face_controls_reported = false;
     state->native_authoring_face_controls_reported_y = -FLT_MAX;
     state->native_authoring_face_mode_control_reported = false;
@@ -22475,6 +22495,37 @@ static bool sandbox3d_handle_workspace_input(
                 {
                     continue;
                 }
+                {
+                    const sandbox3d_workspace_panel_id section =
+                        sandbox3d_workspace_get_topology_section_for_tab(
+                            &state->workspace.model, candidate);
+                    const henka_ui_rect focus_bounds = sandbox3d_get_panel_rect(
+                        &state->frame_layout,
+                        section != SANDBOX3D_WORKSPACE_PANEL_NONE ? section : candidate);
+                    if (focus_bounds.width <= 0.0f || focus_bounds.height <= 0.0f)
+                    {
+                        continue;
+                    }
+                    if (candidate == SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS &&
+                        section != SANDBOX3D_WORKSPACE_PANEL_NONE &&
+                        sandbox3d_workspace_get_topology_section_active_tab(
+                            &state->workspace.model, section) != candidate)
+                    {
+                        if (!sandbox3d_workspace_set_topology_section_active_tab(
+                                &state->workspace.model, section, candidate))
+                        {
+                            continue;
+                        }
+                    }
+                    if (focus_panel->dock == SANDBOX3D_WORKSPACE_DOCK_FLOATING)
+                    {
+                        sandbox3d_workspace_bring_to_front(&state->workspace.model, candidate);
+                    }
+                }
+                if (state->workspace.model.keyboard_focus_panel != candidate)
+                {
+                    henka_ui_reset_navigation_focus(state->ui);
+                }
                 state->workspace.model.keyboard_focus_panel = candidate;
                 henka_input_consume_key_press(engine, HENKA_KEY_TAB);
                 sandbox3d_set_statusf(
@@ -24520,6 +24571,8 @@ static bool sandbox3d_handle_transform_hotkeys(henka_engine* engine, sandbox3d_s
     if (henka_input_action_was_pressed(engine, HENKA_INPUT_ACTION_CONFIRM_TRANSFORM))
     {
         sandbox3d_transform_session_confirm(&state->transform_session, &transform);
+        if (henka_input_was_key_pressed(engine, HENKA_KEY_ENTER))
+            henka_input_consume_key_press(engine, HENKA_KEY_ENTER);
         sandbox3d_set_status(state, false, "Transform confirmed.");
         return true;
     }
@@ -28014,6 +28067,8 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
     else if (target == SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS)
     {
         sandbox3d_editor_scene_objects_layout scene_layout;
+        sandbox3d_editor_scene_pager_layout pager_layout;
+        const size_t scene_count = state->scene != NULL ? henka_scene_get_entity_count(state->scene) : 0U;
         int measured_width = 0;
         int measured_height = 0;
         int scene_name_label_width = 0;
@@ -28034,11 +28089,16 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
                 &scene_name_label_width,
                 &scene_name_label_height) != HENKA_SUCCESS ||
             scene_name_label_width <= 0 || scene_name_label_height <= 0 ||
+            sandbox3d_editor_layout_scene_pager_for_context(
+                state->ui, (henka_ui_rect){0.0f, 0.0f, layout->scene_objects_panel.width - 28.0f, 0.0f},
+                scene_count > (size_t)INT_MAX ? INT_MAX : (scene_count > 0U ? (int)scene_count : 1),
+                1, 1, &pager_layout) != HENKA_SUCCESS ||
             sandbox3d_editor_layout_scene_objects_regions(
                 layout->scene_objects_panel,
                 (float)measured_height,
                 (float)scene_name_label_width,
                 state->editor_ui.scene_objects_actions_content_height,
+                pager_layout.required_height,
                 &scene_layout) != HENKA_SUCCESS)
         {
             return bounds;
@@ -30156,12 +30216,68 @@ static bool sandbox3d_scene_objects_control_fits_viewport(
         control.y + control.height <= viewport.y + viewport.height + epsilon;
 }
 
+/* Scene Objects hierarchy uses the same UI navigation registry as other
+ * controls, but only visible rows and reachable page buttons enroll while
+ * that workspace has explicit keyboard focus. */
+static bool sandbox3d_scene_hierarchy_keyboard_scope(const sandbox3d_state* state)
+{
+    return state != NULL && state->ui != NULL &&
+        state->workspace.model.keyboard_focus_panel == SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS &&
+        sandbox3d_workspace_panel_visible(state, SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS) &&
+        !sandbox3d_workspace_panel_is_detached(
+            &state->workspace.model, SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS) &&
+        !state->workspace.model.context_menu_open &&
+        !state->workspace.model.section_chooser_open &&
+        !state->transform_session.active && !state->modeling_operator.active &&
+        !state->gizmo.drag.dragging && !state->native_component_drag_active &&
+        (state->game_authoring == NULL ||
+         !sandbox3d_game_authoring_is_play_locked(state->game_authoring));
+}
+
+static bool sandbox3d_scene_hierarchy_keyboard_reachable(
+    const sandbox3d_state* state, const sandbox3d_workspace_layout* layout,
+    henka_ui_rect bounds)
+{
+    int index;
+    const sandbox3d_workspace_panel* scene_panel =
+        sandbox3d_workspace_get_panel_const(&state->workspace.model,
+            SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS);
+    if (scene_panel == NULL || bounds.width <= 0.0f || bounds.height <= 0.0f)
+    {
+        return false;
+    }
+    for (index = 0; index < SANDBOX3D_WORKSPACE_PANEL_COUNT; ++index)
+    {
+        const sandbox3d_workspace_panel_id candidate = (sandbox3d_workspace_panel_id)index;
+        const sandbox3d_workspace_panel* panel = sandbox3d_workspace_get_panel_const(
+            &state->workspace.model, candidate);
+        henka_ui_rect other;
+        if (candidate == SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS || panel == NULL ||
+            panel->dock != SANDBOX3D_WORKSPACE_DOCK_FLOATING ||
+            !sandbox3d_workspace_panel_visible(state, candidate) ||
+            (scene_panel->dock == SANDBOX3D_WORKSPACE_DOCK_FLOATING &&
+             scene_panel->z_order >= panel->z_order))
+        {
+            continue;
+        }
+        other = sandbox3d_get_panel_rect(layout, candidate);
+        if (other.width > 0.0f && other.height > 0.0f &&
+            bounds.x < other.x + other.width && other.x < bounds.x + bounds.width &&
+            bounds.y < other.y + other.height && other.y < bounds.y + bounds.height)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void sandbox3d_draw_scene_objects_panel(
     henka_engine* engine,
     sandbox3d_state* state,
     const sandbox3d_workspace_layout* layout)
 {
-    char page_text[40];
+    sandbox3d_editor_scene_pager_layout pager_layout;
+    int pager_maximum_count;
     char row_id[64];
     const char* entity_name;
     char* wrapped_text;
@@ -30227,6 +30343,7 @@ static void sandbox3d_draw_scene_objects_panel(
     bool scene_name_applied;
     bool scene_objects_layout_report_changed;
     bool scene_objects_geometry_reports_enabled;
+    bool keyboard_scope;
 
     if (engine == NULL || state == NULL || layout == NULL || state->scene == NULL || !sandbox3d_workspace_shows_scene_panel(state))
     {
@@ -30238,6 +30355,7 @@ static void sandbox3d_draw_scene_objects_panel(
     {
         return;
     }
+    keyboard_scope = sandbox3d_scene_hierarchy_keyboard_scope(state);
     scene_objects_geometry_reports_enabled = sandbox3d_automation_input_is_owned();
     hierarchy_capacity = henka_scene_get_entity_count(state->scene);
     if (hierarchy_capacity == 0U)
@@ -30288,6 +30406,11 @@ static void sandbox3d_draw_scene_objects_panel(
     sandbox3d_draw_panel_workspace_controls(engine, state, layout, SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS);
     henka_ui_label(state->ui, panel_bounds.x + 14.0f, panel_bounds.y + 38.0f, 1.0f, "Scene objects");
 
+    {
+        const size_t scene_count = henka_scene_get_entity_count(state->scene);
+        pager_maximum_count = scene_count > (size_t)INT_MAX ? INT_MAX :
+            (scene_count > 0U ? (int)scene_count : 1);
+    }
     if (henka_ui_measure_text_for_context(
             state->ui, "M", 1.0f, &text_width_one, &text_height_one) != HENKA_SUCCESS ||
         text_width_one <= 0 || text_height_one <= 0 ||
@@ -30298,11 +30421,15 @@ static void sandbox3d_draw_scene_objects_panel(
             &scene_name_label_width,
             &scene_name_label_height) != HENKA_SUCCESS ||
         scene_name_label_width <= 0 || scene_name_label_height <= 0 ||
+        sandbox3d_editor_layout_scene_pager_for_context(
+            state->ui, (henka_ui_rect){0.0f, 0.0f, panel_bounds.width - 28.0f, 0.0f},
+            pager_maximum_count, 1, 1, &pager_layout) != HENKA_SUCCESS ||
         sandbox3d_editor_layout_scene_objects_regions(
             panel_bounds,
             (float)text_height_one,
             (float)scene_name_label_width,
             state->editor_ui.scene_objects_actions_content_height,
+            pager_layout.required_height,
             &scene_objects_layout) != HENKA_SUCCESS)
     {
         free(row_line_counts);
@@ -31491,12 +31618,18 @@ static void sandbox3d_draw_scene_objects_panel(
             }
         }
 
-        clicked = henka_ui_selectable(
-            state->ui,
-            row_id,
-            row_bounds,
-            "",
-            selected);
+        if (keyboard_scope &&
+            sandbox3d_scene_hierarchy_keyboard_reachable(state, layout, row_bounds))
+        {
+            henka_ui_set_navigation_enrollment(state->ui, true);
+            clicked = henka_ui_navigation_selectable(
+                state->ui, row_id, row_bounds, "", selected);
+            henka_ui_set_navigation_enrollment(state->ui, false);
+        }
+        else
+        {
+            clicked = henka_ui_selectable(state->ui, row_id, row_bounds, "", selected);
+        }
         (void)henka_ui_label(state->ui, text_x, text_y, 1.0f, wrapped_text);
         if (scene_objects_layout_report_changed &&
             (strcmp(entity_name, "Ground") == 0 ||
@@ -31634,10 +31767,13 @@ static void sandbox3d_draw_scene_objects_panel(
         row_y += row_height;
     }
 
-    if (page_count_int > 1)
+    if (page_count_int > 1 &&
+        sandbox3d_editor_layout_scene_pager_for_context(
+            state->ui, scene_objects_layout.page_footer,
+            pager_maximum_count, page_index_int + 1, page_count_int, &pager_layout) == HENKA_SUCCESS)
     {
-        previous_page_button = (henka_ui_rect){panel_bounds.x + 14.0f, footer_y, 74.0f, 24.0f};
-        next_page_button = (henka_ui_rect){panel_bounds.x + panel_bounds.width - 88.0f, footer_y, 74.0f, 24.0f};
+        previous_page_button = pager_layout.previous;
+        next_page_button = pager_layout.next;
         if (scene_objects_layout_report_changed && sandbox3d_automation_input_is_owned())
         {
             printf(
@@ -31656,15 +31792,34 @@ static void sandbox3d_draw_scene_objects_panel(
                 next_page_button.height);
             fflush(stdout);
         }
-        if (henka_ui_button(state->ui, "scene_objects_prev", previous_page_button, "Prev"))
         {
-            sandbox3d_advance_panel_paging(state, SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS, -1);
-        }
-        snprintf(page_text, sizeof(page_text), "Page %d/%d", page_index_int + 1, page_count_int);
-        henka_ui_label(state->ui, panel_bounds.x + 102.0f, footer_y + 6.0f, 1.0f, page_text);
-        if (henka_ui_button(state->ui, "scene_objects_next", next_page_button, "Next"))
-        {
-            sandbox3d_advance_panel_paging(state, SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS, 1);
+            const bool previous_key = keyboard_scope && page_index_int > 0 &&
+                sandbox3d_scene_hierarchy_keyboard_reachable(state, layout, previous_page_button);
+            const bool next_key = keyboard_scope && page_index_int + 1 < page_count_int &&
+                sandbox3d_scene_hierarchy_keyboard_reachable(state, layout, next_page_button);
+            bool previous_clicked;
+            bool next_clicked;
+            if (previous_key) henka_ui_set_navigation_enrollment(state->ui, true);
+            previous_clicked = previous_key
+                ? henka_ui_navigation_button(state->ui, "scene_objects_prev", previous_page_button, "Prev")
+                : henka_ui_button(state->ui, "scene_objects_prev", previous_page_button, "Prev");
+            if (previous_key) henka_ui_set_navigation_enrollment(state->ui, false);
+            if (previous_clicked && page_index_int > 0)
+            {
+                sandbox3d_advance_panel_paging(state, SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS, -1);
+                if (keyboard_scope) henka_ui_reset_navigation_focus(state->ui);
+            }
+            henka_ui_label(state->ui, pager_layout.counter.x, pager_layout.counter.y, 1.0f, pager_layout.counter_text);
+            if (next_key) henka_ui_set_navigation_enrollment(state->ui, true);
+            next_clicked = next_key
+                ? henka_ui_navigation_button(state->ui, "scene_objects_next", next_page_button, "Next")
+                : henka_ui_button(state->ui, "scene_objects_next", next_page_button, "Next");
+            if (next_key) henka_ui_set_navigation_enrollment(state->ui, false);
+            if (next_clicked && page_index_int + 1 < page_count_int)
+            {
+                sandbox3d_advance_panel_paging(state, SANDBOX3D_PANEL_SCROLL_SCENE_OBJECTS, 1);
+                if (keyboard_scope) henka_ui_reset_navigation_focus(state->ui);
+            }
         }
     }
     sandbox3d_draw_panel_scrollbar(
@@ -36708,6 +36863,8 @@ details_group_authoring:
             state,
             entity,
             sandbox3d_authoring_object_get_entity(state->authoring_object));
+    if (authoring_active && entity==sandbox3d_authoring_object_get_entity(state->authoring_object))
+        sandbox3d_rebind_existing_native_authoring_material(engine,state,entity);
     (void)sandbox3d_details_flow_disclosure(
         state,
         flow_desc.bounds,
@@ -47210,6 +47367,10 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
     }
     else if (henka_ui_is_visible(state->ui))
     {
+        if (sandbox3d_scene_hierarchy_keyboard_scope(state))
+        {
+            henka_ui_set_navigation_enrollment(state->ui, false);
+        }
         settings_path = NULL;
         save_path = NULL;
         result = sandbox3d_get_settings_path(engine, &settings_path);
@@ -47342,9 +47503,14 @@ static void sandbox3d_build_ui(henka_engine* engine, sandbox3d_state* state)
         if (state->workspace.model.keyboard_focus_panel != SANDBOX3D_WORKSPACE_PANEL_NONE &&
             sandbox3d_workspace_panel_visible(state, state->workspace.model.keyboard_focus_panel))
         {
+            const sandbox3d_workspace_panel_id focus_panel =
+                state->workspace.model.keyboard_focus_panel;
+            const sandbox3d_workspace_panel_id focus_section =
+                sandbox3d_workspace_get_topology_section_for_tab(
+                    &state->workspace.model, focus_panel);
             const henka_ui_rect focus_bounds = sandbox3d_get_panel_rect(
-                &layout,
-                state->workspace.model.keyboard_focus_panel);
+                &layout, focus_section != SANDBOX3D_WORKSPACE_PANEL_NONE
+                    ? focus_section : focus_panel);
             const henka_ui_rect focus_header =
                 sandbox3d_workspace_panel_is_floating(
                     &state->workspace.model,

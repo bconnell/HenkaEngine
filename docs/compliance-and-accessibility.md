@@ -24,8 +24,8 @@ acceptance are independent release considerations.
 | Area | Current evidence | Open acceptance |
 | --- | --- | --- |
 | Typography and UI scale | Bundled readable font, license and integrity checks, global UI scale, layout and typography tests. | Physical high-DPI monitor and scaling review across supported display configurations. |
-| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift and right-Ctrl now support their built-in modifier behavior. Right Alt remains separately addressable without automatic Left Alt or Ctrl aliasing, preserving AltGr text input; native event and persistence regressions verify the key routes. Actual focused-panel Ctrl+M maximize/restore passed at 100% and 200% UI scale; the existing packaged gate now checks this behavior. Dirty-scene confirmation has verified visible keyboard focus and Save/Discard/Cancel at 100% and 200% scale without an unsafe default Enter action; saved edits survive a fresh process. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
-| Visual feedback | Source topology markers and explicit state labels; narrower selection overlays and consistent winding selection have been tested. | Independent contrast, color-independent status, legibility under varied display conditions, and physical high-DPI interaction acceptance. Native screen-space picking and simulated DPI transitions are covered. |
+| Keyboard and focus | Menu navigation and native G/R/S component editing have exercised keyboard paths. Physical right-Shift and right-Ctrl now support their built-in modifier behavior. Right Alt remains separately addressable without automatic Left Alt or Ctrl aliasing, preserving AltGr text input; native event and persistence regressions verify the key routes. Actual focused-panel Ctrl+M maximize/restore passed at 100% and 200% UI scale; the existing packaged gate now checks this behavior. Dirty-scene confirmation has verified visible keyboard focus and Save/Discard/Cancel at 100% and 200% scale without an unsafe default Enter action; saved edits survive a fresh process. Native Scene Objects keyboard navigation selects canonical nested rows, changes pages without changing selected objects, and preserves pointer selection; exercised at 100% and 200% UI scale. A measured responsive pager keeps full labels and distinct controls at narrow scaled widths; native and packaged-parser regressions reject overlap. | End-to-end keyboard-only editor workflows, visible focus and accessible control order, including modal and error states. |
+| Visual feedback | Source topology markers and explicit state labels; narrower selection overlays and consistent winding selection have been tested. | Independent contrast, color-independent status, legibility under varied display conditions, and physical high-DPI interaction acceptance. Native screen-space picking and simulated DPI transitions are covered. An ordered rendering regression and matched 200% capture verify that the compass projection label is no longer obscured by its information backing. |
 | Assistive technology | No complete independently verified assistive-technology result. | Screen-reader exposure, accessible names/roles/states and platform assistive-technology integration. |
 | Game-facing accessibility | The roadmap documents scalable UI, input remapping, captions, contrast and motion options. | Native product acceptance of these features in real exported games. |
 
@@ -33,6 +33,15 @@ See [editor UI](ui.md), [editor controls](editor-controls.md),
 [manual editor QA](qa/sandbox3d-manual-checklist.md) and the
 [accessibility and layout roadmap](roadmap-next-phases.md#accessibility-and-layout-acceptance).
 No WCAG or other accessibility certification is claimed.
+
+Editor presentation improves alongside the actual game-authoring workflows:
+use a cohesive native icon system, contextual rather than crowded toolbars,
+clear spacing and visual hierarchy, compact viewport overlays and collapsible
+inspector regions where applicable. Retain working interactions, canonical
+state, shortcuts and keyboard accessibility. Validate each changed workflow
+in actual rendered captures at its supported UI scales and viewport sizes,
+with negative checks for overlap, clipped labels and inaccessible controls;
+do not replace functioning engine systems merely for cosmetic change.
 
 ## Distribution and compliance boundaries
 

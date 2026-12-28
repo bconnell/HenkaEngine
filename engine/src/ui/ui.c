@@ -131,15 +131,21 @@ static bool henka_ui_register_navigation_id(
 {
     size_t index;
     size_t length;
+    size_t required_capacity;
+    size_t new_capacity;
+    size_t allocation_size;
+    char (*ids)[256];
 
+    if (context != NULL && !context->navigation_enrollment_enabled)
+    {
+        return true;
+    }
     if (context == NULL ||
         !henka_checked_c_string_length(
             id,
             HENKA_UI_MAX_ID_BYTES,
             &length) ||
-        length == 0U ||
-        context->navigation_id_count >=
-            HENKA_UI_MAX_NAVIGATION_ITEMS)
+        length == 0U)
     {
         return false;
     }
@@ -152,6 +158,26 @@ static bool henka_ui_register_navigation_id(
         {
             return false;
         }
+    }
+
+    /* Navigation inventory follows actual drawn controls, rather than the
+     * former fixed 256-row array. Share the existing draw resource ceiling. */
+    if (!henka_checked_size_add(context->navigation_id_count, 1U, &required_capacity) ||
+        !henka_checked_capacity(context->navigation_id_capacity,
+            required_capacity, 32U, HENKA_UI_MAX_DRAW_ITEMS, &new_capacity) ||
+        !henka_checked_size_multiply(new_capacity, sizeof(*ids), &allocation_size))
+    {
+        return false;
+    }
+    if (new_capacity != context->navigation_id_capacity)
+    {
+        ids = henka_realloc(context->navigation_ids, allocation_size);
+        if (ids == NULL)
+        {
+            return false;
+        }
+        context->navigation_ids = ids;
+        context->navigation_id_capacity = new_capacity;
     }
 
     memcpy(
@@ -205,6 +231,7 @@ static bool henka_ui_focused_navigation_id_equals(
     size_t length;
 
     if (context == NULL ||
+        !context->navigation_enrollment_enabled ||
         !context->focused_navigation_id_set ||
         !henka_checked_c_string_length(
             id,
@@ -216,6 +243,24 @@ static bool henka_ui_focused_navigation_id_equals(
     }
 
     return strcmp(context->focused_navigation_id, id) == 0;
+}
+
+static bool henka_ui_navigation_focus_from_pointer(
+    henka_ui_context* context, const char* id)
+{
+    return !context->navigation_enrollment_enabled ||
+        henka_ui_set_focused_navigation_id(context, id);
+}
+
+static bool henka_ui_navigation_enter_activates(
+    const henka_ui_context* context, bool focused)
+{
+    return focused && context->navigation_enter_pressed &&
+        !context->navigation_up_pressed && !context->navigation_down_pressed &&
+        !context->navigation_left_pressed && !context->navigation_right_pressed &&
+        !context->mouse_left_pressed && !context->mouse_left_down &&
+        !context->mouse_left_released &&
+        (context->consumed_navigation_mask & HENKA_UI_NAVIGATION_ENTER) == 0U;
 }
 
 static bool henka_ui_find_focused_navigation_index(
@@ -1518,12 +1563,7 @@ static bool henka_ui_button_internal(
             return false;
         }
         focused = henka_ui_focused_navigation_id_equals(context, id);
-        keyboard_clicked = focused && context->navigation_enter_pressed &&
-            !context->navigation_up_pressed && !context->navigation_down_pressed &&
-            !context->navigation_left_pressed && !context->navigation_right_pressed &&
-            !context->mouse_left_pressed && !context->mouse_left_down &&
-            !context->mouse_left_released &&
-            (context->consumed_navigation_mask & HENKA_UI_NAVIGATION_ENTER) == 0U;
+        keyboard_clicked = henka_ui_navigation_enter_activates(context, focused);
     }
     hot = henka_ui_control_is_hot(context, bounds);
     pressed = hot && context->mouse_left_pressed;
@@ -1567,7 +1607,7 @@ static bool henka_ui_button_internal(
     }
 
     if (pressed && (!henka_ui_set_active_id(context, id) ||
-        (keyboard_navigation && !henka_ui_set_focused_navigation_id(context, id))))
+        (keyboard_navigation && !henka_ui_navigation_focus_from_pointer(context, id))))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
@@ -1613,6 +1653,7 @@ void henka_ui_destroy(henka_ui_context* context)
         return;
     }
 
+    henka_free(context->navigation_ids);
     henka_free(context->draw_rects);
     henka_free(context->draw_quads);
     henka_free(context->draw_lines);
@@ -1699,6 +1740,7 @@ henka_result henka_ui_begin_frame(
     context->navigation_enter_pressed =
         frame_desc->navigation_enter_pressed;
     context->navigation_wrap = false;
+    context->navigation_enrollment_enabled = true;
     context->consumed_navigation_mask = 0U;
     if (!context->mouse_left_down && !context->mouse_left_released)
     {
@@ -1750,6 +1792,14 @@ void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap)
     if (context != NULL && context->frame_active)
     {
         context->navigation_wrap = wrap;
+    }
+}
+
+void henka_ui_set_navigation_enrollment(henka_ui_context* context, bool enabled)
+{
+    if (context != NULL && context->frame_active)
+    {
+        context->navigation_enrollment_enabled = enabled;
     }
 }
 
@@ -2684,7 +2734,7 @@ henka_result henka_ui_disclosure_row(
     if (pressed)
     {
         if (!henka_ui_set_active_id(context, id) ||
-            !henka_ui_set_focused_navigation_id(context, id))
+            !henka_ui_navigation_focus_from_pointer(context, id))
         {
             henka_ui_restore_checkpoint(context, &checkpoint);
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -3446,15 +3496,18 @@ bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka
         false, true);
 }
 
-bool henka_ui_selectable(
+static bool henka_ui_selectable_internal(
     henka_ui_context* context,
     const char* id,
     henka_ui_rect bounds,
     const char* label,
-    bool selected)
+    bool selected,
+    bool keyboard_navigation)
 {
     bool active;
     bool clicked;
+    bool focused = false;
+    bool keyboard_clicked = false;
     bool had_active;
     bool hot;
     bool owns_active;
@@ -3474,12 +3527,22 @@ bool henka_ui_selectable(
     }
 
     henka_ui_capture_checkpoint(context, &checkpoint);
+    if (keyboard_navigation)
+    {
+        if (!henka_ui_register_navigation_id(context, id))
+        {
+            henka_ui_restore_checkpoint(context, &checkpoint);
+            return false;
+        }
+        focused = henka_ui_focused_navigation_id_equals(context, id);
+        keyboard_clicked = henka_ui_navigation_enter_activates(context, focused);
+    }
     hot = henka_ui_control_is_hot(context, bounds);
     pressed = hot && context->mouse_left_pressed;
     had_active = henka_ui_active_id_equals(context, id);
     owns_active = had_active || pressed;
     active = context->mouse_left_down && owns_active;
-    clicked = hot && context->mouse_left_released && owns_active;
+    clicked = (hot && context->mouse_left_released && owns_active) || keyboard_clicked;
 
     fill_color = active ? g_ui_button_active :
         (selected ? (hot ? g_ui_selected_hover : g_ui_selected_fill) :
@@ -3517,13 +3580,18 @@ bool henka_ui_selectable(
             label,
             selected ? g_ui_text_color : g_ui_muted_text_color);
     }
+    if (result == HENKA_SUCCESS && focused)
+    {
+        result = henka_ui_push_border(context, bounds, 2.0f, g_ui_heading_color);
+    }
     if (result != HENKA_SUCCESS)
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
     }
 
-    if (pressed && !henka_ui_set_active_id(context, id))
+    if (pressed && (!henka_ui_set_active_id(context, id) ||
+        (keyboard_navigation && !henka_ui_navigation_focus_from_pointer(context, id))))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
@@ -3532,7 +3600,25 @@ bool henka_ui_selectable(
     {
         henka_ui_clear_active_id(context);
     }
+    if (keyboard_clicked)
+    {
+        context->consumed_navigation_mask |= HENKA_UI_NAVIGATION_ENTER;
+    }
     return clicked;
+}
+
+bool henka_ui_selectable(
+    henka_ui_context* context, const char* id, henka_ui_rect bounds,
+    const char* label, bool selected)
+{
+    return henka_ui_selectable_internal(context, id, bounds, label, selected, false);
+}
+
+bool henka_ui_navigation_selectable(
+    henka_ui_context* context, const char* id, henka_ui_rect bounds,
+    const char* label, bool selected)
+{
+    return henka_ui_selectable_internal(context, id, bounds, label, selected, true);
 }
 
 bool henka_ui_tab(
@@ -3774,7 +3860,7 @@ static henka_result henka_ui_segment_internal(
 
     if (pressed &&
         (!henka_ui_set_active_id(context, id) ||
-         !henka_ui_set_focused_navigation_id(context, id)))
+         !henka_ui_navigation_focus_from_pointer(context, id)))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -3862,7 +3948,7 @@ henka_result henka_ui_segmented_select(
 
     henka_ui_capture_checkpoint(context, &checkpoint);
     requested_index = *selected_index;
-    had_focused_navigation_id =
+    had_focused_navigation_id = context->navigation_enrollment_enabled &&
         context->focused_navigation_id_set;
     initial_focused_navigation_id[0] = '\0';
     if (had_focused_navigation_id)

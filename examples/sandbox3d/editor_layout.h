@@ -98,6 +98,25 @@ typedef struct sandbox3d_editor_scene_objects_layout
     henka_ui_rect page_footer;
 } sandbox3d_editor_scene_objects_layout;
 
+typedef struct sandbox3d_editor_scene_pager_layout
+{
+    henka_ui_rect previous;
+    henka_ui_rect next;
+    henka_ui_rect counter;
+    float required_height;
+    char counter_text[64];
+} sandbox3d_editor_scene_pager_layout;
+
+/* Measure the full-size counter and button labels against the available
+ * footer width. The maximum count stabilizes the footer as pages change. */
+henka_result sandbox3d_editor_layout_scene_pager_for_context(
+    const henka_ui_context* ui,
+    henka_ui_rect bounds,
+    int maximum_count,
+    int page,
+    int page_count,
+    sandbox3d_editor_scene_pager_layout* out_layout);
+
 /* Convert a content-space Scene View rectangle to framebuffer pixels for the
  * renderer and scene-picking path. The output is bounded to the real drawable
  * size to absorb content-size rounding at fractional display scales. */
@@ -191,6 +210,7 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
     float measured_line_height,
     float measured_scene_name_label_width,
     float desired_actions_content_height,
+    float measured_footer_height,
     sandbox3d_editor_scene_objects_layout* out_layout);
 
 /* Return the editor-owned modeling toolbar bounds for the current scene

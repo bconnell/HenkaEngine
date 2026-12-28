@@ -1,6 +1,7 @@
 #include "test_suite.h"
 
 #include <math.h>
+#include <limits.h>
 #include <string.h>
 
 #include "../examples/sandbox3d/editor_layout.h"
@@ -471,6 +472,33 @@ void henka_test_sandbox3d_editor_layout(void)
     }
 
     {
+        const float widths[] = {90.0f, 110.0f, 192.0f, 248.0f, 500.0f};
+        const int counts[] = {49, 100000, INT_MAX};
+        size_t w, c;
+        for (w = 0U; w < sizeof(widths)/sizeof(widths[0]); ++w)
+        {
+            for (c = 0U; c < sizeof(counts)/sizeof(counts[0]); ++c)
+            {
+                sandbox3d_editor_scene_pager_layout first, last;
+                henka_ui_rect bounds = {26.0f, 200.0f, widths[w], 0.0f};
+                HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_pager_for_context(
+                    ui, bounds, counts[c], 1, counts[c], &first) == HENKA_SUCCESS);
+                HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_pager_for_context(
+                    ui, bounds, counts[c], counts[c], counts[c], &last) == HENKA_SUCCESS);
+                bounds.height = last.required_height;
+                HENKA_TEST_ASSERT(first.required_height == last.required_height);
+                HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, last.previous));
+                HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, last.next));
+                HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, last.counter));
+                HENKA_TEST_ASSERT(!henka_test_rects_overlap(last.previous, last.next));
+                HENKA_TEST_ASSERT(!henka_test_rects_overlap(last.previous, last.counter));
+                HENKA_TEST_ASSERT(!henka_test_rects_overlap(last.next, last.counter));
+                HENKA_TEST_ASSERT(strlen(last.counter_text) > 0U);
+            }
+        }
+    }
+
+    {
         const henka_ui_rect panel_cases[] = {
             {0.0f, 0.0f, 138.0f, 342.0f},
             {0.0f, 0.0f, 276.0f, 684.0f}
@@ -497,7 +525,8 @@ void henka_test_sandbox3d_editor_layout(void)
                     line_heights[panel_index],
                     scene_name_label_widths[panel_index],
                     0.0f,
-                    &scene_objects_layout) == HENKA_SUCCESS);
+                    28.0f,
+                &scene_objects_layout) == HENKA_SUCCESS);
             actions = &scene_objects_layout.actions_viewport;
             hierarchy = &scene_objects_layout.hierarchy_viewport;
             footer = &scene_objects_layout.page_footer;
@@ -565,6 +594,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 16.0f,
                 60.0f,
                 0.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(
             scene_objects_layout.scene_name_label.y <
@@ -580,6 +610,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 24.0f,
                 58.0f,
                 0.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
         HENKA_TEST_ASSERT(henka_test_rect_is_empty(
             scene_objects_layout.scene_name_label));
@@ -605,6 +636,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 line_height,
                 38.0f,
                 0.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(
             scene_objects_layout.actions_viewport.height <=
@@ -623,6 +655,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 line_height,
                 38.0f,
                 180.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_objects_layout.actions_viewport.height,
@@ -636,6 +669,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 line_height,
                 38.0f,
                 4096.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(scene_objects_layout.hierarchy_viewport.height >= 40.0f);
         HENKA_TEST_ASSERT(
@@ -644,6 +678,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 line_height,
                 38.0f,
                 -1.0f,
+                28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
         HENKA_TEST_ASSERT(henka_test_rect_is_empty(
             scene_objects_layout.actions_viewport));
@@ -653,6 +688,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 line_height,
                 38.0f,
                 NAN,
+                28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
         HENKA_TEST_ASSERT(henka_test_rect_is_empty(
             scene_objects_layout.actions_viewport));
