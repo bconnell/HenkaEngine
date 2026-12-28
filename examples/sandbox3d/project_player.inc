@@ -76,19 +76,33 @@ static bool sandbox3d_project_player_routes_need_dialogue(const sandbox3d_projec
 {
     if (!routes) return false;
     for (size_t i=0U;i<routes->scene_count;++i)
+    {
+        if(routes->scenes[i].automatic_dialogue_declared) return true;
         for (size_t k=0U;k<henka_settings_get_entry_count(routes->scenes[i].scope);++k)
         {
             const char *key=NULL,*value=NULL;
             if (henka_settings_get_entry_at(routes->scenes[i].scope,k,&key,&value)==HENKA_SUCCESS &&
                 !strncmp(key,"dialogue.",sizeof("dialogue.")-1U)) return true;
         }
+    }
     return false;
+}
+
+static henka_result sandbox3d_project_player_load_dialogue(sandbox3d_project_dialogue_runtime* runtime,
+    const sandbox3d_game_authoring* coordinator,const sandbox3d_runtime_scene* scene)
+{
+    henka_result result=sandbox3d_project_dialogue_load(runtime,coordinator,false);
+    if(result==HENKA_SUCCESS && scene && scene->automatic_dialogue_declared)
+        result=sandbox3d_game_authoring_append_automatic_dialogue(coordinator,
+            scene->automatic_dialogue.requester.entity_id,scene->automatic_dialogue_graph,
+            &runtime->bindings,&runtime->binding_count);
+    return result;
 }
 
 static henka_result sandbox3d_project_player_setup_dialogue(
     henka_engine* engine,sandbox3d_project_player* player)
 {
-    henka_result result=sandbox3d_project_dialogue_load(&player->dialogue,player->coordinator,false);
+    henka_result result=sandbox3d_project_player_load_dialogue(&player->dialogue,player->coordinator,player->route_scene);
     if (result!=HENKA_SUCCESS) return result;
     bool has_interaction=false;
     if (!player->check)
@@ -402,7 +416,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         result=sandbox3d_game_authoring_restore_progress_snapshot(candidate.coordinator,player->snapshots,
             destination->path,&present);
     if (result==HENKA_SUCCESS)
-        result=sandbox3d_project_dialogue_load(&candidate.dialogue,candidate.coordinator,false);
+        result=sandbox3d_project_player_load_dialogue(&candidate.dialogue,candidate.coordinator,destination);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_audio_runtime_create(candidate.edit,&candidate.audio);
     if (result==HENKA_SUCCESS)
@@ -618,6 +632,27 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         player->result = sandbox3d_game_authoring_get_player_eye(
             player->coordinator, &player_id, &camera.position);
         if (player->result == HENKA_SUCCESS) player->result = henka_scene_set_camera(scene,&camera);
+    }
+    /* Automatic START is evaluated only after a successful update, without
+     * another interaction/modal/route owning this frame. The next frame
+     * presents the committed modal, so the opening frame's input cannot
+     * select its first choice. No authored files or separate once store. */
+    if(player->result==HENKA_SUCCESS && !player->check && !modal_at_start && !interaction_pressed &&
+        !route_neutral && !sandbox3d_project_dialogue_captures(&player->dialogue) &&
+        player->route_scene && player->route_scene->automatic_dialogue_declared)
+    {
+        if(!player->dialogue_ui || player_id!=player->route_scene->player_id)
+            player->result=HENKA_ERROR_INVALID_STATE;
+        else
+        {
+            player->result=sandbox3d_project_dialogue_try_automatic(&player->dialogue,player->coordinator,
+                player_id,&player->route_scene->automatic_dialogue,sandbox3d_automation_input_is_owned(),"project_dialogue");
+            if(player->result==HENKA_SUCCESS && sandbox3d_project_dialogue_captures(&player->dialogue))
+            {
+                henka_ui_set_visible(player->dialogue_ui,true);
+                player->result=sandbox3d_game_authoring_set_play_input_context(player->coordinator,NULL,NULL,camera.position);
+            }
+        }
     }
     if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
     {

@@ -51,8 +51,23 @@ static inline bool sandbox3d_project_dialogue_has_target(const sandbox3d_project
 {
     if(!runtime) return false;
     for(size_t i=0U;i<runtime->binding_count;++i)
-        if(runtime->bindings[i].document_id==target) return true;
+        if(!runtime->bindings[i].automatic_only && runtime->bindings[i].document_id==target) return true;
     return false;
+}
+
+static inline void sandbox3d_project_dialogue_record(sandbox3d_project_dialogue_runtime* runtime,
+    henka_dialogue_event event,bool diagnostics,const char* prefix)
+{
+    runtime->last_event=event;
+    runtime->last_target=runtime->target;
+    if(diagnostics)
+    {
+        printf("HENKA_AUTOMATION_DIAGNOSTIC %s event=%d target=%llu graph=%llu revision=%llu from=%llu choice=%llu to=%llu.\n",
+            prefix,(int)event.kind,(unsigned long long)runtime->target,(unsigned long long)event.graph_id,
+            (unsigned long long)event.revision,(unsigned long long)event.from_node,
+            (unsigned long long)event.choice_id,(unsigned long long)event.to_node);
+        fflush(stdout);
+    }
 }
 
 static inline henka_result sandbox3d_project_dialogue_event(sandbox3d_project_dialogue_runtime* runtime,
@@ -65,16 +80,7 @@ static inline henka_result sandbox3d_project_dialogue_event(sandbox3d_project_di
         {binding=&runtime->bindings[i];break;}
     if(!binding) return HENKA_ERROR_INVALID_STATE;
     const henka_result result=sandbox3d_game_authoring_dispatch_dialogue(authoring,binding,runtime->actor,&event);
-    runtime->last_event=event;
-    runtime->last_target=runtime->target;
-    if(diagnostics)
-    {
-        printf("HENKA_AUTOMATION_DIAGNOSTIC %s event=%d target=%llu graph=%llu revision=%llu from=%llu choice=%llu to=%llu.\n",
-            prefix,(int)event.kind,(unsigned long long)runtime->target,(unsigned long long)event.graph_id,
-            (unsigned long long)event.revision,(unsigned long long)event.from_node,
-            (unsigned long long)event.choice_id,(unsigned long long)event.to_node);
-        fflush(stdout);
-    }
+    sandbox3d_project_dialogue_record(runtime,event,diagnostics,prefix);
     if(!sandbox3d_project_dialogue_captures(runtime))
     {
         runtime->active=NULL;
@@ -90,7 +96,7 @@ static inline henka_result sandbox3d_project_dialogue_open(sandbox3d_project_dia
 {
     for(size_t i=0U;i<runtime->binding_count;++i)
     {
-        if(runtime->bindings[i].document_id!=target) continue;
+        if(runtime->bindings[i].automatic_only || runtime->bindings[i].document_id!=target) continue;
         if(runtime->active) return HENKA_ERROR_INVALID_STATE;
         henka_dialogue_event event;
         henka_result result=henka_dialogue_start(runtime->bindings[i].dialogue,&event);
@@ -103,6 +109,28 @@ static inline henka_result sandbox3d_project_dialogue_open(sandbox3d_project_dia
         return result;
     }
     return HENKA_SUCCESS;
+}
+
+static inline henka_result sandbox3d_project_dialogue_try_automatic(
+    sandbox3d_project_dialogue_runtime* runtime,sandbox3d_game_authoring* authoring,
+    henka_scene_document_id actor,const henka_automatic_dialogue_trigger* trigger,
+    bool diagnostics,const char* prefix)
+{
+    if(!runtime || !trigger || runtime->active) return HENKA_ERROR_INVALID_STATE;
+    for(size_t i=0U;i<runtime->binding_count;++i)
+    {
+        sandbox3d_game_dialogue_binding* binding=&runtime->bindings[i];
+        if(!binding->automatic_only || binding->document_id!=trigger->requester.entity_id) continue;
+        henka_dialogue_event event={0};
+        const henka_result result=sandbox3d_game_authoring_try_automatic_dialogue(authoring,binding,actor,trigger,&event);
+        if(result==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_STARTED)
+        {
+            runtime->active=binding->dialogue;runtime->target=binding->document_id;runtime->actor=actor;
+            sandbox3d_project_dialogue_record(runtime,event,diagnostics,prefix);
+        }
+        return result;
+    }
+    return HENKA_ERROR_INVALID_STATE;
 }
 
 /* The actual context converts framebuffer metrics to the selected logical

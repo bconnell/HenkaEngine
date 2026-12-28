@@ -8136,6 +8136,44 @@ void sandbox3d_game_authoring_destroy_dialogue_bindings(
     henka_free(bindings);
 }
 
+static henka_result sandbox3d_game_authoring_create_dialogue_binding(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id id,const char* path,
+    bool automatic_only,sandbox3d_game_dialogue_binding* binding)
+{
+    henka_scene_document_object object;
+    if(!authoring || !binding || !id || !path ||
+        henka_scene_document_get_object(authoring->document,id,&object)!=HENKA_SUCCESS ||
+        object.interaction.enabled==automatic_only) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_dialogue_asset* asset=NULL;
+    henka_result result=henka_dialogue_asset_load_file(authoring->project_root,path,&asset);
+    if(result==HENKA_SUCCESS)
+        result=henka_dialogue_create(henka_dialogue_asset_get_graph(asset),&binding->dialogue);
+    henka_dialogue_asset_destroy(asset);
+    if(result==HENKA_SUCCESS)
+    {
+        binding->document_id=id;
+        binding->automatic_only=automatic_only;
+    }
+    return result;
+}
+
+henka_result sandbox3d_game_authoring_append_automatic_dialogue(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id target_id,const char* graph_path,
+    sandbox3d_game_dialogue_binding** bindings,size_t* count)
+{
+    if(!bindings || !count || (*count && !*bindings) || *count>=SIZE_MAX/sizeof(**bindings))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0U;i<*count;++i)
+        if((*bindings)[i].document_id==target_id) return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_game_dialogue_binding candidate={0};
+    henka_result result=sandbox3d_game_authoring_create_dialogue_binding(authoring,target_id,graph_path,true,&candidate);
+    if(result!=HENKA_SUCCESS) return result;
+    sandbox3d_game_dialogue_binding* next=henka_realloc(*bindings,(*count+1U)*sizeof(*next));
+    if(!next) {henka_dialogue_destroy(candidate.dialogue);return HENKA_ERROR_OUT_OF_MEMORY;}
+    *bindings=next;next[(*count)++]=candidate;
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_game_authoring_load_dialogue_settings(
     const sandbox3d_game_authoring* authoring,const henka_settings* settings,
     sandbox3d_game_dialogue_binding** out_bindings,size_t* out_count)
@@ -8161,19 +8199,8 @@ static henka_result sandbox3d_game_authoring_load_dialogue_settings(
             result=henka_settings_get_entry_at(settings,i,&key,&value);
             if (result==HENKA_SUCCESS) result=sandbox3d_game_authoring_dialogue_key(key,&id);
             if (result!=HENKA_SUCCESS || id==HENKA_INVALID_SCENE_DOCUMENT_ID) continue;
-            henka_scene_document_object object;
-            if (henka_scene_document_get_object(authoring->document,id,&object)!=HENKA_SUCCESS ||
-                !object.interaction.enabled)
-            {
-                result=HENKA_ERROR_INVALID_ARGUMENT;
-                break;
-            }
-            henka_dialogue_asset* asset=NULL;
-            result=henka_dialogue_asset_load_file(authoring->project_root,value,&asset);
-            if (result==HENKA_SUCCESS)
-                result=henka_dialogue_create(henka_dialogue_asset_get_graph(asset),&bindings[loaded].dialogue);
-            henka_dialogue_asset_destroy(asset);
-            if (result==HENKA_SUCCESS) bindings[loaded++].document_id=id;
+            result=sandbox3d_game_authoring_create_dialogue_binding(authoring,id,value,false,&bindings[loaded]);
+            if(result==HENKA_SUCCESS) ++loaded;
         }
     if (result==HENKA_SUCCESS && loaded!=count) result=HENKA_ERROR_INVALID_STATE;
     if (result==HENKA_SUCCESS)
@@ -8234,6 +8261,16 @@ henka_result sandbox3d_game_authoring_dispatch_dialogue(
     if (!authoring || !binding || !binding->dialogue) return HENKA_ERROR_INVALID_ARGUMENT;
     return sandbox3d_play_session_dispatch_dialogue(authoring->play_session,binding->document_id,
         actor_id,binding->dialogue,event,&binding->delivered_revision);
+}
+
+henka_result sandbox3d_game_authoring_try_automatic_dialogue(
+    sandbox3d_game_authoring* authoring,sandbox3d_game_dialogue_binding* binding,
+    henka_scene_document_id actor_id,const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event)
+{
+    if(!authoring || !binding || !binding->automatic_only || !binding->dialogue)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_play_session_try_automatic_dialogue(authoring->play_session,binding->document_id,actor_id,
+        binding->dialogue,&binding->delivered_revision,trigger,out_event);
 }
 
 henka_result sandbox3d_game_authoring_query_interaction(

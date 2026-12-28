@@ -3,6 +3,7 @@
 #include "project_scene_catalog.h"
 #include "game_authoring.h"
 #include <henka/memory.h>
+#include <henka/dialogue_asset.h>
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -238,6 +239,47 @@ static henka_result scene_hud_field(sandbox3d_runtime_scene* scene,const char* s
     return HENKA_ERROR_INVALID_ARGUMENT;
 }
 
+static henka_result scene_automatic_dialogue_field(sandbox3d_runtime_scene* scene,
+    const char* field,const char* value)
+{
+    scene->automatic_dialogue_declared=true;
+    henka_automatic_dialogue_trigger* trigger=&scene->automatic_dialogue;
+    if (!strcmp(field,"owner")) return numeric_id(value,UINT64_MAX,&trigger->requester.entity_id);
+    if (!strcmp(field,"behavior")) return numeric_id(value,UINT64_MAX,&trigger->requester.behavior_id);
+    if (!strcmp(field,"graph")) return copy_path(scene->automatic_dialogue_graph,value);
+    if (!strcmp(field,"dispatch_started"))
+    {
+        if (strcmp(value,"true") && strcmp(value,"false")) return HENKA_ERROR_INVALID_ARGUMENT;
+        trigger->dispatch_started=!strcmp(value,"true");
+        return HENKA_SUCCESS;
+    }
+    const char* condition=NULL;
+    henka_result result=namespace_key(field,"condition",&condition);
+    uint64_t number=0U;
+    if(result!=HENKA_SUCCESS) return result;
+    if (!strcmp(field,"threshold"))
+    {
+        result=numeric_id(value,SIZE_MAX,&number);
+        if(result==HENKA_SUCCESS) trigger->threshold=(size_t)number;
+        return result;
+    }
+    if (!strcmp(field,"once_key"))
+    {
+        result=numeric_id(value,UINT32_MAX,&number);
+        if(result==HENKA_SUCCESS) trigger->once_key=(uint32_t)number;
+        return result;
+    }
+    if(!condition || strcmp(value,"true")) return HENKA_ERROR_INVALID_ARGUMENT;
+    result=numeric_id(condition,UINT32_MAX,&number);
+    if(result!=HENKA_SUCCESS) return result;
+    if(trigger->condition_count>=SIZE_MAX/sizeof(uint32_t)) return HENKA_ERROR_LIMIT;
+    uint32_t* next=henka_realloc(scene->automatic_dialogue_keys,(trigger->condition_count+1U)*sizeof(*next));
+    if(!next) return HENKA_ERROR_OUT_OF_MEMORY;
+    scene->automatic_dialogue_keys=next;trigger->condition_keys=next;
+    next[trigger->condition_count++]=(uint32_t)number;
+    return HENKA_SUCCESS;
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
@@ -249,6 +291,10 @@ static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field
     const henka_result hud_result=namespace_key(field,"hud",&hud_key);
     if (hud_result!=HENKA_SUCCESS) return hud_result;
     if (hud_key) return scene_hud_field(scene,hud_key,value);
+    const char* automatic_key=NULL;
+    const henka_result automatic_result=namespace_key(field,"automatic_dialogue",&automatic_key);
+    if (automatic_result!=HENKA_SUCCESS) return automatic_result;
+    if (automatic_key) return scene_automatic_dialogue_field(scene,automatic_key,value);
     return scope_field(scene->scope,field,value);
 }
 
@@ -434,6 +480,78 @@ static henka_result validate_scene_paths(const char* root,const char* startup,co
     return result;
 }
 
+static bool same_project_key(const henka_script_project_state_grant* grant,
+    henka_script_state_identity project,uint32_t key)
+{
+    return grant->project.entity_id==project.entity_id &&
+        grant->project.behavior_id==project.behavior_id && grant->project_key==key;
+}
+static const henka_script_project_state_grant* automatic_scene_grant(const sandbox3d_runtime_scene* scene,uint32_t key)
+{
+    for(size_t i=0U;i<scene->project_grant_count;++i)
+    {
+        const henka_script_project_state_grant* grant=&scene->project_grants[i];
+        if(grant->requester.entity_id==scene->automatic_dialogue.requester.entity_id &&
+            grant->requester.behavior_id==scene->automatic_dialogue.requester.behavior_id &&
+            grant->requester_key==key) return grant;
+    }
+    return NULL;
+}
+static henka_result validate_automatic_dialogues(const sandbox3d_project_routes* routes,const char* root)
+{
+    for(size_t i=0U;i<routes->scene_count;++i)
+    {
+        const sandbox3d_runtime_scene* scene=&routes->scenes[i];
+        if(!scene->automatic_dialogue_declared) continue;
+        const henka_automatic_dialogue_trigger* trigger=&scene->automatic_dialogue;
+        if(!routes->project_state_enabled || !trigger->requester.entity_id ||
+            !trigger->requester.behavior_id || !trigger->once_key || !trigger->threshold ||
+            trigger->threshold>trigger->condition_count ||
+            trigger->requester.entity_id==scene->player_id || !scene->automatic_dialogue_graph[0])
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_script_project_state_grant* once=automatic_scene_grant(scene,trigger->once_key);
+        if(!once || once->type!=HENKA_SCRIPT_STATE_VALUE_BOOL || once->write) return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t k=0U;k<routes->scene_count;++k)
+        {
+            const sandbox3d_runtime_scene* other=&routes->scenes[k];
+            for(size_t j=0U;j<other->project_grant_count;++j)
+                if(&other->project_grants[j]!=once && same_project_key(&other->project_grants[j],once->project,once->project_key))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t j=0U;j<other->hud_count;++j)
+                if(other->hud[j].project.entity_id==once->project.entity_id &&
+                    other->hud[j].project.behavior_id==once->project.behavior_id && other->hud[j].key==once->project_key)
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        for(size_t j=0U;j<trigger->condition_count;++j)
+        {
+            const henka_script_project_state_grant* condition=automatic_scene_grant(scene,trigger->condition_keys[j]);
+            if(!condition || condition->type!=HENKA_SCRIPT_STATE_VALUE_BOOL ||
+                same_project_key(condition,once->project,once->project_key)) return HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t k=0U;k<j;++k)
+                if(same_project_key(automatic_scene_grant(scene,trigger->condition_keys[k]),
+                    condition->project,condition->project_key)) return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        char key[32];
+        (void)snprintf(key,sizeof(key),"dialogue.%llu",(unsigned long long)trigger->requester.entity_id);
+        if(henka_settings_has_key(scene->scope,key)) return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t j=0U;j<routes->route_count;++j)
+            if(routes->routes[j].source==i && routes->routes[j].exit_id==trigger->requester.entity_id)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_scene_document* document=NULL;
+        henka_result result=henka_scene_document_create(&document);
+        if(result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
+        henka_scene_document_object object;
+        if(result==HENKA_SUCCESS) result=henka_scene_document_get_object(document,trigger->requester.entity_id,&object);
+        if(result==HENKA_SUCCESS && object.interaction.enabled) result=HENKA_ERROR_INVALID_ARGUMENT;
+        henka_scene_document_destroy(document);
+        henka_dialogue_asset* asset=NULL;
+        if(result==HENKA_SUCCESS) result=henka_dialogue_asset_load_file(root,scene->automatic_dialogue_graph,&asset);
+        henka_dialogue_asset_destroy(asset);
+        if(result!=HENKA_SUCCESS) return result;
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result validate_routes(sandbox3d_project_routes* routes)
 {
     for (size_t i=0U;i<routes->route_count;++i)
@@ -527,6 +645,7 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
         if (result==HENKA_SUCCESS) result=validate_project_state_grants(routes,project_enabled);
         if (result==HENKA_SUCCESS) result=validate_scene_paths(root,startup,manifest,routes);
         if (result==HENKA_SUCCESS) result=validate_routes(routes);
+        if (result==HENKA_SUCCESS) result=validate_automatic_dialogues(routes,root);
     }
     if (result==HENKA_SUCCESS && project_enabled && !routes) result=HENKA_ERROR_INVALID_ARGUMENT;
     if (result==HENKA_SUCCESS) *out=routes;
@@ -548,6 +667,7 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
             henka_free(field->when_true);henka_free(field->when_false);
         }
         henka_free(routes->scenes[i].hud);
+        henka_free(routes->scenes[i].automatic_dialogue_keys);
     }
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
 }

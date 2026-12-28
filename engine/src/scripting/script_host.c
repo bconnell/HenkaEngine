@@ -512,6 +512,66 @@ void henka_script_host_lua_api_failed(henka_script_host* host,bool project_api)
     if (project_api) host->project_access_failed=true;
 }
 
+static const henka_script_project_state_grant* automatic_grant(const henka_script_host* host,
+    henka_script_state_identity requester,uint32_t key)
+{
+    for (size_t i=0U;i<host->project_grant_count;++i)
+        if (project_identity_equal(host->project_grants[i].requester,requester) &&
+            host->project_grants[i].requester_key==key) return &host->project_grants[i];
+    return NULL;
+}
+static bool automatic_grant_same(const henka_script_project_state_grant* a,
+    const henka_script_project_state_grant* b)
+{
+    return project_identity_equal(a->project,b->project) && a->project_key==b->project_key;
+}
+static henka_result automatic_bool(const henka_script_state_store* store,
+    const henka_script_project_state_grant* grant,bool* value)
+{
+    henka_script_state_value actual={0};bool present=false;
+    henka_result result=henka_script_state_store_get(store,grant->project,grant->project_key,&actual,&present);
+    if (result==HENKA_SUCCESS && present && actual.type!=HENKA_SCRIPT_STATE_VALUE_BOOL)
+        result=HENKA_ERROR_INVALID_STATE;
+    *value=result==HENKA_SUCCESS && present && actual.as.boolean;
+    return result;
+}
+henka_result henka_script_host_automatic_dialogue_claim(henka_script_host* host,
+    const henka_automatic_dialogue_trigger* trigger,bool claim,bool* eligible)
+{
+    if (!eligible) return HENKA_ERROR_INVALID_ARGUMENT;
+    *eligible=false;
+    if (!host || !trigger || !host->project_store || !trigger->condition_keys ||
+        !trigger->threshold || trigger->threshold>trigger->condition_count ||
+        !trigger->requester.entity_id || !trigger->requester.behavior_id || !trigger->once_key ||
+        (claim && (!host->dialogue_original_state || !host->dialogue_original_project)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_script_project_state_grant* once=automatic_grant(host,trigger->requester,trigger->once_key);
+    if (!once || once->type!=HENKA_SCRIPT_STATE_VALUE_BOOL || once->write) return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0U;i<host->project_grant_count;++i)
+        if (&host->project_grants[i]!=once && automatic_grant_same(once,&host->project_grants[i]))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    bool claimed=false;
+    henka_result result=automatic_bool(host->project_store,once,&claimed);
+    size_t matched=0U;
+    for(size_t i=0U;result==HENKA_SUCCESS && i<trigger->condition_count;++i)
+    {
+        const henka_script_project_state_grant* condition=automatic_grant(host,trigger->requester,trigger->condition_keys[i]);
+        if (!condition || condition->type!=HENKA_SCRIPT_STATE_VALUE_BOOL || automatic_grant_same(once,condition))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t j=0U;j<i;++j)
+            if(automatic_grant_same(condition,automatic_grant(host,trigger->requester,trigger->condition_keys[j])))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        bool value=false;
+        result=automatic_bool(host->project_store,condition,&value);
+        if(value) ++matched;
+    }
+    if(result!=HENKA_SUCCESS || claimed || matched<trigger->threshold) return result;
+    if(claim) result=henka_script_state_store_set(host->project_store,once->project,once->project_key,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}});
+    *eligible=result==HENKA_SUCCESS;
+    return result;
+}
+
 henka_result henka_script_host_begin_dialogue_state(henka_script_host* host)
 {
     if (!host || host->dispatching || host->state_context_active ||

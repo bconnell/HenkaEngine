@@ -140,3 +140,51 @@ a referenced scene path or document identity dangling, runtime validation
 fails closed rather than silently rewriting the project or guessing a target.
 Actual trigger-volume-driven transitions and further campaign systems remain
 separate work.
+
+### Explicit automatic dialogue after a Boolean threshold
+
+A runtime scene can optionally declare one automatic-only dialogue. Omission
+preserves the ordinary interaction and route behavior. The example below
+uses generic authored identities; the owner is a distinct non-interactable
+object with an enabled Lua behavior, not the player or an exit. The graph
+must be an existing valid confined HDLG file. It is not also declared as
+an ordinary `dialogue.<id>` binding.
+
+```ini
+runtime_scene.main.automatic_dialogue.owner=4
+runtime_scene.main.automatic_dialogue.behavior=6
+runtime_scene.main.automatic_dialogue.graph=automatic.hdlg
+runtime_scene.main.automatic_dialogue.threshold=2
+runtime_scene.main.automatic_dialogue.condition.1=true
+runtime_scene.main.automatic_dialogue.condition.2=true
+runtime_scene.main.automatic_dialogue.once_key=3
+runtime_scene.main.project_state.4.6.1=900:901:1:bool:r
+runtime_scene.main.project_state.4.6.2=900:901:2:bool:r
+runtime_scene.main.project_state.4.6.3=900:901:3:bool:r
+runtime_scene.main.automatic_dialogue.dispatch_started=true
+```
+
+The condition suffixes and once key are explicit requester-local grant keys
+on the exact owner behavior. Conditions must refer to distinct project
+Boolean identities; missing values count as false, wrong types fail closed.
+Threshold must be positive and at most the number of distinct conditions.
+The once grant is read-only to the script and its canonical project identity
+cannot be granted by another requester or aliased by another grant anywhere
+in the runtime scene catalog. It cannot be displayed in the project State HUD.
+The host alone can claim it as true. A condition can independently be an
+explicitly authored HUD field; the trigger creates no display fields.
+
+The standalone player evaluates this only after successful simulation advance
+in Running without a competing interaction, modal, or route input capture.
+The opening frame does not dispatch the first choice; subsequent frames use
+the same native modal input ownership as ordinary dialogue. Ordinary F does
+not open an automatic-only graph. The native START and the claim are admitted
+by the existing local/project State transaction. Default START is claim-only.
+When `dispatch_started=true` is authored, the existing typed OnDialogue
+callback is also invoked for START within that transaction. A failed callback,
+forbidden API, type mismatch or allocation failure publishes neither State
+candidate and no once claim. A claimed failure faults Play rather than
+replaying a partially executed callback; the standalone player does not save
+failed playback. A successful claim remains true after cancel, end, scene
+handoff and a restored explicit HCP3 checkpoint. This is not wall-clock
+scheduling, automatic persistence or editor Preview support.

@@ -544,14 +544,239 @@ static void test_saved_controller_player(bool with_dialogue)
     puts("Saved player owner, yaw, wall collision, F dispatch and source bytes PASS");
 }
 
+static void write_automatic_project(const char* root)
+{
+#ifdef _WIN32
+    assert(_mkdir(root)==0);
+#else
+    assert(mkdir(root,0700)==0);
+#endif
+    char manifest[512],switch_script[512],logic_script[512];
+    assert(snprintf(manifest,sizeof(manifest),"%s/henka.project",root)>0);
+    assert(snprintf(switch_script,sizeof(switch_script),"%s/switch.lua",root)>0);
+    assert(snprintf(logic_script,sizeof(logic_script),"%s/logic.lua",root)>0);
+    write_owned(switch_script,
+        "function OnInteract() local v,p=ProjectState.GetBool(1); if v and p then "
+        "assert(ProjectState.SetBool(2,true)==0) else assert(ProjectState.SetBool(1,true)==0) end end");
+    write_owned(logic_script,
+        "function OnDialogue(e) if e.kind==1 then assert(e.target_id=='4' and e.actor_id=='1'); "
+        "local v,p=ProjectState.GetBool(3); assert(v and p); assert(State.SetI32(100,1)==0) end end");
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    henka_camera camera=henka_camera_create_perspective(1.0f,1.0f,0.1f,100.0f);
+    assert(henka_camera_look_at(&camera,(henka_vec3){0,0,-1}));
+    assert(henka_scene_document_set_camera(document,&camera)==HENKA_SUCCESS);
+    henka_scene_document_id ids[4]={0};
+    for(unsigned i=0U;i<4U;++i)
+    {
+        henka_scene_document_object object=henka_scene_document_object_default();
+        (void)snprintf(object.name,sizeof(object.name),"Automatic fixture %u",i);
+        if(i!=3U)
+        {
+            object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+            object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+            object.source.primitive_dimensions=(henka_vec3){1,2,1};
+        }
+        if(i==0U)
+        {
+            object.transform.position=(henka_vec3){0,1.0f,0};
+            object.character_controller.enabled=true;
+            object.character_controller.radius=0.45f;
+            object.character_controller.half_height=0.5f;
+            object.character_controller.max_speed=2.0f;
+            object.character_controller.jump_speed=4.0f;
+            object.character_controller.slope_limit_degrees=45.0f;
+        }
+        if(i==1U)
+        {
+            object.transform.position=(henka_vec3){0,-0.5f,0};
+            object.source.primitive_dimensions=(henka_vec3){40,1,40};
+            object.physics.enabled=true;object.physics.body_type=HENKA_PHYSICS_BODY_STATIC;
+            object.physics.shape=HENKA_PHYSICS_SHAPE_BOX;
+            object.physics.box_half_extents=(henka_vec3){20,0.5f,20};
+        }
+        if(i==2U)
+        {
+            object.transform.position=(henka_vec3){0,1.4f,-2};
+            object.interaction.enabled=true;object.interaction.max_distance=3.0f;
+            memcpy(object.interaction.prompt,"Switch",sizeof("Switch"));
+        }
+        assert(henka_scene_document_add_object(document,&object,&ids[i])==HENKA_SUCCESS && ids[i]==i+1U);
+    }
+    henka_scene_document_behavior behavior=henka_scene_document_behavior_default();
+    behavior.language=HENKA_SCRIPT_LANGUAGE_LUA;
+    henka_scene_document_behavior_id switch_id=0U,logic_id=0U;
+    memcpy(behavior.asset_path,"switch.lua",sizeof("switch.lua"));
+    assert(henka_scene_document_add_behavior(document,ids[2],&behavior,&switch_id)==HENKA_SUCCESS && switch_id==5U);
+    memcpy(behavior.asset_path,"logic.lua",sizeof("logic.lua"));
+    assert(henka_scene_document_add_behavior(document,ids[3],&behavior,&logic_id)==HENKA_SUCCESS && logic_id==6U);
+    assert(henka_scene_document_save_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    const henka_dialogue_choice choices[]={{1U,"Finish",0U}};
+    const henka_dialogue_node nodes[]={{1U,"Guide","The task is complete.",choices,1U}};
+    const henka_dialogue_graph graph={42U,1U,nodes,1U};
+    assert(henka_dialogue_asset_save_file(&graph,root,"automatic.hdlg")==HENKA_SUCCESS);
+    write_owned(manifest,
+        "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=1\nplayer_eye_height=0.6\n"
+        "project_state_enabled=true\nruntime_scene.main.path=main.hscene\n"
+        "runtime_scene.main.project_state.3.5.1=900:901:1:bool:rw\nruntime_scene.main.project_state.3.5.2=900:901:2:bool:rw\n"
+        "runtime_scene.main.project_state.4.6.1=900:901:1:bool:r\nruntime_scene.main.project_state.4.6.2=900:901:2:bool:r\n"
+        "runtime_scene.main.project_state.4.6.3=900:901:3:bool:r\nruntime_scene.main.automatic_dialogue.owner=4\n"
+        "runtime_scene.main.automatic_dialogue.behavior=6\nruntime_scene.main.automatic_dialogue.graph=automatic.hdlg\n"
+        "runtime_scene.main.automatic_dialogue.threshold=2\nruntime_scene.main.automatic_dialogue.once_key=3\n"
+        "runtime_scene.main.automatic_dialogue.condition.1=true\nruntime_scene.main.automatic_dialogue.condition.2=true\n"
+        "runtime_scene.main.automatic_dialogue.dispatch_started=true\n");
+}
+
+/* Optional real standalone two-scene fixture. The same switch is also
+ * an authored exit, but its local route condition only becomes true on the
+ * third interaction, after the independent automatic threshold succeeds. */
+static void write_automatic_routed_project(const char* root)
+{
+    write_automatic_project(root);
+    char path[512];
+    (void)snprintf(path,sizeof(path),"%s/switch.lua",root);
+    replace_owned_manifest(path,
+        "function OnInteract() local a,ap=ProjectState.GetBool(1); local b,bp=ProjectState.GetBool(2); "
+        "if a and ap and b and bp then assert(State.SetBool(50,true)==0) "
+        "elseif a and ap then assert(ProjectState.SetBool(2,true)==0) "
+        "else assert(ProjectState.SetBool(1,true)==0) end end");
+    (void)snprintf(path,sizeof(path),"%s/return.lua",root);
+    write_owned(path,"function OnInteract() assert(State.SetBool(50,true)==0) end");
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_behavior behavior;
+    assert(henka_scene_document_get_behavior(document,3U,5U,&behavior)==HENKA_SUCCESS);
+    memcpy(behavior.asset_path,"return.lua",sizeof("return.lua"));
+    assert(henka_scene_document_set_behavior(document,3U,&behavior)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(document,root,"home.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    (void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    FILE* manifest=owned_file(path,"ab");
+    assert(manifest);
+    const char* routes=
+        "runtime_scene.home.path=home.hscene\nruntime_scene.home.player_mode=controller\n"
+        "runtime_scene.home.player_controller_id=1\nruntime_scene.home.player_eye_height=0.6\n"
+        "runtime_route.out.source=main\nruntime_route.out.destination=home\nruntime_route.out.exit_id=3\n"
+        "runtime_route.out.spawn_id=1\nruntime_route.out.condition_object=3\n"
+        "runtime_route.out.condition_behavior=5\nruntime_route.out.condition_key=50\nruntime_route.out.condition_bool=true\n"
+        "runtime_route.back.source=home\nruntime_route.back.destination=main\nruntime_route.back.exit_id=3\n"
+        "runtime_route.back.spawn_id=1\nruntime_route.back.condition_object=3\n"
+        "runtime_route.back.condition_behavior=5\nruntime_route.back.condition_key=50\nruntime_route.back.condition_bool=true\n";
+    assert(fwrite(routes,1U,strlen(routes),manifest)==strlen(routes) && fclose(manifest)==0);
+}
+
+static void test_automatic_player(void)
+{
+    char root[256];
+    (void)snprintf(root,sizeof(root),"native-auto-player-%llu",(unsigned long long)time(NULL));
+    write_automatic_project(root);
+    sandbox3d_project_player player={0};
+    henka_engine_config config={0};
+    config.application_name="Native automatic dialogue fixture";config.asset_base_path=".";
+    config.window_width=640;config.window_height=480;config.window_start_hidden=true;
+    henka_engine* engine=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&player.edit,&player.coordinator)==HENKA_SUCCESS);
+    henka_settings* manifest=NULL;sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_game_authoring_read_runtime_manifest(player.coordinator,&manifest)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,manifest,"main.hscene",&routes)==HENKA_SUCCESS);
+    henka_settings_destroy(manifest);
+    player.routes=routes;player.route_scene=&routes->scenes[routes->startup];
+    player.route_project_root=root;
+    assert(henka_script_state_store_create(&player.project_state)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
+        player.route_scene->project_grants,player.route_scene->project_grant_count)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_setup_dialogue(engine,&player)==HENKA_SUCCESS);
+    assert(player.dialogue.binding_count==1U && player.dialogue.bindings[0].automatic_only &&
+        !sandbox3d_project_player_has_dialogue(&player,4U));
+    assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_set_spawn_camera(engine,player.coordinator,1U)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(player.coordinator);
+    assert(henka_engine_set_scene(engine,play)==HENKA_SUCCESS);
+    engine->input.automation_input_owned=true;
+    fixture_event_frame(engine,&player,NULL);
+    assert(!player.dialogue.active && player.hint_target==3U);
+    fixture_event_frame(engine,&player,"key F down");
+    fixture_event_frame(engine,&player,"key F up");
+    assert(!player.dialogue.active);
+    henka_script_state_value value={0};bool present=false;
+    assert(henka_script_state_store_get(player.project_state,(henka_script_state_identity){900U,901U},1U,&value,&present)==HENKA_SUCCESS &&
+        present && value.type==HENKA_SCRIPT_STATE_VALUE_BOOL && value.as.boolean);
+    fixture_event_frame(engine,&player,"key F down");
+    assert(!player.dialogue.active);
+    fixture_event_frame(engine,&player,"key F up");
+    assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
+        player.dialogue.last_event.graph_id==42U && player.dialogue.last_target==4U &&
+        player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID);
+    assert(henka_script_state_store_get(player.project_state,(henka_script_state_identity){900U,901U},3U,&value,&present)==HENKA_SUCCESS &&
+        present && value.type==HENKA_SCRIPT_STATE_VALUE_BOOL && value.as.boolean);
+    assert(sandbox3d_game_authoring_read_live_state(player.coordinator,(henka_script_state_identity){4U,6U},100U,&value,&present)==HENKA_SUCCESS &&
+        present && value.type==HENKA_SCRIPT_STATE_VALUE_I32 && value.as.i32==1);
+    henka_camera camera_before,camera_after;assert(henka_scene_get_camera(play,&camera_before)==HENKA_SUCCESS);
+    fixture_event_frame(engine,&player,"key W down");
+    for(unsigned i=0U;i<15U;++i) fixture_event_frame(engine,&player,NULL);
+    assert(player.dialogue.active && henka_ui_is_visible(player.dialogue_ui) && henka_ui_get_draw_rect_count(player.dialogue_ui)>0U);
+    assert(henka_scene_get_camera(play,&camera_after)==HENKA_SUCCESS &&
+        fabsf(camera_after.position.z-camera_before.position.z)<0.01f);
+    fixture_event_frame(engine,&player,"key W up");
+    fixture_event_frame(engine,&player,"key ESCAPE down");
+    assert(!player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_CANCELLED &&
+        !henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
+    fixture_event_frame(engine,&player,"key ESCAPE up");
+    for(unsigned i=0U;i<15U;++i) fixture_event_frame(engine,&player,NULL);
+    assert(!player.dialogue.active && player.dialogue.last_event.revision==2U);
+    sandbox3d_project_player_release_dialogue(engine,&player);
+    assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(player.coordinator)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(player.coordinator);henka_scene_destroy(player.edit);
+    player.coordinator=NULL;player.edit=NULL;
+    /* Restored project scope survives a completely fresh coordinator and
+     * graph, not just a per-instance transient cursor latch. */
+    assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&player.edit,&player.coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
+        player.route_scene->project_grants,player.route_scene->project_grant_count)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_setup_dialogue(engine,&player)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_set_spawn_camera(engine,player.coordinator,1U)==HENKA_SUCCESS);
+    assert(henka_engine_set_scene(engine,sandbox3d_game_authoring_get_play_scene(player.coordinator))==HENKA_SUCCESS);
+    for(unsigned i=0U;i<15U;++i) fixture_event_frame(engine,&player,NULL);
+    assert(!player.dialogue.active && player.dialogue.bindings[0].delivered_revision==0U);
+    sandbox3d_project_player_release_dialogue(engine,&player);
+    assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(player.coordinator)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(player.coordinator);henka_scene_destroy(player.edit);
+    henka_script_state_store_destroy(player.project_state);sandbox3d_project_routes_destroy(routes);
+    henka_engine_destroy(engine);
+    static const char* files[]={"henka.project","main.hscene","switch.lua","logic.lua","automatic.hdlg"};
+    for(size_t i=0U;i<sizeof(files)/sizeof(files[0]);++i)
+    {
+        char path[512];(void)snprintf(path,sizeof(path),"%s/%s",root,files[i]);assert(remove(path)==0);
+    }
+#ifdef _WIN32
+    assert(_rmdir(root)==0);
+#else
+    assert(rmdir(root)==0);
+#endif
+    puts("Automatic dialogue physical F threshold, modal capture, cancel and fresh owner PASS");
+}
+
 int main(int argc,char** argv)
 {
     /* Also exercise the native hidden player check on an owner-supplied
      * project without loading editor UI or changing the project. */
     if (argc==3 && !strcmp(argv[1],"--check-project"))
         return sandbox3d_run_project(argv[2],true);
+    if(argc==3 && !strcmp(argv[1],"--retain-automatic-dialogue"))
+    { write_automatic_project(argv[2]);return 0; }
+    if(argc==3 && !strcmp(argv[1],"--retain-routed-automatic-dialogue"))
+    { write_automatic_routed_project(argv[2]);return 0; }
     assert(argc==1);
     test_progress_lock_and_paths();
+    test_automatic_player();
     assert(!sandbox3d_automation_input_is_owned());
     const size_t baseline=henka_memory_get_allocation_count();
     sandbox3d_project_player player={0};

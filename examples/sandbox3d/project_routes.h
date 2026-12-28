@@ -4,6 +4,7 @@
 #include <henka/persistence.h>
 #include <henka/scene_document.h>
 #include <henka/script_state.h>
+#include <henka/scene_behavior_runtime.h>
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
@@ -25,6 +26,10 @@ typedef struct sandbox3d_runtime_scene
     size_t project_grant_count;
     sandbox3d_project_hud_field* hud;
     size_t hud_count;
+    bool automatic_dialogue_declared;
+    char automatic_dialogue_graph[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    henka_automatic_dialogue_trigger automatic_dialogue;
+    uint32_t* automatic_dialogue_keys;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route

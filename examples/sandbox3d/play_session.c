@@ -1267,6 +1267,29 @@ henka_result sandbox3d_play_session_dispatch_dialogue(
     return result;
 }
 
+henka_result sandbox3d_play_session_try_automatic_dialogue(
+    sandbox3d_play_session* session,henka_scene_document_id target_id,
+    henka_scene_document_id actor_id,henka_dialogue* dialogue,uint64_t* delivered_revision,
+    const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event)
+{
+    if(!session || session->state!=SANDBOX3D_PLAY_SESSION_RUNNING || !session->behavior_runtime ||
+        !dialogue || !delivered_revision || !trigger || !out_event) return HENKA_ERROR_INVALID_STATE;
+    const size_t target=sandbox3d_play_session_find_snapshot(session,target_id);
+    const size_t actor=sandbox3d_play_session_find_snapshot(session,actor_id);
+    henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
+    if(target==SIZE_MAX || actor==SIZE_MAX || target==actor ||
+        !henka_scene_is_entity_valid(scene,session->snapshots[target].entity) ||
+        !henka_scene_is_entity_valid(scene,session->snapshots[actor].entity)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_scene_behavior_runtime_try_automatic_dialogue(session->behavior_runtime,
+        target_id,actor_id,dialogue,delivered_revision,session->frame_index,trigger,out_event);
+    if(result!=HENKA_SUCCESS)
+    {
+        session->state=SANDBOX3D_PLAY_SESSION_PAUSED_ERROR;
+        session->last_error=result;
+    }
+    return result;
+}
+
 henka_result sandbox3d_play_session_set_character_controller(
     sandbox3d_play_session* session,
     const sandbox3d_play_character_controller_config* config)

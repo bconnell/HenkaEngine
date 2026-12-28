@@ -4,7 +4,9 @@ Standalone project dialogue now offers an opt-in script callback on the
 authored interaction target. Existing `OnInteract(other_entity,event_type)`
 is not replaced, renumbered or triggered again by a choice. Start still
 opens the native dialogue; only successful native choice, end and cancel
-transitions invoke the new `OnDialogue(event)` lifecycle.
+transitions invoke the new `OnDialogue(event)` lifecycle for ordinary bindings.
+Explicit non-interactable automatic-only bindings can separately opt into
+STARTED callback dispatch within the same transaction.
 
 The callback is a state-only consequence boundary. It dispatches through the
 existing scene behavior runtime to the enabled behaviors attached to the
@@ -23,7 +25,7 @@ end
 
 | field | representation |
 |---|---|
-| `kind` | integer native event kind: 2 choice, 3 end, 4 cancel |
+| `kind` | integer native event kind: 1 automatic START (opt-in only), 2 choice, 3 end, 4 cancel |
 | `target_id` | exact authored Scene Document target ID, unsigned decimal string |
 | `actor_id` | exact authored actor ID, or string `"0"` for camera-only observation |
 | `graph_id` | exact native graph ID, unsigned decimal string |
@@ -46,9 +48,11 @@ without `OnDialogue` are deterministic no-ops; an explicitly declared HKS
 Each loaded binding retains one consumer receipt scoped to its native
 instance. The dialogue instance retains its exact latest transition receipt.
 The bridge claims only an exact, adjacent revision; stale, duplicate, skipped
-or edited events are rejected without invoking callbacks. START advances the
+or edited events are rejected without invoking callbacks. Ordinary START advances the
 receipt without invoking scripting, so reentry cannot replay a previous
-choice. A claimed callback is never automatically retried, including when a
+choice. Explicit automatic START instead admits its host-only persistent
+once claim inside the existing dual-State transaction, optionally dispatching
+STARTED when authored. No new grant or state domain is created. A claimed callback is never automatically retried, including when a
 consequence fails.
 
 The existing typed Play State store is the sole persistent state authority.

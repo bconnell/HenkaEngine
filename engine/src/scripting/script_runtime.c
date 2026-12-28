@@ -906,11 +906,25 @@ henka_result henka_script_behavior_runtime_dispatch_signal_for_entity(
         frame_index,event_id,source_entity,other_entity,event_type,NULL,out_report);
 }
 
+bool henka_script_behavior_runtime_has_started_lua(const henka_script_behavior_runtime* runtime,
+    henka_script_state_identity identity)
+{
+    if(!runtime) return false;
+    for(size_t i=0U;i<HENKA_SCRIPT_RUNTIME_MAX_BEHAVIORS;++i)
+    {
+        const henka_script_behavior_slot* slot=&runtime->slots[i];
+        if(slot->occupied && slot->entity_id==identity.entity_id && slot->behavior_id==identity.behavior_id &&
+            slot->enabled && slot->language==HENKA_SCRIPT_LANGUAGE_LUA && slot->state==HENKA_SCRIPT_BEHAVIOR_STARTED)
+            return true;
+    }
+    return false;
+}
+
 henka_result henka_script_behavior_runtime_dispatch_dialogue_for_entity(
     henka_script_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
     const henka_dialogue_event* event,uint64_t frame_index,henka_script_behavior_batch_report* out_report)
 {
-    if (!event || (event->kind!=HENKA_DIALOGUE_EVENT_CHOICE &&
+    if (!event || (event->kind!=HENKA_DIALOGUE_EVENT_STARTED && event->kind!=HENKA_DIALOGUE_EVENT_CHOICE &&
         event->kind!=HENKA_DIALOGUE_EVENT_ENDED && event->kind!=HENKA_DIALOGUE_EVENT_CANCELLED))
         return HENKA_ERROR_INVALID_ARGUMENT;
     return henka_script_behavior_runtime_dispatch_signal_internal(runtime,target_id,

@@ -8,6 +8,7 @@
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
+#include <henka/scene_behavior_runtime.h>
 #include <henka/math.h>
 #include <henka/assets.h>
 #include <henka/audio.h>
@@ -152,6 +153,11 @@ henka_result sandbox3d_play_session_dispatch_dialogue(
     sandbox3d_play_session* session,henka_scene_document_id target_id,
     henka_scene_document_id actor_id,const henka_dialogue* dialogue,
     const henka_dialogue_event* event,uint64_t* delivered_revision);
+
+henka_result sandbox3d_play_session_try_automatic_dialogue(
+    sandbox3d_play_session* session,henka_scene_document_id target_id,
+    henka_scene_document_id actor_id,henka_dialogue* dialogue,uint64_t* delivered_revision,
+    const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event);
 
 /* Installs or replaces one bounded runtime controller override while stopped.
  * The document ID must resolve to a live bridge binding. When no override is

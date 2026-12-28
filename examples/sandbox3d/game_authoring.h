@@ -508,10 +508,19 @@ typedef struct sandbox3d_game_dialogue_binding
     henka_scene_document_id document_id;
     henka_dialogue* dialogue;
     uint64_t delivered_revision;
+    bool automatic_only;
 } sandbox3d_game_dialogue_binding;
 henka_result sandbox3d_game_authoring_load_dialogue_bindings(
     const sandbox3d_game_authoring* authoring,
     sandbox3d_game_dialogue_binding** out_bindings,size_t* out_count);
+/* Append one already-authorized non-interactable automatic-only target
+ * using the same graph creation authority as ordinary bindings. */
+henka_result sandbox3d_game_authoring_append_automatic_dialogue(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id target_id,const char* graph_path,
+    sandbox3d_game_dialogue_binding** bindings,size_t* count);
+henka_result sandbox3d_game_authoring_try_automatic_dialogue(
+    sandbox3d_game_authoring* authoring,sandbox3d_game_dialogue_binding* binding,
+    henka_scene_document_id actor_id,const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event);
 /* Editor Play captures the effective staged startup-scene namespace before
  * starting. Playing another scene yields no bindings; no manifest is written. */
 henka_result sandbox3d_game_authoring_load_dialogue_bindings_preview(

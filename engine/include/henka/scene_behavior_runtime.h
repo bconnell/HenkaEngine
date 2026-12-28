@@ -65,6 +65,25 @@ henka_result henka_scene_behavior_runtime_dispatch_dialogue(
     uint64_t* delivered_revision,uint64_t frame_index,
     henka_script_behavior_batch_report* out_report);
 
+/* Explicit host-owned, once-only automatic START. Keys are requester-local
+ * bool grant keys of the exact authored owner. The claim key must be a
+ * read-only grant and must not alias any condition. No modal is opened when
+ * the threshold is unmet; an eligible start and dual-store commit are one
+ * transaction. A failed claimed callback faults the owning Play session. */
+typedef struct henka_automatic_dialogue_trigger
+{
+    henka_script_state_identity requester;
+    const uint32_t* condition_keys;
+    size_t condition_count,threshold;
+    uint32_t once_key;
+    bool dispatch_started;
+} henka_automatic_dialogue_trigger;
+
+henka_result henka_scene_behavior_runtime_try_automatic_dialogue(
+    henka_scene_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    henka_dialogue* dialogue,uint64_t* delivered_revision,uint64_t frame_index,
+    const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event);
+
 /* Builds a replacement backend from the persisted behavior source and
  * rebinds the matching generation-checked slot only after the candidate is
  * valid. The current callback and asset remain active on every failure path. */
