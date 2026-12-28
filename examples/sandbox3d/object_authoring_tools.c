@@ -7735,6 +7735,23 @@ static henka_result sandbox3d_authoring_gizmo_world_transform(
     return HENKA_SUCCESS;
 }
 
+bool sandbox3d_authoring_transform_winding_normal(
+    henka_transform transform, henka_vec3 normal, henka_vec3* out_normal)
+{
+    if (out_normal == NULL) return false;
+    const double x = (double)normal.x * transform.scale.y * transform.scale.z;
+    const double y = (double)normal.y * transform.scale.z * transform.scale.x;
+    const double z = (double)normal.z * transform.scale.x * transform.scale.y;
+    const double length = hypot(hypot(x, y), z);
+    if (!isfinite(length) || length <= 0.0)
+    {
+        return false;
+    }
+    *out_normal = henka_quat_rotate_vec3(transform.rotation,
+        (henka_vec3){(float)(x / length), (float)(y / length), (float)(z / length)});
+    return sandbox3d_authoring_finite_vec3(*out_normal);
+}
+
 henka_result sandbox3d_authoring_object_get_component_gizmo_frame(
     const sandbox3d_authoring_object* object,
     sandbox3d_authoring_pivot_mode pivot_mode,
@@ -7745,7 +7762,7 @@ henka_result sandbox3d_authoring_object_get_component_gizmo_frame(
     henka_transform world;
     uint32_t* vertices = NULL;
     size_t count = 0U;
-    henka_vec3 pivot;
+    henka_vec3 pivot = {0};
     henka_result result = sandbox3d_authoring_gizmo_world_transform(object, &world);
     if (result != HENKA_SUCCESS || !out_world_pivot || !out_world_basis ||
         orientation_mode < SANDBOX3D_AUTHORING_ORIENTATION_WORLD ||
@@ -7770,8 +7787,8 @@ henka_result sandbox3d_authoring_object_get_component_gizmo_frame(
         result = sandbox3d_authoring_get_orientation_axis(object,
             (henka_vec3){0,0,1}, SANDBOX3D_AUTHORING_ORIENTATION_NORMAL, &normal);
         if (result != HENKA_SUCCESS) return result;
-        normal = henka_vec3_normalize(henka_quat_rotate_vec3(world.rotation,
-            (henka_vec3){normal.x/world.scale.x, normal.y/world.scale.y, normal.z/world.scale.z}));
+        if (!sandbox3d_authoring_transform_winding_normal(world, normal, &normal))
+            return HENKA_ERROR_NUMERIC_RANGE;
         const float cosine = fmaxf(-1.0f, fminf(1.0f, normal.z));
         if (cosine < -0.999999f)
             *out_world_basis = henka_quat_from_axis_angle((henka_vec3){1,0,0}, HENKA_PI);
@@ -7814,7 +7831,7 @@ henka_result sandbox3d_authoring_object_preview_component_gizmo(
     henka_authoring_mesh* candidate = NULL;
     uint32_t* vertices = NULL;
     size_t count = 0U;
-    henka_vec3 pivot;
+    henka_vec3 pivot = {0};
     henka_result result = sandbox3d_authoring_gizmo_world_transform(object, &world);
     if (result != HENKA_SUCCESS || !sandbox3d_authoring_finite_vec3(basis_translation) ||
         !sandbox3d_authoring_finite_vec3(basis_scale) ||

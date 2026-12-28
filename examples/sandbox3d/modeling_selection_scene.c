@@ -78,18 +78,8 @@ static bool sandbox3d_modeling_selection_face_sample(
     {
         return false;
     }
-    {
-        const double x = (double)normal.x * transform.scale.y * transform.scale.z;
-        const double y = (double)normal.y * transform.scale.z * transform.scale.x;
-        const double z = (double)normal.z * transform.scale.x * transform.scale.y;
-        const double length = hypot(hypot(x, y), z);
-        if (!isfinite(length) || length <= 0.0)
-        {
-            return false;
-        }
-        normal = henka_quat_rotate_vec3(transform.rotation,
-            (henka_vec3){(float)(x / length), (float)(y / length), (float)(z / length)});
-    }
+    if (!sandbox3d_authoring_transform_winding_normal(transform, normal, &normal))
+        return false;
     *out_center = center;
     *out_front_facing = henka_vec3_dot(
         normal,

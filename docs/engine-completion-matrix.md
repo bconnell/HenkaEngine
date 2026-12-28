@@ -588,3 +588,10 @@ from the aisle. Windows tests exercise opening the project, interaction range,
 isolated Play, selection and face history. Exterior, aisle, checkout and edit
 captures require independent review. The fixture has no purchase logic,
 cashier behavior, player route or standalone package acceptance yet.
+
+Debug and Release in 52191392678 both stopped at MSVC C4701 for the
+component pivot. Both pivot locals now start initialized, and failure paths
+still reject invalid selections. A separate regression showed the Normal
+handle pointing against reflected face winding. The selection and gizmo paths
+now share the cofactor transform. Positive, single and double reflection
+cases passed the focused sanitizer test. Windows revalidation remains open.

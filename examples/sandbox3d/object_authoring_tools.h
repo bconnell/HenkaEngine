@@ -654,9 +654,10 @@ henka_result sandbox3d_authoring_object_rotate_selected_components(
     float radians,
     sandbox3d_authoring_pivot_mode pivot_mode,
     sandbox3d_authoring_orientation_mode orientation_mode);
-/* Applies the same validated component transform to an already-cloned
- * candidate mesh. Modeling operators use this candidate-only boundary so
- * preview and cancel never publish through the immediate mutation API. */
+/* Transform polygon winding consistently across mirrored selection and gizmos. */
+bool sandbox3d_authoring_transform_winding_normal(
+    henka_transform transform, henka_vec3 normal, henka_vec3* out_normal);
+
 /* Viewport gizmos use one explicit orthonormal world basis for drawing and
  * transforming selected components. The returned pivot is in world space.
  * Individual face origins display the median handle; each disconnected
@@ -674,6 +675,9 @@ henka_result sandbox3d_authoring_object_preview_component_gizmo(
     henka_vec3 basis_translation,
     henka_quat basis_rotation,
     henka_vec3 basis_scale);
+/* Applies the same validated component transform to an already-cloned
+ * candidate mesh. Modeling operators use this candidate-only boundary so
+ * preview and cancel never publish through the immediate mutation API. */
 henka_result sandbox3d_authoring_object_apply_component_transform_candidate(
     const sandbox3d_authoring_object* object,
     henka_authoring_mesh* candidate,

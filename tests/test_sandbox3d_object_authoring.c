@@ -12882,6 +12882,22 @@ static void henka_test_sandbox3d_component_gizmo_transaction(void)
         sandbox3d_authoring_object_get_display_mesh(object),vertex)->position.x,before.z*2.0f,0.0001f);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object)==face);
+    /* The handle must follow transformed triangle winding, even when the
+     * reflection is along a tangent and leaves the local normal unchanged. */
+    henka_vec3 local_normal;
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_face_normal(
+        sandbox3d_authoring_object_get_mesh(object),face,&local_normal)==HENKA_SUCCESS);
+    for (int reflection=0;reflection<3;++reflection)
+    {
+        world.scale.x=reflection>0?-2.0f:2.0f;
+        world.scale.z=reflection>1?-4.0f:4.0f;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene,entity,world)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_component_gizmo_frame(object,
+            SANDBOX3D_AUTHORING_PIVOT_ACTIVE,SANDBOX3D_AUTHORING_ORIENTATION_NORMAL,
+            &pivot,&basis)==HENKA_SUCCESS);
+        const henka_vec3 axis=henka_quat_rotate_vec3(basis,(henka_vec3){0,0,1});
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(axis.y,reflection==1?-local_normal.y:local_normal.y,0.0001f);
+    }
     sandbox3d_authoring_object_destroy(object);
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);
