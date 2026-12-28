@@ -153,6 +153,17 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 dab.direction=henka_vec3_scale(dab.direction,radius);
             if (stroke->viewport)
             {
+                /* Component hotkeys leave their gizmo selected. A viewport
+                 * brush must acquire Select before advertising a live drag. */
+                if (state->transform_session.active || state->gizmo.drag.dragging ||
+                    state->modeling_selection.active || state->native_skin_stroke_active ||
+                    state->workspace.active_utility == SANDBOX3D_UTILITY_TERRAIN ||
+                    sandbox3d_rig_viewport_active(state) || sandbox3d_skin_viewport_active(state))
+                {
+                    sandbox3d_set_status(state,true,"Finish the active tool before starting a sculpt stroke.");
+                    return;
+                }
+                sandbox3d_set_viewport_tool_mode(state,SANDBOX3D_VIEWPORT_TOOL_SELECT,false);
                 sandbox3d_sculpt_finish(stroke);
                 stroke->admitted = henka_authoring_mesh_sculpt_capacity(sandbox3d_authoring_object_get_mesh(object));
                 stroke->owner=sandbox3d_authoring_object_get_entity(object);
@@ -161,11 +172,12 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 stroke->armed=true;
                 stroke->active=false;
                 if (state->observe_modeling)
-                    printf("MODEL_SCULPT %llu armed owner=%u revision=%llu brush=%s radius=%.6g strength=%.6g preserve=%d capacity=%zu\n",
+                    printf("MODEL_SCULPT %llu armed owner=%u revision=%llu brush=%s radius=%.6g strength=%.6g preserve=%d capacity=%zu select=%d\n",
                         (unsigned long long)henka_engine_get_frame_index(state->engine),(unsigned)stroke->owner,
                         (unsigned long long)stroke->revision,brushes[k].id,(double)dab.radius,(double)dab.strength,
-                        (int)dab.preserve_features,stroke->admitted);
-                sandbox3d_set_status(state,false,"Select tool: drag for live preview. Release, then Apply or Cancel.");
+                        (int)dab.preserve_features,stroke->admitted,
+                        (int)(state->viewport_tool==SANDBOX3D_VIEWPORT_TOOL_SELECT));
+                sandbox3d_set_status(state,false,"Drag on the mesh to preview. Release, then apply or cancel.");
                 return;
             }
             henka_authoring_sculpt_report report;

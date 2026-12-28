@@ -51923,6 +51923,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
         }
         if (state->sculpt_capture.armed && (cancel || !state->ui || !henka_ui_is_visible(state->ui) ||
+            state->viewport_tool != SANDBOX3D_VIEWPORT_TOOL_SELECT ||
             henka_engine_is_mouse_captured(engine) ||
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
             state->scene_path_editor.delete_confirmation_active))

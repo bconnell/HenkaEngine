@@ -1144,3 +1144,28 @@ and dark shadow coverage. Alternating loaded cloud software-render samples
 observed the same frame count with 1.7–3.1% CPU-time differences; physical
 GPU cost is unverified. This is a scoped spotlight quality improvement,
 not a claim of complete all-light renderer conformance.
+
+### Viewport sculpt after component scaling
+
+PR 241 at 80e3b989576390646fe61f3840b87aa445873966, tree
+270e457db897899c3e310d1ff4d44a839da0f669, includes the scene registry,
+authored collider policy and player travel changes. Windows run 52233029152
+passed sanitizer, Release, all 225 Debug cases and packaged project playback.
+Visible selected face retopology and refinement passed before the sculpt
+press failed at frame 9864. The source and preview digests remained equal.
+
+The component hotkey path keeps Scale selected. The viewport brush armed
+without activating Select, so the existing input gate refused the press.
+An isolated panel test reproduced that transition. After routing through
+the tool setter, the panel test passed from Move, Rotate, Scale and Select.
+The harness simulated UI events and the tool setter. Strict GCC syntax
+passed with declaration shims for SDL in the test translation unit.
+The Windows interaction test now requires Select at arm time as well as
+the original preview, movement, stationary, release and history checks.
+
+The four editor captures in artifact 18025058649 show an exterior, an aisle,
+a checkout and a selected planter during editing. The layout reads as a
+store blockout. Sparse merchandise, plain surfaces and a missing forecourt
+service area remain visible. These images do not establish realism or
+acceptance of a private game. Recheck visible sculpt and subsequent gates
+on the revised source before integration.

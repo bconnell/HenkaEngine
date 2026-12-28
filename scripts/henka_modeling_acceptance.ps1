@@ -292,6 +292,7 @@ $armCursor = (Get-Item -LiteralPath $stdoutPath).Length
 $null = Invoke-ModelControl sculpt_inflate
 $armed = Wait-ModelAck $armCursor '(?m)^MODEL_SCULPT \d+ armed owner=\d+ revision=\d+ brush=sculpt_inflate [^\r\n]+' 'sculpt viewport arm'
 Write-Host $armed.Value
+if ($armed.Value -notmatch ' select=1$') { throw "Viewport sculpt did not acquire Select after Scale." }
 $sx = Format-HenkaAutomationFloat -Value $initialPickX
 $sy = Format-HenkaAutomationFloat -Value $initialPickY
 $ex = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.025)
