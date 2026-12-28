@@ -618,6 +618,11 @@ henka_result henka_platform_set_cursor(struct henka_platform* platform, henka_cu
 char* henka_platform_get_base_path_copy(void);
 henka_result henka_platform_create_directory_tree(const char* path);
 
+/* Graphical gameplay ray refinement of the shared evaluated mesh. No hit
+ * is successful with out_hit false; mapping/geometry errors fail closed. */
+henka_result henka_opengl_scene_interaction_mesh_hit(
+    const henka_scene_entity_record* entity, henka_vec3 camera_position,
+    henka_ray ray, float maximum_distance, bool* out_hit, float* out_distance);
 henka_result henka_renderer_create(struct henka_platform* platform, bool enable_vsync, struct henka_renderer** out_renderer);
 void henka_renderer_destroy(struct henka_renderer* renderer);
 henka_result henka_renderer_begin_frame(struct henka_renderer* renderer);

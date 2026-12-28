@@ -51,13 +51,14 @@ filesystems that do not support existing hard-link publication.
 
 There is no automatic host save, restart menu, authored-project manifest
 identity, campaign-wide script API, transition request or automatic scene
-loading in these functions. The standalone player still needs explicit
-host integration to capture committed State, select a project identity/slot
-and load before OnStart. Render-only check mode must remain write-free.
+loading in these functions. The separate [standalone player integration](project-player-progress.md)
+uses explicit opt-in, loads before OnStart, and saves on intentional Escape
+after successful Stop. Render-only check mode remains write-free.
 
 Document object and behavior IDs are only scene-local. Two scenes may have
 identical pairs and different State; a checkpoint can never reinterpret one
-as the other. A later cross-scene progression system must explicitly define
+as the other. The independent [HCP2 multi-scene checkpoint core](script-state-multi-scene-progress.md)
+retains isolated scene snapshots; its future standalone transition host must explicitly define
 scene identity and validated shared campaign consequences or transition
 conditions, while preserving the authoritative typed store. It must not
 silently merge IDs, add a second mutable campaign flag database or write

@@ -42,6 +42,8 @@ add_executable(henka_sandbox3d
     scene_name_editor.c
     scene_path_editor.c
     project_scene_catalog.c
+    project_progress.c
+    project_routes.c
     mcp_server.c
     audio_runtime.c
     script_editor_model.c
@@ -54,6 +56,7 @@ add_executable(henka_sandbox3d
 # supplies the platform entry point while keeping CLI/pipe-based automation.
 if(WIN32)
     set_target_properties(henka_sandbox3d PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_libraries(henka_sandbox3d PRIVATE shell32)
 endif()
 
 target_link_libraries(henka_sandbox3d

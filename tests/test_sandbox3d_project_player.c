@@ -102,6 +102,69 @@ static void replace_owned_manifest(const char* path,const char* text)
     assert(file && fwrite(text,1U,strlen(text),file)==strlen(text) && fclose(file)==0);
 }
 
+/* Explicit progress ownership is checked without touching an OS user's
+ * real preference directory. The production resolver is tested separately. */
+static void test_progress_lock_and_paths(void)
+{
+    char base[256], project[280], pref[280], nested[300], slot_path[340];
+    for (unsigned i=0U;;++i)
+    {
+        (void)snprintf(base,sizeof(base),"progress-lock-%llu-%u",(unsigned long long)time(NULL),i);
+#ifdef _WIN32
+        const int made=_mkdir(base);
+#else
+        const int made=mkdir(base,0700);
+#endif
+        if (made==0) break;
+        assert(errno==EEXIST && i<1000U);
+    }
+    (void)snprintf(project,sizeof(project),"%s/project",base);
+    (void)snprintf(pref,sizeof(pref),"%s/pref",base);
+    (void)snprintf(nested,sizeof(nested),"%s/missing/path",project);
+#ifdef _WIN32
+    assert(_mkdir(project)==0 && _mkdir(pref)==0);
+#else
+    assert(mkdir(project,0700)==0 && mkdir(pref,0700)==0);
+#endif
+    assert(sandbox3d_project_progress_validate_options("shop-project","chapter")==HENKA_SUCCESS);
+    assert(sandbox3d_project_progress_validate_options("Shop-project","chapter")!=HENKA_SUCCESS);
+    assert(sandbox3d_project_progress_validate_options("shop-project","../chapter")!=HENKA_SUCCESS);
+    assert(sandbox3d_project_progress_validate_disjoint(project,nested,true)!=HENKA_SUCCESS);
+    assert(sandbox3d_project_progress_validate_disjoint(project,base,false)!=HENKA_SUCCESS);
+    assert(sandbox3d_project_progress_validate_disjoint(project,pref,false)==HENKA_SUCCESS);
+    sandbox3d_project_progress_lock *first=NULL,*second=NULL;
+    assert(sandbox3d_project_progress_lock_acquire(project,pref,"chapter",&first)==HENKA_SUCCESS && first);
+    assert(sandbox3d_project_progress_lock_acquire(project,pref,"chapter",&second)!=HENKA_SUCCESS && !second);
+    sandbox3d_project_progress_lock_release(first);
+    assert(sandbox3d_project_progress_lock_acquire(project,pref,"chapter",&second)==HENKA_SUCCESS && second);
+    sandbox3d_project_progress_lock_release(second);
+    (void)snprintf(slot_path,sizeof(slot_path),"%s/saves/chapter.save.lock",pref);
+    FILE* lock=owned_file(slot_path,"rb");
+    assert(lock && fgetc(lock)==EOF && !ferror(lock) && fclose(lock)==0);
+    /* A foreign file occupying the reserved name is neither truncated nor
+     * removed by a failed lock acquisition. */
+    lock=owned_file(slot_path,"wb");
+    assert(lock && fputs("foreign",lock)>=0 && fclose(lock)==0);
+    second=NULL;
+    assert(sandbox3d_project_progress_lock_acquire(project,pref,"chapter",&second)!=HENKA_SUCCESS && !second);
+    char sentinel[8]={0};
+    lock=owned_file(slot_path,"rb");
+    assert(lock && fread(sentinel,1U,7U,lock)==7U && fclose(lock)==0 && !strcmp(sentinel,"foreign"));
+    assert(remove(slot_path)==0);
+    (void)snprintf(slot_path,sizeof(slot_path),"%s/saves",pref);
+#ifdef _WIN32
+    assert(_rmdir(slot_path)==0 && _rmdir(pref)==0 && _rmdir(project)==0 && _rmdir(base)==0);
+#else
+    const char* alias_name="alias";
+    char alias[300];
+    (void)snprintf(alias,sizeof(alias),"%s/%s",base,alias_name);
+    assert(symlink("project",alias)==0);
+    assert(sandbox3d_project_progress_validate_disjoint(project,alias,false)!=HENKA_SUCCESS);
+    assert(remove(alias)==0);
+    assert(rmdir(slot_path)==0 && rmdir(pref)==0 && rmdir(project)==0 && rmdir(base)==0);
+#endif
+}
+
 static void test_saved_controller_player(bool with_dialogue)
 {
     char root[256],manifest[320],scene_path[320],script_path[320],state_path[320],dialogue_path[320],text[512];
@@ -122,6 +185,7 @@ static void test_saved_controller_player(bool with_dialogue)
     (void)snprintf(state_path,sizeof(state_path),"%s/main.hscene.hstate",root);
     (void)snprintf(dialogue_path,sizeof(dialogue_path),"%s/checkout.hdlg",root);
     write_owned(script_path,"function OnInteract(other_entity, event_type) State.SetI32(201, other_entity) local n,p=State.GetI32(202) if not p then n=0 end State.SetI32(202,n+1) end\n"
+        "function OnStart() local n,p=State.GetI32(205) if not p then n=0 end assert(State.SetI32(205,n+1)==0) end\n"
         "function OnDialogue(e) assert(e.graph_id=='18446744073709551615' and e.target_id=='4' and e.actor_id=='1') local n,p=State.GetI32(203) if not p then n=0 end assert(State.SetI32(203,n+1)==0) State.SetI32(204,e.kind) end\n");
     henka_scene_document* doc=NULL;
     assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
@@ -191,7 +255,7 @@ static void test_saved_controller_player(bool with_dialogue)
     write_owned(manifest,text);
     const size_t capacity=128U*1024U;
     unsigned char* original=malloc(capacity),*observed=malloc(capacity);
-    unsigned char manifest_before[512],script_before[512],dialogue_before[8192];
+    unsigned char manifest_before[512],script_before[1024],dialogue_before[8192];
     assert(original && observed);
     const size_t scene_size=read_exact(scene_path,original,capacity);
     const size_t manifest_size=read_exact(manifest,manifest_before,sizeof(manifest_before));
@@ -235,7 +299,7 @@ static void test_saved_controller_player(bool with_dialogue)
         replace_owned_manifest(manifest,text);
     }
     assert(sandbox3d_project_player_setup_dialogue(engine,&player)==HENKA_SUCCESS);
-    assert(player.dialogue_binding_count==(with_dialogue?1U:0U));
+    assert(player.dialogue.binding_count==(with_dialogue?1U:0U));
     assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);
     henka_scene* play=sandbox3d_game_authoring_get_play_scene(player.coordinator);
     assert(henka_engine_set_scene(engine,play)==HENKA_SUCCESS);
@@ -277,8 +341,8 @@ static void test_saved_controller_player(bool with_dialogue)
     assert(henka_input_automation_apply_event(&engine->input,"key F up"));
     if (with_dialogue)
     {
-        assert(player.active_dialogue && player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
-            player.last_dialogue_event.graph_id==UINT64_MAX && player.last_dialogue_target==ids[3]);
+        assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
+            player.dialogue.last_event.graph_id==UINT64_MAX && player.dialogue.last_target==ids[3]);
         henka_camera before_modal;
         assert(henka_scene_get_camera(play,&before_modal)==HENKA_SUCCESS);
         fixture_event_frame(engine,&player,"key W down");
@@ -291,40 +355,40 @@ static void test_saved_controller_player(bool with_dialogue)
         assert(fabsf(camera.position.x-before_modal.position.x)<0.01f &&
             fabsf(camera.position.z-before_modal.position.z)<0.01f &&
             fabsf(camera.yaw_radians-before_modal.yaw_radians)<0.001f);
-        assert(player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_STARTED && player.last_dialogue_event.revision==1U);
+        assert(player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED && player.dialogue.last_event.revision==1U);
         fixture_event_frame(engine,&player,"key W up");
         fixture_event_frame(engine,&player,"button right up 400 0");
         fixture_event_frame(engine,&player,"key DOWN down");
         fixture_event_frame(engine,&player,"key DOWN up");
         fixture_event_frame(engine,&player,"key ENTER down");
-        assert(player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_CHOICE &&
-            player.last_dialogue_event.choice_id==71U && player.last_dialogue_event.to_node==20U);
+        assert(player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_CHOICE &&
+            player.dialogue.last_event.choice_id==71U && player.dialogue.last_event.to_node==20U);
         fixture_event_frame(engine,&player,"key ENTER up");
-        assert(player.dialogue_presentation_error_reported && player.active_dialogue);
+        assert(player.dialogue_presentation_error_reported && player.dialogue.active);
         fixture_event_frame(engine,&player,"key W down");
         fixture_event_frame(engine,&player,"key F down");
         fixture_event_frame(engine,&player,"key F up");
-        assert(player.active_dialogue && player.last_dialogue_event.choice_id==71U);
+        assert(player.dialogue.active && player.dialogue.last_event.choice_id==71U);
         fixture_event_frame(engine,&player,"key ESCAPE down");
         /* The engine polls Escape after the app update; the modal owns and consumes it. */
         assert(!henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
-        assert(!player.active_dialogue && player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_CANCELLED);
+        assert(!player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_CANCELLED);
         assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS &&
             fabsf(camera.position.x-before_modal.position.x)<0.01f &&
             fabsf(camera.position.z-before_modal.position.z)<0.01f);
         fixture_event_frame(engine,&player,"key ESCAPE up");
         fixture_event_frame(engine,&player,"key W up");
         fixture_event_frame(engine,&player,"key F down");
-        assert(player.active_dialogue && player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
-            player.last_dialogue_event.revision==4U);
+        assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
+            player.dialogue.last_event.revision==4U);
         fixture_event_frame(engine,&player,"key F up");
         fixture_event_frame(engine,&player,"key DOWN down");
         fixture_event_frame(engine,&player,"key DOWN up");
         fixture_event_frame(engine,&player,"key DOWN down");
         fixture_event_frame(engine,&player,"key DOWN up");
         fixture_event_frame(engine,&player,"key ENTER down");
-        assert(!player.active_dialogue && player.last_dialogue_event.kind==HENKA_DIALOGUE_EVENT_ENDED &&
-            player.last_dialogue_event.choice_id==42U && player.last_dialogue_event.revision==5U);
+        assert(!player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_ENDED &&
+            player.dialogue.last_event.choice_id==42U && player.dialogue.last_event.revision==5U);
         fixture_event_frame(engine,&player,"key ENTER up");
         assert(read_exact(dialogue_path,observed,capacity)==dialogue_size && memcmp(dialogue_before,observed,dialogue_size)==0);
     }
@@ -334,6 +398,65 @@ static void test_saved_controller_player(bool with_dialogue)
     assert(read_exact(scene_path,observed,capacity)==scene_size && memcmp(original,observed,scene_size)==0);
     assert(read_exact(manifest,observed,capacity)==manifest_size && memcmp(manifest_before,observed,manifest_size)==0);
     assert(read_exact(script_path,observed,capacity)==script_size && memcmp(script_before,observed,script_size)==0);
+    if (with_dialogue)
+    {
+        char pref[300],save_path[400],lock_path[400],save_dir[400];
+        (void)snprintf(pref,sizeof(pref),"%s-progress-user",root);
+#ifdef _WIN32
+        assert(_mkdir(pref)==0);
+#else
+        assert(mkdir(pref,0700)==0);
+#endif
+        sandbox3d_project_progress_lock* lock=NULL;
+        assert(sandbox3d_project_progress_lock_acquire(root,pref,"chapter",&lock)==HENKA_SUCCESS);
+        char canonical[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+        assert(sandbox3d_project_progress_canonical_scene(root,sandbox3d_game_authoring_get_relative_path(player.coordinator),canonical)==HENKA_SUCCESS);
+        assert(!strcmp(canonical,"main.hscene"));
+        const char* io_root=sandbox3d_project_progress_lock_get_io_root(lock);
+        assert(sandbox3d_game_authoring_save_restart_checkpoint(player.coordinator,io_root,"chapter","native-test",canonical)==HENKA_SUCCESS);
+        /* A fresh coordinator and genuine Lua OnStart read the retained State.
+         * The old coordinator remains intact for the existing editor checks. */
+        henka_scene* reopened_scene=NULL;
+        sandbox3d_game_authoring* reopened=NULL;
+        assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&reopened_scene,&reopened)==HENKA_SUCCESS);
+        bool restored=false;
+        assert(sandbox3d_game_authoring_load_restart_checkpoint(reopened,io_root,"chapter","wrong-testx",canonical,&restored)!=HENKA_SUCCESS && !restored);
+        assert(sandbox3d_game_authoring_load_restart_checkpoint(reopened,io_root,"chapter","native-test",canonical,&restored)==HENKA_SUCCESS && restored);
+        henka_script_state_value restored_value={0};
+        assert(sandbox3d_game_authoring_get_script_state_value(reopened,(henka_script_state_identity){ids[3],behavior},203U,&restored_value,&restored)==HENKA_SUCCESS &&
+            restored && restored_value.as.i32==3);
+        assert(sandbox3d_game_authoring_get_script_state_value(reopened,(henka_script_state_identity){ids[3],behavior},205U,&restored_value,&restored)==HENKA_SUCCESS &&
+            restored && restored_value.as.i32==1);
+        assert(sandbox3d_game_authoring_save_restart_checkpoint(reopened,io_root,"chapter","native-test",canonical)!=HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_start_play(reopened)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_save_restart_checkpoint(reopened,io_root,"chapter","native-test",canonical)!=HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_stop_play(reopened)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_save_restart_checkpoint(reopened,io_root,"chapter","native-test",canonical)==HENKA_SUCCESS);
+        henka_script_state_store* witness=NULL;
+        assert(henka_script_state_store_create(&witness)==HENKA_SUCCESS);
+        assert(henka_script_state_checkpoint_load(witness,io_root,"chapter","native-test",canonical,&restored)==HENKA_SUCCESS && restored);
+        assert(henka_script_state_store_get(witness,(henka_script_state_identity){ids[3],behavior},205U,&restored_value,&restored)==HENKA_SUCCESS &&
+            restored && restored_value.as.i32==2);
+        henka_script_state_store_destroy(witness);
+        sandbox3d_game_authoring_destroy(reopened);
+        henka_scene_destroy(reopened_scene);
+        sandbox3d_project_progress_lock_release(lock);
+        (void)snprintf(save_path,sizeof(save_path),"%s/saves/chapter.save",pref);
+        (void)snprintf(lock_path,sizeof(lock_path),"%s/saves/chapter.save.lock",pref);
+        (void)snprintf(save_dir,sizeof(save_dir),"%s/saves",pref);
+        assert(remove(save_path)==0 && remove(lock_path)==0);
+#ifdef _WIN32
+        assert(_rmdir(save_dir)==0 && _rmdir(pref)==0);
+#else
+        assert(rmdir(save_dir)==0 && rmdir(pref)==0);
+#endif
+        assert(!owned_file(state_path,"rb")); /* no authored .hstate */
+        assert(read_exact(scene_path,observed,capacity)==scene_size && memcmp(original,observed,scene_size)==0);
+        assert(read_exact(manifest,observed,capacity)==manifest_size && memcmp(manifest_before,observed,manifest_size)==0);
+        assert(read_exact(script_path,observed,capacity)==script_size && memcmp(script_before,observed,script_size)==0);
+        assert(read_exact(dialogue_path,observed,capacity)==dialogue_size && memcmp(dialogue_before,observed,dialogue_size)==0);
+        puts("Explicit native restart restored accepted dialogue State before OnStart PASS");
+    }
     /* Explicitly inspect the retained Play state only after proving normal
      * exit was read-only. This additional state file belongs to the fixture. */
     assert(sandbox3d_game_authoring_save_play_state(player.coordinator,root)==HENKA_SUCCESS);
@@ -375,6 +498,7 @@ int main(int argc,char** argv)
     if (argc==3 && !strcmp(argv[1],"--check-project"))
         return sandbox3d_run_project(argv[2],true);
     assert(argc==1);
+    test_progress_lock_and_paths();
     assert(!sandbox3d_automation_input_is_owned());
     const size_t baseline=henka_memory_get_allocation_count();
     sandbox3d_project_player player={0};

@@ -1106,6 +1106,30 @@ henka_result sandbox3d_play_session_get_player_eye(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_play_session_validate_player_spawn(
+    const sandbox3d_play_session* session,henka_scene_document_id expected)
+{
+    if (!session || !expected || session->player_controller_id!=expected ||
+        session->state!=SANDBOX3D_PLAY_SESSION_RUNNING) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t index=sandbox3d_play_session_find_snapshot(session,expected);
+    if (index==SIZE_MAX || !session->snapshots[index].character_controller)
+        return HENKA_ERROR_INVALID_STATE;
+    const sandbox3d_play_snapshot* snapshot=&session->snapshots[index];
+    henka_transform actual;
+    henka_result pose=henka_scene_get_entity_world_transform(sandbox3d_scene_document_bridge_get_scene(session->bridge),
+        snapshot->entity,&actual);
+    if (pose!=HENKA_SUCCESS) return pose;
+    /* Route v1 explicitly names the authored root controller transform.
+     * Do not silently accept a startup script substituting another spawn. */
+    if (actual.position.x!=snapshot->transform.position.x ||
+        actual.position.y!=snapshot->transform.position.y ||
+        actual.position.z!=snapshot->transform.position.z) return HENKA_ERROR_INVALID_STATE;
+    henka_physics_sweep_hit hit={0};
+    const henka_result result=henka_physics_world_sweep_body(session->physics_world,
+        session->snapshots[index].body,(henka_vec3){0},false,&hit);
+    return result==HENKA_SUCCESS && hit.hit && hit.penetration>0.0f ? HENKA_ERROR_INVALID_STATE : result;
+}
+
 henka_result sandbox3d_play_session_query_interaction(
     const sandbox3d_play_session* session, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target)

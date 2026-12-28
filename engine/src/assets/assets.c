@@ -6432,14 +6432,7 @@ static henka_result henka_assets_validate_gltf_scene_light_capacity(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
-    {
-        henka_scene_light_desc light;
-        if (henka_scene_get_light(target_scene, (uint32_t)index, &light) == HENKA_SUCCESS)
-        {
-            ++existing_local_light_count;
-        }
-    }
+    existing_local_light_count=henka_scene_get_light_count(target_scene);
     for (index = 0U; index < asset->data.node_count; ++index)
     {
         const henka_model_scene_node* node = &asset->data.nodes[index];
@@ -6453,8 +6446,8 @@ static henka_result henka_assets_validate_gltf_scene_light_capacity(
             ++imported_local_light_count;
         }
     }
-    if (existing_local_light_count > HENKA_SCENE_MAX_LOCAL_LIGHTS ||
-        imported_local_light_count > HENKA_SCENE_MAX_LOCAL_LIGHTS - existing_local_light_count ||
+    if (existing_local_light_count > UINT32_MAX ||
+        imported_local_light_count > UINT32_MAX - existing_local_light_count ||
         (henka_scene_get_render_revision(target_scene) == UINT64_MAX && imported_local_light_count > 0U))
     {
         return HENKA_ERROR_LIMIT;

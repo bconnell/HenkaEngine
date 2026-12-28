@@ -145,7 +145,7 @@ try {
     $matrixSource = [System.IO.File]::ReadAllText($matrixPath)
     $matrixAudioProbe = [regex]::Replace(
         $matrixSource,
-        '(?i)Current HSCN v\d+ writer; Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
+        '(?i)Current HSCN v\d+ writer \(v\d+ without extended local lights\); Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
         'Scene Document v6',
         1)
     if ($matrixAudioProbe -eq $matrixSource) {
@@ -167,6 +167,17 @@ try {
         throw "Documentation truth accepted a stale render-resource writer-format claim."
     }
     Write-Host "[pass] Documentation truth rejected a stale render-resource writer-format claim."
+    [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
+    $unconditionalWriter = [regex]::Replace($runtimeFoundationsSource,
+        '(?i) with extended local lights; otherwise v\d+\.', '.')
+    if ($unconditionalWriter -eq $runtimeFoundationsSource) {
+        throw "Documentation truth regression could not locate conditional local-light writer claim."
+    }
+    [System.IO.File]::WriteAllText($runtimeFoundationsPath, $unconditionalWriter)
+    if ((Invoke-TruthCheck) -eq 0) {
+        throw "Documentation truth accepted omission of the inline-light fallback writer."
+    }
+    Write-Host "[pass] Documentation truth rejected omission of conditional HSCN writer fallback."
     [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
 
     $sceneArchitecturePath = Join-Path $probeRoot "docs\scene-authoring-architecture.md"

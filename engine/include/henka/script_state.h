@@ -100,4 +100,39 @@ henka_result henka_script_state_checkpoint_load(
     const char* slot, const char* project_id, const char* scene_path,
     bool* out_present);
 
+/* Multi-scene progress is a collection of owned scene-local HKS1 snapshots,
+ * not a new script State domain. The caller admits scene_limit from its
+ * validated project/runtime resource policy; no allocation is made for
+ * unseen entries. Paths must be canonical project-relative scene paths.
+ * A live scene host remains the authority until it supplies a snapshot. */
+typedef struct henka_script_progress henka_script_progress;
+henka_result henka_script_progress_create(size_t scene_limit,henka_script_progress** out_progress);
+void henka_script_progress_destroy(henka_script_progress* progress);
+size_t henka_script_progress_get_scene_count(const henka_script_progress* progress);
+/* Borrowed canonical paths, invalidated by collection mutation. Ordered by
+ * exact path bytes; callers can validate all keys against the project catalog. */
+const char* henka_script_progress_get_scene_at(const henka_script_progress* progress,size_t index);
+const char* henka_script_progress_get_active_scene(const henka_script_progress* progress);
+henka_result henka_script_progress_set_active_scene(henka_script_progress* progress,const char* scene);
+henka_result henka_script_progress_put_scene(henka_script_progress* progress,const char* scene,
+    const henka_script_state_store* store);
+/* Replace a previously staged exact scene snapshot without allocating.
+ * Intended for final State capture after successful source Stop; no scene
+ * may be created or reinterpreted by this operation. */
+henka_result henka_script_progress_replace_existing_scene(henka_script_progress* progress,
+    const char* scene,const henka_script_state_store* store);
+/* Missing scene succeeds with no clone, present=false. Neither store shares
+ * mutable ownership with the caller. */
+henka_result henka_script_progress_clone_scene(const henka_script_progress* progress,const char* scene,
+    henka_script_state_store** out_store,bool* present);
+/* HCP2 slot: one atomic envelope, existing typed payloads, active scene.
+ * A non-NULL legacy_scene deliberately permits HCP1 migration only from
+ * the exact project and scene; NULL never interprets HCP1 as multi-scene.
+ * Save refuses to silently drop any previously persisted scene. Existing
+ * HCP1 APIs never interpret HCP2. Missing load leaves collection unchanged. */
+henka_result henka_script_progress_load(henka_script_progress* progress,const char* user_data_root,
+    const char* slot,const char* project_id,const char* legacy_scene,bool* present);
+henka_result henka_script_progress_save(const henka_script_progress* progress,const char* user_data_root,
+    const char* slot,const char* project_id,const char* legacy_scene);
+
 #endif

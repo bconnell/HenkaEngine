@@ -1199,17 +1199,29 @@ The example ID and eye height are illustrative; eye height is a finite
 world-Y offset from that actor. WASD then uses camera-relative, pitch-independent
 planar input, the camera follows the physics actor, and F excludes that actor.
 Other controllers continue physics without receiving the same global movement.
-Assigning this project binding is currently a manifest configuration, not a
-complete editor player-setup workflow. The camera-follow acceptance here
-covers the standalone player; editor Play camera ownership and cinematic
-control transitions still need independent integration. If the binding
-points to a missing or invalid controller, Play fails without mutating
-the authoring scene. Changing
+Assigning this project binding is currently manifest configuration, not a
+complete editor player-setup workflow. Editor Play also follows the configured
+actor: start Play, hide Tools with F4, move with WASD, use the right mouse
+button to look, and press F to dispatch an interaction. While Tools are
+visible, the configured player receives neutral gameplay input. Stop restores
+the prior editing camera and does not change authored transforms. Editor
+dialogue presentation and cinematic control transitions are separate
+integration work. If the binding points to a missing or invalid controller,
+Play fails without mutating the authoring scene. Changing
 the bound startup path requires explicit rebinding; the existing scene move
 transaction retains its identity. For free-camera projects omit the three
 settings. Player meshes may be configured not to render from inside the
-first-person eye. A generic dialogue system, runtime scene changes, and
-automatic campaign persistence are not implied by player control.
+first-person eye. [Standalone dialogue bindings](../dialogue-project-play.md) are separate from
+player control. Runtime scene changes and automatic campaign persistence are
+not implied by either.
+
+For optional scene-local progress, launch
+`HenkaSandbox3D.exe --play-project "C:\Games\MyProject" --progress my-game chapter`.
+Reuse the same stable project ID and slot. Escape outside dialogue saves
+committed State and exits; Escape inside dialogue cancels it. Ordinary
+window close or an interrupted/failed session does not save. See
+[Standalone progress](../project-player-progress.md) for the user-data
+location, lock behavior and restart scope.
 
 For automated testing, `--check-project` opens the same project hidden,
 steps Play once and checks the rendered draw count and resource drops.

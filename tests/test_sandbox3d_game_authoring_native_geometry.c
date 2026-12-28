@@ -15,6 +15,13 @@
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
 #include "../engine/src/henka_internal.h"
 #include "../engine/src/core/memory_internal.h"
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+#include <GL/gl.h>
 #endif
 #ifdef _WIN32
 #include <direct.h>
@@ -762,6 +769,101 @@ static void verify_store_play(const char* project)
 /* Default native document objects have an enabled visible renderer and no
  * explicit inline/material-asset override. The runtime fallback must render
  * and occlude without silently converting the document into an override. */
+/* Disconnected crowns/props can enclose a ray in their union bounds
+ * without actually rendering anything in its path. The same real GPU mesh
+ * must block when translated over the ray. Ordinary editor AABB picking
+ * and explicit meshless interaction proxies retain their contracts. */
+static void test_interaction_geometry_gap(henka_engine* engine)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    henka_mesh* mesh=NULL;
+    assert(henka_scene_create(&scene)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_create(&(henka_authoring_mesh_desc){8,12,4,4},&source)==HENKA_SUCCESS);
+    const henka_vec3 positions[]={{-3,-1,2},{-2,1,2},{-1,-1,2},{1,-1,2},{2,1,2},{3,-1,2}};
+    for(size_t group=0;group<2;++group)
+    {
+        henka_authoring_vertex_id ids[3];
+        henka_authoring_face_id face=0;
+        for(size_t i=0;i<3;++i)
+            assert(henka_authoring_mesh_add_vertex(source,positions[group*3+i],(henka_vec2){0,0},0,&ids[i])==HENKA_SUCCESS);
+        assert(henka_authoring_mesh_add_face(source,ids,3,0,false,&face)==HENKA_SUCCESS);
+    }
+    assert(henka_mesh_create_from_authoring_mesh(engine,source,&mesh)==HENKA_SUCCESS);
+    const henka_entity islands=henka_scene_create_entity_named(scene,"Separated geometry");
+    const henka_entity target=henka_scene_create_entity_named(scene,"Interaction proxy");
+    assert(islands && target);
+    assert(henka_scene_set_entity_mesh(scene,islands,mesh)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_local_bounds(scene,islands,(henka_bounds){{0,0,2},{3,1,.01f}})==HENKA_SUCCESS);
+    henka_transform t=henka_transform_identity();t.position.z=4;
+    assert(henka_scene_set_entity_transform(scene,target,t)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_local_bounds(scene,target,(henka_bounds){{0,0,0},{.5f,.5f,.5f}})==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_interaction(scene,target,&(henka_interaction_desc){true,10,"Use"})==HENKA_SUCCESS);
+    const henka_ray ray={{0,0,0},{0,0,1}};
+    henka_entity hit=0;
+    assert(henka_scene_pick_entity(scene,ray,&hit,NULL)==HENKA_SUCCESS && hit==islands);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE && hit==target);
+    for(size_t repeat=0;repeat<5U;++repeat)
+        assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE && hit==target);
+    /* An exact cached hit/miss may not mask an existing renderer error. */
+    assert(glGetError()==GL_NO_ERROR);
+    glEnable((GLenum)0xFFFFFFFFU);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE && hit==0);
+    assert(glGetError()==GL_NO_ERROR);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE && hit==target);
+    t=henka_transform_identity();t.position.x=2;
+    assert(henka_scene_set_entity_transform(scene,islands,t)==HENKA_SUCCESS);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_DISABLED && hit==0);
+    for(size_t repeat=0;repeat<5U;++repeat)
+        assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_DISABLED && hit==0);
+    /* Same immutable buffer can be shared by differently transformed
+     * instances; the exact model matrix and bounded ray are key authority. */
+    t=henka_transform_identity();t.position.x=2;t.scale=(henka_vec3){-1,1.2f,1};
+    assert(henka_scene_set_entity_transform(scene,islands,t)==HENKA_SUCCESS);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_DISABLED && hit==0);
+    const henka_scene_entity_record* record=NULL;
+    for(size_t slot=0;slot<scene->entity_capacity;++slot)
+        if(henka_scene_get_entity_at_storage_index(scene,slot)==islands){record=&scene->entities[slot];break;}
+    assert(record);
+    bool triangle_hit=false;float distance=0;
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,1.0f,&triangle_hit,&distance)==HENKA_SUCCESS && !triangle_hit);
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,4.0f,&triangle_hit,&distance)==HENKA_SUCCESS && triangle_hit && fabsf(distance-2.0f)<0.0001f);
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,1.0f,&triangle_hit,&distance)==HENKA_SUCCESS && !triangle_hit);
+    /* Cache ownership is the selected LOD mesh, not the entity pointer or
+     * camera position alone. The lower-detail cube does not cross this ray. */
+    henka_mesh* lod_mesh=NULL;
+    assert(henka_mesh_create_cube(engine,&lod_mesh)==HENKA_SUCCESS);
+    const henka_scene_lod_desc lod={2U,{mesh,lod_mesh,NULL},{1.0f,100.0f,0.0f}};
+    assert(henka_scene_set_entity_lod(scene,islands,lod)==HENKA_SUCCESS);
+    assert(henka_opengl_scene_interaction_mesh_hit(record,(henka_vec3){2,0,2},ray,4.0f,&triangle_hit,&distance)==HENKA_SUCCESS && triangle_hit);
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,4.0f,&triangle_hit,&distance)==HENKA_SUCCESS && !triangle_hit);
+    assert(henka_opengl_scene_interaction_mesh_hit(record,(henka_vec3){2,0,2},ray,4.0f,&triangle_hit,&distance)==HENKA_SUCCESS && triangle_hit);
+    assert(henka_scene_set_entity_lod(scene,islands,(henka_scene_lod_desc){0})==HENKA_SUCCESS);
+    henka_mesh_destroy(lod_mesh);
+    /* Mutable section ranges must never be bypassed by the existing hot
+     * full-range result. Deliberately invalid metadata rejects, then restores. */
+    assert(mesh->parts[0].draw_sections && mesh->parts[0].draw_section_count);
+    henka_mesh_draw_section* section=&mesh->parts[0].draw_sections[0];
+    const henka_mesh_draw_section saved_section=*section;
+    section->material_slot_id=HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID+1U;
+    section->index_count=1U;
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,4.0f,&triangle_hit,&distance)!=HENKA_SUCCESS);
+    *section=saved_section;
+    assert(henka_opengl_scene_interaction_mesh_hit(record,ray.origin,ray,4.0f,&triangle_hit,&distance)==HENKA_SUCCESS && triangle_hit);
+    const henka_entity sibling=henka_scene_create_entity_named(scene,"Shared mesh independent transform");
+    assert(sibling && henka_scene_set_entity_mesh(scene,sibling,mesh)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_local_bounds(scene,sibling,(henka_bounds){{0,0,2},{3,1,.01f}})==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_visible(scene,islands,false)==HENKA_SUCCESS);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE && hit==target);
+    henka_scene_destroy_entity(scene,sibling);assert(!henka_scene_is_entity_valid(scene,sibling));
+    assert(henka_scene_set_entity_visible(scene,islands,false)==HENKA_SUCCESS);
+    assert(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE && hit==target);
+    henka_scene_destroy(scene);
+    henka_mesh_destroy(mesh);henka_authoring_mesh_destroy(source);
+    assert(henka_memory_get_allocation_count()==baseline);
+    puts("Native interaction geometry gap and true occluder PASS");
+}
 static void test_default_native_material(const char* parent)
 {
     char root[256],path[512];
@@ -791,6 +893,7 @@ static void test_default_native_material(const char* parent)
     cfg.user_data_base_path=root;cfg.window_width=320;cfg.window_height=240;cfg.window_start_hidden=true;
     henka_engine* engine=NULL;henka_scene* scene=NULL;sandbox3d_game_authoring* authoring=NULL;
     assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    test_interaction_geometry_gap(engine);
     assert(sandbox3d_game_authoring_open_scene_with_engine(root,"default.hscene",engine,&scene,&authoring)==HENKA_SUCCESS);
     henka_entity cover_entity=HENKA_INVALID_ENTITY,target_entity=HENKA_INVALID_ENTITY;
     assert(sandbox3d_game_authoring_get_entity_for_document_id(authoring,cover_id,&cover_entity)==HENKA_SUCCESS);
@@ -838,6 +941,17 @@ static void test_default_native_material(const char* parent)
 #endif
 
 #ifndef HENKA_HEADLESS_COORDINATOR_PROBE
+/* Engine shutdown reports the process-wide allocation counter, including
+ * caller-owned objects intentionally surviving an engine restart. Check the
+ * exact external baseline rather than suppressing that diagnostic or relying
+ * only on final process cleanup. */
+static void test_engine_external_allocations(size_t expected,const char* phase)
+{
+    const size_t observed=henka_memory_get_allocation_count();
+    printf("Engine external-owner allocations: %s expected=%zu observed=%zu\n",phase,expected,observed);
+    assert(observed==expected);
+}
+
 static void test_persisted_obj_make_editable(const char* root)
 {
     char obj_root[256];
@@ -883,6 +997,7 @@ static void test_persisted_obj_make_editable(const char* root)
     config.asset_base_path=".";
     config.user_data_base_path=root;
     config.window_width=320; config.window_height=240; config.window_start_hidden=true;
+    const size_t external_baseline=henka_memory_get_allocation_count();
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     henka_scene* scene=NULL;
     sandbox3d_game_authoring* coordinator=NULL;
@@ -975,8 +1090,10 @@ static void test_persisted_obj_make_editable(const char* root)
     sandbox3d_game_authoring_destroy(coordinator);
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);
+    test_engine_external_allocations(external_baseline+1U+(native_metadata_path?1U:0U),"OBJ retained source paths");
     assert(remove(native_path)==0);henka_free(native_path);
     if (native_metadata_path) {assert(remove(native_metadata_path)==0);henka_free(native_metadata_path);}
+    test_engine_external_allocations(external_baseline,"OBJ paths released");
 #ifdef _WIN32
     assert(fopen_s(&file,relative,"rb")==0);
 #else
@@ -1112,6 +1229,9 @@ int main(int argc,char** argv)
     henka_engine* engine=NULL;
     henka_scene* reopened_scene=NULL;
     sandbox3d_game_authoring* reopened=NULL;
+    /* Outer scene, coordinator, disk document, two source meshes and four
+     * cleanup paths intentionally remain live across all three engines. */
+    const size_t external_baseline=henka_memory_get_allocation_count();
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     test_native_terrain_reload(engine,root,box);
     test_native_play_animation(engine,root);
@@ -1162,6 +1282,7 @@ int main(int argc,char** argv)
     sandbox3d_game_authoring_destroy(reopened);
     henka_scene_destroy(reopened_scene);
     henka_engine_destroy(engine);
+    test_engine_external_allocations(external_baseline+2U,"first engine + painted source paths");
     engine=NULL;reopened=NULL;reopened_scene=NULL;material_asset=NULL;
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     assets=henka_engine_get_asset_manager(engine);
@@ -1228,6 +1349,7 @@ int main(int argc,char** argv)
     sandbox3d_game_authoring_destroy(reopened);
     henka_scene_destroy(reopened_scene);
     henka_engine_destroy(engine);
+    test_engine_external_allocations(external_baseline+4U,"second engine + painted/runtime paths");
     engine=NULL;reopened=NULL;reopened_scene=NULL;
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     assets=henka_engine_get_asset_manager(engine);
@@ -1274,6 +1396,7 @@ int main(int argc,char** argv)
     sandbox3d_game_authoring_destroy(reopened);
     henka_scene_destroy(reopened_scene);
     henka_engine_destroy(engine);
+    test_engine_external_allocations(external_baseline,"third engine, added paths released");
 #endif
     assert(remove(old_wall_path)==0 && remove(old_floor_path)==0 && remove(new_wall_path)==0 && remove(new_metadata_path)==0);
     henka_free(new_metadata_path);

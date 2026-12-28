@@ -1621,6 +1621,7 @@ static bool henka_ui_button_internal(
     henka_vec4 idle_fill,
     henka_vec4 hover_fill,
     henka_vec4 active_fill,
+    henka_vec4 idle_border,
     henka_vec4 accent_color,
     bool emphasized,
     bool keyboard_navigation)
@@ -1674,7 +1675,7 @@ static bool henka_ui_button_internal(
     border_color =
         emphasized || hot || active || focused
             ? accent_color
-            : g_ui_panel_border;
+            : idle_border;
 
     if (result == HENKA_SUCCESS)
     {
@@ -3567,6 +3568,7 @@ bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bo
         g_ui_button_fill,
         g_ui_button_hover,
         g_ui_button_active,
+        g_ui_panel_border,
         g_ui_heading_color,
         false, false);
 }
@@ -3581,6 +3583,7 @@ bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui
         g_ui_primary_fill,
         g_ui_primary_hover,
         g_ui_primary_active,
+        g_ui_panel_border,
         g_ui_heading_color,
         true, false);
 }
@@ -3595,6 +3598,7 @@ bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka
         g_ui_button_fill,
         g_ui_button_hover,
         g_ui_button_active,
+        g_ui_panel_border,
         g_ui_heading_color,
         false, true);
 }
@@ -4620,10 +4624,17 @@ static void henka_ui_dialogue_control_id(
 
 static henka_result henka_ui_dialogue_button(
     henka_ui_context* context, const char* id, henka_ui_rect bounds,
-    const char* label, bool multiline, bool* out_clicked)
+    const char* label, bool multiline, bool primary, bool* out_clicked)
 {
     const size_t previous = context->draw_quad_count;
-    *out_clicked = henka_ui_navigation_button(context, id, bounds, multiline ? "" : label);
+    /* Same shared pointer, focus, and keyboard authority; dialogue controls
+     * retain a readable idle boundary in either existing palette. */
+    *out_clicked = henka_ui_button_internal(context,id,bounds,multiline ? "" : label,
+        primary ? g_ui_primary_fill : g_ui_button_fill,
+        primary ? g_ui_primary_hover : g_ui_button_hover,
+        primary ? g_ui_primary_active : g_ui_button_active,
+        primary ? g_ui_heading_color : g_ui_muted_text_color,
+        g_ui_heading_color,false,true);
     /* The existing button bool conflates no click and failed drawing.
      * A successful button always paints its backing quad. Do not commit a
      * dialogue action from a frame that could not draw a complete control. */
@@ -4638,6 +4649,42 @@ static henka_result henka_ui_dialogue_button(
             bounds.y + (bounds.height - (float)height) * 0.5f, 1.0f, label);
     }
     return HENKA_SUCCESS;
+}
+
+/* Game presentation is composed entirely from the active context's shared
+ * palette and normal draw stream. It does not change global/editor themes. */
+static henka_result henka_ui_dialogue_frame(
+    henka_ui_context* context, henka_ui_rect panel,
+    const henka_ui_dialogue_layout* layout)
+{
+    const float padding=12.0f;
+    const henka_ui_rect header={panel.x,panel.y,panel.width,layout->header_advance};
+    const char* title="Dialogue";
+    char page[96];
+    int title_width=0,title_height=0,page_width=0,page_height=0;
+    henka_result result=henka_ui_measure_text_for_context(context,title,1.0f,&title_width,&title_height);
+    (void)snprintf(page,sizeof(page),"Page %zu / %zu",layout->page_number,layout->page_count);
+    if(result==HENKA_SUCCESS) result=henka_ui_measure_text_for_context(context,page,1.0f,&page_width,&page_height);
+    if(result==HENKA_SUCCESS && (float)title_width+(float)page_width+3.0f*padding>panel.width)
+    {
+        (void)snprintf(page,sizeof(page),"%zu / %zu",layout->page_number,layout->page_count);
+        result=henka_ui_measure_text_for_context(context,page,1.0f,&page_width,&page_height);
+    }
+    if(result==HENKA_SUCCESS && ((float)title_width+(float)page_width+3.0f*padding>panel.width ||
+        (float)title_height+4.0f>header.height || (float)page_height+4.0f>header.height))
+        result=HENKA_ERROR_LIMIT;
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,panel,g_ui_panel_fill);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,header,g_ui_panel_header_fill);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_border(context,panel,1.0f,g_ui_panel_border);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,
+        (henka_ui_rect){panel.x,panel.y,panel.width,2.0f},g_ui_semantic_accent);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,
+        (henka_ui_rect){header.x,header.y+header.height-1.0f,header.width,1.0f},g_ui_panel_separator);
+    if(result==HENKA_SUCCESS) result=henka_ui_draw_text(context,header.x+padding,
+        header.y+(header.height-(float)title_height)*0.5f,1.0f,title,g_ui_heading_color);
+    if(result==HENKA_SUCCESS) result=henka_ui_draw_text(context,header.x+header.width-padding-(float)page_width,
+        header.y+(header.height-(float)page_height)*0.5f,1.0f,page,g_ui_text_color);
+    return result;
 }
 
 henka_result henka_ui_dialogue_draw(
@@ -4753,8 +4800,7 @@ henka_result henka_ui_dialogue_draw(
     panel.height = fminf(bounds.height, layout.header_advance + 2.0f * gap +
         layout.page_content_height + layout.button_height + padding);
     panel.y = bounds.y + bounds.height - panel.height;
-    (void)snprintf(text, sizeof(text), "Dialogue %zu/%zu", layout.page_number, layout.page_count);
-    result = henka_ui_panel(context, panel, text);
+    result = henka_ui_dialogue_frame(context,panel,&layout);
     if (result != HENKA_SUCCESS) goto failed;
 
     y = panel.y + layout.header_advance + gap;
@@ -4769,14 +4815,15 @@ henka_result henka_ui_dialogue_draw(
             const henka_dialogue_choice* c = &view.node->choices[row - layout.speaker_lines - layout.body_lines];
             const henka_ui_rect button = {bounds.x + padding, y, layout.width, height};
             henka_ui_dialogue_control_id(widget, "choice", c->id, id);
-            result = henka_ui_dialogue_button(context, id, button, text, true, &clicked);
+            result = henka_ui_dialogue_button(context, id, button, text, true, false, &clicked);
             if (result != HENKA_SUCCESS) goto failed;
             if (clicked && chosen == 0U) chosen = c->id;
         }
         else
         {
             result = row < layout.speaker_lines
-                ? henka_ui_heading(context, bounds.x + padding, y, 1.0f, text)
+                ? henka_ui_draw_text(context,bounds.x+padding,y,1.0f,text,
+                    context->theme==HENKA_UI_THEME_DARK ? g_ui_semantic_info : g_ui_heading_color)
                 : henka_ui_label(context, bounds.x + padding, y, 1.0f, text);
             if (result != HENKA_SUCCESS) goto failed;
         }
@@ -4789,7 +4836,7 @@ henka_result henka_ui_dialogue_draw(
         henka_ui_dialogue_control_id(widget, "back", 0U, id);
         result = henka_ui_dialogue_button(context, id,
             (henka_ui_rect){bounds.x + padding, footer_y, footer_width, layout.button_height},
-            "Back", false, &clicked);
+            "Back", false, false, &clicked);
         if (result != HENKA_SUCCESS) goto failed;
         if (clicked) next_start = layout.previous_start;
     }
@@ -4798,14 +4845,14 @@ henka_result henka_ui_dialogue_draw(
         henka_ui_dialogue_control_id(widget, "more", 0U, id);
         result = henka_ui_dialogue_button(context, id,
             (henka_ui_rect){bounds.x + padding + footer_width + gap, footer_y, footer_width, layout.button_height},
-            "More", false, &clicked);
+            "More", false, true, &clicked);
         if (result != HENKA_SUCCESS) goto failed;
         if (clicked) next_start = layout.page_end;
     }
     henka_ui_dialogue_control_id(widget, "cancel", 0U, id);
     result = henka_ui_dialogue_button(context, id,
         (henka_ui_rect){bounds.x + padding + 2.0f * (footer_width + gap), footer_y, footer_width, layout.button_height},
-        "Cancel", false, &cancel);
+        "Cancel", false, false, &cancel);
     if (result != HENKA_SUCCESS) goto failed;
 
     context->mouse_left_pressed = old_press;

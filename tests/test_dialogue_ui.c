@@ -377,12 +377,100 @@ static void test_content_aware_dialogue_height(void)
     henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
 }
 
+/* Exact rendered palette token contrast, using sRGB relative luminance.
+ * Fully covered glyph pixels are the reference; antialias edges naturally
+ * blend with their backing. Both themes are caller-selected and retained. */
+static float srgb_linear(float v)
+{
+    return v<=0.04045f?v/12.92f:powf((v+0.055f)/1.055f,2.4f);
+}
+static float luminance(henka_vec4 c)
+{
+    return 0.2126f*srgb_linear(c.x)+0.7152f*srgb_linear(c.y)+0.0722f*srgb_linear(c.z);
+}
+static float contrast(henka_vec4 a,henka_vec4 b)
+{
+    const float aa=luminance(a),bb=luminance(b);
+    return (fmaxf(aa,bb)+0.05f)/(fminf(aa,bb)+0.05f);
+}
+static size_t dialogue_choice_quad(const henka_ui_context* ui,henka_ui_rect safe)
+{
+    for(size_t i=0U;i<ui->draw_quad_count;++i)
+    {
+        const henka_ui_draw_quad q=ui->draw_quads[i];
+        if(q.kind==HENKA_UI_DRAW_QUAD_SOLID && fabsf(q.bounds.x-safe.x-12.0f)<0.01f &&
+            fabsf(q.bounds.width-safe.width+24.0f)<0.01f && q.bounds.height>20.0f) return i;
+    }
+    assert(false);return 0U;
+}
+static void test_dialogue_chrome_contrast_and_focus(void)
+{
+    henka_ui_font_resource* font=NULL;
+    henka_ui_font_raster_profile* profile=NULL;
+    make_font(&font,&profile);
+    for(unsigned int theme=0U;theme<2U;++theme)
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        henka_ui_context* ui=NULL;
+        henka_dialogue* dialogue=NULL;
+        henka_dialogue_event event;
+        henka_ui_dialogue widget={0};
+        const float physical_scale=(float)scale/100.0f;
+        const henka_ui_rect safe={160.0f/physical_scale,60.0f/physical_scale,
+            960.0f/physical_scale,600.0f/physical_scale};
+        henka_ui_frame_desc f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+        assert(henka_ui_create(&ui)==HENKA_SUCCESS);henka_ui_set_visible(ui,true);
+        assert(henka_ui_set_theme(ui,(henka_ui_theme)theme)==HENKA_SUCCESS);
+        assert(henka_ui_context_set_font_profile(ui,profile,scale)==HENKA_SUCCESS);
+        assert(henka_dialogue_create(&compact_graphs[0],&dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+        assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        size_t choice=dialogue_choice_quad(ui,safe);
+        const henka_vec4 idle_fill=ui->draw_quads[choice].color;
+        const henka_vec4 idle_edge=ui->draw_quads[choice+1U].color;
+        const henka_vec4 text=ui->draw_quads[choice+5U].color;
+        assert(ui->draw_quads[choice+5U].kind==HENKA_UI_DRAW_QUAD_GLYPH);
+        printf("Dialogue %s %u%% idle label %.2f:1 edge %.2f:1\n",theme?"dark":"light",(unsigned int)scale,
+            contrast(text,idle_fill),contrast(idle_edge,idle_fill));fflush(stdout);
+        assert(contrast(text,idle_fill)>=4.5f && contrast(idle_edge,idle_fill)>=3.0f);
+        f.navigation_down_pressed=true;
+        assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        f.navigation_down_pressed=false;
+        assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        choice=dialogue_choice_quad(ui,safe);
+        assert(ui->draw_quads[choice+1U].bounds.height==2.0f);
+        assert(contrast(ui->draw_quads[choice+1U].color,ui->draw_quads[choice].color)>=3.0f);
+        henka_ui_reset_navigation_focus(ui);
+        const henka_vec2 point=first_choice_center(ui,safe);
+        f.mouse_position=(henka_vec2){point.x*physical_scale,point.y*physical_scale};
+        assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        choice=dialogue_choice_quad(ui,safe);
+        const henka_vec4 hover=ui->draw_quads[choice].color;
+        assert(memcmp(&idle_fill,&hover,sizeof(hover))!=0);
+        assert(contrast(text,hover)>=4.5f && contrast(ui->draw_quads[choice+1U].color,hover)>=3.0f);
+        f.mouse_left_down=true;f.mouse_left_pressed=true;
+        assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+        choice=dialogue_choice_quad(ui,safe);
+        const henka_vec4 pressed=ui->draw_quads[choice].color;
+        assert(memcmp(&hover,&pressed,sizeof(pressed))!=0);
+        assert(contrast(text,pressed)>=4.5f && contrast(ui->draw_quads[choice+1U].color,pressed)>=3.0f);
+        f.mouse_left_down=false;f.mouse_left_pressed=false;f.mouse_left_released=true;
+        assert(draw(ui,&widget,dialogue,safe,f,false).choice_id==1U);
+        assert(henka_ui_get_theme(ui)==(henka_ui_theme)theme);
+        printf("Dialogue %s %u%% hover label %.2f:1 pressed label %.2f:1; focus border 2 logical units\n",
+            theme?"dark":"light",(unsigned int)scale,contrast(text,hover),contrast(text,pressed));
+        henka_ui_dialogue_reset(&widget,ui);henka_ui_destroy(ui);henka_dialogue_destroy(dialogue);
+    }
+    henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+}
+
 typedef struct visual_fixture
 {
     henka_ui_context* ui;
     henka_dialogue* dialogue;
     henka_ui_dialogue widget;
     uint16_t scale;
+    henka_ui_theme theme;
     unsigned int frames;
     const char* output;
     henka_vec2 pointer;
@@ -400,21 +488,22 @@ static void visual_update(henka_engine* engine,double delta,void* user_data)
     f.framebuffer_width=1280;f.framebuffer_height=720;
     assert(henka_ui_dialogue_captures_input(v->dialogue));
     if(v->frames==0U)f.navigation_down_pressed=true;
-    if(v->frames==2U||v->frames==3U)
+    if(v->frames>=2U&&v->frames<=4U)
     {
         f.mouse_position=(henka_vec2){v->pointer.x*scale,v->pointer.y*scale};
-        f.mouse_left_pressed=v->frames==2U;f.mouse_left_down=v->frames==2U;f.mouse_left_released=v->frames==3U;
+        f.mouse_left_pressed=v->frames==3U;f.mouse_left_down=v->frames==3U;f.mouse_left_released=v->frames==4U;
     }
-    event=draw(v->ui,&v->widget,v->dialogue,rect,f,v->frames==5U);
-    if(v->frames==0U||v->frames==1U||v->frames==4U)
+    event=draw(v->ui,&v->widget,v->dialogue,rect,f,v->frames==6U);
+    if(v->frames<=3U||v->frames==5U)
     {
-        const char* stage=v->frames==0U?"entry":v->frames==1U?"focused":"answer";
-        assert(snprintf(target,sizeof(target),"%s/dialogue-%u-%s.bmp",v->output,(unsigned int)v->scale,stage)>0);
+        const char* stage=v->frames==0U?"entry":v->frames==1U?"focused":v->frames==2U?"hovered":v->frames==3U?"pressed":"answer";
+        assert(snprintf(target,sizeof(target),"%s/dialogue-%s%u-%s.bmp",v->output,
+            v->theme==HENKA_UI_THEME_DARK?"dark-":"",(unsigned int)v->scale,stage)>0);
         assert(henka_engine_request_frame_capture(engine,target)==HENKA_SUCCESS);
         if(v->frames==1U)v->pointer=first_choice_center(v->ui,rect);
     }
-    if(v->frames==3U)assert(event.kind==HENKA_DIALOGUE_EVENT_CHOICE && event.choice_id==71U);
-    if(v->frames==5U)
+    if(v->frames==4U)assert(event.kind==HENKA_DIALOGUE_EVENT_CHOICE && event.choice_id==71U);
+    if(v->frames==6U)
     {
         assert(event.kind==HENKA_DIALOGUE_EVENT_CANCELLED && !henka_ui_dialogue_captures_input(v->dialogue));
         henka_engine_request_exit(engine);
@@ -424,12 +513,13 @@ static void visual_update(henka_engine* engine,double delta,void* user_data)
 
 static void visual_capture(const char* output)
 {
+    for(unsigned int theme=0U;theme<2U;++theme)
     for(uint16_t scale=100U;scale<=200U;scale+=100U)
     {
         henka_ui_font_resource* font=NULL;
         henka_ui_font_raster_profile* profile=NULL;
         make_font(&font,&profile);
-        visual_fixture v={0};v.scale=scale;v.output=output;
+        visual_fixture v={0};v.scale=scale;v.output=output;v.theme=(henka_ui_theme)theme;
         henka_engine* engine=NULL;
         henka_engine_config config={0};
         henka_dialogue_event event;
@@ -441,13 +531,14 @@ static void visual_capture(const char* output)
         config.on_update=visual_update;config.user_data=&v;
         assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
         assert(henka_ui_create(&v.ui)==HENKA_SUCCESS);henka_ui_set_visible(v.ui,true);
+        assert(henka_ui_set_theme(v.ui,v.theme)==HENKA_SUCCESS);
         assert(henka_engine_set_ui_context(engine,v.ui)==HENKA_SUCCESS);
         const henka_ui_font_context_scale_binding binding={v.ui,profile};
         assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
         henka_engine_ui_font_resource_update_publish(engine,update);
         assert(henka_dialogue_create(&graph,&v.dialogue)==HENKA_SUCCESS);
         assert(henka_dialogue_start(v.dialogue,&event)==HENKA_SUCCESS);
-        assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frames==6U);
+        assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frames==7U);
         assert(henka_engine_set_ui_context(engine,NULL)==HENKA_SUCCESS);
         henka_ui_dialogue_reset(&v.widget,v.ui);henka_ui_destroy(v.ui);henka_dialogue_destroy(v.dialogue);
         henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
@@ -461,6 +552,7 @@ typedef struct compact_visual_fixture
     henka_dialogue* dialogue;
     henka_ui_dialogue widget;
     uint16_t scale;
+    henka_ui_theme theme;
     unsigned int frames;
     const char* output;
     const char* variant;
@@ -480,8 +572,8 @@ static void compact_visual_update(henka_engine* engine,double delta,void* user_d
         (v->frames==0U?HENKA_DIALOGUE_EVENT_NONE:HENKA_DIALOGUE_EVENT_CANCELLED));
     if(v->frames==0U)
     {
-        assert(snprintf(target,sizeof(target),"%s/compact-%u-%s.bmp",v->output,
-            (unsigned int)v->scale,v->variant)>0);
+        assert(snprintf(target,sizeof(target),"%s/compact-%s%u-%s.bmp",v->output,
+            v->theme==HENKA_UI_THEME_DARK?"dark-":"",(unsigned int)v->scale,v->variant)>0);
         assert(henka_engine_request_frame_capture(engine,target)==HENKA_SUCCESS);
     }
     else henka_engine_request_exit(engine);
@@ -490,6 +582,7 @@ static void compact_visual_update(henka_engine* engine,double delta,void* user_d
 
 static void compact_visual_capture(const char* output)
 {
+    for(unsigned int theme=0U;theme<2U;++theme)
     for(uint16_t scale=100U;scale<=200U;scale+=100U)
     {
         for(size_t variant=0U;variant<2U;++variant)
@@ -497,7 +590,7 @@ static void compact_visual_capture(const char* output)
             henka_ui_font_resource* font=NULL;
             henka_ui_font_raster_profile* profile=NULL;
             make_font(&font,&profile);
-            compact_visual_fixture v={0};v.scale=scale;v.output=output;
+            compact_visual_fixture v={0};v.scale=scale;v.output=output;v.theme=(henka_ui_theme)theme;
             v.variant=variant==0U?"short":"long";
             henka_engine* engine=NULL;
             henka_engine_config config={0};
@@ -510,6 +603,7 @@ static void compact_visual_capture(const char* output)
             config.on_update=compact_visual_update;config.user_data=&v;
             assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
             assert(henka_ui_create(&v.ui)==HENKA_SUCCESS);henka_ui_set_visible(v.ui,true);
+        assert(henka_ui_set_theme(v.ui,v.theme)==HENKA_SUCCESS);
             assert(henka_engine_set_ui_context(engine,v.ui)==HENKA_SUCCESS);
             const henka_ui_font_context_scale_binding binding={v.ui,profile};
             assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
@@ -534,6 +628,7 @@ int main(int argc,char** argv)
     test_allocation_failure();
     test_measured_font();
     test_content_aware_dialogue_height();
+    test_dialogue_chrome_contrast_and_focus();
     if(argc==3 && strcmp(argv[1],"--visual")==0)
     {
         visual_capture(argv[2]);

@@ -311,6 +311,13 @@ typedef struct henka_scene_light_desc
     bool enabled;
 } henka_scene_light_desc;
 
+/* Sparse active entries beyond the four historical inline slots. The
+ * descriptor value owns no external resources. */
+typedef struct henka_scene_light_entry
+{
+    uint32_t index;
+    henka_scene_light_desc light;
+} henka_scene_light_entry;
 typedef enum henka_scene_fog_mode
 {
     HENKA_SCENE_FOG_LINEAR = 0,
@@ -610,15 +617,16 @@ henka_result henka_scene_test_opaque_occlusion(
     const henka_scene* scene, const henka_camera* camera, henka_entity target,
     henka_entity excluded, henka_scene_occlusion_sample* samples, size_t count);
 
-/* Resolve the nearest visible non-helper bounds hit, without allowing a ray
- * through a nearer rendered non-interactive object. Renderer-disabled
+/* Resolve the nearest visible non-helper gameplay hit. Rendered triangles
+ * refine broad-phase bounds in graphical builds; nearer real geometry
+ * blocks interaction. Mesh-less/headless proxies retain bounds. Renderer-disabled
  * noninteractive logic/trigger volumes do not block gameplay targeting;
  * explicitly interactive renderer-disabled proxies remain eligible.
  * Ordinary scene picking and physics/trigger behavior are unchanged.
  * Actor exclusion is optional; the
  * independent observer position controls authored range. Only AVAILABLE
- * publishes an entity; other outcomes leave it invalid. Conservative AABB
- * targeting shares the existing scene picker, not a mesh-level raycast. */
+ * publishes an entity; other outcomes leave it invalid. Geometry read
+ * failure leaves interaction unavailable; no click-through fallback. */
 henka_interaction_result henka_scene_query_interaction(
     const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,
     henka_vec3 observer_position, henka_entity* out_target);
@@ -740,6 +748,14 @@ henka_result henka_scene_get_entity_lod(
     const henka_scene* scene,
     henka_entity entity,
     henka_scene_lod_desc* out_lod);
+/* Legacy render_resources get/set projects only slots 0..3; replacing it
+ * never removes extended lights. Borrowed sorted extension remains valid
+ * until the next light mutation or scene destruction. */
+henka_result henka_scene_get_extended_lights(const henka_scene* scene,
+    const henka_scene_light_entry** out_entries,size_t* out_count);
+henka_result henka_scene_set_extended_lights(henka_scene* scene,
+    const henka_scene_light_entry* entries,size_t count);
+size_t henka_scene_get_light_count(const henka_scene* scene);
 henka_result henka_scene_add_light(
     henka_scene* scene,
     henka_scene_light_desc light,

@@ -3216,6 +3216,9 @@ static bool test_scene_render_resources_save_load_is_complete(void)
     {
         goto cleanup;
     }
+    henka_scene_light_entry extended[2]={{4,expected.local_lights[1]},{9,expected.local_lights[1]}};
+    extended[1].light.intensity=73.0f;extended[1].light.enabled=false;
+    if(henka_scene_set_extended_lights(scene,extended,2)!=HENKA_SUCCESS)goto cleanup;
     if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS)
     {
         goto cleanup;
@@ -3244,6 +3247,7 @@ static bool test_scene_render_resources_save_load_is_complete(void)
     {
         goto cleanup;
     }
+    if(henka_scene_set_extended_lights(scene,NULL,0)!=HENKA_SUCCESS)goto cleanup;
     if (sandbox3d_game_authoring_load(authoring, project_root) != HENKA_SUCCESS)
     {
         goto cleanup;
@@ -3252,6 +3256,10 @@ static bool test_scene_render_resources_save_load_is_complete(void)
     {
         goto cleanup;
     }
+    const henka_scene_light_entry* restored=NULL;size_t restored_count=0;
+    if(henka_scene_get_extended_lights(scene,&restored,&restored_count)!=HENKA_SUCCESS ||
+        restored_count!=2 || restored[0].index!=4 || restored[1].index!=9 ||
+        restored[1].light.intensity!=73.0f||restored[1].light.enabled)goto cleanup;
     success = actual.local_light_active[1] &&
         actual.local_lights[1].type == HENKA_SCENE_LIGHT_POINT &&
         actual.local_lights[1].position.x == expected.local_lights[1].position.x &&

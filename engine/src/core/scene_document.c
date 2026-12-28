@@ -116,6 +116,7 @@ typedef struct henka_scene_document_storage
     henka_scene_document_environment_value environment;
     henka_scene_render_settings render_settings;
     henka_scene_render_resources render_resources;
+    henka_local_light_extension extended_lights;
     bool has_camera;
     henka_camera camera;
     henka_scene_document_object objects[HENKA_SCENE_DOCUMENT_MAX_OBJECTS];
@@ -1050,6 +1051,7 @@ static henka_result henka_scene_document_validate_storage(
         !henka_scene_document_validate_environment_value(&storage->environment) ||
         henka_scene_render_settings_validate(&storage->render_settings) != HENKA_SUCCESS ||
         henka_scene_render_resources_validate(&storage->render_resources) != HENKA_SUCCESS ||
+        henka_local_light_validate_extension(storage->extended_lights.entries,storage->extended_lights.count)!=HENKA_SUCCESS ||
         (storage->has_camera && !henka_camera_is_valid(&storage->camera)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1356,6 +1358,7 @@ void henka_scene_document_destroy(henka_scene_document* document)
     {
         return;
     }
+    henka_free(document->storage->extended_lights.entries);
     henka_free(document->storage);
     henka_free(document);
 }
@@ -1366,6 +1369,7 @@ henka_result henka_scene_document_clear(henka_scene_document* document)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    henka_free(document->storage->extended_lights.entries);
     memset(document->storage, 0, sizeof(*document->storage));
     document->storage->next_id = 1U;
     memcpy(
@@ -1449,8 +1453,12 @@ henka_result henka_scene_document_copy(
         return HENKA_ERROR_OUT_OF_MEMORY;
     }
     *replacement = *source->storage;
+    replacement->extended_lights=(henka_local_light_extension){0};
+    henka_result light_copy=henka_local_light_copy(&replacement->extended_lights,&source->storage->extended_lights);
+    if(light_copy!=HENKA_SUCCESS){henka_free(replacement);return light_copy;}
     previous = destination->storage;
     destination->storage = replacement;
+    henka_free(previous->extended_lights.entries);
     henka_free(previous);
     return HENKA_SUCCESS;
 }
@@ -2062,6 +2070,55 @@ henka_result henka_scene_document_get_render_settings(
     return HENKA_SUCCESS;
 }
 
+henka_result henka_scene_document_get_extended_lights(const henka_scene_document* d,
+    const henka_scene_light_entry** out_entries,size_t* out_count)
+{
+    if(out_entries)*out_entries=NULL;
+    if(out_count)*out_count=0;
+    if(!d||!d->storage||!out_entries||!out_count)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_entries=d->storage->extended_lights.entries;*out_count=d->storage->extended_lights.count;return HENKA_SUCCESS;
+}
+henka_result henka_scene_document_set_extended_lights(henka_scene_document* d,
+    const henka_scene_light_entry* entries,size_t count)
+{
+    if(!d||!d->storage)return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_local_light_replace(&d->storage->extended_lights,entries,count);
+}
+henka_result henka_scene_document_get_light(const henka_scene_document* d,uint32_t i,henka_scene_light_desc* out)
+{
+    if(!d||!d->storage||!out)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(i>=HENKA_SCENE_MAX_LOCAL_LIGHTS)return henka_local_light_get(&d->storage->extended_lights,i,out);
+    if(!d->storage->render_resources.local_light_active[i])return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=d->storage->render_resources.local_lights[i];return HENKA_SUCCESS;
+}
+henka_result henka_scene_document_add_light(henka_scene_document* d,henka_scene_light_desc light,uint32_t* out)
+{
+    if(out)*out=UINT32_MAX;
+    if(!d||!d->storage||!out||henka_scene_validate_light(&light)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    for(uint32_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)if(!d->storage->render_resources.local_light_active[i]){
+        d->storage->render_resources.local_lights[i]=light;d->storage->render_resources.local_light_active[i]=true;*out=i;return HENKA_SUCCESS;
+    }
+    uint32_t id=henka_local_light_next(&d->storage->extended_lights);
+    if(id==UINT32_MAX)return HENKA_ERROR_LIMIT;
+    henka_result r=henka_local_light_insert(&d->storage->extended_lights,id,light);
+    if(r==HENKA_SUCCESS)*out=id;
+    return r;
+}
+henka_result henka_scene_document_update_light(henka_scene_document* d,uint32_t i,henka_scene_light_desc light)
+{
+    if(!d||!d->storage||henka_scene_validate_light(&light)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(i>=HENKA_SCENE_MAX_LOCAL_LIGHTS)return henka_local_light_update(&d->storage->extended_lights,i,light);
+    if(!d->storage->render_resources.local_light_active[i])return HENKA_ERROR_INVALID_ARGUMENT;
+    d->storage->render_resources.local_lights[i]=light;return HENKA_SUCCESS;
+}
+henka_result henka_scene_document_remove_light(henka_scene_document* d,uint32_t i)
+{
+    if(!d||!d->storage)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(i>=HENKA_SCENE_MAX_LOCAL_LIGHTS)return henka_local_light_remove(&d->storage->extended_lights,i);
+    if(!d->storage->render_resources.local_light_active[i])return HENKA_ERROR_INVALID_ARGUMENT;
+    memset(&d->storage->render_resources.local_lights[i],0,sizeof(d->storage->render_resources.local_lights[i]));
+    d->storage->render_resources.local_light_active[i]=false;return HENKA_SUCCESS;
+}
 henka_result henka_scene_document_set_render_resources(
     henka_scene_document* document,
     henka_scene_render_resources resources)
@@ -2383,6 +2440,12 @@ static bool henka_scene_document_payload_size(
             HENKA_SCENE_DOCUMENT_RENDER_RESOURCES_VALUE_COUNT * sizeof(uint32_t)))
     {
         return false;
+    }
+    if(storage->extended_lights.count){
+        const size_t record_bytes=(1U+HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT)*sizeof(uint32_t);
+        if(storage->extended_lights.count>UINT32_MAX || storage->extended_lights.count>SIZE_MAX/record_bytes ||
+            !henka_scene_document_size_add(&size,sizeof(uint32_t)) ||
+            !henka_scene_document_size_add(&size,storage->extended_lights.count*record_bytes))return false;
     }
     *out_size = size;
     return size <= HENKA_SCENE_DOCUMENT_MAX_FILE_BYTES - HENKA_SCENE_DOCUMENT_HEADER_BYTES;
@@ -2929,17 +2992,11 @@ static void henka_scene_document_encode_render_settings(
     henka_scene_document_writer_float(writer, settings->fog.density);
 }
 
-static void henka_scene_document_encode_render_resources(
-    henka_scene_document_writer* writer,
-    const henka_scene_render_resources* resources)
+static void henka_scene_document_encode_light(henka_scene_document_writer* writer,
+    const henka_scene_light_desc* light,bool active)
 {
-    uint32_t index;
-
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
-    {
-        const henka_scene_light_desc* light = &resources->local_lights[index];
         henka_scene_document_writer_u32(
-            writer, resources->local_light_active[index] ? 1U : 0U);
+            writer, active ? 1U : 0U);
         henka_scene_document_writer_u32(writer, (uint32_t)light->type);
         henka_scene_document_writer_float(writer, light->position.x);
         henka_scene_document_writer_float(writer, light->position.y);
@@ -2955,7 +3012,14 @@ static void henka_scene_document_encode_render_resources(
         henka_scene_document_writer_float(writer, light->inner_cone_cosine);
         henka_scene_document_writer_float(writer, light->outer_cone_cosine);
         henka_scene_document_writer_u32(writer, light->enabled ? 1U : 0U);
-    }
+}
+
+static void henka_scene_document_encode_render_resources(
+    henka_scene_document_writer* writer,const henka_scene_render_resources* resources)
+{
+    uint32_t index;
+    for(index=0U;index<HENKA_SCENE_MAX_LOCAL_LIGHTS;++index)
+        henka_scene_document_encode_light(writer,&resources->local_lights[index],resources->local_light_active[index]);
     for (index = 0U; index < HENKA_SCENE_MAX_REFLECTION_PROBES; ++index)
     {
         const henka_scene_reflection_probe_desc* probe =
@@ -3313,20 +3377,9 @@ static bool henka_scene_document_decode_render_settings(
     return henka_scene_render_settings_validate(settings) == HENKA_SUCCESS;
 }
 
-static bool henka_scene_document_decode_render_resources(
-    henka_scene_document_reader* reader,
-    henka_scene_render_resources* resources)
+static bool henka_scene_document_decode_light(henka_scene_document_reader* reader,
+    henka_scene_light_desc* light,bool* out_active)
 {
-    uint32_t index;
-
-    if (reader == NULL || resources == NULL)
-    {
-        return false;
-    }
-    *resources = henka_scene_render_resources_default();
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
-    {
-        henka_scene_light_desc* light = &resources->local_lights[index];
         uint32_t active;
         uint32_t type;
         uint32_t enabled;
@@ -3350,10 +3403,10 @@ static bool henka_scene_document_decode_render_resources(
         {
             return false;
         }
-        resources->local_light_active[index] = active != 0U;
+        *out_active = active != 0U;
         light->type = (henka_scene_light_type)type;
         light->enabled = enabled != 0U;
-        if (!resources->local_light_active[index])
+        if (!*out_active)
         {
             memset(light, 0, sizeof(*light));
         }
@@ -3361,7 +3414,16 @@ static bool henka_scene_document_decode_render_resources(
         {
             light->direction = henka_vec3_normalize(light->direction);
         }
-    }
+    return true;
+}
+static bool henka_scene_document_decode_render_resources(
+    henka_scene_document_reader* reader,henka_scene_render_resources* resources)
+{
+    uint32_t index;
+    if(!reader||!resources)return false;
+    *resources=henka_scene_render_resources_default();
+    for(index=0U;index<HENKA_SCENE_MAX_LOCAL_LIGHTS;++index)
+        if(!henka_scene_document_decode_light(reader,&resources->local_lights[index],&resources->local_light_active[index]))return false;
     for (index = 0U; index < HENKA_SCENE_MAX_REFLECTION_PROBES; ++index)
     {
         henka_scene_reflection_probe_desc* probe =
@@ -3868,6 +3930,14 @@ static bool henka_scene_document_make_payload(
     henka_scene_document_encode_weather(&writer, &storage->environment);
     henka_scene_document_writer_float(&writer, storage->environment.moon_dark_fraction);
     henka_scene_document_writer_string(&writer, storage->scene_name);
+    if(storage->extended_lights.count){
+        henka_scene_document_writer_u32(&writer,(uint32_t)storage->extended_lights.count);
+        for(size_t i=0;i<storage->extended_lights.count;++i){
+            const henka_scene_light_entry* entry=&storage->extended_lights.entries[i];
+            henka_scene_document_writer_u32(&writer,entry->index);
+            henka_scene_document_encode_light(&writer,&entry->light,true);
+        }
+    }
     if (writer.failed || writer.position != payload_size)
     {
         henka_free(payload);
@@ -4007,7 +4077,7 @@ henka_result henka_scene_document_save_file(
     header[1] = HENKA_SCENE_DOCUMENT_MAGIC_1;
     header[2] = HENKA_SCENE_DOCUMENT_MAGIC_2;
     header[3] = HENKA_SCENE_DOCUMENT_MAGIC_3;
-    henka_scene_document_write_u32(header + 4U, HENKA_SCENE_DOCUMENT_FORMAT_VERSION);
+    henka_scene_document_write_u32(header + 4U, document->storage->extended_lights.count?HENKA_SCENE_DOCUMENT_FORMAT_VERSION:HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION);
     henka_scene_document_write_u32(header + 8U, HENKA_SCENE_DOCUMENT_HEADER_BYTES);
     henka_scene_document_write_u64(header + 12U, (uint64_t)payload_size);
     henka_scene_document_write_u32(header + 20U, (uint32_t)document->storage->object_count);
@@ -4162,6 +4232,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4313,6 +4384,27 @@ henka_result henka_scene_document_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
+    if(format_version>=HENKA_SCENE_DOCUMENT_FORMAT_VERSION){
+        uint32_t count=0;
+        const size_t record_bytes=(1U+HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT)*sizeof(uint32_t);
+        if(!henka_scene_document_reader_u32(&reader,&count) || !count ||
+            count>(reader.size-reader.position)/record_bytes ||
+            (size_t)count*record_bytes!=reader.size-reader.position){
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+        }
+        candidate->extended_lights.entries=henka_calloc(count,sizeof(*candidate->extended_lights.entries));
+        if(!candidate->extended_lights.entries){result=HENKA_ERROR_OUT_OF_MEMORY;goto load_cleanup;}
+        candidate->extended_lights.count=count;
+        candidate->extended_lights.capacity=count;
+        for(size_t i=0;i<count;++i){
+            bool active=false;
+            henka_scene_light_entry* entry=&candidate->extended_lights.entries[i];
+            if(!henka_scene_document_reader_u32(&reader,&entry->index) ||
+                !henka_scene_document_decode_light(&reader,&entry->light,&active)||!active){
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+            }
+        }
+    }
     if (reader.failed || reader.position != reader.size ||
         henka_scene_document_validate_storage(candidate) != HENKA_SUCCESS)
     {
@@ -4327,6 +4419,7 @@ henka_result henka_scene_document_load_file(
     result = HENKA_SUCCESS;
 
 load_cleanup:
+    if(candidate)henka_free(candidate->extended_lights.entries);
     henka_free(candidate);
     henka_free(data);
     return result;
@@ -4379,7 +4472,7 @@ henka_result henka_scene_document_format_inspection(
             buffer_capacity,
             &size,
             "HSCN version=%u name=%s objects=%zu next_id=%llu\n",
-            (unsigned int)HENKA_SCENE_DOCUMENT_FORMAT_VERSION,
+            (unsigned int)(document->storage->extended_lights.count?HENKA_SCENE_DOCUMENT_FORMAT_VERSION:HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION),
             document->storage->scene_name,
             document->storage->object_count,
             (unsigned long long)document->storage->next_id))

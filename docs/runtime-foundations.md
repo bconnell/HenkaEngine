@@ -534,16 +534,14 @@ Overflow uses deterministic entity order and preserves the opaque-first pass. Di
 
 ### Local lights and fog
 
-Scenes support a bounded four-light point/spot list with:
+Scenes support dynamically owned point/spot lights with four historical inline slots and a checked, sparse extension with stable slot IDs. The legacy render-resource value API exposes and replaces only the inline slots and reflection probes; it does not erase extended entries. The light authority supports:
 
 - normalized directions;
 - inverse-square/range falloff;
 - spot cones.
 
 Historically, HSCN v12 introduced persisted value-owned light descriptors and
-local reflection-probe volumes. The current writer emits HSCN v28. The renderer
-derives GPU shadow and probe-capture resources after load; those runtime
-resources are not document state.
+local reflection-probe volumes. The current writer emits HSCN v29 with extended local lights; otherwise v28. The extension appends counted, sorted active records, preserving disabled-light descriptors and holes. Rendering capacity is independently measured on the active GL context. Four compact enabled lights retain the legacy uniforms; additional active lights use four std140 vec4 values (64 bytes) per light in one measured uniform block. Runtime checks the linked block layout and rejects excess enabled lights or incompatible scene-lit custom material shaders explicitly, without discarding authored data. Disabled lights consume no rendering slots. This does not expand the separately supported one point and one spot shadow owner; the first enabled light of each type retains that role across all stable slots. The renderer derives GPU shadow and probe-capture resources after load; those runtime resources are not document state.
 
 Current GL 3.3 local shadow resources include:
 

@@ -382,6 +382,12 @@ if (-not $sceneDocumentVersionMatch.Success) {
     Add-Finding "engine/include/henka/scene_document.h: current HSCN writer version could not be determined"
 } else {
     $currentSceneDocumentVersion = [int]$sceneDocumentVersionMatch.Groups[1].Value
+    $inlineLightVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $inlineLightVersion = if ($inlineLightVersionMatch.Success) { [int]$inlineLightVersionMatch.Groups[1].Value } else { 0 }
+    if ($inlineLightVersion -lt 1 -or $inlineLightVersion -ge $currentSceneDocumentVersion) {
+        Add-Finding "engine/include/henka/scene_document.h: conditional inline-light writer fallback version is invalid"
+    }
     $currentSceneDocumentClaim = "HSCN v$currentSceneDocumentVersion"
     foreach ($document in @(
         [pscustomobject]@{ Path = "docs/current-capabilities.md"; Text = $capabilities },
@@ -432,13 +438,13 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $audioHistoryPattern = '(?is)Historically,\s*HSCN v' + $audioEmitterVersion +
             ' introduced per-object audio emitter settings and HSCN\s*v' + $audioListenerVersion +
             ' introduced the document-level listener\.\s*The current writer emits HSCN\s*v' +
-            $currentSceneDocumentVersion + '\.'
+            $currentSceneDocumentVersion + ' with extended local lights; otherwise v' +  $inlineLightVersion + '\.'
         if ($audioDocumentation -notmatch $audioHistoryPattern) {
             Add-Finding "docs/audio.md: historical emitter/listener format milestones and current writer version must match Scene Document source"
         }
 
         $audioMatrixPattern = '(?i)Current HSCN v' + $currentSceneDocumentVersion +
-            ' writer; Audio emitter fields introduced in v' + $audioEmitterVersion +
+            ' writer \(v' +  $inlineLightVersion + ' without extended local lights\); Audio emitter fields introduced in v' + $audioEmitterVersion +
             ' and listener in v' + $audioListenerVersion + '(?=[;|.])'
         if (-not $audioMatrixMatch.Success -or $audioMatrixMatch.Value -notmatch $audioMatrixPattern) {
             Add-Finding "docs/engine-completion-matrix.md: Audio persistence must distinguish historical field introduction from the current HSCN writer"
@@ -449,7 +455,7 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $renderResourcesVersion = [int]$renderResourcesVersionMatch.Groups[1].Value
         $renderResourcesHistoryPattern = '(?is)Historically,\s*HSCN v' + $renderResourcesVersion +
             ' introduced persisted value-owned light descriptors and\s+local reflection-probe volumes\.\s*' +
-            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + '\.'
+            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with extended local lights; otherwise v' +  $inlineLightVersion + '\.'
         if ($runtimeFoundations -notmatch $renderResourcesHistoryPattern) {
             Add-Finding "docs/runtime-foundations.md: render-resource format history and current writer version must match Scene Document source"
         }

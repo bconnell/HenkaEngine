@@ -13,6 +13,8 @@
  */
 /* Intrusive, slot-ordered adjacency: no separate allocations or borrowed
  * addresses into the reallocatable entity table. */
+#include "local_light_collection.h"
+
 typedef struct henka_scene_children
 {
     henka_entity first;
@@ -90,6 +92,7 @@ struct henka_scene
     henka_scene_light_desc local_lights[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     bool local_light_active[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     henka_scene_fog_desc fog;
+    henka_local_light_extension extended_lights;
 };
 
 /* One atomic scene frame with optional player pose/sprite, optional camera

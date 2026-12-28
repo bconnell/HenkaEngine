@@ -114,6 +114,10 @@ valid binding may be repaired in the editor, but invalid actor identity fails
 Play before publishing runtime state. A startup-scene switch with the binding
 still set is rejected so document-local IDs cannot silently transfer to a
 new scene; the move transaction retains the original scene's identity.
+For configured editor Play, the same controller eye and actor identity own
+the game view. Hiding Tools enables gameplay input, showing Tools makes
+the player input neutral, and stopping the isolated Play scene restores
+the prior editing camera. An unbound project's editor observer is unchanged.
 
 For an unbound project, Save As selects the newly saved scene as startup.
 An active explicit player binding prevents a startup-changing Save As until
@@ -292,7 +296,7 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v28 persists an optional confined native authoring metadata reference alongside
+Since HSCN v28, Scene Documents persist an optional confined native authoring metadata reference alongside
 its authoritative geometry source. Metadata does not replace the HAMS mesh and
 is absent when reading v1-v27. Normal Save and Save As stage the optional
 metadata generation together with committed geometry; Open restores the stored
@@ -326,7 +330,7 @@ New/remapped owners, active edit gestures, unsupported bodies, contacts,
 joints or transforms/bounds changed on an unlisted linked body are rejected
 before publication. Broader structural and contact reconciliation remain open.
 
-HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v29 persists extended local lights as well as lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -335,8 +339,9 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v28 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v29 and applies defaults
 for fields absent from older versions without rewriting the source file.
+The writer emits v29 only with a nonempty sparse local-light extension and otherwise preserves v28 byte layout. v29 appends a count and ascending distinct slot IDs beyond the four legacy slots after the scene-name field; each record includes its full active light descriptor, including the independently enabled flag. Unknown, duplicate or malformed slots and invalid/truncated lengths fail closed before replacing the document.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.
 Version-gated migrations include the v7 controller default, v8 controller

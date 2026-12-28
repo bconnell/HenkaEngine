@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <henka/dialogue.h>
+#include <henka/persistence.h>
 #include <henka/scene.h>
 #include <henka/scene_document.h>
 
@@ -435,6 +436,35 @@ henka_result sandbox3d_game_authoring_save_play_state(
 henka_result sandbox3d_game_authoring_load_play_state(
     sandbox3d_game_authoring* authoring,
     const char* project_root);
+/* Standalone restart checkpoint seams: load only before first Play;
+ * save only the retained runtime State after a verified successful Stop.
+ * The caller owns the user directory, slot lock and explicit save policy. */
+henka_result sandbox3d_game_authoring_load_restart_checkpoint(
+    sandbox3d_game_authoring* authoring,const char* user_root,const char* slot,
+    const char* project_id,const char* canonical_scene,bool* present);
+henka_result sandbox3d_game_authoring_save_restart_checkpoint(
+    sandbox3d_game_authoring* authoring,const char* user_root,const char* slot,
+    const char* project_id,const char* canonical_scene);
+/* Standalone authored route scope. The settings view is borrowed and must
+ * outlive the coordinator. Editor settings and document persistence are not
+ * altered; only the existing Play/player/dialogue validators consume it. */
+henka_result sandbox3d_game_authoring_read_runtime_manifest(
+    const sandbox3d_game_authoring* authoring,henka_settings** out_settings);
+henka_result sandbox3d_game_authoring_validate_runtime_scope(
+    const henka_settings* scope,const char* project_root,henka_scene_document_id* out_player);
+henka_result sandbox3d_game_authoring_configure_runtime_scope(
+    sandbox3d_game_authoring* authoring,const henka_settings* scope);
+henka_result sandbox3d_game_authoring_restore_progress_snapshot(
+    sandbox3d_game_authoring* authoring,const henka_script_progress* progress,const char* scene,bool* present);
+henka_result sandbox3d_game_authoring_stage_progress_snapshot(
+    const sandbox3d_game_authoring* authoring,henka_script_progress* progress,const char* scene);
+henka_result sandbox3d_game_authoring_commit_progress_snapshot(
+    const sandbox3d_game_authoring* authoring,henka_script_progress* progress,const char* scene);
+henka_result sandbox3d_game_authoring_read_live_state(
+    const sandbox3d_game_authoring* authoring,henka_script_state_identity identity,uint32_t key,
+    henka_script_state_value* out_value,bool* present);
+henka_result sandbox3d_game_authoring_validate_player_spawn(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id expected);
 /* State access stays behind the authoring coordinator. Both operations reject
  * while Play is active; callers cannot mutate or inspect the borrowed runtime
  * store through a raw pointer and bypass the Edit-vs-Play lock. */
@@ -476,6 +506,11 @@ typedef struct sandbox3d_game_dialogue_binding
     uint64_t delivered_revision;
 } sandbox3d_game_dialogue_binding;
 henka_result sandbox3d_game_authoring_load_dialogue_bindings(
+    const sandbox3d_game_authoring* authoring,
+    sandbox3d_game_dialogue_binding** out_bindings,size_t* out_count);
+/* Editor Play captures the effective staged startup-scene namespace before
+ * starting. Playing another scene yields no bindings; no manifest is written. */
+henka_result sandbox3d_game_authoring_load_dialogue_bindings_preview(
     const sandbox3d_game_authoring* authoring,
     sandbox3d_game_dialogue_binding** out_bindings,size_t* out_count);
 void sandbox3d_game_authoring_destroy_dialogue_bindings(

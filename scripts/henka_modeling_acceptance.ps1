@@ -107,6 +107,33 @@ function Invoke-ModelControl([string]$Id) {
     return $updated
 }
 
+function Invoke-ModelGestureInput([string]$Event,[string]$Type,[string]$Button,[string]$Release,[string]$Label) {
+    $before = Read-ModelFrame
+    $record = [long][IO.File]::ReadAllLines($automationInputPath).Length + 1L
+    $cursor = (Get-Item -LiteralPath $stdoutPath).Length
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine $Event -SettleMilliseconds 0
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $log = Read-ModelTail $cursor
+        $ack = Get-HenkaModelInputFrameReceipt -Log $log -Record $record -Type $Type -Button $Button `
+            -ReleaseConsumed $Release -AfterFrame $before.Frame -ModelFramePattern $framePattern
+        if ($null -ne $ack) {
+            # The next submitted layout proves the acknowledged frame completed
+            # the synchronous engine/render loop. No later input is queued yet.
+            $frameMatch = [regex]::Match($ack.Line,$framePattern)
+            if ($ownerId -and $frameMatch.Groups[2].Value -ne $ownerId) { throw 'Gesture acknowledgement changed modeling owner.' }
+            $completed = Read-ModelFrame -After $ack.Frame
+            $reasons = [regex]::Matches((Read-ModelTail $cursor),'(?m)^MODEL_SCULPT [^\r\n]+') | ForEach-Object { $_.Value }
+            Write-Host "$Label input=$record acknowledged=$($ack.Line) completed=$($completed.Line) $($reasons -join '; ')"
+            return $completed
+        }
+        Start-Sleep -Milliseconds 75
+    } while ($clock.Elapsed.TotalSeconds -lt 5)
+    $observed = Read-ModelFrame
+    $reasons = [regex]::Matches($log,'(?m)^MODEL_SCULPT [^\r\n]+') | ForEach-Object { $_.Value }
+    throw "No completed $Label receipt for input $record ($Event), after frame $($before.Frame). $($observed.Line) $($reasons -join '; ')"
+}
+
 function Save-ModelFrame([string]$Label) {
     $path = Join-Path $runtimeDirectory ("model-" + $Label + ".png")
     Save-ProbeWindowScreenshot -Handle $capturedProcess.Process.MainWindowHandle -Path $path
@@ -261,24 +288,29 @@ foreach ($brush in @('pinch','spread','relax','polish','crease','ridge','twist_p
     Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
 }
 $null = Invoke-ModelControl sculpt_input_mode
+$armCursor = (Get-Item -LiteralPath $stdoutPath).Length
 $null = Invoke-ModelControl sculpt_inflate
+$armed = Wait-ModelAck $armCursor '(?m)^MODEL_SCULPT \d+ armed owner=\d+ revision=\d+ brush=sculpt_inflate [^\r\n]+' 'sculpt viewport arm'
+Write-Host $armed.Value
 $sx = Format-HenkaAutomationFloat -Value $initialPickX
 $sy = Format-HenkaAutomationFloat -Value $initialPickY
 $ex = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.025)
-Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $sx $sy"
-Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left down $sx $sy"
+$null = Invoke-ModelGestureInput "move $sx $sy" move none 0 'sculpt approach'
 try {
-    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $ex $sy"
-    $held = Read-ModelFrame -After (Read-ModelFrame).Frame
+    $pressed = Invoke-ModelGestureInput "button left down $sx $sy" button-down left 0 'sculpt press'
+    Assert-ModelPreview $pressed $refined.Source
+    $held = Invoke-ModelGestureInput "move $ex $sy" move none 0 'sculpt held move'
     Assert-ModelPreview $held $refined.Source
     $steady = Read-ModelFrame -After $held.Frame
     Assert-ModelPreview $steady $refined.Source
     if ($steady.View -ne $held.View) { throw 'Stationary pointer repeated a sculpt dab.' }
     Save-ModelFrame 'live-inflate'
+} catch {
+    Write-Host "Sculpt gesture failed before release: $_"
+    throw
 } finally {
-    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left up $ex $sy"
+    $surface = Invoke-ModelGestureInput "button left up $ex $sy" button-up left 1 'sculpt release'
 }
-$surface = Read-ModelFrame -After (Read-ModelFrame).Frame
 Assert-ModelPreview $surface $refined.Source
 Save-ModelFrame 'viewport-inflate'
 Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source

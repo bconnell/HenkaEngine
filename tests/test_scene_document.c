@@ -793,6 +793,7 @@ static bool test_scene_document_read_name_extension_size(
         return true;
     }
     if ((format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION &&
+         format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION &&
          format_version != HENKA_SCENE_DOCUMENT_PARTICLE2D_FORMAT_VERSION &&
@@ -2449,8 +2450,80 @@ cleanup:
     return ok;
 }
 
+static bool test_scene_document_extended_lights(void)
+{
+    const char* path="build/test_tmp/scene_document_extended_lights.hscene";
+    const char* legacy="build/test_tmp/scene_document_light_legacy28.hscene";
+    henka_scene_document *doc=NULL,*loaded=NULL,*copy=NULL;
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true};
+    henka_scene_light_desc seen={0};henka_scene_render_resources rr;
+    const henka_scene_light_entry* entries=NULL;
+    size_t count=0;uint32_t id=UINT32_MAX;bool equal=false,pass=false;
+    FILE* file=NULL;long length=0;
+#define LIGHT_CHECK(e) do{if(!(e)){fprintf(stderr,"extended light test line %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    LIGHT_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_create(&copy)==HENKA_SUCCESS);
+    for(uint32_t i=0;i<4;++i){light.position.x=(float)i;LIGHT_CHECK(henka_scene_document_add_light(doc,light,&id)==HENKA_SUCCESS&&id==i);}
+    LIGHT_CHECK(henka_scene_document_save_file(doc,".",legacy)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(legacy,"rb");LIGHT_CHECK(file&&fread(header,1,8,file)==8&&header[4]==28);fclose(file);file=NULL;}
+    LIGHT_CHECK(henka_scene_document_load_file(loaded,".",legacy)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    for(uint32_t i=4;i<12;++i){light.position.x=(float)i;light.enabled=i!=10;LIGHT_CHECK(henka_scene_document_add_light(doc,light,&id)==HENKA_SUCCESS&&id==i);}
+    LIGHT_CHECK(henka_scene_document_remove_light(doc,6)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_get_light(doc,6,&seen)!=HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_add_light(doc,light,&id)==HENKA_SUCCESS&&id==6);
+    LIGHT_CHECK(henka_scene_document_remove_light(doc,8)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_get_light(doc,9,&seen)==HENKA_SUCCESS);
+    seen.direction=(henka_vec3){1.23f,-2.34f,.88f};
+    LIGHT_CHECK(henka_scene_document_update_light(doc,9,seen)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_get_render_resources(doc,&rr)==HENKA_SUCCESS);
+    rr.local_lights[0].intensity=2;
+    LIGHT_CHECK(henka_scene_document_set_render_resources(doc,rr)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_get_extended_lights(doc,&entries,&count)==HENKA_SUCCESS&&count==7&&entries[4].index==9);
+    LIGHT_CHECK(henka_scene_document_get_light(doc,10,&seen)==HENKA_SUCCESS&&!seen.enabled);
+    LIGHT_CHECK(henka_scene_document_copy(copy,doc)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    henka_memory_test_fail_after(1);
+    {henka_result r=henka_scene_document_copy(copy,doc);henka_memory_test_disable_failures();LIGHT_CHECK(r==HENKA_ERROR_OUT_OF_MEMORY);}
+    LIGHT_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    henka_scene_light_entry different={42,light};
+    henka_memory_test_fail_after(0);
+    {henka_result r=henka_scene_document_set_extended_lights(doc,&different,1);henka_memory_test_disable_failures();LIGHT_CHECK(r==HENKA_ERROR_OUT_OF_MEMORY);}
+    LIGHT_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    LIGHT_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(path,"rb");LIGHT_CHECK(file&&fread(header,1,8,file)==8&&header[4]==29);LIGHT_CHECK(fseek(file,0,SEEK_END)==0);length=ftell(file);LIGHT_CHECK(length>500);fclose(file);file=NULL;}
+    LIGHT_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    for(size_t budget=0;budget<3;++budget){
+        henka_memory_test_fail_after(budget);
+        henka_result r=henka_scene_document_load_file(loaded,".",path);
+        henka_memory_test_disable_failures();
+        LIGHT_CHECK(r==HENKA_ERROR_OUT_OF_MEMORY);
+        LIGHT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    }
+    /* Corrupt the distinct second extension ID into a duplicate with valid
+       checksum so the failure exercises identity validation, not CRC. */
+    LIGHT_CHECK(test_scene_document_patch_u32_and_checksum(path,length-7L*68L+68L,4));
+    LIGHT_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    LIGHT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    LIGHT_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    LIGHT_CHECK(test_scene_document_patch_u32_and_checksum(path,length-7L*68L-4L,UINT32_MAX));
+    LIGHT_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    LIGHT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    LIGHT_CHECK(henka_scene_document_clear(copy)==HENKA_SUCCESS);
+    LIGHT_CHECK(henka_scene_document_get_extended_lights(copy,&entries,&count)==HENKA_SUCCESS&&count==0&&entries==NULL);
+    pass=true;
+done:
+    henka_memory_test_disable_failures();if(file)fclose(file);
+    henka_scene_document_destroy(copy);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(path);(void)remove(legacy);return pass;
+#undef LIGHT_CHECK
+}
+
 int main(void)
 {
+    if(!test_scene_document_extended_lights())return 1;
     const char* first_path = "build/test_tmp/scene_document_slice_b.hscene";
     const char* second_path = "build/test_tmp/scene_document_slice_b_copy.hscene";
     const char* malformed_path = "build/test_tmp/scene_document_malformed.hscene";

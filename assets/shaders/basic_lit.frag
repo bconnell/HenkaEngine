@@ -99,6 +99,17 @@ uniform vec4 localLightPositionRange[4];
 uniform vec4 localLightColorIntensity[4];
 uniform vec4 localLightDirectionInner[4];
 uniform vec4 localLightOuterType[4];
+/* Native runtime injects the measured context capacity after #version.
+ * External standalone compilation retains the original four-light ABI. */
+#ifndef HENKA_EXTENDED_LIGHT_CAPACITY
+#define HENKA_EXTENDED_LIGHT_CAPACITY 0
+#endif
+#if HENKA_EXTENDED_LIGHT_CAPACITY > 0
+layout(std140) uniform HenkaExtendedLights {
+    vec4 henkaExtendedLightData[HENKA_EXTENDED_LIGHT_CAPACITY * 4];
+};
+#endif
+
 uniform bool fogEnabled;
 uniform int fogMode;
 uniform vec3 fogColor;
@@ -1288,24 +1299,41 @@ void main()
                     vec3(0.0)),
                 vec3(65504.0));
         }
-        for (int lightIndex = 0; lightIndex < 4; ++lightIndex)
+        for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex)
         {
-            if (lightIndex >= localLightCount)
+            vec4 positionRange, colorIntensity, directionInner, outerType;
+            if (lightIndex < 4)
             {
-                break;
+                positionRange = localLightPositionRange[lightIndex];
+                colorIntensity = localLightColorIntensity[lightIndex];
+                directionInner = localLightDirectionInner[lightIndex];
+                outerType = localLightOuterType[lightIndex];
             }
-            vec3 toLocalLight = localLightPositionRange[lightIndex].xyz - fragWorldPosition;
+            else
+            {
+#if HENKA_EXTENDED_LIGHT_CAPACITY > 0
+                int extendedIndex = (lightIndex - 4) * 4;
+                if (extendedIndex >= HENKA_EXTENDED_LIGHT_CAPACITY * 4) break;
+                positionRange = henkaExtendedLightData[extendedIndex];
+                colorIntensity = henkaExtendedLightData[extendedIndex + 1];
+                directionInner = henkaExtendedLightData[extendedIndex + 2];
+                outerType = henkaExtendedLightData[extendedIndex + 3];
+#else
+                break;
+#endif
+            }
+            vec3 toLocalLight = positionRange.xyz - fragWorldPosition;
             float localDistance = length(toLocalLight);
             vec3 localLightDirection = safeNormalize(toLocalLight, normal);
-            float localRange = max(localLightPositionRange[lightIndex].w, 0.0001);
+            float localRange = max(positionRange.w, 0.0001);
             float rangeFade = saturate(1.0 - localDistance / localRange);
             float attenuation = rangeFade * rangeFade / max(localDistance * localDistance, 1.0);
-            if (localLightOuterType[lightIndex].y > 0.5)
+            if (outerType.y > 0.5)
             {
-                float cone = dot(-localLightDirection, safeNormalize(localLightDirectionInner[lightIndex].xyz, vec3(0.0, -1.0, 0.0)));
+                float cone = dot(-localLightDirection, safeNormalize(directionInner.xyz, vec3(0.0, -1.0, 0.0)));
                 attenuation *= smoothstep(
-                    localLightOuterType[lightIndex].x,
-                    localLightDirectionInner[lightIndex].w,
+                    outerType.x,
+                    directionInner.w,
                     cone);
             }
             float localNDotL = saturate(dot(normal, localLightDirection));
@@ -1316,12 +1344,12 @@ void main()
             float localDistribution = distributionGGX(localNDotH, alpha);
             float localVisibility = visibilitySmithGGXCorrelated(nDotV, localNDotL, alpha);
             vec3 localRadiance = min(
-                clamp(localLightColorIntensity[lightIndex].rgb, vec3(0.0), vec3(16.0)) *
-                clamp(localLightColorIntensity[lightIndex].w, 0.0, 100000.0) * attenuation,
+                clamp(colorIntensity.rgb, vec3(0.0), vec3(16.0)) *
+                clamp(colorIntensity.w, 0.0, 100000.0) * attenuation,
                 vec3(65504.0));
-            float localShadow = localLightOuterType[lightIndex].z > 1.5 ?
+            float localShadow = outerType.z > 1.5 ?
                 pointShadowFactor(normal, localLightDirection) :
-                (localLightOuterType[lightIndex].z > 0.5 ?
+                (outerType.z > 0.5 ?
                     localShadowFactor(normal, localLightDirection) : 1.0);
             float localMicrofacetResponse = min(
                 localDistribution * localVisibility,

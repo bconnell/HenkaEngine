@@ -59,6 +59,7 @@
 #include "terrain_scene_transition.h"
 #include "physics_tools.h"
 #include "game_authoring.h"
+#include "project_dialogue_runtime.h"
 #include "project_path.h"
 #include "document_transition.h"
 #include "scene_name_editor.h"
@@ -536,6 +537,18 @@ typedef struct sandbox3d_state
     sandbox3d_workspace_panel_id pending_detached_panel_id;
     henka_camera camera;
     henka_camera_preset camera_preset;
+    bool editor_play_controller_active;
+    sandbox3d_project_dialogue_runtime editor_dialogue;
+    bool editor_dialogue_loaded;
+    bool editor_dialogue_scope;
+    bool editor_dialogue_frame_owned;
+    bool editor_dialogue_prior_visible;
+    bool editor_dialogue_prior_capture;
+    henka_ui_theme editor_dialogue_prior_theme;
+    henka_camera editor_play_saved_camera;
+    henka_camera_preset editor_play_saved_camera_preset;
+    henka_vec3 editor_play_saved_orbit_target;
+    bool editor_play_saved_orbit_target_valid;
     henka_mesh* cube_mesh;
     henka_mesh* sphere_mesh;
     henka_mesh* ground_mesh;
@@ -6048,6 +6061,8 @@ static henka_result sandbox3d_configure_editor_camera_aspect(
         authoring, (float)width / (float)height);
 }
 
+static void sandbox3d_editor_dialogue_release(henka_engine* engine,sandbox3d_state* state);
+
 static henka_result sandbox3d_replace_scene_document(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -6294,6 +6309,7 @@ static henka_result sandbox3d_replace_scene_document(
     state->camera = candidate_camera;
     state->actions = candidate_actions;
     state->physics.world = candidate_physics;
+    sandbox3d_editor_dialogue_release(engine,state);
     state->game_authoring = candidate_authoring;
     state->dialogue_binding_form_owner=NULL;
     state->dialogue_binding_form_entity=HENKA_INVALID_ENTITY;
@@ -6460,6 +6476,7 @@ cleanup:
     return result;
 }
 
+static float sandbox3d_get_mouse_sensitivity(const sandbox3d_state* state);
 static bool sandbox3d_query_game_authoring_input(
     void* user_data,
     uint32_t action_id);
@@ -14280,24 +14297,108 @@ static bool sandbox3d_query_game_authoring_input(
         (henka_input_action)action_id);
 }
 
+static void sandbox3d_editor_dialogue_end_scope(henka_engine* engine,sandbox3d_state* state)
+{
+    if(!state->editor_dialogue_scope) return;
+    henka_ui_reset_navigation_focus(state->ui);
+    (void)henka_ui_set_theme(state->ui,state->editor_dialogue_prior_theme);
+    henka_ui_set_visible(state->ui,state->editor_dialogue_prior_visible);
+    if(state->editor_dialogue_prior_capture)
+        (void)henka_engine_set_mouse_capture(engine,true);
+    state->editor_dialogue_scope=false;
+}
+
+static void sandbox3d_editor_dialogue_release(henka_engine* engine,sandbox3d_state* state)
+{
+    if(!state->editor_dialogue_loaded && !state->editor_dialogue_scope) return;
+    sandbox3d_project_dialogue_release(&state->editor_dialogue,state->editor_dialogue_scope?state->ui:NULL);
+    sandbox3d_editor_dialogue_end_scope(engine,state);
+    state->editor_dialogue_loaded=false;
+}
+
+static henka_result sandbox3d_editor_start_play(henka_engine* engine,sandbox3d_state* state)
+{
+    sandbox3d_editor_dialogue_release(engine,state);
+    henka_result result=sandbox3d_project_dialogue_load(&state->editor_dialogue,state->game_authoring,true);
+    if(result!=HENKA_SUCCESS) return result;
+    state->editor_dialogue_loaded=true;
+    result=sandbox3d_game_authoring_start_play(state->game_authoring);
+    if(result!=HENKA_SUCCESS) sandbox3d_editor_dialogue_release(engine,state);
+    return result;
+}
+
+static void sandbox3d_editor_dialogue_draw(henka_engine* engine,sandbox3d_state* state,bool cancel)
+{
+    if(!state->editor_dialogue_scope)
+    {
+        state->editor_dialogue_prior_visible=henka_ui_is_visible(state->ui);
+        state->editor_dialogue_prior_theme=henka_ui_get_theme(state->ui);
+        state->editor_dialogue_prior_capture=henka_engine_is_mouse_captured(engine);
+        state->editor_dialogue_scope=true;
+        (void)henka_engine_set_mouse_capture(engine,false);
+        henka_ui_reset_navigation_focus(state->ui);
+    }
+    int width=0,height=0;
+    henka_ui_frame_desc frame={0};
+    henka_ui_rect bounds={0};
+    henka_dialogue_event event={0};
+    bool begun=false;
+    const henka_result metrics=henka_engine_get_framebuffer_size(engine,&width,&height);
+    const henka_result prepared=metrics==HENKA_SUCCESS?sandbox3d_project_dialogue_frame(engine,state->ui,width,height,&frame,&bounds):metrics;
+    (void)henka_ui_set_theme(state->ui,HENKA_UI_THEME_DARK);
+    const henka_result drawn=sandbox3d_project_dialogue_draw(&state->editor_dialogue,state->ui,
+        prepared==HENKA_SUCCESS?&frame:NULL,bounds,cancel,&event,&begun);
+    (void)henka_ui_set_theme(state->ui,state->editor_dialogue_prior_theme);
+    const henka_result dispatched=sandbox3d_project_dialogue_event(&state->editor_dialogue,state->game_authoring,
+        event,sandbox3d_automation_input_is_owned(),"editor_dialogue");
+    if(dispatched!=HENKA_SUCCESS)
+    {
+        sandbox3d_set_status(state,true,"Dialogue consequence failed; Play paused.");
+        (void)sandbox3d_game_authoring_pause_play(state->game_authoring);
+        sandbox3d_editor_dialogue_release(engine,state);
+    }
+    else if(!sandbox3d_project_dialogue_captures(&state->editor_dialogue))
+        sandbox3d_editor_dialogue_end_scope(engine,state);
+    else if(drawn!=HENKA_SUCCESS)
+        sandbox3d_set_status(state,true,"Dialogue display unavailable; Escape cancels safely.");
+}
+
 static void sandbox3d_update_game_authoring(
     henka_engine* engine,
     sandbox3d_state* state, double delta_seconds)
 {
     henka_scene* desired_scene;
+    henka_scene_document_id player_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_vec3 eye;
+    bool gameplay_input;
+    bool running;
+    bool restored_controller_view=false;
 
     if (engine == NULL || state == NULL || state->game_authoring == NULL)
-    {
         return;
-    }
-    (void)sandbox3d_game_authoring_set_play_input_context(
-        state->game_authoring,
-        sandbox3d_query_game_authoring_input,
-        engine,
-        state->camera.position);
+
+    state->editor_dialogue_frame_owned=false;
     desired_scene = sandbox3d_game_authoring_get_play_scene(state->game_authoring);
+    running = sandbox3d_game_authoring_get_play_state(state->game_authoring) ==
+        SANDBOX3D_PLAY_SESSION_RUNNING;
     if (desired_scene == NULL)
     {
+        sandbox3d_editor_dialogue_release(engine,state);
+        if (state->editor_play_controller_active)
+        {
+            state->camera=state->editor_play_saved_camera;
+            state->camera_preset=state->editor_play_saved_camera_preset;
+            state->view_navigation=(sandbox3d_view_navigation_state){0};
+            state->view_navigation.orbit_target=state->editor_play_saved_orbit_target;
+            state->view_navigation.orbit_target_valid=state->editor_play_saved_orbit_target_valid;
+            state->editor_play_controller_active=false;
+            restored_controller_view=true;
+            if (sandbox3d_automation_input_is_owned())
+            {
+                printf("HENKA_AUTOMATION_DIAGNOSTIC editor_controller_view restored.\n");
+                fflush(stdout);
+            }
+        }
         desired_scene = sandbox3d_game_authoring_get_authoring_scene(state->game_authoring);
     }
     if (desired_scene != NULL && state->scene != desired_scene)
@@ -14305,38 +14406,156 @@ static void sandbox3d_update_game_authoring(
         state->scene = desired_scene;
         (void)henka_engine_set_scene(engine, desired_scene);
     }
-    if (sandbox3d_game_authoring_get_play_state(state->game_authoring) !=
-        SANDBOX3D_PLAY_SESSION_RUNNING)
+    if (restored_controller_view && state->scene)
+        (void)henka_scene_set_camera(state->scene,&state->camera);
+    if (!running)
     {
+        if(state->editor_dialogue_scope) sandbox3d_editor_dialogue_release(engine,state);
+        /* Existing camera-observer Play and its stopped/paused setup retain
+         * their established provider; only an opted-in controller session
+         * suppresses held gameplay keys while paused. */
+        (void)sandbox3d_game_authoring_set_play_input_context(state->game_authoring,
+            state->editor_play_controller_active?NULL:sandbox3d_query_game_authoring_input,
+            state->editor_play_controller_active?NULL:engine,state->camera.position);
         return;
     }
-    /* An actual key/mouse press, not a held-state poll, owns the native
-     * interaction command. The camera observer has no invented actor ID.
-     * Do not route an editor panel's keyboard focus into Play. */
-    if (henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT) &&
-        (state->ui == NULL || !henka_ui_is_visible(state->ui) ||
-         state->workspace.model.keyboard_focus_panel == SANDBOX3D_WORKSPACE_PANEL_NONE))
+
+    if(!state->editor_dialogue_loaded)
     {
-        sandbox3d_play_interaction_target target;
+        const henka_result loaded=sandbox3d_project_dialogue_load(&state->editor_dialogue,state->game_authoring,true);
+        if(loaded!=HENKA_SUCCESS)
+        {
+            sandbox3d_set_status(state,true,"Play dialogue binding validation failed.");
+            (void)sandbox3d_game_authoring_set_play_input_context(state->game_authoring,NULL,NULL,state->camera.position);
+            (void)sandbox3d_game_authoring_pause_play(state->game_authoring);
+            return;
+        }
+        state->editor_dialogue_loaded=true;
+    }
+    const bool modal=sandbox3d_project_dialogue_captures(&state->editor_dialogue);
+    bool cancel=modal && henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+    if(cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+    state->editor_dialogue_frame_owned=modal;
+    eye=state->camera.position;
+    if (sandbox3d_game_authoring_get_player_eye(state->game_authoring,&player_id,&eye)!=HENKA_SUCCESS)
+    {
+        sandbox3d_editor_dialogue_release(engine,state);
+        sandbox3d_set_status(state,true,"Play controller camera is unavailable; Stop remains available.");
+        (void)sandbox3d_game_authoring_set_play_input_context(state->game_authoring,NULL,NULL,state->camera.position);
+        (void)sandbox3d_game_authoring_pause_play(state->game_authoring);
+        return;
+    }
+    if (player_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        if (!state->editor_play_controller_active)
+        {
+            henka_camera authored_camera;
+            if (henka_scene_get_camera(state->scene,&authored_camera)!=HENKA_SUCCESS)
+            {
+                sandbox3d_set_status(state,true,"Play camera is unavailable; Stop remains available.");
+                (void)sandbox3d_game_authoring_pause_play(state->game_authoring);
+                return;
+            }
+            state->editor_play_saved_camera=state->camera;
+            state->editor_play_saved_camera_preset=state->camera_preset;
+            state->editor_play_saved_orbit_target=state->view_navigation.orbit_target;
+            state->editor_play_saved_orbit_target_valid=state->view_navigation.orbit_target_valid;
+            state->camera=authored_camera;
+            state->view_navigation=(sandbox3d_view_navigation_state){0};
+            state->editor_play_controller_active=true;
+            sandbox3d_set_status(state,false,"Controller Play: hide Tools with F4 to control the player.");
+            if (sandbox3d_automation_input_is_owned())
+            {
+                printf("HENKA_AUTOMATION_DIAGNOSTIC editor_controller_view active=1 actor=%llu.\n",(unsigned long long)player_id);
+                fflush(stdout);
+            }
+        }
+        state->camera.position=eye;
+    }
+    /* Controller Play is an opt-in game view. Visible tools remain an editor
+     * surface and are never allowed to send their held keys to the player.
+     * Legacy camera-only Play keeps its established panel-focus behavior. */
+    gameplay_input = !modal && (state->ui == NULL || !henka_ui_is_visible(state->ui) ||
+        (!state->editor_play_controller_active &&
+         state->workspace.model.keyboard_focus_panel == SANDBOX3D_WORKSPACE_PANEL_NONE));
+    const bool interaction_pressed=gameplay_input && henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT);
+    sandbox3d_play_interaction_target predicted={0};
+    const henka_ray interaction_ray={state->camera.position,henka_camera_get_forward(&state->camera)};
+    const bool dialogue_interaction_frame=interaction_pressed && state->editor_dialogue.binding_count!=0U &&
+        sandbox3d_game_authoring_query_interaction(state->game_authoring,interaction_ray,player_id,&predicted)==HENKA_SUCCESS &&
+        predicted.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
+        sandbox3d_project_dialogue_has_target(&state->editor_dialogue,predicted.document_id);
+    if (state->editor_play_controller_active && gameplay_input && !(interaction_pressed && state->editor_dialogue.binding_count) &&
+        (henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT) ||
+         henka_engine_is_mouse_captured(engine)))
+    {
+        const henka_vec2 delta=henka_input_get_mouse_delta(engine);
+        henka_camera_apply_mouse_look(&state->camera,-delta.x*sandbox3d_get_mouse_sensitivity(state),
+            -delta.y*sandbox3d_get_mouse_sensitivity(state));
+    }
+    (void)henka_scene_set_camera(state->scene,&state->camera);
+    (void)sandbox3d_game_authoring_set_play_input_context(
+        state->game_authoring,
+        (!modal && !dialogue_interaction_frame && (!state->editor_play_controller_active || gameplay_input))?sandbox3d_query_game_authoring_input:NULL,
+        (!modal && !dialogue_interaction_frame && (!state->editor_play_controller_active || gameplay_input))?engine:NULL,state->camera.position);
+
+    if (interaction_pressed)
+    {
+        sandbox3d_play_interaction_target target={0};
         const henka_ray ray = {state->camera.position,henka_camera_get_forward(&state->camera)};
+        if(dialogue_interaction_frame && state->ui && henka_ui_is_visible(state->ui))
+        {
+            sandbox3d_set_status(state,false,"Hide Tools with F4 to start dialogue.");
+            return;
+        }
         const henka_result interaction = sandbox3d_game_authoring_interact(
-            state->game_authoring,ray,HENKA_INVALID_SCENE_DOCUMENT_ID,&target);
+            state->game_authoring,ray,player_id,&target);
         if (sandbox3d_automation_input_is_owned())
+        {
             printf("HENKA_AUTOMATION_DIAGNOSTIC play_interact result=%d eligibility=%d document_id=%llu.\n",
                 (int)interaction,(int)target.result,(unsigned long long)target.document_id);
+            if (state->editor_play_controller_active)
+                printf("HENKA_AUTOMATION_DIAGNOSTIC editor_controller_interact actor=%llu camera=%.6g,%.6g,%.6g.\n",
+                    (unsigned long long)player_id,(double)state->camera.position.x,
+                    (double)state->camera.position.y,(double)state->camera.position.z);
+            fflush(stdout);
+        }
         if (interaction != HENKA_SUCCESS)
         {
             sandbox3d_set_status(state,true,"Play interaction failed; Stop remains available.");
             return;
         }
+        if(target.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
+            sandbox3d_project_dialogue_has_target(&state->editor_dialogue,target.document_id))
+        {
+            const henka_result opened=sandbox3d_project_dialogue_open(&state->editor_dialogue,
+                state->game_authoring,target.document_id,player_id,sandbox3d_automation_input_is_owned(),"editor_dialogue");
+            state->editor_dialogue_frame_owned=true;
+            cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+            if(cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+            if(opened!=HENKA_SUCCESS)
+            {
+                sandbox3d_set_status(state,true,"Dialogue could not start; Play paused.");
+                (void)sandbox3d_game_authoring_pause_play(state->game_authoring);
+                sandbox3d_editor_dialogue_release(engine,state);
+                return;
+            }
+        }
+    }
+    if(sandbox3d_project_dialogue_captures(&state->editor_dialogue))
+    {
+        sandbox3d_editor_dialogue_draw(engine,state,cancel);
+        if(sandbox3d_game_authoring_get_play_state(state->game_authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING) return;
     }
     if (sandbox3d_game_authoring_advance_play(state->game_authoring, delta_seconds) != HENKA_SUCCESS)
     {
-        sandbox3d_set_status(
-            state,
-            true,
-            "Play paused after a fixed-step failure; Stop remains available.");
+        sandbox3d_editor_dialogue_release(engine,state);
+        sandbox3d_set_status(state,true,"Play paused after a fixed-step failure; Stop remains available.");
+        return;
     }
+    if (state->editor_play_controller_active &&
+        sandbox3d_game_authoring_get_player_eye(state->game_authoring,&player_id,&eye)==HENKA_SUCCESS)
+        state->camera.position=eye;
 }
 
 static bool sandbox3d_commit_game_authoring_object(
@@ -16507,6 +16726,7 @@ static void sandbox3d_release_owned_resources(sandbox3d_state* state)
     }
     henka_action_context_destroy(state->actions);
     henka_settings_destroy(state->settings);
+    sandbox3d_editor_dialogue_release(state->engine,state);
     henka_ui_destroy(state->ui);
     henka_ui_destroy(state->native_panel_ui);
     for (index = 0; index < SANDBOX3D_WORKSPACE_PANEL_COUNT; ++index)
@@ -27811,8 +28031,11 @@ static void sandbox3d_draw_play_interaction_hint(henka_engine* engine,
     {
         const henka_ray ray = {state->camera.position,henka_camera_get_forward(&state->camera)};
         henka_interaction_desc interaction;
+        henka_scene_document_id actor=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_vec3 eye=state->camera.position;
+        (void)sandbox3d_game_authoring_get_player_eye(state->game_authoring,&actor,&eye);
         if (sandbox3d_game_authoring_query_interaction(state->game_authoring,ray,
-                HENKA_INVALID_SCENE_DOCUMENT_ID,&target) == HENKA_SUCCESS &&
+                actor,&target) == HENKA_SUCCESS &&
             target.result == HENKA_INTERACTION_RESULT_AVAILABLE &&
             henka_scene_get_entity_interaction(state->scene,target.runtime_entity,&interaction) == HENKA_SUCCESS &&
             viewport.width > 72 && viewport.height > 84)
@@ -42899,7 +43122,7 @@ details_group_physics:
                         : (play_state == SANDBOX3D_PLAY_SESSION_PAUSED
                             ? sandbox3d_game_authoring_resume_play(state->game_authoring)
                             : (play_state == SANDBOX3D_PLAY_SESSION_STOPPED
-                                ? sandbox3d_game_authoring_start_play(state->game_authoring)
+                                ? sandbox3d_editor_start_play(engine,state)
                                 : HENKA_ERROR_INVALID_ARGUMENT));
                     sandbox3d_set_statusf(
                         state,
@@ -51394,12 +51617,34 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
             !sandbox3d_skin_same_transform(transform,stroke->transform))))
     {
         const bool consumed=stroke->active;
+        if (state->observe_modeling)
+            printf("MODEL_SCULPT %llu cancel-gate armed=%d active=%d live=%d allowed=%d pressed=%d down=%d released=%d owner=%u revision=%llu object=%u object_revision=%llu expanded=%d operator=%d frame_delta=%llu camera_same=%d bounds_same=%d\n",
+                (unsigned long long)frame,(int)stroke->armed,(int)stroke->active,(int)stroke->live,
+                (int)allowed,(int)pressed,(int)down,(int)released,(unsigned)stroke->owner,
+                (unsigned long long)stroke->revision,
+                object?(unsigned)sandbox3d_authoring_object_get_entity(object):0U,
+                object?(unsigned long long)sandbox3d_authoring_object_get_geometry_revision(object):0ULL,
+                (int)state->native_sculpt_expanded,(int)state->modeling_operator.active,
+                (unsigned long long)(frame-stroke->frame),
+                (int)sandbox3d_skin_same_camera(&state->camera,&stroke->camera),
+                (int)(bounds.x==stroke->bounds.x && bounds.y==stroke->bounds.y &&
+                      bounds.width==stroke->bounds.width && bounds.height==stroke->bounds.height));
         sandbox3d_cancel_sculpt_capture(state);
         return consumed;
     }
     if (!stroke->active)
     {
-        if (!allowed || !pressed) return false;
+        if (!allowed || !pressed)
+        {
+            if (pressed && state->observe_modeling)
+                printf("MODEL_SCULPT %llu press-rejected allowed=%d mouse=%.3f,%.3f\n",
+                    (unsigned long long)frame,(int)allowed,(double)mouse.x,(double)mouse.y);
+            return false;
+        }
+        if (state->observe_modeling)
+            printf("MODEL_SCULPT %llu start owner=%u mouse=%.3f,%.3f viewport=%d,%d,%d,%d\n",
+                (unsigned long long)frame,(unsigned)stroke->owner,(double)mouse.x,(double)mouse.y,
+                bounds.x,bounds.y,bounds.width,bounds.height);
         stroke->active=true;
         stroke->count=stroke->processed=0;
         stroke->camera=state->camera;
@@ -51428,11 +51673,17 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
     }
     if (r != HENKA_SUCCESS)
     {
+        if (state->observe_modeling)
+            printf("MODEL_SCULPT %llu segment-failed result=%d mouse=%.3f,%.3f processed=%zu live=%d\n",
+                (unsigned long long)frame,(int)r,(double)mouse.x,(double)mouse.y,stroke->processed,(int)stroke->live);
         if (sandbox3d_cancel_sculpt_capture(state))
             sandbox3d_set_statusf(state,true,false,"Stroke discarded: %s.",henka_result_to_string(r));
     }
     else if (released)
     {
+        if (state->observe_modeling)
+            printf("MODEL_SCULPT %llu release processed=%zu live=%d\n",
+                (unsigned long long)frame,stroke->processed,(int)stroke->live);
         if (stroke->live)
             sandbox3d_set_statusf(state,false,false,"Preview: %zu dabs. Apply or cancel.",stroke->processed);
         else sandbox3d_set_status(state,false,"No eligible vertices. Check radius and feature protection.");
@@ -51522,7 +51773,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     sandbox3d_state* state;
 
     state = (sandbox3d_state*)user_data;
-    if (state != NULL)
+    if (state != NULL && !sandbox3d_project_dialogue_captures(&state->editor_dialogue))
     {
         /* A stroke is owned by the actual binding, not a UI pointer.
          * Finalize any registered edit that lost its interaction scope,
@@ -51545,6 +51796,12 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
             state->scene_path_editor.delete_confirmation_active))
         {
+            if (state->observe_modeling)
+                printf("MODEL_SCULPT %llu cancel-scope escape=%d ui_visible=%d mouse_captured=%d transition=%d delete_prompt=%d\n",
+                    (unsigned long long)henka_engine_get_frame_index(state->engine),(int)cancel,
+                    (int)(state->ui && henka_ui_is_visible(state->ui)),
+                    (int)henka_engine_is_mouse_captured(engine),(int)state->scene_transition_confirmation,
+                    (int)state->scene_path_editor.delete_confirmation_active);
             (void)sandbox3d_cancel_sculpt_capture(state);
             if (cancel) henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
         }
@@ -51609,6 +51866,11 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             sandbox3d_finish_native_skin_stroke(state,NULL,true);
             sandbox3d_set_status(state,true,"Pending weight stroke lost its owning binding.");
         }
+    }
+    /* Capture servicing is independent of editor-tool input ownership. The
+     * actual game presentation must remain observable while modal. */
+    if(state != NULL)
+    {
         sandbox3d_automation_frame_capture_update(
             state->automation_frame_capture,
             engine);
@@ -51739,6 +52001,17 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         {
             state->audio_runtime_error_reported = false;
         }
+    }
+    if(state != NULL && state->editor_dialogue_frame_owned)
+    {
+        int w=0,h=0;
+        if(henka_engine_get_framebuffer_size(engine,&w,&h)==HENKA_SUCCESS && w>0 && h>0)
+        {
+            (void)henka_engine_set_scene_viewport(engine,(henka_viewport){0,0,w,h});
+            henka_camera_set_aspect_ratio(&state->camera,(float)w/(float)h);
+            (void)henka_scene_set_camera(state->scene,&state->camera);
+        }
+        return;
     }
     if (state != NULL && state->audio_smoke_test && !state->audio_smoke_ran)
     {
@@ -52576,7 +52849,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         state->primitive_add_smoke_ran = true;
     }
 
-    if (henka_input_was_key_pressed(engine, HENKA_KEY_HOME))
+    if (!state->editor_play_controller_active && henka_input_was_key_pressed(engine, HENKA_KEY_HOME))
     {
         sandbox3d_reset_camera_defaults(state);
         sandbox3d_set_statusf(state, false, false, "Reset view.");
@@ -52673,7 +52946,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             ? sandbox3d_get_workspace_cursor_shape(state, mouse_position)
             : HENKA_CURSOR_DEFAULT);
 
-    if (!ui_visible && henka_engine_is_mouse_captured(engine))
+    if (!state->editor_play_controller_active && !ui_visible && henka_engine_is_mouse_captured(engine))
     {
         henka_camera_apply_mouse_look(
             &state->camera,
@@ -52687,7 +52960,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_MOUSE_CAPTURE_ACTIVE, true);
     }
 
-    if (!transform_input_active && !henka_engine_is_mouse_captured(engine) && !workspace_input_active)
+    if ((!state->editor_play_controller_active || ui_visible) && !transform_input_active && !henka_engine_is_mouse_captured(engine) && !workspace_input_active)
     {
         const bool mouse_in_viewport = henka_viewport_contains_point(state->frame_layout.scene_viewport, mouse_position);
         const bool ui_wants_mouse = sandbox3d_ui_owns_mouse_at_point(state, mouse_position);
@@ -53278,7 +53551,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         }
     }
 
-    if (!ui_visible)
+    if (!ui_visible && !state->editor_play_controller_active)
     {
         henka_camera_move_fly(&state->camera, engine, delta_seconds);
     }
@@ -53329,6 +53602,14 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         }
     }
     sandbox3d_update_physics(state, delta_seconds);
+    if (state->editor_play_controller_active && state->game_authoring &&
+        sandbox3d_game_authoring_get_play_state(state->game_authoring)==SANDBOX3D_PLAY_SESSION_RUNNING)
+    {
+        henka_scene_document_id actual_player=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_vec3 eye=state->camera.position;
+        if (sandbox3d_game_authoring_get_player_eye(state->game_authoring,&actual_player,&eye)==HENKA_SUCCESS &&
+            actual_player!=HENKA_INVALID_SCENE_DOCUMENT_ID) state->camera.position=eye;
+    }
     henka_scene_set_camera(state->scene, &state->camera);
     if (typography_scale_ready && scene_viewport_ready)
     {
@@ -54030,6 +54311,11 @@ int main(int argc, char** argv)
 
     if (argc == 3 && (!strcmp(argv[1], "--play-project") || !strcmp(argv[1], "--check-project")))
         return sandbox3d_run_project(argv[2], !strcmp(argv[1], "--check-project"));
+    if (argc==6 && !strcmp(argv[1],"--play-project") && !strcmp(argv[3],"--progress"))
+        return sandbox3d_run_project_with_progress(argv[2],false,argv[4],argv[5]);
+    if (argc==7 && !strcmp(argv[1],"--play-project") && !strcmp(argv[3],"--progress") &&
+        !strcmp(argv[6],"--migrate-hcp1"))
+        return sandbox3d_run_project_with_progress_mode(argv[2],false,argv[4],argv[5],true);
 
     smoke_test = false;
     physics_smoke_test = false;
@@ -54369,7 +54655,7 @@ int main(int argc, char** argv)
     }
     else if (argc != 1)
     {
-        fprintf(stderr, "Usage: %s [--play-project directory | --check-project directory | --primitive-gallery | --smoke-test | --physics-smoke-test | --prefab-smoke-test | --prefab-authoring-smoke-test | --audio-smoke-test | --residency-stress | --temporal-stress | --material-stress | --environment-stress | --terrain-stream-stress | --capture-startup | --mcp-stdio | --capture-mode solid|material_preview|rendered | --capture-showcase-view wide|front|three-quarter|profile solid|material_preview|rendered | --capture-rocket-view front|three-quarter|profile solid|material_preview|rendered | --capture-physics-view wide|close rendered output_directory | --capture-realism-reference wide|close solid|material_preview|rendered | --capture-realism-reference lighting wide|close solid|material_preview|rendered | --capture-realism-reference color_space wide|close solid|material_preview|rendered | --capture-realism-reference energy wide|close solid|material_preview|rendered | --capture-realism-reference ibl wide|close rendered | --capture-realism-reference ibl_normal|ibl_diffuse|ibl_specular|ibl_simple|ibl_empty wide|close rendered | --capture-realism-reference ibl_rotation -360..360 wide|close rendered | --capture-realism-reference ibl_mip 0..6 wide|close rendered | --capture-realism-reference ibl_ordinary_mip 0..6 wide|close rendered | --capture-realism-reference scene_probe wide|close rendered | --capture-realism-reference hdr wide|close -16..16 rendered | --capture-realism-reference sss wide|close opaque|thin|thick rendered | --capture-realism-reference ssgi wide|close rendered output_directory | --capture-realism-reference ssgi_motion wide|close rendered output_directory | --capture-realism-reference ssgi_performance wide|close rendered | --capture-terrain-mode solid|material_preview|rendered | --capture-terrain-view wide|corner|close solid|material_preview|rendered]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--play-project directory [--progress project-id slot [--migrate-hcp1]] | --check-project directory | --primitive-gallery | --smoke-test | --physics-smoke-test | --prefab-smoke-test | --prefab-authoring-smoke-test | --audio-smoke-test | --residency-stress | --temporal-stress | --material-stress | --environment-stress | --terrain-stream-stress | --capture-startup | --mcp-stdio | --capture-mode solid|material_preview|rendered | --capture-showcase-view wide|front|three-quarter|profile solid|material_preview|rendered | --capture-rocket-view front|three-quarter|profile solid|material_preview|rendered | --capture-physics-view wide|close rendered output_directory | --capture-realism-reference wide|close solid|material_preview|rendered | --capture-realism-reference lighting wide|close solid|material_preview|rendered | --capture-realism-reference color_space wide|close solid|material_preview|rendered | --capture-realism-reference energy wide|close solid|material_preview|rendered | --capture-realism-reference ibl wide|close rendered | --capture-realism-reference ibl_normal|ibl_diffuse|ibl_specular|ibl_simple|ibl_empty wide|close rendered | --capture-realism-reference ibl_rotation -360..360 wide|close rendered | --capture-realism-reference ibl_mip 0..6 wide|close rendered | --capture-realism-reference ibl_ordinary_mip 0..6 wide|close rendered | --capture-realism-reference scene_probe wide|close rendered | --capture-realism-reference hdr wide|close -16..16 rendered | --capture-realism-reference sss wide|close opaque|thin|thick rendered | --capture-realism-reference ssgi wide|close rendered output_directory | --capture-realism-reference ssgi_motion wide|close rendered output_directory | --capture-realism-reference ssgi_performance wide|close rendered | --capture-terrain-mode solid|material_preview|rendered | --capture-terrain-view wide|corner|close solid|material_preview|rendered]\n", argv[0]);
         return 2;
     }
 

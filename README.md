@@ -263,6 +263,7 @@ current public Audio workflow. Complete game project serialization remains futur
 - [Standalone project dialogue bindings](docs/dialogue-project-play.md)
 - [Native dialogue script consequence bridge](docs/dialogue-script-bridge.md)
 - [Identity-bound script-state restart checkpoints](docs/script-state-restart-checkpoint.md)
+- [Standalone project progress](docs/project-player-progress.md)
 - [UI and workspace](docs/ui.md)
 - [Model loading](docs/model-loading.md)
 - [Terrain](docs/terrain.md)

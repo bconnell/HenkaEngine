@@ -2396,6 +2396,8 @@ henka_result henka_scene_clone(
     clone->content_revision = source->content_revision;
     memcpy(clone->local_lights, source->local_lights, sizeof(clone->local_lights));
     memcpy(clone->local_light_active, source->local_light_active, sizeof(clone->local_light_active));
+    result=henka_local_light_copy(&clone->extended_lights,&source->extended_lights);
+    if(result!=HENKA_SUCCESS){henka_scene_destroy(clone);return result;}
     clone->fog = source->fog;
 
     if (source->entity_capacity == 0U)
@@ -2632,6 +2634,8 @@ void henka_scene_destroy(henka_scene* scene)
     henka_free(scene->entities);
     henka_free(scene->active_slots);
     henka_free(scene->hierarchy_frames);
+    henka_free(scene->extended_lights.entries);
+    scene->extended_lights=(henka_local_light_extension){0};
     scene->entities = NULL;
     scene->active_slots = NULL;
     scene->hierarchy_frames = NULL;
@@ -4326,6 +4330,20 @@ static henka_result henka_scene_pick_entity_excluding(const henka_scene* scene, 
             continue;
         }
 
+#if !defined(HENKA_RUNTIME_HEADLESS)
+        /* Bounds are broad phase only for rendered gameplay geometry. An
+         * explicit renderer-disabled target remains an authored proxy. */
+        if (interaction_query && record->renderer_enabled && record->mesh != NULL)
+        {
+            if (found && distance>=best_distance) continue;
+            const henka_vec3 camera_position=scene->has_camera?scene->camera.position:ray.origin;
+            bool hit=false;
+            const henka_result result=henka_opengl_scene_interaction_mesh_hit(record,camera_position,
+                ray,found?best_distance:FLT_MAX,&hit,&distance);
+            if (result!=HENKA_SUCCESS) return result;
+            if (!hit) continue;
+        }
+#endif
         if (!found || distance < best_distance)
         {
             best_distance = distance;
@@ -5402,7 +5420,7 @@ henka_result henka_scene_get_entity_lod(
     return HENKA_SUCCESS;
 }
 
-static henka_result henka_scene_validate_light(henka_scene_light_desc* light)
+henka_result henka_scene_validate_light(henka_scene_light_desc* light)
 {
     henka_vec3 direction;
 
@@ -5438,114 +5456,79 @@ static henka_result henka_scene_validate_light(henka_scene_light_desc* light)
     return HENKA_SUCCESS;
 }
 
-henka_result henka_scene_add_light(
-    henka_scene* scene,
-    henka_scene_light_desc light,
-    uint32_t* out_light_index)
+henka_result henka_scene_get_extended_lights(const henka_scene* scene,
+    const henka_scene_light_entry** out_entries,size_t* out_count)
 {
-    uint32_t index;
-
-    if (out_light_index != NULL)
-    {
-        *out_light_index = UINT32_MAX;
+    if(out_entries)*out_entries=NULL;
+    if(out_count)*out_count=0;
+    if(!scene||scene->destroyed||!out_entries||!out_count)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_entries=scene->extended_lights.entries;*out_count=scene->extended_lights.count;return HENKA_SUCCESS;
+}
+henka_result henka_scene_set_extended_lights(henka_scene* scene,
+    const henka_scene_light_entry* entries,size_t count)
+{
+    if(!scene||scene->destroyed)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!henka_scene_render_revision_available(scene))return HENKA_ERROR_LIMIT;
+    if(henka_local_light_extension_equal(&scene->extended_lights,entries,count))return HENKA_SUCCESS;
+    henka_result r=henka_local_light_replace(&scene->extended_lights,entries,count);
+    if(r==HENKA_SUCCESS)henka_scene_bump_render_revision(scene);
+    return r;
+}
+size_t henka_scene_get_light_count(const henka_scene* scene)
+{
+    if(!scene||scene->destroyed)return 0;
+    size_t count=scene->extended_lights.count;
+    for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)count+=scene->local_light_active[i]?1U:0U;
+    return count;
+}
+henka_result henka_scene_add_light(henka_scene* scene,henka_scene_light_desc light,uint32_t* out_index)
+{
+    if(out_index)*out_index=UINT32_MAX;
+    if(!scene||scene->destroyed||!out_index||henka_scene_validate_light(&light)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!henka_scene_render_revision_available(scene))return HENKA_ERROR_LIMIT;
+    for(uint32_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)if(!scene->local_light_active[i]){
+        scene->local_lights[i]=light;scene->local_light_active[i]=true;*out_index=i;henka_scene_bump_render_revision(scene);return HENKA_SUCCESS;
     }
-    if (scene == NULL || out_light_index == NULL ||
-        henka_scene_validate_light(&light) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (!henka_scene_render_revision_available(scene))
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
-    {
-        if (!scene->local_light_active[index])
-        {
-            scene->local_lights[index] = light;
-            scene->local_light_active[index] = true;
-            *out_light_index = index;
-            henka_scene_bump_render_revision(scene);
-            return HENKA_SUCCESS;
-        }
-    }
-    return HENKA_ERROR_LIMIT;
+    uint32_t id=henka_local_light_next(&scene->extended_lights);
+    if(id==UINT32_MAX)return HENKA_ERROR_LIMIT;
+    henka_result r=henka_local_light_insert(&scene->extended_lights,id,light);
+    if(r==HENKA_SUCCESS){*out_index=id;henka_scene_bump_render_revision(scene);}return r;
+}
+henka_result henka_scene_update_light(henka_scene* scene,uint32_t index,henka_scene_light_desc light)
+{
+    if(!scene||scene->destroyed||henka_scene_validate_light(&light)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene_light_desc existing;
+    if(henka_scene_get_light(scene,index,&existing)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!henka_scene_render_revision_available(scene))return HENKA_ERROR_LIMIT;
+    henka_result r=HENKA_SUCCESS;
+    if(index<HENKA_SCENE_MAX_LOCAL_LIGHTS)scene->local_lights[index]=light;
+    else r=henka_local_light_update(&scene->extended_lights,index,light);
+    if(r==HENKA_SUCCESS)henka_scene_bump_render_revision(scene);
+    return r;
+}
+henka_result henka_scene_remove_light(henka_scene* scene,uint32_t index)
+{
+    if(!scene||scene->destroyed)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene_light_desc existing;
+    if(henka_scene_get_light(scene,index,&existing)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!henka_scene_render_revision_available(scene))return HENKA_ERROR_LIMIT;
+    henka_result r=HENKA_SUCCESS;
+    if(index<HENKA_SCENE_MAX_LOCAL_LIGHTS){memset(&scene->local_lights[index],0,sizeof(scene->local_lights[index]));scene->local_light_active[index]=false;}
+    else r=henka_local_light_remove(&scene->extended_lights,index);
+    if(r==HENKA_SUCCESS)henka_scene_bump_render_revision(scene);
+    return r;
+}
+henka_result henka_scene_get_light(const henka_scene* scene,uint32_t index,henka_scene_light_desc* out)
+{
+    if(!scene||scene->destroyed||!out)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(index>=HENKA_SCENE_MAX_LOCAL_LIGHTS)return henka_local_light_get(&scene->extended_lights,index,out);
+    if(!scene->local_light_active[index])return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=scene->local_lights[index];return HENKA_SUCCESS;
 }
 
-henka_result henka_scene_update_light(
-    henka_scene* scene,
-    uint32_t light_index,
-    henka_scene_light_desc light)
+static bool henka_scene_light_equal(const henka_scene_light_desc* left,const henka_scene_light_desc* right)
 {
-    if (scene == NULL || light_index >= HENKA_SCENE_MAX_LOCAL_LIGHTS ||
-        !scene->local_light_active[light_index] ||
-        henka_scene_validate_light(&light) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (!henka_scene_render_revision_available(scene))
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-    scene->local_lights[light_index] = light;
-    henka_scene_bump_render_revision(scene);
-    return HENKA_SUCCESS;
-}
-
-henka_result henka_scene_remove_light(
-    henka_scene* scene,
-    uint32_t light_index)
-{
-    if (scene == NULL || light_index >= HENKA_SCENE_MAX_LOCAL_LIGHTS ||
-        !scene->local_light_active[light_index])
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (!henka_scene_render_revision_available(scene))
-    {
-        return HENKA_ERROR_LIMIT;
-    }
-    memset(&scene->local_lights[light_index], 0, sizeof(scene->local_lights[light_index]));
-    scene->local_light_active[light_index] = false;
-    henka_scene_bump_render_revision(scene);
-    return HENKA_SUCCESS;
-}
-
-henka_result henka_scene_get_light(
-    const henka_scene* scene,
-    uint32_t light_index,
-    henka_scene_light_desc* out_light)
-{
-    if (scene == NULL || out_light == NULL ||
-        light_index >= HENKA_SCENE_MAX_LOCAL_LIGHTS ||
-        !scene->local_light_active[light_index])
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    *out_light = scene->local_lights[light_index];
-    return HENKA_SUCCESS;
-}
-
-static bool henka_scene_light_equal(
-    const henka_scene_light_desc* left,
-    const henka_scene_light_desc* right)
-{
-    return left != NULL && right != NULL &&
-        left->type == right->type &&
-        left->position.x == right->position.x &&
-        left->position.y == right->position.y &&
-        left->position.z == right->position.z &&
-        left->direction.x == right->direction.x &&
-        left->direction.y == right->direction.y &&
-        left->direction.z == right->direction.z &&
-        left->color.x == right->color.x &&
-        left->color.y == right->color.y &&
-        left->color.z == right->color.z &&
-        left->intensity == right->intensity &&
-        left->range == right->range &&
-        left->inner_cone_cosine == right->inner_cone_cosine &&
-        left->outer_cone_cosine == right->outer_cone_cosine &&
-        left->enabled == right->enabled;
+    return left!=NULL && right!=NULL && henka_local_light_desc_equal(left,right);
 }
 
 static bool henka_scene_reflection_probe_equal(

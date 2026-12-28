@@ -186,7 +186,8 @@ session.
 
 `Interaction.Try` remains an eligibility query, not an event emitter. Sandbox
 Play also resolves a camera-center ray to the nearest visible non-helper
-world bounds, rejects nearer occluders and out-of-range or disabled hits,
+geometry or explicit interaction proxy, rejects nearer occluders and
+out-of-range or disabled hits,
 displays the authored prompt, and dispatches `OnInteract(other_entity,
 event_type)` to the selected authored target once per real Interact press.
 The event reports `AVAILABLE` (3). In camera-observer Sandbox Play,
@@ -195,8 +196,13 @@ the Play coordinator's interaction command with a real actor document ID
 uses that actor's live position for range, excludes its own bounds, and
 reports the actor's persistent identity. Paused/failed Play cannot dispatch
 this command, and the editor's panel-focused keyboard does not route it.
-Bounds picking is conservative AABB selection; it does not claim triangle
-precision. OnInteract affects the isolated Play state, not the authoring
+Ordinary editor picking and headless or meshless interaction proxies retain
+conservative bounds. Graphical gameplay interaction uses bounds as broad phase
+and evaluates two-sided triangle hits from the current rendered mesh buffers,
+including the selected LOD. Empty space within disconnected mesh bounds does
+not block interaction. Rendered triangle occluders remain blockers; this is
+not a material-transparency test. A failed geometry read refuses interaction
+rather than silently clicking through. OnInteract affects the isolated Play state, not the authoring
 document. The existing script input/eligibility APIs remain available for
 custom developer interactions.
 

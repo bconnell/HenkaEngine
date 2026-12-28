@@ -1,10 +1,13 @@
 #include "test_suite.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <SDL3/SDL_opengl.h>
 
 #include <henka/authoring_mesh.h>
 #include <henka/authoring_modeling.h>
@@ -2406,6 +2409,178 @@ static void henka_test_gltf_triangle_strip_and_fan_import(void)
     HENKA_TEST_ASSERT(model.vertices == NULL && model.indices == NULL);
 }
 
+/* Preserve the production material contract but compile without the explicit
+ * native extension opt-in. This simulates a four-light legacy material. */
+static bool henka_test_write_legacy_local_light_shader(const char* path)
+{
+    FILE* file=NULL;
+    char* source=NULL;
+    bool ok=false;
+    long length=0;
+#if defined(_WIN32)
+    if(fopen_s(&file,"assets/shaders/basic_lit.frag","rb")!=0)return false;
+#else
+    file=fopen("assets/shaders/basic_lit.frag","rb");
+#endif
+    if(!file)return false;
+    if(fseek(file,0,SEEK_END)!=0||(length=ftell(file))<=0||fseek(file,0,SEEK_SET)!=0)goto done;
+    source=henka_malloc((size_t)length+1U);
+    if(!source||fread(source,1U,(size_t)length,file)!=(size_t)length)goto done;
+    source[length]='\0';
+    char* marker=strstr(source,"#ifndef HENKA_EXTENDED_LIGHT_CAPACITY");
+    if(!marker)goto done;
+    /* A tab is equivalent GLSL whitespace but not the explicit opt-in. */
+    marker[7]='\t';
+    ok=henka_test_write_file(path,source,(size_t)length);
+done:
+    henka_free(source);
+    fclose(file);
+    return ok;
+}
+
+static void henka_test_extended_local_light_pixels(void)
+{
+    henka_engine_config config={0};
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_mesh* mesh=NULL;
+    henka_shader* shader=NULL;
+    henka_shader* legacy=NULL;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    henka_material material=henka_material_default();
+    henka_scene_render_settings settings={0};
+    henka_scene_environment_desc environment={0};
+    henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,4.0f/3.0f,0.1f,100.0f);
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0.0f,0.0f,2.5f},{0.0f,0.0f,-1.0f},{1.0f,0.0f,0.0f},0.0f,10.0f,1.0f,0.5f,true};
+    uint32_t ids[6]={0U};
+    unsigned char pixels[4][3]={{0U}};
+    henka_scene_light_entry* excess=NULL;
+    const char* capture="build/test_tmp/extended-local-light.bmp";
+    const char* legacy_path="build/test_tmp/extended-light-legacy.frag";
+    const char* stage="create";
+    bool frame=false,passed=false;
+    const size_t before=henka_memory_get_allocation_count();
+    config.application_name="Henka extended local light render test";
+    config.window_width=320;config.window_height=240;config.asset_base_path=".";
+    if(henka_engine_create(&config,&engine)!=HENKA_SUCCESS ||
+       henka_assets_load_shader(henka_engine_get_asset_manager(engine),"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&shader)!=HENKA_SUCCESS ||
+       henka_scene_create(&scene)!=HENKA_SUCCESS || henka_mesh_create_cube(engine,&mesh)!=HENKA_SUCCESS)goto done;
+    material.shader=shader;material.base_color=(henka_vec4){1,1,1,1};
+    material.use_lighting=true;material.cast_shadows=false;material.receive_shadows=false;
+    material.metallic=0.0f;material.roughness=0.6f;
+    entity=henka_scene_create_entity_named(scene,"Light witness");
+    camera.position=(henka_vec3){0,0,4};
+    stage="scene configuration";
+    if(entity==HENKA_INVALID_ENTITY||!henka_camera_look_at(&camera,(henka_vec3){0,0,0})||
+       henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS||
+       henka_scene_set_entity_mesh(scene,entity,mesh)!=HENKA_SUCCESS||
+       henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_scene_get_render_settings(scene,&settings)!=HENKA_SUCCESS||
+       henka_scene_get_environment(scene,&environment)!=HENKA_SUCCESS)goto done;
+    settings.light_intensity=0;settings.ambient_color=(henka_vec3){0,0,0};
+    environment.intensity=0;environment.sun.intensity=0;environment.moon.intensity=0;
+    stage="zero ambient and directional source";
+    if(henka_scene_set_render_settings(scene,settings)!=HENKA_SUCCESS||
+       henka_scene_set_environment(scene,environment)!=HENKA_SUCCESS||
+       henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)!=HENKA_SUCCESS)goto done;
+    stage="stable slots";
+    for(size_t i=0;i<6;i++)if(henka_scene_add_light(scene,light,&ids[i])!=HENKA_SUCCESS||ids[i]!=i)goto done;
+    for(size_t pass=0;pass<4;pass++){
+        stage="light mutations";
+        if(pass==1U){light.intensity=20;if(henka_scene_update_light(scene,ids[4],light)!=HENKA_SUCCESS)goto done;}
+        if(pass==2U){light.color=(henka_vec3){0,0,1};if(henka_scene_update_light(scene,ids[5],light)!=HENKA_SUCCESS)goto done;}
+        if(pass==3U){light.enabled=false;if(henka_scene_update_light(scene,ids[4],light)!=HENKA_SUCCESS||henka_scene_update_light(scene,ids[5],light)!=HENKA_SUCCESS)goto done;}
+        for(size_t sample=0;sample<2;sample++){
+            stage="draw exact scene";
+            if(sample==1U&&henka_engine_request_frame_capture(engine,capture)!=HENKA_SUCCESS)goto done;
+            if(henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+            frame=true;henka_renderer_clear_frame(engine->renderer);
+            if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS)goto done;
+            if(henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+            frame=false;
+        }
+        stage="read actual pixel";
+        if(!henka_test_read_bmp_pixel_rgb(capture,160U,120U,pixels[pass]))goto done;
+    }
+    fprintf(stderr,"extended local light actual RGB: baseline %u,%u,%u; fifth %u,%u,%u; sixth %u,%u,%u; disabled %u,%u,%u\n",
+        pixels[0][0],pixels[0][1],pixels[0][2],pixels[1][0],pixels[1][1],pixels[1][2],
+        pixels[2][0],pixels[2][1],pixels[2][2],pixels[3][0],pixels[3][1],pixels[3][2]);
+    stage="distinct fifth and sixth contribution then disabled recovery";
+    if(pixels[1][0]<pixels[0][0]+30U||pixels[1][0]<pixels[1][2]+30U||
+       pixels[2][2]<pixels[1][2]+30U||abs((int)pixels[3][0]-(int)pixels[0][0])>5||
+       abs((int)pixels[3][2]-(int)pixels[0][2])>5)goto done;
+    stage="shadow owner beyond inline slots";
+    for(size_t i=0;i<4;i++){
+        light.type=HENKA_SCENE_LIGHT_SPOT;light.enabled=true;light.intensity=0;
+        if(henka_scene_update_light(scene,ids[i],light)!=HENKA_SUCCESS)goto done;
+    }
+    light.type=HENKA_SCENE_LIGHT_POINT;light.enabled=true;light.intensity=20;
+    if(henka_scene_update_light(scene,ids[4],light)!=HENKA_SUCCESS)goto done;
+    material.cast_shadows=true;material.receive_shadows=true;
+    if(henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;henka_renderer_clear_frame(engine->renderer);
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS)goto done;
+    uint64_t point_draws=0;
+    henka_opengl_renderer_get_shadow_draw_diagnostics(engine->renderer,NULL,&point_draws);
+    if(henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    if(point_draws==0U)goto done;
+    stage="measured hardware rejection keeps authoritative authored lights";
+    GLint capacity_bytes=0;glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE,&capacity_bytes);
+    if(capacity_bytes<64)goto done;
+    const size_t excess_count=(size_t)capacity_bytes/64U+1U;
+    excess=henka_malloc(excess_count*sizeof(*excess));
+    if(!excess)goto done;
+    for(size_t i=0;i<excess_count;i++){
+        excess[i].index=(uint32_t)(i+4U);excess[i].light=light;
+    }
+    if(henka_scene_set_extended_lights(scene,excess,excess_count)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_ERROR_LIMIT||
+       henka_scene_get_light_count(scene)!=excess_count+4U||
+       henka_renderer_abort_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    stage="recover from refusal without discarding scene data automatically";
+    if(henka_scene_set_extended_lights(scene,excess,1U)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;henka_renderer_clear_frame(engine->renderer);
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS||
+       henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    stage="legacy shader rejects overflow rather than silently omitting authored light";
+    if(!henka_test_write_legacy_local_light_shader(legacy_path)||
+       henka_assets_load_shader(henka_engine_get_asset_manager(engine),"assets/shaders/basic_lit.vert",legacy_path,&legacy)!=HENKA_SUCCESS)goto done;
+    material.shader=legacy;
+    if(henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_ERROR_LIMIT||
+       henka_scene_get_light_count(scene)!=5U||
+       henka_renderer_abort_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    stage="legacy shader still renders four compact enabled lights";
+    if(henka_scene_remove_light(scene,0U)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;henka_renderer_clear_frame(engine->renderer);
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS||
+       henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    fprintf(stderr,"extended local light point shadow draws=%llu; measured capacity=%d bytes; explicit rejection + recovery PASS\n",
+        (unsigned long long)point_draws,capacity_bytes);
+    passed=true;
+done:
+    henka_free(excess);
+    if(frame)(void)henka_renderer_abort_frame(engine->renderer);
+    henka_scene_destroy(scene);henka_mesh_destroy(mesh);henka_engine_destroy(engine);
+    (void)remove(capture);
+    (void)remove(legacy_path);
+    if(!passed)fprintf(stderr,"extended local light failed: %s\n",stage);
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==before);
+}
+
 void henka_test_model(void)
 {
     static const char* valid_gltf =
@@ -3039,4 +3214,5 @@ void henka_test_model(void)
     henka_test_gltf_mixed_normal_primitives_preserve_imported_normals();
     henka_test_gltf_triangle_strip_and_fan_import();
     henka_test_gltf_scene_import();
+    henka_test_extended_local_light_pixels();
 }

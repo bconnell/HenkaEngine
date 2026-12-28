@@ -33,6 +33,8 @@ void henka_ui_dialogue_reset(henka_ui_dialogue* widget, henka_ui_context* contex
 /* Render a measured, paged dialogue inside maximum safe logical bounds.
  * The current page uses its natural height, anchored to the lower edge.
  * Width and available page capacity remain stable within the supplied bounds.
+ * Presentation uses the caller's existing UI context theme; games may select
+ * a Light or Dark theme with henka_ui_set_theme, independently of editor UI.
  * Back/More are
  * presentation-only; Cancel/Escape explicitly cancel the runtime dialogue.
  * Each successful choice or cancel returns exactly one runtime event.

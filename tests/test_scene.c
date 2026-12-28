@@ -170,6 +170,45 @@ static void henka_test_scene_revision_exhaustion(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_scene_extended_lights(void)
+{
+    henka_scene* scene=NULL;henka_scene* clone=NULL;
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true},out={0};
+    henka_scene_render_resources legacy;
+    const henka_scene_light_entry* entries=NULL;
+    size_t count=0;uint32_t id=UINT32_MAX;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    for(uint32_t i=0;i<12;++i){light.position.x=(float)i;light.enabled=i!=11;
+        HENKA_TEST_ASSERT(henka_scene_add_light(scene,light,&id)==HENKA_SUCCESS&&id==i);}
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(scene,7)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_add_light(scene,light,&id)==HENKA_SUCCESS&&id==7);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,11,&out)==HENKA_SUCCESS&&!out.enabled);
+    HENKA_TEST_ASSERT(henka_scene_get_render_resources(scene,&legacy)==HENKA_SUCCESS);
+    legacy.local_lights[0].intensity=2;
+    HENKA_TEST_ASSERT(henka_scene_set_render_resources(scene,legacy)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12);
+    HENKA_TEST_ASSERT(henka_scene_get_extended_lights(scene,&entries,&count)==HENKA_SUCCESS&&count==8);
+    uint64_t revision=henka_scene_get_render_revision(scene);
+    HENKA_TEST_ASSERT(henka_scene_set_extended_lights(scene,entries,count)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==revision);
+    henka_memory_test_fail_after(0);
+    {henka_result r=henka_scene_add_light(scene,light,&id);henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY&&id==UINT32_MAX);}
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12&&henka_scene_get_render_revision(scene)==revision);
+    henka_memory_test_fail_after(1);
+    {henka_result r=henka_scene_clone(scene,&clone);henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY&&clone==NULL);}
+    HENKA_TEST_ASSERT(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(clone,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,5,&out)==HENKA_SUCCESS&&out.position.x==5);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(clone)==11&&henka_scene_get_light_count(scene)==12);
+    henka_scene_light_entry invalid[2]={{4,light},{4,light}};
+    HENKA_TEST_ASSERT(henka_scene_set_extended_lights(scene,invalid,2)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12&&henka_scene_get_render_revision(scene)==revision);
+    henka_scene_destroy(clone);henka_scene_destroy(scene);
+}
+
 static void henka_test_scene_deep_hierarchy(void)
 {
     henka_scene* scene;
@@ -3044,7 +3083,11 @@ void henka_test_scene(void)
     {
         HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_indices[light_index]) == HENKA_SUCCESS);
     }
-    HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_index) == HENKA_ERROR_LIMIT);
+    HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_index) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(light_index==HENKA_SCENE_MAX_LOCAL_LIGHTS);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==HENKA_SCENE_MAX_LOCAL_LIGHTS+1U);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,light_index,&read_light)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(scene,light_index)==HENKA_SUCCESS);
     for (light_index = 0U; light_index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++light_index)
     {
         HENKA_TEST_ASSERT(henka_scene_remove_light(scene, light_indices[light_index]) == HENKA_SUCCESS);
@@ -3387,6 +3430,7 @@ void henka_test_scene(void)
     henka_test_scene_capacity_growth();
     henka_test_scene_revision_exhaustion();
     henka_test_scene_hierarchy();
+    henka_test_scene_extended_lights();
     henka_test_scene_deep_hierarchy();
     henka_test_scene_child_enumeration();
     henka_test_scene_indexed_hierarchy();

@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(28)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(29)
+#define HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
 #define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
@@ -448,6 +449,20 @@ henka_result henka_scene_document_get_render_settings(
 /* Local lights and reflection-probe volumes are value-owned authored scene
  * configuration. Renderer-owned captured textures are derived after load and
  * are not serialized as document state. */
+/* v28 remains the exact wire format for scenes with no extension.
+ * v29 carries a sorted sparse extension. Legacy resource setters affect
+ * only the first four slots and reflection probes. */
+henka_result henka_scene_document_get_extended_lights(const henka_scene_document* document,
+    const henka_scene_light_entry** out_entries,size_t* out_count);
+henka_result henka_scene_document_set_extended_lights(henka_scene_document* document,
+    const henka_scene_light_entry* entries,size_t count);
+henka_result henka_scene_document_add_light(henka_scene_document* document,
+    henka_scene_light_desc light,uint32_t* out_index);
+henka_result henka_scene_document_get_light(const henka_scene_document* document,
+    uint32_t index,henka_scene_light_desc* out);
+henka_result henka_scene_document_update_light(henka_scene_document* document,
+    uint32_t index,henka_scene_light_desc light);
+henka_result henka_scene_document_remove_light(henka_scene_document* document,uint32_t index);
 henka_result henka_scene_document_set_render_resources(
     henka_scene_document* document,
     henka_scene_render_resources resources);

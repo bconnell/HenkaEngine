@@ -160,6 +160,11 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                 stroke->brush=dab;
                 stroke->armed=true;
                 stroke->active=false;
+                if (state->observe_modeling)
+                    printf("MODEL_SCULPT %llu armed owner=%u revision=%llu brush=%s radius=%.6g strength=%.6g preserve=%d capacity=%zu\n",
+                        (unsigned long long)henka_engine_get_frame_index(state->engine),(unsigned)stroke->owner,
+                        (unsigned long long)stroke->revision,brushes[k].id,(double)dab.radius,(double)dab.strength,
+                        (int)dab.preserve_features,stroke->admitted);
                 sandbox3d_set_status(state,false,"Select tool: drag for live preview. Release, then Apply or Cancel.");
                 return;
             }

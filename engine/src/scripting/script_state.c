@@ -8,7 +8,11 @@
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 
 #include <henka/memory.h>
@@ -579,35 +583,66 @@ henka_result henka_script_state_store_load_file(
 #define HENKA_CHECKPOINT_SCENE_PATH_BYTES 511U
 
 /* Accidental corruption detection, not authentication or anti-tamper security. */
-static uint32_t henka_checkpoint_crc32(const unsigned char* bytes,size_t size)
+static uint32_t henka_checkpoint_crc_update(uint32_t crc,const unsigned char* bytes,size_t size)
 {
-    uint32_t crc=UINT32_MAX;
     for (size_t i=0U;i<size;++i)
     {
         crc^=bytes[i];
         for (unsigned bit=0U;bit<8U;++bit)
             crc=(crc>>1U)^((crc&1U) ? UINT32_C(0xedb88320) : 0U);
     }
-    return ~crc;
+    return crc;
+}
+
+static uint32_t henka_checkpoint_crc32(const unsigned char* bytes,size_t size)
+{
+    return ~henka_checkpoint_crc_update(UINT32_MAX,bytes,size);
+}
+
+static henka_result henka_checkpoint_project_identity(const char* project,size_t* size)
+{
+    if (!project) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t length=strlen(project);
+    if (!length || length>HENKA_CHECKPOINT_PROJECT_ID_BYTES) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<length;++i)
+        if (!((project[i]>='a' && project[i]<='z') || (project[i]>='0' && project[i]<='9') ||
+              project[i]=='-' || project[i]=='_'))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    *size=length;
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_checkpoint_scene_identity(const char* scene,size_t* size)
+{
+    if (!scene) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t length=strlen(scene);
+    if (!length || length>HENKA_CHECKPOINT_SCENE_PATH_BYTES) return HENKA_ERROR_INVALID_ARGUMENT;
+    char* canonical=NULL;
+    henka_result result=henka_path_resolve_confined(NULL,scene,&canonical);
+    if (result==HENKA_SUCCESS && strcmp(canonical,scene)!=0) result=HENKA_ERROR_INVALID_ARGUMENT;
+    henka_free(canonical);
+    if (result==HENKA_SUCCESS) *size=length;
+    return result;
 }
 
 static henka_result henka_checkpoint_identity(const char* project,const char* scene,
     size_t* project_size,size_t* scene_size)
 {
-    if (!project || !scene) return HENKA_ERROR_INVALID_ARGUMENT;
-    const size_t p=strlen(project), n=strlen(scene);
-    if (!p || p>HENKA_CHECKPOINT_PROJECT_ID_BYTES || !n || n>HENKA_CHECKPOINT_SCENE_PATH_BYTES)
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    for (size_t i=0U;i<p;++i)
-        if (!((project[i]>='a' && project[i]<='z') || (project[i]>='0' && project[i]<='9') ||
-              project[i]=='-' || project[i]=='_'))
-            return HENKA_ERROR_INVALID_ARGUMENT;
-    char* canonical=NULL;
-    henka_result result=henka_path_resolve_confined(NULL,scene,&canonical);
-    if (result==HENKA_SUCCESS && strcmp(canonical,scene)!=0) result=HENKA_ERROR_INVALID_ARGUMENT;
-    henka_free(canonical);
-    if (result==HENKA_SUCCESS) { *project_size=p; *scene_size=n; }
-    return result;
+    const henka_result result=henka_checkpoint_project_identity(project,project_size);
+    return result==HENKA_SUCCESS ? henka_checkpoint_scene_identity(scene,scene_size) : result;
+}
+
+static henka_result henka_checkpoint_open_read(const char* path,FILE** out_file)
+{
+    *out_file=NULL;
+#ifdef _WIN32
+    const errno_t error=fopen_s(out_file,path,"rb");
+    if (error!=0) return error==ENOENT ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
+#else
+    *out_file=fopen(path,"rb");
+    if (!*out_file) return errno==ENOENT ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
+#endif
+    return *out_file ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
 }
 
 static henka_result henka_checkpoint_read(const char* path,unsigned char* buffer,
@@ -615,17 +650,11 @@ static henka_result henka_checkpoint_read(const char* path,unsigned char* buffer
 {
     FILE* file=NULL;
     *present=false;
-#ifdef _WIN32
-    const errno_t error=fopen_s(&file,path,"rb");
-    if (error!=0) return error==ENOENT ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
-#else
-    file=fopen(path,"rb");
-    if (!file) return errno==ENOENT ? HENKA_SUCCESS : HENKA_ERROR_PLATFORM;
-#endif
-    if (!file) return HENKA_ERROR_PLATFORM;
+    henka_result result=henka_checkpoint_open_read(path,&file);
+    if (result!=HENKA_SUCCESS || !file) return result;
     const size_t size=fread(buffer,1U,capacity,file);
     const int extra=fgetc(file);
-    henka_result result=ferror(file) ? HENKA_ERROR_PLATFORM :
+    result=ferror(file) ? HENKA_ERROR_PLATFORM :
         extra!=EOF ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
     if (fclose(file)!=0) result=HENKA_ERROR_PLATFORM;
     if (result==HENKA_SUCCESS) { *out_size=size; *present=true; }
@@ -712,6 +741,467 @@ henka_result henka_script_state_checkpoint_save(
                 henka_persistence_write_atomic_stream_new(path,henka_script_state_write_stream,&data);
         }
     }
+    henka_free(path);
+    return result;
+}
+
+/* HCP2 retains the one HKS1 codec, using an ordered scene-keyed envelope. */
+#define HENKA_PROGRESS_MAGIC UINT32_C(0x32504348)
+#define HENKA_PROGRESS_VERSION UINT32_C(2)
+#define HENKA_PROGRESS_HEADER_BYTES 32U
+#define HENKA_PROGRESS_ENTRY_HEADER_BYTES 8U
+
+static int henka_progress_state_entry_compare(const void* a,const void* b)
+{
+    const henka_script_state_entry* left=a;
+    const henka_script_state_entry* right=b;
+    if (left->identity.entity_id!=right->identity.entity_id)
+        return left->identity.entity_id<right->identity.entity_id ? -1 : 1;
+    if (left->identity.behavior_id!=right->identity.behavior_id)
+        return left->identity.behavior_id<right->identity.behavior_id ? -1 : 1;
+    return left->key==right->key ? 0 : left->key<right->key ? -1 : 1;
+}
+
+typedef struct henka_script_progress_scene
+{
+    char path[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
+    henka_script_state_store* store;
+} henka_script_progress_scene;
+
+struct henka_script_progress
+{
+    size_t limit,count,capacity,active;
+    henka_script_progress_scene* scenes;
+};
+
+henka_result henka_script_progress_create(size_t limit,henka_script_progress** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    if (!limit || limit>UINT32_MAX || limit>SIZE_MAX/sizeof(henka_script_progress_scene))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_script_progress* progress=henka_calloc(1U,sizeof(*progress));
+    if (!progress) return HENKA_ERROR_OUT_OF_MEMORY;
+    progress->limit=limit; progress->active=SIZE_MAX;
+    *out=progress;
+    return HENKA_SUCCESS;
+}
+
+static void henka_progress_clear(henka_script_progress* progress)
+{
+    for (size_t i=0U;i<progress->count;++i)
+        henka_script_state_store_destroy(progress->scenes[i].store);
+    henka_free(progress->scenes);
+    progress->scenes=NULL; progress->count=0U; progress->capacity=0U; progress->active=SIZE_MAX;
+}
+
+void henka_script_progress_destroy(henka_script_progress* progress)
+{
+    if (!progress) return;
+    henka_progress_clear(progress);
+    henka_free(progress);
+}
+
+size_t henka_script_progress_get_scene_count(const henka_script_progress* progress)
+{
+    return progress ? progress->count : 0U;
+}
+
+const char* henka_script_progress_get_scene_at(const henka_script_progress* progress,size_t index)
+{
+    return progress && index<progress->count ? progress->scenes[index].path : NULL;
+}
+
+const char* henka_script_progress_get_active_scene(const henka_script_progress* progress)
+{
+    return progress ? henka_script_progress_get_scene_at(progress,progress->active) : NULL;
+}
+
+/* Exact canonical keys are used for retrieval. Windows case aliases cannot
+ * become two independent scene snapshots, even though their spelling differs.
+ * Physical filesystem aliases require the caller's authoritative catalog. */
+static henka_result henka_progress_path_alias(const char* a,const char* b,bool* alias)
+{
+#ifdef _WIN32
+    wchar_t left[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U],right[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
+    if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,a,-1,left,HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U) ||
+        !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,b,-1,right,HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const int result=CompareStringOrdinal(left,-1,right,-1,TRUE);
+    if (!result) return HENKA_ERROR_PLATFORM;
+    *alias=result==CSTR_EQUAL;
+#else
+    *alias=!strcmp(a,b);
+#endif
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_progress_validate_scene(const char* scene,size_t* length)
+{
+    henka_result result=henka_checkpoint_scene_identity(scene,length);
+    bool self_alias=false;
+    if (result==HENKA_SUCCESS) result=henka_progress_path_alias(scene,scene,&self_alias);
+    return result;
+}
+
+/* Find exact path and sorted insertion location; reject a different alias.
+ * No change to collection on error. */
+static henka_result henka_progress_find(const henka_script_progress* progress,const char* scene,
+    size_t* index,bool* found)
+{
+    *index=progress->count; *found=false;
+    for (size_t i=0U;i<progress->count;++i)
+    {
+        const int cmp=strcmp(progress->scenes[i].path,scene);
+        if (!cmp) { *index=i; *found=true; return HENKA_SUCCESS; }
+        if (cmp>0 && *index==progress->count) *index=i;
+        bool alias=false;
+        const henka_result result=henka_progress_path_alias(progress->scenes[i].path,scene,&alias);
+        if (result!=HENKA_SUCCESS) return result;
+        if (alias) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return HENKA_SUCCESS;
+}
+
+/* Takes ownership only on success. The caller has already validated path
+ * and constructed an independent store. */
+static henka_result henka_progress_insert_owned(henka_script_progress* progress,const char* scene,
+    henka_script_state_store* store,bool replace)
+{
+    size_t index; bool found;
+    henka_result result=henka_progress_find(progress,scene,&index,&found);
+    if (result!=HENKA_SUCCESS) return result;
+    if (found)
+    {
+        if (!replace) return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_script_state_store_destroy(progress->scenes[index].store);
+        progress->scenes[index].store=store;
+        return HENKA_SUCCESS;
+    }
+    if (progress->count>=progress->limit) return HENKA_ERROR_LIMIT;
+    if (progress->count==progress->capacity)
+    {
+        size_t capacity=progress->capacity ? progress->capacity : 1U;
+        if (capacity>progress->limit/2U) capacity=progress->limit;
+        else capacity*=2U;
+        henka_script_progress_scene* entries=henka_realloc(progress->scenes,capacity*sizeof(*entries));
+        if (!entries) return HENKA_ERROR_OUT_OF_MEMORY;
+        progress->scenes=entries; progress->capacity=capacity;
+    }
+    memmove(progress->scenes+index+1U,progress->scenes+index,
+        (progress->count-index)*sizeof(*progress->scenes));
+    memcpy(progress->scenes[index].path,scene,strlen(scene)+1U);
+    progress->scenes[index].store=store;
+    ++progress->count;
+    if (progress->active!=SIZE_MAX && progress->active>=index) ++progress->active;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_script_progress_put_scene(henka_script_progress* progress,const char* scene,
+    const henka_script_state_store* store)
+{
+    if (!progress || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t length=0U;
+    henka_result result=henka_progress_validate_scene(scene,&length);
+    char stable_scene[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
+    if (result==HENKA_SUCCESS) memcpy(stable_scene,scene,length+1U);
+    henka_script_state_store* candidate=NULL;
+    if (result==HENKA_SUCCESS) result=henka_script_state_store_clone(store,&candidate);
+    if (result==HENKA_SUCCESS) result=henka_progress_insert_owned(progress,stable_scene,candidate,true);
+    if (result!=HENKA_SUCCESS) henka_script_state_store_destroy(candidate);
+    return result;
+}
+
+henka_result henka_script_progress_replace_existing_scene(henka_script_progress* progress,
+    const char* scene,const henka_script_state_store* store)
+{
+    if (!progress || !scene || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Only an exact already-validated key is accepted. Do not normalize or
+     * allocate during the post-retirement commit. */
+    for (size_t i=0U;i<progress->count;++i)
+        if (!strcmp(progress->scenes[i].path,scene))
+            return henka_script_state_store_commit_candidate(progress->scenes[i].store,store);
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+henka_result henka_script_progress_set_active_scene(henka_script_progress* progress,const char* scene)
+{
+    if (!progress || !scene) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Exact existing validated key only; no allocation at transition commit. */
+    for (size_t i=0U;i<progress->count;++i)
+        if (!strcmp(progress->scenes[i].path,scene))
+        { progress->active=i;return HENKA_SUCCESS; }
+    return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+henka_result henka_script_progress_clone_scene(const henka_script_progress* progress,const char* scene,
+    henka_script_state_store** out,bool* present)
+{
+    if (!present) return HENKA_ERROR_INVALID_ARGUMENT;
+    *present=false;
+    if (!progress || !out || *out) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t length=0U,index=0U; bool found=false;
+    henka_result result=henka_progress_validate_scene(scene,&length);
+    if (result==HENKA_SUCCESS) result=henka_progress_find(progress,scene,&index,&found);
+    if (result==HENKA_SUCCESS && found) result=henka_script_state_store_clone(progress->scenes[index].store,out);
+    if (result==HENKA_SUCCESS) *present=found;
+    return result;
+}
+
+typedef struct henka_progress_stream
+{
+    FILE* file;
+    uint64_t remaining_or_written;
+    uint32_t crc;
+} henka_progress_stream;
+
+static henka_result henka_progress_read_body(henka_progress_stream* stream,unsigned char* bytes,size_t count)
+{
+    if ((uint64_t)count>stream->remaining_or_written) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (fread(bytes,1U,count,stream->file)!=count)
+        return ferror(stream->file) ? HENKA_ERROR_PLATFORM : HENKA_ERROR_INVALID_ARGUMENT;
+    stream->remaining_or_written-=(uint64_t)count;
+    stream->crc=henka_checkpoint_crc_update(stream->crc,bytes,count);
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_progress_write_body(henka_progress_stream* stream,const unsigned char* bytes,size_t count)
+{
+    if ((uint64_t)count>UINT64_MAX-stream->remaining_or_written) return HENKA_ERROR_LIMIT;
+    if (fwrite(bytes,1U,count,stream->file)!=count) return HENKA_ERROR_ASSET_SOURCE;
+    stream->remaining_or_written+=(uint64_t)count;
+    stream->crc=henka_checkpoint_crc_update(stream->crc,bytes,count);
+    return HENKA_SUCCESS;
+}
+
+/* Header layout: magic/version/project length/active length/count/body byte
+ * length (u64)/CRC32. Body path and HKS1 records are streamed independently. */
+static henka_result henka_progress_decode_v2(FILE* file,const unsigned char first[4],
+    const char* project,size_t project_length,henka_script_progress* candidate)
+{
+    unsigned char header[HENKA_PROGRESS_HEADER_BYTES];
+    memcpy(header,first,4U);
+    if (fread(header+4U,1U,sizeof(header)-4U,file)!=sizeof(header)-4U)
+        return ferror(file) ? HENKA_ERROR_PLATFORM : HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t active_length=henka_script_state_read_u32(header+12U);
+    const uint32_t count=henka_script_state_read_u32(header+16U);
+    const uint64_t body_length=henka_script_state_read_u64(header+20U);
+    const uint32_t crc=henka_script_state_read_u32(header+28U);
+    if (henka_script_state_read_u32(header+4U)!=HENKA_PROGRESS_VERSION ||
+        henka_script_state_read_u32(header+8U)!=(uint32_t)project_length ||
+        !active_length || active_length>HENKA_CHECKPOINT_SCENE_PATH_BYTES ||
+        !count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (count>candidate->limit) return HENKA_ERROR_LIMIT;
+    /* Reject impossible declared lengths without allocating by the header. */
+    const uint64_t fixed=(uint64_t)project_length+active_length;
+    const uint64_t min_entry=HENKA_PROGRESS_ENTRY_HEADER_BYTES+1U+HENKA_SCRIPT_STATE_HEADER_BYTES;
+    const uint64_t max_entry=HENKA_PROGRESS_ENTRY_HEADER_BYTES+HENKA_CHECKPOINT_SCENE_PATH_BYTES+
+        HENKA_SCRIPT_STATE_MAX_FILE_BYTES;
+    if (body_length<fixed+(uint64_t)count*min_entry || body_length>fixed+(uint64_t)count*max_entry)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_progress_stream stream={file,body_length,UINT32_MAX};
+    unsigned char identity[HENKA_CHECKPOINT_PROJECT_ID_BYTES];
+    char active[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
+    henka_result result=henka_progress_read_body(&stream,identity,project_length);
+    if (result==HENKA_SUCCESS && memcmp(identity,project,project_length)!=0) result=HENKA_ERROR_INVALID_ARGUMENT;
+    if (result==HENKA_SUCCESS) result=henka_progress_read_body(&stream,(unsigned char*)active,active_length);
+    size_t checked_length=0U;
+    if (result==HENKA_SUCCESS)
+    {
+        active[active_length]='\0';
+        result=henka_progress_validate_scene(active,&checked_length);
+        if (result==HENKA_SUCCESS && checked_length!=active_length) result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    unsigned char payload[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    char scene[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
+    for (uint32_t i=0U;i<count && result==HENKA_SUCCESS;++i)
+    {
+        unsigned char entry[HENKA_PROGRESS_ENTRY_HEADER_BYTES];
+        result=henka_progress_read_body(&stream,entry,sizeof(entry));
+        if (result!=HENKA_SUCCESS) break;
+        const uint32_t path_length=henka_script_state_read_u32(entry);
+        const uint32_t payload_length=henka_script_state_read_u32(entry+4U);
+        if (!path_length || path_length>HENKA_CHECKPOINT_SCENE_PATH_BYTES ||
+            payload_length<HENKA_SCRIPT_STATE_HEADER_BYTES || payload_length>sizeof(payload))
+        { result=HENKA_ERROR_INVALID_ARGUMENT; break; }
+        result=henka_progress_read_body(&stream,(unsigned char*)scene,path_length);
+        if (result!=HENKA_SUCCESS) break;
+        scene[path_length]='\0';
+        result=henka_progress_validate_scene(scene,&checked_length);
+        if (result==HENKA_SUCCESS && (checked_length!=path_length ||
+            (i && strcmp(candidate->scenes[i-1U].path,scene)>=0))) result=HENKA_ERROR_INVALID_ARGUMENT;
+        if (result==HENKA_SUCCESS) result=henka_progress_read_body(&stream,payload,payload_length);
+        henka_script_state_store* store=NULL;
+        if (result==HENKA_SUCCESS) result=henka_script_state_store_create(&store);
+        if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,payload_length);
+        for (size_t j=1U;result==HENKA_SUCCESS && j<store->count;++j)
+            if (henka_progress_state_entry_compare(&store->entries[j-1U],&store->entries[j])>=0)
+                result=HENKA_ERROR_INVALID_ARGUMENT;
+        if (result==HENKA_SUCCESS) result=henka_progress_insert_owned(candidate,scene,store,false);
+        if (result!=HENKA_SUCCESS) henka_script_state_store_destroy(store);
+    }
+    if (result==HENKA_SUCCESS)
+    {
+        const int extra=fgetc(file);
+        if (ferror(file)) result=HENKA_ERROR_PLATFORM;
+        else if (extra!=EOF || stream.remaining_or_written!=0U || (~stream.crc)!=crc)
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result==HENKA_SUCCESS) result=henka_script_progress_set_active_scene(candidate,active);
+    return result;
+}
+
+static henka_result henka_progress_decode_v1(FILE* file,const unsigned char first[4],
+    const char* project,size_t p,const char* legacy,size_t n,henka_script_progress* candidate)
+{
+    if (!legacy) return HENKA_ERROR_INVALID_ARGUMENT;
+    unsigned char bytes[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    memcpy(bytes,first,4U);
+    const size_t size=4U+fread(bytes+4U,1U,sizeof(bytes)-4U,file);
+    const int extra=fgetc(file);
+    if (ferror(file)) return HENKA_ERROR_PLATFORM;
+    if (extra!=EOF) return HENKA_ERROR_LIMIT;
+    henka_script_state_store* store=NULL;
+    henka_result result=henka_script_state_store_create(&store);
+    if (result==HENKA_SUCCESS) result=henka_checkpoint_decode(store,bytes,size,project,p,legacy,n);
+    if (result==HENKA_SUCCESS)
+    {
+        result=henka_progress_insert_owned(candidate,legacy,store,false);
+        if (result==HENKA_SUCCESS) { candidate->active=0U; store=NULL; }
+    }
+    henka_script_state_store_destroy(store);
+    return result;
+}
+
+static henka_result henka_progress_read_path(const char* path,const char* project,size_t p,
+    const char* legacy,size_t n,size_t limit,henka_script_progress** out)
+{
+    *out=NULL;
+    FILE* file=NULL;
+    henka_result result=henka_checkpoint_open_read(path,&file);
+    if (result!=HENKA_SUCCESS || !file) return result;
+    unsigned char first[4];
+    if (fread(first,1U,sizeof(first),file)!=sizeof(first))
+        result=ferror(file) ? HENKA_ERROR_PLATFORM : HENKA_ERROR_INVALID_ARGUMENT;
+    henka_script_progress* candidate=NULL;
+    if (result==HENKA_SUCCESS) result=henka_script_progress_create(limit,&candidate);
+    if (result==HENKA_SUCCESS)
+    {
+        const uint32_t magic=henka_script_state_read_u32(first);
+        if (magic==HENKA_PROGRESS_MAGIC) result=henka_progress_decode_v2(file,first,project,p,candidate);
+        else if (magic==HENKA_CHECKPOINT_MAGIC) result=henka_progress_decode_v1(file,first,project,p,legacy,n,candidate);
+        else result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (fclose(file)!=0 && result==HENKA_SUCCESS) result=HENKA_ERROR_PLATFORM;
+    if (result==HENKA_SUCCESS) *out=candidate;
+    else henka_script_progress_destroy(candidate);
+    return result;
+}
+
+typedef struct henka_progress_write_context
+{
+    const henka_script_progress* progress;
+    const char* project;
+    size_t project_length;
+} henka_progress_write_context;
+
+static henka_result henka_progress_write(FILE* file,const void* raw)
+{
+    const henka_progress_write_context* data=raw;
+    const henka_script_progress* progress=data->progress;
+    const char* active=henka_script_progress_get_active_scene(progress);
+    if (!active) return HENKA_ERROR_INVALID_STATE;
+    const size_t active_length=strlen(active);
+    unsigned char header[HENKA_PROGRESS_HEADER_BYTES]={0};
+    if (fwrite(header,1U,sizeof(header),file)!=sizeof(header)) return HENKA_ERROR_ASSET_SOURCE;
+    henka_progress_stream stream={file,0U,UINT32_MAX};
+    henka_result result=henka_progress_write_body(&stream,(const unsigned char*)data->project,data->project_length);
+    if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,(const unsigned char*)active,active_length);
+    unsigned char payload[HENKA_SCRIPT_STATE_MAX_FILE_BYTES];
+    for (size_t i=0U;i<progress->count && result==HENKA_SUCCESS;++i)
+    {
+        const size_t path_length=strlen(progress->scenes[i].path);
+        size_t payload_length=0U;
+        /* Canonical record order for HCP2, without changing the HKS1 editor
+         * serializer or the authoritative caller-owned State store. */
+        henka_script_state_store ordered=*progress->scenes[i].store;
+        qsort(ordered.entries,ordered.count,sizeof(ordered.entries[0]),henka_progress_state_entry_compare);
+        result=henka_script_state_encode(&ordered,payload,sizeof(payload),&payload_length);
+        unsigned char entry[HENKA_PROGRESS_ENTRY_HEADER_BYTES];
+        henka_script_state_write_u32(entry,(uint32_t)path_length);
+        henka_script_state_write_u32(entry+4U,(uint32_t)payload_length);
+        if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,entry,sizeof(entry));
+        if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,
+            (const unsigned char*)progress->scenes[i].path,path_length);
+        if (result==HENKA_SUCCESS) result=henka_progress_write_body(&stream,payload,payload_length);
+    }
+    if (result==HENKA_SUCCESS)
+    {
+        henka_script_state_write_u32(header,HENKA_PROGRESS_MAGIC);
+        henka_script_state_write_u32(header+4U,HENKA_PROGRESS_VERSION);
+        henka_script_state_write_u32(header+8U,(uint32_t)data->project_length);
+        henka_script_state_write_u32(header+12U,(uint32_t)active_length);
+        henka_script_state_write_u32(header+16U,(uint32_t)progress->count);
+        henka_script_state_write_u64(header+20U,stream.remaining_or_written);
+        henka_script_state_write_u32(header+28U,~stream.crc);
+        if (fseek(file,0L,SEEK_SET)!=0 || fwrite(header,1U,sizeof(header),file)!=sizeof(header))
+            result=HENKA_ERROR_ASSET_SOURCE;
+    }
+    return result;
+}
+
+henka_result henka_script_progress_load(henka_script_progress* progress,const char* root,const char* slot,
+    const char* project,const char* legacy,bool* present)
+{
+    if (!present) return HENKA_ERROR_INVALID_ARGUMENT;
+    *present=false;
+    if (!progress) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t p=0U,n=0U;
+    henka_result result=henka_checkpoint_project_identity(project,&p);
+    if (result==HENKA_SUCCESS && legacy) result=henka_progress_validate_scene(legacy,&n);
+    char* path=NULL;
+    if (result==HENKA_SUCCESS) result=henka_checkpoint_path(root,slot,&path);
+    henka_script_progress* candidate=NULL;
+    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,&candidate);
+    henka_free(path);
+    if (result==HENKA_SUCCESS && candidate)
+    {
+        henka_progress_clear(progress); *progress=*candidate;
+        henka_free(candidate); *present=true;
+    }
+    return result;
+}
+
+henka_result henka_script_progress_save(const henka_script_progress* progress,const char* root,const char* slot,
+    const char* project,const char* legacy)
+{
+    if (!progress || !henka_script_progress_get_active_scene(progress)) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t p=0U,n=0U;
+    henka_result result=henka_checkpoint_project_identity(project,&p);
+    if (result==HENKA_SUCCESS && legacy) result=henka_progress_validate_scene(legacy,&n);
+    char* path=NULL;
+    if (result==HENKA_SUCCESS) result=henka_checkpoint_path(root,slot,&path);
+    henka_script_progress* existing=NULL;
+    if (result==HENKA_SUCCESS) result=henka_progress_read_path(path,project,p,legacy,n,progress->limit,&existing);
+    /* Existing scene snapshots must not be silently discarded, including
+     * the original HCP1 scene when an explicit migration is requested. */
+    size_t retained=0U;
+    for (size_t i=0U;result==HENKA_SUCCESS && existing && i<existing->count;++i)
+    {
+        while (retained<progress->count &&
+            strcmp(progress->scenes[retained].path,existing->scenes[i].path)<0) ++retained;
+        if (retained==progress->count ||
+            strcmp(progress->scenes[retained].path,existing->scenes[i].path)!=0)
+            result=HENKA_ERROR_INVALID_STATE;
+    }
+    if (result==HENKA_SUCCESS)
+    {
+        const henka_progress_write_context data={progress,project,p};
+        result=existing ? henka_persistence_write_atomic_stream(path,henka_progress_write,&data) :
+            henka_persistence_write_atomic_stream_new(path,henka_progress_write,&data);
+    }
+    henka_script_progress_destroy(existing);
     henka_free(path);
     return result;
 }

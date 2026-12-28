@@ -50,7 +50,10 @@ a bound target receives neutral gameplay input during the opening interaction.
 
 The native dialogue widget displays the active node's speaker, body and ordered
 choices in a dedicated UI context using the shipped verified Atkinson font
-resource and engine scale transaction. The current page occupies its
+resource and engine scale transaction. Standalone dialogue uses the existing
+Dark theme on its dedicated game UI context, with the editor theme unchanged.
+Other game hosts can choose Light or Dark using the existing
+`henka_ui_set_theme` API. The current page occupies its
 measured content height within the safe dialogue bounds, anchored at the lower
 edge so short conversations leave more of the scene visible. Longer pages
 retain the available viewport capacity. Arrow keys/Tab, Enter, and pointer
@@ -71,6 +74,15 @@ The opt-in [dialogue script consequence bridge](dialogue-script-bridge.md)
 delivers exact choice, end and cancel events to target behaviors through the
 existing typed State authority. Game-specific consequences, scene transitions,
 voice/cutscene, and persistent dialogue cursor remain separate integration gates.
+
+Editor Play shares the same native dialogue runtime and event authority.
+With the Game Authoring controller active and Tools hidden, F opens the
+selected bound target. The editor temporarily presents the existing Dark
+game theme inside the live UI context; modal input cannot reach editor tools
+or gameplay. Escape cancels the dialogue without exiting the editor;
+Stop, scene replacement and shutdown dispose the preview instance and restore
+editor presentation. Staged current-scene bindings can be previewed without
+saving the project manifest; other scenes do not inherit same-numbered IDs.
 
 The current UI presentation uses the product font repertoire and renderer
 text/layout bounds, not the HDLG storage capacity. This foundation is not a

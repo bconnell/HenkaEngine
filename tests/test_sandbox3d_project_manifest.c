@@ -3171,6 +3171,8 @@ static int test_dialogue_binding_project_transaction(void)
     const char* binding=NULL;
     char key[32];
     int ok=0, owned=0;
+    sandbox3d_game_dialogue_binding* preview=NULL;
+    size_t preview_count=0U;
 #define BIND_CHECK(expr) do { if(!(expr)) { fprintf(stderr,"Dialogue binding contract line %d: %s\n",__LINE__,#expr); goto cleanup; } } while(0)
     BIND_CHECK(test_ensure_directory("build/test_tmp") && test_create_directory(root));
     owned=1;
@@ -3205,8 +3207,16 @@ static int test_dialogue_binding_project_transaction(void)
     BIND_CHECK(sandbox3d_game_authoring_save_as(authoring,root,"second.hscene")!=HENKA_SUCCESS && !test_file_exists(second_path));
     BIND_CHECK(henka_settings_create(&manifest)==HENKA_SUCCESS && henka_settings_load_file_unique(manifest,manifest_path)==HENKA_SUCCESS);
     BIND_CHECK(!henka_settings_has_key(manifest,key));
+    /* Preview loads the staged namespace without implicitly saving it. */
+    BIND_CHECK(sandbox3d_game_authoring_load_dialogue_bindings_preview(authoring,&preview,&preview_count)==HENKA_SUCCESS);
+    BIND_CHECK(preview_count==1U && preview && preview[0].document_id==id && preview[0].dialogue);
+    sandbox3d_game_authoring_destroy_dialogue_bindings(preview,preview_count);preview=NULL;preview_count=0U;
+
     BIND_CHECK(henka_settings_set_string(manifest,"unrelated","keep")==HENKA_SUCCESS && henka_settings_save_file(manifest,manifest_path)==HENKA_SUCCESS);
     BIND_CHECK(sandbox3d_game_authoring_discard_project_settings(authoring)==HENKA_SUCCESS && !sandbox3d_game_authoring_has_unsaved_project_settings(authoring));
+    BIND_CHECK(sandbox3d_game_authoring_load_dialogue_bindings_preview(authoring,&preview,&preview_count)==HENKA_SUCCESS &&
+        preview==NULL && preview_count==0U);
+
     BIND_CHECK(sandbox3d_game_authoring_get_dialogue_binding(authoring,id,&binding)==HENKA_SUCCESS && !binding);
     BIND_CHECK(sandbox3d_game_authoring_set_dialogue_binding(authoring,id,"a.hdlg")==HENKA_SUCCESS);
     BIND_CHECK(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS && !sandbox3d_game_authoring_has_unsaved_project_settings(authoring));
@@ -3215,6 +3225,17 @@ static int test_dialogue_binding_project_transaction(void)
     BIND_CHECK(sandbox3d_game_authoring_open_project(root,&reopened,&reloaded)==HENKA_SUCCESS);
     BIND_CHECK(sandbox3d_game_authoring_get_dialogue_binding(reloaded,id,&binding)==HENKA_SUCCESS && binding && !strcmp(binding,"a.hdlg"));
     sandbox3d_game_authoring_destroy(reloaded);reloaded=NULL;henka_scene_destroy(reopened);reopened=NULL;
+    /* The same stable document identity in another authored scene must
+     * not silently acquire the startup scene's conversation. */
+    BIND_CHECK(test_copy_file(scene_path,second_path));
+    BIND_CHECK(sandbox3d_game_authoring_open_scene(root,"second.hscene",&reopened,&reloaded)==HENKA_SUCCESS);
+    BIND_CHECK(sandbox3d_game_authoring_load_dialogue_bindings_preview(reloaded,&preview,&preview_count)==HENKA_SUCCESS &&
+        preview==NULL && preview_count==0U);
+    BIND_CHECK(sandbox3d_game_authoring_load_dialogue_bindings(reloaded,&preview,&preview_count)!=HENKA_SUCCESS &&
+        preview==NULL && preview_count==0U);
+    sandbox3d_game_authoring_destroy(reloaded);reloaded=NULL;henka_scene_destroy(reopened);reopened=NULL;
+    BIND_CHECK(remove(second_path)==0);
+
     BIND_CHECK(sandbox3d_game_authoring_set_dialogue_binding(authoring,id,"b.hdlg")==HENKA_SUCCESS);
     /* External namespace mutation is rejected, even if a local draft exists. */
     BIND_CHECK(henka_settings_remove(manifest,key)==HENKA_SUCCESS && henka_settings_save_file(manifest,manifest_path)==HENKA_SUCCESS);
@@ -3244,6 +3265,7 @@ static int test_dialogue_binding_project_transaction(void)
     BIND_CHECK(henka_settings_load_file_unique(manifest,manifest_path)==HENKA_SUCCESS && !henka_settings_has_key(manifest,key));
     ok=1;
 cleanup:
+    sandbox3d_game_authoring_destroy_dialogue_bindings(preview,preview_count);
     henka_settings_destroy(manifest);
     sandbox3d_game_authoring_destroy(reloaded);henka_scene_destroy(reopened);
     sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);

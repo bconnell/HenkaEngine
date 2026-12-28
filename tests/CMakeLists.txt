@@ -544,11 +544,22 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_scene_catalog.c
+    ../examples/sandbox3d/project_progress.c
+    ../examples/sandbox3d/project_routes.c
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
     ../examples/sandbox3d/editor_font_bootstrap.c
     test_sandbox3d_project_player.c)
 target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE henka)
+if(TARGET SDL3::SDL3)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE SDL3::SDL3)
+elseif(TARGET SDL3::SDL3-static)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE SDL3::SDL3-static)
+endif()
+if(WIN32)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE shell32)
+endif()
 henka_enable_project_warnings(henka_sandbox3d_project_player_tests)
 add_test(NAME henka_sandbox3d_project_player_tests COMMAND henka_sandbox3d_project_player_tests)
 set_tests_properties(henka_sandbox3d_project_player_tests PROPERTIES
@@ -672,6 +683,23 @@ add_test(
 )
 
 if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
+    add_executable(henka_sandbox3d_project_routes_tests
+        ../examples/sandbox3d/scene_document_bridge.c
+        ../examples/sandbox3d/play_session.c
+        ../examples/sandbox3d/game_authoring.c
+        ../examples/sandbox3d/project_path.c
+        ../examples/sandbox3d/project_save_transaction.c
+        ../examples/sandbox3d/project_scene_catalog.c
+        ../examples/sandbox3d/project_routes.c
+        test_sandbox3d_project_routes.c)
+    target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE henka)
+    if(TARGET SDL3::SDL3)
+        target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE SDL3::SDL3)
+    else()
+        target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE SDL3::SDL3-static)
+    endif()
+    henka_enable_project_warnings(henka_sandbox3d_project_routes_tests)
+    add_test(NAME henka_sandbox3d_project_routes_tests COMMAND henka_sandbox3d_project_routes_tests)
     add_executable(henka_sandbox3d_project_scene_catalog_tests
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_scene_catalog.c

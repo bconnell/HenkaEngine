@@ -117,6 +117,10 @@ henka_result sandbox3d_play_session_set_player_controller(
 henka_result sandbox3d_play_session_get_player_eye(
     const sandbox3d_play_session* session, henka_scene_document_id* out_id,
     henka_vec3* out_eye);
+/* Read-only spawn gate on an already started, isolated candidate world.
+ * Reject a solid initial penetration and unsupported collision queries. */
+henka_result sandbox3d_play_session_validate_player_spawn(
+    const sandbox3d_play_session* session,henka_scene_document_id expected);
 /* One targeted game interaction. Camera-only observers explicitly use an
  * invalid actor ID (zero), never an invented player entity. When an actor is
  * supplied, eligibility uses that actor's live world position and excludes
