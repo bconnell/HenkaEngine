@@ -1394,3 +1394,18 @@ The failing sample regression passed after repair. Strict GCC syntax and
 tracked allocations. The instrumented 1024 face occlusion case took
 284.948 ms. Windows run 52341262890 passed visible modeling on the earlier
 b534f4a4 candidate. It does not cover the new stroke guard.
+
+### Direct paint palette and layer clearing
+
+The optional palette exposes the existing 16 ink values by name and
+marks the active one. The original cycling control remains available.
+Clear Layer uses the normal reversible pixel commit. It leaves other
+layers in place, skips hidden layers and records no edit for empty tiles.
+
+GCC strict syntax and the modeling selection suite passed with ASan
+and UBSan. A control harness exercised all 16 choices, capture release,
+clear, undo and hidden protection. The suite also checked allocation
+failure, no change on a second clear and paint serialization. Actual
+pointer input, DPI layout and Windows palette capture remain open.
+The Windows workflow now requests separate modeling image retention
+for visual review and requires the existing forecourt capture.

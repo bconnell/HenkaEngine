@@ -491,6 +491,29 @@ $layerRect = $layerCanvas.Controls['atlas_canvas']
 Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
 $overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
+$emptyLayer = Invoke-ModelControl uv_layer_clear
+if ($emptyLayer.Layers -ne 2 -or $emptyLayer.Layer -ne 1 -or $emptyLayer.Paint -ne $painted.Paint) {
+    throw 'Clear changed the layer stack or the underlying image.'
+}
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Clear undo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Clear redo failed.' }
+$null = Invoke-ModelControl uv_palette
+$blue = Invoke-ModelControl uv_color_10
+if ($blue.Paint -ne $painted.Paint) { throw 'Ink selection edited the image.' }
+Save-ModelFrame 'palette'
+$null = Invoke-ModelControl uv_palette
+$blueCanvas = Find-ModelControl atlas_canvas
+$blueRect = $blueCanvas.Controls['atlas_canvas']
+Send-HenkaAutomationClick -EventPath $automationInputPath -X ($blueRect.X+$blueRect.W/4) -Y ($blueRect.Y-$blueRect.H/4)
+$blueStroke = Read-ModelFrame -After (Read-ModelFrame).Frame
+if ($blueStroke.Paint -eq $painted.Paint -or $blueStroke.Paint -eq $overlay.Paint) {
+    throw 'The same stroke with a different palette entry must produce a different composite.'
+}
+if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Blue stroke undo failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Original overlay did not return.' }
+$null = Invoke-ModelControl uv_palette
+$null = Invoke-ModelControl uv_color_2
+$null = Invoke-ModelControl uv_palette
 $copyFrame = Invoke-ModelControl uv_layer_duplicate
 if ($copyFrame.Layers -ne 3 -or $copyFrame.Layer -ne 2 -or $copyFrame.Paint -ne $overlay.Paint) { throw 'Duplicate changed the composite.' }
 if ((Invoke-ModelControl uv_layer_hide).Paint -ne $overlay.Paint) { throw 'Copy replaced the original.' }

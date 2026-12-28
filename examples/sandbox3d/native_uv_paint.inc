@@ -49,6 +49,53 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
         sandbox3d_set_status(state,false,"Drag on the selected surface. Release to paint. Escape cancels.");
     }
     if (!state->painting) return;
+    if (sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
+    {
+        const float w=(row.width-4)/2;
+        if (sandbox3d_model_button(state,"uv_palette",(henka_ui_rect){row.x,row.y,w,24},
+            state->paint_palette_open ? "Close Palette" : "Palette"))
+        {
+            state->paint_drag.captured=false;
+            state->paint_palette_open=!state->paint_palette_open;
+        }
+        if (!sandbox3d_layer_hidden(paint,paint->active) &&
+            sandbox3d_model_button(state,"uv_layer_clear",(henka_ui_rect){row.x+w+4,row.y,w,24},"Clear Layer"))
+        {
+            state->paint_drag.captured=false;
+            const sandbox3d_tile empty={0};
+            const henka_result r=sandbox3d_paint_commit(paint,&empty);
+            if (r!=HENKA_SUCCESS)
+                sandbox3d_set_statusf(state,true,false,"Layer unchanged: %s",henka_result_to_string(r));
+            else sandbox3d_set_status(state,false,"Active layer is empty.");
+        }
+    }
+    if (state->paint_palette_open)
+    {
+        static const char* const names[]={"Erase","Ink","White","Slate","Red","Orange","Gold","Lime",
+            "Green","Aqua","Blue","Indigo","Purple","Pink","Brown","Peach"};
+        for (unsigned pair=0;pair<8;++pair)
+        {
+            if (!sandbox3d_details_flow_next_row(state,viewport,28,1,&row)) continue;
+            const float w=(row.width-4)/2;
+            for (unsigned side=0;side<2;++side)
+            {
+                const unsigned index=pair*2+side;
+                const float x=row.x+(float)side*(w+4);
+                char id[32],label[32];
+                (void)snprintf(id,sizeof(id),"uv_color_%u",index);
+                (void)snprintf(label,sizeof(label),"%s%s",state->ink==index?"* ":"",names[index]);
+                if (sandbox3d_model_button(state,id,(henka_ui_rect){x,row.y,w,24},label))
+                {
+                    state->paint_drag.captured=false;
+                    state->ink=index;
+                    sandbox3d_set_statusf(state,false,false,"Paint tool: %s",names[index]);
+                }
+                if (index && w>=104)
+                    (void)henka_ui_overlay_rect(state->ui,(henka_ui_rect){x+w-16,row.y+6,12,12},
+                        sandbox3d_ink_color(index));
+            }
+        }
+    }
     if (!paint->fill_mode && sandbox3d_details_flow_next_row(state,viewport,28,1,&row))
     {
         const float w=(row.width-8)/3;

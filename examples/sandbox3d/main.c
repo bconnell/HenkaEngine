@@ -647,6 +647,7 @@ typedef struct sandbox3d_state
     int paint_x,paint_y;
     unsigned ink;
     bool painting;
+    bool paint_palette_open;
     bool observe_modeling,observation_checked;
     bool uv_drag_island;
     bool native_uv_atlas_expanded;
