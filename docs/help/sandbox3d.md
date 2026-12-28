@@ -886,7 +886,7 @@ Property groups have:
 
 Wheel and continuous touchpad deltas remain with the panel body while hovered. Scene View retains wheel ownership for camera zoom.
 
-Object Details supports bounded up/down property-group reordering. The order is presentation-only and persists independently of selected-object state.
+Object Details supports bounded **Up** and **Down** property-group reordering. Authoring is pinned to the top when a native-editable object is selected, and unavailable movements are not shown. The order is presentation-only and persists independently of selected-object state. The action labels retain their full readable size in compact layouts.
 
 ## Diagnostics
 
@@ -1183,7 +1183,33 @@ package directory. Choose the directory containing the Henka project.
 The player opens the startup scene in Rendered mode. It uses a separate
 Play scene and leaves the editor closed. Move with WASD, hold the right
 mouse button to look around, press F to interact and Esc to exit.
-This is a free camera. It can pass through walls.
+Without an explicit player binding the historical free camera remains active
+and can pass through walls. For an opt-in first-person controller, configure
+these optional settings in the project's existing `henka.project` file:
+
+```text
+player_mode=controller
+player_controller_id=1
+player_eye_height=0.65
+```
+
+Use the actual startup-scene document ID of an authored root object with a
+Character Controller, not an object name or the first available controller.
+The example ID and eye height are illustrative; eye height is a finite
+world-Y offset from that actor. WASD then uses camera-relative, pitch-independent
+planar input, the camera follows the physics actor, and F excludes that actor.
+Other controllers continue physics without receiving the same global movement.
+Assigning this project binding is currently a manifest configuration, not a
+complete editor player-setup workflow. The camera-follow acceptance here
+covers the standalone player; editor Play camera ownership and cinematic
+control transitions still need independent integration. If the binding
+points to a missing or invalid controller, Play fails without mutating
+the authoring scene. Changing
+the bound startup path requires explicit rebinding; the existing scene move
+transaction retains its identity. For free-camera projects omit the three
+settings. Player meshes may be configured not to render from inside the
+first-person eye. A generic dialogue system, runtime scene changes, and
+automatic campaign persistence are not implied by player control.
 
 For automated testing, `--check-project` opens the same project hidden,
 steps Play once and checks the rendered draw count and resource drops.

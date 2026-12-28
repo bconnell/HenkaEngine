@@ -922,3 +922,225 @@ changing the persisted manifest/scene. The same supplied distribution shader
 is staged into the fixture's explicitly configured root and real primitive
 reopen then verifies the shader, original identities, dimensions and implicit
 material state. It never searches an untrusted working directory at runtime.
+
+
+### Object Details reorder identity and measured controls
+
+The native Authoring group is contextually pinned first, but the previous
+Up/Down actions passed displayed indexes directly to persisted canonical
+order. Actual keyboard and pointer interaction on a selected native object
+confirmed a hidden unrelated order mutation. Visible group movement now
+resolves both canonical identities, rejects movement across the pinned group,
+and leaves its persisted slot unchanged. The pinned group is identified in
+the UI; reachable group actions use measured full-size Up/Down labels and
+stack when needed rather than drawing blank clipped buttons. The Scene Name
+Rename action also uses its full measured label in both layout paths.
+Native layout and UI tests cover valid and rejected movements, compact
+headers, and unchanged canonical order. Real pointer movement at 100% and
+200% updated the intended two groups only. A fresh process rendered the saved
+ordering, and keyboard focus plus Enter restored the exact previous canonical
+order; authored source files were unchanged. This is progressive workflow
+modernization, not completion of the visual redesign or every Inspector
+keyboard path.
+
+
+### Integrated gameplay acceptance priorities
+
+The native rendered store fixture is a regression scene, not a finished
+commercial game. Completion of a realistic shop chapter requires these
+connected, independently checked boundaries:
+
+1. Author, inspect and reopen a coherent editable scene with actual store
+   geometry, materials, collision and object provenance; preserve the
+   intended final visual fidelity, not only a demonstration frame.
+2. Bind explicitly authorized player input and camera to an authored
+   character controller; prove walking/turning, wall/counter collision,
+   reachability and jump/grounding as applicable in the actual player.
+   The original standalone player used a fly camera while the existing
+   global input bridge drove all available controllers. The opt-in project
+   binding now selects one authored root controller and anchors the eye to
+   its live physics transform; the legacy unbound mode is preserved. Native
+   saved-player callback tests verify physics and player ownership. A saved
+   standalone process has now verified rendered startup, camera-relative
+   walking, yaw, wall collision, checkout interaction and clean exit.
+   Physical input and full intended-scene visual acceptance remain open.
+3. Prove proximity and focused interaction, inspection, collision-independent
+   trigger activation, noninteractive obstruction, and intentionally hidden
+   interaction proxies where supported. Do not substitute generic pointer
+   selection tests for gameplay interaction.
+4. Add native reusable dialogue/choice presentation and lifecycle on top of
+   existing input, Audio and typed script-state authorities, preserving
+   deterministic consequences and developer-chosen visibility. A dialogue
+   audio bus or generic event signal is not a dialogue system.
+5. Prove checkout/state changes and an explicit runtime scene transition,
+   recoverable checkpoint and reentry without altering authoring originals.
+   Runtime transition orchestration and automatic campaign persistence remain
+   open; existing explicit script-state persistence is not equivalent.
+6. Reuse the same authoring and runtime interfaces for a packaged chapter,
+   including actual player input, distinct game-facing UI, records, recovery
+   and accessibility verification. Gate final game acceptance on an actual
+   coherent authored scene and gameplay, never on passing unit tests alone.
+
+These priorities advance alongside measured editor presentation improvements.
+The design direction is incremental modern UI/UX in the affected
+workflow, not replacement of working systems or diversion from gameplay.
+
+
+### Measured Object Details project command grid
+
+The existing scene commands now have a shared measured label inventory and
+responsive rows. The former nominal-width Duplicate control clipped its
+label at 200% UI scale. The final short row expands the actual text and
+padding requirement while retaining the other six commands and the existing
+content-height reservation. Native layout coverage checks individual label
+clearance, canonical command order, nonoverlap and refusal of unsupported
+narrow geometry. Actual 100% and 200% viewport interaction opened and canceled
+Duplicate, Move, Open and Save As; deliberate unsaved native edits exercised
+New and Reload dirty-state decisions, unarmed Enter refusal, keyboard Cancel
+and successful Discard restoring original topology. The authored document and
+mesh bytes remained unchanged in these flows. A separate deliberate scratch
+edit at 200% then exercised the actual Save pointer action, published the new
+native topology while retaining previous HAMS generations byte-exact, and
+restored the new topology through actual Reload. Save and path authority are
+the existing actions rather than duplicate implementations.
+
+
+### Gameplay interaction through invisible logic volumes
+
+The shared nearest-bounds query formerly allowed a renderer-disabled,
+noninteractive trigger to intercept a player's F ray before a real
+interactive counter. The gameplay interaction filter now excludes only
+noninteractive renderer-disabled logic/trigger entities; rendered blockers
+still obstruct and deliberately interactive invisible proxies remain valid.
+The ordinary editor picker and the physics trigger authority are unchanged.
+A strict native query regression reproduced the original failure. The native
+Play regression saved and reopened a real Scene Document with active physics
+trigger, dispatched the actual Lua interaction through the trigger to the
+counter, verified rendered blocking and deliberately interactive invisible
+proxy behavior, and restored the authored state when Play ended. This is
+an engine behavior gate, not proof of the entire shop chapter or dialogue
+system.
+
+
+### Explicit native player binding
+
+The optional project manifest player mode binds one validated startup-scene
+root Character Controller by document ID and a finite world-Y eye offset.
+Legacy unbound projects remain free-fly. Native tests verify invalid or
+ambiguous configuration, wrong actor identity, source state preservation,
+camera-relative and pitch-independent movement, the selected controller's
+live eye, and a second controller that advances physics without receiving
+player movement. A saved native player callback fixture used actual engine
+input records for W/yaw/F, a wall collision, an independent Lua interaction
+with actor self-exclusion, and preserved project, scene and script bytes
+through Stop. Independent actual production CLI `--check-project` and
+`--play-project` on the combined native application rendered three draw calls
+with zero budget drops, consumed twenty owned input records, demonstrated
+camera-relative walking and yaw before the actor settled at a real wall,
+then dispatched F to the exact authored checkout target and exited through
+Escape with status zero. Native source document, manifest and Lua file hashes
+and file inventory remained exactly unchanged. The standalone process uses
+controlled native input records; physical mouse/window and intended full
+scene visual acceptance are separate.
+
+### Responsive viewport compass and input priority
+
+The complete navigation overlay (including ring, labels, information strip
+and marker hit geometry) now fits the allocated viewport instead of
+extending beyond the scene. Projected axis anchors retain their true
+orientation; overlapping marker badges are separated with leader lines so
+opposite axis choices remain reachable. Existing scale and visibility
+preferences are respected. Native regressions cover six orientations, both
+sides, selectable scales, pointer geometry and projection/axis transitions.
+Actual 100% and 200% captures exposed a second defect: the main dispatch
+selected underlying geometry when clicking the compass. The pre-dispatch
+pointer gate now uses the same visible compass layout and hit geometry as
+drawing. Actual paired native 100% and 200% runs verified projection toggle,
+opposing axis snapping, globe drag, no accidental object selection, and
+successful deliberate selection outside the overlay, with all 49 authored
+objects and project/mesh bytes preserved. This does not establish full
+physical DPI or assistive technology conformance.
+
+A separate measured information-strip refinement retained the compact globe
+while enforcing readable control bounds and an independent multiline position
+readout. The exact combined native 200% capture measured the projection
+label at 60 by 20 physical pixels, versus 26 by 9 before the refinement;
+median sampled glyph/background contrast was 11.57:1, with 8.36:1 while
+hovered. Actual Persp/Ortho and orientation-to-position interactions produced
+three nonoverlapping position lines and never selected the underlying object.
+All 49 authored scene objects, original document/mesh/metadata bytes and
+allocation shutdown remained intact. These are scoped sampled visual and
+interaction results, not generalized accessibility certification.
+
+
+### Detailed native checkout asset witness
+
+A copied native store regression scene was extended from 49 to 67 objects.
+Existing Register and Till sources were extended through native bevel and
+normal extrusion; editable drawer, pull, lock, stand, inset display, keypad,
+keys, scanner surround and readout geometry were authored as native meshes.
+Two independently inspected 1280x720 native rendered views showed the
+recognizable checkout assembly with editable materials and readable display.
+Actual viewport selection identified the drawer component. A separate real
+keycap face extrusion, Save and fresh process reopen changed only that
+component's mesh generation (384 to 392 vertices, 312 to 320 faces) while
+all 67 canonical identities, names and parents, the other 66 mesh source
+paths, and all prior HAMS generations remained unchanged. This is an
+editable hard-surface prototype and integration witness, not a photorealistic
+or functional commercial register or a finished private game scene.
+
+
+### Native dialogue runtime foundation
+
+The shared headless runtime now provides an independent `henka_dialogue`
+state machine over a copied, caller-authored UTF-8 graph with stable graph,
+node and choice IDs. It validates duplicate/dangling identities, entry
+reachability and possible explicit completion (cycles with exits are valid),
+retains authored choice order, and emits deterministic value events for
+start, choose, end and cancel. Instance revisions reject stale input even
+after reentry; transitions allocate no new memory and do not mutate game
+script/campaign state. The initialized output slot contract preserves an
+existing live graph on a rejected replacement. The native regression suite
+covers invalid graphs, ownership, allocation fault boundaries, stale actions
+and a 4,096-node graph. See [dialogue runtime](dialogue-runtime.md) for the
+adapter contract. A native authored dialogue asset, game-facing widgets,
+input focus, audio and persistent game consequences remain separate gates;
+there is no finished game conversation claim.
+
+
+### Native checkout lighting and material study
+
+A separate copied checkout witness retained all 67 object identities,
+world transforms and mesh topologies and all 69 existing HAMS files. The
+original scene had outdoor directional and ambient lighting despite being
+inside a closed store. Native Scene Document lighting and material changes
+added plausible store illumination, distinct plastic/metal/glass reflectance,
+local shadows and emissive display/scanner details. Five actual 1280x720
+same-camera native renders were compared; the focused checkout-light variant
+made the most meaningful visual improvement without replacing geometry.
+Native document save/reopen and exact prior asset preservation were checked.
+The original 512-pixel local spotlight shadow sampling produced visible
+stair-step aliasing on small nearby details. A subsequent phase-continuous
+comparison filter on the same shadow map reduces discontinuities without
+allocating a higher-resolution resource or changing shader ABI. Broader
+all-light shadow quality and physical-GPU performance remain open.
+This remains a stylized editable model, not final photorealism.
+
+
+### Continuous local spotlight shadow comparison
+
+The previous fixed nearest 3x3 depth-comparison sampling changed tap
+coverage abruptly at fractional texel boundaries. The revised weighted
+4x4 comparison kernel interpolates comparison results, not raw depth,
+and is equivalent to the original 3x3 kernel at texel centers. It retains
+one existing shared 512x512 D24 local map, existing world-space bias and
+border behavior, with no additional shadow resource or shader interface.
+An independent native OpenGL 315-sample framebuffer oracle reproduced the
+old fractional-edge mismatch and passed the new comparison (maximum
+normalized 8-bit quantization error 0.001961). Same-camera actual checkout
+receiver crops showed approximately 83% reduction in sampled luminance
+second-difference step discontinuities, with comparable average luminance
+and dark shadow coverage. Alternating loaded cloud software-render samples
+observed the same frame count with 1.7–3.1% CPU-time differences; physical
+GPU cost is unverified. This is a scoped spotlight quality improvement,
+not a claim of complete all-light renderer conformance.

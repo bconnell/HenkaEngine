@@ -611,7 +611,11 @@ henka_result henka_scene_test_opaque_occlusion(
     henka_entity excluded, henka_scene_occlusion_sample* samples, size_t count);
 
 /* Resolve the nearest visible non-helper bounds hit, without allowing a ray
- * through a nearer non-interactive object. Actor exclusion is optional; the
+ * through a nearer rendered non-interactive object. Renderer-disabled
+ * noninteractive logic/trigger volumes do not block gameplay targeting;
+ * explicitly interactive renderer-disabled proxies remain eligible.
+ * Ordinary scene picking and physics/trigger behavior are unchanged.
+ * Actor exclusion is optional; the
  * independent observer position controls authored range. Only AVAILABLE
  * publishes an entity; other outcomes leave it invalid. Conservative AABB
  * targeting shares the existing scene picker, not a mesh-level raycast. */

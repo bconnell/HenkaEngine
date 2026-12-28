@@ -105,10 +105,19 @@ A failed materialization keeps the active scene intact. Candidate state is valid
 Game Authoring saves a bounded `henka.project` file beside the selected scene.
 The manifest stores a schema version and one confined `startup_scene` path. It
 selects the Scene Document to open; it does not duplicate Scene Document
-objects, runtime state, or subsystem-owned resources.
+objects, runtime state, or subsystem-owned resources. Optional `player_mode`,
+`player_controller_id`, and `player_eye_height` identify an explicit root
+Character Controller in the startup scene; no player is guessed from a name
+or array order. The legacy default is `free_fly` (no ID or eye setting).
+Malformed settings reject project load before publication. A syntactically
+valid binding may be repaired in the editor, but invalid actor identity fails
+Play before publishing runtime state. A startup-scene switch with the binding
+still set is rejected so document-local IDs cannot silently transfer to a
+new scene; the move transaction retains the original scene's identity.
 
-Save As selects the newly saved scene as startup. Open Scene also provides a
-Startup action that validates the selected scene and stages a project-setting
+For an unbound project, Save As selects the newly saved scene as startup.
+An active explicit player binding prevents a startup-changing Save As until
+that binding is explicitly revised. Open Scene also provides a Startup action that validates the selected scene and stages a project-setting
 change; it leaves the active Scene Document, runtime scene, and saved scene file
 unchanged. The draft is committed with Save or reverted through Discard; Cancel
 retains it. Opening a scene changes the active document without changing the

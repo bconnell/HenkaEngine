@@ -439,6 +439,8 @@ const char* sandbox3d_game_authoring_get_relative_path(
     const sandbox3d_game_authoring* authoring);
 henka_scene* sandbox3d_game_authoring_get_authoring_scene(
     const sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_get_player_eye(
+    const sandbox3d_game_authoring* authoring, henka_scene_document_id* out_id, henka_vec3* out_eye);
 henka_scene* sandbox3d_game_authoring_get_play_scene(
     const sandbox3d_game_authoring* authoring);
 

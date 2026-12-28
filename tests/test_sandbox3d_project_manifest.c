@@ -3283,6 +3283,57 @@ int main(void)
         goto cleanup;
     }
 
+    {
+        /* Manifest syntax failures must precede scene mutation. A real saved
+         * authored controller is then selected by exact document ID. */
+        const char* invalid_bindings[] = {
+            "player_mode=controller\nplayer_controller_id=0\nplayer_eye_height=0.6\n",
+            "player_mode=controller\nplayer_controller_id=1\nplayer_eye_height=nan\n",
+            "player_mode=controller\nplayer_controller_id=18446744073709551616\nplayer_eye_height=0.6\n",
+            "player_mode=free_fly\nplayer_controller_id=1\n",
+            "player_mode=controller\nplayer_controller_id=1\n"};
+        char manifest_text[512];
+        for (size_t i=0;i<sizeof(invalid_bindings)/sizeof(invalid_bindings[0]);++i)
+        {
+            (void)snprintf(manifest_text,sizeof(manifest_text),"schema_version=1\nstartup_scene=main.hscene\n%s",invalid_bindings[i]);
+            if (!test_write_file(manifest_path,manifest_text) ||
+                sandbox3d_game_authoring_load(reloader,project_root)==HENKA_SUCCESS ||
+                henka_scene_get_entity_transform(scene,entity,&loaded_transform)!=HENKA_SUCCESS ||
+                !test_float_close(loaded_transform.position.x,changed_transform.position.x))
+                {fprintf(stderr,"invalid binding %zu failed\n",i); goto cleanup;}
+        }
+        (void)snprintf(manifest_text,sizeof(manifest_text),
+            "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=%llu\nplayer_eye_height=0.6\n",
+            (unsigned long long)document_id);
+        if (!test_write_file(manifest_path,manifest_text) ||
+            sandbox3d_game_authoring_load(reloader,project_root)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_start_play(reloader)==HENKA_SUCCESS ||
+            sandbox3d_game_authoring_get_play_scene(reloader)!=NULL ||
+            sandbox3d_game_authoring_get_play_state(reloader)!=SANDBOX3D_PLAY_SESSION_STOPPED)
+            {fprintf(stderr,"non-controller acceptance failed\n"); goto cleanup;}
+        henka_scene_document_object object;
+        henka_scene_document_id actor;
+        henka_vec3 eye;
+        if (sandbox3d_game_authoring_get_object_for_entity(reloader,entity,&actor,&object)!=HENKA_SUCCESS ||
+            actor!=document_id) {fprintf(stderr,"object lookup failed\n"); goto cleanup;}
+        object.character_controller.enabled=true;
+        object.character_controller.radius=0.45f;
+        object.character_controller.half_height=0.5f;
+        object.character_controller.max_speed=2.0f;
+        object.character_controller.jump_speed=4.0f;
+        object.character_controller.slope_limit_degrees=45.0f;
+        if (sandbox3d_game_authoring_update_object_for_entity(reloader,entity,&object)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_save(reloader,project_root)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_load(reloader,project_root)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_start_play(reloader)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_get_player_eye(reloader,&actor,&eye)!=HENKA_SUCCESS ||
+            actor!=document_id || !test_float_close(eye.x,authored_transform.position.x) ||
+            !test_float_close(eye.y,authored_transform.position.y+0.6f) ||
+            sandbox3d_game_authoring_stop_play(reloader)!=HENKA_SUCCESS ||
+            !test_write_file(manifest_path,"schema_version=1\nstartup_scene=main.hscene\n"))
+            {fprintf(stderr,"saved controller binding failed\n"); goto cleanup;}
+    }
+
     if (!test_project_reopen_cycle())
     {
         fprintf(stderr, "project reopen cycle failed\n");

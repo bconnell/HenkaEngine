@@ -336,6 +336,11 @@ henka_enable_project_warnings(henka_script_host_tests)
 
 add_test(NAME henka_script_host_tests COMMAND henka_script_host_tests)
 
+add_executable(henka_dialogue_tests test_dialogue.c)
+target_link_libraries(henka_dialogue_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_dialogue_tests)
+add_test(NAME henka_dialogue_tests COMMAND henka_dialogue_tests)
+
 add_executable(henka_script_state_tests
     test_script_state.c
 )
@@ -1368,6 +1373,21 @@ target_link_libraries(henka_terrain_render_tests
 )
 henka_enable_project_warnings(henka_terrain_render_tests)
 add_test(NAME henka_terrain_render_tests COMMAND henka_terrain_render_tests)
+
+# Numerical GPU execution of the production GLSL function against an owned
+# depth texture; checks exact centre equivalence plus fractional phases.
+add_executable(henka_local_shadow_filter_tests test_local_shadow_filter.c)
+target_link_libraries(henka_local_shadow_filter_tests PRIVATE henka)
+target_include_directories(henka_local_shadow_filter_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_local_shadow_filter_tests PRIVATE opengl32)
+else()
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(henka_local_shadow_filter_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_local_shadow_filter_tests)
+add_test(NAME henka_local_shadow_filter_tests
+    COMMAND henka_local_shadow_filter_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
 
 add_executable(henka_renderer_texture_format_tests
     test_renderer_texture_formats.c

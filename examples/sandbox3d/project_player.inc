@@ -17,6 +17,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     sandbox3d_project_player* player = data;
     henka_scene* scene = sandbox3d_game_authoring_get_play_scene(player->coordinator);
     henka_camera camera;
+    henka_scene_document_id player_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     int width = 0, height = 0;
     if (player->check && player->submitted)
     {
@@ -50,7 +51,9 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     {
         if (width <= 0 || height <= 0) return;
         henka_camera_set_aspect_ratio(&camera, (float)width / (float)height);
-        if (!player->check)
+        player->result = sandbox3d_game_authoring_get_player_eye(
+            player->coordinator, &player_id, &camera.position);
+        if (player->result == HENKA_SUCCESS && !player->check)
         {
             if (henka_input_is_mouse_button_down(engine, HENKA_MOUSE_BUTTON_RIGHT))
             {
@@ -58,9 +61,10 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                 henka_camera_apply_mouse_look(&camera, -delta.x * g_default_mouse_look_sensitivity,
                     -delta.y * g_default_mouse_look_sensitivity);
             }
-            henka_camera_move_fly(&camera, engine, elapsed);
+            if (player_id == HENKA_INVALID_SCENE_DOCUMENT_ID)
+                henka_camera_move_fly(&camera, engine, elapsed);
         }
-        player->result = henka_scene_set_camera(scene, &camera);
+        if (player->result == HENKA_SUCCESS) player->result = henka_scene_set_camera(scene, &camera);
     }
     if (player->result == HENKA_SUCCESS)
         player->result = sandbox3d_game_authoring_set_play_input_context(
@@ -71,7 +75,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         sandbox3d_play_interaction_target target = {0};
         const henka_ray ray = {camera.position, henka_camera_get_forward(&camera)};
         player->result = sandbox3d_game_authoring_interact(
-            player->coordinator, ray, HENKA_INVALID_SCENE_DOCUMENT_ID, &target);
+            player->coordinator, ray, player_id, &target);
         if (sandbox3d_automation_input_is_owned())
         {
             printf("HENKA_AUTOMATION_DIAGNOSTIC project_player_interact result=%d eligibility=%d document_id=%llu camera=%.6g,%.6g,%.6g.\n",
@@ -83,6 +87,12 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     if (player->result == HENKA_SUCCESS)
         player->result = player->check ? sandbox3d_game_authoring_tick_play(player->coordinator) :
             sandbox3d_game_authoring_advance_play(player->coordinator, elapsed);
+    if (player->result == HENKA_SUCCESS && player_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        player->result = sandbox3d_game_authoring_get_player_eye(
+            player->coordinator, &player_id, &camera.position);
+        if (player->result == HENKA_SUCCESS) player->result = henka_scene_set_camera(scene,&camera);
+    }
     if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
     {
         henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, &camera);

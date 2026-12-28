@@ -258,6 +258,7 @@ current public Audio workflow. Complete game project serialization remains futur
 ### Subsystems and workflows
 
 - [Runtime foundations](docs/runtime-foundations.md)
+- [Native dialogue runtime foundation](docs/dialogue-runtime.md)
 - [UI and workspace](docs/ui.md)
 - [Model loading](docs/model-loading.md)
 - [Terrain](docs/terrain.md)

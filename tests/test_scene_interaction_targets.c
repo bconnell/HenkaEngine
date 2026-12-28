@@ -40,6 +40,18 @@ int main(void)
     VERIFY(henka_scene_query_interaction(scene,ray,actor,far,&hit)==HENKA_INTERACTION_RESULT_OUT_OF_RANGE&&hit==0);
     VERIFY(henka_scene_set_entity_visible(scene,blocker,true)==HENKA_SUCCESS);
     VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_DISABLED&&hit==0);
+    /* A trigger volume or logic proxy can keep scene visibility enabled
+     * while disabling its renderer. A noninteractive invisible proxy
+     * must not absorb a ray aimed at a real counter behind it. */
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,blocker,false)==HENKA_SUCCESS);
+    VERIFY(henka_scene_pick_entity(scene,(henka_ray){{0,0,.7f},{0,0,1}},&hit,NULL)==HENKA_SUCCESS&&hit==blocker);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE&&hit==target);
+    /* Explicit interaction on a renderer-disabled target is intentional. */
+    VERIFY(henka_scene_set_entity_interaction(scene,blocker,&(henka_interaction_desc){true,3.0f,"Use proxy"})==HENKA_SUCCESS);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_AVAILABLE&&hit==blocker);
+    VERIFY(henka_scene_set_entity_interaction(scene,blocker,&(henka_interaction_desc){false,0.0f,""})==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,blocker,true)==HENKA_SUCCESS);
+    VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_DISABLED&&hit==0);
     VERIFY(henka_scene_set_entity_visible(scene,blocker,false)==HENKA_SUCCESS);
     VERIFY(henka_scene_set_entity_visible(scene,target,false)==HENKA_SUCCESS);
     VERIFY(henka_scene_query_interaction(scene,ray,actor,near,&hit)==HENKA_INTERACTION_RESULT_UNAVAILABLE&&hit==0);

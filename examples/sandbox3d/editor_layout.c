@@ -2215,7 +2215,53 @@ float sandbox3d_editor_layout_details_empty_selection_text_y(
     return panel_bounds.y + 38.0f;
 }
 
+const char* const sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_COUNT] = {
+    "New", "Open", "Save", "Save As", "Reload", "Move", "Duplicate"};
+
+/* Retain the established 7/4/3/2/1 command groupings when all labels fit.
+ * A short final row can widen individual controls instead of truncating a
+ * longer command to the nominal width of a full row. */
+static size_t sandbox3d_editor_scene_action_columns(
+    const henka_ui_context* ui, double width, double gap,
+    double* minimum_widths, double* out_height)
+{
+    static const size_t options[] = {7U, 4U, 3U, 2U, 1U};
+    size_t i, option;
+    *out_height = 26.0;
+    if (ui == NULL) return 0U;
+    for (i = 0U; i < SANDBOX3D_EDITOR_SCENE_ACTION_COUNT; ++i)
+    {
+        int text_width = 0, text_height = 0;
+        if (henka_ui_measure_text_for_context(ui,
+                sandbox3d_editor_scene_action_labels[i], 1.0f,
+                &text_width, &text_height) != HENKA_SUCCESS ||
+            text_width <= 0 || text_height <= 0)
+            return 0U;
+        minimum_widths[i] = fmax(56.0, (double)text_width +
+            HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0);
+        *out_height = fmax(*out_height, (double)text_height + 8.0);
+    }
+    for (option = 0U; option < sizeof(options) / sizeof(options[0]); ++option)
+    {
+        const size_t columns = options[option];
+        bool fits = true;
+        for (i = 0U; i < SANDBOX3D_EDITOR_SCENE_ACTION_COUNT; i += columns)
+        {
+            size_t n = SANDBOX3D_EDITOR_SCENE_ACTION_COUNT - i;
+            size_t j;
+            double required;
+            if (n > columns) n = columns;
+            required = gap * (double)(n - 1U);
+            for (j = 0U; j < n; ++j) required += minimum_widths[i + j];
+            if (required > width) { fits = false; break; }
+        }
+        if (fits) return columns;
+    }
+    return 0U;
+}
+
 static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
+    const henka_ui_context* ui_context,
     henka_ui_rect panel_bounds,
     henka_ui_rect base_scroll_viewport,
     bool controls_available,
@@ -2233,12 +2279,6 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
     const double button_min_width = 56.0;
     const double two_column_min_width =
         button_min_width * 2.0 + compact_gap;
-    const double three_column_min_width =
-        button_min_width * 3.0 + compact_gap * 2.0;
-    const double four_column_min_width =
-        button_min_width * 4.0 + compact_gap * 3.0;
-    const double single_row_min_width =
-        button_min_width * 7.0 + compact_gap * 6.0;
     const double form_path_label_width = 52.0;
     const double form_path_min_width = 80.0;
     const double form_button_min_width = 64.0;
@@ -2296,8 +2336,13 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
             open_scene_uses_second_button_row ? 118.0 : 88.0;
         const double catalog_pager_offset =
             open_scene_uses_second_button_row ? 202.0 : 172.0;
+        double minimum_widths[SANDBOX3D_EDITOR_SCENE_ACTION_COUNT] = {0};
+        double button_height = 26.0;
+        const size_t button_columns = path_editor_open ? 1U :
+            sandbox3d_editor_scene_action_columns(ui_context, row_width, compact_gap,
+                minimum_widths, &button_height);
         const bool use_compact_grid = path_editor_open ||
-            row_width < single_row_min_width;
+            button_columns < SANDBOX3D_EDITOR_SCENE_ACTION_COUNT;
         const double scene_catalog_remaining_viewport =
             (double)base_scroll_viewport.height -
                 (row_y + scene_catalog_action_height +
@@ -2306,23 +2351,17 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
         const bool scene_catalog_fits = !path_catalog_visible ||
             scene_catalog_remaining_viewport >=
                 scene_catalog_min_remaining_viewport;
-        const size_t button_columns = row_width >= single_row_min_width
-            ? 7U
-            : (row_width >= four_column_min_width
-                ? 4U
-                : (row_width >= three_column_min_width
-                    ? 3U
-                    : (row_width >= two_column_min_width ? 2U : 1U)));
-        const size_t button_rows =
-            (7U + button_columns - 1U) / button_columns;
+        const size_t button_rows = button_columns > 0U
+            ? (SANDBOX3D_EDITOR_SCENE_ACTION_COUNT + button_columns - 1U) / button_columns
+            : 0U;
         const double action_row_height = path_editor_open
             ? (path_catalog_visible
                 ? (scene_catalog_fits
                     ? scene_catalog_action_height
                     : compact_scene_catalog_action_height)
                 : 56.0)
-            : (double)button_rows * 26.0 +
-                (double)(button_rows - 1U) * compact_gap;
+            : button_rows > 0U ? (double)button_rows * button_height +
+                (double)(button_rows - 1U) * compact_gap : 0.0;
         const double row_bottom = row_y + action_row_height;
         const double required_scroll_top = row_bottom +
             scene_catalog_scroll_gap;
@@ -2331,7 +2370,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
         candidate.path_editor_open_scene = path_editor_open_scene;
         candidate.path_editor_move_scene = path_editor_move_scene;
         candidate.path_editor_duplicate_scene = path_editor_duplicate_scene;
-        if (row_width >= two_column_min_width &&
+        if ((path_editor_open ? row_width >= two_column_min_width : button_columns > 0U) &&
             row_bottom <= panel_bottom - 8.0 &&
             row_bottom <= (double)FLT_MAX)
         {
@@ -2510,22 +2549,32 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
                     &candidate.reload_scene_button,
                     &candidate.move_scene_button,
                     &candidate.duplicate_scene_button};
-                const double button_width = (row_width -
-                    compact_gap * (double)(button_columns - 1U)) /
-                    (double)button_columns;
-                size_t button_index;
-
-                for (button_index = 0U; button_index < 7U; ++button_index)
+                const double nominal_width = (row_width -
+                    compact_gap * (double)(button_columns - 1U)) / (double)button_columns;
+                size_t first;
+                for (first = 0U; first < SANDBOX3D_EDITOR_SCENE_ACTION_COUNT; first += button_columns)
                 {
-                    const size_t column = button_index % button_columns;
-                    const size_t row = button_index / button_columns;
-                    *buttons[button_index] = (henka_ui_rect){
-                        row_x + (float)((button_width + compact_gap) *
-                            (double)column),
-                        (float)(row_y + (26.0 + compact_gap) *
-                            (double)row),
-                        (float)button_width,
-                        26.0f};
+                    size_t n = SANDBOX3D_EDITOR_SCENE_ACTION_COUNT - first, j;
+                    double total = 0.0, minimum_total = 0.0, x = row_x;
+                    double available;
+                    if (n > button_columns) n = button_columns;
+                    available = row_width - compact_gap * (double)(n - 1U);
+                    for (j = 0U; j < n; ++j)
+                    {
+                        minimum_total += minimum_widths[first + j];
+                        total += fmax(nominal_width, minimum_widths[first + j]);
+                    }
+                    for (j = 0U; j < n; ++j)
+                    {
+                        const double width = total <= available
+                            ? fmax(nominal_width, minimum_widths[first + j])
+                            : minimum_widths[first + j] + (available - minimum_total) / (double)n;
+                        *buttons[first + j] = (henka_ui_rect){(float)x,
+                            (float)(row_y + (button_height + compact_gap) *
+                                (double)(first / button_columns)),
+                            (float)width, (float)button_height};
+                        x += width + compact_gap;
+                    }
                 }
             }
 
@@ -2720,6 +2769,7 @@ static henka_result sandbox3d_editor_layout_details_scene_actions_internal(
 }
 
 henka_result sandbox3d_editor_layout_details_scene_actions(
+    const henka_ui_context* ui_context,
     henka_ui_rect panel_bounds,
     henka_ui_rect base_scroll_viewport,
     bool controls_available,
@@ -2727,6 +2777,7 @@ henka_result sandbox3d_editor_layout_details_scene_actions(
     sandbox3d_editor_details_scene_actions_layout* out_layout)
 {
     return sandbox3d_editor_layout_details_scene_actions_internal(
+        ui_context,
         panel_bounds,
         base_scroll_viewport,
         controls_available,
@@ -2744,6 +2795,7 @@ henka_result sandbox3d_editor_layout_details_open_scene_catalog(
     sandbox3d_editor_details_scene_actions_layout* out_layout)
 {
     return sandbox3d_editor_layout_details_scene_actions_internal(
+        NULL,
         panel_bounds,
         base_scroll_viewport,
         controls_available,
@@ -2761,6 +2813,7 @@ henka_result sandbox3d_editor_layout_details_move_scene_catalog(
     sandbox3d_editor_details_scene_actions_layout* out_layout)
 {
     return sandbox3d_editor_layout_details_scene_actions_internal(
+        NULL,
         panel_bounds,
         base_scroll_viewport,
         controls_available,
@@ -2778,6 +2831,7 @@ henka_result sandbox3d_editor_layout_details_duplicate_scene_catalog(
     sandbox3d_editor_details_scene_actions_layout* out_layout)
 {
     return sandbox3d_editor_layout_details_scene_actions_internal(
+        NULL,
         panel_bounds,
         base_scroll_viewport,
         controls_available,
@@ -3580,6 +3634,55 @@ henka_result sandbox3d_editor_layout_controls_status_page(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_editor_layout_details_group_header_for_context(
+    const henka_ui_context* ui, henka_ui_rect bounds, const char* label,
+    bool can_up, bool can_down,
+    sandbox3d_editor_details_group_header_layout* out_layout)
+{
+    sandbox3d_editor_details_group_header_layout layout = {0};
+    int label_width = 0, label_height = 0, up_width = 0, up_height = 0, down_width = 0, down_height = 0;
+    float disclosure_minimum, up_minimum, down_minimum, action_width;
+    float action_height, disclosure_height, action_x, action_y;
+    const float gap = 4.0f;
+    bool stacked;
+    if (out_layout == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_layout = layout;
+    if (ui == NULL || label == NULL || !isfinite(bounds.x) || !isfinite(bounds.y) ||
+        !isfinite(bounds.width) || bounds.width <= 0.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_ui_measure_text_for_context(ui, label, 1.0f, &label_width, &label_height) != HENKA_SUCCESS ||
+        henka_ui_measure_text_for_context(ui, "Up", 1.0f, &up_width, &up_height) != HENKA_SUCCESS ||
+        henka_ui_measure_text_for_context(ui, "Down", 1.0f, &down_width, &down_height) != HENKA_SUCCESS)
+        return HENKA_ERROR_LIMIT;
+    /* The shared disclosure renderer reserves 24 logical units on each side. */
+    disclosure_minimum = (float)label_width + 48.0f;
+    up_minimum = can_up ? (float)up_width + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0f : 0.0f;
+    down_minimum = can_down ? (float)down_width + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0f : 0.0f;
+    action_width = up_minimum + down_minimum + (can_up && can_down ? gap : 0.0f);
+    action_height = fmaxf(24.0f, fmaxf((float)up_height, (float)down_height) + 8.0f);
+    disclosure_height = fmaxf(28.0f, (float)label_height + 12.0f);
+    if (disclosure_minimum > bounds.width || action_width > bounds.width)
+        return HENKA_ERROR_LIMIT;
+    stacked = action_width > 0.0f && disclosure_minimum + gap + action_width > bounds.width;
+    layout.disclosure = (henka_ui_rect){bounds.x, bounds.y,
+        stacked || action_width <= 0.0f ? bounds.width : bounds.width - gap - action_width,
+        disclosure_height};
+    action_x = bounds.x + bounds.width - action_width;
+    action_y = bounds.y + (stacked ? disclosure_height + gap :
+        (disclosure_height - action_height) * 0.5f);
+    if (can_up)
+    {
+        layout.up = (henka_ui_rect){action_x, action_y, up_minimum, action_height};
+        action_x += up_minimum + gap;
+    }
+    if (can_down)
+        layout.down = (henka_ui_rect){action_x, action_y, down_minimum, action_height};
+    layout.required_height = stacked
+        ? disclosure_height + gap + action_height : fmaxf(disclosure_height, action_height);
+    *out_layout = layout;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_editor_layout_scene_pager_for_context(
     const henka_ui_context* ui,
     henka_ui_rect bounds,
@@ -3589,13 +3692,13 @@ henka_result sandbox3d_editor_layout_scene_pager_for_context(
     sandbox3d_editor_scene_pager_layout* out_layout)
 {
     sandbox3d_editor_scene_pager_layout candidate = {0};
-    int prev_width, prev_height, next_width, next_height, label_width, label_height;
+    int prev_width = 0, prev_height = 0, next_width = 0, next_height = 0, label_width = 0, label_height = 0;
     int digit_width = 0;
     char widest = '0';
     char digits[16];
     char text[64];
     size_t digit_count, i;
-    int width, height;
+    int width = 0, height = 0;
     float button_height, button_minimum, button_width;
     const float gap = 6.0f;
     const char* format = "Page %u/%u";
@@ -3675,6 +3778,7 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
     henka_ui_rect panel_bounds,
     float measured_line_height,
     float measured_scene_name_label_width,
+    float measured_rename_label_width,
     float desired_actions_content_height,
     float measured_footer_height,
     sandbox3d_editor_scene_objects_layout* out_layout)
@@ -3690,9 +3794,8 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
     const float control_gap = 6.0f;
     const float row_gap = 4.0f;
     const float content_gap = 8.0f;
-    const float apply_width = fminf(
-        fmaxf(52.0f, measured_line_height * 3.2f),
-        name_width * 0.42f);
+    const float apply_width = fmaxf(52.0f,
+        measured_rename_label_width + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0f);
     const float minimum_field_width = fmaxf(64.0f, measured_line_height * 3.4f);
     const float one_row_minimum_width = measured_scene_name_label_width +
         control_gap + minimum_field_width + control_gap + apply_width;
@@ -3719,9 +3822,11 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
         !sandbox3d_editor_layout_float_is_valid(panel_bounds.height) ||
         !sandbox3d_editor_layout_float_is_valid(measured_line_height) ||
         !sandbox3d_editor_layout_float_is_valid(measured_scene_name_label_width) ||
+        !sandbox3d_editor_layout_float_is_valid(measured_rename_label_width) ||
         !sandbox3d_editor_layout_float_is_valid(desired_actions_content_height) ||
         panel_bounds.width <= 40.0f || panel_bounds.height <= 0.0f ||
         measured_line_height <= 0.0f || measured_scene_name_label_width <= 0.0f ||
+        measured_rename_label_width <= 0.0f || apply_width > name_width ||
         desired_actions_content_height < 0.0f ||
         !isfinite(measured_footer_height) || measured_footer_height < 28.0f || name_width < 90.0f)
     {

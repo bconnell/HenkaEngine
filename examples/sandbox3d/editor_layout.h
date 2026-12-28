@@ -98,6 +98,21 @@ typedef struct sandbox3d_editor_scene_objects_layout
     henka_ui_rect page_footer;
 } sandbox3d_editor_scene_objects_layout;
 
+typedef struct sandbox3d_editor_details_group_header_layout
+{
+    henka_ui_rect disclosure;
+    henka_ui_rect up;
+    henka_ui_rect down;
+    float required_height;
+} sandbox3d_editor_details_group_header_layout;
+
+/* Full-size measured labels, with a second row only when the disclosure
+ * and its enabled actions cannot fit together. */
+henka_result sandbox3d_editor_layout_details_group_header_for_context(
+    const henka_ui_context* ui, henka_ui_rect bounds, const char* label,
+    bool can_up, bool can_down,
+    sandbox3d_editor_details_group_header_layout* out_layout);
+
 typedef struct sandbox3d_editor_scene_pager_layout
 {
     henka_ui_rect previous;
@@ -209,6 +224,7 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
     henka_ui_rect panel_bounds,
     float measured_line_height,
     float measured_scene_name_label_width,
+    float measured_rename_label_width,
     float desired_actions_content_height,
     float measured_footer_height,
     sandbox3d_editor_scene_objects_layout* out_layout);
@@ -361,6 +377,20 @@ typedef struct sandbox3d_editor_details_footer_layout
 
 #define SANDBOX3D_EDITOR_SCENE_CATALOG_VISIBLE_ROWS 3U
 
+typedef enum sandbox3d_editor_scene_action
+{
+    SANDBOX3D_EDITOR_SCENE_ACTION_NEW = 0,
+    SANDBOX3D_EDITOR_SCENE_ACTION_OPEN,
+    SANDBOX3D_EDITOR_SCENE_ACTION_SAVE,
+    SANDBOX3D_EDITOR_SCENE_ACTION_SAVE_AS,
+    SANDBOX3D_EDITOR_SCENE_ACTION_RELOAD,
+    SANDBOX3D_EDITOR_SCENE_ACTION_MOVE,
+    SANDBOX3D_EDITOR_SCENE_ACTION_DUPLICATE,
+    SANDBOX3D_EDITOR_SCENE_ACTION_COUNT
+} sandbox3d_editor_scene_action;
+
+extern const char* const sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_COUNT];
+
 typedef struct sandbox3d_editor_details_scene_actions_layout
 {
     henka_ui_rect action_row;
@@ -400,6 +430,7 @@ henka_result sandbox3d_editor_layout_details_footer_for_context(
     henka_ui_rect panel_bounds,
     sandbox3d_editor_details_footer_layout* out_layout);
 henka_result sandbox3d_editor_layout_details_scene_actions(
+    const henka_ui_context* ui_context,
     henka_ui_rect panel_bounds,
     henka_ui_rect base_scroll_viewport,
     bool controls_available,

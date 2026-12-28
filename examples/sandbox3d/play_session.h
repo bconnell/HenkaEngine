@@ -107,6 +107,15 @@ henka_result sandbox3d_play_session_set_input_context(
     sandbox3d_play_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* Explicit opt-in: one authored root controller receives camera-relative input.
+ * ID zero retains historical free-fly/world-relative behavior. */
+henka_result sandbox3d_play_session_set_player_controller(
+    sandbox3d_play_session* session, henka_scene_document_id id, float eye_height);
+/* Unbound returns ID zero and preserves the caller eye (legacy camera).
+ * Failure also preserves the eye and clears the returned ID. */
+henka_result sandbox3d_play_session_get_player_eye(
+    const sandbox3d_play_session* session, henka_scene_document_id* out_id,
+    henka_vec3* out_eye);
 /* One targeted game interaction. Camera-only observers explicitly use an
  * invalid actor ID (zero), never an invented player entity. When an actor is
  * supplied, eligibility uses that actor's live world position and excludes

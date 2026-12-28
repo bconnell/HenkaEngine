@@ -510,17 +510,29 @@ float localShadowFactor(vec3 normal, vec3 lightDir)
     }
     float nDotL = saturate(dot(normal, lightDir));
     float currentDepth = shadowCoordinate.z - max(0.0015 * (1.0 - nDotL), 0.0005);
-    vec2 texelSize = 1.0 / vec2(textureSize(localShadowMap, 0));
+    // Interpolate comparison results, never depths: averaging depths
+    // before comparison can leak light across a real occluder. This is the
+    // continuous bilinear extension of the previous 3x3 nearest PCF.
+    // At texel centres its weights are exactly the original nine taps.
+    vec2 dimensions = vec2(textureSize(localShadowMap, 0));
+    vec2 texel = shadowCoordinate.xy * dimensions - vec2(0.5);
+    vec2 baseTexel = floor(texel);
+    vec2 phase = fract(texel);
+    vec4 weightX = vec4(1.0 - phase.x, 1.0, 1.0, phase.x);
+    vec4 weightY = vec4(1.0 - phase.y, 1.0, 1.0, phase.y);
     float visible = 0.0;
-    for (int x = -1; x <= 1; ++x)
+    for (int x = 0; x < 4; ++x)
     {
-        for (int y = -1; y <= 1; ++y)
+        for (int y = 0; y < 4; ++y)
         {
-            float sampleDepth = texture(localShadowMap, shadowCoordinate.xy + vec2(x, y) * texelSize).r;
-            visible += sampleDepth >= currentDepth ? 1.0 : 0.0;
+            // NEAREST samples at exact texel centres retain the shadow
+            // texture's existing lit-border behavior outside its extent.
+            vec2 sampleUV = (baseTexel + vec2(x, y) - vec2(0.5)) / dimensions;
+            float sampleDepth = texture(localShadowMap, sampleUV).r;
+            visible += weightX[x] * weightY[y] * (sampleDepth >= currentDepth ? 1.0 : 0.0);
         }
     }
-    return visible / 9.0;
+    return saturate(visible / 9.0);
 }
 
 vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,

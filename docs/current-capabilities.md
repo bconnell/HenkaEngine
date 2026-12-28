@@ -48,7 +48,7 @@ See [architecture.md](architecture.md), [runtime-foundations.md](runtime-foundat
 ### Available
 
 - The Sandbox exposes Wireframe, Solid, Material Preview, and Rendered Scene View policies through the OpenGL renderer path.
-- Rendered mode consumes imported PBR materials, scene lighting, HDR targets, bounded environment/IBL fallbacks, directional and bounded local-light shadows, fog, bloom, tone mapping, AO, and a temporal reconstruction foundation.
+- Rendered mode consumes imported PBR materials, scene lighting, HDR targets, bounded environment/IBL fallbacks, directional and bounded local-light shadows, fog, bloom, tone mapping, AO, and a temporal reconstruction foundation. The local spotlight path uses phase-continuous comparison filtering on the existing shared depth map: the 3×3 kernel is preserved at texel centres and interpolated between centres without increasing shadow-map storage. Native numerical tests exercise comparison, fractional phase, border and bias behavior. This does not raise map resolution or claim elimination of all shadow aliasing.
 - Scene-owned render settings, environment, value-owned local lights, and reflection probes persist through the current Scene Document v20 path and are consumed by Play and packaged Rendered startup within the bounded renderer scope.
 - The renderer boundary is isolated from renderer-independent runtime and authoring data.
 

@@ -313,7 +313,7 @@ The Object Details panel can display:
 
 Available actions include:
 
-- scene actions: New, Open, Move, Duplicate, Delete, Save, Save As, and Reload;
+- scene actions: New, Open, Move, Duplicate, Delete, Save, Save As, and Reload; The primary scene command grid measures the active font and keeps full-width labels in compact layouts; short final rows widen individual commands as required.
 - visibility change;
 - camera focus;
 - transform reset;
@@ -352,7 +352,7 @@ Wheel and fractional touchpad deltas belong to a panel while the pointer is over
 
 Detached production panels use their native framebuffer geometry for the same scroll and thumb-drag behavior.
 
-Object Details group headers provide bounded up/down ordering actions. The resulting order uses stable group IDs and persists through the local settings authority.
+Object Details group headers provide measured **Up** and **Down** actions, which use the current visible order and remain readable at compact widths. Focus the Object Details panel to navigate to these actions with the keyboard. Authoring is pinned to the top for native-editable selections; moving another group never modifies the pinned group’s position in the saved preference order. The resulting order uses stable group IDs and persists through the local settings authority.
 
 `Reset Layout` restores default group expansion, Object Details order, and panel scroll positions.
 

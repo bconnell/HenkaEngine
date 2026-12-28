@@ -231,6 +231,39 @@ void henka_test_sandbox3d_editor_ui(void)
             &stored,
             SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT,
             0U));
+    {
+        sandbox3d_editor_ui_state pinned;
+        unsigned char display[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
+        unsigned char before[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
+        sandbox3d_editor_ui_state_reset(&pinned);
+        memcpy(before, pinned.details_group_order, sizeof(before));
+        HENKA_TEST_ASSERT(sandbox3d_editor_ui_details_display_order(&pinned, true, display));
+        HENKA_TEST_ASSERT(display[0] == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING);
+        HENKA_TEST_ASSERT(display[1] == SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM);
+        HENKA_TEST_ASSERT(!sandbox3d_editor_ui_details_group_can_move(
+            &pinned, true, SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING, 1));
+        HENKA_TEST_ASSERT(!sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, true, SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM, -1));
+        HENKA_TEST_ASSERT(memcmp(before, pinned.details_group_order, sizeof(before)) == 0);
+        HENKA_TEST_ASSERT(sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, true, SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM, 1));
+        HENKA_TEST_ASSERT(pinned.details_group_order[0] == SANDBOX3D_EDITOR_DETAILS_GROUP_OVERVIEW);
+        HENKA_TEST_ASSERT(pinned.details_group_order[1] == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING);
+        HENKA_TEST_ASSERT(pinned.details_group_order[2] == SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM);
+        for (size_t index = 3U; index < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT; ++index)
+            HENKA_TEST_ASSERT(pinned.details_group_order[index] == before[index]);
+        HENKA_TEST_ASSERT(sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, true, SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM, -1));
+        HENKA_TEST_ASSERT(memcmp(before, pinned.details_group_order, sizeof(before)) == 0);
+        HENKA_TEST_ASSERT(sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, false, SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING, 1));
+        HENKA_TEST_ASSERT(pinned.details_group_order[1] == SANDBOX3D_EDITOR_DETAILS_GROUP_OVERVIEW);
+        HENKA_TEST_ASSERT(pinned.details_group_order[2] == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING);
+        HENKA_TEST_ASSERT(!sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, false, (sandbox3d_editor_details_group_id)999, 1));
+        HENKA_TEST_ASSERT(!sandbox3d_editor_ui_move_visible_details_group(
+            &pinned, false, SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING, 2));
+    }
     invalid_state = stored;
     invalid_state.details_group_order[1] = invalid_state.details_group_order[0];
     HENKA_TEST_ASSERT(

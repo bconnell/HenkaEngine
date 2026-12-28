@@ -41,6 +41,8 @@ struct sandbox3d_play_session
     void* input_user_data;
     henka_vec3 observer_position;
     bool observer_position_valid;
+    henka_scene_document_id player_controller_id;
+    float player_eye_height;
     sandbox3d_play_session_state state;
     henka_result last_error;
     uint64_t frame_index;
@@ -1064,6 +1066,46 @@ henka_result sandbox3d_play_session_set_input_context(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_play_session_set_player_controller(
+    sandbox3d_play_session* session, henka_scene_document_id id, float eye_height)
+{
+    henka_scene_document_object object = {0};
+    if (session == NULL || session->state != SANDBOX3D_PLAY_SESSION_STOPPED ||
+        !isfinite(eye_height)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
+        (sandbox3d_scene_document_bridge_get_object(session->bridge, id, &object) != HENKA_SUCCESS ||
+        !object.character_controller.enabled ||
+        object.parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    session->player_controller_id = id;
+    session->player_eye_height = eye_height;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_play_session_get_player_eye(
+    const sandbox3d_play_session* session, henka_scene_document_id* out_id,
+    henka_vec3* out_eye)
+{
+    if (out_id) *out_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    if (!session || !out_id || !out_eye) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_scene_document_id player_id = session->player_controller_id;
+    if (player_id == HENKA_INVALID_SCENE_DOCUMENT_ID) return HENKA_SUCCESS;
+    if (session->state != SANDBOX3D_PLAY_SESSION_RUNNING) return HENKA_ERROR_INVALID_STATE;
+    const size_t index = sandbox3d_play_session_find_snapshot(session, player_id);
+    henka_transform transform = {0};
+    if (index == SIZE_MAX || !session->snapshots[index].character_controller ||
+        henka_scene_get_entity_world_transform(sandbox3d_scene_document_bridge_get_scene(session->bridge),
+            session->snapshots[index].entity, &transform) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_STATE;
+    henka_vec3 eye = transform.position;
+    eye.y += session->player_eye_height;
+    if (!isfinite(eye.x) || !isfinite(eye.y) || !isfinite(eye.z))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out_eye = eye;
+    *out_id = player_id;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_play_session_query_interaction(
     const sandbox3d_play_session* session, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target)
@@ -1507,6 +1549,12 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             }
         }
     }
+    if (session->player_controller_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        const size_t at = sandbox3d_play_session_find_snapshot(session, session->player_controller_id);
+        if (at == SIZE_MAX || !session->snapshots[at].character_controller)
+            return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_ARGUMENT);
+    }
     result=sandbox3d_play_materialize_joints(session);
     if (result!=HENKA_SUCCESS) return sandbox3d_play_session_abort_start_with_error(session,result);
     {
@@ -1614,6 +1662,13 @@ static henka_result sandbox3d_play_session_prepare_character_controllers(
         {
             continue;
         }
+        if (session->player_controller_id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
+            snapshot->document_id != session->player_controller_id)
+        {
+            result = henka_character_controller_prepare_step(snapshot->character_controller);
+            if (result != HENKA_SUCCESS) return result;
+            continue;
+        }
         direction_x = (sandbox3d_play_session_input_is_down(
                 session, HENKA_INPUT_ACTION_MOVE_RIGHT) ? 1.0 : 0.0) -
             (sandbox3d_play_session_input_is_down(
@@ -1631,6 +1686,17 @@ static henka_result sandbox3d_play_session_prepare_character_controllers(
         {
             direction_x /= direction_length;
             direction_z /= direction_length;
+        }
+        if (session->player_controller_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
+        {
+            henka_camera camera = {0};
+            result = henka_scene_get_camera(sandbox3d_scene_document_bridge_get_scene(session->bridge), &camera);
+            if (result != HENKA_SUCCESS || !isfinite(camera.yaw_radians))
+                return result == HENKA_SUCCESS ? HENKA_ERROR_NUMERIC_RANGE : result;
+            const double c = cos(camera.yaw_radians), s = sin(camera.yaw_radians);
+            const double x = -s * direction_x - c * direction_z;
+            direction_z = c * direction_x - s * direction_z;
+            direction_x = x;
         }
         desired_velocity = (henka_vec3){
             (float)(direction_x * (double)snapshot->character_controller_max_speed),

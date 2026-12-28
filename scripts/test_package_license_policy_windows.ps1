@@ -1,3 +1,4 @@
+param([string]$PinnedKtxSourceRoot='')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'henka_package_license_policy.ps1')
@@ -7,6 +8,7 @@ Set-StrictMode -Version Latest
 # The production packager owns the reparse guard; same interface for this test.
 function Assert-NoReparsePoints {
     param([string]$Path,[string]$Description)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
     if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsafe fixture path: $Description" }
 }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("henka-license-fixture-" + [Guid]::NewGuid().ToString('N'))
@@ -40,6 +42,110 @@ try {
     $failed = $false
     try { $null = Copy-HenkaPackageLicensePlan -Plan $plan -PackageRoot $stage } catch { $failed = $true }
     if (-not $failed) { throw 'Missing license input accepted' }
+    # Local alias guard uses the repository-authorized fixture text. The
+    # production wrapper independently enforces KTX commit and blob hashes.
+    $aliasDir = Join-Path $root 'alias'
+    $null = [IO.Directory]::CreateDirectory($aliasDir)
+    $link = Join-Path $aliasDir 'NOTICE.md'
+    $target = Join-Path $aliasDir 'LICENSE.md'
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $target
+    $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+    [IO.File]::WriteAllBytes($link,[Text.Encoding]::ASCII.GetBytes('LICENSE.md'))
+    Assert-HenkaKtxNoticeCheckout -SourceRoot $aliasDir -ExpectedTargetHash $targetHash -ExpectedCrLfHash $targetHash
+    function Assert-RejectedNoticeCheck {
+        param([scriptblock]$Action,[string]$Description)
+        $rejected=$false
+        try { & $Action } catch { $rejected=$true }
+        if (-not $rejected) { throw "Unexpected acceptance: $Description" }
+    }
+    $aliasCheck = { Assert-HenkaKtxNoticeCheckout -SourceRoot $aliasDir -ExpectedTargetHash $targetHash -ExpectedCrLfHash $targetHash }
+    [IO.File]::WriteAllBytes($link,[Text.Encoding]::ASCII.GetBytes('../LICENSE.md'))
+    Assert-RejectedNoticeCheck -Action $aliasCheck -Description 'changed flat notice pointer'
+    [IO.File]::WriteAllBytes($link,[Text.Encoding]::ASCII.GetBytes('LICENSE.md'))
+    [IO.File]::WriteAllText($target,'altered target')
+    Assert-RejectedNoticeCheck -Action $aliasCheck -Description 'changed target bytes'
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $target -Force
+    $outside = Join-Path $root 'outside.txt'
+    Copy-Item -LiteralPath $target -Destination $outside
+    Remove-Item -LiteralPath $link
+    $null = New-Item -ItemType SymbolicLink -Path $link -Target $outside -ErrorAction Stop
+    Assert-RejectedNoticeCheck -Action $aliasCheck -Description 'out-of-provider notice symlink'
+    Assert-RejectedNoticeCheck -Action {
+        $null = Copy-HenkaPackageLicensePlan -Plan @([pscustomobject]@{Source=$link;Relative='LICENSE'}) -PackageRoot $stage
+    } -Description 'generic notice symlink (no exemption)'
+    Remove-Item -LiteralPath $link -Force
+    [IO.File]::WriteAllBytes($link,[Text.Encoding]::ASCII.GetBytes('LICENSE.md'))
+    Remove-Item -LiteralPath $target
+    $null = New-Item -ItemType SymbolicLink -Path $target -Target $outside -ErrorAction Stop
+    Assert-RejectedNoticeCheck -Action $aliasCheck -Description 'reparse target with identical bytes'
+    Remove-Item -LiteralPath $target -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $target
+    $aliasParent = Join-Path $root 'linked-parent'
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]92) {
+        $null = New-Item -ItemType Junction -Path $aliasParent -Target $aliasDir -ErrorAction Stop
+    } else {
+        $null = New-Item -ItemType SymbolicLink -Path $aliasParent -Target $aliasDir -ErrorAction Stop
+    }
+    Assert-RejectedNoticeCheck -Action {
+        Assert-HenkaKtxNoticeCheckout -SourceRoot $aliasParent -ExpectedTargetHash $targetHash -ExpectedCrLfHash $targetHash
+    } -Description 'reparse parent of provider'
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]92) {
+        [IO.Directory]::Delete($aliasParent)
+    } else { Remove-Item -LiteralPath $aliasParent -Force }
+    if (-not (Test-Path -LiteralPath $outside -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Reparse fixture cleanup changed owned target' }
+    Assert-RejectedNoticeCheck -Action {
+        $null = Get-HenkaPinnedKtxNoticeBytes -RepositoryRoot $repoRoot -SourceRoot $aliasDir
+    } -Description 'untracked/non-pinned provider root'
+
+    # Optional independent real pinned checkout invocation; normal package CI
+    # exercises this same production path when KTX is enabled.
+    if ($PinnedKtxSourceRoot) {
+        $actualStage = Join-Path $root 'actual-ktx-stage'
+        $null = [IO.Directory]::CreateDirectory($actualStage)
+        $actualPlan = @([pscustomobject]@{
+            Provider='KTXSOFTWARE';Revision='91ace88675ac59a97e55d0378a6602a9ae6b98bd'
+            SourceRoot=$PinnedKtxSourceRoot;RepositoryRoot=$repoRoot
+            Source=(Join-Path $PinnedKtxSourceRoot 'NOTICE.md');Relative='licenses/KTXSOFTWARE/NOTICE.md'
+        })
+        # Use ordinary fixture notices for every other required package entry;
+        # only NOTICE uses the real KTX object. Check completeness and the
+        # pinned alias hash independently of the manifest's outer hash.
+        $actualPlan += @(foreach ($name in @('LICENSE','licenses/SDL3/LICENSE.txt','licenses/SDL3/src/hidapi/LICENSE.txt',
+            'licenses/SDL3/src/hidapi/LICENSE-bsd.txt','licenses/SDL3/src/hidapi/LICENSE-gpl3.txt',
+            'licenses/SDL3/src/hidapi/LICENSE-orig.txt','licenses/SDL3/src/video/yuv2rgb/LICENSE',
+            'licenses/MINIAUDIO/LICENSE','licenses/STB/LICENSE','licenses/KTXSOFTWARE/LICENSE.md',
+            'licenses/KTXSOFTWARE/lib/astc-encoder/LICENSE.txt','licenses/KTXSOFTWARE/lib/basisu/LICENSE',
+            'licenses/KTXSOFTWARE/lib/basisu/zstd/LICENSE','licenses/KTXSOFTWARE/lib/dfdutils/LICENSE.adoc')) {
+            [pscustomobject]@{Source=$target;Relative=$name}
+        })
+        $actualPins = "Henka@repository-source, SDL3@$revision, MINIAUDIO@$revision, STB@$revision, KTXSOFTWARE@91ace88675ac59a97e55d0378a6602a9ae6b98bd"
+        $actualHash = Copy-HenkaPackageLicensePlan -Plan $actualPlan -PackageRoot $actualStage
+        $actualNotice = Join-Path $actualStage 'licenses/KTXSOFTWARE/NOTICE.md'
+        Assert-NoReparsePoints -Path $actualNotice -Description 'actual pinned KTX notice'
+        if ((Get-FileHash -LiteralPath $actualNotice -Algorithm SHA256).Hash -ne
+            '0F92B4CE771585DFEBC963EDE074A30B4431B9E327911DB44097D83CCF372128') {
+            throw 'Actual pinned KTX notice was not materialized as exact target blob bytes'
+        }
+        if ($actualHash -ne (Get-FileHash -LiteralPath (Join-Path $actualStage 'LICENSES.sha256') -Algorithm SHA256).Hash) {
+            throw 'Actual pinned KTX notice manifest receipt differs'
+        }
+        if (-not (Test-HenkaPackageLicenseManifest -PackageRoot $actualStage -ExpectedHash $actualHash -ProviderPins $actualPins)) {
+            throw 'Complete actual-alias manifest rejected'
+        }
+        [IO.File]::WriteAllText($actualNotice,'tampered notice')
+        $tamperHash = (Get-FileHash -LiteralPath $actualNotice -Algorithm SHA256).Hash
+        $actualManifest = Join-Path $actualStage 'LICENSES.sha256'
+        $lines = @(Get-Content -LiteralPath $actualManifest | ForEach-Object {
+            if ($_ -match '  licenses/KTXSOFTWARE/NOTICE.md$') { "$tamperHash  licenses/KTXSOFTWARE/NOTICE.md" } else { $_ }
+        })
+        Write-HenkaUtf8NoBom -Path $actualManifest -Text (($lines -join [char]10)+[char]10)
+        $tamperManifestHash = (Get-FileHash -LiteralPath $actualManifest -Algorithm SHA256).Hash
+        if (Test-HenkaPackageLicenseManifest -PackageRoot $actualStage -ExpectedHash $tamperManifestHash -ProviderPins $actualPins) {
+            throw 'Rehashed modified pinned KTX notice accepted'
+        }
+        Write-Host 'Actual KTX pinned NOTICE symlink materialized as verified plain blob PASS'
+    }
     $cache = @{HENKA_BUILD_CLIENT='ON'; HENKA_ENABLE_NETWORK='OFF';
         HENKA_ENABLE_LUA='OFF'; HENKA_ENABLE_KTX2_TRANSCODER='OFF'}
     $providers = @(Get-HenkaPackageEnabledLicenseProviders -Cache $cache)

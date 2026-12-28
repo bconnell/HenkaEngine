@@ -22250,6 +22250,21 @@ static bool sandbox3d_ui_owns_mouse_at_point(const sandbox3d_state* state, henka
         return true;
     }
 
+    /* This pre-dispatch gate runs before the compass is drawn. The actual
+     * overlay must own its pointer before object picking can select an
+     * underlying mesh (and close the navigation overlay). Use the same
+     * logical layout and shared hit geometry as the later draw pass. */
+    if (state->authoring_object == NULL &&
+        sandbox3d_view_compass_owns_point(
+            sandbox3d_editor_frame_layout_navigation_viewport(state->ui,
+                &state->frame_layout,
+                sandbox3d_modeling_toolbar_has_editable_selection(state),
+                state->modeling_toolbar.options_expanded, app_scale_percent),
+            &state->camera, &state->compass, &state->compass_preferences, framebuffer_mouse))
+    {
+        return true;
+    }
+
     panel_count = 0U;
     panels[panel_count++] = state->frame_layout.controls_panel;
     if (sandbox3d_workspace_shows_scene_panel(state))
@@ -27971,6 +27986,7 @@ static henka_result sandbox3d_details_scene_actions_layout_for_state(
             out_layout);
     }
     return sandbox3d_editor_layout_details_scene_actions(
+        state->ui,
         layout->object_details_panel,
         sandbox3d_details_base_content_bounds(state, layout),
         state->game_authoring != NULL,
@@ -28073,6 +28089,7 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
         int measured_height = 0;
         int scene_name_label_width = 0;
         int scene_name_label_height = 0;
+        int rename_label_width = 0, rename_label_height = 0;
 
         if (state->ui == NULL ||
             henka_ui_measure_text_for_context(
@@ -28089,6 +28106,9 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
                 &scene_name_label_width,
                 &scene_name_label_height) != HENKA_SUCCESS ||
             scene_name_label_width <= 0 || scene_name_label_height <= 0 ||
+            henka_ui_measure_text_for_context(state->ui, "Rename", 1.0f,
+                &rename_label_width, &rename_label_height) != HENKA_SUCCESS ||
+            rename_label_width <= 0 || rename_label_height <= 0 ||
             sandbox3d_editor_layout_scene_pager_for_context(
                 state->ui, (henka_ui_rect){0.0f, 0.0f, layout->scene_objects_panel.width - 28.0f, 0.0f},
                 scene_count > (size_t)INT_MAX ? INT_MAX : (scene_count > 0U ? (int)scene_count : 1),
@@ -28097,6 +28117,7 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
                 layout->scene_objects_panel,
                 (float)measured_height,
                 (float)scene_name_label_width,
+                (float)rename_label_width,
                 state->editor_ui.scene_objects_actions_content_height,
                 pager_layout.required_height,
                 &scene_layout) != HENKA_SUCCESS)
@@ -30324,6 +30345,7 @@ static void sandbox3d_draw_scene_objects_panel(
     int text_height_one;
     int scene_name_label_width;
     int scene_name_label_height;
+    int rename_label_width = 0, rename_label_height = 0;
     int page_index_int;
     int page_count_int;
     float row_height;
@@ -30421,6 +30443,9 @@ static void sandbox3d_draw_scene_objects_panel(
             &scene_name_label_width,
             &scene_name_label_height) != HENKA_SUCCESS ||
         scene_name_label_width <= 0 || scene_name_label_height <= 0 ||
+        henka_ui_measure_text_for_context(state->ui, "Rename", 1.0f,
+            &rename_label_width, &rename_label_height) != HENKA_SUCCESS ||
+        rename_label_width <= 0 || rename_label_height <= 0 ||
         sandbox3d_editor_layout_scene_pager_for_context(
             state->ui, (henka_ui_rect){0.0f, 0.0f, panel_bounds.width - 28.0f, 0.0f},
             pager_maximum_count, 1, 1, &pager_layout) != HENKA_SUCCESS ||
@@ -30428,6 +30453,7 @@ static void sandbox3d_draw_scene_objects_panel(
             panel_bounds,
             (float)text_height_one,
             (float)scene_name_label_width,
+            (float)rename_label_width,
             state->editor_ui.scene_objects_actions_content_height,
             pager_layout.required_height,
             &scene_objects_layout) != HENKA_SUCCESS)
@@ -31971,7 +31997,7 @@ static bool sandbox3d_details_flow_disclosure(
     const char* id,
     const char* label,
     sandbox3d_editor_details_group_id group_id,
-    const unsigned char* display_order,
+    bool prioritize_authoring,
     bool* expanded,
     bool* any_changed)
 {
@@ -31980,7 +32006,8 @@ static bool sandbox3d_details_flow_disclosure(
     bool row_visible;
     henka_ui_rect disclosure_bounds;
     henka_ui_rect bounds;
-    size_t group_position;
+    sandbox3d_editor_details_group_header_layout header = {0};
+    bool can_up, can_down;
     char move_down_id[96];
     char move_up_id[96];
 
@@ -31988,16 +32015,31 @@ static bool sandbox3d_details_flow_disclosure(
         state->ui == NULL ||
         id == NULL ||
         label == NULL ||
-        display_order == NULL ||
         expanded == NULL)
     {
         return false;
     }
 
+    can_up = sandbox3d_editor_ui_details_group_can_move(
+        &state->editor_ui, prioritize_authoring, group_id, -1);
+    can_down = sandbox3d_editor_ui_details_group_can_move(
+        &state->editor_ui, prioritize_authoring, group_id, 1);
+    if (prioritize_authoring && group_id == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING)
+        label = "Authoring (Pinned)";
+    if (sandbox3d_editor_layout_details_group_header_for_context(
+            state->ui, viewport, label, can_up, can_down, &header) != HENKA_SUCCESS)
+    {
+        /* Very narrow layouts keep the disclosure usable; never draw
+         * unidentified or clipped reorder buttons. */
+        can_up = false;
+        can_down = false;
+        label = group_id == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING ? "Authoring" : label;
+        header.required_height = 28.0f;
+    }
     visible = false;
     if (henka_ui_flow_next_row(
             state->ui,
-            28.0f,
+            header.required_height,
             0U,
             &bounds,
             &visible) != HENKA_SUCCESS)
@@ -32009,19 +32051,23 @@ static bool sandbox3d_details_flow_disclosure(
         sandbox3d_details_row_fully_visible(
             viewport,
             bounds);
+    if (sandbox3d_editor_layout_details_group_header_for_context(
+            state->ui, bounds, label, can_up, can_down, &header) != HENKA_SUCCESS)
+    {
+        header.disclosure = bounds;
+        can_up = false;
+        can_down = false;
+    }
+    disclosure_bounds = header.disclosure;
     if (group_id == SANDBOX3D_EDITOR_DETAILS_GROUP_MATERIALS &&
         sandbox3d_automation_input_is_owned() &&
         row_visible)
     {
-        henka_ui_rect material_disclosure_bounds = bounds;
+        henka_ui_rect material_disclosure_bounds = disclosure_bounds;
         const henka_entity selected_entity =
             sandbox3d_get_real_selected_entity(state);
         const int report_state =
             (*expanded ? 1 : 0) | (row_visible ? 2 : 0);
-        if (material_disclosure_bounds.width >= 86.0f)
-        {
-            material_disclosure_bounds.width -= 58.0f;
-        }
         if (sandbox3d_ui_geometry_report_changed(
                 &state->object_details_materials_disclosure_report,
                 selected_entity,
@@ -32046,7 +32092,6 @@ static bool sandbox3d_details_flow_disclosure(
     }
 
     changed = false;
-    disclosure_bounds = bounds;
     {
         const henka_entity selected_entity = sandbox3d_get_real_selected_entity(state);
         if (group_id == SANDBOX3D_EDITOR_DETAILS_GROUP_OVERVIEW &&
@@ -32165,10 +32210,6 @@ static bool sandbox3d_details_flow_disclosure(
             }
         }
     }
-    if (disclosure_bounds.width >= 86.0f)
-    {
-        disclosure_bounds.width -= 58.0f;
-    }
     if (henka_ui_disclosure_row(
             state->ui,
             id,
@@ -32185,67 +32226,37 @@ static bool sandbox3d_details_flow_disclosure(
         *any_changed = true;
     }
 
-    group_position = SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT;
-    for (size_t index = 0U;
-         index < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT;
-         ++index)
+    if (can_up || can_down)
     {
-        if (display_order[index] ==
-            (unsigned char)group_id)
+        const bool keyboard = state->workspace.model.keyboard_focus_panel ==
+            SANDBOX3D_WORKSPACE_PANEL_OBJECT_DETAILS &&
+            !state->workspace.model.context_menu_open &&
+            !state->workspace.model.section_chooser_open &&
+            !state->transform_session.active && !state->modeling_operator.active &&
+            !state->gizmo.drag.dragging && !state->native_component_drag_active &&
+            (state->game_authoring == NULL ||
+             !sandbox3d_game_authoring_is_play_locked(state->game_authoring));
+        (void)snprintf(move_up_id, sizeof(move_up_id), "%s.move_up", id);
+        (void)snprintf(move_down_id, sizeof(move_down_id), "%s.move_down", id);
+        if (can_up && (keyboard
+                ? henka_ui_navigation_button(state->ui, move_up_id, header.up, "Up")
+                : henka_ui_button(state->ui, move_up_id, header.up, "Up")) &&
+            sandbox3d_editor_ui_move_visible_details_group(
+                &state->editor_ui, prioritize_authoring, group_id, -1))
         {
-            group_position = index;
-            break;
-        }
-    }
-    if (group_position < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT &&
-        bounds.width >= 86.0f)
-    {
-        (void)snprintf(
-            move_up_id,
-            sizeof(move_up_id),
-            "%s.move_up",
-            id);
-        (void)snprintf(
-            move_down_id,
-            sizeof(move_down_id),
-            "%s.move_down",
-            id);
-        if (group_position > 0U &&
-            henka_ui_button(
-                state->ui,
-                move_up_id,
-                (henka_ui_rect){
-                    bounds.x + bounds.width - 58.0f,
-                    bounds.y + 2.0f,
-                    24.0f,
-                    24.0f},
-                "^"))
-        {
-            (void)sandbox3d_editor_ui_reorder_details_group(
-                &state->editor_ui,
-                group_position,
-                group_position - 1U);
+            henka_ui_reset_navigation_focus(state->ui);
             sandbox3d_set_status(state, false, "Object Details group moved up.");
         }
-        if (group_position + 1U < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT &&
-            henka_ui_button(
-                state->ui,
-                move_down_id,
-                (henka_ui_rect){
-                    bounds.x + bounds.width - 30.0f,
-                    bounds.y + 2.0f,
-                    24.0f,
-                    24.0f},
-                "v"))
+        if (can_down && (keyboard
+                ? henka_ui_navigation_button(state->ui, move_down_id, header.down, "Down")
+                : henka_ui_button(state->ui, move_down_id, header.down, "Down")) &&
+            sandbox3d_editor_ui_move_visible_details_group(
+                &state->editor_ui, prioritize_authoring, group_id, 1))
         {
-            (void)sandbox3d_editor_ui_reorder_details_group(
-                &state->editor_ui,
-                group_position,
-                group_position + 1U);
+            henka_ui_reset_navigation_focus(state->ui);
             sandbox3d_set_status(state, false, "Object Details group moved down.");
         }
     }
-
     return true;
 }
 
@@ -34691,7 +34702,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_new_scene",
                     new_scene_bounds,
-                    "New"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_NEW]))
             {
                 if (sandbox3d_game_authoring_is_play_locked(
                         state->game_authoring))
@@ -34714,7 +34725,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_open_scene",
                     open_scene_bounds,
-                    "Open"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_OPEN]))
             {
                 if (sandbox3d_game_authoring_is_play_locked(
                         state->game_authoring))
@@ -34759,7 +34770,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_save",
                     save_bounds,
-                    "Save") &&
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_SAVE]) &&
                 !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
             {
                 const char* relative_path =
@@ -34808,7 +34819,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_save_as",
                     save_as_bounds,
-                    "Save As"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_SAVE_AS]))
             {
                 if (sandbox3d_game_authoring_is_play_locked(
                         state->game_authoring))
@@ -34837,7 +34848,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_move_scene",
                     move_scene_bounds,
-                    "Move"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_MOVE]))
             {
                 if (sandbox3d_game_authoring_is_play_locked(
                         state->game_authoring))
@@ -34882,7 +34893,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_duplicate_scene",
                     duplicate_scene_bounds,
-                    "Duplicate"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_DUPLICATE]))
             {
                 if (sandbox3d_game_authoring_is_play_locked(
                         state->game_authoring))
@@ -34927,7 +34938,7 @@ static void sandbox3d_draw_game_authoring_scene_controls(
                     state->ui,
                     "game_authoring_load",
                     reload_bounds,
-                    "Reload"))
+                    sandbox3d_editor_scene_action_labels[SANDBOX3D_EDITOR_SCENE_ACTION_RELOAD]))
             {
                 const bool play_locked =
                     sandbox3d_game_authoring_is_play_locked(
@@ -35029,7 +35040,6 @@ static void sandbox3d_draw_object_details_panel(
     bool scene_document_controls_visible;
     unsigned char details_display_order[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
     size_t details_group_position;
-    size_t authoring_group_index;
     size_t behavior_count;
     size_t description_line_count;
     size_t detail_line_count;
@@ -35924,35 +35934,14 @@ static void sandbox3d_draw_object_details_panel(
         }
     }
 
-    memcpy(
-        details_display_order,
-        state->editor_ui.details_group_order,
-        sizeof(details_display_order));
     prioritize_authoring_group =
         sandbox3d_has_imported_editable_source(state, entity) ||
         (state->authoring_object != NULL &&
          entity == sandbox3d_authoring_object_get_entity(state->authoring_object));
-    if (prioritize_authoring_group)
+    if (!sandbox3d_editor_ui_details_display_order(
+            &state->editor_ui, prioritize_authoring_group, details_display_order))
     {
-        for (authoring_group_index = 0U;
-             authoring_group_index < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT;
-             ++authoring_group_index)
-        {
-            if (details_display_order[authoring_group_index] ==
-                SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING)
-            {
-                break;
-            }
-        }
-        if (authoring_group_index < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT &&
-            authoring_group_index > 0U)
-        {
-            memmove(
-                &details_display_order[1],
-                &details_display_order[0],
-                authoring_group_index * sizeof(details_display_order[0]));
-            details_display_order[0] = SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING;
-        }
+        goto details_groups_complete;
     }
     details_group_position = 0U;
 details_group_dispatch:
@@ -35992,7 +35981,7 @@ details_group_overview:
         "object_details.overview",
         "Overview",
         SANDBOX3D_EDITOR_DETAILS_GROUP_OVERVIEW,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_overview_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_overview_expanded)
@@ -36315,7 +36304,7 @@ details_group_transform:
         "object_details.transform",
         "Transform",
         SANDBOX3D_EDITOR_DETAILS_GROUP_TRANSFORM,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_transform_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_transform_expanded)
@@ -36517,7 +36506,7 @@ details_group_materials:
         "object_details.materials",
         "Materials",
         SANDBOX3D_EDITOR_DETAILS_GROUP_MATERIALS,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_materials_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_materials_expanded)
@@ -36871,7 +36860,7 @@ details_group_authoring:
         "object_details.authoring",
         "Authoring",
         SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_authoring_expanded,
         &disclosure_changed);
     if (!authoring_active &&
@@ -42661,7 +42650,7 @@ details_group_physics:
         "object_details.physics",
         "Physics",
         SANDBOX3D_EDITOR_DETAILS_GROUP_PHYSICS,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_physics_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_physics_expanded)
@@ -42977,7 +42966,7 @@ details_group_audio:
         "object_details.audio",
         "Audio",
         SANDBOX3D_EDITOR_DETAILS_GROUP_AUDIO,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_audio_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_audio_expanded)
@@ -43497,7 +43486,7 @@ details_group_hierarchy:
         "object_details.hierarchy",
         "Hierarchy",
         SANDBOX3D_EDITOR_DETAILS_GROUP_HIERARCHY,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_hierarchy_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_hierarchy_expanded &&
@@ -43710,7 +43699,7 @@ details_group_interaction:
         "object_details.interaction",
         "Interaction",
         SANDBOX3D_EDITOR_DETAILS_GROUP_INTERACTION,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_interaction_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_interaction_expanded &&
@@ -43762,7 +43751,7 @@ details_group_actions:
         "object_details.actions",
         "Actions",
         SANDBOX3D_EDITOR_DETAILS_GROUP_ACTIONS,
-        details_display_order,
+        prioritize_authoring_group,
         &state->editor_ui.details_actions_expanded,
         &disclosure_changed);
     if (state->editor_ui.details_actions_expanded)

@@ -134,6 +134,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 details_panel,
                 details_viewport,
                 true,
@@ -191,6 +192,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 compact_panel,
                 (henka_ui_rect){409.0f, 50.0f, 205.0f, 100.0f},
                 true,
@@ -240,6 +242,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 details_panel,
                 details_viewport,
                 true,
@@ -281,6 +284,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 compact_panel,
                 (henka_ui_rect){409.0f, 50.0f, 205.0f, 100.0f},
                 true,
@@ -303,6 +307,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 (henka_ui_rect){100.0f, 40.0f, 384.0f, 250.0f},
                 (henka_ui_rect){114.0f, 80.0f, 356.0f, 200.0f},
                 true,
@@ -339,8 +344,9 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
-                (henka_ui_rect){100.0f, 40.0f, 443.9f, 250.0f},
-                (henka_ui_rect){114.0f, 80.0f, 415.9f, 200.0f},
+                footer_ui,
+                (henka_ui_rect){100.0f, 40.0f, 465.9f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 437.9f, 200.0f},
                 true,
                 false,
                 &scene_actions) == HENKA_SUCCESS);
@@ -358,8 +364,9 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
-                (henka_ui_rect){100.0f, 40.0f, 444.0f, 250.0f},
-                (henka_ui_rect){114.0f, 80.0f, 416.0f, 200.0f},
+                footer_ui,
+                (henka_ui_rect){100.0f, 40.0f, 466.0f, 250.0f},
+                (henka_ui_rect){114.0f, 80.0f, 438.0f, 200.0f},
                 true,
                 false,
                 &scene_actions) == HENKA_SUCCESS);
@@ -376,6 +383,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 scene_actions.move_scene_button.x);
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 (henka_ui_rect){100.0f, 40.0f, 380.0f, 250.0f},
                 (henka_ui_rect){114.0f, 80.0f, 352.0f, 200.0f},
                 true,
@@ -396,6 +404,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 (henka_ui_rect){100.0f, 40.0f, 180.0f, 260.0f},
                 (henka_ui_rect){114.0f, 80.0f, 152.0f, 210.0f},
                 true,
@@ -423,6 +432,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 details_panel,
                 details_viewport,
                 false,
@@ -446,6 +456,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 (henka_ui_rect){100.0f, 40.0f, 320.0f, 70.0f},
                 details_viewport,
                 true,
@@ -457,6 +468,7 @@ void henka_test_sandbox3d_editor_layout(void)
 
         HENKA_TEST_ASSERT(
             sandbox3d_editor_layout_details_scene_actions(
+                footer_ui,
                 details_panel,
                 (henka_ui_rect){114.0f, 112.0f, 280.0f, 194.0f},
                 true,
@@ -468,7 +480,79 @@ void henka_test_sandbox3d_editor_layout(void)
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             scene_actions.scroll_viewport.height, 166.0f, 0.01f);
 
+        {
+            const float widths[] = {101.0f, 180.0f, 233.0f, 320.0f, 444.0f, 466.0f, 800.0f};
+            const char* const expected_labels[] = {
+                "New", "Open", "Save", "Save As", "Reload", "Move", "Duplicate"};
+            size_t w;
+            for (w = 0U; w < sizeof(widths) / sizeof(widths[0]); ++w)
+            {
+                henka_ui_rect panel = {30.0f, 20.0f, widths[w], 400.0f};
+                henka_ui_rect base = {44.0f, 58.0f, widths[w] - 28.0f, 350.0f};
+                henka_ui_rect controls[7];
+                size_t k;
+                HENKA_TEST_ASSERT(sandbox3d_editor_layout_details_scene_actions(
+                    footer_ui, panel, base, true, false, &scene_actions) == HENKA_SUCCESS);
+                HENKA_TEST_ASSERT(scene_actions.visible);
+                HENKA_TEST_ASSERT(henka_test_scene_action_buttons_are_distinct_and_contained(&scene_actions));
+                controls[0] = scene_actions.new_scene_button;
+                controls[1] = scene_actions.open_scene_button;
+                controls[2] = scene_actions.save_scene_button;
+                controls[3] = scene_actions.save_as_button;
+                controls[4] = scene_actions.reload_scene_button;
+                controls[5] = scene_actions.move_scene_button;
+                controls[6] = scene_actions.duplicate_scene_button;
+                for (k = 0U; k < 7U; ++k)
+                {
+                    int text_width = 0, text_height = 0;
+                    HENKA_TEST_ASSERT(strcmp(expected_labels[k],
+                        sandbox3d_editor_scene_action_labels[k]) == 0);
+                    HENKA_TEST_ASSERT(henka_ui_measure_text_for_context(footer_ui,
+                        expected_labels[k], 1.0f, &text_width, &text_height) == HENKA_SUCCESS);
+                    HENKA_TEST_ASSERT(controls[k].width >=
+                        (float)text_width + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0f);
+                    HENKA_TEST_ASSERT(controls[k].height >= (float)text_height + 8.0f);
+                }
+                HENKA_TEST_ASSERT(scene_actions.scroll_viewport.y >=
+                    scene_actions.action_row.y + scene_actions.action_row.height + 6.0f);
+            }
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_details_scene_actions(
+                footer_ui, (henka_ui_rect){0.0f,0.0f,100.0f,400.0f},
+                (henka_ui_rect){14.0f,38.0f,72.0f,350.0f}, true, false,
+                &scene_actions) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!scene_actions.visible);
+            HENKA_TEST_ASSERT(henka_test_rect_is_empty(scene_actions.duplicate_scene_button));
+        }
+
         henka_ui_destroy(footer_ui);
+    }
+
+    {
+        const float widths[] = {150.0f, 205.0f, 392.0f};
+        size_t i;
+        for (i = 0U; i < sizeof(widths) / sizeof(widths[0]); ++i)
+        {
+            sandbox3d_editor_details_group_header_layout group_header;
+            henka_ui_rect bounds = {14.0f, 20.0f, widths[i], 0.0f};
+            int text_width, text_height;
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_details_group_header_for_context(
+                ui, bounds, "Interaction", true, true, &group_header) == HENKA_SUCCESS);
+            bounds.height = group_header.required_height;
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, group_header.disclosure));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, group_header.up));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds, group_header.down));
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(group_header.disclosure, group_header.up));
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(group_header.disclosure, group_header.down));
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(group_header.up, group_header.down));
+            HENKA_TEST_ASSERT(henka_ui_measure_text_for_context(ui, "Down", 1.0f,
+                &text_width, &text_height) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(group_header.down.width >=
+                (float)text_width + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING * 2.0f);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_details_group_header_for_context(
+                ui, bounds, "Authoring", false, false, &group_header) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_test_rect_is_empty(group_header.up));
+            HENKA_TEST_ASSERT(henka_test_rect_is_empty(group_header.down));
+        }
     }
 
     {
@@ -524,9 +608,10 @@ void henka_test_sandbox3d_editor_layout(void)
                     panel,
                     line_heights[panel_index],
                     scene_name_label_widths[panel_index],
+                    50.0f,
                     0.0f,
                     28.0f,
-                &scene_objects_layout) == HENKA_SUCCESS);
+                    &scene_objects_layout) == HENKA_SUCCESS);
             actions = &scene_objects_layout.actions_viewport;
             hierarchy = &scene_objects_layout.hierarchy_viewport;
             footer = &scene_objects_layout.page_footer;
@@ -593,6 +678,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 (henka_ui_rect){0.0f, 0.0f, 220.0f, 420.0f},
                 16.0f,
                 60.0f,
+                50.0f,
                 0.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
@@ -609,6 +695,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 (henka_ui_rect){0.0f, 0.0f, 138.0f, 110.0f},
                 24.0f,
                 58.0f,
+                50.0f,
                 0.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
@@ -635,6 +722,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 tall_panel,
                 line_height,
                 38.0f,
+                50.0f,
                 0.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
@@ -654,6 +742,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 tall_panel,
                 line_height,
                 38.0f,
+                50.0f,
                 180.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
@@ -668,6 +757,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 tall_panel,
                 line_height,
                 38.0f,
+                50.0f,
                 4096.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_SUCCESS);
@@ -677,6 +767,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 tall_panel,
                 line_height,
                 38.0f,
+                50.0f,
                 -1.0f,
                 28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
@@ -687,6 +778,7 @@ void henka_test_sandbox3d_editor_layout(void)
                 tall_panel,
                 line_height,
                 38.0f,
+                50.0f,
                 NAN,
                 28.0f,
                 &scene_objects_layout) == HENKA_ERROR_LIMIT);
@@ -2527,6 +2619,7 @@ void henka_test_sandbox3d_editor_layout(void)
                     {0};
                 HENKA_TEST_ASSERT(
                     sandbox3d_editor_layout_details_scene_actions(
+                        ui_context,
                         panels[1],
                         (henka_ui_rect){
                             panels[1].x + 14.0f,

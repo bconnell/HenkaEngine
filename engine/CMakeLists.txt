@@ -48,6 +48,7 @@ add_library(henka_runtime STATIC
     src/core/audio.c
     src/scripting/script_host.c
     src/scripting/script_state.c
+    src/scripting/dialogue.c
     src/scripting/script_runtime.c
     src/scripting/script_source.c
     src/scripting/henkascript.c

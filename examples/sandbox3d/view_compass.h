@@ -31,6 +31,19 @@ typedef struct sandbox3d_view_compass_layout
     float scale;
 } sandbox3d_view_compass_layout;
 
+typedef struct sandbox3d_view_compass_marker
+{
+    henka_vec2 anchor; /* True projected direction; a leader shows any badge displacement. */
+    henka_vec2 center;
+    henka_ui_rect hit_bounds;
+    bool front;
+} sandbox3d_view_compass_marker;
+
+bool sandbox3d_view_compass_build_axis_markers(
+    const henka_camera* camera,
+    const sandbox3d_view_compass_layout* layout,
+    sandbox3d_view_compass_marker out_markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT]);
+
 typedef struct sandbox3d_view_compass_state
 {
     bool transition_active;
@@ -53,7 +66,7 @@ void sandbox3d_view_compass_state_reset(
 
 bool sandbox3d_view_compass_compute_layout(
     henka_viewport viewport,
-    sandbox3d_view_compass_preferences* preferences,
+    const sandbox3d_view_compass_preferences* preferences,
     sandbox3d_view_compass_layout* out_layout);
 
 float sandbox3d_view_compass_normalize_heading_degrees(float degrees);
@@ -96,6 +109,15 @@ bool sandbox3d_view_compass_toggle_projection(
     henka_camera* in_out_camera,
     henka_vec3 target,
     bool target_valid);
+
+/* Shared pre-dispatch ownership test in the same logical coordinate space
+ * as the rendered compass. Active globe drags retain pointer ownership. */
+bool sandbox3d_view_compass_owns_point(
+    henka_viewport viewport,
+    const henka_camera* camera,
+    const sandbox3d_view_compass_state* state,
+    const sandbox3d_view_compass_preferences* preferences,
+    henka_vec2 point);
 
 /* Returns true when the Compass changed the camera or navigation target. */
 bool sandbox3d_view_compass_draw(
