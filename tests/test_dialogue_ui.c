@@ -802,6 +802,19 @@ static void test_dialogue_summary(void)
         assert(ui->navigation_id_count==2U && strstr(ui->navigation_ids[0],":choice:1"));
         const uint64_t epoch=widget.scope_epoch;
         const henka_vec2 point=first_choice_center(ui,rect);
+        /* Values belong at the trailing edge of the receipt, rather than
+         * making the eye hunt after each uneven label. The header and
+         * footer must not satisfy this witness. */
+        const float header_end=ui->draw_quads[0].bounds.y+30.0f;
+        size_t value_glyphs=0U;
+        for(size_t i=0U;i<ui->draw_quad_count;++i)
+        {
+            const henka_ui_draw_quad q=ui->draw_quads[i];
+            if(q.kind==HENKA_UI_DRAW_QUAD_GLYPH && q.bounds.x>rect.x+rect.width*.7f &&
+               q.bounds.y>=header_end && q.bounds.y+q.bounds.height<point.y-14.0f)
+                ++value_glyphs;
+        }
+        assert(value_glyphs>=9U);
         f.mouse_position=(henka_vec2){point.x*(float)scale/100.0f,point.y*(float)scale/100.0f};
         f.mouse_left_pressed=true;f.mouse_left_down=true;
         assert(draw_summary(ui,&widget,dialogue,rect,&summary,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
@@ -909,7 +922,7 @@ static void summary_visual_capture(const char* output)
 {
     const henka_dialogue_choice choice={1U,"Continue",0U};
     const henka_dialogue_node node={1U,"Guide","Review your selection.",&choice,1U};
-    const henka_dialogue_graph graph={52U,1U,&node,1U};
+    const henka_dialogue_graph summary_visual_graph={52U,1U,&node,1U};
     for(uint16_t scale=100U;scale<=200U;scale+=100U)
     {
         henka_ui_font_resource* font=NULL;henka_ui_font_raster_profile* profile=NULL;make_font(&font,&profile);
@@ -930,7 +943,7 @@ static void summary_visual_capture(const char* output)
         const henka_ui_font_context_scale_binding binding={v.ui,profile};
         assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
         henka_engine_ui_font_resource_update_publish(engine,update);
-        assert(henka_dialogue_create(&graph,&v.dialogue)==HENKA_SUCCESS);
+        assert(henka_dialogue_create(&summary_visual_graph,&v.dialogue)==HENKA_SUCCESS);
         assert(henka_dialogue_start(v.dialogue,&event)==HENKA_SUCCESS);
         assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frame_index==5U);
         assert(henka_engine_set_ui_context(engine,NULL)==HENKA_SUCCESS);

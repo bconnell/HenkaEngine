@@ -562,8 +562,14 @@ henka_result henka_script_host_automatic_dialogue_claim(henka_script_host* host,
 {
     if (!eligible) return HENKA_ERROR_INVALID_ARGUMENT;
     *eligible=false;
-    if (!host || !trigger || !host->project_store || !trigger->condition_keys ||
-        !trigger->threshold || trigger->threshold>trigger->condition_count ||
+    if (!host || !trigger || !host->project_store ||
+        (trigger->condition_count && (!trigger->condition_keys || !trigger->threshold)) ||
+        (!trigger->condition_count && (trigger->threshold || !trigger->after_nanoseconds)) ||
+        trigger->threshold>trigger->condition_count ||
+        (trigger->after_nanoseconds && (!trigger->clock_identity.entity_id ||
+         !trigger->clock_identity.behavior_id || !trigger->clock_key)) ||
+        (!trigger->after_nanoseconds && (trigger->clock_identity.entity_id ||
+         trigger->clock_identity.behavior_id || trigger->clock_key)) ||
         !trigger->requester.entity_id || !trigger->requester.behavior_id || !trigger->once_key ||
         (claim && (!host->dialogue_original_state || !host->dialogue_original_project)))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -572,8 +578,19 @@ henka_result henka_script_host_automatic_dialogue_claim(henka_script_host* host,
     for(size_t i=0U;i<host->project_grant_count;++i)
         if (&host->project_grants[i]!=once && automatic_grant_same(once,&host->project_grants[i]))
             return HENKA_ERROR_INVALID_ARGUMENT;
-    bool claimed=false;
+    bool claimed=false,time_ready=true;
     henka_result result=automatic_bool(host->project_store,once,&claimed);
+    if(result==HENKA_SUCCESS && trigger->after_nanoseconds)
+    {
+        for(size_t i=0U;i<host->project_grant_count;++i)
+            if(project_identity_equal(host->project_grants[i].project,trigger->clock_identity) &&
+                host->project_grants[i].project_key==trigger->clock_key)return HENKA_ERROR_INVALID_ARGUMENT;
+        uint64_t actual=0U;bool present=false;
+        result=henka_script_state_store_get_host_time_ns(host->project_store,trigger->clock_identity,
+            trigger->clock_key,&actual,&present);
+        if(result==HENKA_SUCCESS && !present)result=HENKA_ERROR_INVALID_STATE;
+        time_ready=result==HENKA_SUCCESS && actual>=trigger->after_nanoseconds;
+    }
     size_t matched=0U;
     for(size_t i=0U;result==HENKA_SUCCESS && i<trigger->condition_count;++i)
     {
@@ -587,7 +604,7 @@ henka_result henka_script_host_automatic_dialogue_claim(henka_script_host* host,
         result=automatic_bool(host->project_store,condition,&value);
         if(value) ++matched;
     }
-    if(result!=HENKA_SUCCESS || claimed || matched<trigger->threshold) return result;
+    if(result!=HENKA_SUCCESS || claimed || !time_ready || matched<trigger->threshold) return result;
     if(claim) result=henka_script_state_store_set(host->project_store,once->project,once->project_key,
         (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}});
     *eligible=result==HENKA_SUCCESS;

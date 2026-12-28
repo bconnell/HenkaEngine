@@ -318,7 +318,8 @@ static void test_automatic_dialogue(const char* root,const char* script,bool cal
     fixture f={.project_enabled=true,.automatic=true};
     make_fixture(&f,root,script,HENKA_SCRIPT_LANGUAGE_LUA);
     uint32_t keys[]={6U,7U};
-    henka_automatic_dialogue_trigger trigger={{f.target,f.second_behavior},keys,2U,2U,8U,callback};
+    henka_automatic_dialogue_trigger trigger={.requester={f.target,f.second_behavior},.condition_keys=keys,
+        .condition_count=2U,.threshold=2U,.once_key=8U,.dispatch_started=callback};
     henka_dialogue_event event;
     assert(auto_start(&f,&trigger,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && f.receipt==0U);
     auto_bool(&f,18U,true);
@@ -365,6 +366,46 @@ static void test_automatic_dialogue(const char* root,const char* script,bool cal
         trigger.requester=(henka_script_state_identity){restored.target,restored.second_behavior};
         assert(auto_start(&restored,&trigger,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && restored.receipt==0U);
         destroy_fixture(&restored);
+    }
+    destroy_fixture(&f);
+}
+
+static void test_timed_automatic_dialogue(const char* root,bool callback_failure)
+{
+    fixture f={.project_enabled=true,.automatic=true};
+    make_fixture(&f,root,callback_failure?"automatic-fail.lua":"automatic-good.lua",HENKA_SCRIPT_LANGUAGE_LUA);
+    const henka_script_state_identity clock_id={888U,999U};
+    henka_automatic_dialogue_trigger trigger={.requester={f.target,f.second_behavior},.once_key=8U,
+        .dispatch_started=true,.clock_identity=clock_id,.clock_key=7U,.after_nanoseconds=UINT64_C(1000000000)};
+    henka_dialogue_event event;
+    assert(auto_start(&f,&trigger,&event)==HENKA_ERROR_INVALID_STATE && f.receipt==0U);
+    assert(henka_script_state_store_set_host_time_ns(f.project_store,clock_id,7U,UINT64_C(999999999))==HENKA_SUCCESS);
+    assert(auto_start(&f,&trigger,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && f.receipt==0U);
+    assert(henka_script_state_store_set_host_time_ns(f.project_store,clock_id,7U,UINT64_C(1000000000))==HENKA_SUCCESS);
+    const uint32_t key=6U;
+    trigger.condition_keys=&key;trigger.condition_count=1U;trigger.threshold=1U;
+    assert(auto_start(&f,&trigger,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && f.receipt==0U);
+    auto_bool(&f,18U,true);
+    henka_memory_test_fail_after(0U);
+    assert(auto_start(&f,&trigger,&event)==HENKA_ERROR_OUT_OF_MEMORY && f.receipt==0U);
+    henka_memory_test_disable_failures();
+    auto_check(&f,20U,false,false);
+    const henka_result result=auto_start(&f,&trigger,&event);
+    uint64_t actual=0U;bool present=false;
+    assert(henka_script_state_store_get_host_time_ns(f.project_store,clock_id,7U,&actual,&present)==HENKA_SUCCESS &&
+        present && actual==UINT64_C(1000000000));
+    if(callback_failure)
+    {
+        assert(result!=HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && f.receipt==1U);
+        auto_check(&f,20U,false,false);project_quantity(&f,false,0);
+        state_equals(&f,f.good_behavior,101U,false,0);
+    }
+    else
+    {
+        assert(result==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_STARTED && f.receipt==1U);
+        auto_check(&f,20U,true,true);
+        assert(henka_dialogue_cancel(f.dialogue,event.revision,&event)==HENKA_SUCCESS && deliver(&f,event)==HENKA_SUCCESS);
+        assert(auto_start(&f,&trigger,&event)==HENKA_SUCCESS && event.kind==HENKA_DIALOGUE_EVENT_NONE && f.receipt==2U);
     }
     destroy_fixture(&f);
 }
@@ -425,6 +466,8 @@ int main(void)
     test_automatic_dialogue(root,"automatic-fail.lua",true,true);
     test_automatic_dialogue(root,"automatic-effect.lua",true,true);
     test_automatic_dialogue(root,"automatic-claim-write.lua",true,true);
+    test_timed_automatic_dialogue(root,false);
+    test_timed_automatic_dialogue(root,true);
     test_project_granted_transactions(root);
     test_project_wrong_requester(root);
     test_project_read_only_phase(root,"project-update-write.lua",HENKA_SCRIPT_LIFECYCLE_UPDATE);

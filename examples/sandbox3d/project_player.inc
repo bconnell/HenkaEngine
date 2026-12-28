@@ -6,6 +6,7 @@
 #include "editor_font_bootstrap.h"
 #include "project_progress.h"
 #include "project_routes.h"
+#include "project_residence_clock.h"
 
 /* Direct project playback uses the editor's isolated Play clone. No editor
  * workspace, document writes or project migration are required here. */
@@ -37,6 +38,7 @@ typedef struct sandbox3d_project_player
     henka_scene_document_id hint_target;
     sandbox3d_project_hud_runtime state_hud;
     sandbox3d_project_dialogue_summary_runtime summary;
+    sandbox3d_project_residence_clock residence;
 } sandbox3d_project_player;
 
 static henka_result sandbox3d_project_player_sync_dialogue_font(
@@ -79,7 +81,7 @@ static bool sandbox3d_project_player_routes_need_dialogue(const sandbox3d_projec
     if (!routes) return false;
     for (size_t i=0U;i<routes->scene_count;++i)
     {
-        if(routes->scenes[i].automatic_dialogue_declared) return true;
+        if(sandbox3d_project_scene_automatic_count(&routes->scenes[i])) return true;
         for (size_t k=0U;k<henka_settings_get_entry_count(routes->scenes[i].scope);++k)
         {
             const char *key=NULL,*value=NULL;
@@ -115,10 +117,13 @@ static henka_result sandbox3d_project_player_load_dialogue(sandbox3d_project_dia
     const henka_script_state_store* project_state)
 {
     henka_result result=sandbox3d_project_dialogue_load(runtime,coordinator,false);
-    if(result==HENKA_SUCCESS && scene && scene->automatic_dialogue_declared)
+    for(size_t i=0U;result==HENKA_SUCCESS && i<sandbox3d_project_scene_automatic_count(scene);++i)
+    {
+        const char* graph=NULL;
+        const henka_automatic_dialogue_trigger* trigger=sandbox3d_project_scene_automatic_at(scene,i,&graph);
         result=sandbox3d_game_authoring_append_automatic_dialogue(coordinator,
-            scene->automatic_dialogue.requester.entity_id,scene->automatic_dialogue_graph,
-            &runtime->bindings,&runtime->binding_count);
+            trigger->requester.entity_id,graph,&runtime->bindings,&runtime->binding_count);
+    }
     for(size_t i=0U;result==HENKA_SUCCESS && i<runtime->binding_count;++i)
     {
         sandbox3d_game_dialogue_binding* binding=&runtime->bindings[i];
@@ -463,6 +468,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     if (result==HENKA_SUCCESS && player->project_state)
     {
         result=henka_script_state_store_clone(player->project_state,&candidate.project_state);
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_residence_prepare(destination,candidate.project_state);
         if (result==HENKA_SUCCESS)
             result=sandbox3d_game_authoring_configure_project_state(candidate.coordinator,candidate.project_state,
                 destination->project_grants,destination->project_grant_count);
@@ -493,6 +499,18 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         sandbox3d_project_player_route_log("candidate rejected; source retained",source,destination,result);
         return HENKA_SUCCESS;
     }
+    /* Attribute all actual source residence through this pre-retirement
+     * boundary. Failed staging above leaves the source anchor untouched;
+     * the next source frame accounts that elapsed once. */
+    if(source->clock_key)
+        result=sandbox3d_project_residence_now(&player->residence,source,player->project_state,candidate.project_state);
+    if(result!=HENKA_SUCCESS)
+    {
+        sandbox3d_project_player_destroy_route_candidate(&candidate);
+        sandbox3d_project_player_route_log("clock admission failed; no save",source,destination,result);
+        return result;
+    }
+    sandbox3d_project_residence_pause(&player->residence);
     /* No rendering or physical audio was published for the candidate.
      * The source snapshot already exists; final capture and active selection
      * now require no allocation. Stop still owns its ordinary callbacks. */
@@ -521,8 +539,25 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     player->submitted=false;player->route_release_input=true;player->route_render_pending=true;
     player->audio_error_reported=false;player->dialogue_presentation_error_reported=false;
     result=henka_engine_set_scene(engine,sandbox3d_game_authoring_get_play_scene(player->coordinator));
+    if(result==HENKA_SUCCESS)
+        result=sandbox3d_project_residence_now(&player->residence,destination,player->project_state,NULL);
     if (result==HENKA_SUCCESS)
-    { *changed=true;sandbox3d_project_player_route_log("committed",source,destination,HENKA_SUCCESS); }
+    {
+        *changed=true;sandbox3d_project_player_route_log("committed",source,destination,HENKA_SUCCESS);
+        if(sandbox3d_automation_input_is_owned() && source->clock_key && destination->clock_key)
+        {
+            uint64_t from=0U,to=0U;bool from_present=false,to_present=false;
+            if(henka_script_state_store_get_host_time_ns(player->project_state,source->clock_identity,source->clock_key,
+                &from,&from_present)==HENKA_SUCCESS && from_present &&
+                henka_script_state_store_get_host_time_ns(player->project_state,destination->clock_identity,destination->clock_key,
+                &to,&to_present)==HENKA_SUCCESS && to_present)
+            {
+                printf("HENKA_AUTOMATION_DIAGNOSTIC project_route_residence source=%s ns=%llu destination=%s ns=%llu.\n",
+                    source->path,(unsigned long long)from,destination->path,(unsigned long long)to);
+                fflush(stdout);
+            }
+        }
+    }
     return result;
 }
 
@@ -545,6 +580,16 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     henka_camera camera;
     henka_scene_document_id player_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     int width = 0, height = 0;
+    if(!player->check && player->route_scene && player->route_scene->clock_key)
+    {
+        if(sandbox3d_game_authoring_get_play_state(player->coordinator)!=SANDBOX3D_PLAY_SESSION_RUNNING)
+        {
+            sandbox3d_project_residence_pause(&player->residence);
+            player->result=HENKA_ERROR_INVALID_STATE;henka_engine_request_exit(engine);return;
+        }
+        player->result=sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL);
+        if(player->result!=HENKA_SUCCESS){henka_engine_request_exit(engine);return;}
+    }
     if (player->route_render_pending)
     {
         if (sandbox3d_automation_input_is_owned())
@@ -598,6 +643,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     if (escape_pressed && !modal_at_start)
     {
         player->progress_exit_requested=true;
+        sandbox3d_project_residence_pause(&player->residence);
         henka_engine_request_exit(engine);
         return;
     }
@@ -691,20 +737,41 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->coordinator, &player_id, &camera.position);
         if (player->result == HENKA_SUCCESS) player->result = henka_scene_set_camera(scene,&camera);
     }
+    if(player->result==HENKA_SUCCESS && !player->check && player->route_scene && player->route_scene->clock_key)
+        player->result=sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL);
     /* Automatic START is evaluated only after a successful update, without
      * another interaction/modal/route owning this frame. The next frame
      * presents the committed modal, so the opening frame's input cannot
      * select its first choice. No authored files or separate once store. */
     if(player->result==HENKA_SUCCESS && !player->check && !modal_at_start && !interaction_pressed &&
         !route_neutral && !sandbox3d_project_dialogue_captures(&player->dialogue) &&
-        player->route_scene && player->route_scene->automatic_dialogue_declared)
+        sandbox3d_project_scene_automatic_count(player->route_scene))
     {
         if(!player->dialogue_ui || player_id!=player->route_scene->player_id)
             player->result=HENKA_ERROR_INVALID_STATE;
         else
         {
-            player->result=sandbox3d_project_dialogue_try_automatic(&player->dialogue,player->coordinator,
-                player_id,&player->route_scene->automatic_dialogue,sandbox3d_automation_input_is_owned(),"project_dialogue");
+            for(size_t i=0U;player->result==HENKA_SUCCESS &&
+                !sandbox3d_project_dialogue_captures(&player->dialogue) &&
+                i<sandbox3d_project_scene_automatic_count(player->route_scene);++i)
+            {
+                const henka_automatic_dialogue_trigger* trigger=sandbox3d_project_scene_automatic_at(player->route_scene,i,NULL);
+                player->result=sandbox3d_project_dialogue_try_automatic(&player->dialogue,player->coordinator,
+                    player_id,trigger,sandbox3d_automation_input_is_owned(),"project_dialogue");
+                if(player->result==HENKA_SUCCESS && sandbox3d_project_dialogue_captures(&player->dialogue) &&
+                    trigger->after_nanoseconds && sandbox3d_automation_input_is_owned())
+                {
+                    uint64_t observed=0U;bool present=false;
+                    if(henka_script_state_store_get_host_time_ns(player->project_state,trigger->clock_identity,
+                        trigger->clock_key,&observed,&present)==HENKA_SUCCESS && present)
+                    {
+                        printf("HENKA_AUTOMATION_DIAGNOSTIC project_timed_dialogue target=%llu elapsed_ns=%llu threshold_ns=%llu.\n",
+                            (unsigned long long)trigger->requester.entity_id,(unsigned long long)observed,
+                            (unsigned long long)trigger->after_nanoseconds);
+                        fflush(stdout);
+                    }
+                }
+            }
             if(player->result==HENKA_SUCCESS && sandbox3d_project_dialogue_captures(&player->dialogue))
             {
                 henka_ui_set_visible(player->dialogue_ui,true);
@@ -855,6 +922,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
             result=henka_script_state_store_get(player.project_state,grant->project,grant->project_key,&value,&present);
             if (result==HENKA_SUCCESS && present && value.type!=grant->type) result=HENKA_ERROR_INVALID_STATE;
         }
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_clock_state(routes,player.project_state);
+        if(result==HENKA_SUCCESS && !check)result=sandbox3d_project_residence_prepare(player.route_scene,player.project_state);
         if (result==HENKA_SUCCESS) result=henka_script_progress_put_project_state(snapshots,player.project_state);
     }
     if (result==HENKA_SUCCESS && routes)
@@ -891,7 +960,10 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         result = henka_engine_set_scene(engine, sandbox3d_game_authoring_get_play_scene(player.coordinator));
     if (result == HENKA_SUCCESS)
         result = henka_engine_set_viewport_shading_mode(engine, HENKA_VIEWPORT_SHADING_RENDERED);
+    if(result==HENKA_SUCCESS && !check)
+        result=sandbox3d_project_residence_now(&player.residence,player.route_scene,player.project_state,NULL);
     if (result == HENKA_SUCCESS) result = henka_engine_run(engine);
+    sandbox3d_project_residence_pause(&player.residence);
     if (result == HENKA_SUCCESS) result = player.result;
     if (result == HENKA_SUCCESS && check && !player.verified) result = HENKA_ERROR_INVALID_STATE;
     /* The opt-in explicit save action is nonmodal Escape after at least

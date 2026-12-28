@@ -862,6 +862,131 @@ static void test_automatic_player(void)
     puts("Automatic dialogue physical F threshold, modal capture, cancel and fresh owner PASS");
 }
 
+static void test_residence_clock(void)
+{
+    uint64_t number=0U,now=0U,later=0U;
+    assert(henka_time_counter_to_nanoseconds(1U,3U,&number)==HENKA_SUCCESS && number==333333333U);
+    assert(henka_time_counter_to_nanoseconds(UINT64_MAX-1U,UINT64_MAX,&number)==HENKA_SUCCESS && number==999999999U);
+    assert(henka_time_counter_to_nanoseconds(UINT64_MAX,UINT64_MAX,&number)==HENKA_SUCCESS && number==1000000000U);
+    assert(henka_time_counter_to_nanoseconds(UINT64_MAX,1U,&number)==HENKA_ERROR_NUMERIC_RANGE && number==0U);
+    assert(henka_time_counter_to_nanoseconds(1U,0U,&number)==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_time_monotonic_now_ns(&now)==HENKA_SUCCESS && henka_time_monotonic_now_ns(&later)==HENKA_SUCCESS && later>=now);
+    sandbox3d_runtime_scene source={.clock_identity={800U,801U},.clock_key=1U};
+    sandbox3d_runtime_scene destination={.clock_identity={800U,801U},.clock_key=2U};
+    henka_script_state_store *state=NULL,*mirror=NULL;
+    assert(henka_script_state_store_create(&state)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_prepare(&source,state)==HENKA_SUCCESS);
+    sandbox3d_project_residence_clock clock={0};
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,100U,NULL)==HENKA_SUCCESS);
+    /* A two-second renderer stall still advances real residence two seconds;
+     * fixed simulation admission is not the source of this clock. */
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,UINT64_C(2000000100),NULL)==HENKA_SUCCESS);
+    bool present=false;
+    assert(henka_script_state_store_get_host_time_ns(state,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        present && number==UINT64_C(2000000000));
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,99U,NULL)==HENKA_ERROR_INVALID_STATE);
+    sandbox3d_project_residence_pause(&clock);
+    /* Explicit inactive/test Step time contributes zero; new anchor only. */
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,UINT64_C(9000000100),NULL)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_host_time_ns(state,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(2000000000));
+    assert(henka_script_state_store_clone(state,&mirror)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_prepare(&destination,mirror)==HENKA_SUCCESS);
+    /* A failed candidate mirror is never a second time accumulator. */
+    assert(henka_script_state_store_remove(mirror,source.clock_identity,source.clock_key)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,UINT64_C(10000000100),mirror)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_get_host_time_ns(state,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(2000000000));
+    henka_script_state_store_destroy(mirror);mirror=NULL;
+    assert(henka_script_state_store_clone(state,&mirror)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_prepare(&destination,mirror)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_sample(&clock,&source,state,UINT64_C(11000000100),mirror)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_host_time_ns(state,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(4000000000));
+    assert(henka_script_state_store_get_host_time_ns(mirror,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(4000000000));
+    sandbox3d_project_residence_pause(&clock);
+    assert(sandbox3d_project_residence_sample(&clock,&destination,mirror,UINT64_C(15000000100),NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_sample(&clock,&destination,mirror,UINT64_C(16000000100),NULL)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_host_time_ns(mirror,destination.clock_identity,destination.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(1000000000));
+    assert(henka_script_state_store_get_host_time_ns(mirror,source.clock_identity,source.clock_key,&number,&present)==HENKA_SUCCESS &&
+        number==UINT64_C(4000000000));
+    assert(henka_script_state_store_set_host_time_ns(mirror,destination.clock_identity,destination.clock_key,UINT64_MAX)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_sample(&clock,&destination,mirror,UINT64_C(16000000101),NULL)==HENKA_ERROR_NUMERIC_RANGE);
+    henka_script_state_store_destroy(state);henka_script_state_store_destroy(mirror);
+    puts("Exact monotonic counter conversion, residence stall/pause/route/overflow PASS");
+}
+
+/* Real standalone fixture: two independent timed events intentionally
+ * declare reverse lexical priority, share the same due time, and use
+ * distinct authored non-interactable owners. */
+static void write_timed_project(const char* root)
+{
+    write_automatic_project(root);
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    memcpy(object.name,"Second timed owner",sizeof("Second timed owner"));
+    henka_scene_document_id id=0U;henka_scene_document_behavior_id behavior_id=0U;
+    assert(henka_scene_document_add_object(document,&object,&id)==HENKA_SUCCESS && id==7U);
+    henka_scene_document_behavior behavior=henka_scene_document_behavior_default();
+    behavior.language=HENKA_SCRIPT_LANGUAGE_LUA;memcpy(behavior.asset_path,"logic.lua",sizeof("logic.lua"));
+    assert(henka_scene_document_add_behavior(document,id,&behavior,&behavior_id)==HENKA_SUCCESS && behavior_id==8U);
+    assert(henka_scene_document_save_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    char path[512];(void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    replace_owned_manifest(path,
+        "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=1\nplayer_eye_height=0.6\n"
+        "project_state_enabled=true\nruntime_scene.main.path=main.hscene\nruntime_scene.main.clock.identity=800:801:1\n"
+        "runtime_scene.main.project_state.4.6.3=900:901:3:bool:r\nruntime_scene.main.project_state.7.8.4=900:901:4:bool:r\n"
+        "runtime_scene.main.automatic_event.a-later.owner=4\nruntime_scene.main.automatic_event.a-later.behavior=6\n"
+        "runtime_scene.main.automatic_event.a-later.graph=automatic.hdlg\nruntime_scene.main.automatic_event.a-later.once_key=3\n"
+        "runtime_scene.main.automatic_event.a-later.order=20\nruntime_scene.main.automatic_event.a-later.after_ms=300\n"
+        "runtime_scene.main.automatic_event.z-earlier.owner=7\nruntime_scene.main.automatic_event.z-earlier.behavior=8\n"
+        "runtime_scene.main.automatic_event.z-earlier.graph=automatic.hdlg\nruntime_scene.main.automatic_event.z-earlier.once_key=4\n"
+        "runtime_scene.main.automatic_event.z-earlier.order=10\nruntime_scene.main.automatic_event.z-earlier.after_ms=300\n");
+}
+
+static void write_timed_routed_project(const char* root,bool broken)
+{
+    write_timed_project(root);
+    char path[512];(void)snprintf(path,sizeof(path),"%s/switch.lua",root);
+    replace_owned_manifest(path,"function OnInteract() assert(State.SetBool(50,true)==0) end");
+    (void)snprintf(path,sizeof(path),"%s/return.lua",root);
+    write_owned(path,"function OnInteract() assert(State.SetBool(50,true)==0) end");
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_behavior behavior={0};
+    assert(henka_scene_document_get_behavior(document,3U,5U,&behavior)==HENKA_SUCCESS);
+    memcpy(behavior.asset_path,"return.lua",sizeof("return.lua"));
+    assert(henka_scene_document_set_behavior(document,3U,&behavior)==HENKA_SUCCESS);
+    if(broken)
+    {
+        henka_scene_document_object object={0};
+        assert(henka_scene_document_get_object(document,1U,&object)==HENKA_SUCCESS);
+        object.character_controller.enabled=false;
+        assert(henka_scene_document_set_object(document,&object)==HENKA_SUCCESS);
+    }
+    assert(henka_scene_document_save_file(document,root,"home.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    (void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    FILE* manifest=owned_file(path,"ab");assert(manifest);
+    const char* routes=
+        "runtime_scene.home.path=home.hscene\nruntime_scene.home.player_mode=controller\n"
+        "runtime_scene.home.player_controller_id=1\nruntime_scene.home.player_eye_height=0.6\n"
+        "runtime_scene.home.clock.identity=800:801:2\n"
+        "runtime_route.out.source=main\nruntime_route.out.destination=home\nruntime_route.out.exit_id=3\n"
+        "runtime_route.out.spawn_id=1\nruntime_route.out.condition_object=3\n"
+        "runtime_route.out.condition_behavior=5\nruntime_route.out.condition_key=50\nruntime_route.out.condition_bool=true\n"
+        "runtime_route.back.source=home\nruntime_route.back.destination=main\nruntime_route.back.exit_id=3\n"
+        "runtime_route.back.spawn_id=1\nruntime_route.back.condition_object=3\n"
+        "runtime_route.back.condition_behavior=5\nruntime_route.back.condition_key=50\nruntime_route.back.condition_bool=true\n";
+    assert(fwrite(routes,1U,strlen(routes),manifest)==strlen(routes) && fclose(manifest)==0);
+}
+
 int main(int argc,char** argv)
 {
     /* Also exercise the native hidden player check on an owner-supplied
@@ -874,8 +999,15 @@ int main(int argc,char** argv)
     { write_automatic_routed_project(argv[2]);return 0; }
     if(argc==3 && !strcmp(argv[1],"--retain-conditioned-dialogue"))
     { write_conditioned_project(argv[2]);return 0; }
+    if(argc==3 && !strcmp(argv[1],"--retain-timed-dialogue"))
+    {write_timed_project(argv[2]);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-timed-routed-dialogue"))
+    {write_timed_routed_project(argv[2],false);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-timed-broken-route"))
+    {write_timed_routed_project(argv[2],true);return 0;}
     assert(argc==1);
     test_progress_lock_and_paths();
+    test_residence_clock();
     test_automatic_player();
     test_conditioned_player();
     assert(!sandbox3d_automation_input_is_owned());

@@ -64,6 +64,15 @@ typedef struct sandbox3d_dialogue_sum
     bool budget_present;
 } sandbox3d_dialogue_sum;
 
+typedef struct sandbox3d_automatic_event
+{
+    char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
+    uint64_t order;
+    char graph[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    henka_automatic_dialogue_trigger trigger;
+    uint32_t* keys;
+} sandbox3d_automatic_event;
+
 typedef struct sandbox3d_runtime_scene
 {
     char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
@@ -82,6 +91,10 @@ typedef struct sandbox3d_runtime_scene
     size_t choice_rule_count;
     sandbox3d_dialogue_summary* summaries;
     size_t summary_count;
+    henka_script_state_identity clock_identity;
+    uint32_t clock_key;
+    sandbox3d_automatic_event* automatic_events;
+    size_t automatic_event_count;
 } sandbox3d_runtime_scene;
 
 typedef struct sandbox3d_runtime_route
@@ -127,4 +140,9 @@ const sandbox3d_dialogue_summary* sandbox3d_project_scene_find_summary(const san
 henka_result sandbox3d_project_dialogue_evaluate_sum(const sandbox3d_runtime_scene* scene,
     const henka_script_state_store* state,const sandbox3d_dialogue_choice_rule* rule,
     bool* selected,size_t selected_count,sandbox3d_dialogue_sum* out_sum);
+size_t sandbox3d_project_scene_automatic_count(const sandbox3d_runtime_scene* scene);
+const henka_automatic_dialogue_trigger* sandbox3d_project_scene_automatic_at(
+    const sandbox3d_runtime_scene* scene,size_t index,const char** graph);
+henka_result sandbox3d_project_routes_validate_clock_state(const sandbox3d_project_routes* routes,
+    const henka_script_state_store* state);
 #endif

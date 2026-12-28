@@ -44,6 +44,7 @@ add_executable(henka_sandbox3d
     project_scene_catalog.c
     project_progress.c
     project_routes.c
+    project_route_travel.c
     mcp_server.c
     audio_runtime.c
     script_editor_model.c

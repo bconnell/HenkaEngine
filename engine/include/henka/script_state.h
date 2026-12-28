@@ -9,6 +9,7 @@
 #include <henka/result.h>
 
 #define HENKA_SCRIPT_STATE_FORMAT_VERSION UINT32_C(1)
+#define HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION UINT32_C(2)
 #define HENKA_SCRIPT_STATE_MAX_VALUES 512U
 #define HENKA_SCRIPT_STATE_MAX_FILE_BYTES (64U * 1024U)
 
@@ -26,7 +27,8 @@ typedef enum henka_script_state_value_type
     HENKA_SCRIPT_STATE_VALUE_BOOL,
     HENKA_SCRIPT_STATE_VALUE_I32,
     HENKA_SCRIPT_STATE_VALUE_FLOAT32,
-    HENKA_SCRIPT_STATE_VALUE_VEC3
+    HENKA_SCRIPT_STATE_VALUE_VEC3,
+    HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS /* native reserved project scope only */
 } henka_script_state_value_type;
 
 typedef struct henka_script_state_value
@@ -38,6 +40,7 @@ typedef struct henka_script_state_value
         int32_t i32;
         float f32;
         henka_vec3 vec3;
+        uint32_t time_ns_words[2]; /* low/high: preserves legacy union alignment */
     } as;
 } henka_script_state_value;
 
@@ -70,6 +73,15 @@ henka_result henka_script_state_store_remove(
     uint32_t key);
 size_t henka_script_state_store_get_count(
     const henka_script_state_store* store);
+
+/* Native host-only exact project residence time. No script grant exposes
+ * this type, and only an opted-in HCP3 project payload may serialize it.
+ * Ordinary local State and HCP1/HCP2 scene payloads reject the type. */
+henka_result henka_script_state_store_set_host_time_ns(henka_script_state_store* store,
+    henka_script_state_identity identity,uint32_t key,uint64_t nanoseconds);
+henka_result henka_script_state_store_get_host_time_ns(const henka_script_state_store* store,
+    henka_script_state_identity identity,uint32_t key,uint64_t* nanoseconds,bool* present);
+size_t henka_script_state_store_get_host_time_count(const henka_script_state_store* store);
 
 /* relative_path is confined beneath project_root. Loads are candidate-based;
  * malformed input leaves the existing store unchanged. Saves use a bounded,

@@ -165,3 +165,18 @@ when the entire display cannot fit or State reading fails. A diagnostic
 describes the presentation failure; a valid interaction prompt and
 gameplay remain available. Values are not silently clipped. No new
 inventory persistence, item ownership or campaign system is introduced.
+
+### Reserved host residence record
+
+The optional standalone runtime scene residence clock reserves an explicit
+exclusive project State identity/key. The native host stores its exact
+unsigned 64-bit monotonic-nanosecond total using one host-time value. Only
+the HCP3 project payload accepts this type: HKS1 magic with conditional
+version 2, the original 40-byte record layout, low and high 32-bit payload
+words and zero remaining payload/reserved words. HKS1 version 1 remains
+canonical when no host-time value exists. Local editor files, HCP1 and
+all scene-local checkpoint payloads reject host-time values; this is not
+a new script type or grant. Old readers reject nested version 2 rather
+than silently misreading it. A standalone owner additionally validates
+that every restored host-time identity exactly matches a declared
+exclusive scene clock before admitting playback.

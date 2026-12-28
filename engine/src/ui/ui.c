@@ -4573,6 +4573,21 @@ static bool henka_ui_dialogue_line(const char* wrapped, size_t line_index, char*
     return true;
 }
 
+/* Keep currency/sign presentation identical in the inline fallback and
+ * measured two-column view. The label/value pair remains read-only. */
+static henka_result henka_ui_dialogue_summary_value(
+    const henka_ui_dialogue_summary* summary,
+    const henka_ui_dialogue_summary_row* item,
+    char* value,size_t capacity)
+{
+    if(!item->label || !item->value)return HENKA_ERROR_INVALID_ARGUMENT;
+    const char* prefix=summary->prefix?summary->prefix:"";
+    const int written=item->value[0]=='-'
+        ? snprintf(value,capacity,"-%s%s",prefix,item->value+1U)
+        : snprintf(value,capacity,"%s%s",prefix,item->value);
+    return written<0 || (size_t)written>=capacity ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
+}
+
 static henka_result henka_ui_dialogue_row(
     const henka_ui_context* context,
     const henka_ui_dialogue_layout* layout,
@@ -4608,10 +4623,10 @@ static henka_result henka_ui_dialogue_row(
         else
         {
             const henka_ui_dialogue_summary_row* item=&summary->rows[index-1U];
-            const char* prefix=summary->prefix?summary->prefix:"";
-            if(!item->label || !item->value)return HENKA_ERROR_INVALID_ARGUMENT;
-            if(item->value[0]=='-')written=snprintf(source,sizeof(source),"%s: -%s%s",item->label,prefix,item->value+1U);
-            else written=snprintf(source,sizeof(source),"%s: %s%s",item->label,prefix,item->value);
+            char value[HENKA_UI_TEXT_MAX_BYTES+1U];
+            result=henka_ui_dialogue_summary_value(summary,item,value,sizeof(value));
+            if(result!=HENKA_SUCCESS)return result;
+            written=snprintf(source,sizeof(source),"%s: %s",item->label,value);
         }
         if(written<0 || (size_t)written>=sizeof(source))return HENKA_ERROR_LIMIT;
         result=henka_ui_wrap_text(context,source,layout->width,text,HENKA_UI_TEXT_MAX_BYTES+1U,&lines);
@@ -5006,10 +5021,38 @@ henka_result henka_ui_dialogue_draw_with_summary(
             const size_t body_rows=layout.speaker_lines+layout.body_lines;
             const bool summary_emphasis=row>=body_rows && layout.summary &&
                 (row==body_rows || (layout.summary->available && layout.summary->rows[row-body_rows-1U].emphasis));
-            result = row < layout.speaker_lines || summary_emphasis
-                ? henka_ui_draw_text(context,bounds.x+padding,y,1.0f,text,
-                    context->theme==HENKA_UI_THEME_DARK ? g_ui_semantic_info : g_ui_heading_color)
-                : henka_ui_label(context, bounds.x + padding, y, 1.0f, text);
+            const henka_vec4 color=summary_emphasis || row<layout.speaker_lines
+                ? (context->theme==HENKA_UI_THEME_DARK ? g_ui_semantic_info : g_ui_heading_color)
+                : g_ui_text_color;
+            bool aligned=false;
+            /* A receipt is easier to scan when amounts share one trailing
+             * edge. Keep the existing wrapped inline layout whenever the
+             * measured label and amount cannot fit as separate single lines. */
+            if(layout.summary && layout.summary->available && row>body_rows &&
+                row<body_rows+layout.summary_rows && !strchr(text,'\n'))
+            {
+                const henka_ui_dialogue_summary_row* item=&layout.summary->rows[row-body_rows-1U];
+                char value[HENKA_UI_TEXT_MAX_BYTES+1U];
+                int label_width=0,label_height=0,value_width=0,value_height=0;
+                result=henka_ui_dialogue_summary_value(layout.summary,item,value,sizeof(value));
+                if(result!=HENKA_SUCCESS)goto failed;
+                if(!strpbrk(item->label,"\r\n") && !strpbrk(value,"\r\n"))
+                {
+                    result=henka_ui_measure_text_for_context(context,item->label,1.0f,&label_width,&label_height);
+                    if(result==HENKA_SUCCESS)result=henka_ui_measure_text_for_context(context,value,1.0f,&value_width,&value_height);
+                    if(result!=HENKA_SUCCESS)goto failed;
+                    if((float)label_width+(float)value_width+2.0f*padding<=layout.width &&
+                       (float)label_height<=height && (float)value_height<=height)
+                    {
+                        result=henka_ui_draw_text(context,bounds.x+padding,y,1.0f,item->label,color);
+                        if(result==HENKA_SUCCESS)result=henka_ui_draw_text(context,
+                            bounds.x+padding+layout.width-(float)value_width,y,1.0f,value,color);
+                        if(result!=HENKA_SUCCESS)goto failed;
+                        aligned=true;
+                    }
+                }
+            }
+            if(!aligned)result=henka_ui_draw_text(context,bounds.x+padding,y,1.0f,text,color);
             if (result != HENKA_SUCCESS) goto failed;
         }
         y += height + gap;

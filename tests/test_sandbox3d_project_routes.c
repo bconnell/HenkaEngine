@@ -75,6 +75,13 @@ int main(void)
     memcpy(object.name,"Automatic owner",sizeof("Automatic owner"));
     assert(henka_scene_document_add_object(doc,&object,&automatic_owner)==HENKA_SUCCESS && automatic_owner==3U);
     assert(henka_scene_document_add_behavior(doc,automatic_owner,&behavior,&automatic_behavior)==HENKA_SUCCESS && automatic_behavior==4U);
+    henka_scene_document_id timed_owner=0U,timed_behavior=0U,second_timed_owner=0U,second_timed_behavior=0U;
+    memcpy(object.name,"Timed owner",sizeof("Timed owner"));
+    assert(henka_scene_document_add_object(doc,&object,&timed_owner)==HENKA_SUCCESS && timed_owner==5U);
+    assert(henka_scene_document_add_behavior(doc,timed_owner,&behavior,&timed_behavior)==HENKA_SUCCESS && timed_behavior==6U);
+    memcpy(object.name,"Second timed owner",sizeof("Second timed owner"));
+    assert(henka_scene_document_add_object(doc,&object,&second_timed_owner)==HENKA_SUCCESS && second_timed_owner==7U);
+    assert(henka_scene_document_add_behavior(doc,second_timed_owner,&behavior,&second_timed_behavior)==HENKA_SUCCESS && second_timed_behavior==8U);
     assert(henka_scene_document_save_file(doc,root,"shop.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_save_file(doc,root,"home.hscene")==HENKA_SUCCESS);
     henka_scene_document_destroy(doc);
@@ -433,6 +440,73 @@ int main(void)
         assert(!routes && henka_memory_get_allocation_count()==summary_allocations);
     }
     assert(summary_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(automatic,"runtime_scene.shop.clock.identity","880:881:1");
+    set(automatic,"runtime_scene.shop.project_state.5.6.1","880:882:1:bool:r");
+    set(automatic,"runtime_scene.shop.project_state.7.8.1","880:882:2:bool:r");
+    set(automatic,"runtime_scene.shop.automatic_event.later.owner","5");
+    set(automatic,"runtime_scene.shop.automatic_event.later.behavior","6");
+    set(automatic,"runtime_scene.shop.automatic_event.later.graph","automatic.hdlg");
+    set(automatic,"runtime_scene.shop.automatic_event.later.once_key","1");
+    set(automatic,"runtime_scene.shop.automatic_event.later.order","20");
+    set(automatic,"runtime_scene.shop.automatic_event.later.after_ms","1000");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.owner","7");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.behavior","8");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.graph","automatic.hdlg");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.once_key","1");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.order","10");
+    set(automatic,"runtime_scene.shop.automatic_event.earlier.after_ms","1000");
+    /* Original route fixture exit 5 now deliberately conflicts with named
+     * owner 5. Reject, then use a different authored exit in this parser fixture. */
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(automatic,"runtime_route.checkout.exit_id","99");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    source=sandbox3d_project_routes_find_scene(routes,"shop.hscene");
+    assert(source->clock_key==1U && source->clock_identity.entity_id==880U &&
+        sandbox3d_project_scene_automatic_count(source)==3U);
+    const henka_automatic_dialogue_trigger* timed=sandbox3d_project_scene_automatic_at(source,1U,NULL);
+    assert(sandbox3d_project_scene_automatic_at(source,0U,NULL)->requester.entity_id==3U &&
+        timed->requester.entity_id==7U && timed->after_nanoseconds==UINT64_C(1000000000) &&
+        timed->clock_key==1U && sandbox3d_project_scene_automatic_at(source,2U,NULL)->requester.entity_id==5U);
+    henka_script_state_store* clock_state=NULL;assert(henka_script_state_store_create(&clock_state)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_clock_state(routes,clock_state)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set_host_time_ns(clock_state,source->clock_identity,source->clock_key,42U)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_clock_state(routes,clock_state)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set_host_time_ns(clock_state,(henka_script_state_identity){1U,2U},9U,42U)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_clock_state(routes,clock_state)==HENKA_ERROR_INVALID_STATE);
+    henka_script_state_store_destroy(clock_state);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    static const struct {const char* key,*bad,*good;} bad_timed[]={
+        {"runtime_scene.shop.automatic_event.earlier.order","20","10"},
+        {"runtime_scene.shop.automatic_event.earlier.order","0","10"},
+        {"runtime_scene.shop.automatic_event.earlier.after_ms","0","1000"},
+        {"runtime_scene.shop.automatic_event.earlier.after_ms","18446744073710","1000"},
+        {"runtime_scene.shop.automatic_event.earlier.owner","5","7"},
+        {"runtime_scene.shop.automatic_event.earlier.behavior","6","8"},
+        {"runtime_scene.shop.automatic_event.earlier.once_key","2","1"},
+        {"runtime_scene.shop.clock.identity","880:882:1","880:881:1"},
+        {"runtime_scene.shop.clock.identity","0880:881:1","880:881:1"}};
+    for(size_t i=0U;i<sizeof(bad_timed)/sizeof(bad_timed[0]);++i)
+    {
+        set(automatic,bad_timed[i].key,bad_timed[i].bad);
+        assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+        set(automatic,bad_timed[i].key,bad_timed[i].good);
+    }
+    assert(henka_settings_remove(automatic,"runtime_scene.shop.clock.identity")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(automatic,"runtime_scene.shop.clock.identity","880:881:1");
+    set(automatic,"runtime_scene.home.clock.identity","880:881:1");
+    assert(sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(automatic,"runtime_scene.home.clock.identity")==HENKA_SUCCESS);
+    const size_t timed_allocations=henka_memory_get_allocation_count();
+    bool timed_loaded=false;
+    for(size_t i=0U;i<512U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=sandbox3d_project_routes_load(root,automatic,"shop.hscene",&routes);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS){assert(routes);timed_loaded=true;break;}
+        assert(!routes && henka_memory_get_allocation_count()==timed_allocations);
+    }
+    assert(timed_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
     henka_settings_destroy(automatic);
     char auto_path[160];
     assert(snprintf(auto_path,sizeof(auto_path),"%s/automatic.hdlg",root)>0);

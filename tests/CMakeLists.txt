@@ -115,6 +115,11 @@ add_executable(henka_camera_path_tests test_camera_path.c)
 target_link_libraries(henka_camera_path_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_camera_path_tests)
 add_test(NAME henka_camera_path_tests COMMAND henka_camera_path_tests)
+add_executable(henka_sandbox3d_route_travel_tests test_sandbox3d_route_travel.c
+    ../examples/sandbox3d/project_route_travel.c)
+target_link_libraries(henka_sandbox3d_route_travel_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_route_travel_tests)
+add_test(NAME henka_sandbox3d_route_travel_tests COMMAND henka_sandbox3d_route_travel_tests)
 if(HENKA_BUILD_CLIENT)
     add_executable(henka_camera_path_render_tests test_camera_path_render.c)
     target_link_libraries(henka_camera_path_render_tests PRIVATE henka)
@@ -557,6 +562,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/project_scene_catalog.c
     ../examples/sandbox3d/project_progress.c
     ../examples/sandbox3d/project_routes.c
+    ../examples/sandbox3d/project_route_travel.c
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
     ../examples/sandbox3d/editor_font_bootstrap.c
@@ -701,6 +707,7 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
         ../examples/sandbox3d/project_save_transaction.c
         ../examples/sandbox3d/project_scene_catalog.c
         ../examples/sandbox3d/project_routes.c
+        ../examples/sandbox3d/project_route_travel.c
         test_sandbox3d_project_routes.c)
     target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE henka)
     if(TARGET SDL3::SDL3)

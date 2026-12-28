@@ -284,3 +284,75 @@ choice controls until recovered. Body/page navigation and Cancel/Escape
 remain owned by the modal. No hidden State fields are rendered, no local or
 project State is mutated, and a summary is not a replacement for the
 independent core choice authorization or transactional gameplay scripts.
+
+### Exact active-scene residence and ordered timed events
+
+Standalone runtime scenes can opt into an exact host-only residence clock
+and named automatic events. The clock identity is an explicitly reserved
+project State identity/key, not a script grant or a displayed value. All
+declared clock identities must be unique and cannot alias any authored
+project grant. The clock is accumulated native monotonic nanoseconds, not
+render frames, simulated tick count, calendar time or time since program
+launch.
+
+```ini
+runtime_scene.main.clock.identity=800:801:1
+runtime_scene.main.automatic_event.notice.owner=4
+runtime_scene.main.automatic_event.notice.behavior=6
+runtime_scene.main.automatic_event.notice.graph=automatic.hdlg
+runtime_scene.main.automatic_event.notice.order=10
+runtime_scene.main.automatic_event.notice.after_ms=300
+runtime_scene.main.automatic_event.notice.once_key=3
+runtime_scene.main.project_state.4.6.3=900:901:3:bool:r
+```
+
+Each named event uses its own exact non-interactable authored object and
+enabled Lua requester identity, a valid HDLG graph, a unique positive
+`order`, and an exclusive read-only Boolean once grant. The distinct owner
+requirement preserves the existing unique graph-binding and conditioned
+choice identity contract; it is not a count limit. It can specify a
+positive exact `after_ms` (which must be representable in nanoseconds),
+a positive Boolean threshold and distinct `condition.<key>=true` fields,
+or both. A timer-only event does not need synthetic condition fields.
+A named threshold-only event does not need a clock. An explicit
+`dispatch_started=true` retains the existing atomic START callback
+semantics. Legacy `automatic_dialogue.*` remains unchanged and is
+evaluated before named events if both are authored. Named events are
+evaluated in their unique ascending order, never by manifest entry order.
+At most one becomes active on an otherwise unowned successful Running
+frame; others are evaluated again after modal close, route input release
+or the next eligible frame. No stale eligibility is queued to bypass
+the current typed predicate.
+
+Time is sampled from the same native monotonic source as the engine
+frame clock (QPC on Windows, POSIX monotonic where supported), using
+checked exact integer counter conversion. There is no UTC/calendar
+fallback for this clock. Rendering stalls and the bounded fixed-tick
+simulation debt do not slow or accelerate accumulated residence. The
+clock runs at one real second per accumulated second during active
+Running, including dialogue. A timed event is first presented on a
+successful eligible frame; a render stall cannot display a modal while
+no frame is available. Refused counter sampling/regression, malformed
+clock values or integer overflow fail closed without an automatic claim.
+
+The first anchor is established after successful startup, excluding
+initialization. On a valid route, the source accrues until the exact
+pre-retirement boundary; its reserved value is copied into the staged
+project snapshot before retirement, and the destination anchors only
+after its scene is committed. Rejected route candidates leave the source
+clock owner intact; the next active source frame includes its real time
+once. Source time does not accumulate while another scene is active.
+Manual editor Step, paused/stopped time, and standalone rendered
+`--check-project` do not accrue residence or run timed events. Standalone
+dialogue is not a pause of the game clock.
+
+Residence and once state use the existing explicitly saved HCP3 project
+scope. A nested HKS1 v2 payload is used only when a host-time record is
+present (ordinary HKS1 v1 and nonclock HCP3 output remain byte exact).
+Restoring a supported saved slot resumes that scene's accumulated residence;
+off-process time is not added. Unknown or wrong-type reserved clock
+records reject restoration, never silently remap to another scene. An
+explicitly admitted timed START rechecks this exact reserved time inside
+the existing dual-State transaction before the once claim. Failed
+allocation/callback/route retirement never publishes an extra claim or
+an implicit progress save.

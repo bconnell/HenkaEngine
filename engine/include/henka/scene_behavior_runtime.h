@@ -77,6 +77,11 @@ typedef struct henka_automatic_dialogue_trigger
     size_t condition_count,threshold;
     uint32_t once_key;
     bool dispatch_started;
+    /* Optional exact native host residence threshold. Zero disables time;
+     * timer-only triggers then require a nonzero clock threshold. */
+    henka_script_state_identity clock_identity;
+    uint32_t clock_key;
+    uint64_t after_nanoseconds;
 } henka_automatic_dialogue_trigger;
 
 henka_result henka_scene_behavior_runtime_try_automatic_dialogue(
