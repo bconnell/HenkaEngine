@@ -1299,3 +1299,33 @@ The editor now checks those operations directly. All 14 gate combinations
 passed after seven failures before the repair. GCC syntax checks passed.
 The probe controlled the asset controller and path lookup. Full reload
 with replacement owners and interactive cancellation remains open.
+
+### Hosted evidence and constrained gizmo movement
+
+Windows run 52289600574 passed on a16789785b635de689c5f2635226600fb71cf381.
+The temporary merge dc6c50c1dc884ea02f132fae50c1736829ed96d5 had no
+file differences. Debug passed 225 tests in 542.45 seconds and Release
+passed 225 in 724.46 seconds. Sanitizers, packaged tests and visible
+modeling passed. The sculpt release reported one processed dab and live
+preview. This establishes the press and preview repair. It does not
+verify the later deferred endpoint change.
+
+Run 52341262890 targets b534f4a480ad939293437ee220df8b09a06e7602,
+tree 98bcc4c62ef778f830abbd983385d002185dfa03. On that tree a cloud
+CPU buffer adapter initially leaked composite parts because it omitted
+the renderer backend alias. After fixing the adapter, 12 isolated
+ASan and UBSan object checks passed with zero tracked allocations
+remaining, including the layer replacement case, mirrored occlusion
+and component gizmo history. The 1,024 face selection behind 2,048
+blocker triangles took 373.589 ms under instrumentation. The adapter
+does not exercise an OpenGL context.
+
+Three constrained movement probes failed on that parent. Orthogonal
+travel snapped an off-grid position, raised a mirrored scale to the
+minimum and changed uniform size by snapping a unit multiplier.
+The repair preserves the starting transform at zero constrained movement.
+Shared numeric snapping also rejects an unrepresentable result without
+writing infinity. A decimal tie regression caught during review preserves
+the existing 0.25 to 0.3 behavior on a 0.1 grid. Strict focused checks
+and the full gizmo test function passed with GCC ASan and UBSan in the
+cloud harness. Windows and visible input remain open for this change.

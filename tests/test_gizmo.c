@@ -1,13 +1,76 @@
 #include "test_suite.h"
 
+#include <float.h>
 #include <string.h>
 
 #include <henka/action.h>
 #include <henka/core.h>
 #include <henka/gizmo.h>
 
+static void henka_test_gizmo_snap_range(void)
+{
+    float snapped=17.0f;
+    const float step=FLT_MAX*0.6f;
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(FLT_MAX,step,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_rotate(-FLT_MAX,step,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_scale(FLT_MAX,step,0.01f,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(FLT_MAX,FLT_MIN,&snapped)==HENKA_SUCCESS && snapped==FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_rotate(-FLT_MAX,FLT_MIN,&snapped)==HENKA_SUCCESS && snapped==-FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_scale(FLT_MAX,FLT_MIN,0.01f,&snapped)==HENKA_SUCCESS && snapped==FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(8388609.0f,1.0f,&snapped)==HENKA_SUCCESS && snapped==8388609.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(-1.5f,1.0f,&snapped)==HENKA_SUCCESS && snapped==-1.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(0.25f,0.1f,&snapped)==HENKA_SUCCESS && snapped==0.3f);
+}
+
+static void henka_test_gizmo_perpendicular_drag(henka_gizmo_mode mode, henka_gizmo_axis axis)
+{
+    henka_gizmo_drag_state drag={0};
+    drag.dragging=true;
+    drag.active_mode=mode;
+    drag.active_axis=axis;
+    drag.drag_start_transform=henka_transform_identity();
+    drag.drag_start_transform.position=(henka_vec3){0.13f,-0.37f,1.52f};
+    drag.drag_start_transform.scale=(henka_vec3){-0.003f,0.117f,1.27f};
+    drag.drag_start_mouse_local=(henka_vec2){50,10};
+    drag.drag_center_screen=(henka_vec2){10,10};
+    drag.drag_axis_screen_direction=(henka_vec2){1,0};
+    drag.drag_axis_screen_length=40;
+    drag.drag_start_projection=40;
+    drag.gizmo_size=1;
+    henka_gizmo_snap_settings snap={0};
+    snap.enabled=true;
+    snap.move_snap_increment=0.25f;
+    snap.scale_snap_increment=0.3f;
+    snap.minimum_scale=0.01f;
+    henka_transform result;
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag,(henka_vec2){50,34},&snap,&result)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.position.x==0.13f && result.position.y==-0.37f && result.position.z==1.52f);
+    HENKA_TEST_ASSERT(result.scale.x==-0.003f && result.scale.y==0.117f && result.scale.z==1.27f);
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag,(henka_vec2){70,34},&snap,&result)==HENKA_SUCCESS);
+    if (mode==HENKA_GIZMO_MODE_MOVE)
+    {
+        HENKA_TEST_ASSERT(result.position.x!=0.13f || result.position.y!=-0.37f || result.position.z!=1.52f);
+    }
+    else
+    {
+        HENKA_TEST_ASSERT(result.scale.x<0 && (result.scale.x!=-0.003f ||
+            result.scale.y!=0.117f || result.scale.z!=1.27f));
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_snap_range();
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_X);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Y);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Z);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_X);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_Y);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_Z);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_UNIFORM);
     henka_action_context* actions;
     henka_action_request request;
     henka_action_result action_result;

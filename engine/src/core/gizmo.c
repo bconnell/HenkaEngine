@@ -257,47 +257,50 @@ const char* henka_gizmo_axis_to_string(henka_gizmo_axis axis)
     }
 }
 
-henka_result henka_gizmo_snap_move(float value, float increment, float* out_value)
+static henka_result henka_gizmo_snap_value(float value, float increment, float* out_value)
 {
     if (out_value == NULL || !isfinite(value) || !isfinite(increment) || increment <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    *out_value = floorf(value / increment + 0.5f) * increment;
+    /* Preserve half steps toward positive infinity without rounding an
+     * already aligned odd integer up when the float spacing reaches one. */
+    const double units = (double)value / (double)increment;
+    /* Keep the existing float quotient for ordinary decimal grid ties
+     * (0.25 / 0.1). Above this point float cannot resolve half steps. */
+    const double grid_units = fabs(units) < 1.0 / FLT_EPSILON ? (double)(float)units : units;
+    const double snapped = floor(grid_units + 0.5) * (double)increment;
+    if (!isfinite(snapped) || fabs(snapped) > FLT_MAX)
+    {
+        return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    *out_value = (float)snapped;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_gizmo_snap_move(float value, float increment, float* out_value)
+{
+    return henka_gizmo_snap_value(value, increment, out_value);
 }
 
 henka_result henka_gizmo_snap_rotate(float angle_radians, float increment, float* out_angle_radians)
 {
-    if (out_angle_radians == NULL || !isfinite(angle_radians) || !isfinite(increment) || increment <= 0.0f)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    *out_angle_radians = floorf(angle_radians / increment + 0.5f) * increment;
-    return HENKA_SUCCESS;
+    return henka_gizmo_snap_value(angle_radians, increment, out_angle_radians);
 }
 
 henka_result henka_gizmo_snap_scale(float value, float increment, float minimum_scale, float* out_value)
 {
-    if (out_value == NULL || !isfinite(value) || !isfinite(increment) || !isfinite(minimum_scale) ||
-        increment <= 0.0f || minimum_scale <= 0.0f)
+    if (!isfinite(value) || !isfinite(minimum_scale) || minimum_scale <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-
-    if (value < minimum_scale)
-    {
-        value = minimum_scale;
-    }
-
-    *out_value = floorf(value / increment + 0.5f) * increment;
-    if (*out_value < minimum_scale)
+    const henka_result result = henka_gizmo_snap_value(fmaxf(value, minimum_scale), increment, out_value);
+    if (result == HENKA_SUCCESS && *out_value < minimum_scale)
     {
         *out_value = minimum_scale;
     }
-    return HENKA_SUCCESS;
+    return result;
 }
 
 henka_result henka_gizmo_intersect_ray_plane(
@@ -1249,6 +1252,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
 
             drag_delta = henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local);
             delta = henka_gizmo_vec2_dot(drag_delta, drag->drag_axis_screen_direction);
+            /* Orthogonal travel leaves the constrained coordinate unchanged.
+             * Do not drag an off-grid origin onto the grid in that case. */
+            if (delta == 0.0f) break;
             delta *= drag->gizmo_size / drag->drag_axis_screen_length;
             transform.position = henka_vec3_add(drag->drag_start_transform.position, henka_vec3_scale(axis_direction, delta));
             if (snap_settings != NULL && snap_settings->enabled)
@@ -1374,6 +1380,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
             {
                 return HENKA_ERROR_INVALID_ARGUMENT;
             }
+            /* A unit factor must preserve small and mirrored axes even if
+             * their current values are below the interactive snap floor. */
+            if (scale_factor == 1.0f) break;
             if (scale_factor < 0.05f)
             {
                 scale_factor = 0.05f;
