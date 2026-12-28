@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <henka/dialogue.h>
 #include <henka/scene.h>
 #include <henka/scene_document.h>
 
@@ -452,6 +453,26 @@ henka_result sandbox3d_game_authoring_pause_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_resume_play(
     sandbox3d_game_authoring* authoring);
+/* Standalone startup-scene dialogue manifest bindings. Each loaded
+ * dialogue is independent of the authored file, scoped by stable document
+ * identity. The caller owns the array and its runtime instances. */
+typedef struct sandbox3d_game_dialogue_binding
+{
+    henka_scene_document_id document_id;
+    henka_dialogue* dialogue;
+    uint64_t delivered_revision;
+} sandbox3d_game_dialogue_binding;
+henka_result sandbox3d_game_authoring_load_dialogue_bindings(
+    const sandbox3d_game_authoring* authoring,
+    sandbox3d_game_dialogue_binding** out_bindings,size_t* out_count);
+void sandbox3d_game_authoring_destroy_dialogue_bindings(
+    sandbox3d_game_dialogue_binding* bindings,size_t count);
+
+/* The binding owns its delivery receipt across dialogue reentry. */
+henka_result sandbox3d_game_authoring_dispatch_dialogue(
+    sandbox3d_game_authoring* authoring,sandbox3d_game_dialogue_binding* binding,
+    henka_scene_document_id actor_id,const henka_dialogue_event* event);
+
 /* Query/dispatch only against the isolated active Play scene, never Edit. */
 henka_result sandbox3d_game_authoring_query_interaction(
     const sandbox3d_game_authoring* authoring, henka_ray ray,

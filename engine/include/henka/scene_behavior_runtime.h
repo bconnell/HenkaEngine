@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <henka/result.h>
+#include <henka/dialogue.h>
 #include <henka/scene_document.h>
 #include <henka/script_runtime.h>
 #include <henka/script_source.h>
@@ -51,6 +52,17 @@ henka_result henka_scene_behavior_runtime_dispatch_signal_for_entity(
     uint64_t source_entity,
     uint64_t other_entity,
     uint32_t event_type,
+    henka_script_behavior_batch_report* out_report);
+
+/* Claims the exact native dialogue event once via its caller-owned receipt.
+ * START claims without script execution; CHOICE/ENDED/CANCELLED dispatch
+ * OnDialogue only to the target's attached behaviors. The existing typed
+ * State store commits transactionally across the whole callback batch.
+ * Other host APIs/event emission are prohibited in this lifecycle. */
+henka_result henka_scene_behavior_runtime_dispatch_dialogue(
+    henka_scene_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    const henka_dialogue* dialogue,const henka_dialogue_event* event,
+    uint64_t* delivered_revision,uint64_t frame_index,
     henka_script_behavior_batch_report* out_report);
 
 /* Builds a replacement backend from the persisted behavior source and

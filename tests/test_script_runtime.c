@@ -89,13 +89,17 @@ static void test_lifecycle_schema(void)
     const henka_script_lifecycle_descriptor* event_descriptor = NULL;
     size_t count = 0U;
     assert(henka_script_lifecycle_schema_get(&descriptors, &count) == HENKA_SUCCESS);
-    assert(descriptors != NULL && count == 14U);
+    assert(descriptors != NULL && count == 15U);
     assert(henka_script_lifecycle_schema_find(
                HENKA_SCRIPT_LIFECYCLE_EVENT, &event_descriptor) == HENKA_SUCCESS);
     assert(event_descriptor != NULL && strcmp(event_descriptor->name, "OnEvent") == 0);
     assert(event_descriptor->parameter_count == 2U);
     assert(event_descriptor->parameters[0] == HENKA_SCRIPT_API_VALUE_EVENT_ID);
     assert(event_descriptor->parameters[1] == HENKA_SCRIPT_API_VALUE_ENTITY);
+    assert(henka_script_lifecycle_schema_find(HENKA_SCRIPT_LIFECYCLE_DIALOGUE,&event_descriptor)==HENKA_SUCCESS);
+    assert(strcmp(event_descriptor->name,"OnDialogue")==0 && event_descriptor->parameter_count==1U &&
+        event_descriptor->parameters[0]==HENKA_SCRIPT_API_VALUE_DIALOGUE_EVENT);
+
     assert(henka_script_lifecycle_schema_find(
                HENKA_SCRIPT_LIFECYCLE_COLLISION_ENTER, &event_descriptor) == HENKA_SUCCESS);
     assert(event_descriptor != NULL &&

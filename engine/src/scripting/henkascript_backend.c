@@ -92,7 +92,7 @@ henka_script_behavior_callback_result henka_hks_behavior_backend_callback(
     }
     if (context == NULL || backend == NULL || backend->program == NULL ||
         out_instructions_used == NULL ||
-        context->event > HENKA_SCRIPT_LIFECYCLE_DESTROY)
+        context->event > HENKA_SCRIPT_LIFECYCLE_DIALOGUE)
     {
         return HENKA_SCRIPT_CALLBACK_FAILED;
     }
@@ -101,6 +101,11 @@ henka_script_behavior_callback_result henka_hks_behavior_backend_callback(
     {
         return HENKA_SCRIPT_CALLBACK_COMPLETED;
     }
+    /* HKS currently has no runtime string/record values for the exact
+     * dialogue ID payload. An explicitly authored handler must fail closed;
+     * existing scripts without OnDialogue retain a deterministic no-op. */
+    if (context->event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE)
+        return HENKA_SCRIPT_CALLBACK_FAILED;
     execution_context = (henka_hks_execution_context){
         context->host,
         context->entity_id,

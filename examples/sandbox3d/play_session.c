@@ -1175,6 +1175,34 @@ henka_result sandbox3d_play_session_interact(
     return result;
 }
 
+henka_result sandbox3d_play_session_dispatch_dialogue(
+    sandbox3d_play_session* session,henka_scene_document_id target_id,
+    henka_scene_document_id actor_id,const henka_dialogue* dialogue,
+    const henka_dialogue_event* event,uint64_t* delivered_revision)
+{
+    if (!session || session->state!=SANDBOX3D_PLAY_SESSION_RUNNING || !session->behavior_runtime ||
+        !dialogue || !event || !delivered_revision) return HENKA_ERROR_INVALID_STATE;
+    const size_t target=sandbox3d_play_session_find_snapshot(session,target_id);
+    const size_t actor=sandbox3d_play_session_find_snapshot(session,actor_id);
+    henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
+    if (target==SIZE_MAX || !henka_scene_is_entity_valid(scene,session->snapshots[target].entity) ||
+        (actor_id!=HENKA_INVALID_SCENE_DOCUMENT_ID &&
+         (actor==SIZE_MAX || !henka_scene_is_entity_valid(scene,session->snapshots[actor].entity))))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint64_t previous=*delivered_revision;
+    henka_script_behavior_batch_report report;
+    const henka_result result=henka_scene_behavior_runtime_dispatch_dialogue(session->behavior_runtime,
+        target_id,actor_id,dialogue,event,delivered_revision,session->frame_index,&report);
+    if (result!=HENKA_SUCCESS && *delivered_revision!=previous)
+    {
+        /* Never retry a claimed choice after a partially executed backend
+         * callback. The State batch was discarded by its transaction. */
+        session->state=SANDBOX3D_PLAY_SESSION_PAUSED_ERROR;
+        session->last_error=result;
+    }
+    return result;
+}
+
 henka_result sandbox3d_play_session_set_character_controller(
     sandbox3d_play_session* session,
     const sandbox3d_play_character_controller_config* config)

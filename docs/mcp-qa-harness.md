@@ -37,7 +37,10 @@ integers, and string request IDs are preserved as JSON string values. Semantic
 names and property keys use their advertised literal spellings. Partial pipe
 frames remain buffered without blocking the render thread; coalesced frames
 are processed in order, and an oversized or NUL-containing frame is rejected
-as a unit through its newline.
+as a unit through its newline. Live scene observation measures and grows its
+response from the actual state instead of silently dropping a frame when the
+small compact-reply buffer cannot hold every object. An allocation or
+serialization failure reports an explicit error rather than partial scene JSON.
 
 ```mermaid
 flowchart LR
@@ -164,7 +167,10 @@ from MCP; scene save and reload are exercised through their own product paths.
 ## Security and ownership boundaries
 
 - The adapter is local-first and has no network listener.
-- Request and response sizes are bounded.
+- Requests remain bounded at 8 KiB. Compact replies use a fixed small buffer;
+  complete live observations use checked, measured allocations. Allocation and
+  serialization failures return an explicit error, not truncated state. The
+  adapter does not promise unbounded transport or memory availability.
 - Product state, entity handles, persistent IDs, and mutations remain owned by
   Henka systems.
 - MCP clients cannot invoke arbitrary shell commands, read arbitrary files, or

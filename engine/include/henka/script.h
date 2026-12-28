@@ -46,7 +46,9 @@ typedef enum henka_script_api_value_type
     HENKA_SCRIPT_API_VALUE_ACTION_ID,
     HENKA_SCRIPT_API_VALUE_EVENT_ID,
     HENKA_SCRIPT_API_VALUE_STATE_KEY,
-    HENKA_SCRIPT_API_VALUE_RESULT
+    HENKA_SCRIPT_API_VALUE_RESULT,
+    /* Lifecycle-only immutable dialogue record, not a host API argument. */
+    HENKA_SCRIPT_API_VALUE_DIALOGUE_EVENT
 } henka_script_api_value_type;
 
 typedef struct henka_script_api_value

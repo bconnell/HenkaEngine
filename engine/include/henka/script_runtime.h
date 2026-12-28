@@ -7,6 +7,7 @@
 
 #include <henka/result.h>
 #include <henka/script.h>
+#include <henka/dialogue.h>
 
 #define HENKA_SCRIPT_RUNTIME_MAX_BEHAVIORS 128U
 #define HENKA_SCRIPT_DEFAULT_BEHAVIOR_INSTRUCTION_BUDGET 1024U
@@ -33,15 +34,16 @@ typedef enum henka_script_lifecycle_event
     HENKA_SCRIPT_LIFECYCLE_TRIGGER_ENTER,
     HENKA_SCRIPT_LIFECYCLE_TRIGGER_STAY,
     HENKA_SCRIPT_LIFECYCLE_TRIGGER_EXIT,
-    HENKA_SCRIPT_LIFECYCLE_DESTROY
+    HENKA_SCRIPT_LIFECYCLE_DESTROY,
+    HENKA_SCRIPT_LIFECYCLE_DIALOGUE
 } henka_script_lifecycle_event;
 
 /* Includes the published EVENT slot so backend callback storage can index by
  * the enum directly without a second ordered lifecycle table. */
 #define HENKA_SCRIPT_LIFECYCLE_SLOT_COUNT \
-    (HENKA_SCRIPT_LIFECYCLE_DESTROY + 1U)
+    (HENKA_SCRIPT_LIFECYCLE_DIALOGUE + 1U)
 
-#define HENKA_SCRIPT_LIFECYCLE_SCHEMA_VERSION UINT32_C(1)
+#define HENKA_SCRIPT_LIFECYCLE_SCHEMA_VERSION UINT32_C(2)
 #define HENKA_SCRIPT_LIFECYCLE_MAX_PARAMETERS 2U
 
 /* The immutable lifecycle registry is the language-neutral source of truth
@@ -99,6 +101,8 @@ typedef struct henka_script_behavior_context
     uint64_t event_source_entity;
     uint64_t event_other_entity;
     uint32_t event_type;
+    /* Borrowed only during the exact dialogue lifecycle callback. */
+    const henka_dialogue_event* dialogue_event;
 } henka_script_behavior_context;
 
 /* The callback, user_data, and host are borrowed. The owner must keep them

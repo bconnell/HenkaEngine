@@ -78,6 +78,12 @@ typedef struct henka_dialogue_view
  * existing live output. An ended/cancelled instance can be reused. */
 henka_result henka_dialogue_create(const henka_dialogue_graph* graph, henka_dialogue** out_dialogue);
 void henka_dialogue_destroy(henka_dialogue* dialogue);
+/* A caller-owned consumer receipt starts at zero for this instance.
+ * Claim only the exact latest unmodified event, in adjacent revision order.
+ * A successful claim advances the receipt once, even if a downstream
+ * consequence fails; rejected claims leave it unchanged. */
+henka_result henka_dialogue_claim_event(const henka_dialogue* dialogue,
+    const henka_dialogue_event* event,uint64_t* delivered_revision);
 
 /* All transitions are allocation-free and produce one value event only on
  * success. An inactive view has no node, but retains state and revision.

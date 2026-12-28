@@ -9346,9 +9346,14 @@ static henka_result henka_opengl_renderer_draw_ui_resources(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (ui_context->draw_quad_count == 0U &&
-        ui_context->draw_line_count == 0U &&
-        ui_context->draw_triangle_count == 0U)
+    /* Visibility changes retire the previous frame, not the context. A
+     * freshly authored hidden-only overlay is intentional (e.g. F4 hints).
+     * Both main and detached surfaces share this validation; detached
+     * presentation still clears/swaps the window, without stale UI. */
+    if (!ui_context->draw_list_visibility_current ||
+        (ui_context->draw_quad_count == 0U &&
+         ui_context->draw_line_count == 0U &&
+         ui_context->draw_triangle_count == 0U))
     {
         return HENKA_SUCCESS;
     }

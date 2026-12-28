@@ -14,6 +14,7 @@ struct henka_dialogue
     size_t current;
     henka_dialogue_state state;
     uint64_t revision;
+    henka_dialogue_event latest_event;
 };
 
 typedef struct henka_dialogue_reverse_edge
@@ -288,6 +289,7 @@ henka_result henka_dialogue_start(henka_dialogue* dialogue,henka_dialogue_event*
     ++dialogue->revision;
     *out_event=(henka_dialogue_event){HENKA_DIALOGUE_EVENT_STARTED,dialogue->graph_id,
         dialogue->revision,0U,0U,dialogue->nodes[dialogue->current].id};
+    dialogue->latest_event=*out_event;
     return HENKA_SUCCESS;
 }
 
@@ -312,6 +314,7 @@ henka_result henka_dialogue_choose(henka_dialogue* dialogue,uint64_t expected_re
     dialogue->state=choice->target_node?HENKA_DIALOGUE_ACTIVE:HENKA_DIALOGUE_ENDED;
     *out_event=(henka_dialogue_event){choice->target_node?HENKA_DIALOGUE_EVENT_CHOICE:HENKA_DIALOGUE_EVENT_ENDED,
         dialogue->graph_id,dialogue->revision,node->id,choice_id,choice->target_node};
+    dialogue->latest_event=*out_event;
     return HENKA_SUCCESS;
 }
 
@@ -329,5 +332,20 @@ henka_result henka_dialogue_cancel(henka_dialogue* dialogue,uint64_t expected_re
     dialogue->state=HENKA_DIALOGUE_CANCELLED;
     *out_event=(henka_dialogue_event){HENKA_DIALOGUE_EVENT_CANCELLED,dialogue->graph_id,
         dialogue->revision,from,0U,0U};
+    dialogue->latest_event=*out_event;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_dialogue_claim_event(const henka_dialogue* dialogue,
+    const henka_dialogue_event* event,uint64_t* delivered_revision)
+{
+    if (!dialogue || !event || !delivered_revision) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_dialogue_event* latest=&dialogue->latest_event;
+    if (*delivered_revision==UINT64_MAX || event->revision!=*delivered_revision+1U ||
+        event->kind==HENKA_DIALOGUE_EVENT_NONE || event->kind!=latest->kind ||
+        event->graph_id!=latest->graph_id || event->revision!=latest->revision ||
+        event->from_node!=latest->from_node || event->choice_id!=latest->choice_id ||
+        event->to_node!=latest->to_node) return HENKA_ERROR_INVALID_STATE;
+    *delivered_revision=event->revision;
     return HENKA_SUCCESS;
 }

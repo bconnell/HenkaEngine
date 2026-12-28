@@ -5,6 +5,8 @@
 
 #include <henka/memory.h>
 #include <henka/script_asset.h>
+#include "script_host_internal.h"
+#include "script_runtime_internal.h"
 
 struct henka_scene_behavior_runtime
 {
@@ -263,6 +265,32 @@ henka_result henka_scene_behavior_runtime_dispatch_signal_for_entity(
         other_entity,
         event_type,
         out_report);
+}
+
+henka_result henka_scene_behavior_runtime_dispatch_dialogue(
+    henka_scene_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    const henka_dialogue* dialogue,const henka_dialogue_event* event,
+    uint64_t* delivered_revision,uint64_t frame_index,
+    henka_script_behavior_batch_report* out_report)
+{
+    if (out_report) *out_report=(henka_script_behavior_batch_report){
+        HENKA_SCRIPT_LIFECYCLE_DIALOGUE,0U,0U,0U,0U,HENKA_SUCCESS};
+    if (!runtime || !runtime->behavior_runtime || !runtime->host || !target_id ||
+        !dialogue || !event || !delivered_revision) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=henka_dialogue_claim_event(dialogue,event,delivered_revision);
+    if (result==HENKA_SUCCESS && event->kind!=HENKA_DIALOGUE_EVENT_STARTED)
+    {
+        result=henka_script_host_begin_dialogue_state(runtime->host);
+        if (result==HENKA_SUCCESS)
+        {
+            result=henka_script_behavior_runtime_dispatch_dialogue_for_entity(
+                runtime->behavior_runtime,target_id,actor_id,event,frame_index,out_report);
+            const henka_result commit=henka_script_host_end_dialogue_state(runtime->host,result==HENKA_SUCCESS);
+            if (result==HENKA_SUCCESS) result=commit;
+        }
+    }
+    if (out_report) out_report->first_error=result;
+    return result;
 }
 
 henka_result henka_scene_behavior_runtime_reload_behavior_with_diagnostic(

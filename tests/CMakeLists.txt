@@ -451,6 +451,13 @@ add_test(
     COMMAND henka_sandbox3d_script_editor_tests
 )
 
+if(HENKA_ENABLE_LUA)
+    add_executable(henka_dialogue_script_bridge_tests test_dialogue_script_bridge.c)
+    target_link_libraries(henka_dialogue_script_bridge_tests PRIVATE henka_runtime)
+    henka_enable_project_warnings(henka_dialogue_script_bridge_tests)
+    add_test(NAME henka_dialogue_script_bridge_tests COMMAND henka_dialogue_script_bridge_tests)
+endif()
+
 add_executable(henka_scene_behavior_runtime_tests
     test_scene_behavior_runtime.c
 )
@@ -539,6 +546,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
+    ../examples/sandbox3d/editor_font_bootstrap.c
     test_sandbox3d_project_player.c)
 target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE henka)
 henka_enable_project_warnings(henka_sandbox3d_project_player_tests)
@@ -1393,6 +1401,20 @@ endif()
 henka_enable_project_warnings(henka_local_shadow_filter_tests)
 add_test(NAME henka_local_shadow_filter_tests
     COMMAND henka_local_shadow_filter_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
+
+# Verify real retained UI pixels on visibility transitions, including the
+# intentional hidden-overlay contract used by the editor viewport.
+add_executable(henka_ui_presentation_visibility_tests test_ui_presentation_visibility.c)
+target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE henka)
+target_include_directories(henka_ui_presentation_visibility_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_ui_presentation_visibility_tests)
+add_test(NAME henka_ui_presentation_visibility_tests COMMAND henka_ui_presentation_visibility_tests)
+set_tests_properties(henka_ui_presentation_visibility_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 add_executable(henka_renderer_texture_format_tests
     test_renderer_texture_formats.c

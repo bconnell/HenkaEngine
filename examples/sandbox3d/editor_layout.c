@@ -1240,6 +1240,54 @@ henka_result sandbox3d_editor_layout_modeling_toolbar_compute(
         summary_bottom - y + (compact_toolbar ? 8.0f : 6.0f));
     layout.bounds.height = toolbar_height;
 
+    /* A compact expanded toolbar used to overflow the Scene View and even
+     * the framebuffer on short/high-DPI workspaces. When the combined
+     * tools + settings view cannot fit, make the existing Options disclosure
+     * a settings page. Keep the same authoritative option controls and
+     * descriptor indices; closing Options immediately restores primary tools. */
+    if (compact_toolbar && layout.options_expanded &&
+        layout.bounds.y + layout.bounds.height > scene_frame.y + scene_frame.height)
+    {
+        const float gap = 4.0f;
+        const float button_width = (width - gap) * 0.5f;
+        const float settings_y = layout.options_toggle.y + layout.options_toggle.height + gap;
+        const float shift = layout.orientation_label.y < layout.orientation.y
+            ? layout.orientation_label.y - settings_y
+            : layout.orientation.y - settings_y;
+
+        layout.options_only = true;
+        layout.selection_mode = (henka_ui_rect){0};
+        layout.orientation_label.y -= shift;
+        layout.orientation.y -= shift;
+        layout.pivot_label.y -= shift;
+        layout.pivot.y -= shift;
+        tool_y -= shift;
+        memset(layout.tool_buttons, 0, sizeof(layout.tool_buttons));
+        /* Snap and X-Ray retain their canonical action indices 4 and 5. */
+        layout.tool_buttons[4] = (henka_ui_rect){
+            layout.bounds.x, tool_y, button_width, 28.0f};
+        layout.tool_buttons[5] = (henka_ui_rect){
+            layout.bounds.x + button_width + gap, tool_y, button_width, 28.0f};
+        layout.tool_count = 2U;
+        layout.tool_columns = 2U;
+        layout.tool_rows = 1U;
+        layout.state_summary.y = tool_y + 28.0f + 8.0f;
+        layout.bounds.height = layout.state_summary.y + layout.state_summary.height + 8.0f - y;
+        if (layout.bounds.y + layout.bounds.height > scene_frame.y + scene_frame.height)
+        {
+            /* The scene is too small even for the isolated settings page.
+             * Retain the canonical collapsed controls if those fit, so a
+             * resize cannot strand the user in an invisible Options state.
+             * This is a single bounded recursion with expansion disabled. */
+            result = sandbox3d_editor_layout_modeling_toolbar_compute(
+                ui_context, scene_frame, app_scale_percent, authoring_available, false, &layout);
+            if (result != HENKA_SUCCESS ||
+                layout.bounds.y + layout.bounds.height > scene_frame.y + scene_frame.height)
+                return HENKA_ERROR_LIMIT;
+            layout.options_unavailable = true;
+        }
+    }
+
     *out_layout = layout;
     return HENKA_SUCCESS;
 }

@@ -1285,7 +1285,7 @@ static henka_settings_line_result henka_settings_file_reader_read_line(
     }
 }
 
-henka_result henka_settings_load_file(henka_settings* settings, const char* path)
+static henka_result henka_settings_load_file_internal(henka_settings* settings, const char* path,bool reject_duplicate)
 {
     FILE* file;
     henka_settings_file_reader reader;
@@ -1407,7 +1407,12 @@ henka_result henka_settings_load_file(henka_settings* settings, const char* path
             return HENKA_ERROR_OUT_OF_MEMORY;
         }
 
-        result = henka_settings_set_string(loaded, key, value);
+        if (reject_duplicate && henka_settings_has_key(loaded,key))
+        {
+            HENKA_LOG_WARN("Rejecting duplicate settings key at line %u in %s",line_number,path);
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        else result = henka_settings_set_string(loaded, key, value);
         henka_free(key);
         henka_free(value);
 
@@ -1444,6 +1449,16 @@ henka_result henka_settings_load_file(henka_settings* settings, const char* path
     henka_settings_move_assign(settings, loaded);
     henka_settings_destroy(loaded);
     return HENKA_SUCCESS;
+}
+
+henka_result henka_settings_load_file(henka_settings* settings,const char* path)
+{
+    return henka_settings_load_file_internal(settings,path,false);
+}
+
+henka_result henka_settings_load_file_unique(henka_settings* settings,const char* path)
+{
+    return henka_settings_load_file_internal(settings,path,true);
 }
 
 static henka_result henka_settings_save_file_internal(const henka_settings* settings,const char* path,bool replace)

@@ -30,7 +30,10 @@ bool henka_ui_dialogue_captures_input(const henka_dialogue* dialogue);
 
 void henka_ui_dialogue_reset(henka_ui_dialogue* widget, henka_ui_context* context);
 
-/* Render a measured, paged dialogue inside logical bounds. Back/More are
+/* Render a measured, paged dialogue inside maximum safe logical bounds.
+ * The current page uses its natural height, anchored to the lower edge.
+ * Width and available page capacity remain stable within the supplied bounds.
+ * Back/More are
  * presentation-only; Cancel/Escape explicitly cancel the runtime dialogue.
  * Each successful choice or cancel returns exactly one runtime event.
  * No transition is made on a render/layout failure or a stale press/release.

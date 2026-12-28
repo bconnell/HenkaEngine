@@ -65,9 +65,10 @@ The game host must consult its capture predicate before dispatching underlying
 gameplay and present it as an exclusive navigation scope, including when layout
 fails.
 
-Launching conversation from an authored interaction, editor asset authoring,
-game-host input routing, subtitle/audio integration, save/reopen of campaign
-consequences, and level transitions remain separate integration gates. This
+The [standalone project dialogue bindings](dialogue-project-play.md) provide
+authored interaction launch and game-host input routing. Editor asset authoring,
+subtitle/audio integration, save/reopen of campaign consequences, and level
+transitions remain separate integration gates. This
 foundation is not a finished dialogue authoring editor or gameplay chapter.
 
 ## Validation

@@ -1031,6 +1031,42 @@ void henka_lua_behavior_backend_destroy(henka_lua_behavior_backend* backend)
     }
 }
 
+/* Construct all strings/table entries inside a protected Lua call, since
+ * the bounded Lua allocator can reject even a short ID string. */
+static void henka_lua_dialogue_id_field(lua_State* state,const char* field,uint64_t id)
+{
+    char text[21];
+    const int length=snprintf(text,sizeof(text),"%llu",(unsigned long long)id);
+    if (length<=0 || (size_t)length>=sizeof(text))
+    {
+        (void)luaL_error(state,"Invalid native dialogue identity");
+        return;
+    }
+    lua_pushlstring(state,text,(size_t)length);
+    lua_setfield(state,-2,field);
+}
+
+static int henka_lua_dialogue_protected_call(lua_State* state)
+{
+    const henka_script_behavior_context* context=lua_touserdata(state,1);
+    const int callable=(int)lua_tointeger(state,2);
+    if (!context || !context->dialogue_event) return luaL_error(state,"Missing native dialogue event");
+    const henka_dialogue_event* event=context->dialogue_event;
+    lua_rawgeti(state,LUA_REGISTRYINDEX,callable);
+    lua_createtable(state,0,8);
+    lua_pushinteger(state,(lua_Integer)event->kind);
+    lua_setfield(state,-2,"kind");
+    henka_lua_dialogue_id_field(state,"target_id",context->entity_id);
+    henka_lua_dialogue_id_field(state,"actor_id",context->event_source_entity);
+    henka_lua_dialogue_id_field(state,"graph_id",event->graph_id);
+    henka_lua_dialogue_id_field(state,"revision",event->revision);
+    henka_lua_dialogue_id_field(state,"from_node",event->from_node);
+    henka_lua_dialogue_id_field(state,"choice_id",event->choice_id);
+    henka_lua_dialogue_id_field(state,"to_node",event->to_node);
+    lua_call(state,1,0);
+    return 0;
+}
+
 henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     const henka_script_behavior_context* context,
     void* user_data,
@@ -1047,7 +1083,8 @@ henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     if (context == NULL || backend == NULL || backend->state == NULL ||
         out_instructions_used == NULL ||
         context->language != HENKA_SCRIPT_LANGUAGE_LUA ||
-        context->event > HENKA_SCRIPT_LIFECYCLE_DESTROY ||
+        context->event > HENKA_SCRIPT_LIFECYCLE_DIALOGUE ||
+        (context->event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE && !context->dialogue_event) ||
         backend->dispatching)
     {
         return HENKA_SCRIPT_CALLBACK_FAILED;
@@ -1064,23 +1101,34 @@ henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     backend->instructions_used = 0U;
     backend->budget_exhausted = false;
     lua_sethook(backend->state, henka_lua_budget_hook, LUA_MASKCOUNT, 1);
-    lua_rawgeti(backend->state, LUA_REGISTRYINDEX, callable);
-    if (context->event == HENKA_SCRIPT_LIFECYCLE_EVENT)
+    if (context->event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE)
     {
-        lua_pushinteger(backend->state, (lua_Integer)context->event_id);
-        lua_pushinteger(backend->state, (lua_Integer)context->event_source_entity);
+        if (!lua_checkstack(backend->state,3)) status=LUA_ERRMEM;
+        else
+        {
+            lua_pushcfunction(backend->state,henka_lua_dialogue_protected_call);
+            lua_pushlightuserdata(backend->state,(void*)context);
+            lua_pushinteger(backend->state,(lua_Integer)callable);
+            status=lua_pcall(backend->state,2,0,0);
+        }
     }
-    else if (henka_lua_event_has_arguments(context->event))
+    else
     {
-        lua_pushinteger(backend->state, (lua_Integer)context->event_other_entity);
-        lua_pushinteger(backend->state, (lua_Integer)context->event_type);
+        lua_rawgeti(backend->state, LUA_REGISTRYINDEX, callable);
+        if (context->event == HENKA_SCRIPT_LIFECYCLE_EVENT)
+        {
+            lua_pushinteger(backend->state, (lua_Integer)context->event_id);
+            lua_pushinteger(backend->state, (lua_Integer)context->event_source_entity);
+        }
+        else if (henka_lua_event_has_arguments(context->event))
+        {
+            lua_pushinteger(backend->state, (lua_Integer)context->event_other_entity);
+            lua_pushinteger(backend->state, (lua_Integer)context->event_type);
+        }
+        status = lua_pcall(backend->state,
+            context->event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
+                henka_lua_event_has_arguments(context->event) ? 2 : 0,0,0);
     }
-    status = lua_pcall(
-        backend->state,
-        context->event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
-            henka_lua_event_has_arguments(context->event) ? 2 : 0,
-        0,
-        0);
     lua_sethook(backend->state, NULL, 0, 0);
     backend->active_host = NULL;
     backend->dispatching = false;

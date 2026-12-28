@@ -293,6 +293,90 @@ static void test_measured_font(void)
     henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
 }
 
+static const henka_dialogue_choice compact_choices[]={{1U,"Continue",0U},{2U,"Leave",0U}};
+static const henka_dialogue_node compact_short_node[]={
+        {1U,"Cashier","Welcome. How can I help?",compact_choices,2U}};
+static const henka_dialogue_node compact_long_node[]={
+        {1U,"Guide","One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen\nEleven\nTwelve\nThirteen\nFourteen\nFifteen\nSixteen\nSeventeen\nEighteen\nNineteen\nTwenty\nTwenty-one\nTwenty-two\nTwenty-three\nTwenty-four\nTwenty-five\nTwenty-six\nTwenty-seven\nTwenty-eight\nTwenty-nine\nThirty",compact_choices,2U}};
+static const henka_dialogue_graph compact_graphs[]={{10U,1U,compact_short_node,1U},{11U,1U,compact_long_node,1U}};
+
+static void test_content_aware_dialogue_height(void)
+{
+    henka_ui_font_resource* font=NULL;
+    henka_ui_font_raster_profile* profile=NULL;
+    make_font(&font,&profile);
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        float physical_scale=(float)scale/100.0f;
+        const henka_ui_rect safe={160.0f/physical_scale,60.0f/physical_scale,
+            960.0f/physical_scale,600.0f/physical_scale};
+        for(size_t g=0U;g<2U;++g)
+        {
+            henka_ui_context* ui=NULL;
+            henka_dialogue* dialogue=NULL;
+            henka_dialogue_event event;
+            henka_ui_dialogue widget={0};
+            henka_ui_frame_desc f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+            assert(henka_ui_create(&ui)==HENKA_SUCCESS);henka_ui_set_visible(ui,true);
+            assert(henka_ui_context_set_font_profile(ui,profile,scale)==HENKA_SUCCESS);
+            assert(henka_dialogue_create(&compact_graphs[g],&dialogue)==HENKA_SUCCESS);
+            assert(henka_dialogue_start(dialogue,&event)==HENKA_SUCCESS);
+            draw(ui,&widget,dialogue,safe,f,false);
+            henka_ui_rect panel=ui->draw_quads[0].bounds;
+            printf("Dialogue %u%% %s: panel %.1fx%.1f at %.1f,%.1f; framebuffer occupancy %.1f%%\n",
+                (unsigned int)scale,g==0U?"short":"long",panel.width*physical_scale,panel.height*physical_scale,
+                panel.x*physical_scale,panel.y*physical_scale,
+                100.0f*panel.width*panel.height*physical_scale*physical_scale/(1280.0f*720.0f));
+            fflush(stdout);
+            assert(panel.x==safe.x && panel.width==safe.width);
+            assert(fabsf((panel.y+panel.height)-(safe.y+safe.height))<0.01f);
+            if(g==0U)
+            {
+                assert(panel.height<safe.height*0.8f && panel.y>safe.y);
+                assert(ui->navigation_id_count==3U);
+                const henka_vec2 pointer=first_choice_center(ui,safe);
+                f.mouse_position=(henka_vec2){pointer.x*physical_scale,pointer.y*physical_scale};
+                f.mouse_left_down=true;f.mouse_left_pressed=true;
+                assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+                f.mouse_left_down=false;f.mouse_left_pressed=false;f.mouse_left_released=true;
+                assert(draw(ui,&widget,dialogue,safe,f,false).choice_id==1U);
+            }
+            else
+            {
+                assert(panel.height<=safe.height && panel.height>safe.height*0.8f);
+                assert(ui->navigation_id_count==2U && strstr(ui->navigation_ids[0],":more:"));
+                /* All authored choices remain available in order after paging. */
+                bool seen_first=false,seen_second=false;
+                size_t previous=SIZE_MAX;
+                for(size_t page=0U;page<32U;++page)
+                {
+                    f=frame();f.framebuffer_width=1280;f.framebuffer_height=720;
+                    draw(ui,&widget,dialogue,safe,f,false);
+                    assert(widget.first_item!=previous);previous=widget.first_item;
+                    size_t count=ui->navigation_id_count;
+                    bool more=false;
+                    for(size_t i=0U;i<count;++i)
+                    {
+                        if(strstr(ui->navigation_ids[i],":more:"))more=true;
+                        if(strstr(ui->navigation_ids[i],":choice:1"))seen_first=true;
+                        if(strstr(ui->navigation_ids[i],":choice:2")){assert(seen_first);seen_second=true;}
+                    }
+                    if(!more)break;
+                    f.mouse_position=(henka_vec2){(safe.x+safe.width*0.5f)*physical_scale,
+                        (safe.y+safe.height-26.0f)*physical_scale};
+                    f.mouse_left_down=true;f.mouse_left_pressed=true;
+                    assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+                    f.mouse_left_down=false;f.mouse_left_pressed=false;f.mouse_left_released=true;
+                    assert(draw(ui,&widget,dialogue,safe,f,false).kind==HENKA_DIALOGUE_EVENT_NONE);
+                }
+                assert(seen_first && seen_second && henka_ui_dialogue_captures_input(dialogue));
+            }
+            henka_ui_dialogue_reset(&widget,ui);henka_ui_destroy(ui);henka_dialogue_destroy(dialogue);
+        }
+    }
+    henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+}
+
 typedef struct visual_fixture
 {
     henka_ui_context* ui;
@@ -371,6 +455,76 @@ static void visual_capture(const char* output)
     }
 }
 
+typedef struct compact_visual_fixture
+{
+    henka_ui_context* ui;
+    henka_dialogue* dialogue;
+    henka_ui_dialogue widget;
+    uint16_t scale;
+    unsigned int frames;
+    const char* output;
+    const char* variant;
+} compact_visual_fixture;
+
+static void compact_visual_update(henka_engine* engine,double delta,void* user_data)
+{
+    compact_visual_fixture* v=user_data;
+    const float scale=(float)v->scale/100.0f;
+    const henka_ui_rect safe={160.0f/scale,60.0f/scale,960.0f/scale,600.0f/scale};
+    henka_ui_frame_desc input=frame();
+    char target[512];
+    (void)delta;
+    input.framebuffer_width=1280;input.framebuffer_height=720;
+    assert(henka_ui_dialogue_captures_input(v->dialogue));
+    assert(draw(v->ui,&v->widget,v->dialogue,safe,input,v->frames>0U).kind==
+        (v->frames==0U?HENKA_DIALOGUE_EVENT_NONE:HENKA_DIALOGUE_EVENT_CANCELLED));
+    if(v->frames==0U)
+    {
+        assert(snprintf(target,sizeof(target),"%s/compact-%u-%s.bmp",v->output,
+            (unsigned int)v->scale,v->variant)>0);
+        assert(henka_engine_request_frame_capture(engine,target)==HENKA_SUCCESS);
+    }
+    else henka_engine_request_exit(engine);
+    ++v->frames;
+}
+
+static void compact_visual_capture(const char* output)
+{
+    for(uint16_t scale=100U;scale<=200U;scale+=100U)
+    {
+        for(size_t variant=0U;variant<2U;++variant)
+        {
+            henka_ui_font_resource* font=NULL;
+            henka_ui_font_raster_profile* profile=NULL;
+            make_font(&font,&profile);
+            compact_visual_fixture v={0};v.scale=scale;v.output=output;
+            v.variant=variant==0U?"short":"long";
+            henka_engine* engine=NULL;
+            henka_engine_config config={0};
+            henka_dialogue_event event;
+            henka_engine_ui_font_resource_update* update=NULL;
+            config.application_name="Native compact dialogue acceptance";
+            config.window_width=1280;config.window_height=720;
+            config.window_start_hidden=true;config.enable_vsync=false;
+            config.asset_base_path=".";config.user_data_base_path=output;
+            config.on_update=compact_visual_update;config.user_data=&v;
+            assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+            assert(henka_ui_create(&v.ui)==HENKA_SUCCESS);henka_ui_set_visible(v.ui,true);
+            assert(henka_engine_set_ui_context(engine,v.ui)==HENKA_SUCCESS);
+            const henka_ui_font_context_scale_binding binding={v.ui,profile};
+            assert(henka_engine_ui_font_resource_update_prepare(engine,&binding,1U,scale,&update)==HENKA_SUCCESS);
+            henka_engine_ui_font_resource_update_publish(engine,update);
+            assert(henka_dialogue_create(&compact_graphs[variant],&v.dialogue)==HENKA_SUCCESS);
+            assert(henka_dialogue_start(v.dialogue,&event)==HENKA_SUCCESS);
+            assert(henka_engine_run(engine)==HENKA_SUCCESS && v.frames==2U);
+            assert(henka_engine_set_ui_context(engine,NULL)==HENKA_SUCCESS);
+            henka_ui_dialogue_reset(&v.widget,v.ui);henka_ui_destroy(v.ui);henka_dialogue_destroy(v.dialogue);
+            henka_ui_font_raster_profile_destroy(profile);henka_ui_font_resource_destroy(font);
+            henka_engine_destroy(engine);
+        }
+    }
+}
+
 int main(int argc,char** argv)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -379,7 +533,12 @@ int main(int argc,char** argv)
     test_simultaneous_activation();
     test_allocation_failure();
     test_measured_font();
-    if(argc==3 && strcmp(argv[1],"--visual")==0) visual_capture(argv[2]);
+    test_content_aware_dialogue_height();
+    if(argc==3 && strcmp(argv[1],"--visual")==0)
+    {
+        visual_capture(argv[2]);
+        compact_visual_capture(argv[2]);
+    }
     else assert(argc==1);
     assert(henka_memory_get_allocation_count()==baseline);
     puts("native dialogue widget tests passed");

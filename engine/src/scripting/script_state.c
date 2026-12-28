@@ -3,6 +3,7 @@
 #endif
 
 #include <henka/script_state.h>
+#include "script_state_internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -127,6 +128,15 @@ henka_result henka_script_state_store_clone(
     }
     memcpy(clone, source, sizeof(*clone));
     *out_store = clone;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_script_state_store_commit_candidate(
+    henka_script_state_store* destination,const henka_script_state_store* candidate)
+{
+    if (!destination || !candidate || destination==candidate ||
+        candidate->count>HENKA_SCRIPT_STATE_MAX_VALUES) return HENKA_ERROR_INVALID_ARGUMENT;
+    memcpy(destination,candidate,sizeof(*destination));
     return HENKA_SUCCESS;
 }
 

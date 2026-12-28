@@ -1903,6 +1903,46 @@ static void henka_test_modeling_toolbar_clears_reflowed_scene_header(void)
     HENKA_TEST_ASSERT(toolbar.bounds.y >=
         frame.scene_frame.y + frame.scene_header.height + 8.0f);
 
+    /* The real short 200% workspace cannot fit the traditional full
+     * expanded grid. Options must reveal the same setting actions without
+     * covering the complete scene or inventing hidden hit rectangles. */
+    {
+        sandbox3d_modeling_toolbar_layout full_expanded;
+        henka_ui_rect reference_frame = frame.scene_frame;
+        reference_frame.height += 400.0f;
+        HENKA_TEST_ASSERT(sandbox3d_editor_layout_modeling_toolbar_compute(
+            ui, reference_frame, 200U, true, true, &full_expanded) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(full_expanded.options_expanded && !full_expanded.options_only);
+        HENKA_TEST_ASSERT(full_expanded.bounds.y + full_expanded.bounds.height >
+            frame.scene_frame.y + frame.scene_frame.height);
+        HENKA_TEST_ASSERT(sandbox3d_editor_layout_modeling_toolbar_compute(
+            ui, frame.scene_frame, 200U, true, true, &toolbar) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(toolbar.options_expanded && toolbar.options_only && !toolbar.options_unavailable);
+        HENKA_TEST_ASSERT(toolbar.bounds.y + toolbar.bounds.height <=
+            frame.scene_frame.y + frame.scene_frame.height);
+        /* Compare the same measured font/width full expanded presentation,
+         * not the different collapsed primary-tool grid. Reflowed option
+         * labels can legitimately make this page taller than collapsed.
+         * Preserve at least one actual tool-row height of visible scene. */
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(toolbar.bounds.y, full_expanded.bounds.y, 0.01f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(toolbar.bounds.width, full_expanded.bounds.width, 0.01f);
+        HENKA_TEST_ASSERT(toolbar.bounds.height < full_expanded.bounds.height);
+        HENKA_TEST_ASSERT(frame.scene_frame.y + frame.scene_frame.height -
+            toolbar.bounds.y - toolbar.bounds.height >= toolbar.tool_buttons[4].height);
+        HENKA_TEST_ASSERT(toolbar.selection_mode.width == 0.0f);
+        HENKA_TEST_ASSERT(toolbar.orientation.width > 0.0f && toolbar.pivot.width > 0.0f);
+        HENKA_TEST_ASSERT(toolbar.tool_count == 2U && toolbar.tool_columns == 2U);
+        for (size_t control = 0U; control < 4U; ++control)
+            HENKA_TEST_ASSERT(toolbar.tool_buttons[control].width == 0.0f);
+        for (size_t control = 4U; control < 6U; ++control)
+        {
+            const henka_ui_rect hit = toolbar.tool_buttons[control];
+            HENKA_TEST_ASSERT(hit.width > 0.0f && hit.y + hit.height <= toolbar.bounds.y + toolbar.bounds.height);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_modeling_toolbar_contains_interactive_point(
+                &toolbar, (henka_vec2){hit.x + hit.width * 0.5f, hit.y + hit.height * 0.5f}));
+        }
+    }
+
     /* The compact toolbar still occupies this band when no mesh component is
      * selected, so the same header clearance applies in that state. */
     HENKA_TEST_ASSERT(sandbox3d_editor_layout_modeling_toolbar_compute(
@@ -1939,6 +1979,103 @@ static void henka_test_modeling_toolbar_clears_reflowed_scene_header(void)
     henka_ui_font_test_fixture_dispose(&fixture);
 }
 
+static void henka_test_ui_tooltip_keeps_all_text_and_input_ownership(void)
+{
+    const char tooltip[] = "Select front-facing components through occluding mesh surfaces.";
+    const henka_ui_tool_button_desc descriptor = {
+        "font.tooltip", "X-Ray", tooltip, HENKA_UI_ICON_SELECT, true, false};
+    henka_ui_font_test_fixture fixture;
+    henka_ui_font_resource* font = NULL;
+    henka_ui_font_raster_profile* profile = NULL;
+    henka_ui_context* ui = NULL;
+    const uint16_t scales[] = {100U, 200U};
+    HENKA_TEST_ASSERT(henka_ui_font_test_fixture_load(&fixture));
+    HENKA_TEST_ASSERT(henka_ui_font_test_create_profile(
+        &fixture, 0x515U, 1U, 1U, &font, &profile));
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    henka_ui_set_visible(ui, true);
+    for (size_t scale_i = 0U; scale_i < sizeof(scales) / sizeof(scales[0]); ++scale_i)
+    {
+        const float scale = (float)scales[scale_i] / 100.0f;
+        henka_ui_frame_desc frame = {0};
+        size_t expected_glyphs = 0U;
+        HENKA_TEST_ASSERT(henka_ui_context_set_font_profile(ui, profile, scales[scale_i]) == HENKA_SUCCESS);
+        frame.framebuffer_width = 640;
+        frame.framebuffer_height = 400;
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_ui_label(ui, 0.0f, 0.0f, 1.0f, tooltip) == HENKA_SUCCESS);
+        for (size_t q = 0U; q < ui->draw_quad_count; ++q)
+            if (ui->draw_quads[q].kind == HENKA_UI_DRAW_QUAD_GLYPH) ++expected_glyphs;
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(expected_glyphs > 40U);
+        for (size_t corner = 0U; corner < 4U; ++corner)
+        {
+            const float logical_width = (float)frame.framebuffer_width / scale;
+            const float logical_height = (float)frame.framebuffer_height / scale;
+            const henka_ui_rect anchor = {
+                (corner & 1U) != 0U ? logical_width - 100.0f : 4.0f,
+                (corner & 2U) != 0U ? logical_height - 36.0f : 4.0f,
+                96.0f, 32.0f};
+            henka_ui_rect tip;
+            size_t before, glyphs = 0U;
+            bool wants_mouse;
+            frame.mouse_position = (henka_vec2){(anchor.x + 16.0f) * scale,
+                (anchor.y + 16.0f) * scale};
+            HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!henka_ui_tool_button(ui, anchor, &descriptor));
+            /* Later summary text should stay below the tooltip in paint order. */
+            HENKA_TEST_ASSERT(henka_ui_label(ui, 10.0f, 48.0f, 1.0f, "Options") == HENKA_SUCCESS);
+            before = ui->draw_quad_count;
+            wants_mouse = henka_ui_get_wants_mouse(ui);
+            HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(ui->draw_quad_count > before);
+            HENKA_TEST_ASSERT(ui->draw_quads[before].kind == HENKA_UI_DRAW_QUAD_SOLID);
+            tip = ui->draw_quads[before].bounds;
+            HENKA_TEST_ASSERT(tip.x >= 0.0f && tip.y >= 0.0f &&
+                tip.x + tip.width <= logical_width && tip.y + tip.height <= logical_height);
+            HENKA_TEST_ASSERT(tip.x + tip.width <= anchor.x || tip.x >= anchor.x + anchor.width ||
+                tip.y + tip.height <= anchor.y || tip.y >= anchor.y + anchor.height);
+            for (size_t q = before + 1U; q < ui->draw_quad_count; ++q)
+            {
+                const henka_ui_draw_quad quad = ui->draw_quads[q];
+                if (quad.kind != HENKA_UI_DRAW_QUAD_GLYPH) continue;
+                ++glyphs;
+                HENKA_TEST_ASSERT(quad.bounds.x >= tip.x && quad.bounds.y >= tip.y &&
+                    quad.bounds.x + quad.bounds.width <= tip.x + tip.width &&
+                    quad.bounds.y + quad.bounds.height <= tip.y + tip.height);
+            }
+            HENKA_TEST_ASSERT(glyphs == expected_glyphs);
+            HENKA_TEST_ASSERT(henka_ui_get_wants_mouse(ui) == wants_mouse);
+            printf("Tooltip %u%% corner %zu: (%.1f,%.1f,%.1f,%.1f), %zu glyphs\n",
+                (unsigned int)scales[scale_i], corner, tip.x, tip.y, tip.width, tip.height, glyphs);
+            /* Move into the old tooltip footprint and click real underlying UI. */
+            frame.mouse_position = (henka_vec2){(tip.x + 2.0f) * scale, (tip.y + 2.0f) * scale};
+            frame.mouse_left_pressed = true;
+            frame.mouse_left_down = true;
+            HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!henka_ui_tool_button(ui, anchor, &descriptor));
+            HENKA_TEST_ASSERT(!henka_ui_button(ui, "font.tooltip.under", tip, "Under"));
+            before = ui->draw_quad_count;
+            HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(ui->draw_quad_count == before);
+            frame.mouse_left_pressed = false;
+            frame.mouse_left_down = false;
+            frame.mouse_left_released = true;
+            HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(!henka_ui_tool_button(ui, anchor, &descriptor));
+            HENKA_TEST_ASSERT(henka_ui_button(ui, "font.tooltip.under", tip, "Under"));
+            before = ui->draw_quad_count;
+            HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(ui->draw_quad_count == before);
+            frame.mouse_left_released = false;
+        }
+    }
+    henka_ui_destroy(ui);
+    henka_ui_font_raster_profile_destroy(profile);
+    henka_ui_font_resource_destroy(font);
+    henka_ui_font_test_fixture_dispose(&fixture);
+}
+
 void henka_test_ui_font(void)
 {
     henka_test_platform_window_display_scale_contract();
@@ -1953,6 +2090,7 @@ void henka_test_ui_font(void)
     henka_test_ui_atlas_uses_effective_raster_pixel_size();
     henka_test_ui_control_labels_use_centered_font_metrics();
     henka_test_ui_tool_button_label_respects_hidden_visibility();
+    henka_test_ui_tooltip_keeps_all_text_and_input_ownership();
     henka_test_ui_output_scale_aligns_draw_and_hit_coordinates();
     henka_test_ui_atlas_identity_includes_font_scale_output_and_context();
     henka_test_editor_text_prefix_metrics_match_caret_hit_authority();

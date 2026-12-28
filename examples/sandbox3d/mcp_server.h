@@ -9,20 +9,22 @@
 #include <henka/result.h>
 
 #define SANDBOX3D_MCP_MAX_REQUEST_BYTES 8192U
+/* Small fixed reply and test-seam buffer; NOT the live observation limit. */
 #define SANDBOX3D_MCP_MAX_RESPONSE_BYTES 32768U
 #define SANDBOX3D_MCP_MAX_CANDIDATE_ID_BYTES 256U
 
 typedef struct sandbox3d_mcp_server sandbox3d_mcp_server;
 
-/* Callbacks are owned by the product host.  The protocol layer owns only the
- * bounded request/response framing and never stores product state or IDs. */
+/* Callbacks are owned by the product host. The protocol layer owns request
+ * framing and never stores product state or IDs. Observation returns one
+ * complete henka_malloc-owned JSON string, transferred to the server on success.
+ * On failure it must leave *out_json NULL; partial JSON is never published. */
 typedef struct sandbox3d_mcp_host
 {
     void* user_data;
     henka_result (*observe)(
         void* user_data,
-        char* out_json,
-        size_t out_json_capacity);
+        char** out_json);
     henka_result (*select_object)(
         void* user_data,
         uint64_t document_id,
@@ -69,7 +71,9 @@ henka_result sandbox3d_mcp_server_create(
 void sandbox3d_mcp_server_destroy(sandbox3d_mcp_server* server);
 
 /* Processes one complete newline-delimited JSON-RPC request without touching
- * stdin/stdout.  This is the bounded protocol seam used by self-tests. */
+ * stdin/stdout. This bounded test seam returns an explicit LIMIT error when
+ * a complete response cannot fit; production poll can allocate the measured
+ * observation frame instead. */
 henka_result sandbox3d_mcp_server_process_line(
     sandbox3d_mcp_server* server,
     const char* line,

@@ -1,4 +1,6 @@
 #include <henka/script.h>
+#include "script_host_internal.h"
+#include "script_state_internal.h"
 
 #include <math.h>
 #include <string.h>
@@ -19,6 +21,8 @@ struct henka_script_host
     void* dispatcher_user_data;
     bool dispatching;
     henka_script_state_store* state_store;
+    henka_script_state_store* dialogue_original_state;
+    bool dialogue_state_failed;
     henka_script_state_identity state_identity;
     bool state_context_active;
     size_t event_head;
@@ -345,6 +349,7 @@ henka_result henka_script_host_create(henka_script_host** out_host)
 
 void henka_script_host_destroy(henka_script_host* host)
 {
+    if (host && host->dialogue_original_state) henka_script_state_store_destroy(host->state_store);
     henka_free(host);
 }
 
@@ -355,6 +360,11 @@ henka_result henka_script_host_bind_api(
 {
     const henka_script_api_function* function;
     size_t index;
+    if (host && host->dialogue_original_state)
+    {
+        host->dialogue_state_failed=true;
+        return HENKA_ERROR_INVALID_STATE;
+    }
     if (host == NULL || out_binding_index == NULL ||
         henka_script_api_schema_find_by_id(api_id, &function) != HENKA_SUCCESS)
     {
@@ -398,12 +408,46 @@ size_t henka_script_host_get_binding_count(const henka_script_host* host)
     return host == NULL ? 0U : host->binding_count;
 }
 
+henka_result henka_script_host_begin_dialogue_state(henka_script_host* host)
+{
+    if (!host || host->dispatching || host->state_context_active ||
+        !host->state_store || host->dialogue_original_state) return HENKA_ERROR_INVALID_STATE;
+    henka_script_state_store* candidate=NULL;
+    const henka_result result=henka_script_state_store_clone(host->state_store,&candidate);
+    if (result==HENKA_SUCCESS)
+    {
+        host->dialogue_original_state=host->state_store;
+        host->state_store=candidate;
+        host->dialogue_state_failed=false;
+    }
+    return result;
+}
+
+henka_result henka_script_host_end_dialogue_state(henka_script_host* host,bool commit)
+{
+    if (!host || host->dispatching || !host->dialogue_original_state)
+        return HENKA_ERROR_INVALID_STATE;
+    henka_script_state_store* candidate=host->state_store;
+    henka_script_state_store* original=host->dialogue_original_state;
+    const bool failed=host->dialogue_state_failed || host->state_context_active;
+    host->state_store=original;
+    host->dialogue_original_state=NULL;
+    host->dialogue_state_failed=false;
+    host->state_context_active=false;
+    host->state_identity=(henka_script_state_identity){0U,0U};
+    henka_result result=failed?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
+    if (commit && !failed) result=henka_script_state_store_commit_candidate(original,candidate);
+    henka_script_state_store_destroy(candidate);
+    return result;
+}
+
 henka_result henka_script_host_set_state_store(
     henka_script_host* host,
     henka_script_state_store* store)
 {
-    if (host == NULL || host->dispatching)
+    if (host == NULL || host->dispatching || host->dialogue_original_state)
     {
+        if (host && host->dialogue_original_state) host->dialogue_state_failed=true;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     host->state_store = store;
@@ -559,8 +603,9 @@ henka_result henka_script_host_set_dispatcher(
     henka_script_host_dispatch_callback callback,
     void* user_data)
 {
-    if (host == NULL || host->dispatching)
+    if (host == NULL || host->dispatching || host->dialogue_original_state)
     {
+        if (host && host->dialogue_original_state) host->dialogue_state_failed=true;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     host->dispatcher = callback;
@@ -577,6 +622,11 @@ henka_result henka_script_host_emit_event(
     const size_t tail = host == NULL
         ? 0U
         : (host->event_head + host->event_count) % HENKA_SCRIPT_HOST_MAX_EVENTS;
+    if (host && host->dialogue_original_state)
+    {
+        host->dialogue_state_failed=true;
+        return HENKA_ERROR_INVALID_STATE;
+    }
     if (host == NULL || event_id == 0U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -597,6 +647,11 @@ henka_result henka_script_host_poll_event(
     if (out_event != NULL)
     {
         *out_event = (henka_script_event){0U, 0U, 0U};
+    }
+    if (host && host->dialogue_original_state)
+    {
+        host->dialogue_state_failed=true;
+        return HENKA_ERROR_INVALID_STATE;
     }
     if (host == NULL || out_event == NULL)
     {
@@ -634,6 +689,11 @@ henka_result henka_script_host_invoke(
         memset(out_value, 0, sizeof(*out_value));
         out_value->type = HENKA_SCRIPT_API_VALUE_VOID;
     }
+    if (host && host->dialogue_original_state && !henka_script_host_is_state_api(api_id))
+    {
+        host->dialogue_state_failed=true;
+        return HENKA_ERROR_INVALID_STATE;
+    }
     if (host == NULL || host->dispatching ||
         henka_script_api_schema_find_by_id(api_id, &function) != HENKA_SUCCESS ||
         !henka_script_host_has_binding(host, api_id) ||
@@ -657,8 +717,11 @@ henka_result henka_script_host_invoke(
     }
     if (henka_script_host_is_state_api(api_id))
     {
-        return henka_script_host_invoke_state(
-            host, api_id, arguments, out_value);
+        result=henka_script_host_invoke_state(host,api_id,arguments,out_value);
+        if (host->dialogue_original_state && (result!=HENKA_SUCCESS ||
+            (out_value && out_value->type==HENKA_SCRIPT_API_VALUE_RESULT && out_value->as.result!=HENKA_SUCCESS)))
+            host->dialogue_state_failed=true;
+        return result;
     }
     if (api_id == HENKA_SCRIPT_API_EVENTS_EMIT && host->dispatcher == NULL)
     {

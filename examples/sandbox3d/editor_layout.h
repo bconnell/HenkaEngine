@@ -169,6 +169,8 @@ typedef struct sandbox3d_modeling_toolbar_layout
     size_t tool_rows;
     bool compact;
     bool options_expanded;
+    bool options_only; /* short viewport: Options replaces the primary tool grid */
+    bool options_unavailable; /* neither expanded presentation fits; collapsed stays usable */
     bool authoring_available;
 } sandbox3d_modeling_toolbar_layout;
 

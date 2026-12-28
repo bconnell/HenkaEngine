@@ -156,6 +156,9 @@ henka_ui_theme henka_ui_get_theme(
 void henka_ui_destroy(henka_ui_context* context);
 henka_result henka_ui_begin_frame(henka_ui_context* context, const henka_ui_frame_desc* frame_desc);
 henka_result henka_ui_end_frame(henka_ui_context* context);
+/* Changes panel visibility and invalidates the retained presentation until
+ * a new UI frame. Explicit overlay commands in a newly built hidden frame
+ * remain renderable. Calling with the current visibility is idempotent. */
 void henka_ui_set_visible(henka_ui_context* context, bool visible);
 bool henka_ui_is_visible(const henka_ui_context* context);
 bool henka_ui_get_wants_mouse(const henka_ui_context* context);

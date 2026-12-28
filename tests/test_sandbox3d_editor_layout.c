@@ -3290,6 +3290,20 @@ void henka_test_sandbox3d_editor_layout(void)
             frame.scene_viewport.y + frame.scene_viewport.height <=
                 (int)ceilf(frame.scene_frame.y + frame.scene_frame.height));
         {
+            sandbox3d_modeling_toolbar_layout compact;
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_modeling_toolbar_compute(
+                ui, frame.scene_frame, 200U, true, true, &compact) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(compact.options_only && compact.options_expanded);
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(frame.scene_frame, compact.bounds));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(compact.bounds, compact.orientation));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(compact.bounds, compact.pivot));
+            HENKA_TEST_ASSERT(compact.selection_mode.width == 0.0f);
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(compact.tool_buttons[4], compact.tool_buttons[5]));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(compact.bounds, compact.tool_buttons[4]));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(compact.bounds, compact.tool_buttons[5]));
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(compact.bounds, compact.state_summary));
+        }
+        {
             henka_ui_rect header_controls[8];
             static const char* const header_labels[8] = {
                 "Tools",

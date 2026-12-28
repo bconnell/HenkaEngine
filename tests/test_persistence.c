@@ -79,6 +79,43 @@ static bool henka_test_write_bytes(const char* path, const void* bytes, size_t s
     return success;
 }
 
+static void henka_test_unique_settings(void)
+{
+    const char* path = "build/test_tmp/persistence_unique.settings";
+    const size_t before = henka_memory_get_allocation_count();
+    henka_settings* settings = NULL;
+    HENKA_TEST_ASSERT(henka_settings_create(&settings) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_set_string(settings, "stable", "unchanged") == HENKA_SUCCESS);
+
+    HENKA_TEST_ASSERT(henka_test_write_file(path, "dialogue.17=first.hdlg\ndialogue.17=second.hdlg\n"));
+    HENKA_TEST_ASSERT(henka_settings_load_file_unique(settings,path) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"stable",""),"unchanged") == 0);
+    HENKA_TEST_ASSERT(henka_settings_get_entry_count(settings) == 1U);
+    HENKA_TEST_ASSERT(henka_test_write_file(path, "dialogue.17=first.hdlg\n  dialogue.17  =second.hdlg\n"));
+    HENKA_TEST_ASSERT(henka_settings_load_file_unique(settings,path) != HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"stable",""),"unchanged") == 0);
+    HENKA_TEST_ASSERT(henka_settings_get_entry_count(settings) == 1U);
+
+    /* Existing consumers explicitly retain legacy last-value semantics. */
+    HENKA_TEST_ASSERT(henka_settings_load_file(settings,path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"dialogue.17",""),"second.hdlg") == 0);
+    HENKA_TEST_ASSERT(!henka_settings_has_key(settings,"stable"));
+    HENKA_TEST_ASSERT(henka_test_write_file(path, "dialogue.17=first.hdlg\ndialogue.29=second.hdlg\n"));
+    henka_memory_test_fail_after(0U);
+    const henka_result failed = henka_settings_load_file_unique(settings,path);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(failed == HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"dialogue.17",""),"second.hdlg") == 0);
+    HENKA_TEST_ASSERT(henka_settings_get_entry_count(settings) == 1U);
+    HENKA_TEST_ASSERT(henka_settings_load_file_unique(settings,path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"dialogue.17",""),"first.hdlg") == 0);
+    HENKA_TEST_ASSERT(strcmp(henka_settings_get_string(settings,"dialogue.29",""),"second.hdlg") == 0);
+    HENKA_TEST_ASSERT(henka_settings_get_entry_count(settings) == 2U);
+    henka_settings_destroy(settings);
+    HENKA_TEST_ASSERT(remove(path) == 0);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == before);
+}
+
 static void henka_test_large_settings(void)
 {
     const char* path="build/test_tmp/persistence_large.settings";
@@ -522,5 +559,6 @@ void henka_test_persistence(void)
     remove("build/test_tmp/save_missing_field.save");
     remove("build/test_tmp/save_bad_flag.save");
     remove("build/test_tmp/scene_camera_roundtrip.hscene");
+    henka_test_unique_settings();
     henka_test_large_settings();
 }
