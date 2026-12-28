@@ -1739,7 +1739,7 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -MarketView capacity-shop
             -CandidateIdentity capacity-ctest-candidate)
 
-    foreach(view IN ITEMS shop aisle checkout)
+    foreach(view IN ITEMS shop aisle checkout forecourt)
         add_test(
             NAME henka_sandbox3d_native_store_${view}
             COMMAND powershell.exe -NoProfile -File

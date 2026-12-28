@@ -5,7 +5,7 @@ param(
     [string]$CandidateIdentity = "mcp-local-smoke",
     [string]$NativeMarketFixtureExecutable,
     [string]$StorePlayExecutable,
-    [ValidateSet('market','shop','aisle','checkout','capacity-shop')]
+    [ValidateSet('market','shop','aisle','checkout','forecourt','capacity-shop')]
     [string]$MarketView = 'market',
     [ValidateRange(5, 300)]
     [int]$HardTimeoutSeconds = 45
@@ -247,7 +247,14 @@ try
                 'Tool sign','Parking','Bay line one','Bay line two','Service van',
                 'Cargo shell','Cab','Cab roof','Front bumper','Left lamp',
                 'Right lamp','Front left tyre','Front right tyre','Rear left tyre','Rear right tyre',
-                'Meadow','West elm','East elm','Hedgerow')
+                'Meadow','West elm','East elm','Hedgerow',
+                'South island','South dispenser','South meter','South readout',
+                'South crown','South nozzle','South hose','South keypad',
+                'South left guard','South right guard','North island','North dispenser',
+                'North meter','North readout','North crown','North nozzle',
+                'North hose','North keypad','North left guard','North right guard',
+                'Blue lid','Rust lid','Pine stain','Pine stain lid',
+                'Oak stain','Oak stain lid')
             $subject = 'Clay planter'
             if ($MarketView -eq 'capacity-shop') {
                 $expected += @(0..23 | ForEach-Object { "Capacity item {0:D2}" -f $_ })
@@ -258,6 +265,7 @@ try
                 'capacity-shop' { 5; 3.2; 12 }
                 'aisle' { 0; 1.55; -0.55 }
                 'checkout' { 0.15; 1.6; -2.85 }
+                'forecourt' { 2.25; 1.65; 8.75 }
             }
         }
         if ([int]$observe_state.object_count -ne $expected.Count -or $marketObjects.Count -ne $expected.Count) {
@@ -417,7 +425,7 @@ try
 
     if ($MarketView -eq 'capacity-shop') {
         $capacityObjects = @($after_redo.Value.result.structuredContent.state.objects)
-        if ($capacityObjects.Count -ne 73) { throw "Capacity scene lost persistent owners during authoring." }
+        if ($capacityObjects.Count -ne 99) { throw "Capacity scene lost persistent owners during authoring." }
         foreach ($other in @($observe_state.objects | Where-Object { [UInt64]$_.document_id -ne $document_id })) {
             $matches = @($capacityObjects | Where-Object { [UInt64]$_.document_id -eq [UInt64]$other.document_id })
             if ($matches.Count -ne 1 -or [UInt64]$matches[0].authoring.geometry_revision -ne [UInt64]$other.authoring.geometry_revision -or

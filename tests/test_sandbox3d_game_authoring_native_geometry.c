@@ -679,7 +679,7 @@ static void verify_store_play(const char* project)
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
     assert(henka_scene_document_load_file(document,project,"court.hscene")==HENKA_SUCCESS);
-    assert(henka_scene_document_get_object_count(document)==49U);
+    assert(henka_scene_document_get_object_count(document)==75U);
     assert(sandbox3d_game_authoring_open_project_with_engine(project,engine,&edit,&coordinator)==HENKA_SUCCESS);
     /* Exercise the exact editor-attachment helper separately from the Play
      * coordinator. Valid planar lettering is editable without a fabricated
@@ -689,10 +689,10 @@ static void verify_store_play(const char* project)
     assert(henka_scene_get_camera(edit,&actual_camera)==HENKA_SUCCESS && henka_camera_equal(&saved_camera,&actual_camera));
     henka_physics_world* editor_world=NULL;
     assert(henka_physics_world_create(&editor_world)==HENKA_SUCCESS);
-    sandbox3d_authoring_object* owners[49]={0};
+    sandbox3d_authoring_object* owners[75]={0};
     size_t bodies=0U,visual_only=0U;
     henka_scene_document_id sign_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
-    for (size_t i=0;i<49U;++i)
+    for (size_t i=0;i<75U;++i)
     {
         henka_scene_document_object object;
         henka_entity entity;henka_bounds before,after;henka_material material_before,material_after;
@@ -755,7 +755,7 @@ static void verify_store_play(const char* project)
         }
     }
     assert(bodies>0U && visual_only>0U && sign_id!=HENKA_INVALID_SCENE_DOCUMENT_ID);
-    for (size_t i=0;i<49U;++i)
+    for (size_t i=0;i<75U;++i)
     {
         sandbox3d_authoring_object_unbind_physics(owners[i]);
         sandbox3d_authoring_object_destroy(owners[i]);
@@ -782,7 +782,7 @@ static void verify_store_play(const char* project)
         henka_physics_world_get_body_count(reload.physics)==0U);
     sandbox3d_authoring_object_destroy(reload.owner);
     henka_physics_world_destroy(reload.physics);
-    printf("Bay Supply native editor restore: 49 editable owners, %zu actual editor boxes, %zu no-collider objects, camera/material/bounds/planar edit/rollback/reload PASS\n",bodies,visual_only);
+    printf("Bay Supply native editor restore: 75 editable owners, %zu actual editor boxes, %zu no-collider objects, camera/material/bounds/planar edit/rollback/reload PASS\n",bodies,visual_only);
     assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
     henka_scene* play=sandbox3d_game_authoring_get_play_scene(coordinator);
     assert(play && play!=edit);
@@ -823,9 +823,10 @@ static void verify_store_play(const char* project)
     assert(sandbox3d_game_authoring_interact(coordinator,checkout_ray,
         HENKA_INVALID_SCENE_DOCUMENT_ID,&checkout_target)==HENKA_SUCCESS);
     assert(checkout_target.result==HENKA_INTERACTION_RESULT_AVAILABLE);
-    const henka_ray rays[]={{{-0.85f,0.89f,-3.1f},{-1,0,0}},{{0.8f,0.65f,-1.6f},{1,0,0}}};
-    const char* names[]={"Primer","Sales counter"};
-    for (size_t i=0;i<2;++i)
+    const henka_ray rays[]={{{-0.85f,0.89f,-3.1f},{-1,0,0}},{{0.8f,0.65f,-1.6f},{1,0,0}},
+        {{4.0f,0.7f,3.5f},{1,0,0}},{{4.0f,0.7f,7.0f},{1,0,0}}};
+    const char* names[]={"Primer","Sales counter","South dispenser","North dispenser"};
+    for (size_t i=0;i<sizeof(rays)/sizeof(*rays);++i)
     {
         sandbox3d_play_interaction_target target;
         assert(sandbox3d_game_authoring_set_play_input_context(coordinator,NULL,NULL,

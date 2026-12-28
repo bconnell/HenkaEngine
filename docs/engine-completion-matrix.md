@@ -1169,3 +1169,23 @@ store blockout. Sparse merchandise, plain surfaces and a missing forecourt
 service area remain visible. These images do not establish realism or
 acceptance of a private game. Recheck visible sculpt and subsequent gates
 on the revised source before integration.
+
+### Bay Supply forecourt and stock verification
+
+Parent a16789785b635de689c5f2635226600fb71cf381, tree
+fd105ee0f85d0e720b6092d11ea0a01c15284d6d. Hosted run 52289600574
+tests that parent and cannot certify the expanded scene.
+
+The public fixture adds two dispenser assemblies, swept hoses with shared
+rings and per-corner UV seams, protective posts and shelf stock. The
+forecourt camera has its own editor capture test. Only authored root
+slabs receive static boxes. The display components remain visual owners.
+
+Cloud GCC with ASan and UBSan passed the transaction suite, including
+75 objects in each of four saved views, 99 owners sharing 75 mesh files
+in the capacity case, and allocation fault counts of 41, 292, 308, 192,
+230 and 225. An isolated bounds query on the reopened project identified
+primer, counter and both dispensers nearby and rejected each from afar.
+That probe bypasses graphical mesh refinement. Hosted editor capture,
+mesh picking, Play isolation, packaged behavior and visual quality remain
+open for these changes. This scene is still a modeling fixture.
