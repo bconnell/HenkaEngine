@@ -35347,6 +35347,21 @@ static void sandbox3d_draw_game_authoring_scene_controls(
     }
 }
 
+/* Surface brushes require the same Select ownership as the input path.
+ * Never cancel another gesture just to acquire its pointer. */
+static bool sandbox3d_try_arm_surface_tool(sandbox3d_state* state)
+{
+    if (state->transform_session.active || state->gizmo.drag.dragging ||
+        state->modeling_selection.active || state->native_skin_stroke_active ||
+        state->modeling_operator.active || state->projection.active ||
+        state->sculpt_capture.active || state->uv_drag.captured || state->paint_drag.captured ||
+        state->workspace.active_utility == SANDBOX3D_UTILITY_TERRAIN ||
+        sandbox3d_rig_viewport_active(state) || sandbox3d_skin_viewport_active(state))
+        return false;
+    sandbox3d_set_viewport_tool_mode(state,SANDBOX3D_VIEWPORT_TOOL_SELECT,false);
+    return true;
+}
+
 #include "native_modifier_panel.inc"
 #include "native_uv_atlas_panel.inc"
 #include "native_rig_panel.inc"
@@ -51926,6 +51941,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
          * including a selection switch or modal before the viewport path. */
         const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
         if ((state->project_ink || state->projection.active) && (cancel ||
+            state->viewport_tool != SANDBOX3D_VIEWPORT_TOOL_SELECT ||
             henka_engine_is_mouse_captured(engine) ||
             state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
             state->scene_path_editor.delete_confirmation_active || !state->painting || !state->native_uv_atlas_expanded ||

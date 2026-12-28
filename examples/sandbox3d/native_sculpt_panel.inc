@@ -155,15 +155,11 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
             {
                 /* Component hotkeys leave their gizmo selected. A viewport
                  * brush must acquire Select before advertising a live drag. */
-                if (state->transform_session.active || state->gizmo.drag.dragging ||
-                    state->modeling_selection.active || state->native_skin_stroke_active ||
-                    state->workspace.active_utility == SANDBOX3D_UTILITY_TERRAIN ||
-                    sandbox3d_rig_viewport_active(state) || sandbox3d_skin_viewport_active(state))
+                if (state->project_ink || !sandbox3d_try_arm_surface_tool(state))
                 {
                     sandbox3d_set_status(state,true,"Finish the active tool before starting a sculpt stroke.");
                     return;
                 }
-                sandbox3d_set_viewport_tool_mode(state,SANDBOX3D_VIEWPORT_TOOL_SELECT,false);
                 sandbox3d_sculpt_finish(stroke);
                 stroke->admitted = henka_authoring_mesh_sculpt_capacity(sandbox3d_authoring_object_get_mesh(object));
                 stroke->owner=sandbox3d_authoring_object_get_entity(object);

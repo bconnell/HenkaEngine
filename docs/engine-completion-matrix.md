@@ -1239,3 +1239,17 @@ The selection suite passed with ASan and UBSan including 256 frame
 transitions. Strict GCC syntax passed with platform declarations supplied
 by the cloud harness. The isolated handler used simulated preview calls.
 A real editor release and resulting mesh still require Windows validation.
+
+### Projected paint and sculpt ownership
+
+Parent 510c45b20c590dc47853dcbdedabe20f61059901, tree
+c273131e0d8a8ec717d549e17329dc679561f388. The isolated paint control
+failed four checks. Move, Rotate and Scale remained selected when
+projection armed, and an armed sculpt brush could compete for the next
+press. Both panels now use a shared Select transition and reject competing
+gestures. Switching tools clears pending projection in the input loop.
+
+The instrumented controls now pass all five projection cases and all
+four sculpt transitions. Strict GCC syntax passed. The Windows modeling
+gate now checks actual press and release, delayed paint publication,
+geometry isolation, capture and undo/redo. Its result remains open.

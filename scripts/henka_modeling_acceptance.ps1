@@ -420,7 +420,24 @@ foreach ($kind in @('corner','edge')) {
 }
 $null = Invoke-ModelControl uv_atlas_component_mode
 Write-Host '[pass] Atlas drag guide, isolation, release, cancellation and component modes.'
-$null = Invoke-ModelControl uv_paint_mode
+$cleanPaint = Invoke-ModelControl uv_paint_mode
+if ($cleanPaint.Coverage -ne 0) { throw 'Expected a clean projection target.' }
+$null = Invoke-ModelControl uv_project
+$null = Invoke-ModelGestureInput "move $sx $sy" move none 0 'projection approach'
+try {
+    $wet = Invoke-ModelGestureInput "button left down $sx $sy" button-down left 0 'projection press'
+    if ($wet.Paint -ne $cleanPaint.Paint) { throw 'Projection published before release.' }
+} finally {
+    $projected = Invoke-ModelGestureInput "button left up $sx $sy" button-up left 1 'projection release'
+}
+Assert-ModelSource $projected $stroke.View
+if ($projected.Coverage -lt 1 -or $projected.Paint -eq $cleanPaint.Paint) {
+    throw 'Surface projection did not reach the active paint layer.'
+}
+Save-ModelFrame 'projected-ink'
+if ((Invoke-ModelControl uv_undo).Paint -ne $cleanPaint.Paint) { throw 'Projection undo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $projected.Paint) { throw 'Projection redo failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $cleanPaint.Paint) { throw 'Projection cleanup failed.' }
 $null = Invoke-ModelControl uv_larger
 $diskCanvas = Find-ModelControl atlas_canvas
 if ($diskCanvas.Coverage -ne 0) { throw 'Expected a clean paint fixture.' }

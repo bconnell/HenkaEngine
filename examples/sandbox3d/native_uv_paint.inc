@@ -37,6 +37,12 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
     if (state->painting && sandbox3d_details_flow_next_row(state,viewport,28,1,&row) &&
         sandbox3d_model_button(state,"uv_project",row,"Project Next Stroke on Object"))
     {
+        if (state->sculpt_capture.armed || sandbox3d_authoring_object_has_preview(state->authoring_object) ||
+            !sandbox3d_try_arm_surface_tool(state))
+        {
+            sandbox3d_set_status(state,true,"Finish the active tool before projecting paint.");
+            return;
+        }
         state->project_ink = true;
         state->project_owner = sandbox3d_authoring_object_get_entity(state->authoring_object);
         state->project_revision = sandbox3d_authoring_object_get_geometry_revision(state->authoring_object);
