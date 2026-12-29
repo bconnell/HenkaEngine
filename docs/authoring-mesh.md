@@ -1086,3 +1086,17 @@ Viewport sculpting traces the screen segment since the previous pointer event ag
 ### Vessel
 
 Choose Vessel in Scene Objects to start an editable tapered container. The default foot diameter is 0.32 m and the rim diameter is 0.50 m. Height is 0.40 m and thickness is 0.02 m. The native constructor takes foot and rim radii, height, thickness and segment count. It uses the existing shared ring and corner UV builder. The underside and inner floor are true quad-dominant planar caps, not unnecessary triangle fans (odd segment counts retain one closing triangle). The rim and both floors have hard transitions to the walls. Use Save Asset for the part and its recipe.
+
+### Polygon validation during a sculpt stroke
+
+The first dab validates every face. Subsequent position writes invalidate only
+the polygons incident to a vertex that moved during that dab. Unchanged polygons
+retain their validated tessellation and normal. Every affected polygon still
+checks its previous triangles before accepting a new tessellation. The stroke
+keeps its cumulative changed vertex count independently of this per dab state.
+
+A local instrumented comparison used a 32 by 32 quad grid and 96 inflate dabs
+of radius 1.2 and strength 0.03. Dab centers were (2 + i % 28, 3 + floor(i / 28), 0)
+for i from 0 through 95. Calls to the face tessellator fell from 99,328 to 2,176.
+All 1,089 vertex positions matched the original output byte for byte in three
+runs. These counts describe this workload only.

@@ -25,6 +25,7 @@ typedef struct sculpt_vertex
     bool surface;
     bool protected_feature;
     bool changed;
+    bool moved_this_dab;
 } sculpt_vertex;
 
 static sculpt_vec sculpt_from_vec3(henka_vec3 v)
@@ -327,6 +328,7 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     for (size_t i=0U;i<counts->vertices;++i)
     {
         sculpt_vertex* v=&vertices[i];
+        v->moved_this_dab=false;
         if (!v->surface || (dab->preserve_features && v->protected_feature)) continue;
         const sculpt_vec radial=sculpt_subtract(v->position,center);
         const double distance=sculpt_length(radial);
@@ -414,6 +416,7 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
         const henka_result result=henka_authoring_mesh_set_vertex_position(mesh,v->id,position);
         if (result!=HENKA_SUCCESS) return result;
         v->changed=true;
+        v->moved_this_dab=true;
         v->position=sculpt_from_vec3(position);
     }
     for (size_t i=0U;i<counts->edges;++i)
@@ -423,6 +426,15 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     }
     for (size_t i=0U;i<counts->faces;++i)
     {
+        /* The baseline already validated every face. A polygon whose
+         * corners did not move retains its exact tessellation and normal. */
+        if (faces[i].corner_count > 3U)
+        {
+            const size_t* loop = corners + faces[i].corner_offset;
+            size_t j = 0U;
+            while (j < faces[i].corner_count && !vertices[loop[j]].moved_this_dab) ++j;
+            if (j == faces[i].corner_count) continue;
+        }
         const henka_result validated = sculpt_refresh_face(
             mesh, vertices, corners, &faces[i], triangles, false);
         if (validated != HENKA_SUCCESS) return validated;
