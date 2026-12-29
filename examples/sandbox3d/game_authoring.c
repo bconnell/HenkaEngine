@@ -2371,6 +2371,53 @@ static henka_result sandbox3d_game_authoring_prepare_native_metadata(
     return r;
 }
 
+/* Transaction-local reuse of exact native source geometry. Mesh ownership
+ * stays with the existing coordinator; the cache owns paths only. */
+typedef struct sandbox3d_native_source_entry
+{
+    char* path;
+    henka_mesh* mesh;
+    henka_bounds bounds;
+} sandbox3d_native_source_entry;
+typedef struct sandbox3d_native_source_cache
+{
+    sandbox3d_native_source_entry* entries;
+    size_t capacity;
+} sandbox3d_native_source_cache;
+
+static void sandbox3d_native_source_cache_init(
+    sandbox3d_native_source_cache* cache, size_t count)
+{
+    size_t capacity = 1U;
+    if (count == 0U || count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS) return;
+    while (capacity < count * 2U) capacity *= 2U;
+    cache->entries = henka_calloc(capacity, sizeof(*cache->entries));
+    if (cache->entries != NULL) cache->capacity = capacity;
+}
+
+static sandbox3d_native_source_entry* sandbox3d_native_source_cache_find(
+    sandbox3d_native_source_cache* cache, const char* path)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    const unsigned char* c = (const unsigned char*)path;
+    if (cache->capacity == 0U) return NULL;
+    while (*c != 0U) hash = (hash ^ *c++) * UINT64_C(1099511628211);
+    for (size_t i = 0U; i < cache->capacity; ++i)
+    {
+        sandbox3d_native_source_entry* entry =
+            &cache->entries[((size_t)hash + i) & (cache->capacity - 1U)];
+        if (entry->path == NULL || strcmp(entry->path, path) == 0) return entry;
+    }
+    return NULL;
+}
+
+static void sandbox3d_native_source_cache_destroy(sandbox3d_native_source_cache* cache)
+{
+    for (size_t i = 0U; i < cache->capacity; ++i) henka_free(cache->entries[i].path);
+    henka_free(cache->entries);
+    *cache = (sandbox3d_native_source_cache){0};
+}
+
 static henka_result sandbox3d_game_authoring_materialize_source(
     const char* project_root,
     henka_engine* engine,
@@ -2378,8 +2425,11 @@ static henka_result sandbox3d_game_authoring_materialize_source(
     henka_scene* scene,
     henka_entity entity,
     const henka_scene_document_object* object,
-    henka_mesh** out_owned_mesh)
+    henka_mesh** out_owned_mesh,
+    sandbox3d_native_source_cache* cache)
 {
+    char* resolved_path = NULL;
+    sandbox3d_native_source_entry* cache_entry = NULL;
     henka_authoring_mesh* authoring_mesh = NULL;
     henka_mesh* mesh = NULL;
     henka_result result;
@@ -2455,8 +2505,6 @@ static henka_result sandbox3d_game_authoring_materialize_source(
     }
     else if (object->source.kind == HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH)
     {
-        char* resolved_path = NULL;
-
         if (engine == NULL || object->source.path[0] == '\0')
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2469,13 +2517,24 @@ static henka_result sandbox3d_game_authoring_materialize_source(
             &resolved_path);
         if (result == HENKA_SUCCESS)
         {
-            result = henka_authoring_mesh_load_file_new(
-                resolved_path,
-                &authoring_mesh);
+            cache_entry = sandbox3d_native_source_cache_find(cache, resolved_path);
+            if (cache_entry != NULL && cache_entry->path != NULL)
+            {
+                henka_scene_geometry_change geometry = {0};
+                geometry.entity = entity;
+                geometry.mesh = cache_entry->mesh;
+                geometry.bounds = cache_entry->bounds;
+                henka_free(resolved_path);
+                result = sandbox3d_game_authoring_materialize_material(assets, scene, entity, object);
+                if (result == HENKA_SUCCESS)
+                    result = henka_scene_set_geometry_batch(scene, &geometry, 1U);
+                return result;
+            }
+            result = henka_authoring_mesh_load_file_new(resolved_path, &authoring_mesh);
         }
-        henka_free(resolved_path);
         if (result != HENKA_SUCCESS)
         {
+            henka_free(resolved_path);
             return result;
         }
     }
@@ -2494,6 +2553,7 @@ static henka_result sandbox3d_game_authoring_materialize_source(
         henka_authoring_mesh_destroy(authoring_mesh);
         if (result != HENKA_SUCCESS)
         {
+            henka_free(resolved_path);
             return result;
         }
         result = sandbox3d_game_authoring_materialize_material(assets, scene, entity, object);
@@ -2505,8 +2565,17 @@ static henka_result sandbox3d_game_authoring_materialize_source(
         if (result != HENKA_SUCCESS)
         {
             henka_mesh_destroy(mesh);
+            henka_free(resolved_path);
             return result;
         }
+        if (cache_entry != NULL)
+        {
+            cache_entry->path = resolved_path;
+            cache_entry->mesh = mesh;
+            cache_entry->bounds = geometry.bounds;
+            resolved_path = NULL;
+        }
+        henka_free(resolved_path);
         if (out_owned_mesh != NULL)
         {
             *out_owned_mesh = mesh;
@@ -3485,6 +3554,9 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
     }
     if (result == HENKA_SUCCESS)
     {
+        sandbox3d_native_source_cache cache = {0};
+        sandbox3d_native_source_cache_init(&cache,
+            henka_scene_document_get_object_count(candidate_authoring->document));
         for (index = 0U;
             index < henka_scene_document_get_object_count(
                 candidate_authoring->document);
@@ -3552,7 +3624,7 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
                     candidate_scene,
                     entity,
                     &object,
-                    &owned_mesh);
+                    &owned_mesh, &cache);
                 if (result != HENKA_SUCCESS)
                 {
                     break;
@@ -3586,6 +3658,7 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
                 candidate_authoring->binding_count++] =
                 (sandbox3d_game_authoring_binding){object.id, entity};
         }
+        sandbox3d_native_source_cache_destroy(&cache);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -7463,6 +7536,8 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
     {
         goto load_cleanup;
     }
+    sandbox3d_native_source_cache cache = {0};
+    sandbox3d_native_source_cache_init(&cache, authoring->binding_count);
     for (index = 0U;
         index < authoring->binding_count && result == HENKA_SUCCESS;
         ++index)
@@ -7512,7 +7587,7 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
                     candidate_scene,
                     authoring->bindings[index].entity,
                     &object,
-                    &owned_mesh);
+                    &owned_mesh, &cache);
             }
         }
         if (result == HENKA_SUCCESS && owned_mesh != NULL)
@@ -7529,6 +7604,7 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
             }
         }
     }
+    sandbox3d_native_source_cache_destroy(&cache);
     if (result != HENKA_SUCCESS)
     {
         goto load_cleanup;

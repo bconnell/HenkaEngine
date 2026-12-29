@@ -2757,6 +2757,146 @@ done:
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == before);
 }
 
+/* Actual point shadow edge continuity: the original four hard comparison
+ * bands caused large single-pixel steps even on a fixed, fully lit receiver.
+ * Compare the exact same receiver with and without its separate caster,
+ * retaining both real fully lit and fully blocked samples. */
+static void henka_test_point_shadow_edge_filter(void)
+{
+    const size_t before = henka_memory_get_allocation_count();
+    const char* capture[2] = {"build/test_tmp/point-filter-lit.bmp",
+        "build/test_tmp/point-filter-shadow.bmp"};
+    const char* stage = "create point filter witness";
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_scene* scene = NULL;
+    henka_mesh* mesh = NULL;
+    henka_shader* shader = NULL;
+    henka_scene_render_settings settings;
+    henka_scene_environment_desc environment;
+    henka_camera camera = henka_camera_create_perspective(55.0f * HENKA_DEG_TO_RAD,
+        960.0f / 540.0f, 0.1f, 100.0f);
+    henka_material receiver_material = henka_material_default();
+    henka_material caster_material;
+    henka_transform transform = henka_transform_identity();
+    henka_scene_light_desc light = {HENKA_SCENE_LIGHT_POINT, {-2.4f, 1.0f, 2.6f},
+        {0,0,-1}, {1,1,1}, 24.0f, 12.0f, 1.0f, 0.5f, true};
+    uint32_t light_id = 0U;
+    unsigned lit_count = 0U, dark_count = 0U, intermediate_count = 0U, steps = 0U;
+    double maximum_step = 0.0, squared_steps = 0.0;
+    bool frame = false, passed = false;
+    config.application_name = "Henka point-shadow edge continuity";
+    config.window_width = 960;
+    config.window_height = 540;
+    config.asset_base_path = ".";
+    config.window_start_hidden = true;
+    if (henka_engine_create(&config, &engine) != HENKA_SUCCESS ||
+        henka_assets_load_shader(henka_engine_get_asset_manager(engine),
+            "assets/shaders/basic_lit.vert", "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_mesh_create_cube(engine, &mesh) != HENKA_SUCCESS ||
+        henka_scene_get_render_settings(scene, &settings) != HENKA_SUCCESS ||
+        henka_scene_get_environment(scene, &environment) != HENKA_SUCCESS) goto done;
+    settings.light_intensity = 0.0f;
+    settings.ambient_color = (henka_vec3){0,0,0};
+    environment.intensity = environment.sun.intensity = environment.moon.intensity = 0.0f;
+    camera.position = (henka_vec3){0,0,5};
+    stage = "configure point filter scene";
+    if (!henka_camera_look_at(&camera, (henka_vec3){0,0,0}) ||
+        henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_scene_set_render_settings(scene, settings) != HENKA_SUCCESS ||
+        henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        henka_engine_set_viewport_shading_mode(engine, HENKA_VIEWPORT_SHADING_RENDERED) != HENKA_SUCCESS)
+        goto done;
+    receiver_material.shader = shader;
+    receiver_material.base_color = (henka_vec4){0.7f,0.7f,0.7f,1};
+    receiver_material.use_lighting = true;
+    receiver_material.metallic = 0.0f;
+    receiver_material.roughness = 0.7f;
+    receiver_material.cast_shadows = true;
+    caster_material = receiver_material;
+    caster_material.receive_shadows = false;
+    henka_entity receiver = henka_scene_create_entity_named(scene, "Point filter receiver");
+    henka_entity caster = henka_scene_create_entity_named(scene, "Point filter independent caster");
+    transform.scale = (henka_vec3){7,4,0.03f};
+    if (receiver == HENKA_INVALID_ENTITY || caster == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_mesh(scene, receiver, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_mesh(scene, caster, mesh) != HENKA_SUCCESS ||
+        henka_scene_set_entity_transform(scene, receiver, transform) != HENKA_SUCCESS)
+        goto done;
+    transform = henka_transform_identity();
+    transform.position = (henka_vec3){-0.65f,0.0f,1.1f};
+    transform.scale = (henka_vec3){0.65f,0.8f,0.5f};
+    if (henka_scene_set_entity_transform(scene, caster, transform) != HENKA_SUCCESS ||
+        henka_scene_add_light(scene, light, &light_id) != HENKA_SUCCESS) goto done;
+    for (unsigned pass = 0U; pass < 2U; ++pass)
+    {
+        uint64_t point_draws = 0U;
+        receiver_material.receive_shadows = pass != 0U;
+        caster_material.cast_shadows = pass != 0U;
+        stage = "render actual lit and shadow edge witnesses";
+        if (henka_scene_set_entity_material(scene, receiver, receiver_material) != HENKA_SUCCESS ||
+            henka_scene_set_entity_material(scene, caster, caster_material) != HENKA_SUCCESS ||
+            henka_engine_request_frame_capture(engine, capture[pass]) != HENKA_SUCCESS ||
+            henka_renderer_begin_frame(engine->renderer) != HENKA_SUCCESS) goto done;
+        frame = true;
+        henka_renderer_clear_frame(engine->renderer);
+        if (henka_renderer_draw_scene(engine->renderer, scene) != HENKA_SUCCESS) goto done;
+        henka_opengl_renderer_get_shadow_draw_diagnostics(engine->renderer, NULL, &point_draws);
+        if (point_draws == 0U || henka_renderer_end_frame(engine->renderer) != HENKA_SUCCESS) goto done;
+        frame = false;
+    }
+    /* Seven vertical traversals of the real slanted edge. Normalize by
+     * the same-pixel no-shadow lit reference, not a fixed brightness.
+     * Sampling avoids the caster itself and the receiver silhouette. */
+    stage = "measure actual normalized shadow step";
+    const uint32_t columns[] = {500U,525U,550U,575U,600U,625U,645U};
+    for (size_t col = 0U; col < sizeof(columns) / sizeof(columns[0]); ++col)
+    {
+        double previous = 0.0;
+        for (uint32_t y = 245U; y <= 310U; ++y)
+        {
+            unsigned char lit[3], shadow[3];
+            if (!henka_test_read_bmp_pixel_rgb(capture[0], columns[col], y, lit) ||
+                !henka_test_read_bmp_pixel_rgb(capture[1], columns[col], y, shadow) ||
+                lit[0] < 30U) goto done;
+            double attenuation = (double)shadow[0] / (double)lit[0];
+            if (attenuation > 0.95) ++lit_count;
+            else if (attenuation < 0.10) ++dark_count;
+            else ++intermediate_count;
+            if (y != 245U)
+            {
+                double step = fabs(attenuation - previous);
+                maximum_step = fmax(maximum_step, step);
+                squared_steps += step * step;
+                ++steps;
+            }
+            previous = attenuation;
+        }
+    }
+    fprintf(stderr, "point filter edge: samples=%u lit=%u dark=%u mixed=%u max_step=%.5f mean_square_step=%.7f\n",
+        steps, lit_count, dark_count, intermediate_count, maximum_step,
+        steps != 0U ? squared_steps / steps : 0.0);
+    stage = "continuous edge preserves actual occlusion";
+    /* Broad independent-driver margin: old hard bands measured 0.427
+     * max step and .00533 energy; bilinear comparisons measured .216
+     * and .00181. Neither removing shadows nor darkening the whole scene
+     * can satisfy the separately counted lit/blocked interiors. */
+    if (steps != 455U || lit_count < 100U || dark_count < 150U ||
+        intermediate_count < 40U || maximum_step > 0.36 ||
+        squared_steps / steps > 0.0038) goto done;
+    passed = true;
+done:
+    if (frame) (void)henka_renderer_abort_frame(engine->renderer);
+    henka_scene_destroy(scene);
+    henka_mesh_destroy(mesh);
+    henka_engine_destroy(engine);
+    for (unsigned pass = 0U; pass < 2U; ++pass) (void)remove(capture[pass]);
+    if (!passed) fprintf(stderr, "point-filter continuity failed: %s\n", stage);
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == before);
+}
+
 void henka_test_model(void)
 {
     static const char* valid_gltf =
@@ -3392,4 +3532,5 @@ void henka_test_model(void)
     henka_test_gltf_scene_import();
     henka_test_extended_local_light_pixels();
     henka_test_point_shadow_receiver_plane();
+    henka_test_point_shadow_edge_filter();
 }

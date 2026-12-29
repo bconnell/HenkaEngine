@@ -504,18 +504,123 @@ vec3 pointReceiverPlaneNormal()
     return plane * inversesqrt(lengthSquared);
 }
 
+/* OpenGL cube-face coordinates use the same directions and up vectors as
+ * the actual point shadow pass. Keep depths NEAREST and interpolate only
+ * comparison results, preserving the blocked/lit regions and receiver-plane
+ * correction. Do not average incompatible radial depths across an edge. */
+vec2 pointShadowCubeCoordinates(vec3 direction, out int face)
+{
+    vec3 a = abs(direction);
+    float major;
+    vec2 coordinate;
+    if (a.x >= a.y && a.x >= a.z)
+    {
+        major = a.x;
+        if (direction.x >= 0.0) { face = 0; coordinate = vec2(-direction.z, -direction.y); }
+        else { face = 1; coordinate = vec2(direction.z, -direction.y); }
+    }
+    else if (a.y >= a.z)
+    {
+        major = a.y;
+        if (direction.y >= 0.0) { face = 2; coordinate = vec2(direction.x, direction.z); }
+        else { face = 3; coordinate = vec2(direction.x, -direction.z); }
+    }
+    else
+    {
+        major = a.z;
+        if (direction.z >= 0.0) { face = 4; coordinate = vec2(direction.x, -direction.y); }
+        else { face = 5; coordinate = vec2(-direction.x, -direction.y); }
+    }
+    return coordinate / major;
+}
+
+vec3 pointShadowCubeDirection(int face, vec2 coordinate)
+{
+    float s = coordinate.x;
+    float t = coordinate.y;
+    if (face == 0) return normalize(vec3(1.0, -t, -s));
+    if (face == 1) return normalize(vec3(-1.0, -t, s));
+    if (face == 2) return normalize(vec3(s, 1.0, t));
+    if (face == 3) return normalize(vec3(s, -1.0, -t));
+    if (face == 4) return normalize(vec3(s, -t, 1.0));
+    return normalize(vec3(-s, -t, -1.0));
+}
+
+vec3 pointShadowCubeTexelDirection(int face, vec2 texel, float resolution)
+{
+    vec2 coordinate = 2.0 * ((texel + vec2(0.5)) / resolution) - vec2(1.0);
+    vec3 direction = pointShadowCubeDirection(face, coordinate);
+    if (texel.x >= 0.0 && texel.y >= 0.0 && texel.x < resolution && texel.y < resolution)
+        return direction;
+    // A bilinear footprint may straddle the next cube face. Reproject
+    // to its actual sampled texel centre before the radial comparison,
+    // rather than clamping the footprint to the original face edge.
+    int adjacentFace;
+    vec2 adjacent = pointShadowCubeCoordinates(direction, adjacentFace);
+    vec2 adjacentTexel = clamp(floor((adjacent * 0.5 + 0.5) * resolution),
+        vec2(0.0), vec2(resolution - 1.0));
+    return pointShadowCubeDirection(adjacentFace,
+        2.0 * ((adjacentTexel + vec2(0.5)) / resolution) - vec2(1.0));
+}
+
+float pointShadowReceiverCompare(vec3 centerDirection, vec3 tapDirection,
+    float centerCosine, vec3 receiverPlane, float distanceToLight, float currentDepth)
+{
+    float tapDepth = currentDepth;
+    // Preserve the original guarded tangent-plane radial correction.
+    // The tap is now the actual texel-centre direction, including the
+    // neighbour on an adjacent face, not an interpolated stored depth.
+    float footprint = length(tapDirection - centerDirection);
+    if (footprint > 0.0 && centerCosine * centerCosine >= footprint)
+    {
+        float tapCosine = dot(receiverPlane, tapDirection);
+        if (tapCosine * tapCosine >= footprint && centerCosine * tapCosine > 0.0)
+        {
+            float receiverDistance = distanceToLight * centerCosine / tapCosine;
+            if (receiverDistance > 0.0 && receiverDistance <= pointShadowFarPlane)
+                tapDepth += (receiverDistance - distanceToLight) /
+                    max(pointShadowFarPlane, 0.0001);
+        }
+    }
+    return texture(pointShadowMap, tapDirection).r >= tapDepth ? 1.0 : 0.0;
+}
+
+float pointShadowBilinearCompare(vec3 centerDirection, vec3 filterDirection,
+    float centerCosine, vec3 receiverPlane, float distanceToLight, float currentDepth)
+{
+    int face;
+    vec2 coordinate = pointShadowCubeCoordinates(filterDirection, face);
+    float resolution = float(textureSize(pointShadowMap, 0).x);
+    vec2 texel = (coordinate * 0.5 + 0.5) * resolution - vec2(0.5);
+    vec2 baseTexel = floor(texel);
+    vec2 phase = fract(texel);
+    float visibility = 0.0;
+    for (int x = 0; x < 2; ++x)
+    {
+        for (int y = 0; y < 2; ++y)
+        {
+            float weight = (x == 0 ? 1.0 - phase.x : phase.x) *
+                (y == 0 ? 1.0 - phase.y : phase.y);
+            if (weight > 0.0)
+            {
+                vec3 tap = pointShadowCubeTexelDirection(face,
+                    baseTexel + vec2(x, y), resolution);
+                visibility += weight * pointShadowReceiverCompare(centerDirection,
+                    tap, centerCosine, receiverPlane, distanceToLight, currentDepth);
+            }
+        }
+    }
+    return visibility;
+}
+
 float pointShadowFactor(vec3 normal, vec3 lightDir, vec3 receiverPlane)
 {
     if (!usePointShadowMap)
-    {
         return 1.0;
-    }
     vec3 direction = fragWorldPosition - pointShadowLightPosition;
     float distanceToLight = length(direction);
     if (distanceToLight <= 0.0001 || distanceToLight > pointShadowFarPlane)
-    {
         return 1.0;
-    }
     float currentDepth = distanceToLight / max(pointShadowFarPlane, 0.0001) -
         max(0.002 * (1.0 - saturate(dot(normal, lightDir))), 0.0005);
     vec3 sampleDirection = direction / distanceToLight;
@@ -525,33 +630,8 @@ float pointShadowFactor(vec3 normal, vec3 lightDir, vec3 receiverPlane)
     for (int i = 0; i < 4; ++i)
     {
         vec3 tapDirection = normalize(sampleDirection + offsets[i]);
-        float tapDepth = currentDepth;
-        // Preserve the center comparison and original bias. A tangent
-        // plane intersection has relative radial change
-        // |n·center / n·tap - 1| <= |center - tap| / |n·tap|.
-        // Requiring both cosine magnitudes >= sqrt(angular footprint)
-        // bounds the relative extrapolation by that same square root;
-        // the bound approaches zero as the footprint shrinks. Near
-        // grazing incidence or an invalid plane use the original test.
-        // World-space direction is continuous across cube-face seams.
-        if (i != 0)
-        {
-            float footprint = length(tapDirection - sampleDirection);
-            if (footprint > 0.0 && centerCosine * centerCosine >= footprint)
-            {
-                float tapCosine = dot(receiverPlane, tapDirection);
-                if (tapCosine * tapCosine >= footprint && centerCosine * tapCosine > 0.0)
-                {
-                    float receiverDistance = distanceToLight * centerCosine / tapCosine;
-                    if (receiverDistance > 0.0 && receiverDistance <= pointShadowFarPlane)
-                    {
-                        tapDepth += (receiverDistance - distanceToLight) /
-                            max(pointShadowFarPlane, 0.0001);
-                    }
-                }
-            }
-        }
-        visible += texture(pointShadowMap, tapDirection).r >= tapDepth ? 1.0 : 0.0;
+        visible += pointShadowBilinearCompare(sampleDirection, tapDirection,
+            centerCosine, receiverPlane, distanceToLight, currentDepth);
     }
     return visible / 4.0;
 }
