@@ -272,7 +272,114 @@ static bool test_mixed_stroke_equivalence(void)
     return true;
 }
 
+static bool test_polygon_stroke(void)
+{
+    const size_t initial = henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc = {9, 12, 4, 4};
+    henka_authoring_mesh* mesh = NULL;
+    CHECK(henka_authoring_mesh_create(&desc, &mesh) == HENKA_SUCCESS);
+    henka_authoring_vertex_id ids[9];
+    henka_authoring_face_id faces[4];
+    for (size_t i = 0; i < 9; ++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh, (henka_vec3){(float)(i%3), (float)(i/3), 0},
+            (henka_vec2){(float)(i%3)/2, (float)(i/3)/2}, 7, &ids[i]) == HENKA_SUCCESS);
+    for (size_t f = 0; f < 4; ++f)
+    {
+        const size_t b = f + f/2;
+        const henka_authoring_vertex_id loop[4] = {ids[b], ids[b+1], ids[b+4], ids[b+3]};
+        CHECK(henka_authoring_mesh_add_face(mesh, loop, 4, 7, true, &faces[f]) == HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_set_face_corner_uv(mesh, faces[f], 1, (henka_vec2){.17f,.29f}) == HENKA_SUCCESS);
+    }
+    const henka_authoring_sculpt_dab dabs[] = {
+        {HENKA_AUTHORING_SCULPT_INFLATE,{1,1,0},.8f,.1f,{0,0,0},true},
+        {HENKA_AUTHORING_SCULPT_INFLATE,{1,1,.1f},.8f,.1f,{0,0,0},true}};
+    henka_authoring_sculpt_report report;
+    henka_authoring_mesh* original = NULL;
+    CHECK(henka_authoring_mesh_clone(mesh, &original) == HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,dabs,2,&report)==HENKA_SUCCESS);
+    CHECK(report.changed_vertices==1 && report.applied_dabs==2);
+    CHECK(fabsf(henka_authoring_mesh_get_vertex(mesh, ids[4])->position.z-.2f)<1e-6f);
+    for (size_t f = 0; f < 4; ++f)
+    {
+        const henka_authoring_face* a=henka_authoring_mesh_get_face(mesh,faces[f]);
+        const henka_authoring_face* b=henka_authoring_mesh_get_face(original,faces[f]);
+        CHECK(a && b && a->corner_count==4 && a->material_region==7 && a->smooth);
+        for(size_t k=0;k<4;++k)
+            CHECK(a->vertices[k]==b->vertices[k] && a->uvs[k].x==b->uvs[k].x && a->uvs[k].y==b->uvs[k].y);
+    }
+    for (size_t i=0;i<2;++i)
+        CHECK(henka_authoring_mesh_sculpt_stroke(original,&dabs[i],1,&report)==HENKA_SUCCESS);
+    for (size_t i=0;i<9;++i)
+    {
+        const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,ids[i])->position;
+        const henka_vec3 b=henka_authoring_mesh_get_vertex(original,ids[i])->position;
+        CHECK(a.x==b.x && a.y==b.y && a.z==b.z);
+    }
+    CHECK(henka_authoring_mesh_validate(mesh));
+    henka_authoring_mesh_destroy(mesh);
+    henka_authoring_mesh_destroy(original);
+    CHECK(henka_memory_get_allocation_count()==initial);
+    return true;
+}
+
+static bool test_concave_polygon_recovery(void)
+{
+    const size_t initial=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={5,5,1,5};
+    const henka_vec3 positions[5]={{0,0,0},{2,0,0},{2,2,0},{1,.8f,0},{0,2,0}};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id ids[5];
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_create(&desc,&mesh)==HENKA_SUCCESS);
+    for (size_t i=0;i<5;++i)
+        CHECK(henka_authoring_mesh_add_vertex(mesh,positions[i],(henka_vec2){.1f,.8f},7,&ids[i])==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_face(mesh,ids,5,7,true,&face)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,face,2,(henka_vec2){.7f,.4f})==HENKA_SUCCESS);
+    const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,positions[3],.25f,1,{0,.1f,0},false};
+    const size_t live=henka_memory_get_allocation_count();
+    henka_authoring_sculpt_report report={0};
+    for (size_t budget=0;;++budget)
+    {
+        henka_memory_test_fail_after(budget);
+        const henka_result result=henka_authoring_mesh_sculpt_stroke(mesh,&dab,1,&report);
+        henka_memory_test_disable_failures();
+        CHECK(henka_memory_get_allocation_count()==live && henka_authoring_mesh_validate(mesh));
+        if (result==HENKA_SUCCESS)
+        {
+            printf("Concave polygon allocation failures: %zu\n",budget);
+            break;
+        }
+        CHECK(result==HENKA_ERROR_OUT_OF_MEMORY && !report.changed_vertices && !report.applied_dabs);
+        CHECK(henka_authoring_mesh_get_vertex(mesh,ids[3])->position.y==positions[3].y);
+        henka_authoring_mesh* probe=NULL;
+        CHECK(henka_authoring_mesh_clone(mesh,&probe)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_sculpt_stroke(probe,&dab,1,NULL)==HENKA_SUCCESS);
+        henka_authoring_mesh_destroy(probe);
+    }
+    CHECK(report.changed_vertices==1 && report.applied_dabs==1);
+    CHECK(henka_authoring_mesh_get_vertex(mesh,ids[3])->position.y>.8f);
+    henka_authoring_render_vertex vertices[9];
+    uint32_t indices[9];
+    henka_authoring_render_data data={0};
+    data.vertices=vertices; data.vertex_capacity=9;
+    data.indices=indices; data.index_capacity=9;
+    CHECK(henka_authoring_mesh_evaluate(mesh,&data)==HENKA_SUCCESS && data.index_count==9);
+    const char* path="henka_sculpt_polygon_roundtrip.hams";
+    CHECK(henka_authoring_mesh_save_file_new(mesh,path)==HENKA_SUCCESS);
+    henka_authoring_mesh* reopened=NULL;
+    CHECK(henka_authoring_mesh_load_file_new(path,&reopened)==HENKA_SUCCESS);
+    CHECK(remove(path)==0);
+    const henka_authoring_face* saved=henka_authoring_mesh_get_face(reopened,face);
+    CHECK(saved && saved->corner_count==5 && saved->uvs[2].x==.7f && saved->uvs[2].y==.4f);
+    CHECK(henka_authoring_mesh_get_vertex(reopened,ids[3])->position.y==
+        henka_authoring_mesh_get_vertex(mesh,ids[3])->position.y);
+    henka_authoring_mesh_destroy(reopened);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_memory_get_allocation_count()==initial);
+    return true;
+}
+
 int main(void)
 {
-    return test_mixed_stroke_equivalence() && test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_concave_polygon_recovery() && test_polygon_stroke() && test_mixed_stroke_equivalence() && test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
 }

@@ -1503,3 +1503,52 @@ complete portability for external mesh, audio or other dependencies.
 The legacy scene override format stores paths but not arbitrary texture
 descriptors; exact descriptor round-trips require a separate compatible
 format extension. No private scene content or assets are included.
+
+### Polygon sculpt source preservation
+
+On base ef2e422d3338a6c32bb3bdc1531ebb7f2084d0f3 the four quad
+fixture was rejected before the first brush dab. The sculpt transaction
+now retains each logical corner loop, weights its incident normal once
+per vertex, and borrows the renderer's triangulation for local collapse
+and winding checks. Smoothing and feature protection follow authored
+edges, including seams. A triangle retains its existing normal arithmetic.
+
+The strict GCC C17 ASan and UBSan suite passed its existing triangle
+tests, a two dab quad deformation, exact single dab equivalence and a
+concave five corner in-plane edit. All 47 injected allocation failures
+on that n-gon recovered without a mutation or tracked allocation leak.
+The same test evaluated three render triangles and reopened HAMS with
+identical edited coordinates and corner UVs.
+
+A scoped native Linux offscreen OpenGL test linked the sculpt change
+with the exact 231207b843d3dff2108bab6cabac09f0895e2898 engine
+libraries and exercised the existing screen-segment preview, material
+mesh publication, commit, undo and redo on a quad grid. It passed and
+engine shutdown reported no tracked allocations. No physical pointer
+or screenshot acceptance is claimed. Folded or inverted render
+triangles remain rejected, including concave nonplanar surfaces for
+which the current tessellation cannot supply a valid local interior.
+General remeshing, all tools on dense surfaces and independent
+integrated Windows acceptance remain open.
+
+### Dense projected painting
+
+Base ef2e422d3338a6c32bb3bdc1531ebb7f2084d0f3. A brush segment previously
+walked every face for every pixel. The segment now borrows the existing
+selection acceleration code and owns its index only until the segment
+ends. Exact triangle order, UV interpolation, per sample scene visibility
+and the ordinary source walk remain authoritative.
+
+A focused GCC C17 ASan and UBSan harness projected 144 pixels across
+4096 quads. Three CPU timings in milliseconds were 2325.731, 2513.265
+and 2543.185 before the change and 52.045, 34.284 and 44.514 after it.
+Every final stroke matched the individual ray reference byte for byte
+and tracked allocations returned to zero. This isolated benchmark used
+an unobstructed visibility adapter. LeakSanitizer was disabled because
+of process tracing. These timings exclude scene occlusion and GPU work.
+
+The native dense editor test now compares a 1024 face stroke against
+144 individual samples, restores a foreground mesh and checks that no
+texels change through it. Strict GCC syntax checks passed with the
+pinned SDL headers. Windows execution, pointer latency and visual
+acceptance remain open.

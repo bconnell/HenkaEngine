@@ -5,6 +5,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "../core/checked.h"
+
 #define SCULPT_MAX_SLOT_VISITS 4194304U
 
 typedef struct sculpt_vec
@@ -95,7 +97,13 @@ static bool sculpt_valid_dab(const henka_authoring_sculpt_dab* dab)
 }
 
 typedef struct sculpt_edge { size_t a, b; bool surface; } sculpt_edge;
-typedef struct sculpt_face { size_t v[3]; sculpt_vec normal; } sculpt_face;
+typedef struct sculpt_triangle_data { size_t v[3]; sculpt_vec normal; } sculpt_triangle_data;
+typedef struct sculpt_face
+{
+    henka_authoring_face_id id;
+    size_t corner_offset, corner_count, triangle_offset;
+    sculpt_vec normal;
+} sculpt_face;
 
 static bool sculpt_dense_index(const henka_authoring_mesh* mesh,
     const sculpt_vertex* vertices, size_t count, henka_authoring_vertex_id id, size_t* index)
@@ -113,7 +121,7 @@ static bool sculpt_dense_index(const henka_authoring_mesh* mesh,
     return true;
 }
 
-static bool sculpt_triangle(const sculpt_vertex* vertices,const sculpt_face* face,sculpt_vec* normal)
+static bool sculpt_triangle(const sculpt_vertex* vertices,const sculpt_triangle_data* face,sculpt_vec* normal)
 {
     const sculpt_vec a=vertices[face->v[0]].position;
     const sculpt_vec b=vertices[face->v[1]].position;
@@ -122,11 +130,86 @@ static bool sculpt_triangle(const sculpt_vertex* vertices,const sculpt_face* fac
     return sculpt_finite(*normal) && sculpt_length(*normal)>0.0;
 }
 
+/* Logical polygon normals weight each incident face once per vertex.
+ * Use the renderer's tessellation for local inversion/collapse checks. No
+ * diagonal becomes a source edge, and smoothing still follows logical edges. */
+static henka_result sculpt_refresh_face(const henka_authoring_mesh* mesh,
+    const sculpt_vertex* vertices, const size_t* corners, sculpt_face* face,
+    sculpt_triangle_data* triangles, bool first)
+{
+    sculpt_triangle_data* local = triangles + face->triangle_offset;
+    const size_t* loop = corners + face->corner_offset;
+    const size_t count = face->corner_count - 2U;
+
+    /* Triangular source meshes keep their original arithmetic and costs. */
+    if (face->corner_count == 3U)
+    {
+        if (first)
+            for (size_t k = 0; k < 3; ++k) local[0].v[k] = loop[k];
+        sculpt_vec normal;
+        if (!sculpt_triangle(vertices, &local[0], &normal) ||
+            (!first && (sculpt_length(normal) < sculpt_length(face->normal) * 1e-6 ||
+                sculpt_dot(face->normal, normal) <= 0.0)))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        local[0].normal = face->normal = normal;
+        return HENKA_SUCCESS;
+    }
+
+    /* Check the old connectivity before accepting a new tessellation. */
+    if (!first)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            sculpt_vec normal;
+            const bool nonzero = sculpt_triangle(vertices, &local[i], &normal);
+            const double old_length = sculpt_length(local[i].normal);
+            if (!sculpt_finite(normal) ||
+                (old_length > 0.0 && (!nonzero ||
+                    sculpt_length(normal) < old_length * 1e-6 ||
+                    sculpt_dot(local[i].normal, normal) <= 0.0)))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+
+    henka_authoring_triangle_corners* tessellation = NULL;
+    henka_result result = henka_authoring_mesh_face_tessellation(mesh, face->id, &tessellation);
+    if (result != HENKA_SUCCESS) return result;
+
+    sculpt_vec sum = {0};
+    for (size_t i = 0; i < count; ++i)
+    {
+        const henka_authoring_triangle_corners span = henka_authoring_triangle_at(tessellation, i);
+        for (size_t k = 0; k < 3; ++k)
+            local[i].v[k] = loop[span.corner[k]];
+        const bool valid = sculpt_triangle(vertices, &local[i], &local[i].normal);
+        if (!sculpt_finite(local[i].normal) || (!valid && face->corner_count == 3U))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        sum = sculpt_add(sum, local[i].normal);
+    }
+    henka_free(tessellation);
+    if (result != HENKA_SUCCESS) return result;
+    const double length = sculpt_length(sum);
+    if (!sculpt_finite(sum) || !(length > 0.0) ||
+        (!first && (length < sculpt_length(face->normal) * 1e-6 ||
+            sculpt_dot(face->normal, sum) <= 0.0)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    for (size_t i = 0; i < count; ++i)
+        if (sculpt_length(local[i].normal) > 0.0 &&
+            sculpt_dot(local[i].normal, sum) <= 0.0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    face->normal = sum;
+    return HENKA_SUCCESS;
+}
+
 /* Enumerate physical slots once per stroke, retaining their traversal order.
  * Topology does not change during a stroke; subsequent dabs visit live data. */
 static bool sculpt_prepare(const henka_authoring_mesh* mesh,
     const henka_authoring_mesh_desc* desc,const henka_authoring_mesh_counts* counts,
-    sculpt_vertex* vertices,sculpt_edge* edges,sculpt_face* faces)
+    sculpt_vertex* vertices,sculpt_edge* edges,sculpt_face* faces, size_t* corners)
 {
     size_t n=0U;
     for (size_t i=0U;i<desc->max_vertices;++i)
@@ -139,18 +222,26 @@ static bool sculpt_prepare(const henka_authoring_mesh* mesh,
     }
     if (n!=counts->vertices) return false;
     n=0U;
+    size_t corner_offset=0U, triangle_offset=0U;
     for (size_t i=0U;i<desc->max_faces;++i)
     {
         henka_authoring_face_id id;
         if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
         const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
-        if (n>=counts->faces || !face || face->corner_count!=3U) return false;
-        for (size_t j=0U;j<3U;++j)
+        if (n>=counts->faces || !face || face->corner_count<3U) return false;
+        faces[n].id = id;
+        faces[n].corner_offset = corner_offset;
+        faces[n].triangle_offset = triangle_offset;
+        faces[n].corner_count = face->corner_count;
+        for (size_t j=0U;j<face->corner_count;++j)
         {
-            if (!sculpt_dense_index(mesh,vertices,counts->vertices,face->vertices[j],&faces[n].v[j]))
+            size_t vertex;
+            if (!sculpt_dense_index(mesh,vertices,counts->vertices,face->vertices[j],&vertex))
                 return false;
-            vertices[faces[n].v[j]].surface=true;
+            corners[corner_offset++] = vertex;
+            vertices[vertex].surface=true;
         }
+        triangle_offset += face->corner_count-2U;
         ++n;
     }
     if (n!=counts->faces) return false;
@@ -181,7 +272,8 @@ static bool sculpt_prepare(const henka_authoring_mesh* mesh,
 
 static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     const henka_authoring_mesh_counts* counts, const henka_authoring_sculpt_dab* dab,
-    sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces,bool first)
+    sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces,
+    const size_t* corners, sculpt_triangle_data* triangles, bool first)
 {
     const sculpt_vec center=sculpt_from_vec3(dab->center);
     sculpt_vec direction=sculpt_from_vec3(dab->direction);
@@ -212,12 +304,15 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     if (first || needs_normal)
         for (size_t i=0U;i<counts->faces;++i)
         {
-            if (first && !sculpt_triangle(vertices,&faces[i],&faces[i].normal))
-                return HENKA_ERROR_INVALID_ARGUMENT;
+            if (first)
+            {
+                const henka_result prepared = sculpt_refresh_face(mesh, vertices, corners, &faces[i], triangles, true);
+                if (prepared != HENKA_SUCCESS) return prepared;
+            }
             if (needs_normal)
-                for (size_t j=0U;j<3U;++j)
+                for (size_t j=0U;j<faces[i].corner_count;++j)
                 {
-                    sculpt_vertex* v=&vertices[faces[i].v[j]];
+                    sculpt_vertex* v=&vertices[corners[faces[i].corner_offset+j]];
                     v->normal=sculpt_add(v->normal,faces[i].normal);
                 }
         }
@@ -328,16 +423,9 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
     }
     for (size_t i=0U;i<counts->faces;++i)
     {
-        sculpt_vec normal;
-        if (!sculpt_triangle(vertices,&faces[i],&normal)) return HENKA_ERROR_INVALID_ARGUMENT;
-        const double old_length=sculpt_length(faces[i].normal);
-        const double new_length=sculpt_length(normal);
-        /* Reject nearly collapsed triangles and turns of 90 degrees or more
-         * at the actual stored float positions. */
-        if (new_length<old_length*1e-6 ||
-            sculpt_dot(faces[i].normal,normal)<=0.0)
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        faces[i].normal=normal;
+        const henka_result validated = sculpt_refresh_face(
+            mesh, vertices, corners, &faces[i], triangles, false);
+        if (validated != HENKA_SUCCESS) return validated;
     }
     return HENKA_SUCCESS;
 }
@@ -368,18 +456,31 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     if (dab_count > SIZE_MAX / sizeof(*dabs)) return HENKA_ERROR_LIMIT;
     for (size_t i=0U;i<dab_count;++i)
         if (!sculpt_valid_dab(&dabs[i])) return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t corner_count = 0U, triangle_count = 0U;
+    for (size_t slot = 0; slot < desc.max_faces; ++slot)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh, slot, &id) != HENKA_SUCCESS) continue;
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, id);
+        if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!henka_checked_size_add(corner_count, face->corner_count, &corner_count) ||
+            !henka_checked_size_add(triangle_count, face->corner_count - 2U, &triangle_count))
+            return HENKA_ERROR_LIMIT;
+    }
+    size_t* corners = henka_calloc(corner_count, sizeof(*corners));
+    sculpt_triangle_data* triangles = henka_calloc(triangle_count, sizeof(*triangles));
     sculpt_vertex* vertices=henka_calloc(counts.vertices,sizeof(*vertices));
     sculpt_face* faces=henka_calloc(counts.faces,sizeof(*faces));
     sculpt_edge* edges=henka_calloc(counts.edges,sizeof(*edges));
     henka_authoring_mesh* candidate=NULL;
     henka_result result=HENKA_ERROR_OUT_OF_MEMORY;
-    if (vertices && faces && edges)
+    if (vertices && faces && edges && corners && triangles)
     {
-        result=sculpt_prepare(mesh,&desc,&counts,vertices,edges,faces)
+        result=sculpt_prepare(mesh,&desc,&counts,vertices,edges,faces,corners)
             ? henka_authoring_mesh_clone(mesh,&candidate) : HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t i=0U;i<dab_count && result==HENKA_SUCCESS;++i)
         {
-            result=sculpt_apply_dab(candidate,&counts,&dabs[i],vertices,edges,faces,i==0U);
+            result=sculpt_apply_dab(candidate,&counts,&dabs[i],vertices,edges,faces,corners,triangles,i==0U);
             if (result==HENKA_SUCCESS) ++report.applied_dabs;
         }
         if (result==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate))
@@ -394,6 +495,8 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     henka_authoring_mesh_destroy(candidate);
     henka_free(edges);
     henka_free(faces);
+    henka_free(corners);
+    henka_free(triangles);
     henka_free(vertices);
     if (result==HENKA_SUCCESS && out_report) *out_report=report;
     return result;
