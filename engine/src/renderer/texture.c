@@ -354,62 +354,41 @@ henka_result henka_texture_create_from_ktx2_memory_with_mip_limit(
     uint32_t max_resident_mips,
     henka_texture** out_texture)
 {
-#if defined(HENKA_WITH_KTX2_TRANSCODER)
-    henka_result transcoder_result;
-
+    henka_result result;
+#if !defined(HENKA_WITH_KTX2_TRANSCODER)
+    henka_ktx2_header header;
+    henka_ktx2_level_record first;
+#endif
     if (out_texture != NULL) *out_texture = NULL;
     if (engine == NULL || data == NULL || descriptor == NULL || out_texture == NULL ||
         henka_texture_descriptor_validate(descriptor) != HENKA_SUCCESS)
+    {
+#if defined(HENKA_WITH_KTX2_TRANSCODER)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    transcoder_result = henka_renderer_create_texture_from_ktx2_memory_with_mip_limit(
-        engine->renderer, data, data_size, descriptor, max_resident_mips, out_texture);
-    if (transcoder_result == HENKA_SUCCESS)
-    {
-        (*out_texture)->source_byte_size = data_size;
-        (*out_texture)->original_channel_count = 4;
-        (*out_texture)->source_class = HENKA_TEXTURE_SOURCE_CLASS_LDR_8_BIT;
-        (*out_texture)->content_revision = 1U;
-    }
-    return transcoder_result;
 #else
-    henka_ktx2_header header;
-    henka_ktx2_level_record level;
-    uint64_t base_level_offset=0U;
-    uint32_t level_width,level_height;
-    henka_result result;
-
-    if (out_texture != NULL) *out_texture = NULL;
-    if (max_resident_mips != 0U || engine == NULL || !descriptor || !out_texture ||
-        henka_texture_descriptor_validate(descriptor) != HENKA_SUCCESS ||
-        !henka_ktx2_preflight(data,data_size,&header) ||
-        !header.levels || header.supercompression!=0U ||
-        (header.vk_format!=37U && header.vk_format!=43U) ||
-        ((header.vk_format==43U)!=(descriptor->color_space==HENKA_TEXTURE_COLOR_SPACE_SRGB)))
+        /* Preserve the native fallback's source-admission error contract. */
         return HENKA_ERROR_ASSET_SOURCE;
-    level_width=header.width;
-    level_height=header.height;
-    for (uint32_t i=0U;i<header.levels;++i)
-    {
-        size_t expected_bytes;
-        if (!henka_ktx2_read_level(data,data_size,i,&level) ||
-            !henka_checked_rgba8_size((int)level_width,(int)level_height,&expected_bytes) ||
-            level.length!=(uint64_t)expected_bytes || level.uncompressed_length!=(uint64_t)expected_bytes)
-            return HENKA_ERROR_ASSET_SOURCE;
-        if (!i) base_level_offset=level.offset;
-        if (level_width>1U) level_width/=2U;
-        if (level_height>1U) level_height/=2U;
+#endif
     }
-    result=henka_texture_create_from_rgba8_with_descriptor(
-        engine,(int)header.width,(int)header.height,data+(size_t)base_level_offset,descriptor,out_texture);
+#if !defined(HENKA_WITH_KTX2_TRANSCODER)
+    if (max_resident_mips != 0U || !henka_ktx2_preflight(data,data_size,&header) ||
+        !henka_ktx2_read_level(data,data_size,0U,&first))
+        return HENKA_ERROR_ASSET_SOURCE;
+#endif
+    result = henka_renderer_create_texture_from_ktx2_memory_with_mip_limit(
+        engine->renderer, data, data_size, descriptor, max_resident_mips, out_texture);
     if (result == HENKA_SUCCESS)
     {
         (*out_texture)->source_byte_size = data_size;
         (*out_texture)->original_channel_count = 4;
         (*out_texture)->source_class = HENKA_TEXTURE_SOURCE_CLASS_LDR_8_BIT;
         (*out_texture)->content_revision = 1U;
+#if !defined(HENKA_WITH_KTX2_TRANSCODER)
+        (*out_texture)->alpha_mode = henka_texture_classify_alpha(
+            data+(size_t)first.offset,(size_t)first.length/4U);
+#endif
     }
     return result;
-#endif
 }
 
 henka_result henka_texture_create_from_ktx2_memory(

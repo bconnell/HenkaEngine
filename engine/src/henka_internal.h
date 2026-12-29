@@ -23,7 +23,6 @@
 
 #include "scene/scene_internal.h"
 
-#if defined(HENKA_WITH_KTX2_TRANSCODER)
 typedef enum henka_ktx2_gpu_format
 {
     HENKA_KTX2_GPU_FORMAT_RGBA8 = 0,
@@ -56,6 +55,7 @@ typedef struct henka_ktx2_upload_level
 typedef struct henka_ktx2_upload
 {
     unsigned char* data;
+    const unsigned char* borrowed_data; /* validated synchronous native source */
     size_t data_size;
     int width;
     int height;
@@ -67,6 +67,7 @@ typedef struct henka_ktx2_upload
     henka_ktx2_upload_level levels[16];
 } henka_ktx2_upload;
 
+#if defined(HENKA_WITH_KTX2_TRANSCODER)
 void henka_ktx2_upload_dispose(henka_ktx2_upload* upload);
 henka_result henka_ktx2_prepare_upload(
     const unsigned char* data,
