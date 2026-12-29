@@ -144,6 +144,15 @@ static bool henka_scene_bump_render_revision(henka_scene* scene)
     return true;
 }
 
+/* Caller has already preflighted the content-revision capacity. */
+static void henka_scene_publish_visibility(
+    henka_scene* scene, henka_scene_entity_record* record, bool visible)
+{
+    record->visible = visible;
+    (void)henka_scene_bump_render_revision(scene);
+    record->selection_revision = scene->content_revision;
+}
+
 static bool henka_scene_bump_camera_revision(henka_scene* scene)
 {
     if (!henka_scene_camera_revision_available(scene))
@@ -1510,8 +1519,7 @@ henka_result henka_scene_apply_entity_presentation(
     }
     if (visible_changed)
     {
-        record->visible = update->visible;
-        (void)henka_scene_bump_render_revision(scene);
+        henka_scene_publish_visibility(scene, record, update->visible);
     }
     if (renderer_enabled_changed)
     {
@@ -1940,8 +1948,7 @@ static henka_result henka_scene_apply_entity_presentation_batch_internal(
             (void)henka_scene_bump_render_revision(scene);
         if (item->visible_changed)
         {
-            record->visible = item->update.visible;
-            (void)henka_scene_bump_render_revision(scene);
+            henka_scene_publish_visibility(scene, record, item->update.visible);
         }
         if (item->renderer_enabled_changed)
         {
@@ -2752,6 +2759,7 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
     scene->active_slots[index] = (uint32_t)index;
     ++scene->entity_count;
     henka_scene_bump_render_revision(scene);
+    record->selection_revision = scene->content_revision;
     return entity;
 }
 
@@ -2840,6 +2848,12 @@ bool henka_scene_is_entity_visible(const henka_scene* scene, henka_entity entity
 
     record = henka_scene_get_entity_record_const(scene, entity);
     return record != NULL ? record->visible : false;
+}
+
+uint64_t henka_scene_get_entity_selection_revision(const henka_scene* scene, henka_entity entity)
+{
+    const henka_scene_entity_record* record = henka_scene_get_entity_record_const(scene, entity);
+    return record != NULL ? record->selection_revision : 0U;
 }
 
 bool henka_scene_is_entity_renderer_enabled(
@@ -4116,8 +4130,7 @@ henka_result henka_scene_set_entity_visible(henka_scene* scene, henka_entity ent
         {
             return HENKA_ERROR_LIMIT;
         }
-        record->visible = visible;
-        henka_scene_bump_render_revision(scene);
+        henka_scene_publish_visibility(scene, record, visible);
     }
     return HENKA_SUCCESS;
 }
@@ -4249,8 +4262,10 @@ henka_result henka_scene_set_entity_flags(henka_scene* scene, henka_entity entit
         return HENKA_ERROR_LIMIT;
     }
 
+    const bool helper_changed = ((record->flags ^ flags) & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U;
     record->flags = flags;
     henka_scene_bump_render_revision(scene);
+    if (helper_changed) record->selection_revision = scene->content_revision;
     return HENKA_SUCCESS;
 }
 

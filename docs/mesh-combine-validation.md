@@ -43,3 +43,32 @@ CI job, using the already-built editor and pinned software OpenGL. Both
 views and their hash/provenance assertions are mandatory; the separate
 recovery workflows remain in their branch history rather than duplicating
 ordinary integrated CI. Windows exact integrated CI is still required.
+
+## Selection eligibility and Linux editor portability
+
+The prior focused Windows authoring run 52416682070 compiled and passed
+mesh/combine/object membership. Its editor invocation changed directory
+into the `tests` subdirectory. Six shader/model loads failed because the
+assets are copied to the build root; the registered CTest contract uses
+that root. This failure is not a passing Windows editor run. The
+canonical workflow retains those same groups via CTest.
+
+A red native membership regression demonstrated that an external
+hide/show cycle revived passive selection without a new user action.
+Visibility and helper-role changes now stamp the affected entity using
+the existing scene content revision in the same authoritative mutation.
+The action context records that identity for active and passive members;
+read queries and future selection operations do not admit stale members.
+Single, world-batch and local-batch presentation, direct visibility,
+helper round-trip, and unrelated/no-op updates are covered. Explicit
+legacy hidden-object inspection remains possible. No scene persistence
+format changes or extra global revision increments are required.
+
+Linux strict GCC rejected the script preview line-number buffer because
+`size_t` formatting can require more than 16 characters. The buffer now
+uses a portable bit-width-derived bound; the complete scoped native
+Sandbox build passed after the repair. Linux headless 112/112 passed
+again (16.32 seconds), and the native membership and action, interaction,
+and object-authoring groups passed using the existing build-root assets
+and Mesa offscreen renderer. KTX2 was disabled only for the Linux focused
+build; normal Windows CI retains its original KTX2 support.

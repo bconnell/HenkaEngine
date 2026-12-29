@@ -16,12 +16,19 @@ typedef struct henka_action_default_transform_record
     henka_transform transform;
 } henka_action_default_transform_record;
 
+typedef struct henka_action_selection_member
+{
+    henka_entity entity;
+    uint64_t eligibility_revision;
+} henka_action_selection_member;
+
 struct henka_action_context
 {
     henka_scene* scene;
     henka_camera* camera;
     henka_entity selected_entity;
-    henka_entity* passive;
+    uint64_t selected_eligibility_revision;
+    henka_action_selection_member* passive;
     size_t passive_count;
     size_t passive_capacity;
     henka_action_default_transform_record* default_transforms;
@@ -218,6 +225,7 @@ static void henka_action_reset_state(henka_action_context* context)
     }
 
     context->selected_entity = HENKA_INVALID_ENTITY;
+    context->selected_eligibility_revision = 0U;
     context->passive_count = 0U;
     context->default_transform_count = 0U;
 }
@@ -236,25 +244,36 @@ static bool henka_action_is_user_entity(const henka_action_context* context, hen
 static size_t passive_index(const henka_action_context* context, henka_entity entity)
 {
     for (size_t i = 0; i < context->passive_count; ++i)
-        if (context->passive[i] == entity) return i;
+        if (context->passive[i].entity == entity) return i;
     return context->passive_count;
 }
 
 static void remove_member(henka_action_context* context, henka_entity entity)
 {
     if (context->selected_entity == entity)
+    {
         context->selected_entity = HENKA_INVALID_ENTITY;
+        context->selected_eligibility_revision = 0U;
+    }
     const size_t index = passive_index(context, entity);
     if (index < context->passive_count)
         context->passive[index] = context->passive[--context->passive_count];
 }
 
+static bool passive_member_is_current(const henka_action_context* context,
+    henka_action_selection_member member)
+{
+    return henka_action_is_user_entity(context, member.entity) &&
+        henka_scene_is_entity_visible(context->scene, member.entity) &&
+        member.eligibility_revision == henka_scene_get_entity_selection_revision(context->scene, member.entity);
+}
+
 bool henka_action_is_selected(const henka_action_context* context, henka_entity entity)
 {
-    return henka_action_is_user_entity(context, entity) &&
-        (context->selected_entity == entity ||
-            (henka_scene_is_entity_visible(context->scene, entity) &&
-             passive_index(context, entity) < context->passive_count));
+    if (!henka_action_is_user_entity(context, entity)) return false;
+    if (henka_action_context_get_selected_entity(context) == entity) return true;
+    const size_t index = passive_index(context, entity);
+    return index < context->passive_count && passive_member_is_current(context, context->passive[index]);
 }
 
 henka_result henka_action_select(henka_action_context* context, henka_entity entity,
@@ -278,18 +297,17 @@ henka_result henka_action_select(henka_action_context* context, henka_entity ent
             size_t live = 0;
             for (size_t i = 0; i < context->passive_count; ++i)
             {
-                const henka_entity member = context->passive[i];
-                if (member != entity && henka_action_is_user_entity(context, member) &&
-                    henka_scene_is_entity_visible(context->scene, member)) ++live;
+                const henka_action_selection_member member = context->passive[i];
+                if (member.entity != entity && passive_member_is_current(context, member)) ++live;
             }
             if (retain && live == context->passive_capacity)
             {
                 size_t required, capacity, bytes;
                 if (!henka_checked_size_add(live, 1, &required) ||
-                    !henka_checked_array_capacity(live, required, 8, sizeof(henka_entity), SIZE_MAX, &capacity) ||
-                    !henka_checked_size_multiply(capacity, sizeof(henka_entity), &bytes))
+                    !henka_checked_array_capacity(live, required, 8, sizeof(henka_action_selection_member), SIZE_MAX, &capacity) ||
+                    !henka_checked_size_multiply(capacity, sizeof(henka_action_selection_member), &bytes))
                     return HENKA_ERROR_LIMIT;
-                henka_entity* grown = henka_realloc(context->passive, bytes);
+                henka_action_selection_member* grown = henka_realloc(context->passive, bytes);
                 if (!grown) return HENKA_ERROR_OUT_OF_MEMORY;
                 context->passive = grown;
                 context->passive_capacity = capacity;
@@ -297,15 +315,15 @@ henka_result henka_action_select(henka_action_context* context, henka_entity ent
             size_t write = 0;
             for (size_t i = 0; i < context->passive_count; ++i)
             {
-                const henka_entity member = context->passive[i];
-                if (member != entity && henka_action_is_user_entity(context, member) &&
-                    henka_scene_is_entity_visible(context->scene, member))
+                const henka_action_selection_member member = context->passive[i];
+                if (member.entity != entity && passive_member_is_current(context, member))
                     context->passive[write++] = member;
             }
-            if (retain) context->passive[write++] = old;
+            if (retain) context->passive[write++] = (henka_action_selection_member){old, context->selected_eligibility_revision};
             context->passive_count = write;
         }
         context->selected_entity = next;
+        context->selected_eligibility_revision = henka_scene_get_entity_selection_revision(context->scene, next);
     }
     *out_active = next;
     return HENKA_SUCCESS;
@@ -379,9 +397,7 @@ static henka_result henka_action_fill_scene_summary(const henka_action_context* 
     out_summary->helper_entity_count = helper_count;
     out_summary->user_entity_count = active_count - helper_count;
     out_summary->visible_user_entity_count = visible_user_count;
-    out_summary->selected_entity = henka_action_is_user_entity(context, context->selected_entity)
-        ? context->selected_entity
-        : HENKA_INVALID_ENTITY;
+    out_summary->selected_entity = henka_action_context_get_selected_entity(context);
     return HENKA_SUCCESS;
 }
 
@@ -561,7 +577,8 @@ henka_result henka_action_context_register_default_transform(
 
 henka_entity henka_action_context_get_selected_entity(const henka_action_context* context)
 {
-    if (!henka_action_is_user_entity(context, context != NULL ? context->selected_entity : HENKA_INVALID_ENTITY))
+    if (!henka_action_is_user_entity(context, context != NULL ? context->selected_entity : HENKA_INVALID_ENTITY) ||
+        context->selected_eligibility_revision != henka_scene_get_entity_selection_revision(context->scene, context->selected_entity))
     {
         return HENKA_INVALID_ENTITY;
     }
@@ -888,6 +905,7 @@ henka_result henka_action_execute(
             {
                 context->passive_count = 0;
                 context->selected_entity = request->params.entity.entity;
+                context->selected_eligibility_revision = henka_scene_get_entity_selection_revision(context->scene, context->selected_entity);
             }
             result.selected_entity = request->params.entity.entity;
             henka_action_set_message(&result, request->dry_run ? "Validated object selection." : "Selected object.");
@@ -901,22 +919,23 @@ henka_result henka_action_execute(
             {
                 context->passive_count = 0;
                 context->selected_entity = HENKA_INVALID_ENTITY;
+                context->selected_eligibility_revision = 0U;
             }
             result.selected_entity = HENKA_INVALID_ENTITY;
             henka_action_set_message(&result, request->dry_run ? "Validated clear selection." : "Selection cleared.");
             break;
 
         case HENKA_ACTION_COMMAND_GET_SELECTED_OBJECT:
-            if (!henka_action_is_user_entity(context, context->selected_entity))
+            result.selected_entity = henka_action_context_get_selected_entity(context);
+            if (result.selected_entity == HENKA_INVALID_ENTITY)
             {
                 result.status = HENKA_ACTION_STATUS_TARGET_NOT_FOUND;
                 result.engine_result = HENKA_ERROR_UNKNOWN;
                 henka_action_set_message(&result, "No user object is selected.");
                 break;
             }
-            result.affected_entity = context->selected_entity;
-            result.selected_entity = context->selected_entity;
-            result.engine_result = henka_action_fill_object_details(context, context->selected_entity, &result.object_details);
+            result.affected_entity = result.selected_entity;
+            result.engine_result = henka_action_fill_object_details(context, result.selected_entity, &result.object_details);
             result.has_object_details = result.engine_result == HENKA_SUCCESS;
             result.status = result.engine_result == HENKA_SUCCESS ? HENKA_ACTION_STATUS_OK : HENKA_ACTION_STATUS_INVALID_ENTITY;
             result.success = result.engine_result == HENKA_SUCCESS;

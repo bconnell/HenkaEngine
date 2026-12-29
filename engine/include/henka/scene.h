@@ -428,6 +428,9 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
 void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_valid(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_visible(const henka_scene* scene, henka_entity entity);
+/* Live selection eligibility identity. Changes only when visibility or the
+ * helper role changes; does not add another scene revision. Zero is invalid. */
+uint64_t henka_scene_get_entity_selection_revision(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_renderer_enabled(
     const henka_scene* scene,
     henka_entity entity);

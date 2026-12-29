@@ -27,6 +27,8 @@ typedef struct henka_scene_entity_record
     bool active;
     uint64_t generation;
     bool visible;
+    /* Last scene content revision changing selection eligibility. */
+    uint64_t selection_revision;
     uint32_t flags;
     henka_entity selection_owner;
     henka_entity parent;
