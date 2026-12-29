@@ -21,6 +21,12 @@ service in `engine/include/henka/audio.h`.
   without loading the entire source into resident sample memory. Stream reads
   are single-owner and caller-synchronized, matching the current deterministic
   mixer contract.
+- Native Play checks each enabled emitter against the project root before
+  consulting the engine audio cache. The emitter owns a project clip or
+  stream for its Play lifetime. A missing local file can use packaged engine
+  audio. A rejected path or a malformed project file aborts startup without
+  substituting another recording. Project emitters do not share decoded
+  buffers through the engine cache.
 - The asset manager caches resident clips and metadata-first streams by
   canonical path. A path may expose both borrowed payload forms through one
   manager-owned asset identity; resident clips and streamed payloads can be
