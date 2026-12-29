@@ -47,7 +47,7 @@ typedef struct henka_authoring_sculpt_report
     size_t applied_dabs;
 } henka_authoring_sculpt_report;
 
-/* Evaluate an ordered stroke on a triangular authoring surface. The caller
+/* Evaluate an ordered stroke on a polygonal authoring surface. The caller
  * supplies dab_count valid entries. Work scales with path length and topology.
  * Interactive callers should schedule input with the frame allowance.
  * Each dab uses a simultaneous immutable-position snapshot and a compact

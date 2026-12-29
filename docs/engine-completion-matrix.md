@@ -1468,3 +1468,30 @@ Offscreen and Mesa software OpenGL with KTX2 disabled for this validation
 scope only. Exact full integrated platform and desktop acceptance remain
 required; these results do not establish physical vehicle simulation or
 production-game completion.
+
+### Polygon sculpt source preservation
+
+On base ef2e422d3338a6c32bb3bdc1531ebb7f2084d0f3 the four quad
+fixture was rejected before the first brush dab. The sculpt transaction
+now retains each logical corner loop, weights its incident normal once
+per vertex, and borrows the renderer's triangulation for local collapse
+and winding checks. Smoothing and feature protection follow authored
+edges, including seams. A triangle retains its existing normal arithmetic.
+
+The strict GCC C17 ASan and UBSan suite passed its existing triangle
+tests, a two dab quad deformation, exact single dab equivalence and a
+concave five corner in-plane edit. All 47 injected allocation failures
+on that n-gon recovered without a mutation or tracked allocation leak.
+The same test evaluated three render triangles and reopened HAMS with
+identical edited coordinates and corner UVs.
+
+A scoped native Linux offscreen OpenGL test linked the sculpt change
+with the exact 231207b843d3dff2108bab6cabac09f0895e2898 engine
+libraries and exercised the existing screen-segment preview, material
+mesh publication, commit, undo and redo on a quad grid. It passed and
+engine shutdown reported no tracked allocations. No physical pointer
+or screenshot acceptance is claimed. Folded or inverted render
+triangles remain rejected, including concave nonplanar surfaces for
+which the current tessellation cannot supply a valid local interior.
+General remeshing, all tools on dense surfaces and independent
+integrated Windows acceptance remain open.
