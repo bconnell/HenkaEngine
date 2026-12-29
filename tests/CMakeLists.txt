@@ -572,6 +572,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
     ../examples/sandbox3d/editor_font_bootstrap.c
+    ../examples/sandbox3d/editor_automation_frame_capture.c
     test_sandbox3d_project_player.c)
 target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE henka)
 if(TARGET SDL3::SDL3)

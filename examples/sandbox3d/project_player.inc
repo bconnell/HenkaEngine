@@ -4,6 +4,7 @@
 #include "project_dialogue_summary.h"
 #include <henka/workspace.h>
 #include "editor_font_bootstrap.h"
+#include "editor_automation_frame_capture.h"
 #include "project_progress.h"
 #include "project_routes.h"
 #include "project_residence_clock.h"
