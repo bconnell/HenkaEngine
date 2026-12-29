@@ -383,6 +383,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
     bool gltf_identity_collision_rejected = false;
     bool material_preserved = false;
     bool metadata_preserved = false;
+    const size_t allocation_count_before = henka_memory_get_allocation_count();
 
     memset(&manager, 0, sizeof(manager));
     memset(&engine, 0, sizeof(engine));
@@ -439,6 +440,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
         henka_free(manager.material_entries[0]->key);
         henka_free(manager.material_entries[0]->source_path);
         henka_free(manager.material_entries[0]->display_name);
+        henka_free(manager.material_entries[0]->owned_runtime_name);
         henka_free(manager.material_entries[0]);
     }
     henka_free(manager.material_entries);
@@ -449,6 +451,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
         gltf_identity_collision_rejected);
     HENKA_TEST_ASSERT(material_preserved);
     HENKA_TEST_ASSERT(metadata_preserved);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
 }
 
 static bool henka_test_append_file(const char* path, const void* data, size_t size)
@@ -2476,6 +2479,7 @@ static void henka_test_project_material_texture_root(void)
     henka_material_asset* reloaded_asset = NULL;
     const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
     bool success = false;
+    const size_t allocation_count_before = henka_memory_get_allocation_count();
     config.application_name = "Project texture root regression";
     config.window_width = 320;
     config.window_height = 240;
@@ -2496,6 +2500,21 @@ static void henka_test_project_material_texture_root(void)
     if (henka_assets_load_texture(manager, "assets/textures/cube_albedo.png",
             &material.base_color_texture) != HENKA_SUCCESS)
         goto cleanup;
+    /* The external consumer uses "." while the engine may use its absolute
+     * executable directory. Equivalent roots must retain the original
+     * engine texture pointer without admitting a different project's file. */
+    {
+        henka_texture* alias = NULL;
+        henka_asset_metadata alias_metadata = {0};
+        if (henka_assets_validate_project_texture_source(manager, "./.",
+                material.base_color_texture) != HENKA_SUCCESS ||
+            henka_assets_load_project_texture(manager, "./.",
+                "assets/textures/cube_albedo.png", &descriptor, &alias) != HENKA_SUCCESS ||
+            alias != material.base_color_texture ||
+            henka_assets_get_texture_metadata(manager, alias, &alias_metadata) != HENKA_SUCCESS ||
+            alias_metadata.source_root != NULL || !alias_metadata.loaded || alias_metadata.fallback)
+            goto cleanup;
+    }
     if (henka_assets_encode_native_material_settings(manager, &material, &settings) != HENKA_SUCCESS ||
         henka_settings_set_string(settings, "part.0.material.base_color_texture", relative) != HENKA_SUCCESS ||
         henka_settings_save_file(settings, material_path) != HENKA_SUCCESS)
@@ -2545,6 +2564,16 @@ static void henka_test_project_material_texture_root(void)
         henka_assets_save_native_material_file(manager,peer_root,"wrong-root.material",&loaded) == HENKA_SUCCESS ||
         !henka_test_file_is_absent(wrong_material_path))
         goto cleanup;
+    {
+        char alias_root[256];
+        const int written = snprintf(alias_root, sizeof(alias_root), "%s/.", root);
+        henka_texture* alias = NULL;
+        if (written < 0 || (size_t)written >= sizeof(alias_root) ||
+            henka_assets_load_project_texture(manager, alias_root, relative, &descriptor, &alias) != HENKA_SUCCESS ||
+            alias != same ||
+            henka_assets_validate_project_texture_source(manager, alias_root, same) != HENKA_SUCCESS)
+            goto cleanup;
+    }
     replacement = NULL;
     if (!henka_test_write_file(path, "bad", 3U) ||
         henka_assets_reload_texture_in_root(manager,root,relative,&descriptor,&replacement) == HENKA_SUCCESS ||
@@ -2616,6 +2645,7 @@ cleanup:
     (void)remove(retry_path);
     (void)remove(wrong_material_path);
     HENKA_TEST_ASSERT(success);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
 }
 
 static void henka_test_texture_reimport_preserves_identity_and_transactionality(void)
@@ -4397,6 +4427,7 @@ void henka_test_assets(void)
         henka_material_asset* collision_asset = NULL;
         henka_material_dependency_info runtime_dependencies;
         henka_shader foreign_shader;
+        const size_t allocation_count_before = henka_memory_get_allocation_count();
 
         memset(&runtime_material_manager, 0, sizeof(runtime_material_manager));
         memset(&runtime_material_entries, 0, sizeof(runtime_material_entries));
@@ -4448,7 +4479,9 @@ void henka_test_assets(void)
         henka_free(runtime_material_entries[0]->key);
         henka_free(runtime_material_entries[0]->source_path);
         henka_free(runtime_material_entries[0]->display_name);
+        henka_free(runtime_material_entries[0]->owned_runtime_name);
         henka_free(runtime_material_entries[0]);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
     }
     HENKA_TEST_ASSERT(henka_assets_create_material_instance(
         &material_entry, &material_instance) == HENKA_SUCCESS);

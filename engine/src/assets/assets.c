@@ -22,6 +22,8 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 #if defined(_WIN32)
@@ -921,11 +923,55 @@ henka_asset_manager_find_shader_entry(
 
 static bool henka_assets_resolved_paths_equal(const char* left, const char* right);
 
+/* Distinct spellings of a trusted directory (such as "." and the
+ * executable's absolute directory) must not create competing texture
+ * owners. Compare actual directory identities, never individual file
+ * bytes or filenames; the existing descendant confinement check still
+ * runs before project selection. Unknown identities remain distinct. */
+static bool henka_assets_same_source_directory(const char* left, const char* right)
+{
+    if (!left || !right || !left[0] || !right[0]) return false;
+    if (henka_assets_resolved_paths_equal(left, right)) return true;
+#if defined(_WIN32)
+    char* left_directory = NULL;
+    char* right_directory = NULL;
+    bool same = false;
+    /* Append a dot component to handle roots with trailing separators. */
+    if (henka_path_resolve(left, ".", &left_directory) == HENKA_SUCCESS &&
+        henka_path_resolve(right, ".", &right_directory) == HENKA_SUCCESS)
+    {
+        HANDLE a = CreateFileA(left_directory, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        HANDLE b = CreateFileA(right_directory, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        BY_HANDLE_FILE_INFORMATION ai = {0}, bi = {0};
+        same = a != INVALID_HANDLE_VALUE && b != INVALID_HANDLE_VALUE &&
+            GetFileInformationByHandle(a, &ai) && GetFileInformationByHandle(b, &bi) &&
+            (ai.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U &&
+            (bi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U &&
+            (ai.nFileIndexHigh != 0U || ai.nFileIndexLow != 0U) &&
+            ai.dwVolumeSerialNumber == bi.dwVolumeSerialNumber &&
+            ai.nFileIndexHigh == bi.nFileIndexHigh && ai.nFileIndexLow == bi.nFileIndexLow;
+        if (a != INVALID_HANDLE_VALUE) (void)CloseHandle(a);
+        if (b != INVALID_HANDLE_VALUE) (void)CloseHandle(b);
+    }
+    henka_free(left_directory);
+    henka_free(right_directory);
+    return same;
+#else
+    struct stat a, b;
+    return stat(left, &a) == 0 && stat(right, &b) == 0 &&
+        S_ISDIR(a.st_mode) && S_ISDIR(b.st_mode) &&
+        a.st_ino != 0U && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#endif
+}
+
 /* NULL denotes the original engine asset namespace. */
 static bool henka_assets_texture_roots_equal(const char* left, const char* right)
 {
-    return left == right || (left != NULL && right != NULL &&
-        henka_assets_resolved_paths_equal(left, right));
+    return left == right || henka_assets_same_source_directory(left, right);
 }
 
 static const henka_asset_texture_entry*
@@ -2472,8 +2518,8 @@ static henka_result henka_assets_select_project_texture_root(
         for (size_t i = 0U; i < manager->texture_count; ++i)
         {
             const henka_asset_texture_entry* entry = &manager->texture_entries[i];
-            if (henka_assets_texture_roots_equal(entry->source_root, root) &&
-                henka_assets_resolved_paths_equal(entry->source_path, source))
+            if (henka_assets_resolved_paths_equal(entry->source_path, source) &&
+                henka_assets_texture_roots_equal(entry->source_root, root))
             {
                 local = true;
                 break;
@@ -2483,7 +2529,7 @@ static henka_result henka_assets_select_project_texture_root(
     henka_free(resolved);
     henka_free(source);
     if (result == HENKA_SUCCESS && local &&
-        !henka_assets_resolved_paths_equal(root,henka_engine_get_asset_base_path(manager->engine)))
+        !henka_assets_same_source_directory(root,henka_engine_get_asset_base_path(manager->engine)))
         *out_root = root;
     return result;
 }

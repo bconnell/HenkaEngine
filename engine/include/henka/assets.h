@@ -225,7 +225,9 @@ henka_result henka_assets_load_texture_with_descriptor(
  * callers must own the root and exclude concurrent path substitution.
  * Project resolution prefers present scoped files, retaining the legacy
  * engine-base namespace only for absent dependencies with no known
- * project source. A known source retains its root across descriptor changes. */
+ * project source. A known source retains its root across descriptor changes.
+ * Verified aliases of the same trusted directory share the texture owner;
+ * distinct directories remain independent, even for identical filenames. */
 henka_result henka_assets_load_texture_in_root(
     henka_asset_manager* manager,const char* root,const char* path,
     const henka_texture_descriptor* descriptor,henka_texture** out_texture);

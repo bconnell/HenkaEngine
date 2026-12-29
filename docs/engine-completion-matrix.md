@@ -1484,8 +1484,12 @@ path and descriptor distinguish cached sources. Missing project files
 retain legacy engine-base compatibility; a previously scoped source does
 not silently rebound to another root. The file preflight rejects unsafe
 descendants, and the retained source root is used for reload, fallback
-retry and residency reads. Asset Browser selection resolves the exact
-metadata row without reopening a different semantic texture. Material
+retry and residency reads. Alternate spellings of the same trusted
+directory (including the executable directory and the working-directory
+relative spelling used by an external consumer) retain the original
+texture owner; physically different project directories remain separate.
+Asset Browser selection resolves the exact metadata row without reopening
+a different semantic texture. Material
 save and cached-definition reuse reject a source that cannot be
 reconstructed in the destination project scope.
 
