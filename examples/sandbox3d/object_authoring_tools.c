@@ -645,7 +645,18 @@ static void sandbox3d_authoring_selection_clear(
     }
 }
 
-static henka_result sandbox3d_authoring_resize_selection_for_mesh(
+static void sandbox3d_authoring_release_selection_buffers(sandbox3d_authoring_object* object)
+{
+    sandbox3d_authoring_selection_destroy(
+        &object->selected_vertex_bits, &object->selected_vertices);
+    sandbox3d_authoring_selection_destroy(
+        &object->selected_edge_bits, &object->selected_edges);
+    sandbox3d_authoring_selection_destroy(
+        &object->selected_face_bits, &object->selected_faces);
+}
+
+static henka_result sandbox3d_authoring_build_selection_for_mesh(
+    const sandbox3d_authoring_object* source,
     sandbox3d_authoring_object* object,
     const henka_authoring_mesh* mesh)
 {
@@ -673,7 +684,7 @@ static henka_result sandbox3d_authoring_resize_selection_for_mesh(
     }
     result = sandbox3d_authoring_selection_build_resized(
         mesh, SANDBOX3D_AUTHORING_SELECTION_VERTEX,
-        object->selected_vertices, object->selected_vertex_count,
+        source->selected_vertices, source->selected_vertex_count,
         desc.max_vertices, &next_vertex_bits, &next_vertex_words,
         &next_vertices, &next_vertex_capacity, &next_vertex_count);
     if (result != HENKA_SUCCESS)
@@ -682,7 +693,7 @@ static henka_result sandbox3d_authoring_resize_selection_for_mesh(
     }
     result = sandbox3d_authoring_selection_build_resized(
         mesh, SANDBOX3D_AUTHORING_SELECTION_EDGE,
-        object->selected_edges, object->selected_edge_count,
+        source->selected_edges, source->selected_edge_count,
         desc.max_edges, &next_edge_bits, &next_edge_words,
         &next_edges, &next_edge_capacity, &next_edge_count);
     if (result != HENKA_SUCCESS)
@@ -693,7 +704,7 @@ static henka_result sandbox3d_authoring_resize_selection_for_mesh(
     }
     result = sandbox3d_authoring_selection_build_resized(
         mesh, SANDBOX3D_AUTHORING_SELECTION_FACE,
-        object->selected_faces, object->selected_face_count,
+        source->selected_faces, source->selected_face_count,
         desc.max_faces, &next_face_bits, &next_face_words,
         &next_faces, &next_face_capacity, &next_face_count);
     if (result != HENKA_SUCCESS)
@@ -705,12 +716,7 @@ static henka_result sandbox3d_authoring_resize_selection_for_mesh(
         return result;
     }
 
-    sandbox3d_authoring_selection_destroy(
-        &object->selected_vertex_bits, &object->selected_vertices);
-    sandbox3d_authoring_selection_destroy(
-        &object->selected_edge_bits, &object->selected_edges);
-    sandbox3d_authoring_selection_destroy(
-        &object->selected_face_bits, &object->selected_faces);
+    if (source == object) sandbox3d_authoring_release_selection_buffers(object);
     object->selected_vertex_bits = next_vertex_bits;
     object->selected_vertex_word_count = next_vertex_words;
     object->selected_vertex_slot_capacity = desc.max_vertices;
@@ -730,6 +736,12 @@ static henka_result sandbox3d_authoring_resize_selection_for_mesh(
     object->selected_face_capacity = next_face_capacity;
     object->selected_face_count = next_face_count;
     return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_authoring_resize_selection_for_mesh(
+    sandbox3d_authoring_object* object, const henka_authoring_mesh* mesh)
+{
+    return sandbox3d_authoring_build_selection_for_mesh(object, object, mesh);
 }
 
 static uint32_t* sandbox3d_authoring_selected_ids(
@@ -1761,7 +1773,6 @@ static henka_result sandbox3d_authoring_restore_selection_history(
         object->selected_face = object->selection_history[object->selection_history_cursor];
         sandbox3d_authoring_remove_invalid_component_selection(object);
         sandbox3d_authoring_repair_selected_face_identity(object, object->selected_face, true);
-        object->selection_history[object->selection_history_cursor] = object->selected_face;
         return HENKA_SUCCESS;
     }
     result = sandbox3d_authoring_prepare_selection_repair(
@@ -1776,14 +1787,14 @@ static henka_result sandbox3d_authoring_restore_selection_history(
         return result;
     }
     sandbox3d_authoring_commit_face_selection_plan(object, &plan);
-    object->selection_history[object->selection_history_cursor] = object->selected_face;
     return HENKA_SUCCESS;
 }
 
-static henka_result sandbox3d_authoring_publish_candidate(
+static henka_result sandbox3d_authoring_publish_prepared_candidate(
     sandbox3d_authoring_object* object,
     henka_authoring_mesh* candidate,
     bool checkpoint_history,
+    bool selection_prepared,
     henka_authoring_face_id selected_after)
 {
     henka_mesh* candidate_render = NULL;
@@ -1840,12 +1851,11 @@ static henka_result sandbox3d_authoring_publish_candidate(
         henka_mesh_destroy(candidate_render);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = sandbox3d_authoring_prepare_selection_repair(
-        object,
-        candidate,
-        selected_after,
-        allow_selection_fallback,
-        &selection_plan);
+    if (!selection_prepared)
+    {
+        result = sandbox3d_authoring_prepare_selection_repair(
+            object, candidate, selected_after, allow_selection_fallback, &selection_plan);
+    }
     had_old_bounds = henka_scene_get_entity_local_bounds(
         object->scene, object->entity, &old_bounds) == HENKA_SUCCESS;
     had_old_collider = sandbox3d_authoring_get_physics_collider(object, &old_collider) == HENKA_SUCCESS &&
@@ -1896,7 +1906,7 @@ static henka_result sandbox3d_authoring_publish_candidate(
         {
             sandbox3d_authoring_commit_face_selection_plan(object, &selection_plan);
         }
-        else
+        else if (!selection_prepared)
         {
             object->selected_face = selected_after;
             sandbox3d_authoring_remove_invalid_component_selection(object);
@@ -1912,6 +1922,16 @@ static henka_result sandbox3d_authoring_publish_candidate(
             object, selected_before, object->selected_face);
     }
     return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_authoring_publish_candidate(
+    sandbox3d_authoring_object* object,
+    henka_authoring_mesh* candidate,
+    bool checkpoint_history,
+    henka_authoring_face_id selected_after)
+{
+    return sandbox3d_authoring_publish_prepared_candidate(
+        object, candidate, checkpoint_history, false, selected_after);
 }
 
 static henka_result sandbox3d_authoring_cancel_preview_internal(
@@ -11339,71 +11359,53 @@ const char* sandbox3d_authoring_object_get_source_path(
     return object != NULL && object->source_path != NULL ? object->source_path : "";
 }
 
-static henka_result sandbox3d_authoring_history_move(
-    sandbox3d_authoring_object* object,
-    bool undo)
+typedef struct sandbox3d_history_destination
 {
-    henka_authoring_mesh* candidate = NULL;
-    henka_authoring_face_id selected_after = HENKA_AUTHORING_INVALID_ID;
-    henka_result result;
-    if (object == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (sandbox3d_authoring_object_has_weight_edit(object)) return HENKA_ERROR_INVALID_STATE;
-    result = henka_authoring_mesh_clone(object->mesh, &candidate);
-    if (result != HENKA_SUCCESS)
-    {
-        return result;
-    }
-    if (object->selection_history != NULL && object->selection_history_count > 0U)
-    {
-        size_t target_cursor = object->selection_history_cursor;
-        if (undo)
-        {
-            if (target_cursor > 0U) --target_cursor;
-        }
-        else if (target_cursor + 1U < object->selection_history_count)
-        {
-            ++target_cursor;
-        }
-        selected_after = object->selection_history[target_cursor];
-    }
-    result = undo
-        ? henka_authoring_mesh_history_undo(object->history, candidate)
-        : henka_authoring_mesh_history_redo(object->history, candidate);
+    sandbox3d_authoring_object* object;
+    size_t cursor;
+} sandbox3d_history_destination;
+
+static henka_result sandbox3d_authoring_publish_history(void* context, henka_authoring_mesh* candidate)
+{
+    const sandbox3d_history_destination* destination = context;
+    sandbox3d_authoring_object* object = destination->object;
+    /* Only the selection buffers are independently owned until publication.
+     * All other borrowed state must stay untouched on failure. */
+    sandbox3d_authoring_object staged = *object;
+    henka_result result = sandbox3d_authoring_build_selection_for_mesh(object, &staged, candidate);
+    if (result != HENKA_SUCCESS) return result;
+
+    staged.mesh = candidate;
+    staged.selection_history_cursor = destination->cursor;
+    result = sandbox3d_authoring_restore_selection_history(&staged);
+    staged.mesh = object->mesh;
     if (result == HENKA_SUCCESS)
     {
-        result = sandbox3d_authoring_publish_candidate(
-            object, candidate, false, selected_after);
-        if (result == HENKA_SUCCESS && object->selection_history_count > 0U)
-        {
-            if (undo)
-            {
-                if (object->selection_history_cursor > 0U)
-                {
-                    --object->selection_history_cursor;
-                }
-            }
-            else if (object->selection_history_cursor + 1U < object->selection_history_count)
-            {
-                ++object->selection_history_cursor;
-            }
-            result = sandbox3d_authoring_restore_selection_history(object);
-        }
-        if (result != HENKA_SUCCESS)
-        {
-            (void)(undo
-                ? henka_authoring_mesh_history_redo(object->history, object->mesh)
-                : henka_authoring_mesh_history_undo(object->history, object->mesh));
-            henka_authoring_mesh_destroy(candidate);
-        }
+        result = sandbox3d_authoring_publish_prepared_candidate(
+            &staged, candidate, false, staged.selection_history_count != 0U, staged.selected_face);
     }
-    else
+    if (result != HENKA_SUCCESS)
     {
-        henka_authoring_mesh_destroy(candidate);
+        sandbox3d_authoring_release_selection_buffers(&staged);
+        return result;
     }
-    return result;
+    sandbox3d_authoring_release_selection_buffers(object);
+    *object = staged;
+    if (object->selection_history && destination->cursor < object->selection_history_count)
+        object->selection_history[destination->cursor] = object->selected_face;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_authoring_history_move(
+    sandbox3d_authoring_object* object, bool undo)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_authoring_object_has_weight_edit(object)) return HENKA_ERROR_INVALID_STATE;
+    sandbox3d_history_destination destination = { object, object->selection_history_cursor };
+    if (undo && destination.cursor > 0U) --destination.cursor;
+    else if (!undo && destination.cursor + 1U < object->selection_history_count) ++destination.cursor;
+    return henka_authoring_mesh_history_publish(object->history, object->mesh, undo,
+        sandbox3d_authoring_publish_history, &destination);
 }
 
 henka_result sandbox3d_authoring_object_undo(sandbox3d_authoring_object* object)

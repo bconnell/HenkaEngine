@@ -301,6 +301,15 @@ void henka_authoring_mesh_history_destroy(henka_authoring_mesh_history* history)
 henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_history* history, const henka_authoring_mesh* mesh);
 bool henka_authoring_mesh_history_can_undo(const henka_authoring_mesh_history* history);
 bool henka_authoring_mesh_history_can_redo(const henka_authoring_mesh_history* history);
+/* Publish a prepared history destination before moving either stack.
+ * Success transfers ownership of candidate to publish. On failure publish
+ * must leave the live mesh intact and the caller retains its history.
+ * The callback must not reenter or destroy this history. */
+typedef henka_result (*henka_authoring_history_publish_fn)(
+    void* context, henka_authoring_mesh* candidate);
+henka_result henka_authoring_mesh_history_publish(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context);
 henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh);
 henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh);
 

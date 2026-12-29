@@ -17,3 +17,9 @@ The native action regression suite and focused membership test passed under GCC 
 A combined candidate with two faces failed to checkpoint against the single face original. The history compared every operation with the first snapshot. Checkpointing now allows growth within the same lineage. Undo and redo check the current descriptor before restoring the destination snapshot. The regression rejects a foreign reopened mesh and a stale original, checks failed undo allocation, restores both material sections and UVs on redo, and verifies that an edit after undo discards redo.
 
 The focused combination test and existing authoring mesh suite passed with the sanitizer configuration above. Building and running the latter took 16.333 seconds, including 0.152 CPU seconds for the 4096 edge bridge. This covers mesh history only. Scene membership, render ownership and references across object removal still require separate acceptance.
+
+## Editor history ownership
+
+A focused AddressSanitizer reproduction injected allocation failure immediately after a test render adapter returned. Selection restoration failed after the editor had adopted the new mesh. The failure handler freed it. The next validation read freed memory. This adapter isolates publication and provides no evidence of graphical behavior.
+
+History now reserves stack capacity before publication and changes the stacks only after the editor accepts the replacement. Component buffers are built against the destination geometry before rendering. The focused reproduction passed after repair. An independent allocation sweep rejected 31 undo attempts and 30 redo attempts before success with zero tracked allocations left. The full authoring mesh suite and combination regression passed under the same GCC sanitizer configuration. The focused Windows job covers the native editor with the real renderer. Its result is pending.

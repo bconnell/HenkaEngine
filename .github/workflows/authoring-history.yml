@@ -1,0 +1,42 @@
+name: Native authoring history
+on:
+  workflow_dispatch:
+  push:
+    branches: ['recovery/combine-*']
+    paths-ignore: ['docs/**']
+permissions:
+  contents: read
+jobs:
+  authoring:
+    runs-on: windows-2022
+    timeout-minutes: 32
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build editor and affected suites
+        run: |
+          .\scripts\build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild
+          . .\scripts\henka_script_common.ps1
+          $build = Get-HenkaBuildRoot -RepositoryRoot (Resolve-Path .).Path
+          cmake --build $build --config Debug --target henka_authoring_mesh_tests henka_authoring_combine_tests henka_object_selection_tests henka_tests --parallel 2
+          if ($LASTEXITCODE) { throw 'Authoring build failed.' }
+      - name: Check source meshes, combination and membership
+        run: |
+          . .\scripts\henka_script_common.ps1
+          $build = Get-HenkaBuildRoot -RepositoryRoot (Resolve-Path .).Path
+          ctest --test-dir $build -C Debug --output-on-failure --no-tests=error -R '^henka_(authoring_mesh|authoring_combine|object_selection)_tests$'
+      - name: Check editor history with pinned OpenGL
+        if: success() || failure()
+        run: |
+          . .\scripts\henka_script_common.ps1
+          $build = Get-HenkaBuildRoot -RepositoryRoot (Resolve-Path .).Path
+          $target = Join-Path $build 'tests\Debug'
+          $exe = Join-Path $target 'henka_tests.exe'
+          if (!(Test-Path $exe)) { throw 'No editor test binary.' }
+          .\scripts\setup_windows_software_opengl.ps1 -TargetDirectory $target
+          Set-Location (Join-Path $build 'tests')
+          & $exe --group action --group sandbox3d_interaction --group sandbox3d_object_authoring

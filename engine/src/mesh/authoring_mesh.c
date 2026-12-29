@@ -4216,7 +4216,9 @@ static henka_result authoring_history_restore(
     size_t target_index,
     henka_authoring_mesh** opposite,
     size_t* target_count,
-    size_t* opposite_count)
+    size_t* opposite_count,
+    henka_authoring_history_publish_fn publish,
+    void* context)
 {
     henka_authoring_mesh* current = NULL;
     henka_authoring_mesh* replacement = NULL;
@@ -4246,8 +4248,21 @@ static henka_result authoring_history_restore(
     opposite_snapshot = restoring_redo
         ? target[*target_count - 1U]
         : current;
-    authoring_mesh_swap(mesh, replacement);
-    henka_authoring_mesh_destroy(replacement);
+    if (publish)
+    {
+        result = publish(context, replacement);
+        if (result != HENKA_SUCCESS)
+        {
+            henka_authoring_mesh_destroy(replacement);
+            henka_authoring_mesh_destroy(current);
+            return result;
+        }
+    }
+    else
+    {
+        authoring_mesh_swap(mesh, replacement);
+        henka_authoring_mesh_destroy(replacement);
+    }
     if (!restoring_redo)
     {
         henka_authoring_mesh_destroy(target[*target_count - 1U]);
@@ -4261,30 +4276,41 @@ static henka_result authoring_history_restore(
         opposite, opposite_count, history->max_steps, opposite_snapshot);
 }
 
+static henka_result authoring_history_move(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context)
+{
+    if (!authoring_history_mesh_matches(history, mesh, false) ||
+        !(undo ? henka_authoring_mesh_history_can_undo(history)
+               : henka_authoring_mesh_history_can_redo(history)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    henka_authoring_mesh*** opposite = undo ? &history->redo : &history->undo;
+    size_t* capacity = undo ? &history->redo_capacity : &history->undo_capacity;
+    size_t* count = undo ? &history->redo_count : &history->undo_count;
+    const henka_result reserve = authoring_history_reserve(opposite, capacity, *count, history->max_steps);
+    if (reserve != HENKA_SUCCESS) return reserve;
+    return authoring_history_restore(history, mesh, undo ? history->undo : history->redo,
+        undo ? history->undo_count - 2U : history->redo_count - 1U,
+        *opposite, undo ? &history->undo_count : &history->redo_count, count, publish, context);
+}
+
+henka_result henka_authoring_mesh_history_publish(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context)
+{
+    if (!publish) return HENKA_ERROR_INVALID_ARGUMENT;
+    return authoring_history_move(history, mesh, undo, publish, context);
+}
+
 henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh, false) || !henka_authoring_mesh_history_can_undo(history))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    const henka_result reserve=authoring_history_reserve(&history->redo,&history->redo_capacity,
-        history->redo_count,history->max_steps);
-    if (reserve!=HENKA_SUCCESS) return reserve;
-    return authoring_history_restore(history, mesh, history->undo, history->undo_count - 2U,
-        history->redo, &history->undo_count, &history->redo_count);
+    return authoring_history_move(history, mesh, true, NULL, NULL);
 }
 
 henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh, false) || !henka_authoring_mesh_history_can_redo(history))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    const henka_result reserve=authoring_history_reserve(&history->undo,&history->undo_capacity,
-        history->undo_count,history->max_steps);
-    if (reserve!=HENKA_SUCCESS) return reserve;
-    return authoring_history_restore(history, mesh, history->redo, history->redo_count - 1U,
-        history->undo, &history->redo_count, &history->undo_count);
+    return authoring_history_move(history, mesh, false, NULL, NULL);
 }
 
 typedef struct authoring_binary_sink

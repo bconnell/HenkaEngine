@@ -586,6 +586,31 @@ static void henka_test_sandbox3d_modeling_operator_face_move_failure_atomicity(v
         object, committed_path) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(!henka_test_saved_files_equal(before_path, committed_path));
 
+    /* Cross every allocation boundary before the first successful undo.
+     * Neither a partial stack move nor a replacement render may escape. */
+    source_before = sandbox3d_authoring_object_get_mesh(object);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, entity, &render_before) == HENKA_SUCCESS);
+    for (size_t budget = 0U; ; ++budget)
+    {
+        henka_memory_test_fail_after(budget);
+        const henka_result attempt = sandbox3d_authoring_object_undo(object);
+        henka_memory_test_disable_failures();
+        if (attempt == HENKA_SUCCESS) break;
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_mesh(object) == source_before);
+        HENKA_TEST_ASSERT(henka_authoring_mesh_validate(source_before));
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object) == revision_after);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object) == selected_face);
+        HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, entity, &render_after) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(render_after == render_before);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object) != HENKA_SUCCESS);
+        /* Distinguish the injected failure from a persistent failure. */
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object) == HENKA_SUCCESS);
+        source_before = sandbox3d_authoring_object_get_mesh(object);
+        revision_after = sandbox3d_authoring_object_get_geometry_revision(object);
+        HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene, entity, &render_before) == HENKA_SUCCESS);
+    }
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_selected_face(object) == selected_face);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_source(

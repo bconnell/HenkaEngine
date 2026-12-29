@@ -19,6 +19,14 @@ static uint32_t mapped(const henka_authoring_combination* c, size_t part,
     return HENKA_AUTHORING_INVALID_ID;
 }
 
+static henka_result reject_publication(void* context, henka_authoring_mesh* candidate)
+{
+    size_t* faces=context;
+    *faces=henka_authoring_mesh_get_counts(candidate).faces;
+    henka_memory_test_fail_after(0);
+    return HENKA_ERROR_RENDERER;
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -136,11 +144,22 @@ int main(void)
     henka_memory_test_fail_after(0);
     CHECK(henka_authoring_mesh_history_undo(history,result.mesh)==HENKA_ERROR_OUT_OF_MEMORY);
     henka_memory_test_disable_failures();
+    size_t observed=0;
+    CHECK(henka_authoring_mesh_history_publish(history,result.mesh,true,
+        reject_publication,&observed)==HENKA_ERROR_RENDERER);
+    henka_memory_test_disable_failures();
+    CHECK(observed==1 && henka_authoring_mesh_history_can_undo(history));
+    CHECK(!henka_authoring_mesh_history_can_redo(history));
     CHECK(henka_authoring_mesh_get_counts(result.mesh).faces==2);
     CHECK(henka_authoring_mesh_history_undo(history,result.mesh)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_get_counts(result.mesh).faces==1);
     CHECK(!henka_authoring_mesh_get_face(result.mesh,second_face));
     CHECK(henka_authoring_mesh_history_can_redo(history));
+    CHECK(henka_authoring_mesh_history_publish(history,result.mesh,false,
+        reject_publication,&observed)==HENKA_ERROR_RENDERER);
+    henka_memory_test_disable_failures();
+    CHECK(observed==2 && henka_authoring_mesh_history_can_redo(history));
+    CHECK(henka_authoring_mesh_get_counts(result.mesh).faces==1);
     CHECK(henka_authoring_mesh_history_redo(history,result.mesh)==HENKA_SUCCESS);
     CHECK(henka_authoring_mesh_get_face(result.mesh,second_face)->uvs[3].x==0.7f);
     CHECK(henka_authoring_mesh_evaluate(result.mesh,&data)==HENKA_SUCCESS && data.section_count==2);
