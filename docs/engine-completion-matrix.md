@@ -1426,3 +1426,21 @@ a center to shoulder ratio of 0.674 but local contrast of only 5.13.
 The compact dark injection raised local contrast to 54.13. The Windows
 detector tests and both real renders need independent verification.
 The earlier CI pass does not cover these changes.
+
+### Native reference verification
+
+Run 52412405909 failed because the checker used desktop positions on
+borderless frames. Run 52413505437 passed the controls and both native
+views at 2d1ec13c3f921ff6eaacf005bbcdcf4afd89113b, tree
+eb64f121f27432f58a024700c653df569e9e5f86. Artifact 18100216013 contains
+the same PNG bytes as the failed run. Camera projection corrected the
+sample positions without changing thresholds. Both images resolved
+nine subjects and eight adjacent steps with zero localized defects.
+
+| View | Ladder range | PNG SHA256 |
+| --- | ---: | --- |
+| Wide | 42.80 | 3728911b524012c5949f2a04b5fcf415a0d57f009c2f2c4e04554dd728bf5f10 |
+| Close | 32.71 | c37de2bcc3516cd830155e25cf1d1d33be3591f64fb9f6ddf68f31213fe6b8a6 |
+
+These are Windows software OpenGL references. Hardware acceptance,
+scene realism and integrated branch validation remain separate.
