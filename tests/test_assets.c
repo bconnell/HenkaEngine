@@ -2505,6 +2505,25 @@ static void henka_test_project_material_texture_root(void)
         henka_assets_get_texture_metadata(manager, loaded.base_color_texture, &metadata) != HENKA_SUCCESS ||
         henka_texture_get_info(loaded.base_color_texture, &info) != HENKA_SUCCESS)
         goto cleanup;
+    /* Converting a browser selection to a data slot must keep its project owner. */
+    {
+        henka_texture* normal = NULL;
+        henka_texture* repeated = NULL;
+        henka_asset_metadata selected = {0};
+        henka_texture_info converted = {0};
+        if (sandbox3d_resolve_material_texture_for_slot(manager, loaded.base_color_texture,
+                HENKA_MATERIAL_TEXTURE_SLOT_NORMAL, &normal) != HENKA_SUCCESS ||
+            !normal || normal == loaded.base_color_texture ||
+            henka_assets_get_texture_metadata(manager, normal, &selected) != HENKA_SUCCESS ||
+            !selected.loaded || selected.fallback || !selected.source_root ||
+            strcmp(selected.source_root, root) != 0 ||
+            henka_texture_get_info(normal, &converted) != HENKA_SUCCESS ||
+            converted.width != 2 || converted.usage != HENKA_TEXTURE_USAGE_NORMAL ||
+            converted.color_space != HENKA_TEXTURE_COLOR_SPACE_LINEAR ||
+            sandbox3d_resolve_material_texture_for_slot(manager, loaded.base_color_texture,
+                HENKA_MATERIAL_TEXTURE_SLOT_NORMAL, &repeated) != HENKA_SUCCESS || repeated != normal)
+            goto cleanup;
+    }
     if (!metadata.loaded || metadata.fallback || !metadata.source_root ||
         strcmp(metadata.source_root, root) != 0 ||
         strcmp(metadata.source_path, relative) != 0 || info.width != 2 || info.height != 1 ||

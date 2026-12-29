@@ -885,8 +885,8 @@ henka_result sandbox3d_resolve_material_texture_for_slot(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    return henka_assets_load_texture_with_descriptor(
-        manager, metadata.source_path, &descriptor, out_texture);
+    return henka_assets_load_texture_in_root(
+        manager, metadata.source_root, metadata.source_path, &descriptor, out_texture);
 }
 
 henka_result sandbox3d_assign_material_instance_texture(
