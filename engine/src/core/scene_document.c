@@ -1561,6 +1561,33 @@ size_t henka_scene_document_get_object_count(const henka_scene_document* documen
     return document == NULL || document->storage == NULL ? 0U : document->storage->object_count;
 }
 
+henka_result henka_scene_document_get_link_info_at(
+    const henka_scene_document* document,size_t index,
+    henka_scene_document_link_info* out_info)
+{
+    if (document == NULL || document->storage == NULL || out_info == NULL ||
+        index >= document->storage->object_count)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_scene_document_object* object=&document->storage->objects[index];
+    const henka_scene_document_link_info info={
+        object->id,object->parent_id,object->interaction.proxy_parent_id,
+        object->interaction.enabled,
+        object->sprite2d.enabled || object->tilemap2d.enabled ||
+            object->light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE};
+    *out_info=info;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document_get_link_info(
+    const henka_scene_document* document,henka_scene_document_id id,
+    henka_scene_document_link_info* out_info)
+{
+    const size_t index=henka_scene_document_find_index(
+        document==NULL?NULL:document->storage,id);
+    if (index==SIZE_MAX) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_scene_document_get_link_info_at(document,index,out_info);
+}
+
 henka_result henka_scene_document_get_object_at(
     const henka_scene_document* document,
     size_t index,

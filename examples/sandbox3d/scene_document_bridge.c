@@ -252,10 +252,11 @@ henka_result sandbox3d_scene_document_bridge_validate(
     }
     for (index = 0U; index < bridge->binding_count; ++index)
     {
-        if (henka_scene_document_get_object(
+        henka_scene_document_link_info info;
+        if (henka_scene_document_get_link_info(
                 bridge->document,
                 bridge->bindings[index].document_id,
-                &(henka_scene_document_object){0}) != HENKA_SUCCESS ||
+                &info) != HENKA_SUCCESS ||
             !henka_scene_is_entity_valid(bridge->scene, bridge->bindings[index].entity))
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -263,14 +264,14 @@ henka_result sandbox3d_scene_document_bridge_validate(
     }
     for (index = 0U; index < document_count; ++index)
     {
-        henka_scene_document_object object;
-        if (henka_scene_document_get_object_at(
+        henka_scene_document_link_info info;
+        if (henka_scene_document_get_link_info_at(
                 bridge->document,
                 index,
-                &object) != HENKA_SUCCESS ||
+                &info) != HENKA_SUCCESS ||
             sandbox3d_scene_document_bridge_find_document_index(
                 bridge,
-                object.id) == SIZE_MAX || (object.sprite2d.enabled || object.tilemap2d.enabled || object.light2d.kind!=HENKA_DOCUMENT_LIGHT2D_NONE))
+                info.id) == SIZE_MAX || info.has_2d_presentation)
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
@@ -841,7 +842,8 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_internal(
     applied_order = henka_calloc(binding_count, sizeof(*applied_order));
     applied = henka_calloc(binding_count, sizeof(*applied));
     if (parent_ids == NULL || entities == NULL || parent_entities == NULL ||
-        previous_parents == NULL || candidate_applied_order == NULL ||
+        previous_parents == NULL || proxy_entities==NULL || previous_proxies==NULL ||
+        candidate_applied_order == NULL ||
         candidate_applied == NULL || applied_order == NULL || applied == NULL)
     {
         result = HENKA_ERROR_OUT_OF_MEMORY;
@@ -850,18 +852,19 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_internal(
 
     for (index = 0U; index < binding_count; ++index)
     {
-        henka_scene_document_object object;
+        henka_scene_document_link_info info;
         size_t parent_index;
         entities[index] = bridge->bindings[index].entity;
         if (override_object != NULL &&
             bridge->bindings[index].document_id == override_document_id)
         {
-            object = *override_object;
+            info=(henka_scene_document_link_info){override_object->id,override_object->parent_id,
+                override_object->interaction.proxy_parent_id,override_object->interaction.enabled,false};
         }
-        else if (henka_scene_document_get_object(
+        else if (henka_scene_document_get_link_info(
                 bridge->document,
                 bridge->bindings[index].document_id,
-                &object) != HENKA_SUCCESS)
+                &info) != HENKA_SUCCESS)
         {
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto cleanup;
@@ -876,11 +879,11 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_internal(
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto cleanup;
         }
-        parent_ids[index] = object.parent_id;
+        parent_ids[index] = info.parent_id;
         parent_entities[index] = HENKA_INVALID_ENTITY;
-        if(object.interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID &&
-            (object.interaction.enabled || object.interaction.proxy_parent_id!=object.parent_id ||
-             object.interaction.proxy_parent_id==object.id))
+        if(info.interaction_proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID &&
+            (info.interaction_enabled || info.interaction_proxy_parent_id!=info.parent_id ||
+             info.interaction_proxy_parent_id==info.id))
         {result=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;}
         if (parent_ids[index] == HENKA_INVALID_SCENE_DOCUMENT_ID)
         {
@@ -896,7 +899,7 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_internal(
             goto cleanup;
         }
         parent_entities[index] = bridge->bindings[parent_index].entity;
-        if(object.interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+        if(info.interaction_proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
             proxy_entities[index]=parent_entities[index];
     }
 

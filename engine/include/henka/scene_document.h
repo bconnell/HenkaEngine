@@ -416,6 +416,25 @@ henka_result henka_scene_document_content_equal(
     const henka_scene_document* right,
     bool* out_equal);
 size_t henka_scene_document_get_object_count(const henka_scene_document* document);
+/* Compact read-only projection for hierarchy and interaction-proxy validation.
+ * Copying complete document objects (including behavior and material payloads)
+ * is unnecessary in those paths, particularly on bounded worker stacks.
+ * These functions preserve the output on invalid index or ID. */
+typedef struct henka_scene_document_link_info
+{
+    henka_scene_document_id id;
+    henka_scene_document_id parent_id;
+    henka_scene_document_id interaction_proxy_parent_id;
+    bool interaction_enabled;
+    bool has_2d_presentation;
+} henka_scene_document_link_info;
+henka_result henka_scene_document_get_link_info_at(
+    const henka_scene_document* document,size_t index,
+    henka_scene_document_link_info* out_info);
+henka_result henka_scene_document_get_link_info(
+    const henka_scene_document* document,henka_scene_document_id id,
+    henka_scene_document_link_info* out_info);
+
 henka_result henka_scene_document_get_object_at(
     const henka_scene_document* document,
     size_t index,
