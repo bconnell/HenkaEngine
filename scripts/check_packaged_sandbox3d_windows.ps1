@@ -17,8 +17,11 @@ $ErrorActionPreference = "Stop"
 if ($ContractOnly -and -not $NonInteractive) {
     throw "ContractOnly requires NonInteractive."
 }
-if ($ScaleGizmoOnly -and $NonInteractive) {
-    throw "ScaleGizmoOnly requires the packaged UI interaction path and cannot run NonInteractive."
+if ($NonInteractive -and ($TerrainStartupOnly -or $ProductStartupPrimitiveOnly -or $ScaleGizmoOnly)) {
+    throw "Packaged UI interaction profiles cannot run NonInteractive."
+}
+if ($TerrainStartupOnly -and ($ProductStartupPrimitiveOnly -or $ScaleGizmoOnly)) {
+    throw "Choose one packaged UI interaction profile."
 }
 if ($ScaleGizmoOnly) {
     $ProductStartupPrimitiveOnly = $true

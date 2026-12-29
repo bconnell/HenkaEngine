@@ -17435,6 +17435,139 @@ static bool test_rgba_export(void)
     return remove(path)==0 && closed && ok;
 }
 
+/* Exercise long-lived maps with many generations of logical IDs, including
+ * wrapped collision clusters, while the physical mesh remains small. The
+ * surviving triangle and its shared edge must never change identity. */
+static int test_logical_id_lookup_churn(void)
+{
+    const henka_authoring_mesh_desc desc = {16U, 32U, 16U, 4U};
+    const size_t before = henka_memory_get_allocation_count();
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_vertex_id vertices[4];
+    henka_authoring_face_id permanent_face;
+    henka_authoring_edge_id permanent_edges[3];
+    henka_authoring_vertex_id old_vertex = HENKA_AUTHORING_INVALID_ID;
+    henka_authoring_face_id old_face = HENKA_AUTHORING_INVALID_ID;
+    int passed = 0;
+    if (henka_authoring_mesh_create(&desc, &mesh) != HENKA_SUCCESS)
+        return fail("logical lookup churn create");
+    for (size_t i = 0U; i < 3U; ++i)
+        if (henka_authoring_mesh_add_vertex(mesh, (henka_vec3){(float)i, (float)(i == 1U), 0.0f},
+                (henka_vec2){0}, 0U, &vertices[i]) != HENKA_SUCCESS)
+            goto cleanup;
+    if (henka_authoring_mesh_add_face(mesh, vertices, 3U, 0U, true, &permanent_face) != HENKA_SUCCESS)
+        goto cleanup;
+    memcpy(permanent_edges, henka_authoring_mesh_get_face(mesh, permanent_face)->edges,
+        sizeof(permanent_edges));
+    for (size_t i = 0U; i < 4096U; ++i)
+    {
+        henka_authoring_face_id temporary_face;
+        henka_authoring_edge_id temporary_edges[3];
+        size_t physical;
+        if (henka_authoring_mesh_add_vertex(mesh, (henka_vec3){0.0f, -1.0f, (float)i},
+                (henka_vec2){0}, 0U, &vertices[3]) != HENKA_SUCCESS ||
+            (old_vertex != HENKA_AUTHORING_INVALID_ID && vertices[3] <= old_vertex) ||
+            henka_authoring_mesh_get_vertex_slot(mesh, vertices[3], &physical) != HENKA_SUCCESS ||
+            physical != 3U)
+            goto cleanup;
+        const henka_authoring_vertex_id triangle[] = {vertices[1], vertices[0], vertices[3]};
+        if (henka_authoring_mesh_add_face(mesh, triangle, 3U, 0U, true, &temporary_face) != HENKA_SUCCESS ||
+            (old_face != HENKA_AUTHORING_INVALID_ID && temporary_face <= old_face))
+            goto cleanup;
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, temporary_face);
+        if (!face || face->edges[0] != permanent_edges[0])
+            goto cleanup;
+        memcpy(temporary_edges, face->edges, sizeof(temporary_edges));
+        if (henka_authoring_mesh_remove_face(mesh, temporary_face) != HENKA_SUCCESS ||
+            henka_authoring_mesh_remove_vertex(mesh, vertices[3]) != HENKA_SUCCESS ||
+            henka_authoring_mesh_get_face(mesh, temporary_face) != NULL ||
+            henka_authoring_mesh_get_vertex(mesh, vertices[3]) != NULL ||
+            henka_authoring_mesh_get_edge(mesh, temporary_edges[1]) != NULL ||
+            henka_authoring_mesh_get_edge(mesh, temporary_edges[2]) != NULL ||
+            !henka_authoring_mesh_validate(mesh))
+            goto cleanup;
+        const henka_authoring_face* original = henka_authoring_mesh_get_face(mesh, permanent_face);
+        if (!original || memcmp(original->edges, permanent_edges, sizeof(permanent_edges)) != 0)
+            goto cleanup;
+        for (size_t edge = 0U; edge < 3U; ++edge)
+        {
+            const henka_authoring_edge* permanent = henka_authoring_mesh_get_edge(mesh, permanent_edges[edge]);
+            if (!permanent || permanent->face_count != 1U || permanent->faces[0] != permanent_face)
+                goto cleanup;
+        }
+        old_vertex = vertices[3];
+        old_face = temporary_face;
+    }
+    passed = 1;
+cleanup:
+    henka_authoring_mesh_destroy(mesh);
+    return passed && henka_memory_get_allocation_count() == before ? 1 : fail("logical lookup churn");
+}
+
+static int test_large_polygon_hard_endpoint_smoothing(void)
+{
+    enum { CORNERS = 64 };
+    const henka_authoring_mesh_desc desc = {CORNERS + 1U, CORNERS + 2U, 2U, CORNERS};
+    const size_t before = henka_memory_get_allocation_count();
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_vertex_id ids[CORNERS], tip;
+    henka_authoring_face_id polygon, adjacent;
+    henka_authoring_render_vertex vertices[CORNERS + 3U];
+    uint32_t indices[(CORNERS - 1U) * 3U];
+    henka_authoring_render_data render = {0};
+    henka_vec3 polygon_normal, adjacent_normal, shared_normal;
+    int passed = 0;
+    if (henka_authoring_mesh_create(&desc, &mesh) != HENKA_SUCCESS)
+        return fail("large polygon smoothing create");
+    for (size_t i = 0U; i < CORNERS; ++i)
+    {
+        const double a = 6.283185307179586 * (double)i / CORNERS;
+        if (henka_authoring_mesh_add_vertex(mesh,
+                (henka_vec3){(float)cos(a), (float)sin(a), 0.0f},
+                (henka_vec2){0}, 0U, &ids[i]) != HENKA_SUCCESS)
+            goto cleanup;
+    }
+    if (henka_authoring_mesh_add_face(mesh, ids, CORNERS, 0U, true, &polygon) != HENKA_SUCCESS ||
+        henka_authoring_mesh_add_vertex(mesh, (henka_vec3){1.0f, 0.0f, 1.0f},
+            (henka_vec2){0}, 0U, &tip) != HENKA_SUCCESS)
+        goto cleanup;
+    {
+        const henka_authoring_vertex_id tri[] = {ids[1], ids[0], tip};
+        if (henka_authoring_mesh_add_face(mesh, tri, 3U, 0U, true, &adjacent) != HENKA_SUCCESS)
+            goto cleanup;
+    }
+    const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, polygon);
+    if (!face ||
+        henka_authoring_mesh_set_edge_hard(mesh, face->edges[CORNERS - 1U], true) != HENKA_SUCCESS ||
+        henka_authoring_mesh_set_edge_hard(mesh, face->edges[17], true) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_normal(mesh, polygon, &polygon_normal) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_normal(mesh, adjacent, &adjacent_normal) != HENKA_SUCCESS)
+        goto cleanup;
+    shared_normal = henka_vec3_normalize(henka_vec3_add(polygon_normal, adjacent_normal));
+    render.vertices = vertices;
+    render.vertex_capacity = CORNERS + 3U;
+    render.indices = indices;
+    render.index_capacity = (CORNERS - 1U) * 3U;
+    if (henka_authoring_mesh_evaluate(mesh, &render) != HENKA_SUCCESS ||
+        render.vertex_count != CORNERS + 3U ||
+        render.index_count != (CORNERS - 1U) * 3U)
+        goto cleanup;
+    /* Hard endpoint zero excludes the large polygon's contribution, but
+     * the separate adjacent face still contributes. Endpoint one is smooth.
+     * A hard boundary vertex without another face uses its polygon normal. */
+    if (henka_vec3_dot(vertices[0].normal, adjacent_normal) < 0.99999f ||
+        henka_vec3_dot(vertices[CORNERS + 1U].normal, adjacent_normal) < 0.99999f ||
+        henka_vec3_dot(vertices[1].normal, shared_normal) < 0.99999f ||
+        henka_vec3_dot(vertices[CORNERS].normal, shared_normal) < 0.99999f ||
+        henka_vec3_dot(vertices[CORNERS - 1U].normal, polygon_normal) < 0.99999f)
+        goto cleanup;
+    passed = 1;
+cleanup:
+    henka_authoring_mesh_destroy(mesh);
+    return passed && henka_memory_get_allocation_count() == before ? 1 :
+        fail("large polygon smoothing hard endpoint isolation");
+}
+
 int main(void)
 {
     return test_rgba_export() &&
@@ -17566,6 +17699,8 @@ int main(void)
         test_large_boundary_loop_fill_operation() &&
         test_boundary_loop_batch_fill_operation() &&
         test_logical_identity_reuse_and_history() &&
+        test_logical_id_lookup_churn() &&
+        test_large_polygon_hard_endpoint_smoothing() &&
         test_authoring_mesh_save_near_windows_path_limit() &&
         test_save_propagates_parent_directory_errors() &&
         test_persistence_versions_and_malformed() &&

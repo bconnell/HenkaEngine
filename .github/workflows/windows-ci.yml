@@ -260,10 +260,67 @@ jobs:
             Remove-Item -LiteralPath $temp -Recurse -Force
           }
 
+      - name: Verify packaged native smoke and stress
+        shell: powershell
+        timeout-minutes: 12
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive
+
       - name: Verify packaged product-startup Add Cube and Game Authoring
         shell: powershell
         timeout-minutes: 12
-        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ProductStartupPrimitiveOnly
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -ProductStartupPrimitiveOnly
+
+      - name: Verify dedicated server package provenance and isolated recovery
+        shell: powershell
+        timeout-minutes: 8
+        run: |
+          .\scripts\build_windows.ps1 -BuildTarget henka_dedicated_server -Configuration Debug
+          .\scripts\package_dedicated_server_windows.ps1 -Configuration Debug
+          .\scripts\check_packaged_dedicated_server_windows.ps1
+
+      - name: Check generated output lifecycle
+        shell: powershell
+        run: .\scripts\check_generated_output_lifecycle_windows.ps1
+
+      - name: Test generated artifact lifecycle
+        shell: powershell
+        run: .\scripts\test_generated_artifact_lifecycle_windows.ps1
+
+  packaged-modeling-soak:
+    # These native sessions share no mutable state with Debug CTest. Build only
+    # the exact sandbox target in a fresh runner and retain all visible, package
+    # and lifetime gates; do not let them exhaust the main job's deadline.
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Build exact sandbox Debug target
+        shell: powershell
+        timeout-minutes: 15
+        run: .\scripts\build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild
+
+      - name: Build packaged sandbox for independent soak
+        shell: powershell
+        timeout-minutes: 5
+        run: .\scripts\package_sandbox3d_windows.ps1 -ResetUserData -Configuration Debug
+
+      - name: Check independent soak package contract
+        shell: powershell
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly
+
+      - name: Prepare pinned software OpenGL for native modeling and soak
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $repoRoot = (Resolve-Path .).Path
+          . .\scripts\henka_script_common.ps1
+          $buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+          $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaSandbox3D"
+          .\scripts\setup_windows_software_opengl.ps1 -TargetDirectory @(
+            (Join-Path $buildRoot "examples\sandbox3d\Debug"), $packageRoot)
 
       - name: Verify visible native modeling baseline
         shell: powershell
@@ -314,6 +371,25 @@ jobs:
         timeout-minutes: 25
         run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000
 
+      - name: Check independent modeling and soak generated output lifecycle
+        shell: powershell
+        run: .\scripts\check_generated_output_lifecycle_windows.ps1
+
+  external-consumer-templates:
+    # Each template configures and builds its own independent consumer from
+    # exact checked-out engine source, with pinned fallback dependencies.
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Prepare pinned software OpenGL for external consumer
+        shell: powershell
+        timeout-minutes: 5
+        run: .\scripts\setup_windows_software_opengl.ps1
+
       - name: Validate external game template
         shell: powershell
         timeout-minutes: 10
@@ -324,21 +400,9 @@ jobs:
         timeout-minutes: 5
         run: .\scripts\test_external_server_template_windows.ps1 -NoLocalProviders
 
-      - name: Verify dedicated server package provenance and isolated recovery
-        shell: powershell
-        timeout-minutes: 8
-        run: |
-          .\scripts\build_windows.ps1 -BuildTarget henka_dedicated_server -Configuration Debug
-          .\scripts\package_dedicated_server_windows.ps1 -Configuration Debug
-          .\scripts\check_packaged_dedicated_server_windows.ps1
-
-      - name: Check generated output lifecycle
+      - name: Check external consumer generated output lifecycle
         shell: powershell
         run: .\scripts\check_generated_output_lifecycle_windows.ps1
-
-      - name: Test generated artifact lifecycle
-        shell: powershell
-        run: .\scripts\test_generated_artifact_lifecycle_windows.ps1
 
   release-tests:
     # Release validation is independent of the Debug/package workspace. Run it

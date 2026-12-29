@@ -132,8 +132,34 @@ $materialStressPattern = 'Pattern = "Material stress: typed-overrides=all-suppor
 if (-not $packageValidationText.Contains($materialStressPattern)) {
     throw "The packaged material stress gate must verify the complete material-instance success marker."
 }
-if ($windowsCiWorkflowText -notmatch '(?m)check_packaged_sandbox3d_windows\.ps1\s+-NonInteractive\s+-ProductStartupPrimitiveOnly') {
-    throw "Hosted Windows validation must execute the packaged clean-default startup gate independently of the gallery workflow."
+function Test-RequiredPackagedProfiles([string]$Workflow) {
+    $blocks = [regex]::Split($Workflow, '(?m)^      - name: ')
+    $runtime = @($blocks | Where-Object { $_ -match '^Verify packaged native smoke and stress\r?\n' })
+    $startup = @($blocks | Where-Object { $_ -match '^Verify packaged product-startup Add Cube and Game Authoring\r?\n' })
+    if ($runtime.Count -ne 1 -or $startup.Count -ne 1) { return $false }
+    foreach ($block in @($runtime[0],$startup[0])) {
+        if ($block -notmatch '(?m)^        timeout-minutes: [1-9][0-9]*\r?$' -or
+            $block -match '(?m)^        (if|continue-on-error):') { return $false }
+    }
+    return $runtime[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -NonInteractive\r?$' -and
+        $startup[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -ProductStartupPrimitiveOnly\r?$'
+}
+if (-not (Test-RequiredPackagedProfiles $windowsCiWorkflowText) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('-ProductStartupPrimitiveOnly','-NonInteractive -ProductStartupPrimitiveOnly'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('Verify packaged native smoke and stress','Skipped runtime smoke and stress'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('        timeout-minutes: 12','        continue-on-error: true')))) {
+    throw "Hosted Windows must run both packaged runtime smoke/stress and actual clean-startup editor interaction."
+}
+# Exercise the real script dispatch before any package, filesystem or UI work.
+foreach ($profile in @('TerrainStartupOnly','ProductStartupPrimitiveOnly','ScaleGizmoOnly')) {
+    $options = @{ NonInteractive = $true }
+    $options[$profile] = $true
+    try {
+        & $packageValidationPath @options
+        throw "An incompatible packaged profile was silently accepted."
+    } catch {
+        if ($_.Exception.Message -ne "Packaged UI interaction profiles cannot run NonInteractive.") { throw }
+    }
 }
 
 # Both existing editor processes have independent deadlines in CI. The
@@ -182,6 +208,73 @@ if (-not (Test-ModelingWorkflowSplit $windowsCiWorkflowText) -or
     (Test-ModelingWorkflowSplit ($windowsCiWorkflowText.Replace('        timeout-minutes: 12','        continue-on-error: true')))) {
     throw "Independent required native modeling workflow regression."
 }
+# Keep independently executable long-haul suites out of the aggregate Debug
+# job. Their own runner must build or configure the exact checked-out source,
+# admit the pinned renderer and fail closed; moving a gate must not drop it.
+function Test-IndependentValidationLanes([string]$Workflow) {
+    $names = @('build-test-package','packaged-modeling-soak','external-consumer-templates')
+    $bodies = @{}
+    foreach ($name in $names) {
+        $pattern = '(?ms)^  ' + [regex]::Escape($name) + ':\r?\n(?<body>.*?)(?=^  [\w-]+:\r?$|\z)'
+        $matchesForJob = [regex]::Matches($Workflow, $pattern)
+        if ($matchesForJob.Count -ne 1) { return $false }
+        $body = $matchesForJob[0].Groups['body'].Value
+        if ($body -notmatch '(?m)^    runs-on: windows-2022\r?$' -or
+            $body -notmatch '(?m)^    timeout-minutes: [1-9][0-9]*\r?$' -or
+            $body -match '(?m)^    (if|needs|continue-on-error):' -or
+            $body -notmatch 'uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd') { return $false }
+        $bodies[$name] = $body
+    }
+    $main = $bodies['build-test-package']
+    $model = $bodies['packaged-modeling-soak']
+    $external = $bodies['external-consumer-templates']
+    $required = @(
+        @{ Body = $main; Text = 'test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500' },
+        @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive' },
+        @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -ProductStartupPrimitiveOnly' },
+        @{ Body = $main; Text = 'check_packaged_dedicated_server_windows.ps1' },
+        @{ Body = $main; Text = 'test_generated_artifact_lifecycle_windows.ps1' },
+        @{ Body = $model; Text = 'build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild' },
+        @{ Body = $model; Text = 'package_sandbox3d_windows.ps1 -ResetUserData -Configuration Debug' },
+        @{ Body = $model; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly' },
+        @{ Body = $model; Text = 'setup_windows_software_opengl.ps1 -TargetDirectory' },
+        @{ Body = $model; Text = 'test_visible_native_modeling_windows.ps1 -OutputDirectory $output -BaselineOnly' },
+        @{ Body = $model; Text = 'test_visible_native_modeling_windows.ps1 -OutputDirectory $output -FocusedModeling' },
+        @{ Body = $model; Text = 'test_packaged_smoke_progress_windows.ps1' },
+        @{ Body = $model; Text = 'soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000' },
+        @{ Body = $external; Text = 'setup_windows_software_opengl.ps1' },
+        @{ Body = $external; Text = 'test_external_game_template_windows.ps1 -NoLocalProviders' },
+        @{ Body = $external; Text = 'test_external_server_template_windows.ps1 -NoLocalProviders' }
+    )
+    foreach ($item in $required) {
+        if (-not $item.Body.Contains($item.Text)) { return $false }
+    }
+    foreach ($body in @($main,$model,$external)) {
+        if (-not $body.Contains('check_generated_output_lifecycle_windows.ps1')) { return $false }
+    }
+    # These are required, not optional steps; the existing artifact upload
+    # conditions are allowed only on evidence-preservation steps.
+    foreach ($body in @($model,$external)) {
+        $steps = [regex]::Split($body, '(?m)^      - name: ')
+        foreach ($step in $steps) {
+            if ($step -match '(?m)^        (if|continue-on-error):' -and
+                $step -notmatch '^Preserve native modeling framebuffers\r?\n') { return $false }
+        }
+    }
+    if ($main -match 'test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1|test_external_(game|server)_template_windows\.ps1' -or
+        $model -match 'test_external_(game|server)_template_windows\.ps1' -or
+        $external -match 'test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1') { return $false }
+    return $true
+}
+if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-modeling-soak:', '  optional-modeling:'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-Iterations 10 -NoProgressTimeoutMilliseconds', '-Iterations 1 -NoProgressTimeoutMilliseconds'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('test_external_game_template_windows.ps1 -NoLocalProviders', 'test_external_game_template_windows.ps1'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  external-consumer-templates:', "  external-consumer-templates:`n    if: false")))) {
+    throw "Independent Windows validation lane placement or required contract regression."
+}
+Write-Output "[pass] Independent exact-source Windows modeling/soak and external consumer lanes retain required gates and lifecycle checks."
+
 Write-Output "[pass] Native modeling baseline and focused lanes have independent required deadlines; dispatch and negative controls passed."
 
 Write-Output "[pass] Sandbox3D residency fixtures are excluded from normal builds and generated only by the explicit stress target."
