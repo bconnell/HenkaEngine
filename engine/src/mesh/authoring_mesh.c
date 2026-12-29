@@ -3396,7 +3396,8 @@ static bool authoring_desc_equal(const henka_authoring_mesh_desc* left, const he
         left->max_faces == right->max_faces && left->max_face_corners == right->max_face_corners;
 }
 
-static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh)
+static henka_result authoring_clone_with_space(const henka_authoring_mesh* source,
+    const henka_authoring_mesh_desc* space, henka_authoring_mesh** out_mesh)
 {
     henka_authoring_mesh* clone;
     size_t index;
@@ -3405,7 +3406,10 @@ static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* so
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = henka_authoring_mesh_create(&source->desc, &clone);
+    if (space && (space->max_vertices < source->desc.max_vertices ||
+        space->max_edges < source->desc.max_edges || space->max_faces < source->desc.max_faces ||
+        space->max_face_corners < source->desc.max_face_corners)) return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_authoring_mesh_create(space ? space : &source->desc, &clone);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -3460,6 +3464,14 @@ static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* so
     *out_mesh = clone;
     return HENKA_SUCCESS;
 }
+
+static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* source,
+    henka_authoring_mesh** out_mesh)
+{
+    return authoring_clone_with_space(source, NULL, out_mesh);
+}
+
+#include "authoring_combine.inc"
 
 henka_result henka_authoring_mesh_clone(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh)
 {

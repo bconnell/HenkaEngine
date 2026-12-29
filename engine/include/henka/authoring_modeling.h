@@ -3,6 +3,43 @@
 
 #include <henka/authoring_mesh.h>
 
+/* The first part is the active object. Every transform is in world space.
+ * Supply a source default material path when its instance material differs
+ * from the target. NULL explicitly inherits the target default. */
+typedef struct henka_authoring_combine_part
+{
+    const henka_authoring_mesh* mesh;
+    henka_transform world;
+    const char* default_material;
+} henka_authoring_combine_part;
+
+typedef enum henka_authoring_combine_domain
+{
+    HENKA_COMBINE_VERTEX, HENKA_COMBINE_EDGE, HENKA_COMBINE_FACE,
+    HENKA_COMBINE_REGION, HENKA_COMBINE_SLOT
+} henka_authoring_combine_domain;
+
+typedef struct henka_authoring_combine_mapping
+{
+    size_t part;
+    henka_authoring_combine_domain domain;
+    uint32_t original;
+    uint32_t combined;
+} henka_authoring_combine_mapping;
+
+typedef struct henka_authoring_combination
+{
+    henka_authoring_mesh* mesh;
+    henka_authoring_combine_mapping* mappings;
+    size_t count;
+} henka_authoring_combination;
+
+/* Builds an independent candidate. Inputs are borrowed and never consumed.
+ * Pass an empty output. On success the caller owns the mesh and mappings. */
+henka_result henka_authoring_mesh_combine_candidate(
+    const henka_authoring_combine_part* parts, size_t count, henka_authoring_combination* out);
+void henka_authoring_combination_destroy(henka_authoring_combination* result);
+
 typedef enum henka_authoring_vertex_merge_mode
 {
     HENKA_AUTHORING_VERTEX_MERGE_CENTER = 0,
