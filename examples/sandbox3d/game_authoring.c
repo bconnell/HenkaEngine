@@ -64,6 +64,16 @@ typedef struct sandbox3d_native_play_animation
     henka_skeleton_pose scratch;
     henka_mesh* mesh;
     henka_mesh* candidate_mesh;
+    /* Play-owned immutable binding. A used-bone mask admits exact skin
+     * matrix reuse, not approximate pose equality or a quality threshold.
+     * Always republish the canonical geometry/bounds batch after simulation,
+     * even when the owned mesh itself needs no new upload. */
+    unsigned char* used_bones;
+    henka_skeleton_palette committed_palette;
+    henka_skeleton_palette candidate_palette;
+    henka_bounds committed_bounds;
+    henka_bounds candidate_bounds;
+    bool candidate_prepared;
 } sandbox3d_native_play_animation;
 
 struct sandbox3d_game_authoring
@@ -143,6 +153,9 @@ static void sandbox3d_native_play_release(sandbox3d_native_play_animation* entry
 {
     henka_mesh_destroy(entry->candidate_mesh);
     henka_mesh_destroy(entry->mesh);
+    henka_skeleton_palette_destroy(&entry->candidate_palette);
+    henka_skeleton_palette_destroy(&entry->committed_palette);
+    henka_free(entry->used_bones);
     henka_skeleton_pose_destroy(&entry->scratch);
     henka_skeletal_clip_destroy(entry->clip);
     henka_skin_binding_destroy(entry->binding);
@@ -190,6 +203,59 @@ static henka_result sandbox3d_native_play_reserve(sandbox3d_game_authoring* auth
     return HENKA_SUCCESS;
 }
 
+/* Build the exact dependency set once. All influence weights in the
+ * immutable Play binding are positive by contract; a parent changing an
+ * influenced child is covered by comparing the evaluated skin matrix, not
+ * by comparing local joint transforms or clip phase. An optional cache
+ * allocation failure leaves the ordinary independent evaluator available. */
+static henka_result sandbox3d_native_play_initialize_reuse(
+    sandbox3d_native_play_animation* entry)
+{
+    const henka_skeleton* rig=henka_skin_binding_get_skeleton(entry->binding);
+    const henka_authoring_mesh* rest=henka_skin_binding_get_rest_mesh(entry->binding);
+    if (!rig || !rig->count || !rest) return HENKA_ERROR_INVALID_STATE;
+    unsigned char* used=henka_calloc(rig->count,sizeof(*used));
+    if (!used) return HENKA_SUCCESS;
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(rest);
+    henka_result r=HENKA_SUCCESS;
+    for(size_t i=0U;i<desc.max_vertices && r==HENKA_SUCCESS;++i)
+    {
+        henka_authoring_vertex_id id;
+        if(henka_authoring_mesh_get_vertex_id_at(rest,i,&id)!=HENKA_SUCCESS)continue;
+        henka_skin_weights weights={0};
+        r=henka_skin_binding_get_weights(entry->binding,id,&weights);
+        for(size_t j=0U;j<weights.count && r==HENKA_SUCCESS;++j)
+        {
+            if(weights.influences[j].bone>=rig->count) r=HENKA_ERROR_INVALID_STATE;
+            else used[weights.influences[j].bone]=1U;
+        }
+    }
+    if(r==HENKA_SUCCESS)
+        r=henka_skeleton_evaluate(rig,&entry->scratch,&entry->committed_palette);
+    if(r==HENKA_SUCCESS)entry->used_bones=used;
+    else
+    {
+        henka_free(used);
+        if(r==HENKA_ERROR_OUT_OF_MEMORY)r=HENKA_SUCCESS;
+    }
+    return r;
+}
+
+static bool sandbox3d_native_play_palette_unchanged(
+    const sandbox3d_native_play_animation* entry)
+{
+    if(!entry->used_bones || !entry->mesh || !entry->committed_palette.skin ||
+       !entry->candidate_palette.skin ||
+       entry->committed_palette.count!=entry->candidate_palette.count)return false;
+    for(size_t i=0U;i<entry->committed_palette.count;++i)
+    {
+        if(entry->used_bones[i] && memcmp(entry->committed_palette.skin[i].m,
+            entry->candidate_palette.skin[i].m,sizeof(entry->committed_palette.skin[i].m)))
+            return false;
+    }
+    return true;
+}
+
 static henka_result sandbox3d_native_play_prepare_mesh(henka_engine* engine,
     sandbox3d_native_play_animation* entry,henka_scene_geometry_change* change)
 {
@@ -204,6 +270,7 @@ static henka_result sandbox3d_native_play_prepare_mesh(henka_engine* engine,
     {
         change->entity=entry->entity;
         change->mesh=entry->candidate_mesh;
+        entry->candidate_bounds=change->bounds;
     }
     return r;
 }
@@ -214,6 +281,8 @@ static void sandbox3d_native_play_discard_candidates(sandbox3d_game_authoring* a
     {
         henka_mesh_destroy(authoring->native_play[i].candidate_mesh);
         authoring->native_play[i].candidate_mesh=NULL;
+        henka_skeleton_palette_destroy(&authoring->native_play[i].candidate_palette);
+        authoring->native_play[i].candidate_prepared=false;
     }
 }
 
@@ -231,14 +300,28 @@ static henka_result sandbox3d_native_play_prepare_tick(sandbox3d_game_authoring*
         if (!entry->player.playing) continue;
         entry->candidate_player=entry->player;
         henka_result r=henka_skeletal_player_advance(&entry->candidate_player,ticks,&entry->scratch);
-        if (r==HENKA_SUCCESS)
-            r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,entry,
-                &authoring->native_play_changes[*count]);
+        if(r==HENKA_SUCCESS && entry->used_bones)
+            r=henka_skeleton_evaluate(henka_skin_binding_get_skeleton(entry->binding),
+                &entry->scratch,&entry->candidate_palette);
+        henka_scene_geometry_change* change=&authoring->native_play_changes[*count];
+        if(r==HENKA_SUCCESS && sandbox3d_native_play_palette_unchanged(entry))
+        {
+            /* Exact equality of every contributing matrix means every
+             * normalized weighted vertex, topology, normal, tangent and
+             * bound are the previously validated Cartesian result. Keep
+             * the same mesh, but still republish after simulation. */
+            change->entity=entry->entity;change->mesh=entry->mesh;
+            change->bounds=entry->committed_bounds;
+            entry->candidate_bounds=entry->committed_bounds;
+        }
+        else if(r==HENKA_SUCCESS)
+            r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,entry,change);
         if (r!=HENKA_SUCCESS)
         {
             sandbox3d_native_play_discard_candidates(authoring);
             return r;
         }
+        entry->candidate_prepared=true;
         ++*count;
     }
     return HENKA_SUCCESS;
@@ -8442,11 +8525,13 @@ static henka_result sandbox3d_game_authoring_publish_native_clip(
     }
     if (r==HENKA_SUCCESS)
         r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,&candidate,&change);
+    if(r==HENKA_SUCCESS)r=sandbox3d_native_play_initialize_reuse(&candidate);
     if (r==HENKA_SUCCESS)
         r=henka_scene_set_geometry_batch(authoring->play_scene,&change,1U);
     if (r==HENKA_SUCCESS)
     {
         candidate.mesh=candidate.candidate_mesh;candidate.candidate_mesh=NULL;
+        candidate.committed_bounds=change.bounds;
         if (replacing)
             sandbox3d_native_play_release(&authoring->native_play[position]);
         else
@@ -8525,10 +8610,21 @@ static henka_result sandbox3d_game_authoring_tick_native_play(
         for (size_t i=0U;i<authoring->native_play_count;++i)
         {
             sandbox3d_native_play_animation* entry=&authoring->native_play[i];
-            if (!entry->candidate_mesh) continue;
-            henka_mesh_destroy(entry->mesh);
-            entry->mesh=entry->candidate_mesh;entry->candidate_mesh=NULL;
+            if (!entry->candidate_prepared) continue;
+            if(entry->candidate_mesh)
+            {
+                henka_mesh_destroy(entry->mesh);
+                entry->mesh=entry->candidate_mesh;entry->candidate_mesh=NULL;
+            }
+            entry->committed_bounds=entry->candidate_bounds;
+            if(entry->used_bones)
+            {
+                henka_skeleton_palette_destroy(&entry->committed_palette);
+                entry->committed_palette=entry->candidate_palette;
+                entry->candidate_palette=(henka_skeleton_palette){0};
+            }
             entry->player=entry->candidate_player;
+            entry->candidate_prepared=false;
         }
         authoring->native_play_remainder=remainder;
     }
