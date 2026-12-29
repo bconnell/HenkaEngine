@@ -849,7 +849,7 @@ The receiver shader blends near/far visibility through a bounded overlap around 
 
 The first enabled spot light uses a deterministic 512² perspective depth map with a dedicated PCF path. Out-of-projection taps use a lit border value.
 
-The first enabled point light uses a bounded 256² six-face cubemap with linearized depth comparison.
+The first enabled point light uses a bounded 256² six-face cubemap with linearized depth comparison. Its existing four angular taps now bilinearly interpolate actual nearest texel-centre visibility comparisons, using the render pass cube-face orientation and the guarded receiver-plane radial correction. Cross-face footprints map to adjacent face texel centres rather than clamping the original face or averaging unrelated stored depths. This retains the blocked/lit interiors and reduces hard quantized steps without adding a shadow texture or changing the admitted resolution. The filter remains a sampled approximation of a point source, not a physically calibrated area light. Native tests retain actual oblique/mapped/grazing receiver and separate caster checks, plus a normalized rendered-edge continuity gate.
 
 Screen-space contact-ray shadows are not implemented.
 
