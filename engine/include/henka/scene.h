@@ -533,6 +533,9 @@ bool henka_scene_has_entity_sprite2d(const henka_scene* scene, henka_entity enti
 henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_entity entity,
     henka_scene_sprite2d* out_sprite);
 
+/* Shared runtime pose admission, including the existing planar domain.
+ * This does not allocate, mutate a scene, or impose geometry-size limits. */
+henka_result henka_scene_transform_validate(henka_transform transform);
 henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity entity, henka_transform transform);
 /* Applies name, transform, visibility, renderer enablement, interaction, and
  * optionally inline material state as one preflighted scene transaction. */

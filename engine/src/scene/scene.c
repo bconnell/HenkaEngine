@@ -879,6 +879,11 @@ static bool henka_transform_is_valid(henka_transform transform)
                 &(henka_scene2d_transform){0}) == HENKA_SUCCESS);
 }
 
+henka_result henka_scene_transform_validate(henka_transform transform)
+{
+    return henka_transform_is_valid(transform) ? HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static henka_transform henka_transform_sanitize(henka_transform transform)
 {
     transform.rotation = henka_quat_normalize(transform.rotation);

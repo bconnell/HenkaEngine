@@ -8,6 +8,7 @@
 #include <henka/texture.h>
 #include <henka/memory.h>
 #include "../engine/src/core/memory_internal.h"
+#include "fixtures/legacy_thin_pose_hscene.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -117,6 +118,97 @@ cleanup:
     return passed;
 }
 
+
+static int test_document_runtime_pose_admission(void)
+{
+    int passed=0;
+    henka_scene* scene=NULL;
+    henka_scene_document* document=NULL;
+    CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"thin geometry");
+    CHECK(entity!=HENKA_INVALID_ENTITY);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    object.transform.scale=(henka_vec3){0.075f,0.005f,0.22f};
+    henka_scene_document_id id=UINT64_MAX;
+    CHECK(henka_scene_set_entity_transform(scene,entity,object.transform)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_scene_document_add_object(document,&object,&id)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(id==UINT64_MAX && henka_scene_document_get_object_count(document)==0U);
+    /* Real sub-centimeter geometry remains admissible without fake scale. */
+    object.transform=pose(0);
+    object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+    object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+    object.source.primitive_dimensions=(henka_vec3){0.075f,0.005f,0.22f};
+    CHECK(henka_scene_document_add_object(document,&object,&id)==HENKA_SUCCESS && id==1U);
+    CHECK(henka_scene_document_get_object(document,id,&object)==HENKA_SUCCESS);
+    henka_scene_document_object before=object,after={0};
+    object.transform.scale=(henka_vec3){0.075f,0.005f,0.22f};
+    CHECK(henka_scene_document_set_object(document,&object)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_scene_document_get_object(document,id,&after)==HENKA_SUCCESS);
+    CHECK(memcmp(&before.transform,&after.transform,sizeof(before.transform))==0);
+    /* The existing planar exception is an intentional supported domain. */
+    henka_scene2d_transform planar={{0,0},0,{0.001f,0.001f},0};
+    CHECK(henka_scene2d_transform_encode(&planar,&object.transform)==HENKA_SUCCESS);
+    CHECK(henka_scene_set_entity_transform(scene,entity,object.transform)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_set_object(document,&object)==HENKA_SUCCESS);
+    passed=1;
+cleanup:
+    henka_scene_document_destroy(document);
+    henka_scene_destroy(scene);
+    return passed;
+}
+
+
+static int test_legacy_pose_recovery(void)
+{
+    const char* path="henka-system-integrity-legacy-thin-pose.hscene";
+    FILE* file=NULL;
+    bool owns=false;
+    int passed=0;
+    henka_scene_document *document=NULL,*reopened=NULL;
+    unsigned char bytes[sizeof(henka_legacy_thin_pose_hscene)];
+    henka_scene_document_object object;
+    bool equal=false;
+#ifdef _WIN32
+    CHECK(fopen_s(&file,path,"wbx")==0 && file!=NULL);
+#else
+    file=fopen(path,"wbx"); CHECK(file!=NULL);
+#endif
+    owns=true;
+    CHECK(fwrite(henka_legacy_thin_pose_hscene,1,sizeof(bytes),file)==sizeof(bytes));
+    {const int closed=fclose(file);file=NULL;CHECK(closed==0);}
+    CHECK(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_load_file(document,".",path)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_save_file(document,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+#ifdef _WIN32
+    CHECK(fopen_s(&file,path,"rb")==0 && file!=NULL);
+#else
+    file=fopen(path,"rb"); CHECK(file!=NULL);
+#endif
+    CHECK(fread(bytes,1,sizeof(bytes),file)==sizeof(bytes));
+    CHECK(fgetc(file)==EOF && !ferror(file) &&
+        memcmp(bytes,henka_legacy_thin_pose_hscene,sizeof(bytes))==0);
+    {const int closed=fclose(file);file=NULL;CHECK(closed==0);}
+    CHECK(henka_scene_document_get_object(document,1U,&object)==HENKA_SUCCESS);
+    CHECK(object.transform.scale.y==0.005f);
+    object.transform.scale=(henka_vec3){1,1,1};
+    object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+    object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+    object.source.primitive_dimensions=(henka_vec3){0.075f,0.005f,0.22f};
+    CHECK(henka_scene_document_set_object(document,&object)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_save_file(document,".",path)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_create(&reopened)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_load_file(reopened,".",path)==HENKA_SUCCESS);
+    CHECK(henka_scene_document_content_equal(document,reopened,&equal)==HENKA_SUCCESS && equal);
+    passed=1;
+cleanup:
+    if(file)(void)fclose(file);
+    if(owns && remove(path)!=0)passed=0;
+    henka_scene_document_destroy(reopened);
+    henka_scene_document_destroy(document);
+    return passed;
+}
+
 static int test_extrusion(float scale, bool collinear)
 {
     int passed=0;
@@ -206,11 +298,13 @@ int main(void)
         for(unsigned reverse=0;reverse<2U;++reverse)
             if(!test_hierarchy(local!=0,reverse!=0)) passed=0;
     if(!test_planar()) passed=0;
+    if(!test_document_runtime_pose_admission()) passed=0;
+    if(!test_legacy_pose_recovery()) passed=0;
     if(!test_extrusion(1.0f,false)) passed=0;
     if(!test_extrusion(0.0001f,false)) passed=0;
     if(!test_extrusion(0.0001f,true)) passed=0;
     if(!test_storage()) passed=0;
     if(!test_identity()) passed=0;
-    if(passed) puts("System integrity: all 10 independent cases passed.");
+    if(passed) puts("System integrity: all 12 independent cases passed.");
     return passed?0:1;
 }

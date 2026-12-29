@@ -1673,6 +1673,7 @@ henka_result henka_scene_document_add_object(
         }
     }
     result = henka_scene_document_validate_object(&candidate);
+    if (result == HENKA_SUCCESS) result = henka_scene_transform_validate(candidate.transform);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -1757,6 +1758,7 @@ henka_result henka_scene_document_set_object(
         object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
         return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_scene_document_validate_object(object);
+    if (result == HENKA_SUCCESS) result = henka_scene_transform_validate(object->transform);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -4178,6 +4180,13 @@ henka_result henka_scene_document_save_file(
     {
         henka_free(path);
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    /* Historical structural files remain readable for repair; do not
+     * publish a new scene that runtime presentation is guaranteed to reject. */
+    for (size_t index = 0U; index < document->storage->object_count; ++index)
+    {
+        result = henka_scene_transform_validate(document->storage->objects[index].transform);
+        if (result != HENKA_SUCCESS) return result;
     }
     result = henka_path_resolve_confined(project_root, relative_path, &path);
     if (result != HENKA_SUCCESS)

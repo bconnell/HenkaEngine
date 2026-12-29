@@ -296,6 +296,16 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
+New Scene Document object insertion and editing share the scene runtime's
+pose admission, including its existing planar-transform exception. This
+prevents an accepted authoring edit from creating a scene that the current
+runtime cannot present. Actual small geometry remains authorable at identity
+scale; this check imposes no new geometry-size constraint and does not expand
+the runtime's current transform domain. Historical structurally readable
+documents retain their original pose data for explicit recovery. Save rejects
+runtime-inadmissible object poses before touching the destination, rather than
+silently coercing their scale or publishing an unopenable project.
+
 Since HSCN v28, Scene Documents persist an optional confined native authoring metadata reference alongside
 its authoritative geometry source. Metadata does not replace the HAMS mesh and
 is absent when reading v1-v27. Normal Save and Save As stage the optional
