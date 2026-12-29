@@ -1,0 +1,84 @@
+/* Actual native GL surface-history acceptance. Two independent perspective
+ * sequences have identical dry geometry and final precipitation phase but
+ * different earlier moving rain. Weather must never pollute surface history. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <henka/engine.h>
+#include <henka/memory.h>
+#include "henka_internal.h"
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define CREATE_DIRECTORY(p) _mkdir(p)
+#define REMOVE_DIRECTORY(p) _rmdir(p)
+#define PROCESS_ID() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define CREATE_DIRECTORY(p) mkdir(p,0700)
+#define REMOVE_DIRECTORY(p) rmdir(p)
+#define PROCESS_ID() getpid()
+#endif
+#define O(x) assert((x)==HENKA_SUCCESS)
+typedef struct result {bool ready,valid,jitter,phase_content_stable;uint64_t resolve_delta;henka_scene_precipitation_desc final_weather;} result;
+static void frame(henka_engine*e,henka_scene*s,const char*path){
+ if(path)O(henka_engine_request_frame_capture(e,path));
+ O(henka_renderer_begin_frame(e->renderer));henka_renderer_clear_frame(e->renderer);O(henka_renderer_draw_scene(e->renderer,s));O(henka_renderer_end_frame(e->renderer));
+}
+static result run(const char*assets,const char*out,int alternate,int mixed){
+ henka_engine*e=NULL;henka_scene*s=NULL;henka_mesh*mesh=NULL;henka_engine_config c={0};c.application_name="Weather-free perspective surface history regression";c.asset_base_path=assets;c.user_data_base_path=out;c.window_width=320;c.window_height=240;c.window_start_hidden=true;
+ O(henka_engine_create(&c,&e));O(henka_engine_set_viewport_shading_mode(e,HENKA_VIEWPORT_SHADING_RENDERED));O(henka_scene_create(&s));
+ henka_camera view=henka_camera_create_perspective(1.04f,4.f/3.f,.1f,100.f);view.position=(henka_vec3){0,0,0};assert(henka_camera_look_at(&view,(henka_vec3){0,0,-1}));O(henka_scene_set_camera(s,&view));
+ henka_scene_environment_desc env=henka_scene_environment_default();env.mode=HENKA_SCENE_ENVIRONMENT_GRADIENT;env.ground_color=env.horizon_color=env.zenith_color=(henka_vec3){.08f,.09f,.10f};env.intensity=1.f;O(henka_scene_set_environment(s,env));
+ henka_scene_set_ambient_color(s,(henka_vec3){.35f,.34f,.33f});O(henka_mesh_create_cube(e,&mesh));henka_entity wall=henka_scene_create_entity_named(s,"Uniform actual surface behind rain");assert(wall);
+ O(henka_scene_set_entity_mesh(s,wall,mesh));henka_transform t=henka_transform_identity();t.position=(henka_vec3){0,0,-12};t.scale=(henka_vec3){14,10,.1f};O(henka_scene_set_entity_transform(s,wall,t));henka_material mat=henka_material_default();mat.base_color=(henka_vec4){.16f,.24f,.32f,1};mat.cast_shadows=false;
+ O(henka_assets_load_shader(henka_engine_get_asset_manager(e),"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&mat.shader));O(henka_scene_set_entity_material(s,wall,mat));
+ char dry[4096],wet[4096];snprintf(dry,sizeof dry,"%s/dry-%d-%d.bmp",out,mixed,alternate);snprintf(wet,sizeof wet,"%s/wet-%d-%d.bmp",out,mixed,alternate);
+ for(int j=0;j<5;j++)frame(e,s,j==4?dry:NULL);
+ henka_engine_diagnostics d={0};O(henka_engine_get_diagnostics(e,&d));assert(d.rendered_temporal_history_valid&&d.rendered_temporal_jitter_enabled&&d.rendered_temporal_resolve_count>0);
+ henka_scene_precipitation_desc w={0};w.rain=mixed?.7f:1.f;w.snow=mixed?.35f:0.f;w.storm_strength=mixed?.3f:0.f;w.storm_phase=mixed?3.5f:0.f;w.wind=(henka_vec2){1.f,.5f};O(henka_scene_set_precipitation(s,w));
+ uint64_t initial_content=s->content_revision,initial_render=henka_scene_get_render_revision(s),before=d.rendered_temporal_resolve_count;
+ bool stable=true;
+ for(int j=0;j<8;j++){
+  float delta=alternate?(j<4?0.f:.25f):.125f;
+  O(henka_scene_advance_precipitation(s,delta));if(s->content_revision!=initial_content)stable=false;
+  frame(e,s,j==7?wet:NULL);
+ }
+ O(henka_engine_get_diagnostics(e,&d));result r={.ready=d.rendered_temporal_history_ready,.valid=d.rendered_temporal_history_valid,.jitter=d.rendered_temporal_jitter_enabled,.phase_content_stable=stable,.resolve_delta=d.rendered_temporal_resolve_count-before};
+ O(henka_scene_get_precipitation(s,&r.final_weather));assert(henka_scene_get_render_revision(s)>initial_render);
+ printf("Actual sequence kind=%d order=%d wet history ready=%d valid=%d jitter=%d resolves=%llu phase-only content-stable=%d offset %.6f %.6f %.6f\n",mixed,alternate,r.ready,r.valid,r.jitter,(unsigned long long)r.resolve_delta,r.phase_content_stable,r.final_weather.rain_offset.x,r.final_weather.rain_offset.y,r.final_weather.rain_offset.z);fflush(stdout);
+ henka_scene_destroy(s);henka_mesh_destroy(mesh);henka_engine_destroy(e);assert(henka_memory_get_allocation_count()==0);return r;
+}
+static unsigned char*readfile(const char*name,size_t*n){FILE*f=fopen(name,"rb");assert(f&&fseek(f,0,SEEK_END)==0);long len=ftell(f);assert(len>54);*n=(size_t)len;rewind(f);unsigned char*b=malloc(*n);assert(b&&fread(b,1,*n,f)==*n);fclose(f);return b;}
+static size_t changes(const char*out,const char*a,const char*b,unsigned threshold){
+ char aa[4096],bb[4096];snprintf(aa,sizeof aa,"%s/%s",out,a);snprintf(bb,sizeof bb,"%s/%s",out,b);size_t an,bn;unsigned char*x=readfile(aa,&an),*y=readfile(bb,&bn);assert(an==bn&&an==54U+320U*240U*3U);size_t n=0;for(size_t i=54;i<an;i++)if((unsigned)abs((int)x[i]-(int)y[i])>threshold)n++;free(x);free(y);return n;
+}
+int main(int ac,char**av){
+#ifdef _WIN32
+ (void)_set_error_mode(_OUT_TO_STDERR);
+#endif
+ assert(ac==1||ac==3);char owned[128];const char*assets=ac==3?av[1]:".",*out=ac==3?av[2]:owned;
+ if(ac==1){int n=snprintf(owned,sizeof owned,"weather-temporal-history-%lu",(unsigned long)PROCESS_ID());assert(n>0&&(size_t)n<sizeof owned&&CREATE_DIRECTORY(owned)==0);}
+ bool pass=true;
+ for(int kind=0;kind<2;kind++){
+  result a=run(assets,out,0,kind),b=run(assets,out,1,kind);
+  assert(a.final_weather.rain_offset.x==b.final_weather.rain_offset.x&&a.final_weather.rain_offset.y==b.final_weather.rain_offset.y&&a.final_weather.rain_offset.z==b.final_weather.rain_offset.z);
+  assert(a.final_weather.snow_offset.x==b.final_weather.snow_offset.x&&a.final_weather.snow_offset.y==b.final_weather.snow_offset.y&&a.final_weather.snow_offset.z==b.final_weather.snow_offset.z&&a.final_weather.storm_phase==b.final_weather.storm_phase);
+  char dry0[32],dry1[32],wet0[32],wet1[32];
+  snprintf(dry0,sizeof dry0,"dry-%d-0.bmp",kind);snprintf(dry1,sizeof dry1,"dry-%d-1.bmp",kind);
+  snprintf(wet0,sizeof wet0,"wet-%d-0.bmp",kind);snprintf(wet1,sizeof wet1,"wet-%d-1.bmp",kind);
+  size_t dry=changes(out,dry0,dry1,0),wet=changes(out,wet0,wet1,0),rain=changes(out,dry0,wet0,3);
+  printf("Kind %d two independent exact final images: dry differing channels=%zu wet differing channels=%zu actual weather changed (>3)=%zu\n",kind,dry,wet,rain);fflush(stdout);
+  pass=pass&&a.ready&&b.ready&&a.valid&&b.valid&&a.jitter&&b.jitter&&a.resolve_delta>=3&&b.resolve_delta>=3&&a.phase_content_stable&&b.phase_content_stable&&dry==0&&wet==0&&rain>100;
+ }
+ assert(pass);
+ if(ac==1){
+  for(int kind=0;kind<2;kind++)for(int j=0;j<2;j++)for(int wet=0;wet<2;wet++){
+   char p[256];int n=snprintf(p,sizeof p,"%s/%s-%d-%d.bmp",owned,wet?"wet":"dry",kind,j);assert(n>0&&(size_t)n<sizeof p&&remove(p)==0);
+  }
+  assert(REMOVE_DIRECTORY(owned)==0);
+ }
+ puts("Actual moving precipitation retains clean perspective surface history without prior-rain contamination PASS");return 0;}

@@ -621,6 +621,16 @@ target_link_libraries(henka_sandbox3d_game_authoring_native_geometry_tests PRIVA
 henka_enable_project_warnings(henka_sandbox3d_game_authoring_native_geometry_tests)
 add_test(NAME henka_sandbox3d_game_authoring_native_geometry_tests COMMAND henka_sandbox3d_game_authoring_native_geometry_tests)
 
+# Actual perspective GL weather/surface-history integration. Uses an owned
+# temporary capture directory and retires it after successful verification.
+add_executable(henka_weather_temporal_history_tests
+    test_weather_temporal_history.c)
+target_include_directories(henka_weather_temporal_history_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_weather_temporal_history_tests PRIVATE henka)
+henka_enable_project_warnings(henka_weather_temporal_history_tests)
+add_test(NAME henka_weather_temporal_history_tests COMMAND henka_weather_temporal_history_tests)
+set_tests_properties(henka_weather_temporal_history_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
 add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/document_transition.c
     ../examples/sandbox3d/scene_document_bridge.c

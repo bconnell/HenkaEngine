@@ -153,6 +153,8 @@ static void henka_scene_publish_visibility(
     record->selection_revision = scene->content_revision;
 }
 
+/* Shared render-only revision: camera motion and transient precipitation
+ * phase do not change the authoritative surface content revision. */
 static bool henka_scene_bump_camera_revision(henka_scene* scene)
 {
     if (!henka_scene_camera_revision_available(scene))
@@ -5233,7 +5235,18 @@ henka_result henka_scene_advance_precipitation(
     if (candidate.storm_strength > 0.0f)
         candidate.storm_phase = henka_scene_wrap_environment_phase(
             (double)candidate.storm_phase + (double)delta_seconds, 16.0);
-    return henka_scene_set_precipitation(scene, candidate);
+    /* Advancing rain/snow offsets and flash phase affects presentation only.
+     * Keep the general render revision contract but do not invalidate the
+     * weather-free surface history or selection just for moving droplets.
+     * Explicit authored weather edits retain the full content revision. */
+    if (!henka_scene_precipitation_is_valid(&candidate))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_scene_precipitation_equal(&scene->precipitation, &candidate))
+        return HENKA_SUCCESS;
+    if (!henka_scene_bump_camera_revision(scene))
+        return HENKA_ERROR_LIMIT;
+    scene->precipitation = candidate;
+    return HENKA_SUCCESS;
 }
 
 
