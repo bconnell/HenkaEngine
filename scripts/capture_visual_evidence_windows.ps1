@@ -56,6 +56,9 @@ New-Item -ItemType Directory -Path $captureRuntimeDirectory -Force | Out-Null
 try {
     Copy-Item -LiteralPath $executable -Destination $captureExecutable -Force
     Copy-Item -LiteralPath $captureAssets -Destination (Join-Path $captureRuntimeDirectory "assets") -Recurse -Force
+if ($env:GITHUB_ACTIONS -eq "true" -and $env:HENKA_CI_SOFTWARE_OPENGL_ROOT) {
+    & (Join-Path $PSScriptRoot "install_windows_software_opengl.ps1") -SourceDirectory $env:HENKA_CI_SOFTWARE_OPENGL_ROOT -TargetDirectory $captureRuntimeDirectory
+}
 if ($EvidenceProfile -eq "FULL_SHOWCASE" -and -not $IncludeStartupShowcase) {
     throw "FULL_SHOWCASE evidence requires -IncludeStartupShowcase. Use GIRAFFE_INSPECTION for inspection-only captures."
 }
@@ -70,7 +73,9 @@ if (($EvidenceProfile -eq "REALISM_REFERENCE" -or $EvidenceProfile -eq "PBR_NORM
     throw "REALISM_REFERENCE evidence is a dedicated reference-scene capture and cannot include showcase or terrain extras."
 }
 
-$script:allowForegroundIntegration = $AllowForegroundIntegration.IsPresent
+$nativeIbl = $EvidenceProfile -eq "PBR_IBL_REFERENCE"
+$script:allowForegroundIntegration = $AllowForegroundIntegration.IsPresent -and !$nativeIbl
+$backgroundLaunch = !$script:allowForegroundIntegration
 if (-not $script:allowForegroundIntegration) {
     Write-Output "[safe] Visual evidence capture will not acquire foreground focus."
 }
@@ -879,7 +884,7 @@ if ($EvidenceProfile -eq "PBR_ENERGY_REFERENCE") {
 }
 if ($EvidenceProfile -eq "PBR_IBL_REFERENCE") {
     $modes = @(
-        @{ Label = "ibl_reference_rendered"; Arguments = @("--capture-realism-reference", "ibl", $ReferenceView, "rendered"); File = "ibl-reference-$ReferenceView-rendered.png" }
+        @{ Label = "ibl_reference_rendered"; Arguments = @("--capture-realism-reference", "ibl", $ReferenceView, "rendered", $captureRuntimeDirectory); File = "ibl-reference-$ReferenceView-rendered.png"; Native = $true }
     )
 }
 if ($EvidenceProfile -eq "PBR_IBL_DIAGNOSTICS") {
@@ -1035,7 +1040,7 @@ if ($EvidenceProfile -eq "SSGI_PERFORMANCE_REFERENCE") {
 $capturePolicy = if ($script:allowForegroundIntegration) {
         "foreground desktop capture was explicitly enabled"
     }
-    elseif ($EvidenceProfile -eq "SSGI_MOTION_REFERENCE" -or $EvidenceProfile -eq "SSGI_REFERENCE") {
+    elseif ($nativeIbl -or $EvidenceProfile -eq "SSGI_MOTION_REFERENCE" -or $EvidenceProfile -eq "SSGI_REFERENCE") {
         "application-owned OpenGL framebuffer readback; no foreground or desktop ownership"
     }
     elseif ($EvidenceProfile -eq "SSGI_PERFORMANCE_REFERENCE") {
@@ -1055,7 +1060,10 @@ foreach ($mode in $modes) {
     $stdoutPath = Join-Path $OutputDirectory "$($mode.Label).stdout.txt"
     $stderrPath = Join-Path $OutputDirectory "$($mode.Label).stderr.txt"
     if ($isNative) {
-        $nativePaths = if ($isMotion) {
+        $nativePaths = if ($nativeIbl) {
+            Join-Path $captureRuntimeDirectory "ibl-reference-$ReferenceView.bmp"
+        }
+        elseif ($isMotion) {
             @(
                 (Join-Path $OutputDirectory "ssgi-motion-reference-$ReferenceView-before.bmp"),
                 (Join-Path $OutputDirectory "ssgi-motion-reference-$ReferenceView-after.bmp"))
@@ -1069,19 +1077,21 @@ foreach ($mode in $modes) {
             }
         }
     }
-    $capturedProcess = Start-HenkaCapturedProcess -FilePath $captureExecutable -Arguments $mode.Arguments -WorkingDirectory $captureRuntimeDirectory -StdoutPath $stdoutPath -StderrPath $stderrPath
+    $capturedProcess = Start-HenkaCapturedProcess -FilePath $captureExecutable -Arguments $mode.Arguments -WorkingDirectory $captureRuntimeDirectory -StdoutPath $stdoutPath -StderrPath $stderrPath -StartOffscreenWithoutActivation:$backgroundLaunch
     $process = $capturedProcess.Process
     $handle = [IntPtr]::Zero
     try {
-        for ($attempt = 0; $attempt -lt 80 -and $handle -eq [IntPtr]::Zero; ++$attempt) {
-            Start-Sleep -Milliseconds 250
-            $process.Refresh()
-            $handle = [HenkaVisualCaptureNativeMethods]::FindSandboxWindow([uint32]$process.Id)
+        if (!$nativeIbl) {
+            for ($attempt = 0; $attempt -lt 80 -and $handle -eq [IntPtr]::Zero; ++$attempt) {
+                Start-Sleep -Milliseconds 250
+                $process.Refresh()
+                $handle = [HenkaVisualCaptureNativeMethods]::FindSandboxWindow([uint32]$process.Id)
+            }
+            if ($handle -eq [IntPtr]::Zero -or -not [HenkaVisualCaptureNativeMethods]::IsWindow($handle)) {
+                throw "Sandbox window did not become available for $($mode.Label)."
+            }
+            Assert-HenkaSandboxCaptureReady -Handle $handle -Label $mode.Label
         }
-        if ($handle -eq [IntPtr]::Zero -or -not [HenkaVisualCaptureNativeMethods]::IsWindow($handle)) {
-            throw "Sandbox window did not become available for $($mode.Label)."
-        }
-        Assert-HenkaSandboxCaptureReady -Handle $handle -Label $mode.Label
         $metadataLine = if ($isMotion) {
             Wait-HenkaSsgiMotionCaptureReady -StdoutPath $stdoutPath -Process $process -Label $mode.Label -Phase "before"
         }
@@ -1159,7 +1169,10 @@ foreach ($mode in $modes) {
             continue
         }
         if ($isNative) {
-            $nativeBeforePath = if ($isMotion) {
+            $nativeBeforePath = if ($nativeIbl) {
+                $nativePaths
+            }
+            elseif ($isMotion) {
                 Join-Path $OutputDirectory "ssgi-motion-reference-$ReferenceView-before.bmp"
             }
             else {
@@ -1329,7 +1342,7 @@ if ($IncludeGiraffeInspection) {
         $capturedProcess = $null
         $stdoutPath = Join-Path $OutputDirectory "$($inspectionMode.Label).stdout.txt"
         $stderrPath = Join-Path $OutputDirectory "$($inspectionMode.Label).stderr.txt"
-        $capturedProcess = Start-HenkaCapturedProcess -FilePath $captureExecutable -Arguments $inspectionMode.Arguments -WorkingDirectory $captureRuntimeDirectory -StdoutPath $stdoutPath -StderrPath $stderrPath
+        $capturedProcess = Start-HenkaCapturedProcess -FilePath $captureExecutable -Arguments $inspectionMode.Arguments -WorkingDirectory $captureRuntimeDirectory -StdoutPath $stdoutPath -StderrPath $stderrPath -StartOffscreenWithoutActivation:$backgroundLaunch
         $process = $capturedProcess.Process
         $handle = [IntPtr]::Zero
         try {
@@ -1416,6 +1429,7 @@ if ($IncludeTerrain) {
         $process = Start-HenkaProcess `
             -FilePath $captureExecutable `
             -Arguments $terrainMode.Arguments `
+            -StartOffscreenWithoutActivation:$backgroundLaunch `
             -WorkingDirectory $captureRuntimeDirectory
         $handle = [IntPtr]::Zero
         try {

@@ -157,6 +157,42 @@ jobs:
         shell: powershell
         run: .\scripts\test_opengl_capability_windows.ps1 -Configuration Debug
 
+      - name: Verify native wide and close frames
+        id: ibl_capture
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\scripts\henka_script_common.ps1
+          $base = Get-HenkaEvidenceRoot -RepositoryRoot (Resolve-Path .).Path
+          $root = Join-Path $base "ibl-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $root) { throw 'Evidence destination already exists.' }
+          "root=$($root.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $failures = @()
+          foreach ($view in 'wide','close') {
+            try {
+              $folder = Join-Path $root $view
+              .\scripts\capture_visual_evidence_windows.ps1 -Configuration Debug -EvidenceProfile PBR_IBL_REFERENCE -ReferenceView $view -OutputDirectory $folder
+              $image = Join-Path $folder "ibl-reference-$view-rendered.png"
+              $hash = (Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
+              $index = Get-Content -LiteralPath (Join-Path $folder 'INDEX.txt') -Raw
+              if ($index -notmatch "SHA-256=$hash bounds=1280x720 capture=application-owned-framebuffer") {
+                throw 'Image hash, dimensions or framebuffer provenance mismatch.'
+              }
+            } catch { $failures += "$view $($_.Exception.Message)" }
+          }
+          if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
+      - name: Preserve native frames
+        if: (success() || failure()) && steps.ibl_capture.outputs.root != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-ibl-${{ github.sha }}
+          path: |
+            ${{ steps.ibl_capture.outputs.root }}/*/ibl-reference-*-rendered.png
+            ${{ steps.ibl_capture.outputs.root }}/*/INDEX.txt
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Run tests
         shell: powershell
         # Actual complete Windows runs exceed fifteen minutes with the expanded

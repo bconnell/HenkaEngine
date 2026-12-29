@@ -23,3 +23,23 @@ The focused combination test and existing authoring mesh suite passed with the s
 A focused AddressSanitizer reproduction injected allocation failure immediately after a test render adapter returned. Selection restoration failed after the editor had adopted the new mesh. The failure handler freed it. The next validation read freed memory. This adapter isolates publication and provides no evidence of graphical behavior.
 
 History now reserves stack capacity before publication and changes the stacks only after the editor accepts the replacement. Component buffers are built against the destination geometry before rendering. The focused reproduction passed after repair. An independent allocation sweep rejected 31 undo attempts and 30 redo attempts before success with zero tracked allocations left. The full authoring mesh suite and combination regression passed under the same GCC sanitizer configuration. The focused Windows job covers the native editor with the real renderer. Its result is pending.
+
+## Build target and integration checks
+
+On Windows run 52415295201 the object membership test failed at link time:
+its target used `henka_runtime`, which does not contain the client-owned
+`action.c`. The same unresolved symbols were reproduced in a Linux
+headless build. The test now links `henka` and is registered only when
+`HENKA_BUILD_CLIENT` is enabled. No membership assertions were removed.
+The revised Linux headless suite passed 112/112 (15.91 seconds), including
+mesh combine. The merged reflection/selection source passed the native
+membership executable and the action, sandbox interaction and object
+authoring groups on Linux with SDL offscreen, Mesa llvmpipe OpenGL 4.5,
+and KTX2 disabled for this focused build. This was real OpenGL execution,
+not desktop pointer acceptance or a full Linux product claim.
+
+The native IBL capture and checker are retained in the canonical Windows
+CI job, using the already-built editor and pinned software OpenGL. Both
+views and their hash/provenance assertions are mandatory; the separate
+recovery workflows remain in their branch history rather than duplicating
+ordinary integrated CI. Windows exact integrated CI is still required.

@@ -167,6 +167,12 @@ else {
     }
 }
 
+if ($capture -notmatch 'ibl_reference_rendered[^\r\n]+Native = \$true' -or
+    $capture -notmatch 'StartOffscreenWithoutActivation' -or
+    !$sandbox.Contains('"%s/ibl-reference-%s.bmp"')) {
+    $missing += 'Offscreen native IBL framebuffer'
+}
+
 if ($missing.Count -gt 0) {
     throw "PBR IBL reference contract is incomplete: $($missing -join ', ')"
 }
@@ -228,6 +234,8 @@ try {
                 }
             }
 
+            $cleanImage = Join-Path $negativeControlRoot 'baseline.png'
+            $bitmap.Save($cleanImage, [System.Drawing.Imaging.ImageFormat]::Png)
             # Place defects at checker sample locations on the first sphere.
             # Their four-neighbour contrast is intentionally local, so this
             # is not merely a broad roughness-ladder step.
@@ -268,10 +276,40 @@ try {
     if ($null -eq $checkerFailure) {
         throw 'IBL checker synthetic localized-knot negative control unexpectedly passed.'
     }
-    if ($checkerFailure.Exception.Message -notmatch 'upper-center-lobes' -or
-        $checkerFailure.Exception.Message -notmatch 'localized-bright-knots') {
+    if ($checkerFailure.Exception.Message -notmatch 'upper-center-lobes=[1-9]' -or
+        $checkerFailure.Exception.Message -notmatch 'localized-bright-knots=[1-9]') {
         throw "IBL checker synthetic two-sided localized-knot negative control failed for an unexpected reason: $($checkerFailure.Exception.Message)"
     }
+    # Start from the unmarked ladder. The broad trough and the dark
+    # injection share the same location, so failure isolates spatial scale.
+    $control = [System.Drawing.Bitmap]::new($cleanImage)
+    try {
+        $cy = $firstCenterY + 52
+        for ($dy=-51; $dy -le 40; ++$dy) {
+            for ($dx=-64; $dx -le 64; ++$dx) {
+                if ($dx*$dx + ($dy+52)*($dy+52) -ge 93*93) { continue }
+                $tone = [int][Math]::Round(90 - 36 * [Math]::Exp(-($dx*$dx/784.0 + $dy*$dy/1156.0)))
+                $control.SetPixel(($firstCenterX+$dx),($cy+$dy),[Drawing.Color]::FromArgb($tone,$tone,$tone))
+            }
+        }
+        $control.Save($negativeControlImage, [Drawing.Imaging.ImageFormat]::Png)
+        & $checkerPath -InputDirectory $negativeControlRoot
+        for ($dy=-6; $dy -le 6; ++$dy) {
+            for ($dx=-6; $dx -le 6; ++$dx) {
+                if ($dx*$dx + $dy*$dy -le 36) {
+                    $control.SetPixel(($firstCenterX+$dx),($cy+$dy),[Drawing.Color]::Black)
+                }
+            }
+        }
+        $control.Save($negativeControlImage, [Drawing.Imaging.ImageFormat]::Png)
+        $darkFailure = $null
+        try { & $checkerPath -InputDirectory $negativeControlRoot }
+        catch { $darkFailure = $_.Exception.Message }
+        if (!$darkFailure -or $darkFailure -notmatch 'lower-blemishes=[1-9]') {
+            throw "Dark injection did not trigger the lower blemish detector. $darkFailure"
+        }
+    }
+    finally { $control.Dispose() }
     $negativeControlPassed = $true
 }
 finally {
