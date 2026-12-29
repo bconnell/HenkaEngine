@@ -4091,12 +4091,21 @@ static henka_result authoring_history_append(
 
 static bool authoring_history_mesh_matches(
     const henka_authoring_mesh_history* history,
-    const henka_authoring_mesh* mesh)
+    const henka_authoring_mesh* mesh,
+    bool allow_growth)
 {
-    return history != NULL && mesh != NULL && history->undo_count > 0U &&
-        history->owner_lineage_id != 0U &&
-        history->owner_lineage_id == mesh->lineage_id &&
-        authoring_desc_equal(&history->undo[0]->desc, &mesh->desc);
+    if (!history || !mesh || !history->undo_count || !history->owner_lineage_id ||
+        history->owner_lineage_id != mesh->lineage_id)
+        return false;
+
+    /* Only checkpointing may introduce larger storage. Restore always
+     * requires the current capacity, even after crossing a growth step. */
+    const henka_authoring_mesh_desc* current = &history->undo[history->undo_count - 1U]->desc;
+    return authoring_desc_equal(current, &mesh->desc) ||
+        (allow_growth && current->max_vertices <= mesh->desc.max_vertices &&
+         current->max_edges <= mesh->desc.max_edges &&
+         current->max_faces <= mesh->desc.max_faces &&
+         current->max_face_corners <= mesh->desc.max_face_corners);
 }
 
 henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* initial_mesh, size_t max_steps, henka_authoring_mesh_history** out_history)
@@ -4162,7 +4171,7 @@ henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_histor
 {
     henka_authoring_mesh* snapshot = NULL;
     henka_result result;
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_validate(mesh))
+    if (!authoring_history_mesh_matches(history, mesh, true) || !henka_authoring_mesh_validate(mesh))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4254,7 +4263,7 @@ static henka_result authoring_history_restore(
 
 henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_history_can_undo(history))
+    if (!authoring_history_mesh_matches(history, mesh, false) || !henka_authoring_mesh_history_can_undo(history))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4267,7 +4276,7 @@ henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* his
 
 henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_history_can_redo(history))
+    if (!authoring_history_mesh_matches(history, mesh, false) || !henka_authoring_mesh_history_can_redo(history))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }

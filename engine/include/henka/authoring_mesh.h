@@ -293,7 +293,9 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
  * creation. Checkpoint after a successful edit; the initial mesh is captured
  * at history creation. Meshes from another lineage are rejected even when
  * their descriptors match, while transactional clones from the owner lineage
- * remain valid history subjects. */
+ * remain valid history subjects. Checkpoints may grow capacity. Undo and
+ * redo require the current checkpoint capacity and restore the capacity
+ * of the destination snapshot along with the geometry. */
 henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* initial_mesh, size_t max_steps, henka_authoring_mesh_history** out_history);
 void henka_authoring_mesh_history_destroy(henka_authoring_mesh_history* history);
 henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_history* history, const henka_authoring_mesh* mesh);

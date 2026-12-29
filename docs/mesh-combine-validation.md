@@ -11,3 +11,9 @@ LeakSanitizer could not run under process tracing. Windows compilation, dense pe
 The scene list and viewport object picks use Shift to add and Ctrl to toggle. Ctrl takes priority when both are down. An ordinary click replaces the set. Component hits keep their existing priority. Removing the active object leaves the other members selected without choosing a replacement. The details panel and transforms continue to use the active object only.
 
 The native action regression suite and focused membership test passed under GCC C17 with AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection disabled. They exercise selection failure, dry runs, add, toggle, replace, clear, scene reassignment, deletion, and hide and show commands. The sandbox translation unit passed strict syntax checking. Real pointer interaction, active versus passive visual distinction, direct external visibility changes, and combining the selected scene entities remain open.
+
+## Capacity changes in mesh history
+
+A combined candidate with two faces failed to checkpoint against the single face original. The history compared every operation with the first snapshot. Checkpointing now allows growth within the same lineage. Undo and redo check the current descriptor before restoring the destination snapshot. The regression rejects a foreign reopened mesh and a stale original, checks failed undo allocation, restores both material sections and UVs on redo, and verifies that an edit after undo discards redo.
+
+The focused combination test and existing authoring mesh suite passed with the sanitizer configuration above. Building and running the latter took 16.333 seconds, including 0.152 CPU seconds for the 4096 edge bridge. This covers mesh history only. Scene membership, render ownership and references across object removal still require separate acceptance.
