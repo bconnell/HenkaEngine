@@ -1772,6 +1772,9 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             }
             if (audio_result != HENKA_SUCCESS)
             {
+                fprintf(stderr,"Project Play audio rejected: document_id=%llu streaming=%u result=%s.\n",
+                    (unsigned long long)document_id,(unsigned)object.audio.streaming,
+                    henka_result_to_string(audio_result));
                 return sandbox3d_play_session_abort_start_with_error(
                     session, audio_result);
             }

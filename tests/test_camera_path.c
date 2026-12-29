@@ -2,6 +2,7 @@
 #include <henka/core.h>
 #include <henka/memory.h>
 #include <math.h>
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 #include "../engine/src/core/memory_internal.h"
@@ -15,6 +16,7 @@ int main(void)
     henka_scene* scene = NULL;
     henka_camera_path* path = NULL;
     henka_camera_path* single = NULL;
+    henka_camera_path* extreme = NULL;
     henka_camera_path_player* player = NULL;
     henka_camera_path_player_state state;
     double elapsed=0,duration=0;
@@ -60,6 +62,25 @@ int main(void)
     VERIFY(henka_camera_path_sample(path,6.5,&c)==HENKA_SUCCESS&&c.position.z==0);
     VERIFY(henka_camera_path_create(keys,1,&single)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_sample(single,100,&c)==HENKA_SUCCESS&&c.position.x==0);
+    /* Exact authored path derivatives: no finite differences, no sampling
+       of a previous render frame, shortest-arc angular velocity. */
+    henka_camera_path_motion motion={0};
+    VERIFY(henka_camera_path_sample_motion(path,1,&motion)==HENKA_SUCCESS &&
+        CLOSE(motion.x,1)&&CLOSE(motion.y,0)&&CLOSE(motion.z,0)&&CLOSE(motion.yaw_radians_per_second,HENKA_DEG_TO_RAD));
+    VERIFY(henka_camera_path_sample_motion(path,2,&motion)==HENKA_SUCCESS &&
+        motion.x==0&&motion.z==0&&motion.yaw_radians_per_second==0);
+    VERIFY(henka_camera_path_sample_motion(path,4,&motion)==HENKA_SUCCESS &&
+        CLOSE(motion.x,0)&&CLOSE(motion.z,-1.5)&&CLOSE(motion.yaw_radians_per_second,89*HENKA_DEG_TO_RAD*0.375));
+    VERIFY(henka_camera_path_sample_motion(path,7,&motion)==HENKA_SUCCESS &&
+        motion.x==0&&motion.y==0&&motion.z==0&&motion.yaw_radians_per_second==0);
+    VERIFY(henka_camera_path_sample_motion(single,1e100,&motion)==HENKA_SUCCESS &&
+        motion.x==0&&motion.z==0);
+    motion.x=123;
+    VERIFY(henka_camera_path_sample_motion(path,NAN,&motion)==HENKA_ERROR_INVALID_ARGUMENT&&motion.x==123);
+    const henka_camera_path_key extreme_keys[]={{0,{0,0,0},0,0,0,HENKA_CAMERA_PATH_LINEAR},
+        {DBL_MIN/100.0,{1000.0f,0,0},0,0,0,HENKA_CAMERA_PATH_LINEAR}};
+    VERIFY(henka_camera_path_create(extreme_keys,2U,&extreme)==HENKA_SUCCESS);
+    VERIFY(henka_camera_path_sample_motion(extreme,DBL_MIN/200.0,&motion)==HENKA_ERROR_NUMERIC_RANGE&&motion.x==123);
     keys[1].seconds=0;
     VERIFY(henka_camera_path_create(keys,4,&path)==HENKA_ERROR_INVALID_ARGUMENT);
     keys[1].seconds=2; keys[2].pitch_radians=4;
@@ -136,6 +157,7 @@ cleanup:
     henka_scene_destroy(scene);
     henka_camera_path_destroy(path);
     henka_camera_path_destroy(single);
+    henka_camera_path_destroy(extreme);
     if (henka_memory_get_allocation_count()!=baseline) ok=false;
     if (ok) puts("camera path headless PASS");
     return ok?0:1;

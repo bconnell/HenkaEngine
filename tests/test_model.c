@@ -2021,7 +2021,8 @@ static void henka_test_mixed_loose_authoring_renderer_bridge(void)
     henka_engine_config config = {0};
     henka_engine* engine = NULL;
     henka_authoring_mesh* source = NULL;
-    henka_authoring_mesh_desc desc = {6U, 5U, 2U, 4U};
+    henka_authoring_mesh_desc desc = {12U, 8U, 4U, 4U};
+    henka_authoring_vertex_id removed=HENKA_AUTHORING_INVALID_ID;
     henka_authoring_vertex_id vertices[6];
     henka_authoring_vertex_id face_vertices[] = {1U, 2U, 3U};
     henka_authoring_edge_id edge = HENKA_AUTHORING_INVALID_ID;
@@ -2034,6 +2035,10 @@ static void henka_test_mixed_loose_authoring_renderer_bridge(void)
     config.enable_vsync = false;
     HENKA_TEST_ASSERT(henka_engine_create(&config, &engine) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_authoring_mesh_create(&desc, &source) == HENKA_SUCCESS);
+    /* Leave an actual hole before all retained vertices. Opaque logical IDs
+     * must not be confused with physical slots during classification. */
+    HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(source,(henka_vec3){99,99,99},
+        (henka_vec2){0,0},0U,&removed)==HENKA_SUCCESS);
     for (size_t index = 0U; index < 6U; ++index)
     {
         HENKA_TEST_ASSERT(henka_authoring_mesh_add_vertex(
@@ -2046,6 +2051,8 @@ static void henka_test_mixed_loose_authoring_renderer_bridge(void)
             0U,
                 &vertices[index]) == HENKA_SUCCESS);
     }
+    HENKA_TEST_ASSERT(henka_authoring_mesh_remove_vertex(source,removed)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_validate(source));
     face_vertices[0] = vertices[0];
     face_vertices[1] = vertices[1];
     face_vertices[2] = vertices[2];

@@ -195,6 +195,61 @@ appropriate lease or generation before sharing these slots. These attached
 spotlights are authored visual illumination, not vehicle dynamics, physical
 collision, photometric certification or an automatic headlamp design.
 
+### Periodic articulation of an existing rig child
+
+A route may animate a noninteractive, nonphysical direct child of its
+validated rig root. Use the persistent document ID of the authored pivot:
+
+```text
+runtime_route.checkout.travel.rig.articulation.21=0,0,1,-0.8,1.4
+```
+
+Values are a nonzero local axis (normalized on admission), signed sweep in
+radians (nonzero, magnitude at most pi), and a finite positive period in
+seconds. A smooth periodic cosine sweep starts at the exact authored local
+rotation, reaches the requested angle at half a period, and returns at
+the full period. The child's authored translation, scale, descendants,
+materials and visibility remain unchanged. It shares the native travel
+clock, including entry blending, and is not a general animation editor or
+rain sensor. No periodic motion is enabled unless explicitly authored.
+Joint identity and parentage must match the current native Play mapping;
+root IDs, missing joints, aliases, duplicates, interactive joints and
+external pose mutations are rejected.
+
+The visual rig lease compares every member's current local pose to its
+expected pose. Root and all declared joints use the existing transactional
+scene presentation batch, with the existing attached-light batch and the
+same validated camera sample. Failed batch admission does not advance the
+camera. Cancellation, revocation and destination staging restore the
+original root, pivots and lights before abandoning the lease. The route
+never edits an authored mesh or scene document. This is authored visual
+articulation, not physical motor/linkage or collision simulation.
+
+### Authored path-speed indicator
+
+The same canonical direct-child joint lease may instead drive a visual
+indicator from actual rigid-root translation speed along the native
+cinematic path. For example, a needle with a 270-degree clockwise sweep
+and an 80 mph face in a meter-scaled scene:
+
+```text
+runtime_route.checkout.travel.rig.speed_indicator.22=0,0,1,-4.71238898,35.7632
+```
+
+The last field is the authored full-scale speed in scene units per second;
+the signed sweep must be nonzero and no greater than one full revolution.
+The path sampler analytically differentiates the same linear/ease timing
+and shortest-arc heading as the camera and rig. It subtracts angular
+seat-offset velocity from camera translation to derive rigid-root motion
+rather than measuring frame-to-frame camera displacement. The needle
+saturates at its authored maximum and returns to its original pose at
+the clamped endpoint. Exact interior keys use the outgoing derivative;
+linear timing can have a natural derivative discontinuity. The reading
+is not physics-vehicle wheel speed, actual RPM, or a measured real-world
+speed. The author must supply units, calibration and a matching gauge
+face. This declaration shares the periodic articulation identity
+namespace, so one joint cannot simultaneously claim both modes.
+
 ## Transition transaction
 
 The standalone player stages a fresh destination through the existing

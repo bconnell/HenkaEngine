@@ -1721,42 +1721,13 @@ static void henka_authoring_make_renderer_vertex(
         source->material_region};
 }
 
-static bool henka_authoring_vertex_is_face_referenced(
-    const henka_authoring_mesh* source,
-    henka_authoring_vertex_id vertex_id)
+/* A validated face's vertices are incident to its boundary edges. Build
+ * a single transient physical-slot bitset; previously each vertex scanned
+ * the entire edge capacity (and isolated vertices scanned all faces again).
+ * No logical ID is used as a storage offset, and no mesh is mutated. */
+static bool henka_authoring_incident(const unsigned char* bits,size_t slot)
 {
-    henka_authoring_mesh_desc desc;
-    size_t face_slot;
-
-    if (source == NULL)
-    {
-        return false;
-    }
-    desc = henka_authoring_mesh_get_desc(source);
-    for (face_slot = 0U; face_slot < desc.max_faces; ++face_slot)
-    {
-        henka_authoring_face_id face_id;
-        const henka_authoring_face* face;
-        size_t corner;
-
-        if (henka_authoring_mesh_get_face_id_at(source, face_slot, &face_id) != HENKA_SUCCESS)
-        {
-            continue;
-        }
-        face = henka_authoring_mesh_get_face(source, face_id);
-        if (face == NULL)
-        {
-            return false;
-        }
-        for (corner = 0U; corner < face->corner_count; ++corner)
-        {
-            if (face->vertices[corner] == vertex_id)
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    return bits && (bits[slot/8U] & (unsigned char)(1U<<(slot%8U)))!=0U;
 }
 
 static henka_result henka_mesh_create_from_authoring_loose_source(
@@ -1764,6 +1735,7 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
     const henka_authoring_mesh* source,
     henka_authoring_mesh_counts counts,
     henka_mesh_primitive primitive,
+    size_t loose_edge_count,size_t isolated_count,const unsigned char* incident,
     henka_mesh** out_mesh)
 {
     henka_authoring_mesh_desc desc;
@@ -1774,7 +1746,6 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
     size_t vertex_slot;
     size_t edge_slot;
     size_t index;
-    size_t loose_edge_count = 0U;
     int renderer_vertex_count;
     int renderer_index_count;
     henka_result result;
@@ -1785,15 +1756,6 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     desc = henka_authoring_mesh_get_desc(source);
-    for (edge_slot = 0U; edge_slot < desc.max_edges; ++edge_slot)
-    {
-        henka_authoring_edge_id edge_id;
-        if (henka_authoring_mesh_get_edge_id_at(source, edge_slot, &edge_id) == HENKA_SUCCESS &&
-            henka_authoring_mesh_get_edge_face_count(source, edge_id) == 0U)
-        {
-            ++loose_edge_count;
-        }
-    }
     if (primitive == HENKA_MESH_PRIMITIVE_LINES)
     {
         if (loose_edge_count == 0U || !henka_checked_size_multiply(loose_edge_count, 2U, &vertex_count))
@@ -1804,18 +1766,8 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
     }
     else
     {
-        vertex_count = 0U;
-        for (vertex_slot = 0U; vertex_slot < desc.max_vertices; ++vertex_slot)
-        {
-            henka_authoring_vertex_id vertex_id;
-            if (henka_authoring_mesh_get_vertex_id_at(source, vertex_slot, &vertex_id) == HENKA_SUCCESS &&
-                henka_authoring_mesh_get_vertex_edge_count(source, vertex_id) == 0U &&
-                !henka_authoring_vertex_is_face_referenced(source, vertex_id))
-            {
-                ++vertex_count;
-            }
-        }
-        index_count = vertex_count;
+        vertex_count=isolated_count;
+        index_count=vertex_count;
     }
     if (vertex_count == 0U || index_count == 0U ||
         !henka_checked_draw_buffer_size(vertex_count, sizeof(*vertices), NULL) ||
@@ -1878,8 +1830,7 @@ static henka_result henka_mesh_create_from_authoring_loose_source(
             henka_authoring_vertex_id vertex_id;
             const henka_authoring_vertex* vertex;
             if (henka_authoring_mesh_get_vertex_id_at(source, vertex_slot, &vertex_id) != HENKA_SUCCESS ||
-                henka_authoring_mesh_get_vertex_edge_count(source, vertex_id) != 0U ||
-                henka_authoring_vertex_is_face_referenced(source, vertex_id))
+                henka_authoring_incident(incident,vertex_slot))
             {
                 continue;
             }
@@ -2222,6 +2173,7 @@ henka_result henka_mesh_create_from_authoring_mesh(
     size_t edge_slot;
     size_t loose_edge_count = 0U;
     size_t isolated_count = 0U;
+    unsigned char* incident=NULL;
     henka_result result;
 
     if (out_mesh == NULL)
@@ -2234,24 +2186,34 @@ henka_result henka_mesh_create_from_authoring_mesh(
     }
     counts = henka_authoring_mesh_get_counts(source);
     desc = henka_authoring_mesh_get_desc(source);
-    for (edge_slot = 0U; edge_slot < desc.max_edges; ++edge_slot)
+    if(counts.edges)
     {
-        henka_authoring_edge_id edge_id;
-        if (henka_authoring_mesh_get_edge_id_at(source, edge_slot, &edge_id) == HENKA_SUCCESS &&
-            henka_authoring_mesh_get_edge_face_count(source, edge_id) == 0U)
+        const size_t bit_bytes=desc.max_vertices/8U+(desc.max_vertices%8U!=0U);
+        incident=henka_calloc(bit_bytes,sizeof(*incident));
+        if(!incident)return HENKA_ERROR_OUT_OF_MEMORY;
+        for(edge_slot=0U;edge_slot<desc.max_edges;++edge_slot)
         {
-            ++loose_edge_count;
+            henka_authoring_edge_id edge_id;
+            if(henka_authoring_mesh_get_edge_id_at(source,edge_slot,&edge_id)!=HENKA_SUCCESS)continue;
+            const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(source,edge_id);
+            if(!edge){result=HENKA_ERROR_INVALID_STATE;goto cleanup;}
+            if(!edge->face_count)++loose_edge_count;
+            for(size_t endpoint=0U;endpoint<2U;++endpoint)
+            {
+                size_t slot=SIZE_MAX;
+                if(henka_authoring_mesh_get_vertex_slot(source,edge->vertices[endpoint],&slot)!=HENKA_SUCCESS ||
+                    slot>=desc.max_vertices)
+                {result=HENKA_ERROR_INVALID_STATE;goto cleanup;}
+                incident[slot/8U]|=(unsigned char)(1U<<(slot%8U));
+            }
         }
     }
-    for (vertex_slot = 0U; vertex_slot < desc.max_vertices; ++vertex_slot)
+    for(vertex_slot=0U;vertex_slot<desc.max_vertices;++vertex_slot)
     {
         henka_authoring_vertex_id vertex_id;
-        if (henka_authoring_mesh_get_vertex_id_at(source, vertex_slot, &vertex_id) == HENKA_SUCCESS &&
-            henka_authoring_mesh_get_vertex_edge_count(source, vertex_id) == 0U &&
-            !henka_authoring_vertex_is_face_referenced(source, vertex_id))
-        {
+        if(!henka_authoring_incident(incident,vertex_slot) &&
+            henka_authoring_mesh_get_vertex_id_at(source,vertex_slot,&vertex_id)==HENKA_SUCCESS)
             ++isolated_count;
-        }
     }
     if (counts.faces > 0U)
     {
@@ -2265,7 +2227,7 @@ henka_result henka_mesh_create_from_authoring_mesh(
     if (loose_edge_count > 0U)
     {
         result = henka_mesh_create_from_authoring_loose_source(
-            engine, source, counts, HENKA_MESH_PRIMITIVE_LINES, &parts[part_count]);
+            engine,source,counts,HENKA_MESH_PRIMITIVE_LINES,loose_edge_count,isolated_count,incident,&parts[part_count]);
         if (result != HENKA_SUCCESS)
         {
             goto cleanup;
@@ -2275,7 +2237,7 @@ henka_result henka_mesh_create_from_authoring_mesh(
     if (isolated_count > 0U)
     {
         result = henka_mesh_create_from_authoring_loose_source(
-            engine, source, counts, HENKA_MESH_PRIMITIVE_POINTS, &parts[part_count]);
+            engine,source,counts,HENKA_MESH_PRIMITIVE_POINTS,loose_edge_count,isolated_count,incident,&parts[part_count]);
         if (result != HENKA_SUCCESS)
         {
             goto cleanup;
@@ -2284,17 +2246,18 @@ henka_result henka_mesh_create_from_authoring_mesh(
     }
     if (part_count == 0U)
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        result=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup;
     }
     if (part_count == 1U)
     {
         *out_mesh = parts[0];
         parts[0] = NULL;
-        return HENKA_SUCCESS;
+        result=HENKA_SUCCESS;goto cleanup;
     }
-    result = henka_mesh_compose_authoring_parts(engine, parts, part_count, out_mesh);
+    result=henka_mesh_compose_authoring_parts(engine,parts,part_count,out_mesh);
 
 cleanup:
+    henka_free(incident);
     for (vertex_slot = 0U; vertex_slot < HENKA_MESH_MAX_PRIMITIVE_PARTS; ++vertex_slot)
     {
         if (parts[vertex_slot] != NULL)

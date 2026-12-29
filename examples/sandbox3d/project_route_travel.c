@@ -195,6 +195,51 @@ henka_result sandbox3d_route_travel_field(sandbox3d_route_travel* declaration,
             declaration->rig_offset=offset;declaration->rig_offset_declared=true;return HENKA_SUCCESS;
         }
 
+        const char articulation_prefix[]="travel.rig.articulation.";
+        const char speed_prefix[]="travel.rig.speed_indicator.";
+        const bool periodic=!strncmp(field,articulation_prefix,sizeof(articulation_prefix)-1U);
+        const bool speed=!strncmp(field,speed_prefix,sizeof(speed_prefix)-1U);
+        if(periodic || speed)
+        {
+            const char* id_text=field+(periodic?sizeof(articulation_prefix):sizeof(speed_prefix))-1U;
+            uint64_t id=0U;
+            bool valid=ascii_digit(*id_text) && *id_text!='0';
+            for(const char* digit=id_text;valid && *digit;++digit)
+            {
+                if(!ascii_digit(*digit) || id>(UINT64_MAX-(uint64_t)(*digit-'0'))/10U)valid=false;
+                else id=id*10U+(uint64_t)(*digit-'0');
+            }
+            double v[5]={0};sandbox3d_route_rig_articulation joint={0};
+            for(size_t i=0U;valid && i<5U;++i)valid=decimal(&cursor,loc,i==4U?'\0':',',&v[i]);
+            destroy_numeric_locale(loc);
+            if(!valid || v[4]<=0.0 || v[3]==0.0 || fabs(v[3])>(speed?6.28318530717958647692:3.14159265358979323846) ||
+                !narrow_float(v[0],&joint.axis.x) || !narrow_float(v[1],&joint.axis.y) ||
+                !narrow_float(v[2],&joint.axis.z) || !narrow_float(v[3],&joint.radians))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            joint.axis=henka_vec3_normalize(joint.axis);
+            if(!isfinite(henka_vec3_length(joint.axis)) ||
+                fabsf(henka_vec3_length(joint.axis)-1.0f)>4.0f*FLT_EPSILON)return HENKA_ERROR_INVALID_ARGUMENT;
+            joint.document_id=id;joint.parameter=v[4];
+            joint.mode=speed?SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR:SANDBOX3D_ROUTE_RIG_PERIODIC;
+            size_t lo=0U,hi=declaration->rig_articulation_count;
+            while(lo<hi){const size_t mid=lo+(hi-lo)/2U;if(declaration->rig_articulations[mid].document_id<id)lo=mid+1U;else hi=mid;}
+            if(lo<declaration->rig_articulation_count && declaration->rig_articulations[lo].document_id==id)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            if(declaration->rig_articulation_count==declaration->rig_articulation_capacity)
+            {
+                const size_t max=SIZE_MAX/sizeof(*declaration->rig_articulations);
+                if(declaration->rig_articulation_count>=max)return HENKA_ERROR_NUMERIC_RANGE;
+                const size_t capacity=declaration->rig_articulation_capacity==0U?1U:
+                    declaration->rig_articulation_capacity>max/2U?max:declaration->rig_articulation_capacity*2U;
+                sandbox3d_route_rig_articulation* next=henka_realloc(declaration->rig_articulations,capacity*sizeof(*next));
+                if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+                declaration->rig_articulations=next;declaration->rig_articulation_capacity=capacity;
+            }
+            memmove(declaration->rig_articulations+lo+1U,declaration->rig_articulations+lo,
+                (declaration->rig_articulation_count-lo)*sizeof(*declaration->rig_articulations));
+            declaration->rig_articulations[lo]=joint;++declaration->rig_articulation_count;
+            return HENKA_SUCCESS;
+        }
         const char light_prefix[]="travel.rig.light.";
         if(!strncmp(field,light_prefix,sizeof(light_prefix)-1U))
         {
@@ -274,6 +319,7 @@ void sandbox3d_route_travel_dispose(sandbox3d_route_travel* declaration)
     henka_free(declaration->keys);
     henka_free(declaration->rig_headings);
     henka_free(declaration->rig_lights);
+    henka_free(declaration->rig_articulations);
     *declaration=(sandbox3d_route_travel){0};
 }
 
@@ -291,7 +337,7 @@ static henka_result compile_path(const sandbox3d_route_travel* declaration,
     if (!declaration->key_count)
     {
         if (declaration->entry_declared || declaration->rig_root || declaration->rig_offset_declared ||
-            declaration->rig_heading_count || declaration->rig_light_count)return HENKA_ERROR_INVALID_ARGUMENT;
+            declaration->rig_heading_count || declaration->rig_light_count || declaration->rig_articulation_count)return HENKA_ERROR_INVALID_ARGUMENT;
         *out_path=NULL;return HENKA_SUCCESS;
     }
     const size_t count=declaration->key_count;
@@ -311,10 +357,16 @@ static henka_result compile_path(const sandbox3d_route_travel* declaration,
         {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
         ordered[entry->ordinal+prefix]=entry->key;
     }
-    if(result==HENKA_SUCCESS && (declaration->rig_root || declaration->rig_offset_declared || declaration->rig_heading_count || declaration->rig_light_count))
+    if(result==HENKA_SUCCESS && (declaration->rig_root || declaration->rig_offset_declared || declaration->rig_heading_count || declaration->rig_light_count || declaration->rig_articulation_count))
     {
         if(!declaration->rig_root || !declaration->rig_offset_declared || declaration->rig_heading_count!=count)
             result=HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t i=0U;result==HENKA_SUCCESS && i<declaration->rig_articulation_count;++i)
+        {
+            if(!declaration->rig_articulations ||
+                declaration->rig_articulations[i].document_id==declaration->rig_root)
+                result=HENKA_ERROR_INVALID_ARGUMENT;
+        }
         /* pitch is unused in a heading-only path; use NaN as its ordered
          * presence sentinel only after the ordinary camera key validation. */
         if(result==HENKA_SUCCESS && heading_path)
@@ -395,7 +447,7 @@ henka_result sandbox3d_route_travel_compile_entry(const sandbox3d_route_travel* 
 typedef struct sandbox3d_route_rig_member
 {
     henka_entity entity,parent;
-    henka_transform local;
+    henka_transform local,expected;
     size_t children;
 } sandbox3d_route_rig_member;
 struct sandbox3d_route_visual_rig
@@ -411,6 +463,13 @@ struct sandbox3d_route_visual_rig
     henka_scene_light_desc* light_originals;
     henka_scene_light_pose_update* light_updates;
     size_t light_count;
+    const sandbox3d_route_rig_articulation* joint_defs; /* borrowed immutable route catalog */
+    size_t joint_count;
+    bool has_speed_indicator;
+    size_t* joint_members;
+    henka_entity* pose_entities;
+    henka_scene_entity_presentation_update* pose_updates;
+    henka_transform* previous_poses;
 };
 static bool same_transform(henka_transform a,henka_transform b)
 {
@@ -514,7 +573,9 @@ void sandbox3d_route_visual_rig_destroy(sandbox3d_route_visual_rig* rig)
 {
     if(!rig)return;
     henka_camera_path_destroy(rig->heading);henka_free(rig->members);
-    henka_free(rig->light_originals);henka_free(rig->light_updates);henka_free(rig);
+    henka_free(rig->light_originals);henka_free(rig->light_updates);
+    henka_free(rig->joint_members);henka_free(rig->pose_entities);
+    henka_free(rig->pose_updates);henka_free(rig->previous_poses);henka_free(rig);
 }
 henka_result sandbox3d_route_visual_rig_validate(const sandbox3d_route_visual_rig* rig)
 {
@@ -533,15 +594,76 @@ henka_result sandbox3d_route_visual_rig_validate(const sandbox3d_route_visual_ri
         if(result==HENKA_SUCCESS)result=henka_scene_get_entity_local_transform(rig->scene,member->entity,&local);
         if(result==HENKA_SUCCESS)result=henka_scene_get_entity_child_count(rig->scene,member->entity,&children);
         if(result!=HENKA_SUCCESS || parent!=member->parent || children!=member->children ||
-            !same_transform(local,i==0U?rig->expected:member->local))return HENKA_ERROR_INVALID_STATE;
+            !same_transform(local,i==0U?rig->expected:member->expected))return HENKA_ERROR_INVALID_STATE;
     }
     return HENKA_SUCCESS;
 }
+/* Bind the declaration to unique direct visual children resolved by the
+ * owning host. A direct-child joint cannot alias the root, an ancestor,
+ * or another joint's subtree. Preserve exact rest and the expected live
+ * local transforms for the existing generation/hierarchy lease. */
+static henka_result rig_joint_prepare(sandbox3d_route_visual_rig* rig,const sandbox3d_route_travel* declaration,
+    const henka_entity* joints,size_t count)
+{
+    if(!count)return HENKA_SUCCESS;
+    if(!joints || !declaration->rig_articulations || count>=rig->count ||
+        count>SIZE_MAX/sizeof(*rig->joint_members) ||
+        count>=SIZE_MAX/sizeof(*rig->pose_entities) ||
+        count>=SIZE_MAX/sizeof(*rig->pose_updates) ||
+        count>=SIZE_MAX/sizeof(*rig->previous_poses))return HENKA_ERROR_INVALID_ARGUMENT;
+    rig->joint_members=henka_malloc(count*sizeof(*rig->joint_members));
+    rig->pose_entities=henka_malloc((count+1U)*sizeof(*rig->pose_entities));
+    rig->pose_updates=henka_calloc(count+1U,sizeof(*rig->pose_updates));
+    rig->previous_poses=henka_malloc((count+1U)*sizeof(*rig->previous_poses));
+    if(!rig->joint_members || !rig->pose_entities || !rig->pose_updates || !rig->previous_poses)
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    rig->joint_defs=declaration->rig_articulations;rig->joint_count=count;
+    rig->pose_entities[0]=rig->root;
+    for(size_t i=0U;i<count;++i)
+    {
+        const sandbox3d_route_rig_articulation* joint=&rig->joint_defs[i];
+        if(!joint->document_id || joint->document_id==declaration->rig_root ||
+            (i && joint->document_id<=rig->joint_defs[i-1U].document_id) ||
+            (joint->mode!=SANDBOX3D_ROUTE_RIG_PERIODIC && joint->mode!=SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR) ||
+            !isfinite(joint->parameter) || joint->parameter<=0.0 ||
+            !isfinite(joint->radians) || joint->radians==0.0f ||
+            fabsf(joint->radians)>(joint->mode==SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR?
+                6.28318530717958647692f:3.14159265358979323846f) ||
+            !isfinite(henka_vec3_length(joint->axis)) ||
+            fabsf(henka_vec3_length(joint->axis)-1.0f)>4.0f*FLT_EPSILON)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if(joint->mode==SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR)rig->has_speed_indicator=true;
+        size_t member=1U;
+        while(member<rig->count && rig->members[member].entity!=joints[i])++member;
+        if(member==rig->count || rig->members[member].parent!=rig->root)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t j=0U;j<i;++j)if(rig->joint_members[j]==member)return HENKA_ERROR_INVALID_ARGUMENT;
+        rig->joint_members[i]=member;rig->pose_entities[i+1U]=joints[i];
+        henka_interaction_desc interaction={0};
+        if(henka_scene_get_entity_interaction(rig->scene,joints[i],&interaction)!=HENKA_SUCCESS ||
+            interaction.enabled)return HENKA_ERROR_INVALID_STATE;
+        henka_transform rest=rig->members[member].local;
+        rest.rotation=henka_quat_normalize(rest.rotation);
+        if(!same_transform(rest,rig->members[member].local))return HENKA_ERROR_INVALID_STATE;
+    }
+    henka_transform root_rest=rig->original;root_rest.rotation=henka_quat_normalize(root_rest.rotation);
+    if(!same_transform(root_rest,rig->original))return HENKA_ERROR_INVALID_STATE;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_route_visual_rig_begin(const sandbox3d_route_travel* declaration,
     henka_scene* scene,henka_entity root,const henka_camera* live_camera,sandbox3d_route_visual_rig** out)
 {
+    return sandbox3d_route_visual_rig_begin_articulated(declaration,scene,root,NULL,0U,live_camera,out);
+}
+
+henka_result sandbox3d_route_visual_rig_begin_articulated(const sandbox3d_route_travel* declaration,
+    henka_scene* scene,henka_entity root,const henka_entity* joints,size_t joint_count,
+    const henka_camera* live_camera,sandbox3d_route_visual_rig** out)
+{
     if(!declaration || !scene || !live_camera || !out || *out || !declaration->rig_root ||
-        !declaration->rig_offset_declared || !declaration->key_count || !henka_camera_is_valid(live_camera))
+        !declaration->rig_offset_declared || !declaration->key_count || !henka_camera_is_valid(live_camera) ||
+        joint_count!=declaration->rig_articulation_count || (joint_count && !joints))
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_entity parent=HENKA_INVALID_ENTITY;henka_transform original={0};
     henka_result result=henka_scene_get_entity_parent(scene,root,&parent);
@@ -589,6 +711,7 @@ henka_result sandbox3d_route_visual_rig_begin(const sandbox3d_route_travel* decl
         sandbox3d_route_rig_member* m=&rig->members[i];
         result=henka_scene_get_entity_parent(scene,m->entity,&m->parent);
         if(result==HENKA_SUCCESS)result=henka_scene_get_entity_local_transform(scene,m->entity,&m->local);
+        if(result==HENKA_SUCCESS)m->expected=m->local;
         if(result==HENKA_SUCCESS)result=henka_scene_get_entity_child_count(scene,m->entity,&m->children);
         if(i && henka_scene_is_entity_visible(scene,m->entity) && henka_scene_is_entity_renderer_enabled(scene,m->entity))
         {
@@ -615,10 +738,104 @@ henka_result sandbox3d_route_visual_rig_begin(const sandbox3d_route_travel* decl
     }
     if(result==HENKA_SUCCESS && !geometry)result=HENKA_ERROR_INVALID_ARGUMENT;
     if(result==HENKA_SUCCESS)result=rig_light_prepare(rig,declaration);
+    if(result==HENKA_SUCCESS)result=rig_joint_prepare(rig,declaration,joints,joint_count);
     if(result==HENKA_SUCCESS)*out=rig;
     else sandbox3d_route_visual_rig_destroy(rig);
     return result;
 }
+/* Use the existing preflighted local presentation batch to publish the
+ * root and every animated joint together. Light pose updates are also
+ * preflighted against the exact root normalization and revision budget;
+ * the single-threaded scene cannot change between these commits. */
+static henka_result rig_articulated_pose(sandbox3d_route_visual_rig* rig,henka_transform pose,
+    const henka_camera* camera,double elapsed,bool restore)
+{
+    const size_t count=rig->joint_count+1U;
+    if(count>(UINT64_MAX-1U)/2U ||
+        !henka_scene_has_render_revision_capacity(rig->scene,(uint64_t)count*2U+1U))
+        return HENKA_ERROR_LIMIT;
+    if(!isfinite(elapsed) || elapsed<0.0)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_transform predicted=pose;predicted.rotation=henka_quat_normalize(predicted.rotation);
+    if(camera && !close_position(henka_vec3_add(predicted.position,rig_seat(rig,predicted)),camera->position))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    henka_result result=HENKA_SUCCESS;
+    double root_speed=0.0;
+    if(rig->has_speed_indicator && !restore && elapsed>0.0)
+    {
+        henka_camera_path_motion motion={0};
+        result=henka_camera_path_sample_motion(rig->heading,elapsed,&motion);
+        if(result==HENKA_SUCCESS)
+        {
+            /* root = camera - R * scaled-seat, so root velocity is camera
+             * velocity - omega cross (R * scaled-seat). The heading path
+             * contains the exact same position keys and timing as camera. */
+            const henka_vec3 seat=rig_seat(rig,predicted);
+            const double x=motion.x-motion.yaw_radians_per_second*(double)seat.z;
+            const double z=motion.z+motion.yaw_radians_per_second*(double)seat.x;
+            root_speed=hypot(hypot(x,motion.y),z);
+            if(!isfinite(root_speed))result=HENKA_ERROR_NUMERIC_RANGE;
+        }
+    }
+    if(result==HENKA_SUCCESS)result=rig_lights_prepare_pose(rig,predicted,restore || elapsed==0.0);
+    for(size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+    {
+        henka_scene_object_info info={0};henka_interaction_desc interaction={0};
+        result=henka_scene_get_entity_info(rig->scene,rig->pose_entities[i],&info);
+        if(result==HENKA_SUCCESS)result=henka_scene_get_entity_interaction(rig->scene,rig->pose_entities[i],&interaction);
+        if(result!=HENKA_SUCCESS)break;
+        const size_t member=i?rig->joint_members[i-1U]:0U;
+        henka_transform next=i?rig->members[member].local:pose;
+        rig->previous_poses[i]=i?rig->members[member].expected:rig->expected;
+        if(i && !restore && elapsed>0.0)
+        {
+            const sandbox3d_route_rig_articulation* joint=&rig->joint_defs[i-1U];
+            double fraction=0.0;
+            if(joint->mode==SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR)
+                fraction=root_speed>=joint->parameter?1.0:root_speed/joint->parameter;
+            else
+            {
+                const double phase=fmod(elapsed,joint->parameter)/joint->parameter;
+                fraction=0.5*(1.0-cos(6.28318530717958647692*phase));
+            }
+            const float angle=(float)((double)joint->radians*fraction);
+            if(angle!=0.0f)next.rotation=henka_quat_multiply(next.rotation,
+                henka_quat_from_axis_angle(joint->axis,angle));
+        }
+        rig->pose_updates[i]=(henka_scene_entity_presentation_update){
+            .name=info.name,.transform=next,.visible=info.visible,.interaction=interaction};
+    }
+    if(result!=HENKA_SUCCESS)return result;
+    result=henka_scene_apply_entity_local_presentation_batch(rig->scene,rig->pose_entities,rig->pose_updates,count);
+    if(result!=HENKA_SUCCESS)return result; /* preflight failure leaves entire hierarchy unchanged */
+    result=henka_scene_get_entity_local_transform(rig->scene,rig->root,&rig->expected);
+    if(result==HENKA_SUCCESS && !same_transform(rig->expected,predicted))result=HENKA_ERROR_INVALID_STATE;
+    for(size_t i=0U;result==HENKA_SUCCESS && i<rig->joint_count;++i)
+    {
+        sandbox3d_route_rig_member* member=&rig->members[rig->joint_members[i]];
+        result=henka_scene_get_entity_local_transform(rig->scene,member->entity,&member->expected);
+        if(result==HENKA_SUCCESS && (restore || elapsed==0.0) && !same_transform(member->expected,member->local))
+            result=HENKA_ERROR_INVALID_STATE;
+    }
+    if(result==HENKA_SUCCESS)result=rig_lights_publish(rig);
+    if(result!=HENKA_SUCCESS)
+    {
+        /* Defensive rollback of a violated commit invariant. Each original
+         * pose was validated under this hierarchy, capacity covers rollback,
+         * setters allocate nothing, and no render occurs inside this call. */
+        for(size_t i=count;i>0U;--i)
+        {
+            const size_t at=i-1U;
+            const henka_result rolled=henka_scene_set_entity_local_transform(rig->scene,
+                rig->pose_entities[at],rig->previous_poses[at]);
+            if(rolled!=HENKA_SUCCESS)return rolled;
+        }
+        rig->expected=rig->previous_poses[0];
+        for(size_t i=0U;i<rig->joint_count;++i)
+            rig->members[rig->joint_members[i]].expected=rig->previous_poses[i+1U];
+    }
+    return result;
+}
+
 henka_result sandbox3d_route_visual_rig_apply(sandbox3d_route_visual_rig* rig,const henka_camera* camera,double elapsed)
 {
     if(!rig)return HENKA_SUCCESS;
@@ -635,6 +852,7 @@ henka_result sandbox3d_route_visual_rig_apply(sandbox3d_route_visual_rig* rig,co
     }
     if(!close_position(henka_vec3_add(pose.position,rig_seat(rig,pose)),camera->position))
         return HENKA_ERROR_NUMERIC_RANGE;
+    if(rig->joint_count)return rig_articulated_pose(rig,pose,camera,elapsed,false);
     const henka_transform previous=rig->expected;
     if(rig->light_count)
     {
@@ -663,6 +881,19 @@ henka_result sandbox3d_route_visual_rig_restore(sandbox3d_route_visual_rig* rig)
 {
     if(!rig)return HENKA_SUCCESS;
     henka_result result=sandbox3d_route_visual_rig_validate(rig);
+    if(result==HENKA_SUCCESS && rig->joint_count)
+    {
+        bool already_restored=same_transform(rig->expected,rig->original);
+        for(size_t i=0U;already_restored && i<rig->joint_count;++i)
+        {
+            const sandbox3d_route_rig_member* member=&rig->members[rig->joint_members[i]];
+            already_restored=same_transform(member->expected,member->local);
+        }
+        for(size_t i=0U;already_restored && i<rig->light_count;++i)
+            already_restored=same_light(rig->light_updates[i].expected,rig->light_originals[i]);
+        if(already_restored)return HENKA_SUCCESS;
+        return rig_articulated_pose(rig,rig->original,NULL,0.0,true);
+    }
     if(result==HENKA_SUCCESS && rig->light_count)
     {
         if(!henka_scene_has_render_revision_capacity(rig->scene,3U))return HENKA_ERROR_LIMIT;

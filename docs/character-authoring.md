@@ -329,3 +329,18 @@ In the native **Animation Clip** panel, an author can opt a current skin binding
 Native metadata v7 wraps the existing bound v6 clip library with a required explicit startup slot and playback mode. Valid v1–v6 metadata remains non-autoplaying, and opt-out writes the original v6 schema. Load rejects an unauthorized empty or out-of-range slot, invalid mode, missing binding, unknown fields and lossy migrations. Both the scene checkpoint and standalone editable character project checkpoint preserve this authored choice.
 
 Editor Play and the standalone project player share the existing game-authoring coordinator. The isolated candidate's configured native clip owners are prepared before Play-session callbacks. Any invalid dependency, allocation or render-mesh publication error rejects the whole candidate; no Edit geometry, saved files or callbacks are published. The same authoritative skin/clip path drives subsequent fixed-tick evaluation and explicit runtime clip activation. Stop discards runtime geometry and clip state; a fresh Play starts explicitly bound clips at phase zero. Other clip slots remain opt-in only. This is initial playback, not an animation state machine, scripted transition graph, IK locomotion or guaranteed real-time skinning.
+
+### Linear classification of surface, line and point geometry
+
+The renderer bridge validates the source topology as before, then scans
+active edges once and marks their endpoint physical slots in a transient
+bitset (one bit per admitted vertex-capacity slot). A validated face corner
+is incident to its boundary edge; isolated points are therefore precisely
+active vertices without an incident edge. Sparse stable logical IDs are
+resolved to physical slots rather than indexed directly. The existing
+surface, loose-line and isolated-point publication order and mesh creation
+paths are preserved. Allocation or classification failures publish no mesh.
+This removes the repeated vertex-by-edge scan from every skin pose
+publication without changing topology, shading, tangents, animation poses,
+or render quality. It is not a claim that all per-tick mesh allocation or
+skeleton evaluation work is eliminated.

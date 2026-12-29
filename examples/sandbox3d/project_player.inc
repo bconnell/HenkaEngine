@@ -415,6 +415,12 @@ static henka_result sandbox3d_project_player_validate_routes(
             henka_result result=sandbox3d_game_authoring_resolve_visual_rig(coordinator,route->travel.rig_root,false,&root);
             if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_validate_light_sources(
                 &route->travel,authored_scene,authored_scene);
+            for(size_t j=0U;result==HENKA_SUCCESS && j<route->travel.rig_articulation_count;++j)
+            {
+                henka_entity joint=HENKA_INVALID_ENTITY;
+                result=sandbox3d_game_authoring_resolve_visual_rig_joint(coordinator,route->travel.rig_root,
+                    route->travel.rig_articulations[j].document_id,false,&joint);
+            }
             if(result!=HENKA_SUCCESS)return result;
         }
     }
@@ -666,19 +672,35 @@ static void sandbox3d_project_player_pump_audio(sandbox3d_project_player* player
     }
 }
 
+/* Combined pose publication reserves space for joint batch, light and camera
+ * updates and defensive rollback. No fixed joint ceiling or unchecked sum. */
+static bool sandbox3d_project_player_rig_revision_capacity(const henka_scene* scene,
+    const sandbox3d_route_travel* travel,bool restore)
+{
+    const size_t count=travel?travel->rig_articulation_count:0U;
+    if(count>(UINT64_MAX-7U)/2U)return false;
+    const uint64_t needed=count?(uint64_t)count*2U+(restore?5U:7U):
+        (travel && travel->rig_light_count?(restore?4U:7U):(restore?2U:4U));
+    return henka_scene_has_render_revision_capacity(scene,needed);
+}
+
 /* Restore the source pose before any candidate creation or scene destruction.
  * An externally changed camera is never clobbered; abandon only that lease
  * and propagate the failure. */
 static henka_result sandbox3d_project_player_release_travel(sandbox3d_project_player* player)
 {
     henka_result result=sandbox3d_route_visual_rig_validate(player->travel_rig);
+    const sandbox3d_route_travel* travel=player->travel_route?&player->travel_route->travel:NULL;
+    const bool articulated=travel && travel->rig_articulation_count;
     if(player->travel_rig && result==HENKA_SUCCESS && player->travel_player)
     {
         result=henka_camera_path_player_validate_pose(player->travel_player);
-        if(result==HENKA_SUCCESS && !henka_scene_has_render_revision_capacity(
-            sandbox3d_game_authoring_get_play_scene(player->coordinator),
-            player->travel_route && player->travel_route->travel.rig_light_count?4U:2U))result=HENKA_ERROR_LIMIT;
+        if(result==HENKA_SUCCESS && !sandbox3d_project_player_rig_revision_capacity(
+            sandbox3d_game_authoring_get_play_scene(player->coordinator),travel,true))result=HENKA_ERROR_LIMIT;
     }
+    /* The articulated restore may allocate during preflight. Publish it
+     * before the already-validated, nonallocating camera cancellation. */
+    if(result==HENKA_SUCCESS && articulated)result=sandbox3d_route_visual_rig_restore(player->travel_rig);
     if(player->travel_player)
     {
         /* Combined rig/camera restore only after both owners validate.
@@ -688,7 +710,7 @@ static henka_result sandbox3d_project_player_release_travel(sandbox3d_project_pl
         const henka_result destroyed=henka_camera_path_player_destroy(player->travel_player);
         if(result==HENKA_SUCCESS)result=destroyed;
     }
-    if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_restore(player->travel_rig);
+    if(result==HENKA_SUCCESS && !articulated)result=sandbox3d_route_visual_rig_restore(player->travel_rig);
     sandbox3d_route_visual_rig_destroy(player->travel_rig);player->travel_rig=NULL;
     henka_camera_path_destroy(player->travel_path);
     player->travel_player=NULL;player->travel_path=NULL;player->travel_route=NULL;
@@ -718,9 +740,21 @@ static henka_result sandbox3d_project_player_begin_travel(henka_engine* engine,
         henka_entity root=HENKA_INVALID_ENTITY;
         result=sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,route->travel.rig_root,true,&root);
         if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_validate_light_sources(&route->travel,player->edit,scene);
-        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_begin(&route->travel,scene,root,&camera,&player->travel_rig);
+        const size_t count=route->travel.rig_articulation_count;
+        henka_entity* joints=NULL;
+        if(result==HENKA_SUCCESS && count)
+        {
+            if(count>SIZE_MAX/sizeof(*joints))result=HENKA_ERROR_NUMERIC_RANGE;
+            else {joints=henka_malloc(count*sizeof(*joints));if(!joints)result=HENKA_ERROR_OUT_OF_MEMORY;}
+        }
+        for(size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+            result=sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                route->travel.rig_articulations[i].document_id,true,&joints[i]);
+        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_begin_articulated(
+            &route->travel,scene,root,joints,count,&camera,&player->travel_rig);
+        henka_free(joints);
     }
-    if(result==HENKA_SUCCESS && player->travel_rig && !henka_scene_has_render_revision_capacity(scene,route->travel.rig_light_count?7U:4U))
+    if(result==HENKA_SUCCESS && player->travel_rig && !sandbox3d_project_player_rig_revision_capacity(scene,&route->travel,false))
         result=HENKA_ERROR_LIMIT;
     if(result==HENKA_SUCCESS)result=henka_time_monotonic_now_ns(&player->travel_sample);
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_begin(player->travel_path,scene,&player->travel_player);
@@ -782,14 +816,26 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
     result=sandbox3d_route_visual_rig_validate(player->travel_rig);
     if(result==HENKA_SUCCESS && player->travel_rig)
         result=henka_camera_path_player_validate_pose(player->travel_player);
-    if(result==HENKA_SUCCESS && player->travel_rig && !henka_scene_has_render_revision_capacity(scene,route->travel.rig_light_count?7U:4U))
+    if(result==HENKA_SUCCESS && player->travel_rig && !sandbox3d_project_player_rig_revision_capacity(scene,&route->travel,false))
         result=HENKA_ERROR_LIMIT;
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
+    const bool articulated=route->travel.rig_articulation_count!=0U;
+    if(result==HENKA_SUCCESS && articulated)
+    {
+        /* Sample exactly the next native camera pose first. The rig batch
+         * can reject before changing the camera; the subsequent camera
+         * advance is already validated and does not allocate. */
+        const double remaining=duration-path_elapsed;
+        const double next=state==HENKA_CAMERA_PATH_PLAYING?
+            (seconds>=remaining?duration:path_elapsed+seconds):path_elapsed;
+        result=henka_camera_path_sample(player->travel_path,next,&camera);
+        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,next);
+    }
     if(result==HENKA_SUCCESS && state==HENKA_CAMERA_PATH_PLAYING)
         result=henka_camera_path_player_advance(player->travel_player,seconds);
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
     if(result==HENKA_SUCCESS)result=henka_scene_get_camera(scene,&camera);
-    if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
+    if(result==HENKA_SUCCESS && !articulated)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
     if(result!=HENKA_SUCCESS)return result;
     if(width>0 && height>0)
     {

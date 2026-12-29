@@ -5267,6 +5267,35 @@ henka_result sandbox3d_game_authoring_resolve_visual_rig(
     *out=root_entity;return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_game_authoring_resolve_visual_rig_joint(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id root,
+    henka_scene_document_id joint,bool require_play,henka_entity* out)
+{
+    if(!out)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=HENKA_INVALID_ENTITY;
+    if(!authoring || !root || !joint || root==joint)return HENKA_ERROR_INVALID_ARGUMENT;
+    const sandbox3d_scene_document_bridge* bridge=require_play?authoring->play_bridge:authoring->bridge;
+    if(!bridge || (require_play && sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING))
+        return HENKA_ERROR_INVALID_STATE;
+    const henka_scene_document* document=sandbox3d_scene_document_bridge_get_document(bridge);
+    const henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(bridge);
+    henka_scene_document_object object={0};
+    henka_result result=henka_scene_document_get_object(document,joint,&object);
+    if(result!=HENKA_SUCCESS || object.parent_id!=root || object.interaction.enabled ||
+        object.physics.enabled || object.character_controller.enabled || object.player2d.enabled ||
+        object.behavior_count || object.sprite2d.enabled || object.tilemap2d.enabled || object.particle2d_enabled)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_entity root_entity=HENKA_INVALID_ENTITY,entity=HENKA_INVALID_ENTITY,parent=HENKA_INVALID_ENTITY;
+    result=sandbox3d_scene_document_bridge_get_entity(bridge,root,&root_entity);
+    if(result==HENKA_SUCCESS)result=sandbox3d_scene_document_bridge_get_entity(bridge,joint,&entity);
+    if(result==HENKA_SUCCESS)result=henka_scene_get_entity_parent(scene,entity,&parent);
+    if(result!=HENKA_SUCCESS || parent!=root_entity)return HENKA_ERROR_INVALID_STATE;
+    henka_interaction_desc interaction={0};
+    result=henka_scene_get_entity_interaction(scene,entity,&interaction);
+    if(result!=HENKA_SUCCESS || interaction.enabled)return HENKA_ERROR_INVALID_STATE;
+    *out=entity;return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_game_authoring_update_object_for_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity entity,

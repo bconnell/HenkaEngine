@@ -8,6 +8,21 @@
 typedef struct sandbox3d_route_travel_key sandbox3d_route_travel_key;
 typedef struct sandbox3d_route_rig_heading sandbox3d_route_rig_heading;
 typedef struct sandbox3d_route_rig_light sandbox3d_route_rig_light;
+/* A visual-only rotation about an authored pivot. Both periodic motion
+ * and path-speed indication share one declaration and ownership lease. */
+typedef enum sandbox3d_route_rig_articulation_mode
+{
+    SANDBOX3D_ROUTE_RIG_PERIODIC=0,
+    SANDBOX3D_ROUTE_RIG_SPEED_INDICATOR
+} sandbox3d_route_rig_articulation_mode;
+typedef struct sandbox3d_route_rig_articulation
+{
+    henka_scene_document_id document_id;
+    henka_vec3 axis;
+    float radians;
+    sandbox3d_route_rig_articulation_mode mode;
+    double parameter; /* period seconds, or full-scale path units/second */
+} sandbox3d_route_rig_articulation;
 typedef struct sandbox3d_route_visual_rig sandbox3d_route_visual_rig;
 
 /* Zero initialization is the legacy local-State, immediate route. Only
@@ -27,11 +42,17 @@ typedef struct sandbox3d_route_travel
     size_t rig_heading_count,rig_heading_capacity;
     sandbox3d_route_rig_light* rig_lights;
     size_t rig_light_count,rig_light_capacity;
+    sandbox3d_route_rig_articulation* rig_articulations;
+    size_t rig_articulation_count,rig_articulation_capacity;
 } sandbox3d_route_travel;
 
 /* Handles condition_scope=scene|project and
  * travel.key.<ordinal>=seconds,x,y,z,yaw,pitch,roll,linear|ease, and
  * travel.entry_seconds=<positive decimal> for a continuous live entry.
+ * travel.rig.articulation.<document-id>=axis-x,axis-y,axis-z,sweep-radians,period-seconds
+ * declares an independently mounted visual joint, starting at authored rest.
+ * travel.rig.speed_indicator.<document-id>=axis-x,axis-y,axis-z,sweep-radians,full-scale-units-per-second
+ * uses the analytic rigid-root path speed, not physical vehicle telemetry.
  * Ordinals are zero-based canonical decimal; angles are radians. Ordered
  * validation occurs after all fields have been collected, so manifest field
  * order is immaterial. Unrelated existing route fields return handled=false.
@@ -64,6 +85,12 @@ henka_result sandbox3d_route_visual_rig_validate_light_sources(const sandbox3d_r
     const henka_scene* authored,const henka_scene* live);
 henka_result sandbox3d_route_visual_rig_begin(const sandbox3d_route_travel* declaration,
     henka_scene* scene,henka_entity root,const henka_camera* live_camera,sandbox3d_route_visual_rig** out);
+/* The host resolves the immutable document IDs through its owned bridge.
+ * Bindings use declaration order and must be unique direct descendants
+ * of the validated visual-only root; no unmanaged live entity is accepted. */
+henka_result sandbox3d_route_visual_rig_begin_articulated(const sandbox3d_route_travel* declaration,
+    henka_scene* scene,henka_entity root,const henka_entity* joints,size_t joint_count,
+    const henka_camera* live_camera,sandbox3d_route_visual_rig** out);
 henka_result sandbox3d_route_visual_rig_validate(const sandbox3d_route_visual_rig* rig);
 henka_result sandbox3d_route_visual_rig_apply(sandbox3d_route_visual_rig* rig,
     const henka_camera* camera,double elapsed);

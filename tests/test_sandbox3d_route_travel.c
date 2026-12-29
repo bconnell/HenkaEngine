@@ -207,6 +207,24 @@ int main(void)
     VERIFY(henka_script_state_store_get(store,project,7,&(henka_script_state_value){0},&present)==HENKA_SUCCESS&&!present);
 
     /* Explicit separately authored heading and calibrated relative seat. */
+    /* The canonical authored articulation namespace must admit a finite
+       periodic joint and reject aliases, duplicate IDs, invalid axes and
+       periods before any runtime entity can be acquired. */
+    VERIFY(field(&bad,"travel.rig.articulation.401","0,0.652,-0.759,-0.96,1.4")==HENKA_SUCCESS);
+    VERIFY(field(&bad,"travel.rig.articulation.401","0,1,0,-1,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.0402","0,1,0,-1,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.0","0,1,0,-1,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.402","0,0,0,-1,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.402","0,1,0,-1,0")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.402","0,1,0,-4,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.articulation.402","0,1,0,NaN,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.speed_indicator.402","0,0,1,-4.71238898,35.7632")==HENKA_SUCCESS);
+    VERIFY(field(&bad,"travel.rig.articulation.402","0,1,0,-1,2")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.speed_indicator.401","0,0,1,-1,10")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.speed_indicator.403","0,0,1,-7,10")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(field(&bad,"travel.rig.speed_indicator.403","0,0,1,-1,0")==HENKA_ERROR_INVALID_ARGUMENT);
+    VERIFY(sandbox3d_route_travel_compile(&bad,&many)==HENKA_ERROR_INVALID_ARGUMENT && !many);
+    sandbox3d_route_travel_dispose(&bad);
     VERIFY(field(&rig_desc,"travel.rig.root","10")==HENKA_SUCCESS);
     VERIFY(field(&rig_desc,"travel.rig.offset","0.25,1,0.5")==HENKA_SUCCESS);
     VERIFY(field(&rig_desc,"travel.rig.heading.1","1.5707963267948966")==HENKA_SUCCESS);
@@ -354,6 +372,78 @@ int main(void)
     VERIFY(henka_scene_get_light(scene,5U,&seen_light)==HENKA_SUCCESS && seen_light.intensity==3);
     VERIFY(henka_scene_get_light(scene,0U,&seen_light)==HENKA_SUCCESS && light_equal(seen_light,original_lights[0]));
     sandbox3d_route_visual_rig_destroy(rig);rig=NULL;
+    VERIFY(henka_scene_update_light(scene,5U,original_lights[5])==HENKA_SUCCESS);
+    VERIFY(field(&rig_desc,"travel.rig.articulation.20","0,0,1,-0.96,1.4")==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_begin(&rig_desc,scene,rig_root,&seat,&rig)!=HENKA_SUCCESS && !rig);
+    const henka_entity wrong_joint=rig_root;
+    VERIFY(sandbox3d_route_visual_rig_begin_articulated(&rig_desc,scene,rig_root,&wrong_joint,1,&seat,&rig)!=HENKA_SUCCESS && !rig);
+    VERIFY(sandbox3d_route_visual_rig_begin_articulated(&rig_desc,scene,rig_root,NULL,0,&seat,&rig)!=HENKA_SUCCESS && !rig);
+    VERIFY(sandbox3d_route_visual_rig_begin_articulated(&rig_desc,scene,rig_root,&rig_child,1,&seat,&rig)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_travel_compile_entry(&rig_desc,&seat,&many)==HENKA_SUCCESS);
+    henka_camera sample=seat;
+    VERIFY(henka_camera_path_sample(many,0.7,&sample)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    const henka_result articulation_oom=sandbox3d_route_visual_rig_apply(rig,&sample,0.7);
+    henka_memory_test_disable_failures();
+    VERIFY(articulation_oom==HENKA_ERROR_OUT_OF_MEMORY);
+    VERIFY(sandbox3d_route_visual_rig_validate(rig)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        actual_child.rotation.w==1.0f && actual_child.rotation.z==0.0f);
+    VERIFY(sandbox3d_route_visual_rig_apply(rig,&sample,0.7)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        fabsf(actual_child.rotation.z-sinf(-0.48f))<0.00001f &&
+        fabsf(actual_child.rotation.w-cosf(-0.48f))<0.00001f &&
+        actual_child.position.x==child_pose.position.x);
+    VERIFY(sandbox3d_route_visual_rig_validate(rig)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_light(scene,0U,&seen_light)==HENKA_SUCCESS &&
+        seen_light.intensity==original_lights[0].intensity);
+    VERIFY(henka_camera_path_sample(many,1.4,&sample)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_apply(rig,&sample,1.4)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        actual_child.rotation.w==1.0f && actual_child.rotation.z==0.0f);
+    VERIFY(sandbox3d_route_visual_rig_restore(rig)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        actual_child.rotation.w==1.0f && actual_child.rotation.z==0.0f &&
+        actual_child.position.x==child_pose.position.x);
+    for(uint32_t i=0U;i<6U;++i)VERIFY(henka_scene_get_light(scene,i,&seen_light)==HENKA_SUCCESS && light_equal(seen_light,original_lights[i]));
+    sandbox3d_route_visual_rig_destroy(rig);rig=NULL;
+    VERIFY(sandbox3d_route_visual_rig_begin_articulated(&rig_desc,scene,rig_root,&rig_child,1,&seat,&rig)==HENKA_SUCCESS);
+    VERIFY(henka_camera_path_sample(many,0.7,&sample)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_apply(rig,&sample,0.7)==HENKA_SUCCESS);
+    VERIFY(henka_scene_set_entity_local_transform(scene,rig_child,child_pose)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_validate(rig)==HENKA_ERROR_INVALID_STATE &&
+        sandbox3d_route_visual_rig_restore(rig)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        actual_child.rotation.w==1.0f && actual_child.rotation.z==0.0f);
+    sandbox3d_route_visual_rig_destroy(rig);rig=NULL;
+    henka_camera_path_destroy(many);many=NULL;
+    /* Existing independent rig lease now drives a needle with actual
+       rigid-root path speed including angular seat-offset correction. */
+    VERIFY(henka_scene_set_entity_transform(scene,rig_root,henka_transform_identity())==HENKA_SUCCESS);
+    /* External mutation above intentionally rejected the old rig; restore
+       its exact calibrated source for this independent candidate. */
+    for(uint32_t i=0U;i<6U;++i)VERIFY(henka_scene_update_light(scene,i,original_lights[i])==HENKA_SUCCESS);
+    rig_desc.rig_articulation_count=0U;
+    VERIFY(field(&rig_desc,"travel.rig.speed_indicator.20","0,0,1,-4.71238898,4")==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_begin_articulated(&rig_desc,scene,rig_root,&rig_child,1,&seat,&rig)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_travel_compile_entry(&rig_desc,&seat,&many)==HENKA_SUCCESS);
+    VERIFY(henka_camera_path_sample(many,1.5,&sample)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_apply(rig,&sample,1.5)==HENKA_SUCCESS);
+    /* Analytic oracle: 0.875,0,1.25 camera velocity and pi/4 actor yaw rate.
+       At pi/4 heading, rotated seat x=.75/sqrt2, z=.25/sqrt2. */
+    const double vx=.875-0.7853981633974483*.25/sqrt(2.0);
+    const double vz=1.25+0.7853981633974483*.75/sqrt(2.0);
+    const double expected=-4.71238898*hypot(vx,vz)/4.0;
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        fabs((double)actual_child.rotation.z-sin(expected*.5))<0.00001 &&
+        fabs((double)actual_child.rotation.w-cos(expected*.5))<0.00001);
+    VERIFY(henka_camera_path_sample(many,2.5,&sample)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_route_visual_rig_apply(rig,&sample,2.5)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS &&
+        actual_child.rotation.w==1.0f && actual_child.rotation.z==0.0f);
+    VERIFY(sandbox3d_route_visual_rig_restore(rig)==HENKA_SUCCESS);
+    sandbox3d_route_visual_rig_destroy(rig);rig=NULL;
+    henka_camera_path_destroy(many);many=NULL;
     ok=true;
 cleanup:
     henka_memory_test_disable_failures();

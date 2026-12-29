@@ -603,6 +603,11 @@ add_test(NAME henka_sandbox3d_project_route_rig_lights_tests
 set_tests_properties(henka_sandbox3d_project_route_rig_lights_tests PROPERTIES
     ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 
+add_test(NAME henka_sandbox3d_project_route_rig_articulation_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-rig-articulation)
+set_tests_properties(henka_sandbox3d_project_route_rig_articulation_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
 add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/object_authoring_tools.c
     ../examples/sandbox3d/terrain_scene_transition.c

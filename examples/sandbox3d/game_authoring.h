@@ -258,6 +258,11 @@ henka_result sandbox3d_game_authoring_get_entity_for_document_id(
  * is true, resolve the exact currently owned Play entity, never edit IDs. */
 henka_result sandbox3d_game_authoring_resolve_visual_rig(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id root,bool require_play,henka_entity* out);
+/* Bind a noninteractive direct child of the already validated visual rig.
+ * Authored and live parent identities must agree; no guessed runtime IDs. */
+henka_result sandbox3d_game_authoring_resolve_visual_rig_joint(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id root,
+    henka_scene_document_id joint,bool require_play,henka_entity* out);
 
 henka_result sandbox3d_game_authoring_update_object_for_entity(
     sandbox3d_game_authoring* authoring,

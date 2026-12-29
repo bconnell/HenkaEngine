@@ -39,6 +39,19 @@ void henka_camera_path_destroy(henka_camera_path* path);
 henka_result henka_camera_path_sample(const henka_camera_path* path,
     double seconds, henka_camera* camera);
 
+/* Analytic instantaneous derivative of the same timing and angular arcs.
+ * Translation is in scene units per second, angular rates in radians per
+ * second. Interior keys use the outgoing segment; clamped endpoints and
+ * stationary paths report zero. Nonfinite results reject without publication.
+ * No frame-time estimates, sampling error, or allocation. */
+typedef struct henka_camera_path_motion
+{
+    double x,y,z;
+    double yaw_radians_per_second,pitch_radians_per_second,roll_radians_per_second;
+} henka_camera_path_motion;
+henka_result henka_camera_path_sample_motion(const henka_camera_path* path,
+    double seconds,henka_camera_path_motion* out);
+
 /* Samples and atomically updates the existing scene-owned camera through
  * its authoritative setter, without mutating authored path data. */
 henka_result henka_camera_path_apply(const henka_camera_path* path,

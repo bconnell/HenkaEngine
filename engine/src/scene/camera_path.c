@@ -64,12 +64,29 @@ static float blend(float a, float b, double u)
     return (float)((1.0 - u) * (double)a + u * (double)b);
 }
 
-static float arc(float a, float b, double u)
+static const double camera_path_turn=6.283185307179586476925286766559;
+static double angular_delta(float a,float b)
 {
-    const double turn = 6.283185307179586476925286766559;
-    const double start = remainder((double)a, turn);
-    const double end = remainder((double)b, turn);
-    return (float)(start + u * remainder(end - start, turn));
+    return remainder(remainder((double)b,camera_path_turn)-
+        remainder((double)a,camera_path_turn),camera_path_turn);
+}
+static float arc(float a,float b,double u)
+{
+    return (float)(remainder((double)a,camera_path_turn)+u*angular_delta(a,b));
+}
+
+/* Caller admits strictly interior elapsed and at least two keys. Exact
+ * interior keys belong to the outgoing interval for pose and derivative. */
+static size_t segment_at(const henka_camera_path* path,double seconds)
+{
+    size_t low=0U,high=path->count-1U;
+    while(high-low>1U)
+    {
+        const size_t mid=low+(high-low)/2U;
+        if(seconds<path->keys[mid].seconds)high=mid;
+        else low=mid;
+    }
+    return low;
 }
 
 henka_result henka_camera_path_sample(const henka_camera_path* path,
@@ -86,14 +103,9 @@ henka_result henka_camera_path_sample(const henka_camera_path* path,
         apply_key(&keys[high], &candidate);
     else
     {
-        while (high - low > 1)
-        {
-            const size_t mid = low + (high - low) / 2;
-            if (seconds < keys[mid].seconds) high = mid;
-            else low = mid;
-        }
-        const henka_camera_path_key* a = &keys[low];
-        const henka_camera_path_key* b = &keys[high];
+        low=segment_at(path,seconds);
+        const henka_camera_path_key* a=&keys[low];
+        const henka_camera_path_key* b=&keys[low+1U];
         if (seconds == a->seconds)
             apply_key(a, &candidate);
         else
@@ -113,6 +125,33 @@ henka_result henka_camera_path_sample(const henka_camera_path* path,
     if (!henka_camera_is_valid(&candidate)) return HENKA_ERROR_NUMERIC_RANGE;
     *camera = candidate;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_path_sample_motion(const henka_camera_path* path,
+    double seconds,henka_camera_path_motion* out)
+{
+    if(!path || !out || !isfinite(seconds))return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera_path_motion motion={0};
+    if(path->count>1U && seconds>path->keys[0].seconds &&
+        seconds<path->keys[path->count-1U].seconds)
+    {
+        const size_t low=segment_at(path,seconds);
+        const henka_camera_path_key* a=&path->keys[low];
+        const henka_camera_path_key* b=&path->keys[low+1U];
+        const double duration=b->seconds-a->seconds;
+        const double u=(seconds-a->seconds)/duration;
+        const double factor=a->outgoing==HENKA_CAMERA_PATH_EASE_IN_OUT?6.0*u*(1.0-u):1.0;
+        motion.x=(((double)b->position.x-a->position.x)*factor)/duration;
+        motion.y=(((double)b->position.y-a->position.y)*factor)/duration;
+        motion.z=(((double)b->position.z-a->position.z)*factor)/duration;
+        motion.yaw_radians_per_second=angular_delta(a->yaw_radians,b->yaw_radians)*factor/duration;
+        motion.pitch_radians_per_second=((double)b->pitch_radians-a->pitch_radians)*factor/duration;
+        motion.roll_radians_per_second=angular_delta(a->roll_radians,b->roll_radians)*factor/duration;
+        if(!isfinite(motion.x)||!isfinite(motion.y)||!isfinite(motion.z)||
+            !isfinite(motion.yaw_radians_per_second)||!isfinite(motion.pitch_radians_per_second)||
+            !isfinite(motion.roll_radians_per_second))return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    *out=motion;return HENKA_SUCCESS;
 }
 
 henka_result henka_camera_path_apply(const henka_camera_path* path,

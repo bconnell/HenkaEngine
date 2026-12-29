@@ -1047,7 +1047,7 @@ static void write_travel_project(const char* root,unsigned mode)
 }
 
 
-static void write_visual_rig_fixture(const char* root,bool lights)
+static void write_visual_rig_fixture(const char* root,bool lights,bool articulated)
 {
     henka_scene_document* document=NULL;
     assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
@@ -1055,7 +1055,7 @@ static void write_visual_rig_fixture(const char* root,bool lights)
     henka_scene_document_object object=henka_scene_document_object_default();
     memcpy(object.name,"Native travel cabin root",sizeof("Native travel cabin root"));
     object.transform.position=(henka_vec3){-0.2f,0.99817486f,-0.1f};
-    henka_scene_document_id root_id=0U,child_id=0U;
+    henka_scene_document_id root_id=0U,child_id=0U,gauge_id=0U;
     assert(henka_scene_document_add_object(document,&object,&root_id)==HENKA_SUCCESS);
     object=henka_scene_document_object_default();
     memcpy(object.name,"Native cabin dashboard",sizeof("Native cabin dashboard"));
@@ -1064,6 +1064,12 @@ static void write_visual_rig_fixture(const char* root,bool lights)
     object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
     object.source.primitive_dimensions=(henka_vec3){0.15f,0.2f,0.3f};
     assert(henka_scene_document_add_object(document,&object,&child_id)==HENKA_SUCCESS && child_id!=root_id);
+    if(articulated)
+    {
+        memcpy(object.name,"Native path speed dial",sizeof("Native path speed dial"));
+        object.transform.position=(henka_vec3){-0.5f,0.55f,-1.5f};
+        assert(henka_scene_document_add_object(document,&object,&gauge_id)==HENKA_SUCCESS && gauge_id!=child_id);
+    }
     if(lights)
     {
         for(uint32_t i=0U;i<5U;++i)
@@ -1087,6 +1093,10 @@ static void write_visual_rig_fixture(const char* root,bool lights)
         (unsigned long long)root_id)>0);
     if(lights)assert(fputs("runtime_route.out.travel.rig.light.0=-0.3,0.3,-0.6,0,-0.2,-1\n"
         "runtime_route.out.travel.rig.light.4=0.3,0.3,-0.6,0,-0.2,-1\n",manifest)>=0);
+    if(articulated)assert(fprintf(manifest,
+        "runtime_route.out.travel.rig.articulation.%llu=0,0,1,-0.8,0.3\n"
+        "runtime_route.out.travel.rig.speed_indicator.%llu=0,0,1,-4.71238898,4\n",
+        (unsigned long long)child_id,(unsigned long long)gauge_id)>0);
     assert(fclose(manifest)==0);
 }
 static bool travel_fixture_light_equal(henka_scene_light_desc a,henka_scene_light_desc b)
@@ -1104,9 +1114,9 @@ typedef struct travel_test_run
     uint64_t started_ns,deadline_ns,source_clock;
     henka_camera original;
     henka_vec3 original_eye;
-    bool endpoint_rendered,finished,rig,lights;
-    henka_entity rig_root,rig_child;
-    henka_transform original_rig,original_child;
+    bool endpoint_rendered,finished,rig,lights,articulated,joint_moved,gauge_moved;
+    henka_entity rig_root,rig_child,gauge;
+    henka_transform original_rig,original_child,original_gauge;
     henka_scene_light_desc original_lights[5];
 } travel_test_run;
 
@@ -1155,6 +1165,13 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
             assert(henka_scene_get_entity_child_at_index(scene,test->rig_root,0U,&test->rig_child)==HENKA_SUCCESS);
             assert(henka_scene_get_entity_local_transform(scene,test->rig_root,&test->original_rig)==HENKA_SUCCESS &&
                 henka_scene_get_entity_local_transform(scene,test->rig_child,&test->original_child)==HENKA_SUCCESS);
+            if(test->articulated)
+            {
+                assert(route->travel.rig_articulation_count==2U);
+                assert(sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                    route->travel.rig_articulations[1].document_id,true,&test->gauge)==HENKA_SUCCESS);
+                assert(henka_scene_get_entity_local_transform(scene,test->gauge,&test->original_gauge)==HENKA_SUCCESS);
+            }
             if(test->lights)
             {
                 assert(henka_scene_get_light_count(scene)==5U);
@@ -1202,7 +1219,16 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
         henka_scene_document_id actor=0U;henka_vec3 eye={0};
         assert(sandbox3d_game_authoring_get_player_eye(player->coordinator,&actor,&eye)==HENKA_SUCCESS && actor==1U &&
             fabsf(eye.x-test->original_eye.x)<0.01f && fabsf(eye.z-test->original_eye.z)<0.01f);
-        if(test->mode==4U)
+        if(test->articulated && test->mode==4U)
+        {
+            const henka_scene* scene=sandbox3d_game_authoring_get_play_scene(player->coordinator);
+            henka_transform current={0},gauge={0};
+            assert(henka_scene_get_entity_local_transform(scene,test->rig_child,&current)==HENKA_SUCCESS &&
+                henka_scene_get_entity_local_transform(scene,test->gauge,&gauge)==HENKA_SUCCESS);
+            test->joint_moved=test->joint_moved||fabsf(current.rotation.z-test->original_child.rotation.z)>0.00001f;
+            test->gauge_moved=test->gauge_moved||fabsf(gauge.rotation.z-test->original_gauge.rotation.z)>0.00001f;
+        }
+        if(test->mode==4U && (!test->articulated || (test->joint_moved && test->gauge_moved)))
             assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE down"));
         if(player->travel_final_submitted)
         {
@@ -1229,8 +1255,20 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
                     henka_vec3_length(henka_vec3_subtract(child_expected,child_pose.position))<0.00001f &&
                     fabsf(rig_pose.rotation.y-heading.y)<0.00001f && fabsf(rig_pose.rotation.w-heading.w)<0.00001f &&
                     fabsf(final.yaw_radians+1.57079632679f)<0.00001f &&
-                    !memcmp(&child_local,&test->original_child,sizeof(child_local)) &&
                     receipt.rendered_scene_draw_calls>=4U);
+                if(test->articulated)
+                {
+                    const henka_quat expected=henka_quat_from_axis_angle((henka_vec3){0,0,1},-0.8f);
+                    assert(fabsf(child_local.rotation.z-expected.z)<0.00001f &&
+                        fabsf(child_local.rotation.w-expected.w)<0.00001f &&
+                        !memcmp(&child_local.position,&test->original_child.position,sizeof(child_local.position)) &&
+                        !memcmp(&child_local.scale,&test->original_child.scale,sizeof(child_local.scale)));
+                    henka_transform gauge={0};
+                    assert(henka_scene_get_entity_local_transform(scene,test->gauge,&gauge)==HENKA_SUCCESS &&
+                        !memcmp(&gauge,&test->original_gauge,sizeof(gauge)));
+                    puts("Rendered native route articulation reached authored sweep; speed gauge stopped PASS");
+                }
+                else assert(!memcmp(&child_local,&test->original_child,sizeof(child_local)));
                 if(test->lights)
                 {
                     assert(henka_scene_get_light_count(scene)==5U);
@@ -1296,6 +1334,14 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
                     henka_scene_get_entity_local_transform(scene,test->rig_child,&child_pose)==HENKA_SUCCESS &&
                     !memcmp(&root_pose,&test->original_rig,sizeof(root_pose)) &&
                     !memcmp(&child_pose,&test->original_child,sizeof(child_pose)));
+                if(test->articulated && test->mode==4U)
+                {
+                    henka_transform gauge={0};
+                    assert(test->joint_moved && test->gauge_moved &&
+                        henka_scene_get_entity_local_transform(scene,test->gauge,&gauge)==HENKA_SUCCESS &&
+                        !memcmp(&gauge,&test->original_gauge,sizeof(gauge)));
+                    puts("Cancelled moving articulation and speed dial; exact original poses restored PASS");
+                }
                 if(test->lights)
                 {
                     assert(henka_scene_get_light_count(scene)==5U);
@@ -1331,14 +1377,14 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
     test->finished=true;
 }
 
-static void test_travel_case(unsigned mode,bool rig,bool lights)
+static void test_travel_case(unsigned mode,bool rig,bool lights,bool articulated)
 {
     char root[256],path[512];
-    (void)snprintf(root,sizeof(root),"native-travel-%llu-%u-%u",(unsigned long long)time(NULL),mode,lights?2U:rig?1U:0U);
+    (void)snprintf(root,sizeof(root),"native-travel-%llu-%u-%u",(unsigned long long)time(NULL),mode,articulated?3U:lights?2U:rig?1U:0U);
     /* Short expressly test-only authored key times; production fixture
      * exports and actual monotonic execution remain unchanged. */
-    write_travel_project_duration(root,mode==4U?0U:mode,"0.05","0.1");
-    if(rig)write_visual_rig_fixture(root,lights);
+    write_travel_project_duration(root,mode==4U?0U:mode,"0.05",articulated && mode==4U?"4":"0.1");
+    if(rig)write_visual_rig_fixture(root,lights,articulated);
     static const char* authored[]={"henka.project","main.hscene","home.hscene","switch.lua","logic.lua","return.lua","automatic.hdlg"};
     unsigned char before[sizeof(authored)/sizeof(authored[0])][8192];
     size_t sizes[sizeof(authored)/sizeof(authored[0])];
@@ -1348,7 +1394,7 @@ static void test_travel_case(unsigned mode,bool rig,bool lights)
         sizes[i]=read_exact(path,before[i],sizeof(before[i]));
     }
     const size_t baseline=henka_memory_get_allocation_count();
-    travel_test_run test={0};test.mode=mode;test.rig=rig;test.lights=lights;
+    travel_test_run test={0};test.mode=mode;test.rig=rig;test.lights=lights;test.articulated=articulated;
     sandbox3d_project_player* player=&test.player;
     henka_engine_config config={0};
     config.application_name="Native rendered route travel fixture";config.asset_base_path=".";
@@ -1380,6 +1426,22 @@ static void test_travel_case(unsigned mode,bool rig,bool lights)
             rejected==HENKA_INVALID_ENTITY); /* actual static collider */
         assert(sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,3U,false,&rejected)!=HENKA_SUCCESS &&
             rejected==HENKA_INVALID_ENTITY); /* actual authored behavior */
+        if(articulated)
+        {
+            const sandbox3d_runtime_route* route=sandbox3d_project_routes_find_exit(
+                player->routes,player->route_scene,3U);
+            assert(route && route->travel.rig_articulation_count==2U);
+            assert(sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                route->travel.rig_articulations[0].document_id,false,&rejected)==HENKA_SUCCESS &&
+                rejected!=HENKA_INVALID_ENTITY);
+            assert(sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                route->travel.rig_root,false,&rejected)!=HENKA_SUCCESS && rejected==HENKA_INVALID_ENTITY);
+            assert(sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                3U,false,&rejected)!=HENKA_SUCCESS && rejected==HENKA_INVALID_ENTITY);
+            assert(sandbox3d_game_authoring_resolve_visual_rig_joint(player->coordinator,route->travel.rig_root,
+                route->travel.rig_articulations[0].document_id,true,&rejected)!=HENKA_SUCCESS &&
+                rejected==HENKA_INVALID_ENTITY);
+        }
     }
     assert(sandbox3d_project_player_setup_dialogue(engine,player)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_start_play(player->coordinator)==HENKA_SUCCESS);
@@ -1478,11 +1540,13 @@ int main(int argc,char** argv)
     if(argc==3 && !strcmp(argv[1],"--retain-travel-broken"))
     {write_travel_project(argv[2],3U);return 0;}
     if(argc==2 && !strcmp(argv[1],"--test-route-travel"))
-    {for(unsigned mode=0U;mode<5U;++mode)test_travel_case(mode,false,false);return 0;}
+    {for(unsigned mode=0U;mode<5U;++mode)test_travel_case(mode,false,false,false);return 0;}
     if(argc==2 && !strcmp(argv[1],"--test-route-visual-rig"))
-    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,false);return 0;}
+    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,false,false);return 0;}
     if(argc==2 && !strcmp(argv[1],"--test-route-rig-lights"))
-    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,true);return 0;}
+    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,true,false);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--test-route-rig-articulation"))
+    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,true,true);return 0;}
     assert(argc==1);
     test_progress_lock_and_paths();
     test_residence_clock();
