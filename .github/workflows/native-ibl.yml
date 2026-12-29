@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['recovery/native-ibl-*']
+    paths-ignore: ['docs/**']
 permissions:
   contents: read
 jobs:

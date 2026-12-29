@@ -161,7 +161,34 @@ if ($statistics.Width -lt 160 -or $statistics.Height -lt 120 -or
     throw "PBR IBL Rendered evidence is empty, too flat, or excessively clipped (mean=$([Math]::Round($statistics.Mean, 2)), standard-deviation=$([Math]::Round($statistics.StandardDeviation, 2)), clipped=$([Math]::Round($statistics.ClippedFraction, 4)))."
 }
 
-$centers = if ($expectedView -eq "close") {
+# Desktop captures include window decoration. For native frames, project
+# the sandbox reference positions through the recorded perspective camera.
+$nativeFrame = $indexText -match 'capture=application-owned-framebuffer'
+$centers = if ($nativeFrame) {
+    if ($statistics.Width -ne [int]$entry.Groups['vw'].Value -or
+        $statistics.Height -ne [int]$entry.Groups['vh'].Value -or
+        $entry.Value -notmatch 'camera_position=0\.0000,[0-9.]+,([0-9.]+) yaw=-1\.570796 pitch=0\.000000 roll=0\.000000 fov=([0-9.]+) ') {
+        throw "Native reference camera or viewport does not match its framebuffer."
+    }
+    $cameraZ = [double]::Parse($Matches[1], [cultureinfo]::InvariantCulture)
+    $focal = 0.5 * $statistics.Height / [Math]::Tan([double]::Parse($Matches[2], [cultureinfo]::InvariantCulture) / 2)
+    foreach ($i in 0..8) {
+        $depth = $cameraZ + 2.8
+        if ($expectedView -eq 'close') {
+            $dx = (($i % 3) - 1) * 1.35
+            $dy = ([Math]::Floor($i / 3) - 1) * 1.25
+        } else {
+            $dx = ($i - 4) * 1.8
+            $dy = 0
+            if ($i -eq 4) { $depth += 1.4 }
+            elseif ($i -lt 4) { $dx += 0.9 }
+            else { $dx -= 0.9 }
+        }
+        $scale = $focal / $depth
+        ,@((0.5 + $dx * $scale / $statistics.Width), (0.5 + $dy * $scale / $statistics.Height), (0.5 * $scale))
+    }
+}
+elseif ($expectedView -eq "close") {
     @(
         @(0.319, 0.225), @(0.506, 0.225), @(0.694, 0.225),
         @(0.319, 0.520), @(0.506, 0.520), @(0.694, 0.520),
@@ -205,6 +232,7 @@ try {
         [Math]::Floor([Math]::Min($bitmap.Width, $bitmap.Height) * 0.055)
     }
     foreach ($center in $centers) {
+        if ($nativeFrame) { $sphereRadius = $center[2] }
         $centerX = $bitmap.Width * $center[0]
         $centerY = $bitmap.Height * $center[1]
         # Measure a compact trough against symmetric samples. A sloped
