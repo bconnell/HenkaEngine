@@ -1037,6 +1037,40 @@ static size_t fixture_weather_changed_channels(const char* left,const char* righ
     henka_free(a);henka_free(b);return changed;
 }
 
+/* A flat, constant-color view isolates precipitation from geometry.  A horizontal
+ * run measures apparent drop width independently of vertical motion length. */
+static size_t fixture_rain_width(const char* clear,const char* rain)
+{
+    size_t as=0U,bs=0U,maximum=0U,changed=0U,broad=0U;
+    unsigned char* a=fixture_read_capture(clear,&as);
+    unsigned char* b=fixture_read_capture(rain,&bs);
+    assert(as==bs && as==54U+320U*240U*3U);
+    for(size_t y=0;y<240U;++y)
+    {
+        size_t run=0U;
+        for(size_t x=0;x<=320U;++x)
+        {
+            bool active=false;
+            if(x<320U)
+            {
+                const size_t i=54U+(y*320U+x)*3U;
+                for(size_t c=0;c<3U;++c)
+                    if(abs((int)a[i+c]-(int)b[i+c])>6) active=true;
+            }
+            if(active) { ++run; ++changed; }
+            else if(run)
+            {
+                if(run>maximum) maximum=run;
+                if(run>8U) broad+=run;
+                run=0U;
+            }
+        }
+    }
+    printf("Rain horizontal streak extent: max=%zu broad=%zu changed=%zu\n",maximum,broad,changed);
+    henka_free(a);henka_free(b);
+    return maximum;
+}
+
 static void test_authored_weather_capture(const char* parent)
 {
     char root[256],scene_path[512],manifest_path[512],captures[7][512];
@@ -1076,6 +1110,10 @@ static void test_authored_weather_capture(const char* parent)
         assert(fixture_weather_changed_channels(captures[0],captures[i+1U])>24U);
         if(i==0U)
         {
+            /* At 320x240, the calibrated narrow-drop projection stays under
+             * eight adjacent horizontal changed pixels. The old 13 cm
+             * blob shader measured 18 pixels under this exact view. */
+            assert(fixture_rain_width(captures[0],captures[1])<=8U);
             assert(sandbox3d_game_authoring_start_play(authoring)==HENKA_SUCCESS);
             henka_scene* play=sandbox3d_game_authoring_get_play_scene(authoring);assert(play&&play!=scene);
             assert(henka_scene_get_precipitation(play,&actual)==HENKA_SUCCESS&&actual.rain==1);
