@@ -2195,7 +2195,7 @@ int main(int argc,char** argv)
     henka_settings* runtime_settings=NULL;
     assert(sandbox3d_scene_metadata_load(root,&runtime_doc,&runtime_settings,&conflict)==HENKA_SUCCESS);
     assert(henka_settings_set_string(conflict.definition,"part.0.material.roughness","0.5")==HENKA_SUCCESS);
-    assert(sandbox3d_restore_scene_material_definition(assets,&conflict,&runtime_base)!=HENKA_SUCCESS);
+    assert(sandbox3d_restore_scene_material_definition(assets,root,&conflict,&runtime_base)!=HENKA_SUCCESS);
     assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS && runtime_base.roughness==0.25f);
     sandbox3d_scene_metadata_destroy(&conflict);henka_settings_destroy(runtime_settings);
     /* Entity identifiers can repeat across scenes. Content-derived definition
