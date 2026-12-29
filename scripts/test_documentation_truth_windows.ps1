@@ -143,14 +143,19 @@ try {
 
     $matrixPath = Join-Path $probeRoot "docs\engine-completion-matrix.md"
     $matrixSource = [System.IO.File]::ReadAllText($matrixPath)
-    $matrixAudioProbe = [regex]::Replace(
+    # Locate the exact Audio writer claim structurally rather than freezing
+    # the list of conditional formats. The production checker still requires
+    # every source-derived milestone and fallback, so this mutation cannot
+    # silently pass after a new HSCN version adds an intermediate format.
+    $matrixAudioClaims = [regex]::Matches(
         $matrixSource,
-        '(?i)Current HSCN v\d+ writer \(v\d+ with precipitation but no proxies, v\d+ with extended local lights but neither proxy nor precipitation, v\d+ without these extensions\); Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
-        'Scene Document v6',
-        1)
-    if ($matrixAudioProbe -eq $matrixSource) {
-        throw "Documentation truth regression could not locate the Audio matrix format claim."
+        '(?im)^\|\s*Audio\s*\|[^\r\n]*?(?<claim>Current HSCN v\d+ writer \([^\r\n|)]+\); Audio emitter fields introduced in v\d+ and listener in v\d+)(?=[;|.])')
+    if ($matrixAudioClaims.Count -ne 1) {
+        throw "Documentation truth regression could not uniquely locate the Audio matrix format claim."
     }
+    $matrixAudioClaim = $matrixAudioClaims[0].Groups["claim"]
+    $matrixAudioProbe = $matrixSource.Remove($matrixAudioClaim.Index, $matrixAudioClaim.Length).Insert(
+        $matrixAudioClaim.Index, 'Scene Document v6')
     [System.IO.File]::WriteAllText($matrixPath, $matrixAudioProbe)
     if ((Invoke-TruthCheck) -eq 0) {
         throw "Documentation truth accepted a stale Audio matrix version claim."
@@ -168,11 +173,13 @@ try {
     }
     Write-Host "[pass] Documentation truth rejected a stale render-resource writer-format claim."
     [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
-    $unconditionalWriter = [regex]::Replace($runtimeFoundationsSource,
-        '(?i) with interaction proxy parent IDs, otherwise v\d+ with authored precipitation, v\d+ with extended local lights or v\d+\.', '.')
-    if ($unconditionalWriter -eq $runtimeFoundationsSource) {
-        throw "Documentation truth regression could not locate conditional local-light writer claim."
+    $writerClaims = [regex]::Matches($runtimeFoundationsSource,
+        '(?i)The current writer emits HSCN\s*v\d+(?<fallback> with [^\r\n.]+)(?=\.)')
+    if ($writerClaims.Count -ne 1) {
+        throw "Documentation truth regression could not uniquely locate conditional writer fallback."
     }
+    $fallback = $writerClaims[0].Groups["fallback"]
+    $unconditionalWriter = $runtimeFoundationsSource.Remove($fallback.Index, $fallback.Length)
     [System.IO.File]::WriteAllText($runtimeFoundationsPath, $unconditionalWriter)
     if ((Invoke-TruthCheck) -eq 0) {
         throw "Documentation truth accepted omission of the inline-light fallback writer."
