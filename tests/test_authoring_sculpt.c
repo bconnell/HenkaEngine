@@ -315,6 +315,23 @@ static bool test_polygon_stroke(void)
         const henka_vec3 b=henka_authoring_mesh_get_vertex(original,ids[i])->position;
         CHECK(a.x==b.x && a.y==b.y && a.z==b.z);
     }
+    /* Two distant corners, an empty dab, then a shared vertex whose
+     * normal depends on both previously changed faces. */
+    const henka_authoring_sculpt_dab local[] = {
+        {HENKA_AUTHORING_SCULPT_GRAB,{0,0,0},.25f,1,{0,0,.08f},false},
+        {HENKA_AUTHORING_SCULPT_INFLATE,{8,8,8},.25f,.1f,{0,0,0},false},
+        {HENKA_AUTHORING_SCULPT_GRAB,{2,2,0},.25f,1,{0,0,-.06f},false},
+        {HENKA_AUTHORING_SCULPT_INFLATE,{1,1,.2f},.25f,.1f,{0,0,0},false}};
+    CHECK(henka_authoring_mesh_sculpt_stroke(mesh,local,4,&report)==HENKA_SUCCESS);
+    CHECK(report.changed_vertices==3 && report.applied_dabs==4);
+    for (size_t i=0; i<4; ++i)
+        CHECK(henka_authoring_mesh_sculpt_stroke(original,&local[i],1,&report)==HENKA_SUCCESS);
+    for (size_t i=0; i<9; ++i)
+    {
+        const henka_vec3 actual=henka_authoring_mesh_get_vertex(mesh,ids[i])->position;
+        const henka_vec3 expected=henka_authoring_mesh_get_vertex(original,ids[i])->position;
+        CHECK(actual.x==expected.x && actual.y==expected.y && actual.z==expected.z);
+    }
     CHECK(henka_authoring_mesh_validate(mesh));
     henka_authoring_mesh_destroy(mesh);
     henka_authoring_mesh_destroy(original);
