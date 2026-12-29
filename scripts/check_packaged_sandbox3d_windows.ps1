@@ -3,6 +3,10 @@ param(
 
     [switch]$ContractOnly,
 
+    [switch]$RuntimeSmokeOnly,
+
+    [switch]$RuntimeStressOnly,
+
     [switch]$TerrainStartupOnly,
 
     [switch]$ProductStartupPrimitiveOnly,
@@ -14,6 +18,12 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+if (($RuntimeSmokeOnly -or $RuntimeStressOnly) -and (-not $NonInteractive -or $ContractOnly)) {
+    throw "Runtime smoke/stress profiles require NonInteractive without ContractOnly."
+}
+if ($RuntimeSmokeOnly -and $RuntimeStressOnly) {
+    throw "Choose one packaged runtime smoke/stress profile."
+}
 if ($ContractOnly -and -not $NonInteractive) {
     throw "ContractOnly requires NonInteractive."
 }
@@ -2437,168 +2447,173 @@ if ($NonInteractive) {
         return
     }
 
-    Write-Step "Running deterministic packaged startup smoke test"
-    $smoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged sandbox smoke test"
-
-    if ($smoke.Stdout -notmatch "Henka Engine Sandbox 3D") {
-        throw "The packaged smoke test did not print the startup heading."
-    }
-    if ($smoke.Stdout -notmatch "Runtime mode: Packaged") {
-        throw "The packaged smoke test did not report Packaged mode."
-    }
-    if ($smoke.Stdout -notmatch "Showcase assets: Anatomical Giraffe Study \(15 parts\), Original Realistic Rocket \(15 parts\)") {
-        throw "The packaged smoke test did not load both showcase glTF scenes."
-    }
-    $terrainPassMatch = [regex]::Match($smoke.Stdout, "Terrain Rendered pass diagnostics: mask=0x([0-9a-fA-F]+) required=0x([0-9a-fA-F]+)")
-    if (-not $terrainPassMatch.Success -or
-        (([Convert]::ToUInt32($terrainPassMatch.Groups[1].Value, 16) -band
-          [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16)) -ne
-         [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16))) {
-        throw "The packaged smoke test did not prove the required Terrain Rendered pass participation mask."
-    }
-    if ($smoke.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged smoke test did not reach its deterministic exit."
-    }
-    if ($smoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Deterministic packaged startup smoke test completed."
-
-    Write-Step "Running packaged Physics QA smoke"
-    $physicsSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--physics-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Physics QA smoke"
-
-    if ($physicsSmoke.Stdout -notmatch "Physics smoke: real scene-linked bodies exercised static, dynamic, and kinematic paths; capsule collider, heightfield contact/raycast, kinematic sphere/capsule/box plane/heightfield contact, triangle-mesh dynamic/kinematic sphere/capsule/box contact/raycast, character-controller Play movement/jump, fixed-step contact/events, trigger state, raycast, and reset passed\.") {
-        throw "The packaged Physics smoke test did not report its complete production scenario."
-    }
-    if ($physicsSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Physics smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Packaged Physics QA smoke completed."
-
-    Write-Step "Running packaged Physics rendered capture"
-    $physicsCapture = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--capture-physics-view", "wide", "rendered", $logDir) `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Physics rendered capture"
-
-    if ($physicsCapture.Stdout -notmatch "PHYSICS_CAPTURE_READY mode=rendered view=wide .*body_count=[1-9][0-9]* .*showcase_visible=0 .*debug_colliders=1 debug_contacts=1 .*draw_expected=1") {
-        throw "The packaged Physics capture did not report a real-body rendered readiness marker."
-    }
-    if (-not (Test-Path -LiteralPath $physicsCapturePath -PathType Leaf)) {
-        throw "The packaged Physics capture did not create its application-owned framebuffer image."
-    }
-    if ((Get-Item -LiteralPath $physicsCapturePath).Length -le 0) {
-        throw "The packaged Physics capture image is empty."
-    }
-
-    Write-Output "[pass] Packaged Physics rendered capture completed."
-
-    Write-Step "Running packaged Audio fixture smoke"
-    $audioSmoke = Invoke-HenkaIsolatedPackageNativeCapture -FilePath $packagedExe -Arguments @("--audio-smoke-test") -WorkingDirectory $packageRoot -Label "Run packaged Audio fixture smoke"
-
-    if ($audioSmoke.Stdout -notmatch "Audio smoke: packaged resident and streamed WAV fixture paths loaded through the asset manager; real scene object emitters mixed and reached the SDL output boundary\.") {
-        throw "The packaged Audio smoke test did not prove the real fixture-to-SDL production path."
-    }
-    if ($audioSmoke.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged Audio smoke test did not reach its deterministic exit."
-    }
-    if ($audioSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Audio smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Packaged Audio fixture smoke completed."
-    Write-Step "Running packaged Prefab public API smoke"
-    $prefabSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--prefab-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Prefab public API smoke" `
-        -RequireIsolatedUserData:$false `
-        -RequireHiddenWindowStartup:$false
-
-    if ($prefabSmoke.Stdout -notmatch "Prefab package smoke: public save/load/instantiate/override/duplicate/detach workflow passed\.") {
-        throw "The packaged Prefab smoke test did not prove the public Prefab workflow."
-    }
-    Write-Output "[pass] Packaged Prefab public API smoke completed."
-
-    Write-Step "Running packaged Prefab Game Authoring smoke"
-    $prefabAuthoringSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--prefab-authoring-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Prefab Game Authoring smoke"
-
-    if ($prefabAuthoringSmoke.Stdout -notmatch "Prefab Game Authoring smoke: real source capture, mapped instance refresh, save/load, and Play restart workflow passed\.") {
-        throw "The packaged Prefab Game Authoring smoke test did not prove the product-native workflow."
-    }
-    if ($prefabAuthoringSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Prefab Game Authoring smoke test did not leave the engine run loop cleanly."
-    }
-    Write-Output "[pass] Packaged Prefab Game Authoring smoke completed."
-
-    Write-Step "Running bounded packaged Terrain stream stress"
-    $terrainStreamStress = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--terrain-stream-stress") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Terrain stream stress"
-
-    if ($terrainStreamStress.Stdout -notmatch "Terrain stream stress: seeded=2x2 camera-window=\(0,0\)\+1 crossed=\(2,0\)->\(2,2\)->\(0,0\)" -or
-        $terrainStreamStress.Stdout -notmatch "failed=0" -or
-        $terrainStreamStress.Stdout -notmatch "render-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "diagonal-render-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "collision-overlap-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "diagonal-collision-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged Terrain stream stress did not prove the bounded camera crossing contract."
-    }
-    Write-Output "[pass] Bounded packaged Terrain stream stress completed."
-
-    foreach ($stressCase in @(
-        @{
-            Name = "texture residency"
-            Arguments = @("--residency-stress")
-            Pattern = "Residency stress: .*"
-        }
-        @{
-            Name = "temporal presentation"
-            Arguments = @("--temporal-stress")
-            Pattern = "Temporal stress: .*"
-        }
-        @{
-            Name = "material instance"
-            Arguments = @("--material-stress")
-            Pattern = "Material stress: typed-overrides=all-supported invalid-edit=retained entity-commit=valid refresh=valid reset=valid\."
-        }
-        @{
-            Name = "environment"
-            Arguments = @("--environment-stress")
-            Pattern = "Environment stress: .*"
-        }
-    )) {
-        Write-Step "Running packaged $($stressCase.Name) stress"
-        $stress = Invoke-HenkaIsolatedPackageNativeCapture `
+    if (-not $RuntimeStressOnly) {
+        Write-Step "Running deterministic packaged startup smoke test"
+        $smoke = Invoke-HenkaIsolatedPackageNativeCapture `
             -FilePath $packagedExe `
-            -Arguments $stressCase.Arguments `
+            -Arguments @("--smoke-test") `
             -WorkingDirectory $packageRoot `
-            -Label "Run packaged $($stressCase.Name) stress"
+            -Label "Run packaged sandbox smoke test"
 
-        if ($stress.Stdout -notmatch $stressCase.Pattern -or
-            $stress.Stdout -notmatch "Sandbox smoke test completed\.") {
-            throw "The packaged $($stressCase.Name) stress did not complete its bounded runtime contract."
+        if ($smoke.Stdout -notmatch "Henka Engine Sandbox 3D") {
+            throw "The packaged smoke test did not print the startup heading."
         }
-        Write-Output "[pass] Packaged $($stressCase.Name) stress completed."
+        if ($smoke.Stdout -notmatch "Runtime mode: Packaged") {
+            throw "The packaged smoke test did not report Packaged mode."
+        }
+        if ($smoke.Stdout -notmatch "Showcase assets: Anatomical Giraffe Study \(15 parts\), Original Realistic Rocket \(15 parts\)") {
+            throw "The packaged smoke test did not load both showcase glTF scenes."
+        }
+        $terrainPassMatch = [regex]::Match($smoke.Stdout, "Terrain Rendered pass diagnostics: mask=0x([0-9a-fA-F]+) required=0x([0-9a-fA-F]+)")
+        if (-not $terrainPassMatch.Success -or
+            (([Convert]::ToUInt32($terrainPassMatch.Groups[1].Value, 16) -band
+              [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16)) -ne
+             [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16))) {
+            throw "The packaged smoke test did not prove the required Terrain Rendered pass participation mask."
+        }
+        if ($smoke.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged smoke test did not reach its deterministic exit."
+        }
+        if ($smoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Deterministic packaged startup smoke test completed."
+
+        Write-Step "Running packaged Physics QA smoke"
+        $physicsSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--physics-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Physics QA smoke"
+
+        if ($physicsSmoke.Stdout -notmatch "Physics smoke: real scene-linked bodies exercised static, dynamic, and kinematic paths; capsule collider, heightfield contact/raycast, kinematic sphere/capsule/box plane/heightfield contact, triangle-mesh dynamic/kinematic sphere/capsule/box contact/raycast, character-controller Play movement/jump, fixed-step contact/events, trigger state, raycast, and reset passed\.") {
+            throw "The packaged Physics smoke test did not report its complete production scenario."
+        }
+        if ($physicsSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Physics smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Packaged Physics QA smoke completed."
+
+        Write-Step "Running packaged Physics rendered capture"
+        $physicsCapture = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--capture-physics-view", "wide", "rendered", $logDir) `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Physics rendered capture"
+
+        if ($physicsCapture.Stdout -notmatch "PHYSICS_CAPTURE_READY mode=rendered view=wide .*body_count=[1-9][0-9]* .*showcase_visible=0 .*debug_colliders=1 debug_contacts=1 .*draw_expected=1") {
+            throw "The packaged Physics capture did not report a real-body rendered readiness marker."
+        }
+        if (-not (Test-Path -LiteralPath $physicsCapturePath -PathType Leaf)) {
+            throw "The packaged Physics capture did not create its application-owned framebuffer image."
+        }
+        if ((Get-Item -LiteralPath $physicsCapturePath).Length -le 0) {
+            throw "The packaged Physics capture image is empty."
+        }
+
+        Write-Output "[pass] Packaged Physics rendered capture completed."
+
+        Write-Step "Running packaged Audio fixture smoke"
+        $audioSmoke = Invoke-HenkaIsolatedPackageNativeCapture -FilePath $packagedExe -Arguments @("--audio-smoke-test") -WorkingDirectory $packageRoot -Label "Run packaged Audio fixture smoke"
+
+        if ($audioSmoke.Stdout -notmatch "Audio smoke: packaged resident and streamed WAV fixture paths loaded through the asset manager; real scene object emitters mixed and reached the SDL output boundary\.") {
+            throw "The packaged Audio smoke test did not prove the real fixture-to-SDL production path."
+        }
+        if ($audioSmoke.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged Audio smoke test did not reach its deterministic exit."
+        }
+        if ($audioSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Audio smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Packaged Audio fixture smoke completed."
+        Write-Step "Running packaged Prefab public API smoke"
+        $prefabSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--prefab-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Prefab public API smoke" `
+            -RequireIsolatedUserData:$false `
+            -RequireHiddenWindowStartup:$false
+
+        if ($prefabSmoke.Stdout -notmatch "Prefab package smoke: public save/load/instantiate/override/duplicate/detach workflow passed\.") {
+            throw "The packaged Prefab smoke test did not prove the public Prefab workflow."
+        }
+        Write-Output "[pass] Packaged Prefab public API smoke completed."
+
+        Write-Step "Running packaged Prefab Game Authoring smoke"
+        $prefabAuthoringSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--prefab-authoring-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Prefab Game Authoring smoke"
+
+        if ($prefabAuthoringSmoke.Stdout -notmatch "Prefab Game Authoring smoke: real source capture, mapped instance refresh, save/load, and Play restart workflow passed\.") {
+            throw "The packaged Prefab Game Authoring smoke test did not prove the product-native workflow."
+        }
+        if ($prefabAuthoringSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Prefab Game Authoring smoke test did not leave the engine run loop cleanly."
+        }
+        Write-Output "[pass] Packaged Prefab Game Authoring smoke completed."
+
+        Write-Step "Running bounded packaged Terrain stream stress"
+        $terrainStreamStress = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--terrain-stream-stress") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Terrain stream stress"
+
+        if ($terrainStreamStress.Stdout -notmatch "Terrain stream stress: seeded=2x2 camera-window=\(0,0\)\+1 crossed=\(2,0\)->\(2,2\)->\(0,0\)" -or
+            $terrainStreamStress.Stdout -notmatch "failed=0" -or
+            $terrainStreamStress.Stdout -notmatch "render-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "diagonal-render-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "collision-overlap-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "diagonal-collision-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged Terrain stream stress did not prove the bounded camera crossing contract."
+        }
+        Write-Output "[pass] Bounded packaged Terrain stream stress completed."
+
+    }
+
+    if (-not $RuntimeSmokeOnly) {
+        foreach ($stressCase in @(
+            @{
+                Name = "texture residency"
+                Arguments = @("--residency-stress")
+                Pattern = "Residency stress: .*"
+            }
+            @{
+                Name = "temporal presentation"
+                Arguments = @("--temporal-stress")
+                Pattern = "Temporal stress: .*"
+            }
+            @{
+                Name = "material instance"
+                Arguments = @("--material-stress")
+                Pattern = "Material stress: typed-overrides=all-supported invalid-edit=retained entity-commit=valid refresh=valid reset=valid\."
+            }
+            @{
+                Name = "environment"
+                Arguments = @("--environment-stress")
+                Pattern = "Environment stress: .*"
+            }
+        )) {
+            Write-Step "Running packaged $($stressCase.Name) stress"
+            $stress = Invoke-HenkaIsolatedPackageNativeCapture `
+                -FilePath $packagedExe `
+                -Arguments $stressCase.Arguments `
+                -WorkingDirectory $packageRoot `
+                -Label "Run packaged $($stressCase.Name) stress"
+
+            if ($stress.Stdout -notmatch $stressCase.Pattern -or
+                $stress.Stdout -notmatch "Sandbox smoke test completed\.") {
+                throw "The packaged $($stressCase.Name) stress did not complete its bounded runtime contract."
+            }
+            Write-Output "[pass] Packaged $($stressCase.Name) stress completed."
+        }
     }
     return
 }

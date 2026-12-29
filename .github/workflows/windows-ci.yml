@@ -260,11 +260,6 @@ jobs:
             Remove-Item -LiteralPath $temp -Recurse -Force
           }
 
-      - name: Verify packaged native smoke and stress
-        shell: powershell
-        timeout-minutes: 12
-        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive
-
       - name: Verify packaged product-startup Add Cube and Game Authoring
         shell: powershell
         timeout-minutes: 12
@@ -372,6 +367,60 @@ jobs:
         run: .\scripts\soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000
 
       - name: Check independent modeling and soak generated output lifecycle
+        shell: powershell
+        run: .\scripts\check_generated_output_lifecycle_windows.ps1
+
+  packaged-runtime-smoke-stress:
+    # Independent native runtime checks use clean package and renderer
+    # state. Their eleven launches have individual 180-second deadlines,
+    # not one aggregate 12-minute deadline. UI startup stays with Debug.
+    runs-on: windows-2022
+    timeout-minutes: 70
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Build exact runtime sandbox Debug target
+        shell: powershell
+        timeout-minutes: 15
+        run: .\scripts\build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild
+
+      - name: Build packaged sandbox for independent runtime profiles
+        shell: powershell
+        timeout-minutes: 5
+        run: .\scripts\package_sandbox3d_windows.ps1 -ResetUserData -Configuration Debug
+
+      - name: Check independent runtime package contract
+        id: runtime_contract
+        shell: powershell
+        timeout-minutes: 5
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly
+
+      - name: Prepare pinned software OpenGL for runtime profiles
+        id: runtime_renderer
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $repoRoot = (Resolve-Path .).Path
+          . .\scripts\henka_script_common.ps1
+          $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaSandbox3D"
+          .\scripts\setup_windows_software_opengl.ps1 -TargetDirectory $packageRoot
+
+      - name: Verify packaged native smoke
+        if: ${{ !cancelled() && steps.runtime_contract.outcome == 'success' && steps.runtime_renderer.outcome == 'success' }}
+        shell: powershell
+        timeout-minutes: 24
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -RuntimeSmokeOnly
+
+      - name: Verify packaged native presentation stress
+        if: ${{ !cancelled() && steps.runtime_contract.outcome == 'success' && steps.runtime_renderer.outcome == 'success' }}
+        shell: powershell
+        timeout-minutes: 15
+        run: .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -RuntimeStressOnly
+
+      - name: Check independent runtime generated output lifecycle
+        if: ${{ !cancelled() && steps.runtime_contract.outcome == 'success' && steps.runtime_renderer.outcome == 'success' }}
         shell: powershell
         run: .\scripts\check_generated_output_lifecycle_windows.ps1
 

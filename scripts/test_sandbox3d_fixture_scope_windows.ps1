@@ -132,23 +132,47 @@ $materialStressPattern = 'Pattern = "Material stress: typed-overrides=all-suppor
 if (-not $packageValidationText.Contains($materialStressPattern)) {
     throw "The packaged material stress gate must verify the complete material-instance success marker."
 }
+# The real runtime profile actions independently continue after a sibling
+# fails, but only once the exact package and renderer admissions succeeded.
+# A failed step still fails the job; no continue-on-error is permitted.
+$runtimeAdmission = 'if: ${{ !cancelled() && steps.runtime_contract.outcome == ''success'' && steps.runtime_renderer.outcome == ''success'' }}'
 function Test-RequiredPackagedProfiles([string]$Workflow) {
     $blocks = [regex]::Split($Workflow, '(?m)^      - name: ')
-    $runtime = @($blocks | Where-Object { $_ -match '^Verify packaged native smoke and stress\r?\n' })
+    $smoke = @($blocks | Where-Object { $_ -match '^Verify packaged native smoke\r?\n' })
+    $stress = @($blocks | Where-Object { $_ -match '^Verify packaged native presentation stress\r?\n' })
     $startup = @($blocks | Where-Object { $_ -match '^Verify packaged product-startup Add Cube and Game Authoring\r?\n' })
-    if ($runtime.Count -ne 1 -or $startup.Count -ne 1) { return $false }
-    foreach ($block in @($runtime[0],$startup[0])) {
-        if ($block -notmatch '(?m)^        timeout-minutes: [1-9][0-9]*\r?$' -or
-            $block -match '(?m)^        (if|continue-on-error):') { return $false }
+    $lifecycle = @($blocks | Where-Object { $_ -match '^Check independent runtime generated output lifecycle\r?\n' })
+    if ($smoke.Count -ne 1 -or $stress.Count -ne 1 -or $startup.Count -ne 1 -or $lifecycle.Count -ne 1) { return $false }
+    foreach ($block in @($smoke[0],$stress[0],$lifecycle[0])) {
+        if ($block -match '(?m)^        continue-on-error:' -or
+            $block -notmatch ('(?m)^        ' + [regex]::Escape($runtimeAdmission) + '\r?$')) { return $false }
     }
-    return $runtime[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -NonInteractive\r?$' -and
+    $contract = @($blocks | Where-Object { $_ -match '^Check independent runtime package contract\r?\n' })
+    $renderer = @($blocks | Where-Object { $_ -match '^Prepare pinned software OpenGL for runtime profiles\r?\n' })
+    if ($contract.Count -ne 1 -or $renderer.Count -ne 1 -or
+        $contract[0] -notmatch '(?m)^        id: runtime_contract\r?$' -or
+        $renderer[0] -notmatch '(?m)^        id: runtime_renderer\r?$' -or
+        $contract[0] -match '(?m)^        (if|continue-on-error):' -or
+        $renderer[0] -match '(?m)^        (if|continue-on-error):' -or
+        $lifecycle[0] -notmatch '(?m)^        run: \.\\scripts\\check_generated_output_lifecycle_windows\.ps1\r?$') { return $false }
+    if ($startup[0] -notmatch '(?m)^        timeout-minutes: 12\r?$' -or
+        $startup[0] -match '(?m)^        (if|continue-on-error):') { return $false }
+    return $smoke[0] -match '(?m)^        timeout-minutes: 24\r?$' -and
+        $stress[0] -match '(?m)^        timeout-minutes: 15\r?$' -and
+        $smoke[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -NonInteractive -RuntimeSmokeOnly\r?$' -and
+        $stress[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -NonInteractive -RuntimeStressOnly\r?$' -and
         $startup[0] -match '(?m)^        run: \.\\scripts\\check_packaged_sandbox3d_windows\.ps1 -ProductStartupPrimitiveOnly\r?$'
 }
 if (-not (Test-RequiredPackagedProfiles $windowsCiWorkflowText) -or
     (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('-ProductStartupPrimitiveOnly','-NonInteractive -ProductStartupPrimitiveOnly'))) -or
-    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('Verify packaged native smoke and stress','Skipped runtime smoke and stress'))) -or
-    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('        timeout-minutes: 12','        continue-on-error: true')))) {
-    throw "Hosted Windows must run both packaged runtime smoke/stress and actual clean-startup editor interaction."
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('Verify packaged native smoke','Skipped runtime smoke'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('-NonInteractive -RuntimeStressOnly','-NonInteractive -RuntimeSmokeOnly'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace($runtimeAdmission,'if: false'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('id: runtime_contract','id: wrong_contract'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('Check independent runtime generated output lifecycle','Skipped runtime lifecycle'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('        timeout-minutes: 24','        continue-on-error: true'))) -or
+    (Test-RequiredPackagedProfiles ($windowsCiWorkflowText.Replace('        timeout-minutes: 15','        timeout-minutes: 12')))) {
+    throw "Hosted Windows must run independent exact smoke/stress profiles and actual clean-startup editor interaction."
 }
 # Exercise the real script dispatch before any package, filesystem or UI work.
 foreach ($profile in @('TerrainStartupOnly','ProductStartupPrimitiveOnly','ScaleGizmoOnly')) {
@@ -161,6 +185,60 @@ foreach ($profile in @('TerrainStartupOnly','ProductStartupPrimitiveOnly','Scale
         if ($_.Exception.Message -ne "Packaged UI interaction profiles cannot run NonInteractive.") { throw }
     }
 }
+foreach ($case in @(
+    @{ Args = @{ RuntimeSmokeOnly = $true }; Expected = 'Runtime smoke/stress profiles require NonInteractive without ContractOnly.' },
+    @{ Args = @{ RuntimeStressOnly = $true }; Expected = 'Runtime smoke/stress profiles require NonInteractive without ContractOnly.' },
+    @{ Args = @{ NonInteractive = $true; ContractOnly = $true; RuntimeSmokeOnly = $true }; Expected = 'Runtime smoke/stress profiles require NonInteractive without ContractOnly.' },
+    @{ Args = @{ NonInteractive = $true; RuntimeSmokeOnly = $true; RuntimeStressOnly = $true }; Expected = 'Choose one packaged runtime smoke/stress profile.' }
+)) {
+    $options = $case.Args
+    try {
+        & $packageValidationPath @options
+        throw "An incompatible runtime profile was silently accepted."
+    } catch { if ($_.Exception.Message -ne $case.Expected) { throw } }
+}
+# Verify the actual runtime dispatch AST and exact native argument inventory,
+# not a fabricated test-count summary. The two predicates preserve the
+# default NonInteractive execution of every original native child.
+$runtimeTokens = $null
+$runtimeErrors = $null
+$runtimeAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $packageValidationPath, [ref]$runtimeTokens, [ref]$runtimeErrors)
+if ($runtimeErrors.Count) { throw "Packaged runtime parser errors: $runtimeErrors" }
+$profileDefinitions = @(
+    @{ Condition = '-not $RuntimeStressOnly'; Inventory = @('--smoke-test','--physics-smoke-test','--capture-physics-view','--audio-smoke-test','--prefab-smoke-test','--prefab-authoring-smoke-test','--terrain-stream-stress') },
+    @{ Condition = '-not $RuntimeSmokeOnly'; Inventory = @('--residency-stress','--temporal-stress','--material-stress','--environment-stress') }
+)
+$profilePredicates = @()
+foreach ($definition in $profileDefinitions) {
+    $condition = $definition.Condition
+    $matchesForProfile = @($runtimeAst.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Clauses.Count -eq 1 -and $node.Clauses[0].Item1.Extent.Text -eq $condition
+    },$true))
+    if ($matchesForProfile.Count -ne 1) { throw "Missing unique runtime profile dispatch $condition." }
+    $block = $matchesForProfile[0].Clauses[0].Item2
+    $arguments = @($block.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+        $node.Value.StartsWith('--')
+    },$true) | ForEach-Object { $_.Value })
+    if (($arguments -join '|') -ne ($definition.Inventory -join '|')) { throw "Native profile inventory differs: $condition." }
+    $profilePredicates += [scriptblock]::Create($condition)
+}
+foreach ($case in @(
+    @{ Smoke = $false; Stress = $false; RunSmoke = $true; RunStress = $true },
+    @{ Smoke = $true; Stress = $false; RunSmoke = $true; RunStress = $false },
+    @{ Smoke = $false; Stress = $true; RunSmoke = $false; RunStress = $true }
+)) {
+    $RuntimeSmokeOnly = $case.Smoke
+    $RuntimeStressOnly = $case.Stress
+    if ((& $profilePredicates[0]) -ne $case.RunSmoke -or (& $profilePredicates[1]) -ne $case.RunStress) {
+        throw "Runtime profile dispatch regression."
+    }
+}
+Write-Output "[pass] Seven native smoke launches and four stress launches retained with independent admission-aware deadlines."
 
 # Both existing editor processes have independent deadlines in CI. The
 # default direct invocation must still run both; splitting cannot skip either.
@@ -212,7 +290,7 @@ if (-not (Test-ModelingWorkflowSplit $windowsCiWorkflowText) -or
 # job. Their own runner must build or configure the exact checked-out source,
 # admit the pinned renderer and fail closed; moving a gate must not drop it.
 function Test-IndependentValidationLanes([string]$Workflow) {
-    $names = @('build-test-package','packaged-modeling-soak','external-consumer-templates')
+    $names = @('build-test-package','packaged-modeling-soak','packaged-runtime-smoke-stress','external-consumer-templates')
     $bodies = @{}
     foreach ($name in $names) {
         $pattern = '(?ms)^  ' + [regex]::Escape($name) + ':\r?\n(?<body>.*?)(?=^  [\w-]+:\r?$|\z)'
@@ -227,10 +305,11 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     }
     $main = $bodies['build-test-package']
     $model = $bodies['packaged-modeling-soak']
+    $runtime = $bodies['packaged-runtime-smoke-stress']
     $external = $bodies['external-consumer-templates']
     $required = @(
         @{ Body = $main; Text = 'test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500' },
-        @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive' },
+        @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly' },
         @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -ProductStartupPrimitiveOnly' },
         @{ Body = $main; Text = 'check_packaged_dedicated_server_windows.ps1' },
         @{ Body = $main; Text = 'test_generated_artifact_lifecycle_windows.ps1' },
@@ -242,6 +321,14 @@ function Test-IndependentValidationLanes([string]$Workflow) {
         @{ Body = $model; Text = 'test_visible_native_modeling_windows.ps1 -OutputDirectory $output -FocusedModeling' },
         @{ Body = $model; Text = 'test_packaged_smoke_progress_windows.ps1' },
         @{ Body = $model; Text = 'soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000' },
+        @{ Body = $runtime; Text = 'build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild' },
+        @{ Body = $runtime; Text = 'package_sandbox3d_windows.ps1 -ResetUserData -Configuration Debug' },
+        @{ Body = $runtime; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly' },
+        @{ Body = $runtime; Text = 'id: runtime_contract' },
+        @{ Body = $runtime; Text = 'id: runtime_renderer' },
+        @{ Body = $runtime; Text = 'setup_windows_software_opengl.ps1 -TargetDirectory $packageRoot' },
+        @{ Body = $runtime; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -RuntimeSmokeOnly' },
+        @{ Body = $runtime; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -RuntimeStressOnly' },
         @{ Body = $external; Text = 'setup_windows_software_opengl.ps1' },
         @{ Body = $external; Text = 'test_external_game_template_windows.ps1 -NoLocalProviders' },
         @{ Body = $external; Text = 'test_external_server_template_windows.ps1 -NoLocalProviders' }
@@ -249,7 +336,7 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     foreach ($item in $required) {
         if (-not $item.Body.Contains($item.Text)) { return $false }
     }
-    foreach ($body in @($main,$model,$external)) {
+    foreach ($body in @($main,$model,$runtime,$external)) {
         if (-not $body.Contains('check_generated_output_lifecycle_windows.ps1')) { return $false }
     }
     # These are required, not optional steps; the existing artifact upload
@@ -261,13 +348,15 @@ function Test-IndependentValidationLanes([string]$Workflow) {
                 $step -notmatch '^Preserve native modeling framebuffers\r?\n') { return $false }
         }
     }
-    if ($main -match 'test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1|test_external_(game|server)_template_windows\.ps1' -or
+    if ($main -match 'test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1|test_external_(game|server)_template_windows\.ps1|RuntimeSmokeOnly|RuntimeStressOnly' -or
+        $runtime -match 'ProductStartupPrimitiveOnly|test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1|test_external_(game|server)_template_windows\.ps1' -or
         $model -match 'test_external_(game|server)_template_windows\.ps1' -or
         $external -match 'test_visible_native_modeling_windows\.ps1|soak_packaged_sandbox3d_windows\.ps1') { return $false }
     return $true
 }
 if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-modeling-soak:', '  optional-modeling:'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-runtime-smoke-stress:', '  optional-runtime:'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-Iterations 10 -NoProgressTimeoutMilliseconds', '-Iterations 1 -NoProgressTimeoutMilliseconds'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('test_external_game_template_windows.ps1 -NoLocalProviders', 'test_external_game_template_windows.ps1'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  external-consumer-templates:', "  external-consumer-templates:`n    if: false")))) {
