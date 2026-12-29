@@ -235,6 +235,12 @@ static henka_result scene_hud_field(sandbox3d_runtime_scene* scene,const char* s
         memcpy(next[i].token,token,strlen(token)+1U);
     }
     sandbox3d_project_hud_field* hud=&scene->hud[i];
+    if (!strcmp(field,"presentation"))
+    {
+        if (hud->edge_notice || strcmp(value,"notice")) return HENKA_ERROR_INVALID_ARGUMENT;
+        hud->edge_notice=true;
+        return HENKA_SUCCESS;
+    }
     if (!strcmp(field,"label")) return hud_text(&hud->label,value);
     if (!strcmp(field,"missing")) return hud_text(&hud->missing,value);
     if (!strcmp(field,"true")) return hud_text(&hud->when_true,value);
@@ -644,7 +650,8 @@ static henka_result validate_hud_fields(sandbox3d_project_routes* routes,bool en
         for (size_t j=0U;j<scene->hud_count;++j)
         {
             const sandbox3d_project_hud_field* field=&scene->hud[j];
-            if (!field->label || !field->missing || !field->project.entity_id || !field->project.behavior_id || !field->key ||
+            if ((field->edge_notice && field->type!=HENKA_SCRIPT_STATE_VALUE_BOOL) ||
+                !field->label || !field->missing || !field->project.entity_id || !field->project.behavior_id || !field->key ||
                 (field->type==HENKA_SCRIPT_STATE_VALUE_BOOL &&
                  (!field->when_true || !field->when_false || !strcmp(field->when_true,field->when_false))) ||
                 (field->type==HENKA_SCRIPT_STATE_VALUE_I32 && (field->when_true || field->when_false)) ||

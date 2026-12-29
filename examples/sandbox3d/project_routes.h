@@ -17,6 +17,7 @@ typedef struct sandbox3d_project_hud_field
     uint32_t key;
     henka_script_state_value_type type;
     char *label,*missing,*when_true,*when_false;
+    bool edge_notice; /* read-only boolean true-transition presentation */
 } sandbox3d_project_hud_field;
 typedef enum sandbox3d_choice_comparison
 {

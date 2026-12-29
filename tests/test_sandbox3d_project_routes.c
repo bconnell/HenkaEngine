@@ -23,6 +23,7 @@
 #include <henka/scene_document.h>
 #include "../examples/sandbox3d/project_routes.h"
 #include "../examples/sandbox3d/project_dialogue_summary.h"
+#include "../examples/sandbox3d/project_state_hud.h"
 #include "../engine/src/core/memory_internal.h"
 
 static void set(henka_settings* s,const char* key,const char* value)
@@ -262,6 +263,52 @@ int main(void)
         routes->scenes[0].hud_count==2U && !strcmp(routes->scenes[0].hud[0].token,"01-cart") &&
         !strcmp(routes->scenes[0].hud[1].token,"02-owned") && routes->scenes[0].hud[1].key==17U);
     sandbox3d_project_routes_destroy(routes);routes=NULL;
+    /* A real project-state notice is an edge-triggered presentation, not
+       a duplicate persistent achievement variable. A restored true is quiet. */
+    set(single_scene,"runtime_scene.shop.hud.01-cart.presentation","notice");
+    set(single_scene,"runtime_scene.shop.hud.02-owned.presentation","notice");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.02-owned.presentation")==HENKA_SUCCESS);
+    set(single_scene,"runtime_scene.shop.hud.01-cart.presentation","unsupported");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(single_scene,"runtime_scene.shop.hud.01-cart.presentation","notice");
+    assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    assert(routes->scenes[0].hud[0].edge_notice && !routes->scenes[0].hud[1].edge_notice);
+    henka_script_state_store* notice_state=NULL;
+    assert(henka_script_state_store_create(&notice_state)==HENKA_SUCCESS);
+    sandbox3d_project_hud_runtime display={0};
+    const henka_script_state_identity notice_identity={900U,901U};
+    const sandbox3d_runtime_scene* notice_scene=&routes->scenes[0];
+    assert(sandbox3d_project_hud_prepare(&display,notice_scene,notice_state)==HENKA_SUCCESS &&
+        display.row_count==1U && !display.observations[0].notice_pending);
+    assert(henka_script_state_store_set(notice_state,notice_identity,18U,
+        (henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_hud_prepare(&display,notice_scene,notice_state)==HENKA_SUCCESS &&
+        display.row_count==2U && display.observations[0].notice_pending &&
+        !strcmp(display.rows[0].value,"Selected"));
+    sandbox3d_project_hud_report(&display,false,false);
+    sandbox3d_project_hud_advance(&display,10.0,false);
+    assert(display.observations[0].notice_pending && !display.observations[0].notice_logged);
+    sandbox3d_project_hud_report(&display,true,false);
+    assert(!display.observations[0].notice_logged); /* no claim before next rendered frame */
+    sandbox3d_project_hud_advance(&display,0.25,false);
+    assert(display.observations[0].notice_logged && display.observations[0].notice_pending);
+    /* Hidden/modal viewing time does not count. */
+    sandbox3d_project_hud_report(&display,false,false);
+    sandbox3d_project_hud_advance(&display,10.0,false);
+    assert(display.observations[0].notice_pending);
+    sandbox3d_project_hud_report(&display,true,false);
+    sandbox3d_project_hud_advance(&display,5.0,false);
+    assert(sandbox3d_project_hud_prepare(&display,notice_scene,notice_state)==HENKA_SUCCESS &&
+        display.row_count==1U && !display.observations[0].notice_pending);
+    sandbox3d_project_hud_release(&display);
+    assert(sandbox3d_project_hud_prepare(&display,notice_scene,notice_state)==HENKA_SUCCESS &&
+        display.row_count==1U && !display.observations[0].notice_pending);
+    sandbox3d_project_hud_release(&display);
+    henka_script_state_store_destroy(notice_state);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    assert(henka_settings_remove(single_scene,"runtime_scene.shop.hud.01-cart.presentation")==HENKA_SUCCESS);
+    puts("Read-only state notice edge, render receipt, hidden time, and restored-state suppression PASS");
     static const struct {const char* key;const char* invalid;const char* valid;} bad_hud[]={
         {"runtime_scene.shop.hud.02-owned.label"," ","Blue enamel owned"},
         {"runtime_scene.shop.hud.02-owned.label","\xc0\xaf","Blue enamel owned"},

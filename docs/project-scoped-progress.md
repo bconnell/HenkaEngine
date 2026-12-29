@@ -146,6 +146,19 @@ runtime_scene.home.hud.01-owned.type=i32
 runtime_scene.home.hud.01-owned.missing=0
 ```
 
+An optional boolean HUD field can request `presentation=notice`. It uses the
+same typed, explicitly granted authoritative state and labels; it appears
+nonmodally when that value first changes from absent/false to true during
+the active scene. It remains available for approximately 4.5 seconds of
+presented time, not time hidden by a modal. A successfully rendered first
+notice is reported on the next engine frame. Initial or restored true
+values are quiet, and an already presented notice does not replay in that
+active scene. For permanent achievements, author the existing state flag
+as a monotonic completion value; do not create a second persistence key
+for UI presentation. The optional mode does not accept i32 fields.
+
+
+
 Boolean fields also require distinct single-line `true` and `false`
 display text. Fields are ordered by their canonical tokens, and each
 identity/key/type must match an authored project grant in the runtime
