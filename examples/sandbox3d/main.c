@@ -3042,6 +3042,8 @@ static bool sandbox3d_action_mutates_scene(henka_action_command command)
             return true;
         case HENKA_ACTION_COMMAND_NONE:
         case HENKA_ACTION_COMMAND_GET_SCENE_SUMMARY:
+        case HENKA_ACTION_COMMAND_ADD_TO_SELECTION:
+        case HENKA_ACTION_COMMAND_TOGGLE_SELECTION:
         case HENKA_ACTION_COMMAND_SELECT_OBJECT:
         case HENKA_ACTION_COMMAND_CLEAR_SELECTION:
         case HENKA_ACTION_COMMAND_GET_SELECTED_OBJECT:
@@ -19817,7 +19819,15 @@ static void sandbox3d_unregister_authoring_object(
     }
 }
 
-static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
+static henka_action_command sandbox3d_pointer_selection_command(henka_engine* engine)
+{
+    if (henka_input_is_ctrl_down(engine)) return HENKA_ACTION_COMMAND_TOGGLE_SELECTION;
+    if (henka_input_is_shift_down(engine)) return HENKA_ACTION_COMMAND_ADD_TO_SELECTION;
+    return HENKA_ACTION_COMMAND_SELECT_OBJECT;
+}
+
+static void sandbox3d_select_entity_command(sandbox3d_state* state, henka_entity entity,
+    henka_action_command command)
 {
     henka_action_request request;
     henka_action_result action_result;
@@ -19837,19 +19847,9 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
     }
 
     previous_entity = state->selected_entity;
-    if (previous_entity!=entity && sandbox3d_authoring_object_animation_playing(state->authoring_object))
-        (void)sandbox3d_authoring_object_pause_animation(state->authoring_object);
-    if (state->transform_session.active &&
-        state->transform_session.entity != entity)
-    {
-        sandbox3d_cancel_active_transform_session(state, true);
-    }
-    if (state->modeling_operator.active && previous_entity != entity)
-    {
-        sandbox3d_cancel_active_modeling_operator_session(state);
-    }
+    sandbox3d_authoring_object* previous_object = state->authoring_object;
     memset(&request, 0, sizeof(request));
-    request.command = HENKA_ACTION_COMMAND_SELECT_OBJECT;
+    request.command = command;
     request.params.entity.entity = entity;
     if (sandbox3d_is_selectable_entity(state, entity) &&
         sandbox3d_execute_action(state, &request, &action_result))
@@ -19858,6 +19858,11 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
     }
     else
     {
+        if (command != HENKA_ACTION_COMMAND_SELECT_OBJECT)
+        {
+            sandbox3d_set_statusf(state, true, false, "Could not change object selection.");
+            return;
+        }
         if (sandbox3d_has_imported_editable_source(state, entity))
         {
             printf(
@@ -19868,6 +19873,17 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
             fflush(stdout);
         }
         state->selected_entity = HENKA_INVALID_ENTITY;
+    }
+    if (previous_entity != state->selected_entity && sandbox3d_authoring_object_animation_playing(previous_object))
+        (void)sandbox3d_authoring_object_pause_animation(previous_object);
+    if (state->transform_session.active &&
+        state->transform_session.entity != state->selected_entity)
+    {
+        sandbox3d_cancel_active_transform_session(state, true);
+    }
+    if (state->modeling_operator.active && previous_entity != state->selected_entity)
+    {
+        sandbox3d_cancel_active_modeling_operator_session(state);
     }
     state->authoring_object = sandbox3d_find_authoring_object(state, state->selected_entity);
     if (previous_entity != state->selected_entity)
@@ -19938,6 +19954,11 @@ static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
         sandbox3d_clear_gizmo_drag(state, true);
         snprintf(state->diagnostics.last_selection_action, sizeof(state->diagnostics.last_selection_action), "Selection cleared");
     }
+}
+
+static void sandbox3d_select_entity(sandbox3d_state* state, henka_entity entity)
+{
+    sandbox3d_select_entity_command(state, entity, HENKA_ACTION_COMMAND_SELECT_OBJECT);
 }
 
 static bool sandbox3d_add_primitive_object(henka_engine* engine, sandbox3d_state* state)
@@ -25559,7 +25580,9 @@ static bool sandbox3d_try_pick_object(henka_engine* engine, sandbox3d_state* sta
 
     if (object_hit)
     {
-        sandbox3d_select_entity(state, picked_entity);
+        const henka_action_command selection = sandbox3d_pointer_selection_command(engine);
+        sandbox3d_select_entity_command(state, picked_entity, selection);
+        if (selection != HENKA_ACTION_COMMAND_SELECT_OBJECT) return true;
         if (!authoring_component_attempted && state->authoring_object != NULL &&
             authoring_entity != HENKA_INVALID_ENTITY &&
             sandbox3d_entities_share_selection_owner(state, picked_entity, authoring_entity))
@@ -31932,7 +31955,7 @@ static void sandbox3d_draw_scene_objects_panel(
         }
         text_x = row_bounds.x + 8.0f + indent_width;
         text_y = row_y + ((row_height - (float)wrapped_line_count * line_height) * 0.5f);
-        selected = sandbox3d_get_real_selected_entity(state) == entity;
+        selected = henka_action_is_selected(state->actions, entity);
         snprintf(
             row_id,
             sizeof(row_id),
@@ -32069,7 +32092,7 @@ static void sandbox3d_draw_scene_objects_panel(
                 printf("Native authoring row clicked: name=%s.\n", entity_name);
                 fflush(stdout);
             }
-            sandbox3d_select_entity(state, entity);
+            sandbox3d_select_entity_command(state, entity, sandbox3d_pointer_selection_command(engine));
             if (sandbox3d_automation_input_is_owned())
             {
                 const henka_entity selected_entity =

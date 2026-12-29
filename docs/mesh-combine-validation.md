@@ -5,3 +5,9 @@ Base commit 52b68834319a03ab8fff749a7af26047f235c51e. The first part supplies th
 The focused GCC C17 test passed with warnings as errors, AddressSanitizer and UndefinedBehaviorSanitizer. A translation of 1e30 exposed a collapsed edge before the guard was added. The regression requires rejection and empty output. All 23 injected allocation failures returned to the allocation baseline and allowed an immediate retry. The test also exercises mirrored winding, UVs, seams, loose edges, shared source data, rotated geometry, distinct material sections, file creation, overwrite refusal and reopening.
 
 LeakSanitizer could not run under process tracing. Windows compilation, dense performance, editor selection, scene ownership transfer, history across capacity changes, and visible save, reopen and playback acceptance remain open. No scene consumes the candidate yet.
+
+## Object membership
+
+The scene list and viewport object picks use Shift to add and Ctrl to toggle. Ctrl takes priority when both are down. An ordinary click replaces the set. Component hits keep their existing priority. Removing the active object leaves the other members selected without choosing a replacement. The details panel and transforms continue to use the active object only.
+
+The native action regression suite and focused membership test passed under GCC C17 with AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection disabled. They exercise selection failure, dry runs, add, toggle, replace, clear, scene reassignment, deletion, and hide and show commands. The sandbox translation unit passed strict syntax checking. Real pointer interaction, active versus passive visual distinction, direct external visibility changes, and combining the selected scene entities remain open.
