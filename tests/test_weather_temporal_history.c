@@ -63,18 +63,51 @@ static unsigned char*readfile(const char*name,size_t*n){FILE*f=fopen(name,"rb");
 static size_t changes(const char*out,const char*a,const char*b,unsigned threshold){
  char aa[4096],bb[4096];snprintf(aa,sizeof aa,"%s/%s",out,a);snprintf(bb,sizeof bb,"%s/%s",out,b);size_t an,bn;unsigned char*x=readfile(aa,&an),*y=readfile(bb,&bn);assert(an==bn&&an==54U+320U*240U*3U);size_t n=0;for(size_t i=54;i<an;i++)if((unsigned)abs((int)x[i]-(int)y[i])>threshold)n++;free(x);free(y);return n;
 }
+/* A scene with no opaque surface isolates the precipitation screen rays:
+ * a real temporal jitter step must not move authored weather at fixed phase. */
+static bool sky_replay(henka_engine*e,henka_scene*s,const char*out){
+ henka_engine_diagnostics a={0},b={0};
+ O(henka_engine_set_scene_viewport(e,(henka_viewport){0,0,319,240}));
+ O(henka_engine_set_scene_viewport(e,(henka_viewport){0,0,320,240}));
+ henka_camera view=henka_camera_create_perspective(1.04f,4.f/3.f,.1f,100.f);
+ view.position=(henka_vec3){0,0,0};assert(henka_camera_look_at(&view,(henka_vec3){0,0,-1}));
+ O(henka_scene_set_camera(s,&view));
+ henka_scene_environment_desc env=henka_scene_environment_default();env.mode=HENKA_SCENE_ENVIRONMENT_GRADIENT;
+ env.ground_color=env.horizon_color=env.zenith_color=(henka_vec3){.08f,.09f,.10f};env.intensity=1.f;
+ O(henka_scene_set_environment(s,env));
+ char clear[4096],first[4096],replay[4096];
+ snprintf(clear,sizeof clear,"%s/sky-clear.bmp",out);
+ snprintf(first,sizeof first,"%s/sky-wet-a.bmp",out);
+ snprintf(replay,sizeof replay,"%s/sky-wet-b.bmp",out);
+ frame(e,s,NULL);frame(e,s,clear);
+ henka_scene_precipitation_desc w={0};w.rain=.8f;w.snow=.4f;w.storm_strength=.5f;w.storm_phase=4.3f;
+ O(henka_scene_set_precipitation(s,w));frame(e,s,NULL);frame(e,s,NULL);
+ const uint64_t revision=henka_scene_get_render_revision(s);
+ frame(e,s,first);O(henka_engine_get_diagnostics(e,&a));
+ frame(e,s,replay);O(henka_engine_get_diagnostics(e,&b));
+ size_t visible=changes(out,"sky-clear.bmp","sky-wet-a.bmp",3);
+ size_t differing=changes(out,"sky-wet-a.bmp","sky-wet-b.bmp",0);
+ printf("Actual fixed-phase sky: weather channels=%zu replay differences=%zu jitter %.7f,%.7f -> %.7f,%.7f\n",
+  visible,differing,a.rendered_temporal_jitter_x,a.rendered_temporal_jitter_y,
+  b.rendered_temporal_jitter_x,b.rendered_temporal_jitter_y);fflush(stdout);
+ return a.rendered_temporal_history_valid&&b.rendered_temporal_history_valid&&
+  a.rendered_temporal_jitter_enabled&&b.rendered_temporal_jitter_enabled&&
+  (a.rendered_temporal_jitter_x!=b.rendered_temporal_jitter_x||a.rendered_temporal_jitter_y!=b.rendered_temporal_jitter_y)&&
+  henka_scene_get_render_revision(s)==revision&&visible>100U&&differing==0U;
+}
 int main(int ac,char**av){
 #ifdef _WIN32
  (void)_set_error_mode(_OUT_TO_STDERR);
 #endif
  assert(ac==1||ac==3);char owned[128];const char*assets=ac==3?av[1]:".",*out=ac==3?av[2]:owned;
  if(ac==1){int n=snprintf(owned,sizeof owned,"weather-temporal-history-%lu",(unsigned long)PROCESS_ID());assert(n>0&&(size_t)n<sizeof owned&&CREATE_DIRECTORY(owned)==0);}
- henka_engine*e=NULL;henka_mesh*mesh=NULL;henka_shader*shader=NULL;henka_scene*scenes[2][2]={{NULL,NULL},{NULL,NULL}};henka_engine_config c={0};
+ henka_engine*e=NULL;henka_mesh*mesh=NULL;henka_shader*shader=NULL;henka_scene*scenes[2][2]={{NULL,NULL},{NULL,NULL}};henka_scene*sky=NULL;henka_engine_config c={0};
  c.application_name="Weather-free perspective surface history regression";c.asset_base_path=assets;c.user_data_base_path=out;c.window_width=320;c.window_height=240;c.window_start_hidden=true;
  O(henka_engine_create(&c,&e));O(henka_engine_set_viewport_shading_mode(e,HENKA_VIEWPORT_SHADING_RENDERED));
  O(henka_mesh_create_cube(e,&mesh));
  O(henka_assets_load_shader(henka_engine_get_asset_manager(e),"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&shader));
- /* Keep the four scenes alive until all runs finish. No address reuse. */
+ /* Keep all five scenes alive until all runs finish. No address reuse. */
+ O(henka_scene_create(&sky));
  for(int kind=0;kind<2;kind++)for(int order=0;order<2;order++)O(henka_scene_create(&scenes[kind][order]));
  bool pass=true;
  for(int kind=0;kind<2;kind++){
@@ -89,6 +122,8 @@ int main(int ac,char**av){
   printf("Kind %d two independent exact final images: dry differing channels=%zu wet differing channels=%zu actual weather changed (>3)=%zu\n",kind,dry,wet,rain);fflush(stdout);
   pass=pass&&a.ready&&b.ready&&a.valid&&b.valid&&a.jitter&&b.jitter&&a.resolve_delta>=3&&b.resolve_delta>=3&&a.phase_content_stable&&b.phase_content_stable&&dry==0&&wet==0&&rain>100;
  }
+ pass=sky_replay(e,sky,out)&&pass;
+ henka_scene_destroy(sky);
  for(int kind=0;kind<2;kind++)for(int order=0;order<2;order++)henka_scene_destroy(scenes[kind][order]);
  henka_mesh_destroy(mesh);henka_engine_destroy(e);assert(henka_memory_get_allocation_count()==0);
  assert(pass);
@@ -96,6 +131,8 @@ int main(int ac,char**av){
   for(int kind=0;kind<2;kind++)for(int j=0;j<2;j++)for(int wet=0;wet<2;wet++){
    char p[256];int n=snprintf(p,sizeof p,"%s/%s-%d-%d.bmp",owned,wet?"wet":"dry",kind,j);assert(n>0&&(size_t)n<sizeof p&&remove(p)==0);
   }
+  const char*sky_names[]={"sky-clear.bmp","sky-wet-a.bmp","sky-wet-b.bmp"};
+  for(unsigned i=0U;i<3U;i++){char p[256];int n=snprintf(p,sizeof p,"%s/%s",owned,sky_names[i]);assert(n>0&&(size_t)n<sizeof p&&remove(p)==0);}
   assert(REMOVE_DIRECTORY(owned)==0);
  }
  puts("Actual moving precipitation retains clean perspective surface history without prior-rain contamination PASS");return 0;}

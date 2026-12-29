@@ -1229,6 +1229,9 @@ henka_result henka_engine_run(henka_engine* engine)
     while (henka_engine_should_continue_run(engine))
     {
         bool report_automation_frame;
+        uint64_t completed_automation_record = 0U;
+        const uint64_t input_sequence_before_poll =
+            engine->input.automation_input_record_sequence;
         henka_time_tick(&engine->time);
         report_automation_frame = automation_diagnostics_enabled &&
             automation_diagnostic_frame_report_count <
@@ -1258,6 +1261,14 @@ henka_result henka_engine_run(henka_engine* engine)
                 henka_result_to_string(result));
             run_result = result;
             break;
+        }
+
+        if (automation_diagnostics_enabled &&
+            engine->input.automation_input_record_available &&
+            engine->input.automation_input_record_sequence != input_sequence_before_poll)
+        {
+            completed_automation_record =
+                engine->input.automation_input_record_sequence;
         }
 
         if (report_automation_frame)
@@ -1353,6 +1364,17 @@ henka_result henka_engine_run(henka_engine* engine)
         {
             run_result = result;
             break;
+        }
+        /* A finite, input-specific real frame acknowledgement survives the
+         * diagnostic heartbeat budget. A render failure or close before
+         * render must never acknowledge the input's completed frame. */
+        if (completed_automation_record != 0U)
+        {
+            printf(
+                "HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=%llu frame=%llu\n",
+                (unsigned long long)completed_automation_record,
+                (unsigned long long)engine->time.frame_index);
+            fflush(stdout);
         }
         if (report_automation_frame)
         {
