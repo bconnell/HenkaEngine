@@ -4961,11 +4961,11 @@ static henka_result sandbox3d_surface_hit(sandbox3d_authoring_occlusion* prepare
     uint32_t face=HENKA_AUTHORING_INVALID_ID;
     float distance=0.0f;
     henka_vec2 hit_uv={0};
-    henka_result r;
-    if (prepared)
-        r = sandbox3d_query_prepared_faces(object, prepared, ray, transform, maximum_distance,
-            &face, &distance, uv ? &hit_uv : NULL, false);
-    if (!prepared || r == HENKA_ERROR_OUT_OF_MEMORY)
+    henka_result r = prepared
+        ? sandbox3d_query_prepared_faces(object, prepared, ray, transform, maximum_distance,
+            &face, &distance, uv ? &hit_uv : NULL, false)
+        : HENKA_ERROR_OUT_OF_MEMORY;
+    if (r == HENKA_ERROR_OUT_OF_MEMORY)
         r = sandbox3d_authoring_object_find_face_component(
             object->preview_active ? object->preview_mesh : object->mesh, ray, transform,
             maximum_distance, &face, &distance, uv ? &hit_uv : NULL, false, NULL);
