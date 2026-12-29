@@ -146,6 +146,14 @@ typedef enum sandbox3d_modeling_operator_axis
     SANDBOX3D_MODELING_OPERATOR_AXIS_Z
 } sandbox3d_modeling_operator_axis;
 
+typedef enum sandbox3d_component_gesture_tool
+{
+    SANDBOX3D_COMPONENT_GESTURE_NONE = 0,
+    SANDBOX3D_COMPONENT_GESTURE_MOVE,
+    SANDBOX3D_COMPONENT_GESTURE_ROTATE,
+    SANDBOX3D_COMPONENT_GESTURE_SCALE
+} sandbox3d_component_gesture_tool;
+
 /* Coordinates one bounded direct-modeling transaction.  The authoritative
  * source stays in the authoring bridge; this session owns only its captured
  * source snapshot and selection snapshot while a candidate is previewed. */
@@ -170,6 +178,10 @@ typedef struct sandbox3d_modeling_operator_session
     sandbox3d_authoring_pivot_mode transform_pivot_mode;
     sandbox3d_authoring_orientation_mode transform_orientation_mode;
     bool transform_configured;
+    sandbox3d_component_gesture_tool gesture_tool;
+    henka_vec3 gesture_pivot;
+    henka_quat gesture_basis;
+    uint64_t gesture_revision;
     bool uv_affine_configured;
     bool uv_component_configured;
     bool uv_component_edge;
@@ -219,6 +231,12 @@ henka_result sandbox3d_modeling_operator_begin(
     sandbox3d_modeling_operator_session* session,
     sandbox3d_authoring_object* object,
     sandbox3d_modeling_operator_kind kind);
+henka_result sandbox3d_modeling_operator_begin_component_gesture(
+    sandbox3d_modeling_operator_session* session,
+    sandbox3d_authoring_object* object,
+    sandbox3d_component_gesture_tool tool,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    sandbox3d_authoring_orientation_mode orientation_mode);
 henka_result sandbox3d_modeling_operator_set_axis(
     sandbox3d_modeling_operator_session* session,
     sandbox3d_modeling_operator_axis axis);

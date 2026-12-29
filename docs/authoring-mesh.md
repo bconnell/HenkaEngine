@@ -40,7 +40,7 @@ The current foundation provides:
 - fail-closed face validation;
 - non-manifold edge rejection;
 - deletion safety;
-- deterministic fan triangulation into caller-owned render buffers;
+- deterministic triangulation using the original fan for convex faces and ear clipping for planar concavities that reverse fan winding into caller-owned render buffers;
 - evaluated normals that honor smooth-face and hard-edge intent;
 - bounded shared topology undo/redo snapshots;
 - versioned transactional mesh-file save/load with failed-load retention.
@@ -241,7 +241,11 @@ The Sandbox exercises the first horizontal editor connection through the selecte
 
 The viewport ray picker resolves hits to authored component identities.
 
-Imported entities are not automatically authoring-enabled. The current Sandbox bridge clones validated authoring sources into independent per-entity authoring state. Duplicating an authored object produces an independent editable source. Selecting another entity activates that entity's wrapper.
+Imported entities are not automatically authoring-enabled. Make Editable welds exactly coincident render vertices; distinct nearby source positions remain distinct. Use an explicit distance-weld edit if merging nearby positions is intended. A triangle-only import retains its triangle faces; the generic primitive bridge never guesses polygon grouping from adjacent draw triangles.
+
+The opt-in native OBJ file API (`sandbox3d_authoring_object_create_from_obj`) and model-data bridge can use loader-recorded sparse polygon spans from `henka_model_data_load_obj_with_provenance`. For strictly convex planar source polygons whose actual validated triangulation matches a winding-preserving boundary fan, the bridge creates one editable polygon, rotates the boundary anchor to preserve the original renderer triangles and UV interpolation, and sizes corner capacity from source data. Concave, nonplanar, collinear-boundary or otherwise incompatible n-gons remain exactly the renderer's validated triangles; the provenance result counts these and native import logs the fallback. Independent OBJ triangle records are not merged. Renderer-only OBJ loading remains unchanged without provenance allocation. Existing coincident-position weld and imported-normal/material bridge policies remain unchanged. Sandbox Make Editable also recognizes an ordinary OBJ mesh source in a bound Game Authoring Scene Document when its live mesh matches the loaded non-fallback asset identity. The action resolves the file against the engine asset base using confined regular-file validation, not a user-selected arbitrary path. The native owner uses the same editable mesh, selection and undo controls; its Save/Save As transaction requires the explicit previous asset identity and matching replacement render, retains the original OBJ file, and publishes a separate native HAMS generation. Prefab/glTF scene sources are not implicitly detached; render-only ordinary OBJ assets do not acquire editor physics proxies. General OBJ asset insertion from the UI remains separate.
+
+The current Sandbox bridge clones validated authoring sources into independent per-entity authoring state. Duplicating an authored object produces an independent editable source. Selecting another entity activates that entity's wrapper.
 
 For objects using the Sandbox box-collider contract, a duplicate receives a separate bounded collider. The duplicate collider is retired with its object. The source body remains owned by its original descriptor.
 
@@ -254,7 +258,7 @@ Object Details Authoring exposes bounded Vertex, Edge, and Face modes.
 - `Ctrl`-click adds components to the active mode.
 - Scene View drag performs bounded box selection against projected source components.
 - Replace, Ctrl-add, and Shift-subtract operations commit atomically.
-- Normal mode accepts front-facing components proven frontmost by a source-mesh ray.
+- Normal mode accepts front-facing components proven frontmost by a source-mesh ray and excludes components behind unrelated opaque, depth-tested rendered meshes. Hidden objects, internal helpers and the editor floor do not block; transparent, masked and transmissive mesh surfaces are nonblocking.
 - X-Ray keeps the front-facing policy and permits selection through occluding mesh surfaces.
 - Renderer triangulation never appears as authored edges.
 - The Scene View reports the active topology mode and selected-component count.
@@ -294,7 +298,7 @@ Rotate Selected and Scale Selected expose:
 - local orientation;
 - face-normal orientation for rotation.
 
-Sandbox controls currently use bounded local median transforms. The public authoring API exposes the other policies.
+The viewport Move, Rotate and Scale gizmos act on the selected source components, using the active orientation and pivot rather than changing the scene entity transform. G/R/S start the same component transform workflow; X/Y/Z constrain an axis, numeric Move accepts distance, Rotate accepts degrees, and Scale accepts a multiplier. Confirm once to add one history entry, or Escape to restore the source. A zero-motion confirmation leaves history unchanged. Shared vertices cannot receive conflicting individual-face transforms; ambiguous selections are rejected. Rendering, bounds and supported collider updates remain transactional.
 
 ### Soft movement
 
@@ -989,9 +993,13 @@ The runtime evaluates ordered radial dabs on a triangle-only authoring surface, 
 
 Pinch and Spread move vertices toward or away from the center in their local tangent planes. Relax smooths the tangential component of the neighbor displacement. Polish smooths only the normal component. Crease and Ridge pinch while lowering or raising the surface along its normal by up to one quarter of the radius. Twist rotates around a signed local axis by up to a quarter turn at full strength, fading to zero at the radius. Trim flattens only the positive side of the selected signed axis through each center. For example, Trim +Z lowers points above the center and leaves lower points alone. Existing Inflate, Deflate, Smooth, Flatten and Pull controls remain available. It uses the existing scene/render/physics preview, Apply/Cancel and undo/redo path. Triangulate the source first; accepted viewport hits update the visible preview during the drag, and release retains a single Apply/Cancel preview. Dynamic topology and generalized remeshing remain open. Analytic and scene-connected regression sources are authored. Native sculpt runtime regressions pass in Windows Debug and Release; representative performance and graphical workflow acceptance remain outstanding.
 
+### Native primitive face topology
+
+The editor creates cones with longitudinal quad bands and a true shared apex, which uses triangles rather than degenerate collapsed quads. The public ring-count constructor lets callers select the axial density; the legacy minimal cone constructor remains available. Flat vessel, cone, tree and grass caps use shared quad-dominant planar closures. Box, plane, grid, tube, torus and cubed sphere retain their authored quads; cylinder caps remain logical polygons, and UV sphere and capsule retain real pole triangles. Rendering may triangulate these polygons internally, but selection continues to use the original face IDs. Existing baked sources are not silently retopologized.
+
 ### Staged native procedural vegetation
 
-The native authoring API provides seeded tree and grass constructors. Trees contain individually closed tapered trunk and branch shells and low polygon crown lobes, with separate wood and foliage material regions. Grass uses closed, tapered and bent blade shells. Both produce editable triangular topology, face-corner UVs, explicit seam and cap-edge markings, and reject invalid dimensions, excessive counts, insufficient capacities and degenerate output. Tree parameters support 1–24 branches and 4–12 radial segments; grass supports 1–64 blades, subject to mesh capacity. Repeated identical parameters and seed are intended to reproduce the same mesh within the same build. Native editor Tree and Grass actions use bounded defaults and a stable part-name-derived seed. The asset manifest stores the new kind and baked HAMS mesh; it does not store a live regeneration recipe. Older readers may reject the new kinds. Intersecting shells are not Boolean unions. Automatic texturing, species simulation, wind, terrain scattering and collision generation are not provided. Regression sources cover topology, UVs, seeds, failure cases and native asset save/reload. Native vegetation runtime regressions pass in Windows Debug and Release; feature-specific graphical acceptance remains outstanding.
+The native authoring API provides seeded tree and grass constructors. Trees contain individually closed tapered trunk and branch shells and low polygon crown lobes, with separate wood and foliage material regions. Grass uses closed, tapered and bent blade shells. Both now produce quad-sided editable topology with quad-dominant planar caps (odd counts may retain a real closing triangle), face-corner UVs, explicit seam and cap-edge markings, and reject invalid dimensions, excessive counts, insufficient capacities and degenerate output. Tree parameters support 1–24 branches and 4–12 radial segments; grass supports 1–64 blades, subject to mesh capacity. Repeated identical parameters and seed are intended to reproduce the same mesh within the same build. Native editor Tree and Grass actions use bounded defaults and a stable part-name-derived seed. The asset manifest stores the new kind and baked HAMS mesh; it does not store a live regeneration recipe. Older readers may reject the new kinds. Intersecting shells are not Boolean unions. Automatic texturing, species simulation, wind, terrain scattering and collision generation are not provided. Regression sources cover topology, UVs, seeds, failure cases and native asset save/reload. Earlier triangular vegetation passed Windows Debug and Release. The quad-topology correction requires its own exact hosted validation; existing baked assets retain their stored topology.
 
 ### Staged live modifier preview editing
 
@@ -1055,6 +1063,8 @@ With Paint on in the UV Atlas, choose Project Next Stroke on Object and drag on 
 
 Finish any weight stroke, stop playback and cancel the active preview before saving the scene. Scene Save checkpoints the rest hierarchy, committed skin weights, clip slots and active slot with the existing native mesh, modifier, paint and material data. Reopen the scene and use the clip controls to preview the saved keys. The live playback cursor and undo stacks stay local to the editing session. A binding that no longer matches the edited geometry must be resolved before publishing. A standalone HAMS mesh stores geometry only.
 
+In Game Authoring, enter Play and select an object with a saved native skin and clip. Choose Saved clip slot and the playback mode, then Play saved clip. Paused Step advances the fixed simulation clock by 16 or 17 milliseconds; Stop restores the authored scene. The runtime owns the deformed mesh and updates rendered geometry and bounds. Collision shapes do not deform with skinning, and clips do not autoplay from an editor preview slot.
+
 ### Curved Retopo
 
 In Modifiers select Curved Retopo. Set Max error in local mesh units, then preview. This single pass considers adjacent triangles with compatible materials, smoothing and shared UVs. It skips creases, seams, folds and inverted charts. On a convex UV patch the original and candidate surfaces agree around the perimeter. The largest displacement occurs at the diagonal crossing. Constant UVs use the average normal projection instead. A flip requires a strict improvement in the worse triangle quality and must stay within the specified displacement. Each pass measures against its own input. Use Retriangulate for the existing coplanar rule.
@@ -1075,4 +1085,4 @@ Viewport sculpting traces the screen segment since the previous pointer event ag
 
 ### Vessel
 
-Choose Vessel in Scene Objects to start an editable tapered container. The default foot diameter is 0.32 m and the rim diameter is 0.50 m. Height is 0.40 m and thickness is 0.02 m. The native constructor takes foot and rim radii, height, thickness and segment count. It uses the existing shared ring and corner UV builder. The two pole fans form the underside and the inner floor. The rim and both floors have hard transitions to the walls. Use Save Asset for the part and its recipe.
+Choose Vessel in Scene Objects to start an editable tapered container. The default foot diameter is 0.32 m and the rim diameter is 0.50 m. Height is 0.40 m and thickness is 0.02 m. The native constructor takes foot and rim radii, height, thickness and segment count. It uses the existing shared ring and corner UV builder. The underside and inner floor are true quad-dominant planar caps, not unnecessary triangle fans (odd segment counts retain one closing triangle). The rim and both floors have hard transitions to the walls. Use Save Asset for the part and its recipe.

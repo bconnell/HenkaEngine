@@ -89,7 +89,7 @@ static void test_henkascript_adapter_budget_and_noop(void)
                source, strlen(source), &backend, &diagnostic) == HENKA_SUCCESS);
     context = (henka_script_behavior_context){
         1U, 2U, HENKA_SCRIPT_LANGUAGE_HENKASCRIPT,
-        HENKA_SCRIPT_LIFECYCLE_CREATE, 0.0f, 1U, 64U, NULL, 0U, 0U, 0U, 0U, 0U};
+        HENKA_SCRIPT_LIFECYCLE_CREATE, 0.0f, 1U, 64U, NULL, 0U, 0U, 0U, 0U, 0U, NULL};
     assert(henka_hks_behavior_backend_callback(
                &context, backend, &used) == HENKA_SCRIPT_CALLBACK_COMPLETED);
     assert(used == 0U);
@@ -131,7 +131,7 @@ static void test_henkascript_shared_event_host(void)
     assert(henka_script_host_set_dispatcher(host, hks_event_dispatch, host) == HENKA_SUCCESS);
     context = (henka_script_behavior_context){
         1U, 42U, HENKA_SCRIPT_LANGUAGE_HENKASCRIPT, HENKA_SCRIPT_LIFECYCLE_UPDATE,
-        0.016f, 12U, 64U, host, 0U, 0U, 0U, 0U, 0U};
+        0.016f, 12U, 64U, host, 0U, 0U, 0U, 0U, 0U, NULL};
     assert(henka_hks_behavior_backend_callback(
                &context, backend, &used) == HENKA_SCRIPT_CALLBACK_COMPLETED);
     assert(used > 0U);

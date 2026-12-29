@@ -32,6 +32,7 @@ static bool sandbox3d_utility_settings_layout_geometry_is_valid(
     if (layout == NULL ||
         !sandbox3d_utility_settings_rect_values_are_valid(layout->viewport) ||
         !sandbox3d_utility_settings_rect_values_are_valid(layout->scale_bounds) ||
+        !sandbox3d_utility_settings_rect_values_are_valid(layout->weather_heading) ||
         !sandbox3d_utility_settings_rect_values_are_valid(layout->compass_heading) ||
         !isfinite(layout->content_height) || layout->content_height <= 0.0f)
     {
@@ -78,6 +79,8 @@ henka_result sandbox3d_utility_settings_layout_build(
     float adjustment_y;
     float environment_y;
     float compass_y;
+    float weather_y;
+    float weather_row_height;
     float right;
     float bottom;
     float content_height;
@@ -111,8 +114,9 @@ henka_result sandbox3d_utility_settings_layout_build(
     adjustment_y = rows_y + 290.0f + exposure_stack_advance;
     environment_y = rows_y + 320.0f + exposure_stack_advance +
         (float)(adjustment_rows - 1U) * 30.0f;
-    compass_y = environment_y +
-        (float)environment_rows * 30.0f + 10.0f;
+    weather_y=environment_y + (float)environment_rows*30.0f+10.0f;
+    weather_row_height=viewport.width>=252.0f?30.0f:(viewport.width>=160.0f?50.0f:78.0f);
+    compass_y=weather_y+22.0f+5.0f*weather_row_height+56.0f+10.0f;
     content_height = scale_advance +
         (compass_y - rows_y) + 186.0f + 12.0f;
     if (!isfinite(content_height) || content_height <= 0.0f ||
@@ -135,6 +139,7 @@ henka_result sandbox3d_utility_settings_layout_build(
     out_layout->environment_row_count = environment_rows;
     out_layout->exposure_stacked = exposure_stack_advance > 0.0f;
     out_layout->content_height = content_height;
+    out_layout->weather_heading=sandbox3d_utility_settings_rect(left,weather_y,viewport.width,20.0f);
     out_layout->compass_heading = sandbox3d_utility_settings_rect(
         left,
         compass_y,
@@ -238,6 +243,41 @@ henka_result sandbox3d_utility_settings_layout_build(
         out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_SKY_PRESET] =
             sandbox3d_utility_settings_rect(left, environment_y + 60.0f, 88.0f, 24.0f);
     }
+
+    /* Weather fields share the established logical settings scroll layout.
+     * Wide docks fit readout and two controls together; compact docks stack
+     * without shrinking text or making a half-control unselectable. */
+    for(size_t field=0U;field<5U;++field)
+    {
+        const float y=weather_y+22.0f+(float)field*weather_row_height;
+        const size_t row=(size_t)SANDBOX3D_UTILITY_SETTINGS_ROW_WEATHER_RAIN+field;
+        const size_t less=(size_t)SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RAIN_LESS+2U*field;
+        if(viewport.width>=252.0f)
+        {
+            const float readout_width=viewport.width-140.0f;
+            out_layout->rows[row]=sandbox3d_utility_settings_rect(left,y,readout_width,22.0f);
+            out_layout->controls[less]=sandbox3d_utility_settings_rect(left+readout_width+4.0f,y,64.0f,24.0f);
+            out_layout->controls[less+1U]=sandbox3d_utility_settings_rect(left+readout_width+72.0f,y,64.0f,24.0f);
+        }
+        else if(viewport.width>=160.0f)
+        {
+            const float width=(viewport.width-6.0f)*0.5f;
+            out_layout->rows[row]=sandbox3d_utility_settings_rect(left,y,viewport.width,22.0f);
+            out_layout->controls[less]=sandbox3d_utility_settings_rect(left,y+22.0f,width,24.0f);
+            out_layout->controls[less+1U]=sandbox3d_utility_settings_rect(left+width+6.0f,y+22.0f,width,24.0f);
+        }
+        else
+        {
+            out_layout->rows[row]=sandbox3d_utility_settings_rect(left,y,viewport.width,22.0f);
+            out_layout->controls[less]=sandbox3d_utility_settings_rect(left,y+22.0f,viewport.width,24.0f);
+            out_layout->controls[less+1U]=sandbox3d_utility_settings_rect(left,y+50.0f,viewport.width,24.0f);
+        }
+    }
+    const float reset_y=weather_y+22.0f+5.0f*weather_row_height;
+    out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_RESET_PHASE]=
+        sandbox3d_utility_settings_rect(left,reset_y,viewport.width,24.0f);
+    out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR]=
+        sandbox3d_utility_settings_rect(left,reset_y+28.0f,viewport.width,24.0f);
 
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COMPASS_VISIBLE] =
         sandbox3d_utility_settings_rect(left, compass_y + 22.0f, viewport.width, 24.0f);

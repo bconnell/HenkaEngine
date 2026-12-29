@@ -128,6 +128,16 @@ henka_result sandbox3d_authoring_object_create_from_model_primitive(
     const henka_model_scene_primitive* primitive,
     size_t history_steps,
     sandbox3d_authoring_object** out_object);
+/* Native OBJ import uses explicit loader provenance, never infers polygon
+ * identity from adjacent draw triangles. Concave/nonplanar/other incompatible
+ * n-gons stay triangulated; file import releases source ownership on return. */
+henka_result sandbox3d_authoring_object_create_from_model_data(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,
+    const henka_model_data* model,const henka_obj_polygon_provenance* provenance,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
+henka_result sandbox3d_authoring_object_create_from_obj(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,const char* path,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
 void sandbox3d_authoring_object_destroy(sandbox3d_authoring_object* object);
 /* In-place scene publication keeps the scene address stable but moves
  * its contents. Validate every owner against its destination before any
@@ -259,6 +269,9 @@ henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* ob
 typedef struct sandbox3d_projection_stroke
 {
     sandbox3d_tile initial, candidate;
+    henka_transform world_at_press;
+    uintptr_t paint_owner;
+    uint64_t paint_revision;
     henka_entity owner;
     uint64_t revision;
     size_t layer;
@@ -282,10 +295,13 @@ henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point);
 /* A world-space ray locates the nearest exact triangle hit on the committed
- * rest mesh (same triangle fan as native face picking). Brush center is
+ * rest mesh (same tessellation as native face picking). Brush center is
  * replaced by the model-space hit. A miss never changes the weights. */
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,const henka_skin_brush* brush,size_t* changed);
+/* Apply the queued camera/pixel brush sample exactly as the viewport does. */
+henka_result sandbox3d_authoring_object_paint_skin_screen_sample(sandbox3d_authoring_object* object,
+    const sandbox3d_weight_stroke_sample* sample,size_t* changed);
 henka_result sandbox3d_authoring_object_set_skin_weights(sandbox3d_authoring_object* object,
     henka_authoring_vertex_id vertex,const henka_skin_weights* weights);
 bool sandbox3d_authoring_object_has_skin_preview(const sandbox3d_authoring_object* object);
@@ -295,6 +311,12 @@ const henka_skeleton_pose* sandbox3d_authoring_object_borrow_skin_preview_pose(
 /* Deep copy into an initialized owning pose; failure preserves output. */
 henka_result sandbox3d_authoring_object_get_skin_preview_pose(const sandbox3d_authoring_object* object,
     henka_skeleton_pose* out);
+/* Joint motion is provisional. Keep a paused cursor until release.
+ * A non-null baseline restores a previous preview on cancellation. */
+henka_result sandbox3d_authoring_object_preview_joint_drag(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* pose);
+henka_result sandbox3d_authoring_object_finish_joint_drag(sandbox3d_authoring_object* object,
+    const henka_skeleton_pose* baseline);
 henka_result sandbox3d_authoring_object_preview_skin(sandbox3d_authoring_object* object,
     const henka_skeleton_pose* pose);
 /* Exact rig compatibility is mandatory for clip previews. Playback cursor
@@ -318,6 +340,14 @@ henka_result sandbox3d_authoring_object_crossfade_clip(sandbox3d_authoring_objec
 henka_result sandbox3d_authoring_object_resume_animation(sandbox3d_authoring_object* object);
 const henka_skeletal_clip* sandbox3d_authoring_object_get_clip(const sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_create_clip(sandbox3d_authoring_object* object,uint32_t duration);
+/* Explicit authored gameplay start is independent of editor clip selection.
+ * An occupied slot and current skin binding are required to enable it.
+ * Disable before discarding its configured clip or unbinding the skin. */
+henka_result sandbox3d_authoring_object_get_startup_clip(
+    const sandbox3d_authoring_object* object,bool* enabled,size_t* slot,
+    henka_skeletal_playback* mode);
+henka_result sandbox3d_authoring_object_set_startup_clip(
+    sandbox3d_authoring_object* object,bool enabled,size_t slot,henka_skeletal_playback mode);
 henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_load_clip(sandbox3d_authoring_object* object,const char* path);
 henka_result sandbox3d_authoring_object_save_clip(const sandbox3d_authoring_object* object,const char* path);
@@ -398,6 +428,13 @@ henka_result sandbox3d_authoring_object_recover_quads(
     float minimum_diagonal_ratio,
     float uv_epsilon,
     size_t* out_recovered_pairs);
+/* Borrows validated corners until the next mesh change. */
+henka_result sandbox3d_authoring_object_face_loop(
+    const sandbox3d_authoring_object* object,
+    henka_authoring_face_id face_id,
+    const henka_authoring_vertex_id** out_vertices,
+    size_t* out_count);
+
 /* Copies one active face's authoritative ordered corner loop without
  * inferring order from IDs or screen-space coordinates.  The accessor fails
  * closed when the face is missing, malformed, over the bounded capacity, or
@@ -472,6 +509,44 @@ henka_result sandbox3d_authoring_object_find_component(
     henka_ray ray,
     float maximum_distance,
     uint32_t* out_component_id);
+/* Optional camera-domain candidate eligibility applied before pointer
+ * ranking, while the ordinary raw geometric query remains unchanged. */
+typedef bool (*sandbox3d_authoring_component_accept_fn)(void* context,uint32_t component_id);
+/* Exact source face surface hit only. Viewport boundary proximity is
+ * resolved separately against authored projected edges, not world radius. */
+henka_result sandbox3d_authoring_object_find_face_surface_distance(
+    const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
+    uint32_t* out_component_id,float* out_distance,
+    sandbox3d_authoring_component_accept_fn accept,void* context);
+henka_result sandbox3d_authoring_object_find_component_distance_filtered(
+    const sandbox3d_authoring_object* object,henka_ray ray,float maximum_distance,
+    uint32_t* out_component_id,float* out_distance,
+    sandbox3d_authoring_component_accept_fn accept,void* context);
+henka_result sandbox3d_authoring_object_find_component_distance(
+    const sandbox3d_authoring_object* object, henka_ray ray,
+    float maximum_distance, uint32_t* out_component_id, float* out_distance);
+/* For a previously resolved component ray, normal Vertex/Edge selection
+ * tests unrelated source face triangles strictly before the hit. Incident
+ * faces and coplanar depth ties do not suppress proximity selection.
+ * Face mode retains its existing nearest-surface policy. */
+typedef struct sandbox3d_authoring_occlusion sandbox3d_authoring_occlusion;
+/* Gesture-local optional acceleration; NULL on a successful prepare means
+ * fall back to the reference source walk. Destroy before owner destruction. */
+henka_result sandbox3d_authoring_occlusion_prepare(const sandbox3d_authoring_object* object,
+    sandbox3d_authoring_occlusion** out);
+void sandbox3d_authoring_occlusion_destroy(sandbox3d_authoring_occlusion* prepared);
+size_t sandbox3d_authoring_occlusion_bytes(const sandbox3d_authoring_occlusion* prepared);
+/* Face queries preserve source slot/fan ordering and the original
+ * boundary fallback; scratch slot storage is allocated lazily per gesture. */
+henka_result sandbox3d_authoring_object_find_prepared_face_distance(
+    const sandbox3d_authoring_object* object,sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray,float maximum_distance,uint32_t* out_component_id,float* out_distance);
+henka_result sandbox3d_authoring_object_test_prepared_self_occlusion(
+    const sandbox3d_authoring_object* object,const sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray,uint32_t component_id,float candidate_distance,bool* out_occluded);
+henka_result sandbox3d_authoring_object_test_self_occlusion(
+    const sandbox3d_authoring_object* object, henka_ray ray,
+    uint32_t component_id, float candidate_distance, bool* out_occluded);
 henka_result sandbox3d_authoring_object_pick_component(
     sandbox3d_authoring_object* object,
     henka_ray ray,
@@ -642,6 +717,27 @@ henka_result sandbox3d_authoring_object_rotate_selected_components(
     float radians,
     sandbox3d_authoring_pivot_mode pivot_mode,
     sandbox3d_authoring_orientation_mode orientation_mode);
+/* Transform polygon winding consistently across mirrored selection and gizmos. */
+bool sandbox3d_authoring_transform_winding_normal(
+    henka_transform transform, henka_vec3 normal, henka_vec3* out_normal);
+
+/* Viewport gizmos use one explicit orthonormal world basis for drawing and
+ * transforming selected components. The returned pivot is in world space.
+ * Individual face origins display the median handle; each disconnected
+ * face is transformed about its own origin when previewed. */
+henka_result sandbox3d_authoring_object_get_component_gizmo_frame(
+    const sandbox3d_authoring_object* object,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    sandbox3d_authoring_orientation_mode orientation_mode,
+    henka_vec3* out_world_pivot,
+    henka_quat* out_world_basis);
+henka_result sandbox3d_authoring_object_preview_component_gizmo(
+    sandbox3d_authoring_object* object,
+    sandbox3d_authoring_pivot_mode pivot_mode,
+    henka_quat world_basis,
+    henka_vec3 basis_translation,
+    henka_quat basis_rotation,
+    henka_vec3 basis_scale);
 /* Applies the same validated component transform to an already-cloned
  * candidate mesh. Modeling operators use this candidate-only boundary so
  * preview and cancel never publish through the immediate mutation API. */

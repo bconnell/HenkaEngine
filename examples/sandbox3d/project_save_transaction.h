@@ -36,6 +36,10 @@ typedef struct sandbox3d_project_native_geometry
     const henka_authoring_mesh* mesh;
     /* Optional prepared metadata, borrowed for the synchronous transaction. */
     const henka_settings* metadata;
+    /* Present only for an explicitly converted ordinary OBJ asset. The
+     * coordinator verifies this borrowed prior asset against the persisted
+     * source and the replacement live render before transaction admission. */
+    const henka_mesh* imported_asset_mesh;
 } sandbox3d_project_native_geometry;
 
 /* Explicit prepare/publish lifecycle for the editor's existing reversible
@@ -44,6 +48,11 @@ typedef struct sandbox3d_project_native_geometry
  * and verifies every staged reference before the existing transaction runs.
  * Destroy the stage on every exit; published/possibly referenced files stay. */
 typedef struct sandbox3d_project_native_geometry_stage sandbox3d_project_native_geometry_stage;
+/* Only ordinary OBJ render sources may become native HAMS through this
+ * explicitly supplied committed-mesh transaction. Never sever prefab/glTF
+ * instance provenance implicitly. */
+bool sandbox3d_project_native_geometry_import_source_supported(
+    const henka_scene_document_object* object);
 henka_result sandbox3d_project_prepare_native_geometry(
     const henka_scene_document* candidate_scene,
     const char* project_root, const char* scene_relative_path,

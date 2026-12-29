@@ -1,5 +1,6 @@
 #include "script_editor.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -907,7 +908,8 @@ henka_result sandbox3d_script_editor_draw_preview(
     }
     for (line_index = 0U; line_index < visible_lines; ++line_index)
     {
-        char line_number[16];
+        /* One digit per bit is a conservative portable decimal bound. */
+        char line_number[sizeof(size_t) * CHAR_BIT + 1U];
         char line_text[SANDBOX3D_SCRIPT_EDITOR_MAX_LINE_BYTES];
         size_t line_offset;
         size_t line_length;

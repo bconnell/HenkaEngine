@@ -93,7 +93,7 @@ static bool sandbox3d_begin_rig_drag(sandbox3d_state* state)
 static henka_result sandbox3d_publish_rig_drag_pose(sandbox3d_authoring_object* object,
     uint32_t bone,bool bound,const henka_skeleton_pose* pose)
 {
-    if (bound) return sandbox3d_authoring_object_preview_skin(object,pose);
+    if (bound) return sandbox3d_authoring_object_preview_joint_drag(object,pose);
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(object);
     if (!rig || bone>=rig->count || pose->count!=rig->count) return HENKA_ERROR_INVALID_STATE;
     henka_skeleton next={0};
@@ -114,6 +114,20 @@ static bool sandbox3d_rig_same_world(henka_transform a,henka_transform b)
         a.rotation.w==b.rotation.w && a.scale.x==b.scale.x && a.scale.y==b.scale.y && a.scale.z==b.scale.z;
 }
 
+static henka_result sandbox3d_restore_joint_baseline(sandbox3d_state* state,
+    sandbox3d_authoring_object* object)
+{
+    if (!state->native_rig_drag_bound)
+        return sandbox3d_publish_rig_drag_pose(object,state->native_rig_drag_joint,false,
+            &state->native_rig_drag_baseline);
+    if (state->native_rig_drag_had_preview)
+        return sandbox3d_authoring_object_finish_joint_drag(object,&state->native_rig_drag_baseline);
+    const henka_result result=sandbox3d_authoring_object_cancel_preview(object);
+    if (result!=HENKA_SUCCESS)
+        (void)sandbox3d_authoring_object_finish_joint_drag(object,NULL);
+    return result;
+}
+
 static henka_result sandbox3d_apply_rig_drag(sandbox3d_state* state,henka_transform target)
 {
     henka_transform world={0};
@@ -124,6 +138,14 @@ static henka_result sandbox3d_apply_rig_drag(sandbox3d_state* state,henka_transf
         (henka_gizmo_mode)state->gizmo.mode!=state->gizmo.drag.active_mode ||
         !sandbox3d_rig_world_frame(state,&world) || !sandbox3d_rig_same_world(world,state->native_rig_drag_world))
         return HENKA_ERROR_INVALID_STATE;
+    if (sandbox3d_rig_same_world(target,state->gizmo.drag.drag_start_transform))
+    {
+        if (!state->native_rig_drag_published) return HENKA_SUCCESS;
+        const henka_result restored=sandbox3d_restore_joint_baseline(state,state->authoring_object);
+        state->native_rig_drag_published=false;
+        if (restored==HENKA_SUCCESS) sandbox3d_rig_load_form(state,state->authoring_object);
+        return restored;
+    }
     const henka_skeleton* rig=sandbox3d_authoring_object_get_rig(state->authoring_object);
     const henka_quat q=henka_quat_normalize(world.rotation),inverse={-q.x,-q.y,-q.z,q.w};
     henka_vec3 position;
@@ -161,19 +183,16 @@ static void sandbox3d_finish_rig_drag(sandbox3d_state* state,bool cancel)
 {
     if (!state->native_rig_drag_active) return;
     state->native_rig_drag_active=false;
-    if (cancel && state->native_rig_drag_published && state->native_rig_drag_scene==state->scene)
+    if ((cancel || state->native_rig_drag_bound) && state->native_rig_drag_published && state->native_rig_drag_scene==state->scene)
     {
         sandbox3d_authoring_object* object=sandbox3d_find_authoring_object(state,state->gizmo.drag.target_entity);
         if (object && sandbox3d_authoring_object_get_geometry_revision(object)==state->native_rig_drag_revision)
         {
-            henka_result r;
-            if (state->native_rig_drag_bound && !state->native_rig_drag_had_preview)
-                r=sandbox3d_authoring_object_cancel_preview(object);
-            else r=sandbox3d_publish_rig_drag_pose(object,state->native_rig_drag_joint,
-                state->native_rig_drag_bound,&state->native_rig_drag_baseline);
+            const henka_result r=cancel ? sandbox3d_restore_joint_baseline(state,object)
+                : sandbox3d_authoring_object_finish_joint_drag(object,NULL);
             if (r==HENKA_SUCCESS && object==state->authoring_object) sandbox3d_rig_load_form(state,object);
             if (r!=HENKA_SUCCESS)
-                HENKA_LOG_ERROR("Joint drag cancellation could not restore baseline (%s). Last valid state retained.",
+                HENKA_LOG_ERROR("Joint drag could not finish (%s). Last valid state retained.",
                     henka_result_to_string(r));
         }
     }

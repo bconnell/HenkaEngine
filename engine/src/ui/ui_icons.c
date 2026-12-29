@@ -273,11 +273,7 @@ bool henka_ui_tool_button(
     if (henka_ui_rect_contains(bounds, mouse_position) &&
         desc->tooltip[0] != '\0')
     {
-        (void)henka_ui_overlay_hint(
-            context,
-            (henka_ui_rect){bounds.x, bounds.y + bounds.height + 4.0f, bounds.width, 28.0f},
-            desc->tooltip,
-            "");
+        henka_ui_queue_hover_tooltip(context, bounds, desc->tooltip);
     }
     return clicked;
 }

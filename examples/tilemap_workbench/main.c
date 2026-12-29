@@ -335,8 +335,8 @@ static void controls(henka_engine* engine,tile_tool* s)
 {
     henka_result r=HENKA_SUCCESS;
     bool navigation_changed=false;
-    const bool ctrl=henka_input_is_key_down(engine,HENKA_KEY_LEFT_CTRL);
-    const bool shift=henka_input_is_key_down(engine,HENKA_KEY_LEFT_SHIFT);
+    const bool ctrl=henka_input_is_ctrl_down(engine);
+    const bool shift=henka_input_is_shift_down(engine);
     if (henka_input_was_key_pressed(engine,HENKA_KEY_BACKSPACE) && s->rectangle_pending)
         s->rectangle_pending=false;
     else if (henka_input_was_key_pressed(engine,HENKA_KEY_F1) && s->tileset)

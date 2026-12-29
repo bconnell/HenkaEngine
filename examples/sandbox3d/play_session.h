@@ -5,13 +5,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "door_state_binding.h"
 #include "scene_document_bridge.h"
 
+#include <henka/dialogue.h>
+#include <henka/scene_behavior_runtime.h>
 #include <henka/math.h>
 #include <henka/assets.h>
 #include <henka/audio.h>
 #include <henka/script.h>
 #include <henka/script_source.h>
+
+#define SANDBOX3D_PLAY_TICKS_PER_SECOND 60U
 
 typedef struct sandbox3d_play_session sandbox3d_play_session;
 typedef bool (*sandbox3d_play_input_query)(
@@ -86,6 +91,12 @@ henka_result sandbox3d_play_session_create_with_project_root(
 henka_result sandbox3d_play_session_set_script_state_store(
     sandbox3d_play_session* session,
     henka_script_state_store* store);
+henka_result sandbox3d_play_session_set_project_state(sandbox3d_play_session* session,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
+/* Borrowed validated native-owned project Boolean declarations. */
+henka_result sandbox3d_play_session_set_door_states(sandbox3d_play_session* session,
+    const sandbox3d_door_state_binding* bindings,size_t count);
+
 /* The audio system is borrowed and must outlive the session. Play instantiates
  * persisted emitters only when this system is configured; enabled authored
  * Audio therefore fails closed instead of being silently omitted. */
@@ -105,6 +116,19 @@ henka_result sandbox3d_play_session_set_input_context(
     sandbox3d_play_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* Explicit opt-in: one authored root controller receives camera-relative input.
+ * ID zero retains historical free-fly/world-relative behavior. */
+henka_result sandbox3d_play_session_set_player_controller(
+    sandbox3d_play_session* session, henka_scene_document_id id, float eye_height);
+/* Unbound returns ID zero and preserves the caller eye (legacy camera).
+ * Failure also preserves the eye and clears the returned ID. */
+henka_result sandbox3d_play_session_get_player_eye(
+    const sandbox3d_play_session* session, henka_scene_document_id* out_id,
+    henka_vec3* out_eye);
+/* Read-only spawn gate on an already started, isolated candidate world.
+ * Reject a solid initial penetration and unsupported collision queries. */
+henka_result sandbox3d_play_session_validate_player_spawn(
+    const sandbox3d_play_session* session,henka_scene_document_id expected);
 /* One targeted game interaction. Camera-only observers explicitly use an
  * invalid actor ID (zero), never an invented player entity. When an actor is
  * supplied, eligibility uses that actor's live world position and excludes
@@ -118,11 +142,28 @@ typedef struct sandbox3d_play_interaction_target
 henka_result sandbox3d_play_session_query_interaction(
     const sandbox3d_play_session* session, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+/* For visibility-only polling: AVAILABLE or UNAVAILABLE, never a reason
+ * code. The exact action path continues to return every native reason. */
+henka_result sandbox3d_play_session_query_available_interaction(
+    const sandbox3d_play_session* session,henka_ray ray,
+    henka_scene_document_id actor_id,sandbox3d_play_interaction_target* out_target);
 /* Dispatch one explicit press command to only the resolved Play target.
  * No eligible target is a successful no-op. No dispatch outside Running. */
 henka_result sandbox3d_play_session_interact(
     sandbox3d_play_session* session, henka_ray ray,
     henka_scene_document_id actor_id, sandbox3d_play_interaction_target* out_target);
+/* Commit one exact native dialogue consequence in the isolated Play State.
+ * A claimed callback failure faults Play; a stale/forged claim never runs. */
+henka_result sandbox3d_play_session_dispatch_dialogue(
+    sandbox3d_play_session* session,henka_scene_document_id target_id,
+    henka_scene_document_id actor_id,const henka_dialogue* dialogue,
+    const henka_dialogue_event* event,uint64_t* delivered_revision);
+
+henka_result sandbox3d_play_session_try_automatic_dialogue(
+    sandbox3d_play_session* session,henka_scene_document_id target_id,
+    henka_scene_document_id actor_id,henka_dialogue* dialogue,uint64_t* delivered_revision,
+    const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event);
+
 /* Installs or replaces one bounded runtime controller override while stopped.
  * The document ID must resolve to a live bridge binding. When no override is
  * installed, Play consumes the value-owned controller configuration authored
@@ -150,6 +191,10 @@ sandbox3d_play_session_state sandbox3d_play_session_get_state(
     const sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_get_last_error(
     const sandbox3d_play_session* session);
+/* Exact document identity of a collider rejected while starting Play.
+ * Zero for no collider failure; cleared at the next stopped-state start. */
+henka_scene_document_id sandbox3d_play_session_get_last_collider_failure_document_id(
+    const sandbox3d_play_session* session);
 /* Returns the borrowed Play-only Script Host. It is valid until the session
  * stops and must not be destroyed, retained, or reconfigured by the caller. */
 henka_script_host* sandbox3d_play_session_get_script_host(
@@ -157,6 +202,9 @@ henka_script_host* sandbox3d_play_session_get_script_host(
 henka_result sandbox3d_play_session_start(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_pause(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_resume(sandbox3d_play_session* session);
+/* Coordinator failure after or before a fixed tick leaves Play paused in
+ * error; the caller can stop and restore the untouched authored world. */
+void sandbox3d_play_session_pause_for_failure(sandbox3d_play_session* session,henka_result failure);
 henka_result sandbox3d_play_session_tick(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_step_fixed(sandbox3d_play_session* session);
 /* Reloads one persisted behavior while Play is running or paused. Candidate

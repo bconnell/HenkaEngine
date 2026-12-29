@@ -1,13 +1,76 @@
 #include "test_suite.h"
 
+#include <float.h>
 #include <string.h>
 
 #include <henka/action.h>
 #include <henka/core.h>
 #include <henka/gizmo.h>
 
+static void henka_test_gizmo_snap_range(void)
+{
+    float snapped=17.0f;
+    const float step=FLT_MAX*0.6f;
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(FLT_MAX,step,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_rotate(-FLT_MAX,step,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_scale(FLT_MAX,step,0.01f,&snapped)==HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(snapped==17.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(FLT_MAX,FLT_MIN,&snapped)==HENKA_SUCCESS && snapped==FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_rotate(-FLT_MAX,FLT_MIN,&snapped)==HENKA_SUCCESS && snapped==-FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_scale(FLT_MAX,FLT_MIN,0.01f,&snapped)==HENKA_SUCCESS && snapped==FLT_MAX);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(8388609.0f,1.0f,&snapped)==HENKA_SUCCESS && snapped==8388609.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(-1.5f,1.0f,&snapped)==HENKA_SUCCESS && snapped==-1.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_snap_move(0.25f,0.1f,&snapped)==HENKA_SUCCESS && snapped==0.3f);
+}
+
+static void henka_test_gizmo_perpendicular_drag(henka_gizmo_mode mode, henka_gizmo_axis axis)
+{
+    henka_gizmo_drag_state drag={0};
+    drag.dragging=true;
+    drag.active_mode=mode;
+    drag.active_axis=axis;
+    drag.drag_start_transform=henka_transform_identity();
+    drag.drag_start_transform.position=(henka_vec3){0.13f,-0.37f,1.52f};
+    drag.drag_start_transform.scale=(henka_vec3){-0.003f,0.117f,1.27f};
+    drag.drag_start_mouse_local=(henka_vec2){50,10};
+    drag.drag_center_screen=(henka_vec2){10,10};
+    drag.drag_axis_screen_direction=(henka_vec2){1,0};
+    drag.drag_axis_screen_length=40;
+    drag.drag_start_projection=40;
+    drag.gizmo_size=1;
+    henka_gizmo_snap_settings snap={0};
+    snap.enabled=true;
+    snap.move_snap_increment=0.25f;
+    snap.scale_snap_increment=0.3f;
+    snap.minimum_scale=0.01f;
+    henka_transform result;
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag,(henka_vec2){50,34},&snap,&result)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.position.x==0.13f && result.position.y==-0.37f && result.position.z==1.52f);
+    HENKA_TEST_ASSERT(result.scale.x==-0.003f && result.scale.y==0.117f && result.scale.z==1.27f);
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag,(henka_vec2){70,34},&snap,&result)==HENKA_SUCCESS);
+    if (mode==HENKA_GIZMO_MODE_MOVE)
+    {
+        HENKA_TEST_ASSERT(result.position.x!=0.13f || result.position.y!=-0.37f || result.position.z!=1.52f);
+    }
+    else
+    {
+        HENKA_TEST_ASSERT(result.scale.x<0 && (result.scale.x!=-0.003f ||
+            result.scale.y!=0.117f || result.scale.z!=1.27f));
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_snap_range();
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_X);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Y);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Z);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_X);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_Y);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_Z);
+    henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_SCALE,HENKA_GIZMO_AXIS_UNIFORM);
     henka_action_context* actions;
     henka_action_request request;
     henka_action_result action_result;
@@ -34,6 +97,29 @@ void henka_test_gizmo(void)
     henka_vec2 screen_point;
     henka_viewport viewport;
 
+    {
+        /* A filled move box should beat a differently colored shaft passing
+         * underneath it, even if the shaft's mathematical distance is zero. */
+        henka_gizmo_model overlapping={0};
+        overlapping.valid=true;
+        overlapping.mode=HENKA_GIZMO_MODE_MOVE;
+        overlapping.handle_count=2U;
+        overlapping.mouse_local=(henka_vec2){15,8};
+        overlapping.handles[0].visible=true;
+        overlapping.handles[0].type=HENKA_GIZMO_HANDLE_MOVE_AXIS;
+        overlapping.handles[0].axis=HENKA_GIZMO_AXIS_Y;
+        overlapping.handles[0].screen_start=(henka_vec2){0,8};
+        overlapping.handles[0].screen_end=(henka_vec2){30,8};
+        overlapping.handles[0].hit_tolerance=10;
+        overlapping.handles[1].visible=true;
+        overlapping.handles[1].type=HENKA_GIZMO_HANDLE_MOVE_BOX;
+        overlapping.handles[1].axis=HENKA_GIZMO_AXIS_X;
+        overlapping.handles[1].screen_center=(henka_vec2){14,14};
+        overlapping.handles[1].screen_half_extents=(henka_vec2){6,6};
+        overlapping.handles[1].hit_tolerance=4;
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&overlapping,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.axis==HENKA_GIZMO_AXIS_X && hit.type==HENKA_GIZMO_HANDLE_MOVE_BOX);
+    }
     HENKA_TEST_ASSERT(henka_gizmo_get_axis_direction(HENKA_GIZMO_AXIS_X, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(henka_gizmo_snap_move(1.14f, 0.25f, &snapped) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(snapped, 1.25f, 0.0001f);
@@ -282,6 +368,25 @@ void henka_test_gizmo(void)
     HENKA_TEST_ASSERT(overlay.primitives[overlay_index].type == HENKA_GIZMO_OVERLAY_PRIMITIVE_RECT);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[overlay_index].center.x, model.handles[1].screen_center.x, 0.001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[overlay_index].half_extents.y, model.handles[1].screen_half_extents.y, 0.001f);
+    {
+        /* When the shaft is hidden by chrome, the visible end box must still
+         * carry a valid drag projection and move its entity. */
+        henka_gizmo_model box_only=model;
+        henka_gizmo_handle_hit box_hit;
+        henka_gizmo_drag_state box_drag;
+        box_only.handles[0]=model.handles[1];
+        box_only.handle_count=1U;
+        box_only.mouse_local=box_only.handles[0].screen_center;
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&box_only,&box_hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(box_hit.hit && box_hit.type==HENKA_GIZMO_HANDLE_MOVE_BOX);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&box_only,&box_hit,&box_drag)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(box_drag.drag_axis_screen_length>1.0f);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&box_drag,(henka_vec2){
+            box_drag.drag_start_mouse_local.x+box_drag.drag_axis_screen_direction.x*25.0f,
+            box_drag.drag_start_mouse_local.y+box_drag.drag_axis_screen_direction.y*25.0f},
+            NULL,&transformed)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(transformed.position.x!=transform.position.x);
+    }
     HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(drag.target_entity == cube);
     HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
@@ -341,6 +446,36 @@ void henka_test_gizmo(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[0].center.x, model.handles[handle_index].screen_center.x, 0.001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(overlay.primitives[0].half_extents.y, model.handles[handle_index].screen_half_extents.y, 0.001f);
     HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+    /* Clicking the exact center and releasing cannot shrink the selected
+     * geometry; moving a snapped uniform handle preserves all proportions. */
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+        &drag, drag.drag_start_mouse_local, &snap, &transformed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, transform.scale.x, 0.001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, transform.scale.y, 0.001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, transform.scale.z, 0.001f);
+    {
+        const henka_vec2 center = model.mouse_local;
+        henka_gizmo_model nonuniform_model = model;
+        henka_gizmo_drag_state nonuniform_drag;
+        nonuniform_model.target_transform.scale = (henka_vec3){2.0f, 3.0f, -4.0f};
+        nonuniform_model.mouse_local = (henka_vec2){center.x + 2.0f, center.y};
+        HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&nonuniform_model, &hit) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(hit.hit && hit.type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM);
+        HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&nonuniform_model, &hit, &nonuniform_drag) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+            &nonuniform_drag, nonuniform_drag.drag_start_mouse_local, &snap, &transformed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, 2.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, 3.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, -4.0f, 0.001f);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&nonuniform_drag,
+            (henka_vec2){nonuniform_drag.drag_start_mouse_local.x + 14.0f,
+                         nonuniform_drag.drag_start_mouse_local.y},
+            &snap, &transformed) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.x, 4.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.y, 6.0f, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(transformed.scale.z, -8.0f, 0.001f);
+    }
+
     HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
         &drag,
         (henka_vec2){

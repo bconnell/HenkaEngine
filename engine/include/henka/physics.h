@@ -318,6 +318,8 @@ typedef struct henka_physics_editor_box_checkpoint
     henka_transform transform;
     henka_bounds bounds;
 } henka_physics_editor_box_checkpoint;
+/* Editor proxy only. Preserve exact geometry bounds and user colliders. */
+henka_vec3 henka_physics_editor_box_extents(henka_bounds bounds);
 henka_result henka_physics_world_validate_editor_box_checkpoints(
     const henka_physics_world* world,const henka_scene* linked_scene,const henka_scene* prepared_scene,
     const henka_physics_editor_box_checkpoint* entries,size_t count);
@@ -398,6 +400,23 @@ henka_result henka_physics_world_sweep_body(const henka_physics_world* world,
 henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* world,
     henka_physics_body_id body,henka_physics_body_id obstacle,henka_vec3 displacement,
     henka_vec3 angular_displacement,bool include_triggers,henka_physics_sweep_hit* out_hit);
+/* Try an exact rigid rotation around a fixed world-space point, with the
+ * body center following the circular arc, not its endpoint chord. Supported
+ * source: stationary, solid, kinematic oriented box with zero world-space
+ * collider offset and no incident joint. Reciprocal filters and the existing
+ * angular interval/surface budgets apply to every frozen solid obstacle.
+ * A conservative hit returns SUCCESS with out_blocker.hit=true and no
+ * mutation. A clear arc commits the linked scene/body transform together;
+ * any error preserves both and out_blocker. Zero angular motion is a no-op.
+ * Nonblocking triggers are not swept by this explicit pose operation. */
+/* Read-only certification under the same restrictions. A clear result
+ * leaves both pose and scene unchanged; failure leaves output unchanged. */
+henka_result henka_physics_body_sweep_rotate_about_point(const henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
+    henka_physics_sweep_hit* out_blocker);
+henka_result henka_physics_body_try_rotate_about_point(henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
+    henka_physics_sweep_hit* out_blocker);
 henka_result henka_physics_world_reset(henka_physics_world* world);
 /* Diagnostics describe the last committed fixed tick, not a failed
  * candidate. The advanced final solver uses bounded local rows. */

@@ -204,6 +204,15 @@ if ($null -eq $scaleFacePickPatternFunction) {
 }
 . ([ScriptBlock]::Create($scaleEventFunction.Extent.Text))
 . ([ScriptBlock]::Create($scaleFacePickPatternFunction.Extent.Text))
+foreach ($componentFunctionName in @('Get-PackagedComponentScaleState','Assert-PackagedComponentScaleState')) {
+    $componentFunction=$scaleGizmoAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq $componentFunctionName
+    },$true)
+    if ($null -eq $componentFunction) { throw "Missing component Scale evidence contract: $componentFunctionName" }
+    . ([ScriptBlock]::Create($componentFunction.Extent.Text))
+}
 . $sceneObjectsHelperPath
 
 $temporaryRoot = New-HenkaTemporaryDirectory `
@@ -260,6 +269,41 @@ try {
         throw "The Scale gizmo checker accepted identity telemetry for an unselected or absent target entity."
     }
     Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
+
+    # Component-scale receipts prove actual committed versus displayed
+    # geometry, not a requested transform or an object-scale success.
+    $componentLog=Join-Path $temporaryRoot 'scale-component-geometry.log'
+    $ownerBits='1'*80
+    $initial='HENKA_AUTOMATION_DIAGNOSTIC component_scale_state status=started entity=7 axis=X active=1 selected=1 revision=2 source=1111111111111111 display=1111111111111111 owner='+$ownerBits+' extent=1,1,0'
+    $previewRecord=$initial.Replace('status=started','status=preview').Replace('display=1111111111111111','display=2222222222222222').Replace('extent=1,1,0','extent=1.5,1,0')
+    $commitRecord=$previewRecord.Replace('status=preview','status=committed').Replace('revision=2','revision=3').Replace('source=1111111111111111','source=2222222222222222')
+    $unchangedRecord=$initial.Replace('status=started','status=unchanged').Replace('axis=X','axis=Uniform')
+    [IO.File]::WriteAllText($componentLog,(@($initial,$previewRecord,$commitRecord,$unchangedRecord) -join [Environment]::NewLine)+[Environment]::NewLine,$encoding)
+    $before=Get-PackagedComponentScaleState -StdoutPath $componentLog -EntityId 7 -Status started -Axis X -StartingOffset 0
+    $preview=Get-PackagedComponentScaleState -StdoutPath $componentLog -EntityId 7 -Status preview -Axis X -StartingOffset 0
+    $commit=Get-PackagedComponentScaleState -StdoutPath $componentLog -EntityId 7 -Status committed -Axis X -StartingOffset 0
+    $unchanged=Get-PackagedComponentScaleState -StdoutPath $componentLog -EntityId 7 -Status unchanged -Axis Uniform -StartingOffset 0
+    Assert-PackagedComponentScaleState -Before $before -After $preview -FaceId 1 -Axis X -Stage preview
+    Assert-PackagedComponentScaleState -Before $before -After $commit -FaceId 1 -Axis X -Stage committed
+    Assert-PackagedComponentScaleState -Before $before -After $unchanged -FaceId 1 -Axis Uniform -Stage unchanged
+    foreach ($case in @(
+        @{Property='Owner';Value=('2'*80);Stage='preview';Record=$preview},
+        @{Property='Active';Value=2;Stage='preview';Record=$preview},
+        @{Property='ExtentY';Value=2.0;Stage='preview';Record=$preview},
+        @{Property='Revision';Value=3;Stage='preview';Record=$preview},
+        @{Property='Display';Value=$before.Source;Stage='preview';Record=$preview},
+        @{Property='Revision';Value=4;Stage='committed';Record=$commit},
+        @{Property='Source';Value=$before.Source;Stage='committed';Record=$commit},
+        @{Property='Revision';Value=3;Stage='unchanged';Record=$unchanged})) {
+        $copy=$case.Record.PSObject.Copy()
+        $copy.($case.Property)=$case.Value
+        $axis=if ($case.Stage -eq 'unchanged') {'Uniform'} else {'X'}
+        $rejected=$false
+        try { Assert-PackagedComponentScaleState -Before $before -After $copy -FaceId 1 -Axis $axis -Stage $case.Stage }
+        catch { $rejected=$true }
+        if (-not $rejected) { throw "Component Scale accepted invalid $($case.Property) at $($case.Stage)." }
+    }
+    Write-Output '[pass] Component Scale receipt parser and zero-motion/preview/commit state contracts rejected wrong owner, selection, axis, revision and actual geometry'
 
     $scaleFaceIdDefinitionPattern = '(?m)^\s*\$scaleGizmoFaceId\s*=\s*\[uint32\]1\s*$'
     $startupFaceRoutePattern = '(?s)\$diagnosticFaceId\s*=\s*if\s*\(\$ProductStartupPrimitiveOnly\)\s*\{\s*\$scaleGizmoFaceId\s*\}\s*else\s*\{\s*\$nativeFaceMoveCollapseTargetId\s*\}'
@@ -474,6 +518,16 @@ try {
         throw "A pager record without the product-owned previous-button geometry was accepted as complete."
     }
     Write-Output "[pass] Incomplete pager telemetry cannot authorize a synthetic page click"
+
+    $overlappingPagerPath = Join-Path $temporaryRoot "scene-objects-pager-overlapping.log"
+    [System.IO.File]::WriteAllText(
+        $overlappingPagerPath,
+        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=49 can_previous=0 can_next=1 previous_rect=26.0,314.0,74.0,24.0 next_rect=62.0,314.0,74.0,24.0.`r`n",
+        $encoding)
+    if ($null -ne (Get-HenkaSceneObjectsPagerReport -Path $overlappingPagerPath)) {
+        throw "Overlapping Scene Objects pager hit targets were accepted."
+    }
+    Write-Output "[pass] Overlapping pager hit targets cannot authorize a synthetic page click"
 
     $controlReportPath = Join-Path $temporaryRoot "scene-objects-control-geometry.log"
     $controlRecords = @(

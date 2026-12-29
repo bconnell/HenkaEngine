@@ -156,6 +156,9 @@ henka_ui_theme henka_ui_get_theme(
 void henka_ui_destroy(henka_ui_context* context);
 henka_result henka_ui_begin_frame(henka_ui_context* context, const henka_ui_frame_desc* frame_desc);
 henka_result henka_ui_end_frame(henka_ui_context* context);
+/* Changes panel visibility and invalidates the retained presentation until
+ * a new UI frame. Explicit overlay commands in a newly built hidden frame
+ * remain renderable. Calling with the current visibility is idempotent. */
 void henka_ui_set_visible(henka_ui_context* context, bool visible);
 bool henka_ui_is_visible(const henka_ui_context* context);
 bool henka_ui_get_wants_mouse(const henka_ui_context* context);
@@ -188,6 +191,13 @@ henka_result henka_ui_custom_interaction(
     henka_ui_interaction_state* out_state);
 unsigned int henka_ui_get_consumed_navigation_mask(
     const henka_ui_context* context);
+/* Reset retained keyboard focus when entering a distinct interaction scope.
+ * A modal can opt into wrapping its current frame's navigation inventory. */
+void henka_ui_reset_navigation_focus(henka_ui_context* context);
+void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap);
+/* Restrict keyboard enrollment/activation while drawing other regions.
+ * Pointer rendering and activation continue. Enabled by default each frame. */
+void henka_ui_set_navigation_enrollment(henka_ui_context* context, bool enabled);
 size_t henka_ui_get_draw_rect_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_line_count(const henka_ui_context* context);
 size_t henka_ui_get_draw_triangle_count(const henka_ui_context* context);
@@ -202,6 +212,17 @@ henka_result henka_ui_measure_text_for_context(
     float scale,
     int* out_width,
     int* out_height);
+/* Measured UTF-8 wrapping, shared by editor and game interfaces. Explicit
+ * newlines are preserved; ordinary whitespace separates words. The same
+ * renderer text limit applies to both input and complete wrapped output.
+ * On failure out_line_count is zero and out_text must not be consumed. */
+henka_result henka_ui_wrap_text(
+    const henka_ui_context* context,
+    const char* text,
+    float maximum_width,
+    char* out_text,
+    size_t out_capacity,
+    size_t* out_line_count);
 /* Return the exact logical x position of a UTF-8 byte boundary in a single
  * line, including kerning before the glyph at that boundary. This is the
  * shared position authority for caret, hit testing, and segmented drawing. */
@@ -266,9 +287,24 @@ henka_result henka_ui_value_row_colored(
     henka_ui_semantic_color label_color,
     henka_ui_semantic_color value_color);
 henka_result henka_ui_overlay_hint(henka_ui_context* context, henka_ui_rect bounds, const char* primary_text, const char* secondary_text);
+/* Measured read-only value overlay: every supplied label and value fits at
+ * the existing font scale, or the entire overlay is rolled back without
+ * disturbing earlier draw commands. Never enrolls an input control. */
+typedef struct henka_ui_overlay_value
+{
+    const char* label;
+    const char* value;
+} henka_ui_overlay_value;
+henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
+    const henka_ui_overlay_value* values,size_t count);
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
+/* Same pointer and drawing contract as a button, with explicit enrollment
+ * in the current keyboard navigation inventory. Enter activates only focus. */
+bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_selectable(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label, bool selected);
+/* Same selection and pointer contract, plus opt-in keyboard enrollment. */
+bool henka_ui_navigation_selectable(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label, bool selected);
 /* Logical horizontal text inset consumed inside henka_ui_tab bounds.
  * Layout callers reserve this inset on both sides of measured text. */
 #define HENKA_UI_TAB_TEXT_HORIZONTAL_PADDING 10.0f

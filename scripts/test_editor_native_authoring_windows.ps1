@@ -690,8 +690,36 @@ try {
         ((Convert-HenkaAutomationNumber $groundRow.Groups['width'].Value) * 0.5)
     $groundClickY = (Convert-HenkaAutomationNumber $groundRow.Groups['y'].Value) +
         ((Convert-HenkaAutomationNumber $groundRow.Groups['height'].Value) * 0.5)
-    Send-HenkaAutomationClickAt -EventPath $automationInputPath -X $groundClickX -Y $groundClickY
+    # Exercise the actual existing hierarchy through keyboard focus, not
+    # a coordinate click or a synthetic canonical select call.
+    $workspaceGeometry = Get-LastLogRegexMatch -Path $stdoutPath -Pattern 'Workspace UI geometry: .*?controls=(?<cx>[-0-9.]+),(?<cy>[-0-9.]+),(?<cw>[-0-9.]+),(?<ch>[-0-9.]+)'
+    $hierarchyLayout = Get-LastLogRegexMatch -Path $stdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready .*?first_visible=(?<first>\d+) visible_count=(?<count>\d+) hierarchy_rows=\d+ ground_index_valid=1 ground_index=(?<ground>\d+)'
+    if ($null -eq $workspaceGeometry -or $null -eq $hierarchyLayout) {
+        throw 'Keyboard hierarchy regression lacked authoritative panel and page geometry.'
+    }
+    $groundOffset = [int]$hierarchyLayout.Groups['ground'].Value - [int]$hierarchyLayout.Groups['first'].Value
+    if ($groundOffset -lt 0 -or $groundOffset -ge [int]$hierarchyLayout.Groups['count'].Value) {
+        throw 'The product Ground row was not in the currently reachable hierarchy page.'
+    }
+    $keyboardSelectionOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
+    if ((Convert-HenkaAutomationNumber $workspaceGeometry.Groups['cw'].Value) -gt 0.0 -and
+        (Convert-HenkaAutomationNumber $workspaceGeometry.Groups['ch'].Value) -gt 0.0) {
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
+    }
+    for ($index = 0; $index -le $groundOffset; ++$index) {
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Down
+    }
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Enter
     $groundEntity = $groundRow.Groups['entity'].Value
+    $keyboardSelectionPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=' +
+        [Regex]::Escape($groundEntity) + ' name=Ground hidden=[01] selected_entity=' +
+        [Regex]::Escape($groundEntity) + ' selected=1\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $keyboardSelectionPattern -StartingOffset $keyboardSelectionOffset -TimeoutMilliseconds 10000)) {
+        throw 'Keyboard hierarchy navigation did not dispatch selection to the canonical Ground row.'
+    }
+    # Leave the hierarchy focus scope before the following detail workflows.
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
     $selectedGroundPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=' +
         [Regex]::Escape($groundEntity) + ' name=Ground .*? selected=1 '
     if (-not (Wait-FileContains -Path $stdoutPath -Pattern $selectedGroundPattern -TimeoutMilliseconds 10000)) {
@@ -1264,11 +1292,24 @@ try {
         throw "A Reload Scene confirmation control reported invalid or outside-content hit geometry."
     }
     $reloadCancelOffset = Get-FileLengthSafe -Path $stdoutPath
-    Send-HenkaAutomationClickAt `
-        -EventPath $automationInputPath `
-        -X ($cancelX + ($cancelWidth * 0.5)) `
-        -Y ($cancelY + ($cancelHeight * 0.5))
     $cancelledDecisionPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_transition_decision\b.*\.$'
+    # No destructive default. Prove that Enter was actually consumed by the
+    # packaged event transport before testing the absence of a decision.
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Enter
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC input record=\d+ type=key-up' -StartingOffset $reloadCancelOffset -TimeoutMilliseconds 5000)) {
+        throw 'The unarmed Enter negative control did not reach the packaged dialog.'
+    }
+    if (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $cancelledDecisionPattern -StartingOffset $reloadCancelOffset -TimeoutMilliseconds 300) {
+        throw 'Unarmed Enter activated a destructive or stale dirty-scene choice.'
+    }
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine 'key right_shift down'
+    try {
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
+    }
+    finally {
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine 'key right_shift up'
+    }
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Enter
     if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $cancelledDecisionPattern -StartingOffset $reloadCancelOffset -TimeoutMilliseconds 10000)) {
         throw "Cancel did not report a scene-transition decision for the live document."
     }
@@ -1345,10 +1386,17 @@ try {
     $confirmY = Convert-HenkaAutomationNumber $confirmationControls.Groups['discard_y'].Value
     $confirmWidth = Convert-HenkaAutomationNumber $confirmationControls.Groups['discard_width'].Value
     $confirmHeight = Convert-HenkaAutomationNumber $confirmationControls.Groups['discard_height'].Value
-    Send-HenkaAutomationClickAt `
-        -EventPath $automationInputPath `
-        -X ($confirmX + ($confirmWidth * 0.5)) `
-        -Y ($confirmY + ($confirmHeight * 0.5))
+    $reopenOffset = Get-FileLengthSafe -Path $stdoutPath
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Enter
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern 'HENKA_AUTOMATION_DIAGNOSTIC input record=\d+ type=key-up' -StartingOffset $reopenOffset -TimeoutMilliseconds 5000)) {
+        throw 'The reopened dirty-scene dialog did not receive the unarmed Enter.'
+    }
+    if (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $cancelledDecisionPattern -StartingOffset $reopenOffset -TimeoutMilliseconds 300) {
+        throw 'Reopening the dirty-scene dialog retained a previous keyboard decision.'
+    }
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Tab
+    Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName Enter
     $reloadAttemptPattern = 'HENKA_AUTOMATION_DIAGNOSTIC scene_document_persistence action=reload_attempt result=(?<result>-?\d+)\.'
     if (-not (Wait-FileContains -Path $stdoutPath -Pattern $reloadAttemptPattern -TimeoutMilliseconds 10000)) {
         $capturedProcess.Process.Refresh()

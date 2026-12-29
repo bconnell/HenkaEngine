@@ -46,7 +46,9 @@ typedef enum henka_script_api_value_type
     HENKA_SCRIPT_API_VALUE_ACTION_ID,
     HENKA_SCRIPT_API_VALUE_EVENT_ID,
     HENKA_SCRIPT_API_VALUE_STATE_KEY,
-    HENKA_SCRIPT_API_VALUE_RESULT
+    HENKA_SCRIPT_API_VALUE_RESULT,
+    /* Lifecycle-only immutable dialogue record, not a host API argument. */
+    HENKA_SCRIPT_API_VALUE_DIALOGUE_EVENT
 } henka_script_api_value_type;
 
 typedef struct henka_script_api_value
@@ -105,7 +107,11 @@ typedef enum henka_script_api_id
     HENKA_SCRIPT_API_AUDIO_SET_LOOPING = UINT32_C(0x0809),
     HENKA_SCRIPT_API_AUDIO_SET_SPATIAL = UINT32_C(0x080A),
     HENKA_SCRIPT_API_AUDIO_SET_BUS = UINT32_C(0x080B),
-    HENKA_SCRIPT_API_AUDIO_SEEK = UINT32_C(0x080C)
+    HENKA_SCRIPT_API_AUDIO_SEEK = UINT32_C(0x080C),
+    HENKA_SCRIPT_API_PROJECT_STATE_GET_I32 = UINT32_C(0x0901),
+    HENKA_SCRIPT_API_PROJECT_STATE_SET_I32 = UINT32_C(0x0902),
+    HENKA_SCRIPT_API_PROJECT_STATE_GET_BOOL = UINT32_C(0x0903),
+    HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL = UINT32_C(0x0904)
 } henka_script_api_id;
 
 /* Interaction.Try returns HENKA_SCRIPT_API_VALUE_RESULT for ABI consistency.
@@ -158,6 +164,30 @@ henka_result henka_script_host_get_binding(
     const henka_script_api_function** out_function);
 
 size_t henka_script_host_get_binding_count(const henka_script_host* host);
+
+/* Authored per-behavior typed projection into a separately owned project State.
+ * The requester key is local to the grant; no script can supply a project identity.
+ * The host copies the validated grant list and borrows the live store. */
+typedef struct henka_script_project_state_grant
+{
+    henka_script_state_identity requester, project;
+    uint32_t requester_key, project_key;
+    henka_script_state_value_type type;
+    bool write;
+} henka_script_project_state_grant;
+henka_result henka_script_project_state_validate_grants(
+    const henka_script_project_state_grant* grants,size_t count);
+/* Trusted native declaration readers; scripts still use their existing
+ * execution context and permission phase. Missing Boolean values are read
+ * as absent, never a fabricated stored value. Present mismatched types fail. */
+const henka_script_project_state_grant* henka_script_project_state_find_grant(
+    const henka_script_project_state_grant* grants,size_t count,
+    henka_script_state_identity requester,uint32_t requester_key);
+henka_result henka_script_project_state_read_grant(const henka_script_state_store* store,
+    const henka_script_project_state_grant* grant,henka_script_state_value_type expected,
+    henka_script_state_value* out_value,bool* present);
+henka_result henka_script_host_set_project_state(henka_script_host* host,
+    henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
 
 /* The state store and execution identity are borrowed. The identity must be
  * set before a behavior callback and cleared afterward; changing it while a

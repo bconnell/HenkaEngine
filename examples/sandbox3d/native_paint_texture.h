@@ -76,6 +76,20 @@ static inline henka_result sandbox3d_native_material_identity(
     return n<0 || (size_t)n>=bytes?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
 }
 
+/* An existing canonical native runtime definition is already owned. This
+ * read-only recognition never adopts a material or changes its instance. */
+static inline const henka_material_asset* sandbox3d_native_editable_material_asset(
+    henka_asset_manager* assets,const henka_scene* scene,henka_entity entity)
+{
+    const henka_material_asset* asset=NULL;
+    henka_asset_metadata metadata={0};
+    if (!assets || !scene || henka_scene_get_entity_material_asset(scene,entity,&asset)!=HENKA_SUCCESS || !asset ||
+        henka_assets_get_material_metadata(assets,asset,&metadata)!=HENKA_SUCCESS ||
+        !metadata.loaded || metadata.fallback || metadata.reload_supported ||
+        !sandbox3d_scene_runtime_material_path(metadata.source_path)) return NULL;
+    return asset;
+}
+
 static inline henka_result sandbox3d_adopt_scene_editable_material(
     henka_asset_manager* assets,const henka_material* material,henka_entity entity,
     henka_material_asset** output)

@@ -42,6 +42,11 @@ The engine-owned UI layer can draw:
 
 The current Sandbox uses these primitives for developer-facing inspection and authoring controls.
 
+Tool-button hover hints use the active font's measured wrapping and choose
+available space beside the triggering control before trying above or below.
+They paint after ordinary controls, do not create pointer or keyboard targets,
+and disappear during dragging or when no readable placement fits.
+
 ## Design boundary
 
 The current UI path is self-contained and dependency-conscious.
@@ -101,14 +106,14 @@ The Sandbox editor uses the bundled static Atkinson Hyperlegible Regular font th
 
 - bundled-font rasterization at the effective output scale;
 - kerning and mixed-case editor labels;
-- shared measured text layout for editor controls and panels;
+- shared measured text layout for editor controls and panels, including bounded measured wrapping;
 - explicit font identity, license, and package provenance;
 - a fixed-glyph emergency path that is diagnostic and rejected by packaged typography acceptance.
 
 ### Current text limitations
 
 - no text shaping;
-- no general word-wrapping system;
+- measured wrapping is bounded by the native renderer text envelope and is not full multilingual line breaking;
 - no complete Unicode coverage or complex-script shaping;
 - no complete runtime HUD typography framework.
 
@@ -313,7 +318,7 @@ The Object Details panel can display:
 
 Available actions include:
 
-- scene actions: New, Open, Move, Duplicate, Delete, Save, Save As, and Reload;
+- scene actions: New, Open, Move, Duplicate, Delete, Save, Save As, and Reload; The primary scene command grid measures the active font and keeps full-width labels in compact layouts; short final rows widen individual commands as required.
 - visibility change;
 - camera focus;
 - transform reset;
@@ -352,7 +357,7 @@ Wheel and fractional touchpad deltas belong to a panel while the pointer is over
 
 Detached production panels use their native framebuffer geometry for the same scroll and thumb-drag behavior.
 
-Object Details group headers provide bounded up/down ordering actions. The resulting order uses stable group IDs and persists through the local settings authority.
+Object Details group headers provide measured **Up** and **Down** actions, which use the current visible order and remain readable at compact widths. Focus the Object Details panel to navigate to these actions with the keyboard. Authoring is pinned to the top for native-editable selections; moving another group never modifies the pinned group’s position in the saved preference order. The resulting order uses stable group IDs and persists through the local settings authority.
 
 `Reset Layout` restores default group expansion, Object Details order, and panel scroll positions.
 
@@ -378,6 +383,17 @@ Optional navigation shortcuts include:
 - `Mouse Wheel` / touchpad scroll: zoom;
 - `F`: frame selected;
 - `Home`: reset view.
+
+### Responsive modeling controls
+
+The scene modeling toolbar uses one measured draw/hit layout. In a tall
+viewport, Options expands the modeling controls and their orientation, pivot,
+Snap and X-Ray settings together. When the combined controls cannot fit in the
+available scene height, Options opens the settings-only presentation; close it
+to return immediately to component selection and the primary modeling tools.
+This changes presentation only: tool mode, selection and options retain their
+existing authority. If even the settings-only presentation cannot fit, the
+toolbar stays collapsed and reports that the scene view needs more space.
 
 ### Gizmo ownership
 

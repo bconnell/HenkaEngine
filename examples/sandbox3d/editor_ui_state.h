@@ -164,4 +164,15 @@ bool sandbox3d_editor_ui_reorder_details_group(
     sandbox3d_editor_ui_state* state,
     size_t from_position,
     size_t to_position);
+/* Presentation-only authoring priority; preserve canonical persisted order.
+ * Movement follows visible group identity and cannot cross the pinned group. */
+bool sandbox3d_editor_ui_details_display_order(
+    const sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    unsigned char* out_order);
+bool sandbox3d_editor_ui_details_group_can_move(
+    const sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    sandbox3d_editor_details_group_id group, int direction);
+bool sandbox3d_editor_ui_move_visible_details_group(
+    sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    sandbox3d_editor_details_group_id group, int direction);
 #endif

@@ -257,47 +257,50 @@ const char* henka_gizmo_axis_to_string(henka_gizmo_axis axis)
     }
 }
 
-henka_result henka_gizmo_snap_move(float value, float increment, float* out_value)
+static henka_result henka_gizmo_snap_value(float value, float increment, float* out_value)
 {
     if (out_value == NULL || !isfinite(value) || !isfinite(increment) || increment <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    *out_value = floorf(value / increment + 0.5f) * increment;
+    /* Preserve half steps toward positive infinity without rounding an
+     * already aligned odd integer up when the float spacing reaches one. */
+    const double units = (double)value / (double)increment;
+    /* Keep the existing float quotient for ordinary decimal grid ties
+     * (0.25 / 0.1). Above this point float cannot resolve half steps. */
+    const double grid_units = fabs(units) < 1.0 / FLT_EPSILON ? (double)(float)units : units;
+    const double snapped = floor(grid_units + 0.5) * (double)increment;
+    if (!isfinite(snapped) || fabs(snapped) > FLT_MAX)
+    {
+        return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    *out_value = (float)snapped;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_gizmo_snap_move(float value, float increment, float* out_value)
+{
+    return henka_gizmo_snap_value(value, increment, out_value);
 }
 
 henka_result henka_gizmo_snap_rotate(float angle_radians, float increment, float* out_angle_radians)
 {
-    if (out_angle_radians == NULL || !isfinite(angle_radians) || !isfinite(increment) || increment <= 0.0f)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    *out_angle_radians = floorf(angle_radians / increment + 0.5f) * increment;
-    return HENKA_SUCCESS;
+    return henka_gizmo_snap_value(angle_radians, increment, out_angle_radians);
 }
 
 henka_result henka_gizmo_snap_scale(float value, float increment, float minimum_scale, float* out_value)
 {
-    if (out_value == NULL || !isfinite(value) || !isfinite(increment) || !isfinite(minimum_scale) ||
-        increment <= 0.0f || minimum_scale <= 0.0f)
+    if (!isfinite(value) || !isfinite(minimum_scale) || minimum_scale <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-
-    if (value < minimum_scale)
-    {
-        value = minimum_scale;
-    }
-
-    *out_value = floorf(value / increment + 0.5f) * increment;
-    if (*out_value < minimum_scale)
+    const henka_result result = henka_gizmo_snap_value(fmaxf(value, minimum_scale), increment, out_value);
+    if (result == HENKA_SUCCESS && *out_value < minimum_scale)
     {
         *out_value = minimum_scale;
     }
-    return HENKA_SUCCESS;
+    return result;
 }
 
 henka_result henka_gizmo_intersect_ray_plane(
@@ -778,6 +781,10 @@ henka_result henka_gizmo_build_model(
             box_handle.axis = axis;
             box_handle.type = HENKA_GIZMO_HANDLE_MOVE_BOX;
             box_handle.world_center = world_end;
+            /* A box is a complete move handle, even if the accompanying
+             * line is hidden by viewport chrome. Keep its drag projection. */
+            box_handle.screen_start = model.screen_center;
+            box_handle.screen_end = screen_end;
             box_handle.hit_tolerance = 4.0f;
             if (box_handle.visible)
             {
@@ -949,6 +956,7 @@ henka_result henka_gizmo_hit_test_model(
     henka_gizmo_handle_hit* out_hit)
 {
     float best_distance;
+    int best_priority = -1;
     size_t index;
 
     if (model == NULL || out_hit == NULL || !model->valid)
@@ -967,6 +975,7 @@ henka_result henka_gizmo_hit_test_model(
     {
         const henka_gizmo_handle_model* handle = &model->handles[index];
         float hit_distance;
+        int priority = 0;
 
         if (!handle->visible)
         {
@@ -980,6 +989,11 @@ henka_result henka_gizmo_hit_test_model(
                 if (henka_gizmo_hit_test_rect_2d(model->mouse_local, handle->screen_center, handle->screen_half_extents, handle->hit_tolerance))
                 {
                     hit_distance = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(model->mouse_local, handle->screen_center));
+                    /* A painted filled handle owns the actual pixels inside
+                     * its rectangle, before competing line/ring tolerances. */
+                    if (henka_gizmo_hit_test_rect_2d(model->mouse_local,handle->screen_center,
+                            handle->screen_half_extents,0.0f))
+                        priority = 1;
                 }
                 else
                 {
@@ -1004,8 +1018,9 @@ henka_result henka_gizmo_hit_test_model(
                 continue;
         }
 
-        if (hit_distance < best_distance)
+        if (priority > best_priority || (priority == best_priority && hit_distance < best_distance))
         {
+            best_priority = priority;
             best_distance = hit_distance;
             out_hit->hit = true;
             out_hit->axis = handle->axis;
@@ -1213,6 +1228,15 @@ henka_result henka_gizmo_apply_drag_to_transform(
     }
 
     transform = drag->drag_start_transform;
+    /* A press/release at the visible handle is not a transform. In
+     * particular, uniform-scale's minimum reference radius must not turn a
+     * zero-motion click into a destructive shrink or snap. */
+    if (current_mouse_local.x == drag->drag_start_mouse_local.x &&
+        current_mouse_local.y == drag->drag_start_mouse_local.y)
+    {
+        *out_transform = transform;
+        return HENKA_SUCCESS;
+    }
     switch (drag->active_mode)
     {
         case HENKA_GIZMO_MODE_MOVE:
@@ -1228,6 +1252,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
 
             drag_delta = henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local);
             delta = henka_gizmo_vec2_dot(drag_delta, drag->drag_axis_screen_direction);
+            /* Orthogonal travel leaves the constrained coordinate unchanged.
+             * Do not drag an off-grid origin onto the grid in that case. */
+            if (delta == 0.0f) break;
             delta *= drag->gizmo_size / drag->drag_axis_screen_length;
             transform.position = henka_vec3_add(drag->drag_start_transform.position, henka_vec3_scale(axis_direction, delta));
             if (snap_settings != NULL && snap_settings->enabled)
@@ -1340,11 +1367,22 @@ henka_result henka_gizmo_apply_drag_to_transform(
             }
             current_from_center = henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_center_screen);
             current_projection = henka_gizmo_vec2_dot(current_from_center, drag->drag_axis_screen_direction);
-            scale_factor = current_projection / drag->drag_start_projection;
+            /* Uniform scale may begin at the very center. Its reference
+             * radius is deliberately bounded for stable sensitivity; measure
+             * displacement from the actual press, rather than treating
+             * that artificial radius as the original pointer position. */
+            scale_factor = affected_scale == NULL
+                ? 1.0f + henka_gizmo_vec2_dot(
+                    henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local),
+                    drag->drag_axis_screen_direction) / drag->drag_start_projection
+                : current_projection / drag->drag_start_projection;
             if (!isfinite(scale_factor))
             {
                 return HENKA_ERROR_INVALID_ARGUMENT;
             }
+            /* A unit factor must preserve small and mirrored axes even if
+             * their current values are below the interactive snap floor. */
+            if (scale_factor == 1.0f) break;
             if (scale_factor < 0.05f)
             {
                 scale_factor = 0.05f;
@@ -1381,19 +1419,21 @@ henka_result henka_gizmo_apply_drag_to_transform(
                 }
                 else
                 {
+                    /* Snap one common multiplier, not the X extent into
+                     * all three extents. Nonuniform and mirrored objects
+                     * retain their original proportions and handedness. */
                     snap_result = henka_gizmo_snap_scale(
-                        transform.scale.x,
+                        scale_factor,
                         snap_settings->scale_snap_increment,
-                        minimum_scale,
+                        0.05f,
                         &snapped_value);
                     if (snap_result != HENKA_SUCCESS)
                     {
                         return snap_result;
                     }
 
-                    transform.scale.x = snapped_value;
-                    transform.scale.y = snapped_value;
-                    transform.scale.z = snapped_value;
+                    transform.scale = henka_vec3_scale(
+                        drag->drag_start_transform.scale, snapped_value);
                 }
             }
             else if (affected_scale != NULL && fabsf(*affected_scale) < minimum_scale)

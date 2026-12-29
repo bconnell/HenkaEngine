@@ -333,7 +333,9 @@ static henka_result modifier_evaluate(
         else if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS)
         {
             size_t merged = 0;
-            r = henka_authoring_mesh_recover_quads(current, 1.0f, m->amount, 0.0f, &merged);
+            r = henka_authoring_mesh_recover_quads_internal(current, 1.0f, m->amount, 0.0f,
+                region, region_count, &merged);
+            if (r==HENKA_SUCCESS && flips) *flips=merged;
         }
         else if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE) r=surface_retriangulate(current,m->amount,0,region,region_count,flips);
         else if (m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) r=surface_retriangulate(current,0,m->amount,region,region_count,flips);
@@ -368,7 +370,8 @@ henka_result henka_authoring_retopology_region_evaluate(
     if (out_flips) *out_flips=0;
     if (!source || !operation || !operation->enabled || !faces || !face_count ||
         face_count>henka_authoring_mesh_get_counts(source).faces ||
-        (operation->type!=HENKA_AUTHORING_MODIFIER_RETRIANGULATE &&
+        (operation->type!=HENKA_AUTHORING_MODIFIER_RECOVER_QUADS &&
+         operation->type!=HENKA_AUTHORING_MODIFIER_RETRIANGULATE &&
          operation->type!=HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY))
         return HENKA_ERROR_INVALID_ARGUMENT;
     size_t flips=0;

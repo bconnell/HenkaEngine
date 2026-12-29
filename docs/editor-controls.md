@@ -16,8 +16,10 @@ The Sandbox provides local action-based transform controls for selected visible 
 | Constrain Z | `Z` |
 | Apply | `Enter` or `Left Mouse` |
 | Cancel and restore original transform | `Escape` or `Right Mouse` |
-| Stepped adjustment | Hold `Left Ctrl` |
-| Fine adjustment | Hold `Left Shift` |
+| Stepped adjustment | Hold either `Ctrl` |
+| Fine adjustment | Hold either `Shift` |
+
+Right Alt may be AltGr on international layouts. It is not a default editor shortcut or an alias for Left Alt/Ctrl. An explicit custom stepped/fine modifier may use Right Alt; avoid that binding if the key is used for text entry. Viewport orbit retains its Left Alt shortcut.
 
 Move the mouse after starting a transform to preview the result.
 
@@ -97,3 +99,7 @@ The loader validates:
 Invalid control configuration activates `Henka Default`. The malformed entries remain untouched during ordinary shutdown so the file can be inspected and corrected.
 
 `Reset Settings` restores the default profile.
+
+### Explicit Parent Use
+
+For a noninteractive decorative child in Object Details > Interaction, Bind Parent Use pins its current visible, interactive direct parent. The parent's name remains visible. Clear Parent Use to restore ordinary nearest-hit blocking, enable direct Interaction, or reparent; Save preserves the choice and Game Authoring Undo/Redo restores it. Play locks authored edits. Other nearer geometry continues to block, and hidden or disabled parent cannot be activated.

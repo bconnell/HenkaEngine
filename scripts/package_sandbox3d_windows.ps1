@@ -14,6 +14,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
 . (Join-Path $PSScriptRoot "henka_package_user_data.ps1")
 . (Join-Path $PSScriptRoot "henka_typography_package_policy.ps1")
+. (Join-Path $PSScriptRoot "henka_package_license_policy.ps1")
+. (Join-Path $PSScriptRoot "henka_package_runtime_dll_policy.ps1")
 
 $repoRoot = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..")))
 $git = Get-HenkaGitPath
@@ -165,7 +167,12 @@ function Test-HenkaPackageDirectoryComplete {
         $assetViolation = Get-HenkaTypographyPackageAssetViolation `
             -PackageRoot $Path `
             -IncludeComparisonFonts:$includeComparison
-        return ($null -eq $assetViolation)
+        $licenseMatch = [regex]::Match($packageInfo, '(?im)^Runtime notice manifest SHA-256:\s*([0-9a-fA-F]{64})\s*$')
+        $providerMatch = [regex]::Match($packageInfo, '(?im)^Runtime notice provider pins:\s*([^\r\n]+)\s*$')
+        $dllMatch = [regex]::Match($packageInfo, '(?im)^Runtime DLL manifest SHA-256:\s*([0-9a-fA-F]{64})\s*$')
+        return ($null -eq $assetViolation -and $licenseMatch.Success -and $providerMatch.Success -and $dllMatch.Success -and
+            (Test-HenkaPackagedRuntimeDllManifest -PackageRoot $Path -ExpectedHash $dllMatch.Groups[1].Value) -and
+            (Test-HenkaPackageLicenseManifest -PackageRoot $Path -ExpectedHash $licenseMatch.Groups[1].Value -ProviderPins $providerMatch.Groups[1].Value.Trim()))
     }
     catch {
         return $false
@@ -306,6 +313,9 @@ try {
     $stagingReadme = Join-Path $stagingRoot "README.txt"
     [System.IO.Directory]::CreateDirectory($stagingHelpDir) | Out-Null
 
+    $licensePlan = @(Get-HenkaPackageLicensePlan -RepositoryRoot $repoRoot -BuildRoot $buildRoot)
+    $licenseManifestHash = Copy-HenkaPackageLicensePlan -Plan $licensePlan -PackageRoot $stagingRoot
+    $licenseProviderPins = (($licensePlan | ForEach-Object { "$($_.Provider)@$($_.Revision)" } | Select-Object -Unique) -join ', ')
     Copy-Item -LiteralPath $expectedExeFull -Destination $stagingExe
     Copy-Item -LiteralPath $assetsSource -Destination $stagingRoot -Recurse
     $stagingFontDirectory = Join-Path $stagingRoot "assets\ui\fonts"
@@ -368,10 +378,11 @@ try {
         }
         Copy-Item -LiteralPath $residencySource -Destination $stagingResidencyDir
     }
-    foreach ($dll in @(Get-ChildItem -LiteralPath $sourceDir -Filter *.dll -File -ErrorAction SilentlyContinue)) {
-        Assert-NoReparsePoints -Path $dll.FullName -Description "Runtime library input"
-        Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $stagingRoot $dll.Name)
-    }
+    if ($null -eq $manifest.PSObject.Properties['runtime_dlls']) { throw 'Build runtime DLL provenance is missing; rebuild' }
+    $dllPlan = @(Get-HenkaDeclaredRuntimeDllPlan -BuildRoot $buildRoot -Configuration $Configuration -ExecutablePath $expectedExeFull)
+    Assert-HenkaRuntimeDllPlanMatches -Current $dllPlan -Recorded @($manifest.runtime_dlls)
+    $runtimeDllManifestHash = Copy-HenkaRuntimeDllPlan -BuildRoot $buildRoot -PackageRoot $stagingRoot -Plan $dllPlan
+
 
     $packagedHash = (Get-FileHash -LiteralPath $stagingExe -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($packagedHash -ne $currentHash) {
@@ -441,6 +452,12 @@ Typography font SHA-256: $($fontMetadata.Sha256)
 Typography license: $($fontMetadata.LicenseRelativePath)
 Typography license SHA-256: $($fontMetadata.LicenseSha256)
 Typography comparison candidates: $comparisonFontDisposition
+Runtime notice manifest SHA-256: $licenseManifestHash
+Runtime notice provider pins: $licenseProviderPins
+Runtime DLL manifest SHA-256: $runtimeDllManifestHash
+Runtime DLL policy: CMake-declared app-local dependencies; Windows and MSVC serviced runtimes excluded
+Package user data disposition: $userDataAction
+Distribution status: local candidate only; do not distribute migrated user data
 "@
     Write-HenkaUtf8NoBom -Path $stagingInfo -Text ($packageInfo.TrimStart() + [Environment]::NewLine)
 
@@ -457,7 +474,7 @@ Typography comparison candidates: $comparisonFontDisposition
         }
     }
     if (-not (Test-HenkaPackageDirectoryComplete -Path $stagingRoot)) {
-        throw "The staged package does not satisfy its recorded typography asset contract."
+        throw "The staged package does not satisfy its typography and runtime notice contracts."
     }
 
     if (Test-Path -LiteralPath $packageRoot) {

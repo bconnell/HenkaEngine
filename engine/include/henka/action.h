@@ -33,7 +33,9 @@ typedef enum henka_action_command
     HENKA_ACTION_COMMAND_SHOW_OBJECT,
     HENKA_ACTION_COMMAND_FOCUS_CAMERA_ON_OBJECT,
     HENKA_ACTION_COMMAND_SET_PARENT,
-    HENKA_ACTION_COMMAND_DUPLICATE_SUBTREE
+    HENKA_ACTION_COMMAND_DUPLICATE_SUBTREE,
+    HENKA_ACTION_COMMAND_ADD_TO_SELECTION,
+    HENKA_ACTION_COMMAND_TOGGLE_SELECTION
 } henka_action_command;
 
 typedef enum henka_action_status
@@ -180,6 +182,18 @@ henka_result henka_action_context_register_default_transform(
     henka_action_context* context,
     henka_entity entity,
     henka_transform default_transform);
+typedef enum henka_selection_mode
+{
+    HENKA_SELECT_REPLACE,
+    HENKA_SELECT_ADD,
+    HENKA_SELECT_TOGGLE
+} henka_selection_mode;
+
+/* Visible user objects only. Removing the active member leaves no active
+ * object. Dry runs predict the active object without changing membership. */
+henka_result henka_action_select(henka_action_context* context, henka_entity entity,
+    henka_selection_mode mode, bool dry_run, henka_entity* out_active);
+bool henka_action_is_selected(const henka_action_context* context, henka_entity entity);
 henka_entity henka_action_context_get_selected_entity(const henka_action_context* context);
 henka_result henka_action_get_scene_summary(const henka_action_context* context, henka_action_scene_summary* out_summary);
 henka_result henka_action_list_objects(

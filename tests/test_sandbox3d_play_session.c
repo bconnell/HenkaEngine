@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <time.h>
 
 #include <henka/audio.h>
 #include <henka/assets.h>
@@ -46,7 +48,7 @@ static bool test_character_controller_input_query(
     return false;
 }
 
-static bool test_character_controller_play_integration(bool advanced)
+static bool test_character_controller_play_integration(bool advanced, bool owned)
 {
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
@@ -59,6 +61,8 @@ static bool test_character_controller_play_integration(bool advanced)
     henka_scene_document_id player_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_entity ground_entity = HENKA_INVALID_ENTITY;
     henka_entity player_entity = HENKA_INVALID_ENTITY;
+    henka_entity other_entity = HENKA_INVALID_ENTITY;
+    henka_scene_document_id other_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_transform initial_transform = {0};
     henka_transform moved_transform = {0};
     henka_transform jump_transform = {0};
@@ -111,6 +115,24 @@ static bool test_character_controller_play_integration(bool advanced)
         goto cleanup;
     }
 
+    if (owned)
+    {
+        failure_phase = "explicit ownership";
+        henka_camera camera=henka_camera_create_perspective(1.0f,1.0f,0.1f,100.0f);
+        henka_scene_document_object other = player;
+        other.transform.position = (henka_vec3){0.0f,2.0f,8.0f};
+        (void)snprintf(other.name,sizeof(other.name),"%s","Other Controller");
+        if (henka_scene_document_add_object(document,&other,&other_id)!=HENKA_SUCCESS ||
+            (other_entity=henka_scene_create_entity_named(scene,other.name))==HENKA_INVALID_ENTITY ||
+            sandbox3d_scene_document_bridge_bind(bridge,other_id,other_entity)!=HENKA_SUCCESS ||
+            sandbox3d_scene_document_bridge_apply_object(bridge,other_id)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_set_player_controller(session,ground_id,0.6f)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            sandbox3d_play_session_set_player_controller(session,player_id,NAN)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            sandbox3d_play_session_set_player_controller(session,player_id,0.6f)!=HENKA_SUCCESS) goto cleanup;
+        camera.yaw_radians = 0.0f;
+        camera.pitch_radians = 0.5f;
+        if (henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS) goto cleanup;
+    }
     if (advanced)
     {
         failure_phase = "advanced controller configuration";
@@ -121,6 +143,15 @@ static bool test_character_controller_play_integration(bool advanced)
         if (sandbox3d_play_session_set_physics_mode(session,SANDBOX3D_PLAY_PHYSICS_TRANSLATION)!=HENKA_SUCCESS ||
             sandbox3d_play_session_set_character_controller(session,&config)!=HENKA_SUCCESS ||
             henka_physics_world_get_continuous_collision(physics_world)) goto cleanup;
+    }
+    failure_phase = "explicit player eye output contract";
+    {
+        henka_scene_document_id eye_id = player_id;
+        henka_vec3 eye = {11.0f, 22.0f, 33.0f};
+        const henka_result eye_result = sandbox3d_play_session_get_player_eye(session, &eye_id, &eye);
+        if (eye_result != (owned ? HENKA_ERROR_INVALID_STATE : HENKA_SUCCESS) ||
+            eye_id != HENKA_INVALID_SCENE_DOCUMENT_ID ||
+            eye.x != 11.0f || eye.y != 22.0f || eye.z != 33.0f) goto cleanup;
     }
     failure_phase = "Play start and collision mode";
     if (henka_scene_get_entity_transform(scene, player_entity, &initial_transform) != HENKA_SUCCESS ||
@@ -142,13 +173,29 @@ static bool test_character_controller_play_integration(bool advanced)
     input.forward = false;
     failure_phase = "movement result";
     if (henka_scene_get_entity_transform(scene, player_entity, &moved_transform) != HENKA_SUCCESS ||
-        moved_transform.position.z >= initial_transform.position.z - 0.5f ||
+        (!owned && moved_transform.position.z >= initial_transform.position.z - 0.5f) ||
+        (owned && (moved_transform.position.x <= initial_transform.position.x+0.5f ||
+            fabsf(moved_transform.position.z-initial_transform.position.z)>0.01f)) ||
         moved_transform.position.y < 0.8f ||
         input.query_count == 0U)
     {
         goto cleanup;
     }
 
+    if (owned)
+    {
+        henka_vec3 eye;
+        henka_scene_document_id actor;
+        henka_transform other_transform;
+        failure_phase = "isolated owner movement and eye";
+        if (sandbox3d_play_session_get_player_eye(session,&actor,&eye)!=HENKA_SUCCESS ||
+            actor!=player_id || fabsf(eye.y-moved_transform.position.y-0.6f)>0.01f ||
+            fabsf(eye.x-moved_transform.position.x)>0.01f ||
+            henka_scene_get_entity_transform(scene,other_entity,&other_transform)!=HENKA_SUCCESS ||
+            fabsf(other_transform.position.x)>0.01f ||
+            fabsf(other_transform.position.z-8.0f)>0.01f || other_transform.position.y>=1.9f)
+            goto cleanup;
+    }
     failure_phase = "jump action";
     input.jump = true;
     if (sandbox3d_play_session_tick(session) != HENKA_SUCCESS ||
@@ -565,13 +612,16 @@ static bool test_write_audio_fixture(const char* path)
 static bool test_native_interaction_signal(void)
 {
     henka_scene_document* doc=NULL;
+    henka_scene_document* loaded=NULL;
+    char persisted_path[160]={0};
+    bool own_persisted_path=false;
     henka_scene* scene=NULL;
     sandbox3d_scene_document_bridge* bridge=NULL;
     henka_physics_world* world=NULL;
     sandbox3d_play_session* session=NULL;
     henka_script_state_store* store=NULL;
-    henka_scene_document_id ids[3]={0};
-    henka_entity entities[3]={0};
+    henka_scene_document_id ids[4]={0};
+    henka_entity entities[4]={0};
     henka_scene_document_behavior_id behavior_id=0;
     henka_script_state_value value={0};
     sandbox3d_play_interaction_target target;
@@ -584,14 +634,26 @@ static bool test_native_interaction_signal(void)
     VERIFY(henka_scene_create(&scene)==HENKA_SUCCESS);
     VERIFY(henka_physics_world_create(&world)==HENKA_SUCCESS);
     VERIFY(henka_script_state_store_create(&store)==HENKA_SUCCESS);
-    const char* names[]={"Actor","Target","Occluder"};
-    for (size_t i=0;i<3;++i)
+    const char* names[]={"Actor","Target","Occluder","Checkout entry logic volume"};
+    for (size_t i=0;i<4;++i)
     {
         henka_scene_document_object o=henka_scene_document_object_default();
         snprintf(o.name,sizeof(o.name),"%s",names[i]);
-        o.transform.position.z=i==1?2.0f:(i==2?1.0f:0.0f);
+        o.transform.position.z=i==1?2.0f:(i==2?1.0f:(i==3?0.7f:0.0f));
         o.visible=i!=2;
         if(i==1){o.interaction.enabled=true;o.interaction.max_distance=3.0f;memcpy(o.interaction.prompt,"Use target",sizeof("Use target"));}
+        if(i==3)
+        {
+            o.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+            o.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+            o.source.primitive_dimensions=(henka_vec3){.4f,.4f,.4f};
+            o.renderer.enabled=false;
+            o.physics.enabled=true;
+            o.physics.body_type=HENKA_PHYSICS_BODY_STATIC;
+            o.physics.shape=HENKA_PHYSICS_SHAPE_BOX;
+            o.physics.box_half_extents=bounds.extents;
+            o.physics.is_trigger=true;
+        }
         VERIFY(henka_scene_document_add_object(doc,&o,&ids[i])==HENKA_SUCCESS);
         entities[i]=henka_scene_create_entity_named(scene,names[i]);
         VERIFY(entities[i]!=HENKA_INVALID_ENTITY);
@@ -600,8 +662,40 @@ static bool test_native_interaction_signal(void)
     b.language=HENKA_SCRIPT_LANGUAGE_LUA;
     memcpy(b.asset_path,"tests/fixtures/scripts/interaction_signal.lua",sizeof("tests/fixtures/scripts/interaction_signal.lua"));
     VERIFY(henka_scene_document_add_behavior(doc,ids[1],&b,&behavior_id)==HENKA_SUCCESS);
-    VERIFY(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
-    for(size_t i=0;i<3;++i)
+    phase="persisted checkout trigger";
+    /* Atomically reserve an owned fixture path; failed and concurrent test
+     * runs must not overwrite unrelated saved scenes. */
+    for (uint32_t ordinal=0;;++ordinal)
+    {
+        const int n=snprintf(persisted_path,sizeof(persisted_path),
+            "build/test_tmp/play_interaction_trigger_%llu_%u.hscene",
+            (unsigned long long)time(NULL),(unsigned)ordinal);
+        VERIFY(n>0 && (size_t)n<sizeof(persisted_path));
+        FILE* reserved=NULL;
+#ifdef _WIN32
+        const int error=fopen_s(&reserved,persisted_path,"wbx");
+#else
+        errno=0;
+        reserved=fopen(persisted_path,"wbx");
+        const int error=errno;
+#endif
+        if (reserved)
+        {
+            own_persisted_path=true;
+            VERIFY(fclose(reserved)==0);
+            break;
+        }
+        VERIFY(error==EEXIST && ordinal<UINT32_MAX);
+    }
+    VERIFY(henka_scene_document_save_file(doc,".",persisted_path)==HENKA_SUCCESS);
+    VERIFY(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    VERIFY(henka_scene_document_load_file(loaded,".",persisted_path)==HENKA_SUCCESS);
+    henka_scene_document_object restored_trigger = {0};
+    VERIFY(henka_scene_document_get_object(loaded,ids[3],&restored_trigger)==HENKA_SUCCESS);
+    VERIFY(restored_trigger.visible && !restored_trigger.renderer.enabled &&
+        restored_trigger.physics.enabled && restored_trigger.physics.is_trigger);
+    VERIFY(sandbox3d_scene_document_bridge_create(loaded,scene,&bridge)==HENKA_SUCCESS);
+    for(size_t i=0;i<4;++i)
     {
         VERIFY(sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS);
         VERIFY(sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
@@ -621,7 +715,12 @@ static bool test_native_interaction_signal(void)
     VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,0})==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_ERROR_INVALID_STATE);
     VERIFY(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
-    phase="actor and target";
+    VERIFY(!henka_scene_is_entity_renderer_enabled(scene,entities[3]));
+    VERIFY(henka_physics_world_get_debug_shape_count(world)==1U);
+    henka_physics_debug_shape trigger_shape = {0};
+    VERIFY(henka_physics_world_get_debug_shape(world,0,&trigger_shape)==HENKA_SUCCESS &&
+        trigger_shape.collider.is_trigger);
+    phase="actor and target through persisted trigger";
     VERIFY(sandbox3d_play_session_query_interaction(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE && target.document_id==ids[1]);
     VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_SUCCESS);
     VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==1);
@@ -630,6 +729,12 @@ static bool test_native_interaction_signal(void)
     phase="occlusion and absent actor";
     VERIFY(henka_scene_set_entity_visible(scene,entities[2],true)==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_DISABLED && target.document_id==0);
+    phase="renderer-disabled logic proxy";
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,entities[2],false)==HENKA_SUCCESS);
+    VERIFY(sandbox3d_play_session_query_interaction(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE && target.document_id==ids[1]);
+    VERIFY(sandbox3d_play_session_interact(session,ray,ids[0],&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE && target.document_id==ids[1]);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && present && value.as.i32==2);
+    VERIFY(henka_scene_set_entity_renderer_enabled(scene,entities[2],true)==HENKA_SUCCESS);
     VERIFY(henka_scene_set_entity_visible(scene,entities[2],false)==HENKA_SUCCESS);
     VERIFY(henka_scene_set_entity_visible(scene,entities[0],false)==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,-5})==HENKA_SUCCESS);
@@ -637,17 +742,19 @@ static bool test_native_interaction_signal(void)
     VERIFY(sandbox3d_play_session_interact(session,ray,999U,&target)==HENKA_ERROR_INVALID_ARGUMENT);
     VERIFY(sandbox3d_play_session_query_interaction(session,(henka_ray){{0,0,0},{0,0,0}},0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_UNAVAILABLE && target.document_id==0);
     VERIFY(sandbox3d_play_session_query_interaction(session,(henka_ray){{0,0,0},{0,0,-1}},0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_UNAVAILABLE && target.document_id==0);
-    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==1);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==2);
     VERIFY(sandbox3d_play_session_set_input_context(session,NULL,NULL,(henka_vec3){0,0,0})==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_pause(session)==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_ERROR_INVALID_STATE);
     VERIFY(sandbox3d_play_session_resume(session)==HENKA_SUCCESS);
     VERIFY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE);
-    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==2);
+    VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},201U,&value,&present)==HENKA_SUCCESS && value.as.i32==3);
     VERIFY(henka_script_state_store_get(store,(henka_script_state_identity){ids[1],behavior_id},203U,&value,&present)==HENKA_SUCCESS && value.as.i32==0);
     VERIFY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
     VERIFY(henka_scene_is_entity_visible(scene,entities[0]));
     VERIFY(!henka_scene_is_entity_visible(scene,entities[2]));
+    VERIFY(henka_scene_is_entity_visible(scene,entities[3]) &&
+        !henka_scene_is_entity_renderer_enabled(scene,entities[3]));
     success=true;
 cleanup:
     if (!success) fprintf(stderr,"native interaction test failed: %s\n",phase);
@@ -657,12 +764,228 @@ cleanup:
     henka_script_state_store_destroy(store);
     henka_scene_destroy(scene);
     henka_scene_document_destroy(doc);
+    henka_scene_document_destroy(loaded);
+    if (own_persisted_path && remove(persisted_path)!=0) success=false;
     #undef VERIFY
     return success;
 }
 
+/* Persisted OBB matches the existing runtime shape, not an editor AABB
+ * proxy or a transient collider override. Real Play ray/sweep/controller
+ * collision and late candidate failure share the same body authority. */
+static bool test_persisted_oriented_box_play(void)
+{
+    const char* path="build/test_tmp/play_oriented_box.hscene";
+    henka_scene_document *document=NULL,*loaded=NULL,*prior=NULL;
+    henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* session=NULL;
+    henka_scene_document_id ids[3]={0};henka_entity entities[3]={0};
+    henka_scene_document_object object[3];
+    henka_camera camera=henka_camera_create_perspective(1.0f,1.0f,0.1f,100.0f);
+    test_character_controller_input input={true,false,0};
+    henka_physics_body_id blocker=HENKA_INVALID_PHYSICS_BODY_ID,actor=HENKA_INVALID_PHYSICS_BODY_ID;
+    bool success=false,equal=false;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define PLAY_OBB_CHECK(e) do{if(!(e)){fprintf(stderr,"persisted OBB Play %d: %s\n",__LINE__,#e);goto cleanup;}}while(0)
+    PLAY_OBB_CHECK(henka_scene_document_create(&document)==HENKA_SUCCESS&&henka_scene_document_create(&loaded)==HENKA_SUCCESS&&henka_scene_document_create(&prior)==HENKA_SUCCESS&&henka_scene_create(&scene)==HENKA_SUCCESS&&henka_physics_world_create(&world)==HENKA_SUCCESS&&henka_physics_world_set_gravity(world,(henka_vec3){0,0,0})==HENKA_SUCCESS);
+    for(size_t i=0;i<3U;++i)
+    {
+        object[i]=henka_scene_document_object_default();
+        (void)snprintf(object[i].name,sizeof(object[i].name),"Persisted OBB fixture %zu",i);
+        object[i].source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+        object[i].source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+    }
+    object[0].physics.enabled=true;
+    object[0].physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+    object[0].physics.box_half_extents=(henka_vec3){1.5f,0.8f,0.15f};
+    object[0].physics.collider_offset=(henka_vec3){0.3f,0.0f,0.1f};
+    object[0].physics.layer=2U;object[0].physics.mask=1U;
+    object[0].transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},1.57079632679f);
+    object[1].character_controller.enabled=true;
+    object[1].character_controller.radius=0.32f;
+    object[1].character_controller.half_height=0.48f;
+    object[1].character_controller.max_speed=2.0f;
+    object[1].character_controller.layer=1U;object[1].character_controller.mask=2U;
+    object[1].transform.position=(henka_vec3){-3,0,0.1f};
+    /* Existing legacy AABB rotation is rejected by body creation. Place
+     * it after the valid OBB and controller to prove candidate rollback. */
+    object[2].physics.enabled=true;
+    object[2].physics.shape=HENKA_PHYSICS_SHAPE_BOX;
+    object[2].transform.position=(henka_vec3){10,0,0};
+    object[2].transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},0.5f);
+    for(size_t i=0;i<3U;++i)
+        PLAY_OBB_CHECK(henka_scene_document_add_object(document,&object[i],&ids[i])==HENKA_SUCCESS);
+    PLAY_OBB_CHECK(henka_scene_document_save_file(document,".",path)==HENKA_SUCCESS&&henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS&&henka_scene_document_content_equal(document,loaded,&equal)==HENKA_SUCCESS&&equal);
+    PLAY_OBB_CHECK(sandbox3d_scene_document_bridge_create(loaded,scene,&bridge)==HENKA_SUCCESS);
+    for(size_t i=0;i<3U;++i)
+    {
+        entities[i]=henka_scene_create_entity_named(scene,object[i].name);
+        PLAY_OBB_CHECK(entities[i]!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS&&sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
+    }
+    PLAY_OBB_CHECK(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==HENKA_INVALID_SCENE_DOCUMENT_ID);
+    PLAY_OBB_CHECK(sandbox3d_play_session_start(session)==HENKA_ERROR_INVALID_ARGUMENT);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==ids[2]);
+    PLAY_OBB_CHECK(henka_physics_world_get_body_count(world)==0U&&!sandbox3d_scene_document_bridge_is_play_locked(bridge)&&sandbox3d_play_session_get_state(session)==SANDBOX3D_PLAY_SESSION_STOPPED);
+    PLAY_OBB_CHECK(henka_scene_document_content_equal(document,loaded,&equal)==HENKA_SUCCESS&&equal);
+    PLAY_OBB_CHECK(henka_scene_document_get_object(loaded,ids[2],&object[2])==HENKA_SUCCESS);
+    object[2].physics.enabled=false;object[2].physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+    PLAY_OBB_CHECK(henka_scene_document_set_object(loaded,&object[2])==HENKA_SUCCESS&&sandbox3d_scene_document_bridge_apply_object(bridge,ids[2])==HENKA_SUCCESS&&henka_scene_document_copy(prior,loaded)==HENKA_SUCCESS);
+    camera.yaw_radians=0;
+    PLAY_OBB_CHECK(henka_scene_set_camera(scene,&camera)==HENKA_SUCCESS&&sandbox3d_play_session_set_player_controller(session,ids[1],0.6f)==HENKA_SUCCESS&&sandbox3d_play_session_set_input_context(session,test_character_controller_input_query,&input,(henka_vec3){-3,0.6f,0.1f})==HENKA_SUCCESS);
+    PLAY_OBB_CHECK(sandbox3d_play_session_start(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==2U);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==HENKA_INVALID_SCENE_DOCUMENT_ID);
+    for(size_t i=0;i<henka_physics_world_get_debug_shape_count(world);++i)
+    {
+        henka_physics_debug_shape shape;
+        PLAY_OBB_CHECK(henka_physics_world_get_debug_shape(world,i,&shape)==HENKA_SUCCESS);
+        if(shape.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        {
+            blocker=shape.body;
+            PLAY_OBB_CHECK(shape.collider.offset.x==0.3f&&shape.collider.offset.z==0.1f&&shape.collider.data.box.half_extents.x==1.5f);
+        }
+        else if(shape.collider.shape==HENKA_PHYSICS_SHAPE_CAPSULE) actor=shape.body;
+    }
+    PLAY_OBB_CHECK(blocker!=HENKA_INVALID_PHYSICS_BODY_ID&&actor!=HENKA_INVALID_PHYSICS_BODY_ID);
+    henka_physics_raycast_hit ray={0};
+    PLAY_OBB_CHECK(henka_physics_world_raycast(world,(henka_ray){{-3,0,0.1f},{1,0,0}},6.0f,2U,&ray)==HENKA_SUCCESS&&ray.hit&&ray.body==blocker&&fabsf(ray.point.x-0.15f)<0.001f);
+    PLAY_OBB_CHECK(henka_physics_world_raycast(world,(henka_ray){{1,0,4},{0,0,-1}},8.0f,2U,&ray)==HENKA_SUCCESS&&!ray.hit);
+    henka_physics_sweep_hit sweep={0};
+    PLAY_OBB_CHECK(henka_physics_world_sweep_body(world,actor,(henka_vec3){6,0,0},false,&sweep)==HENKA_SUCCESS&&sweep.hit&&sweep.body==blocker&&fabs(sweep.fraction-(2.83/6.0))<0.001);
+    for(size_t i=0U;i<180U;++i)PLAY_OBB_CHECK(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    henka_physics_body_state body={0};
+    PLAY_OBB_CHECK(henka_physics_body_get_state(world,actor,&body)==HENKA_SUCCESS);
+    fprintf(stderr,"persisted OBB real Play actor x=%.5f sweep=%.5f\n",(double)body.transform.position.x,sweep.fraction);
+    PLAY_OBB_CHECK(body.transform.position.x>-0.3f&&body.transform.position.x<=-0.15f);
+    PLAY_OBB_CHECK(sandbox3d_play_session_stop(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==0U&&!sandbox3d_scene_document_bridge_is_play_locked(bridge));
+    PLAY_OBB_CHECK(henka_scene_document_content_equal(prior,loaded,&equal)==HENKA_SUCCESS&&equal);
+    henka_transform restored;
+    PLAY_OBB_CHECK(henka_scene_get_entity_transform(scene,entities[1],&restored)==HENKA_SUCCESS&&restored.position.x==-3);
+    success=true;
+cleanup:
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);henka_physics_world_destroy(world);henka_scene_destroy(scene);
+    henka_scene_document_destroy(prior);henka_scene_document_destroy(loaded);henka_scene_document_destroy(document);(void)remove(path);
+    return success&&henka_memory_get_allocation_count()==baseline;
+#undef PLAY_OBB_CHECK
+}
+
+static bool test_authored_hinged_door_play(void)
+{
+    henka_scene_document* doc=NULL;henka_scene* scene=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;henka_physics_world* world=NULL;
+    sandbox3d_play_session* session=NULL;henka_script_state_store* store=NULL,*project=NULL;
+    henka_scene_document_object object=henka_scene_document_object_default();
+    henka_scene_document_id id=0;henka_scene_document_behavior_id behavior=0;
+    henka_physics_body_id blocker=0;henka_entity entity=HENKA_INVALID_ENTITY;
+    henka_transform closed,test_pose;
+    sandbox3d_play_interaction_target target;
+    henka_script_state_value value={0};bool present=false,ok=false;
+    const henka_vec3 half={.5f,.9f,.04f};
+    const henka_ray ray={{.3f,1,0},{0,0,1}};
+    const size_t baseline=henka_memory_get_allocation_count();
+#define DOOR_PLAY(e) do{if(!(e)){fprintf(stderr,"hinged door Play %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    DOOR_PLAY(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_create(&scene)==HENKA_SUCCESS&&
+        henka_physics_world_create(&world)==HENKA_SUCCESS&&henka_script_state_store_create(&store)==HENKA_SUCCESS&&henka_script_state_store_create(&project)==HENKA_SUCCESS);
+    object.transform.position=(henka_vec3){0,1,2};
+    object.physics.enabled=true;object.physics.body_type=HENKA_PHYSICS_BODY_KINEMATIC;
+    object.physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;object.physics.box_half_extents=half;
+    object.interaction.enabled=true;object.interaction.max_distance=4;
+    object.hinged_door=(henka_scene_document_hinged_door){true,{-.5f,0,-.04f},{0,1.57079632679f,0},15};
+    DOOR_PLAY(henka_scene_document_add_object(doc,&object,&id)==HENKA_SUCCESS);
+    henka_scene_document_behavior b=henka_scene_document_behavior_default();b.language=HENKA_SCRIPT_LANGUAGE_LUA;
+    memcpy(b.asset_path,"tests/fixtures/scripts/interaction_signal.lua",sizeof("tests/fixtures/scripts/interaction_signal.lua"));
+    DOOR_PLAY(henka_scene_document_add_behavior(doc,id,&b,&behavior)==HENKA_SUCCESS);
+    entity=henka_scene_create_entity(scene);
+    DOOR_PLAY(entity!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_scene_document_bridge_bind(bridge,id,entity)==HENKA_SUCCESS&&sandbox3d_scene_document_bridge_apply_object(bridge,id)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_scene_set_entity_local_bounds(scene,entity,(henka_bounds){{0,0,0},half})==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS&&sandbox3d_play_session_set_script_state_store(session,store)==HENKA_SUCCESS);
+    const sandbox3d_door_state_binding binding={id,{700,701},12};
+    DOOR_PLAY(sandbox3d_play_session_set_project_state(session,project,NULL,0)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_set_door_states(session,&binding,1)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_set_input_context(session,NULL,NULL,ray.origin)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&closed)==HENKA_SUCCESS);
+    henka_script_api_value args[2]={
+        {HENKA_SCRIPT_API_VALUE_ENTITY,{.entity=id},false},
+        {HENKA_SCRIPT_API_VALUE_VEC3,{.vec3={1,1,1}},false}};
+    henka_script_api_value output;
+    DOOR_PLAY(henka_script_host_invoke(sandbox3d_play_session_get_script_host(session),
+        HENKA_SCRIPT_API_TRANSFORM_SET_POSITION,args,2,&output)==HENKA_SUCCESS&&
+        output.type==HENKA_SCRIPT_API_VALUE_RESULT&&output.as.result==HENKA_ERROR_INVALID_STATE);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&
+        memcmp(&test_pose,&closed,sizeof(closed))==0);
+    henka_physics_body_desc capsule={0};capsule.type=HENKA_PHYSICS_BODY_KINEMATIC;
+    capsule.transform=henka_transform_identity();capsule.transform.position=(henka_vec3){.02f,1,1.5f};
+    capsule.collider=henka_physics_collider_capsule(.12f,.4f);capsule.material=henka_physics_material_default();
+    DOOR_PLAY(henka_physics_body_create(world,&capsule,&blocker)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_SUCCESS&&target.document_id==id);
+    for(size_t i=0;i<15;++i)DOOR_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&memcmp(&test_pose,&closed,sizeof(closed))==0);
+    DOOR_PLAY(henka_script_state_store_get(store,(henka_script_state_identity){id,behavior},201,&value,&present)==HENKA_SUCCESS&&!present);
+    DOOR_PLAY(henka_script_state_store_get(project,binding.project,binding.key,&value,&present)==HENKA_SUCCESS&&!present);
+    DOOR_PLAY(henka_physics_body_destroy(world,blocker)==HENKA_SUCCESS);blocker=0;
+    DOOR_PLAY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_SUCCESS&&target.document_id==id);
+    for(size_t i=0;i<14;++i)DOOR_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_script_state_store_get(project,binding.project,binding.key,&value,&present)==HENKA_SUCCESS&&
+        present&&value.type==HENKA_SCRIPT_STATE_VALUE_BOOL&&!value.as.boolean);
+    DOOR_PLAY(henka_script_state_store_get(store,(henka_script_state_identity){id,behavior},201,&value,&present)==HENKA_SUCCESS&&!present);
+    DOOR_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_script_state_store_get(project,binding.project,binding.key,&value,&present)==HENKA_SUCCESS&&
+        present&&value.type==HENKA_SCRIPT_STATE_VALUE_BOOL&&value.as.boolean);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&fabsf(test_pose.position.x+.46f)<.0001f&&fabsf(test_pose.position.z-1.46f)<.0001f);
+    DOOR_PLAY(henka_script_state_store_get(store,(henka_script_state_identity){id,behavior},201,&value,&present)==HENKA_SUCCESS&&present&&value.as.i32==1);
+    DOOR_PLAY(sandbox3d_play_session_interact(session,(henka_ray){{-.46f,1,0},{0,0,1}},0,&target)==HENKA_SUCCESS);
+    for(size_t i=0;i<15;++i)DOOR_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_script_state_store_get(store,(henka_script_state_identity){id,behavior},201,&value,&present)==HENKA_SUCCESS&&present&&value.as.i32==1);
+    DOOR_PLAY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&memcmp(&test_pose,&closed,sizeof(closed))==0);
+    /* Fresh runtime restores physical open pose from the existing true
+     * receipt, without redispatching the endpoint callback. */
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&
+        fabsf(test_pose.position.x+.46f)<.0001f&&fabsf(test_pose.position.z-1.46f)<.0001f);
+    DOOR_PLAY(sandbox3d_play_session_interact(session,(henka_ray){{-.46f,1,0},{0,0,1}},0,&target)==HENKA_SUCCESS);
+    for(size_t i=0;i<15;++i)DOOR_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_script_state_store_get(store,(henka_script_state_identity){id,behavior},201,&value,&present)==HENKA_SUCCESS&&present&&value.as.i32==1);
+    DOOR_PLAY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    /* A corrupt type or newly present solid must never masquerade as a
+     * restored physically open door. The existing true receipt is retained. */
+    DOOR_PLAY(henka_script_state_store_set(project,binding.project,binding.key,
+        (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_I32,.as.i32=1})==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_ERROR_INVALID_STATE);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&memcmp(&test_pose,&closed,sizeof(closed))==0);
+    DOOR_PLAY(henka_script_state_store_set(project,binding.project,binding.key,
+        (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_BOOL,.as.boolean=true})==HENKA_SUCCESS);
+    DOOR_PLAY(henka_physics_body_create(world,&capsule,&blocker)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_ERROR_INVALID_STATE);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&memcmp(&test_pose,&closed,sizeof(closed))==0);
+    DOOR_PLAY(henka_script_state_store_get(project,binding.project,binding.key,&value,&present)==HENKA_SUCCESS&&present&&value.as.boolean);
+    DOOR_PLAY(henka_physics_body_destroy(world,blocker)==HENKA_SUCCESS);blocker=0;
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_SUCCESS&&sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    DOOR_PLAY(henka_script_state_store_remove(project,binding.project,binding.key)==HENKA_SUCCESS);
+    for(uint32_t k=1;k<=HENKA_SCRIPT_STATE_MAX_VALUES;++k)
+        DOOR_PLAY(henka_script_state_store_set(project,(henka_script_state_identity){800,801},k,
+            (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_BOOL,.as.boolean=false})==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    DOOR_PLAY(sandbox3d_play_session_interact(session,ray,0,&target)==HENKA_ERROR_LIMIT);
+    DOOR_PLAY(henka_scene_get_entity_transform(scene,entity,&test_pose)==HENKA_SUCCESS&&memcmp(&test_pose,&closed,sizeof(closed))==0);
+    DOOR_PLAY(henka_script_state_store_get(project,binding.project,binding.key,&value,&present)==HENKA_SUCCESS&&!present);
+    DOOR_PLAY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    ok=true;
+done:
+    if(blocker&&world)(void)henka_physics_body_destroy(world,blocker);
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_script_state_store_destroy(store);henka_script_state_store_destroy(project);
+    henka_scene_destroy(scene);henka_scene_document_destroy(doc);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef DOOR_PLAY
+}
+
 int main(void)
 {
+    if(!test_persisted_oriented_box_play())return 1;
+    if(!test_authored_hinged_door_play())return 1;
     const char* audio_path = "build/test_tmp/play_session_audio.wav";
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
@@ -698,7 +1021,7 @@ int main(void)
         fprintf(stderr, "authored capsule persistence and Play integration test failed\n");
         return 1;
     }
-    if (!test_character_controller_play_integration(false) || !test_character_controller_play_integration(true))
+    if (!test_character_controller_play_integration(false,false) || !test_character_controller_play_integration(true,false) || !test_character_controller_play_integration(false,true))
     {
         fprintf(stderr, "character controller Play integration test failed\n");
         return 1;

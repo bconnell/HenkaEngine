@@ -1,5 +1,6 @@
 #include <henka/authoring_vegetation.h>
 #include <henka/authoring_uv.h>
+#include "authoring_ring_cap.h"
 
 #include <math.h>
 
@@ -55,14 +56,12 @@ static bool vegetation_dimension(float v)
 }
 
 static henka_result vegetation_face(henka_authoring_mesh* mesh,
-    henka_authoring_vertex_id a,henka_authoring_vertex_id b,henka_authoring_vertex_id c,
-    henka_vec2 ua,henka_vec2 ub,henka_vec2 uc,uint32_t region,bool smooth)
+    const henka_authoring_vertex_id* ids,const henka_vec2* uvs,
+    size_t count,uint32_t region,bool smooth)
 {
-    const henka_authoring_vertex_id ids[3]={a,b,c};
-    const henka_vec2 uvs[3]={ua,ub,uc};
     henka_authoring_face_id face;
-    henka_result result=henka_authoring_mesh_add_face(mesh,ids,3U,region,smooth,&face);
-    for (size_t i=0U;i<3U && result==HENKA_SUCCESS;++i)
+    henka_result result=henka_authoring_mesh_add_face(mesh,ids,count,region,smooth,&face);
+    for (size_t i=0U;i<count && result==HENKA_SUCCESS;++i)
         result=henka_authoring_mesh_set_face_corner_uv(mesh,face,i,uvs[i]);
     return result;
 }
@@ -98,28 +97,16 @@ static henka_result vegetation_tube(henka_authoring_mesh* mesh,
             const size_t k=(j+1U)%segments;
             const float u0=(float)j/(float)segments,u1=(float)(j+1U)/(float)segments;
             const float v0=(float)i/(float)(ring_count-1U),v1=(float)(i+1U)/(float)(ring_count-1U);
-            result=vegetation_face(mesh,ids[i][j],ids[i][k],ids[i+1U][k],
-                (henka_vec2){u0,v0},(henka_vec2){u1,v0},(henka_vec2){u1,v1},region,true);
-            if (result==HENKA_SUCCESS)
-                result=vegetation_face(mesh,ids[i][j],ids[i+1U][k],ids[i+1U][j],
-                    (henka_vec2){u0,v0},(henka_vec2){u1,v1},(henka_vec2){u0,v1},region,true);
+            /* One authored quad per side panel. The render fan uses the
+             * same diagonal, vertices and corner UVs as the old two triangles. */
+            const henka_authoring_vertex_id face[4]={ids[i][j],ids[i][k],ids[i+1U][k],ids[i+1U][j]};
+            const henka_vec2 uv[4]={{u0,v0},{u1,v0},{u1,v1},{u0,v1}};
+            result=vegetation_face(mesh,face,uv,4U,region,true);
         }
     for (size_t cap=0U;cap<2U && result==HENKA_SUCCESS;++cap)
     {
         const size_t row=cap?ring_count-1U:0U;
-        henka_authoring_vertex_id center;
-        result=henka_authoring_mesh_add_vertex(mesh,rings[row].center,
-            (henka_vec2){0.5f,0.5f},region,&center);
-        for (size_t j=0U;j<segments && result==HENKA_SUCCESS;++j)
-        {
-            const size_t k=(j+1U)%segments;
-            const float a=2.0f*VEGETATION_PI*(float)j/(float)segments;
-            const float b=2.0f*VEGETATION_PI*(float)k/(float)segments;
-            const henka_vec2 uj={0.5f+0.5f*cosf(a),0.5f+0.5f*sinf(a)};
-            const henka_vec2 uk={0.5f+0.5f*cosf(b),0.5f+0.5f*sinf(b)};
-            result=vegetation_face(mesh,center,ids[row][cap?j:k],ids[row][cap?k:j],
-                (henka_vec2){0.5f,0.5f},cap?uj:uk,cap?uk:uj,region,false);
-        }
+        result=henka_authoring_ring_cap(mesh,ids[row],segments,rings[row].center,cap==0U,region);
     }
     return result;
 }
@@ -146,20 +133,28 @@ static henka_result vegetation_finish(henka_authoring_mesh* mesh,
             henka_authoring_face_id id;
             if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
             const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
-            if (!face || face->corner_count!=3U)
+            if (!face || (face->corner_count!=3U && face->corner_count!=4U))
             {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
+            henka_vec3 normal;
+            result=henka_authoring_mesh_get_face_normal(mesh,id,&normal);
+            if (result!=HENKA_SUCCESS) break;
             const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(mesh,face->vertices[0]);
-            const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(mesh,face->vertices[1]);
-            const henka_authoring_vertex* c=henka_authoring_mesh_get_vertex(mesh,face->vertices[2]);
-            if (!a || !b || !c)
-            {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
-            const henka_vec3 ab=vegetation_sub(b->position,a->position);
-            const henka_vec3 ac=vegetation_sub(c->position,a->position);
-            const double x=(double)ab.y*ac.z-(double)ab.z*ac.y;
-            const double y=(double)ab.z*ac.x-(double)ab.x*ac.z;
-            const double z=(double)ab.x*ac.y-(double)ab.y*ac.x;
-            if (!isfinite(x*x+y*y+z*z) || x*x+y*y+z*z<=0.0)
-                result=HENKA_ERROR_INVALID_ARGUMENT;
+            if (!a) {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
+            /* Validate each render-fan triangle, not just the polygon normal. */
+            for (size_t k=1U;k+1U<face->corner_count;++k)
+            {
+                const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(mesh,face->vertices[k]);
+                const henka_authoring_vertex* c=henka_authoring_mesh_get_vertex(mesh,face->vertices[k+1U]);
+                if (!b || !c) {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
+                const henka_vec3 ab=vegetation_sub(b->position,a->position);
+                const henka_vec3 ac=vegetation_sub(c->position,a->position);
+                const double x=(double)ab.y*ac.z-(double)ab.z*ac.y;
+                const double y=(double)ab.z*ac.x-(double)ab.x*ac.z;
+                const double z=(double)ab.x*ac.y-(double)ab.y*ac.x;
+                const double alignment=x*normal.x+y*normal.y+z*normal.z;
+                if (!isfinite(x*x+y*y+z*z) || x*x+y*y+z*z<=0.0 || !(alignment>0.0))
+                {result=HENKA_ERROR_INVALID_ARGUMENT;break;}
+            }
         }
         for (size_t i=0U;i<capacity->max_edges && result==HENKA_SUCCESS;++i)
         {
@@ -188,7 +183,7 @@ static bool vegetation_capacity(const henka_authoring_mesh_desc* capacity,
     size_t vertices,size_t edges,size_t faces)
 {
     return capacity->max_vertices>=vertices && capacity->max_edges>=edges &&
-        capacity->max_faces>=faces && capacity->max_face_corners>=3U;
+        capacity->max_faces>=faces && capacity->max_face_corners>=4U;
 }
 
 henka_result henka_authoring_mesh_create_tree(const henka_authoring_mesh_desc* capacity,
@@ -203,8 +198,12 @@ henka_result henka_authoring_mesh_create_tree(const henka_authoring_mesh_desc* c
         tree->radial_segments<4U || tree->radial_segments>VEGETATION_MAX_SEGMENTS)
         return HENKA_ERROR_INVALID_ARGUMENT;
     const size_t n=tree->radial_segments,ring_total=8U+6U*tree->branches;
-    if (!vegetation_capacity(capacity,n*ring_total+4U*(tree->branches+1U),
-        3U*n*ring_total,2U*n*ring_total)) return HENKA_ERROR_LIMIT;
+    const size_t tubes=2U+2U*tree->branches;
+    const size_t cap_faces=n==4U?1U:(n+1U)/2U;
+    const size_t cap_spokes=n==4U?0U:cap_faces;
+    if (!vegetation_capacity(capacity,n*ring_total+(n==4U?0U:2U*tubes),
+        n*(2U*ring_total-tubes)+2U*tubes*cap_spokes,
+        n*(ring_total-tubes)+2U*tubes*cap_faces)) return HENKA_ERROR_LIMIT;
     henka_authoring_mesh* mesh=NULL;
     henka_result result=henka_authoring_mesh_create(capacity,&mesh);
     if (result!=HENKA_SUCCESS) return result;
@@ -254,7 +253,7 @@ henka_result henka_authoring_mesh_create_grass(const henka_authoring_mesh_desc* 
         grass->blade_width>grass->height*0.4f || grass->spread_radius>grass->height*4.0f ||
         grass->blades<1U || grass->blades>64U)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!vegetation_capacity(capacity,14U*grass->blades,36U*grass->blades,24U*grass->blades))
+    if (!vegetation_capacity(capacity,12U*grass->blades,20U*grass->blades,10U*grass->blades))
         return HENKA_ERROR_LIMIT;
     henka_authoring_mesh* mesh=NULL;
     henka_result result=henka_authoring_mesh_create(capacity,&mesh);

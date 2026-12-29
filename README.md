@@ -258,6 +258,12 @@ current public Audio workflow. Complete game project serialization remains futur
 ### Subsystems and workflows
 
 - [Runtime foundations](docs/runtime-foundations.md)
+- [Native dialogue runtime and UI](docs/dialogue-runtime.md)
+- [Native authored dialogue assets](docs/dialogue-asset-format.md)
+- [Standalone project dialogue bindings](docs/dialogue-project-play.md)
+- [Native dialogue script consequence bridge](docs/dialogue-script-bridge.md)
+- [Identity-bound script-state restart checkpoints](docs/script-state-restart-checkpoint.md)
+- [Standalone project progress](docs/project-player-progress.md)
 - [UI and workspace](docs/ui.md)
 - [Model loading](docs/model-loading.md)
 - [Terrain](docs/terrain.md)
@@ -322,6 +328,10 @@ response times, ownership, project-direction control, and alternate licensing
 are outside sponsorship terms. Feature decisions remain based on stability,
 maintainability, scope, and usefulness to the wider engine. See
 [SUPPORT.md](SUPPORT.md) for the full terms and other ways to help.
+
+## Compliance and accessibility
+
+See the [compliance and accessibility status](docs/compliance-and-accessibility.md) for release controls, current accessibility evidence, open gates, security reporting, licensing and package provenance.
 
 ## License
 

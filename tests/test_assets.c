@@ -1381,74 +1381,63 @@ static void henka_test_gltf_scene_dependency_failure_is_transactional(void)
     HENKA_TEST_ASSERT(reload_transactional);
 }
 
-static void henka_test_gltf_scene_light_limit_is_transactional(void)
+static void henka_test_gltf_scene_extended_lights_are_transactional(void)
 {
-    henka_asset_manager manager;
+    henka_asset_manager manager={0};
     static henka_gltf_scene_asset asset;
-    henka_model_scene_node nodes[6] = {0};
-    size_t root_offsets[1] = {0};
-    size_t root_counts[1] = {0};
-    int roots[6] = {0};
-    henka_model_scene_light lights[5] = {0};
-    henka_mesh mesh;
-    henka_shader shader;
-    henka_scene* target = NULL;
+    henka_model_scene_node nodes[6]={0};
+    size_t root_offsets[1]={0},root_counts[1]={5};
+    int roots[6]={0,1,2,3,4,5};
+    henka_model_scene_light lights[5]={0};
+    henka_mesh mesh={0};henka_shader shader={0};
+    henka_model_scene_primitive primitive={0};henka_mesh* meshes[]={&mesh};
+    henka_scene* target=NULL;
     henka_entity existing;
-    henka_entity first_entity;
-    size_t entity_count = SIZE_MAX;
-    uint64_t revision_before;
-    size_t index;
-
-    memset(&manager, 0, sizeof(manager));
-    memset(&asset, 0, sizeof(asset));
-    memset(&mesh, 0, sizeof(mesh));
-    memset(&shader, 0, sizeof(shader));
-    asset.shader = &shader;
-    asset.data.nodes = nodes;
-    asset.data.scene_root_offsets = root_offsets;
-    asset.data.scene_root_counts = root_counts;
-    asset.data.scene_root_nodes = roots;
-    asset.data.lights = lights;
-    asset.data.scene_count = 1U;
-    asset.data.active_scene_index = 0U;
-    asset.data.scene_root_counts[0] = 6U;
-    asset.data.scene_root_node_count = 6U;
-    asset.data.node_count = 6U;
-    asset.data.light_count = 5U;
-    henka_model_scene_primitive primitive = {0};
-    henka_mesh* primitive_meshes[1] = {NULL};
-    asset.data.primitives = &primitive;
-    asset.primitive_meshes = primitive_meshes;
-    asset.data.primitive_count = 1U;
-    asset.data.primitives[0].mesh_index = 0U;
-    asset.primitive_meshes[0] = &mesh;
-    for (index = 0U; index < 6U; ++index)
-    {
-        asset.data.scene_root_nodes[index] = (int)index;
-        asset.data.nodes[index].parent_index = -1;
-        asset.data.nodes[index].mesh_index = -1;
-        asset.data.nodes[index].camera_index = -1;
-        asset.data.nodes[index].light_index = index < 5U ? (int)index : -1;
-        asset.data.nodes[index].world_matrix = henka_mat4_identity();
+    size_t entity_count=SIZE_MAX;
+    uint64_t revision;
+    memset(&asset,0,sizeof(asset));
+    asset.data.nodes=nodes;asset.data.scene_root_offsets=root_offsets;asset.data.scene_root_counts=root_counts;
+    asset.data.scene_root_nodes=roots;asset.data.lights=lights;asset.data.scene_count=1;
+    asset.data.scene_root_node_count=5;asset.data.node_count=5;asset.data.light_count=5;
+    for(size_t i=0;i<5;++i){
+        nodes[i].parent_index=-1;nodes[i].mesh_index=-1;nodes[i].camera_index=-1;nodes[i].light_index=(int)i;
+        nodes[i].world_matrix=henka_mat4_identity();nodes[i].world_matrix.m[12]=(float)i;
+        nodes[i].world_transform=henka_transform_identity();
+        lights[i].type=HENKA_MODEL_SCENE_LIGHT_POINT;lights[i].color=(henka_vec3){1,.8f,.6f};
+        lights[i].intensity=(float)(i+1);lights[i].range=12.0f;
     }
-    asset.data.nodes[5].mesh_index = 0;
-
-    HENKA_TEST_ASSERT(henka_scene_create(&target) == HENKA_SUCCESS);
-    existing = henka_scene_create_entity_named(target, "Existing");
-    HENKA_TEST_ASSERT(existing != HENKA_INVALID_ENTITY);
-    revision_before = henka_scene_get_render_revision(target);
-    HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(
-        &manager, &asset, target, "Imported ", &entity_count) == HENKA_ERROR_LIMIT);
-    HENKA_TEST_ASSERT(entity_count == 0U);
-    HENKA_TEST_ASSERT(henka_scene_get_entity_count(target) == 1U);
-    first_entity = henka_scene_get_entity_at_index(target, 0U);
-    HENKA_TEST_ASSERT(first_entity == existing);
-    HENKA_TEST_ASSERT(henka_scene_get_render_revision(target) == revision_before);
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
-    {
+    HENKA_TEST_ASSERT(henka_scene_create(&target)==HENKA_SUCCESS);
+    existing=henka_scene_create_entity_named(target,"Existing");
+    HENKA_TEST_ASSERT(existing!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(&manager,&asset,target,"Imported ",&entity_count)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(entity_count==0U&&henka_scene_get_entity_count(target)==1U);
+    HENKA_TEST_ASSERT(henka_scene_is_entity_valid(target,existing)&&henka_scene_get_light_count(target)==5U);
+    for(uint32_t i=0;i<5;++i){
         henka_scene_light_desc light;
-        HENKA_TEST_ASSERT(henka_scene_get_light(target, (uint32_t)index, &light) != HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_light(target,i,&light)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(light.position.x,(float)i,.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(light.intensity,(float)(i+1),.0001f);
     }
+    revision=henka_scene_get_render_revision(target);
+    lights[4].intensity=-1.0f; /* failure after four further candidate additions */
+    HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(&manager,&asset,target,"Invalid ",&entity_count)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(entity_count==0&&henka_scene_get_light_count(target)==5U&&henka_scene_get_render_revision(target)==revision);
+    HENKA_TEST_ASSERT(henka_scene_is_entity_valid(target,existing));
+    /* Combined actual mesh-bearing candidate: first construct the mesh
+       entity and four valid additional lights, then fail the fifth. */
+    asset.data.node_count=6;asset.data.scene_root_node_count=6;root_counts[0]=6;
+    nodes[5].parent_index=-1;nodes[5].mesh_index=0;nodes[5].camera_index=-1;
+    nodes[5].light_index=-1;nodes[5].world_transform=henka_transform_identity();
+    nodes[5].world_matrix=henka_mat4_identity();
+    asset.shader=&shader;asset.data.primitives=&primitive;asset.primitive_meshes=meshes;
+    asset.data.primitive_count=1;primitive.mesh_index=0;primitive.material_index=-1;
+    HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(&manager,&asset,target,"Invalid mesh + lights ",&entity_count)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(entity_count==0&&henka_scene_get_entity_count(target)==1U);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(target)==5U&&henka_scene_get_render_revision(target)==revision);
+    lights[4].intensity=5.0f;
+    HENKA_TEST_ASSERT(henka_assets_instantiate_gltf_scene(&manager,&asset,target,"Valid mesh + lights ",&entity_count)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(entity_count==1U&&henka_scene_get_entity_count(target)==2U&&henka_scene_get_light_count(target)==10U);
+    HENKA_TEST_ASSERT(henka_scene_is_entity_valid(target,existing));
     henka_scene_destroy(target);
 }
 
@@ -3091,7 +3080,7 @@ void henka_test_assets(void)
     henka_test_native_material_missing_dependency_is_not_published();
     henka_test_material_dependency_failure_is_transactional();
     henka_test_gltf_scene_dependency_failure_is_transactional();
-    henka_test_gltf_scene_light_limit_is_transactional();
+    henka_test_gltf_scene_extended_lights_are_transactional();
     henka_test_gltf_scene_instantiation_preserves_mutator_errors();
     henka_test_gltf_scene_instantiation_preserves_global_bindings();
     henka_test_gltf_scene_instantiation_revision_limit_is_transactional();

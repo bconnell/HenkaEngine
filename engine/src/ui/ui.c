@@ -1,4 +1,5 @@
 #include <henka/ui.h>
+#include <henka/ui_dialogue.h>
 
 #include <ctype.h>
 #include <float.h>
@@ -19,7 +20,6 @@ typedef struct henka_ui_glyph
 } henka_ui_glyph;
 
 #define HENKA_UI_MAX_ID_BYTES ((size_t)255U)
-#define HENKA_UI_MAX_TEXT_BYTES ((size_t)4096U)
 #define HENKA_UI_OVERLAY_DISC_SAMPLES ((size_t)64U)
 
 static bool henka_ui_float_is_finite(float value)
@@ -131,15 +131,21 @@ static bool henka_ui_register_navigation_id(
 {
     size_t index;
     size_t length;
+    size_t required_capacity;
+    size_t new_capacity;
+    size_t allocation_size;
+    char (*ids)[256];
 
+    if (context != NULL && !context->navigation_enrollment_enabled)
+    {
+        return true;
+    }
     if (context == NULL ||
         !henka_checked_c_string_length(
             id,
             HENKA_UI_MAX_ID_BYTES,
             &length) ||
-        length == 0U ||
-        context->navigation_id_count >=
-            HENKA_UI_MAX_NAVIGATION_ITEMS)
+        length == 0U)
     {
         return false;
     }
@@ -152,6 +158,26 @@ static bool henka_ui_register_navigation_id(
         {
             return false;
         }
+    }
+
+    /* Navigation inventory follows actual drawn controls, rather than the
+     * former fixed 256-row array. Share the existing draw resource ceiling. */
+    if (!henka_checked_size_add(context->navigation_id_count, 1U, &required_capacity) ||
+        !henka_checked_capacity(context->navigation_id_capacity,
+            required_capacity, 32U, HENKA_UI_MAX_DRAW_ITEMS, &new_capacity) ||
+        !henka_checked_size_multiply(new_capacity, sizeof(*ids), &allocation_size))
+    {
+        return false;
+    }
+    if (new_capacity != context->navigation_id_capacity)
+    {
+        ids = henka_realloc(context->navigation_ids, allocation_size);
+        if (ids == NULL)
+        {
+            return false;
+        }
+        context->navigation_ids = ids;
+        context->navigation_id_capacity = new_capacity;
     }
 
     memcpy(
@@ -205,6 +231,7 @@ static bool henka_ui_focused_navigation_id_equals(
     size_t length;
 
     if (context == NULL ||
+        !context->navigation_enrollment_enabled ||
         !context->focused_navigation_id_set ||
         !henka_checked_c_string_length(
             id,
@@ -216,6 +243,24 @@ static bool henka_ui_focused_navigation_id_equals(
     }
 
     return strcmp(context->focused_navigation_id, id) == 0;
+}
+
+static bool henka_ui_navigation_focus_from_pointer(
+    henka_ui_context* context, const char* id)
+{
+    return !context->navigation_enrollment_enabled ||
+        henka_ui_set_focused_navigation_id(context, id);
+}
+
+static bool henka_ui_navigation_enter_activates(
+    const henka_ui_context* context, bool focused)
+{
+    return focused && context->navigation_enter_pressed &&
+        !context->navigation_up_pressed && !context->navigation_down_pressed &&
+        !context->navigation_left_pressed && !context->navigation_right_pressed &&
+        !context->mouse_left_pressed && !context->mouse_left_down &&
+        !context->mouse_left_released &&
+        (context->consumed_navigation_mask & HENKA_UI_NAVIGATION_ENTER) == 0U;
 }
 
 static bool henka_ui_find_focused_navigation_index(
@@ -258,8 +303,13 @@ static void henka_ui_finalize_navigation(
     size_t focused_index;
     bool has_focus;
 
-    if (context == NULL || context->navigation_id_count == 0U)
+    if (context == NULL)
     {
+        return;
+    }
+    if (context->navigation_id_count == 0U)
+    {
+        henka_ui_clear_focused_navigation_id(context);
         return;
     }
 
@@ -283,9 +333,10 @@ static void henka_ui_finalize_navigation(
                 context,
                 context->navigation_ids[focused_index]);
         }
-        else if (focused_index > 0U)
+        else if (focused_index > 0U || context->navigation_wrap)
         {
-            focused_index -= 1U;
+            focused_index = focused_index > 0U
+                ? focused_index - 1U : context->navigation_id_count - 1U;
             (void)henka_ui_set_focused_navigation_id(
                 context,
                 context->navigation_ids[focused_index]);
@@ -304,9 +355,11 @@ static void henka_ui_finalize_navigation(
                 context,
                 context->navigation_ids[focused_index]);
         }
-        else if (focused_index + 1U < context->navigation_id_count)
+        else if (focused_index + 1U < context->navigation_id_count ||
+                 context->navigation_wrap)
         {
-            focused_index += 1U;
+            focused_index = focused_index + 1U < context->navigation_id_count
+                ? focused_index + 1U : 0U;
             (void)henka_ui_set_focused_navigation_id(
                 context,
                 context->navigation_ids[focused_index]);
@@ -1057,7 +1110,7 @@ static henka_result henka_ui_draw_text_raw(
         !henka_ui_float_is_finite(x) || !henka_ui_float_is_finite(y) ||
         !henka_ui_float_is_finite(scale) || scale <= 0.0f || scale > HENKA_UI_MAX_SCALE ||
         !henka_ui_vec4_is_finite(color) ||
-        !henka_checked_c_string_length(text, HENKA_UI_MAX_TEXT_BYTES, &text_length))
+        !henka_checked_c_string_length(text, HENKA_UI_TEXT_MAX_BYTES, &text_length))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1160,6 +1213,100 @@ static henka_result henka_ui_draw_text(
         color);
 }
 
+/* Tooltip paint is deferred to the end of this frame, so lower-priority
+ * labels cannot overwrite it. Its geometry never intersects the anchor;
+ * it registers no pointer/focus targets and disappears when hover leaves. */
+void henka_ui_queue_hover_tooltip(
+    henka_ui_context* context, henka_ui_rect anchor, const char* text)
+{
+    size_t length = 0U;
+    if (context == NULL || !context->frame_active || !context->visible ||
+        context->mouse_left_down || context->mouse_left_pressed ||
+        !henka_ui_rect_is_finite(anchor) ||
+        !henka_ui_rect_contains(anchor, context->mouse_position) ||
+        !henka_checked_c_string_length(text, HENKA_UI_TEXT_MAX_BYTES, &length) ||
+        length == 0U)
+        return;
+    memcpy(context->hover_tooltip, text, length + 1U);
+    context->hover_tooltip_anchor = anchor;
+}
+
+static void henka_ui_flush_hover_tooltip(henka_ui_context* context)
+{
+    const float spacing = 4.0f;
+    const float padding = 8.0f;
+    const henka_ui_rect anchor = context->hover_tooltip_anchor;
+    henka_vec2 logical_frame = {0};
+    float right, bottom;
+    if (!context->visible || context->hover_tooltip[0] == '\0' ||
+        henka_ui_context_framebuffer_to_logical(context,
+            (henka_vec2){(float)context->framebuffer_width,
+                         (float)context->framebuffer_height}, &logical_frame) != HENKA_SUCCESS)
+        return;
+    right = logical_frame.x - spacing;
+    bottom = logical_frame.y - spacing;
+    const henka_ui_rect regions[] = {
+        {anchor.x + anchor.width + spacing, spacing,
+         right - anchor.x - anchor.width - spacing, bottom - spacing},
+        {spacing, spacing, anchor.x - 2.0f * spacing, bottom - spacing},
+        {spacing, anchor.y + anchor.height + spacing,
+         right - spacing, bottom - anchor.y - anchor.height - spacing},
+        {spacing, spacing, right - spacing, anchor.y - 2.0f * spacing}};
+    henka_ui_rect fit = {0};
+    char wrapped[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    char chosen[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    int full_width = 0, full_height = 0;
+    bool placed = false;
+    size_t i;
+    henka_ui_draw_checkpoint checkpoint;
+    henka_result result;
+    if (!henka_ui_rect_contains(anchor, context->mouse_position) ||
+        henka_ui_measure_text_for_context(context, context->hover_tooltip,
+            1.0f, &full_width, &full_height) != HENKA_SUCCESS)
+        return;
+    for (i = 0U; i < sizeof(regions) / sizeof(regions[0]); ++i)
+    {
+        const henka_ui_rect room = regions[i];
+        size_t lines = 1U;
+        int width = full_width, height = full_height;
+        const char* candidate = context->hover_tooltip;
+        if (room.width <= 2.0f * padding || room.height <= 2.0f * padding)
+            continue;
+        if ((float)width > room.width - 2.0f * padding)
+        {
+            if (henka_ui_wrap_text(context, candidate, room.width - 2.0f * padding,
+                    wrapped, sizeof(wrapped), &lines) != HENKA_SUCCESS ||
+                henka_ui_measure_text_for_context(context, wrapped,
+                    1.0f, &width, &height) != HENKA_SUCCESS)
+                continue;
+            candidate = wrapped;
+        }
+        if ((float)width + 2.0f * padding > room.width ||
+            (float)height + 2.0f * padding > room.height)
+            continue;
+        fit.width = (float)width + 2.0f * padding;
+        fit.height = (float)height + 2.0f * padding;
+        fit.x = i == 0U ? room.x : i == 1U ? room.x + room.width - fit.width :
+            fmaxf(room.x, fminf(anchor.x, room.x + room.width - fit.width));
+        fit.y = i == 2U ? room.y : i == 3U ? room.y + room.height - fit.height :
+            fmaxf(room.y, fminf(anchor.y, room.y + room.height - fit.height));
+        memcpy(chosen, candidate, strlen(candidate) + 1U);
+        /* Prefer a readable side placement (even wrapped) to covering the
+         * controls and state text directly above or below the anchor. */
+        placed = true;
+        break;
+    }
+    if (!placed) return; /* No readable, non-overlapping space. */
+    henka_ui_capture_checkpoint(context, &checkpoint);
+    result = henka_ui_push_rect(context, fit, g_ui_hint_fill);
+    if (result == HENKA_SUCCESS)
+        result = henka_ui_push_border(context, fit, 1.0f, g_ui_hint_border);
+    if (result == HENKA_SUCCESS)
+        result = henka_ui_draw_text(context, fit.x + padding, fit.y + padding,
+            1.0f, chosen, g_ui_text_color);
+    if (result != HENKA_SUCCESS) henka_ui_restore_checkpoint(context, &checkpoint);
+}
+
 static bool henka_ui_control_is_hot(henka_ui_context* context, henka_ui_rect bounds)
 {
     if (context == NULL || !context->visible)
@@ -1195,7 +1342,7 @@ static void henka_ui_copy_fit_text_bitmap_fallback(
         return;
     }
 
-    if (!henka_checked_c_string_length(source, HENKA_UI_MAX_TEXT_BYTES, &length))
+    if (!henka_checked_c_string_length(source, HENKA_UI_TEXT_MAX_BYTES, &length))
     {
         buffer[0] = '\0';
         return;
@@ -1233,7 +1380,7 @@ static void henka_ui_copy_fit_multiline_text_bitmap_fallback(
     if (source == NULL || max_columns == 0U || max_lines == 0U ||
         !henka_checked_c_string_length(
             source,
-            HENKA_UI_MAX_TEXT_BYTES,
+            HENKA_UI_TEXT_MAX_BYTES,
             &source_length))
     {
         return;
@@ -1474,11 +1621,15 @@ static bool henka_ui_button_internal(
     henka_vec4 idle_fill,
     henka_vec4 hover_fill,
     henka_vec4 active_fill,
+    henka_vec4 idle_border,
     henka_vec4 accent_color,
-    bool emphasized)
+    bool emphasized,
+    bool keyboard_navigation)
 {
     bool active;
     bool clicked;
+    bool focused = false;
+    bool keyboard_clicked = false;
     bool had_active;
     bool hot;
     bool owns_active;
@@ -1499,12 +1650,22 @@ static bool henka_ui_button_internal(
     }
 
     henka_ui_capture_checkpoint(context, &checkpoint);
+    if (keyboard_navigation)
+    {
+        if (!henka_ui_register_navigation_id(context, id))
+        {
+            henka_ui_restore_checkpoint(context, &checkpoint);
+            return false;
+        }
+        focused = henka_ui_focused_navigation_id_equals(context, id);
+        keyboard_clicked = henka_ui_navigation_enter_activates(context, focused);
+    }
     hot = henka_ui_control_is_hot(context, bounds);
     pressed = hot && context->mouse_left_pressed;
     had_active = henka_ui_active_id_equals(context, id);
     owns_active = had_active || pressed;
     active = context->mouse_left_down && owns_active;
-    clicked = hot && context->mouse_left_released && owns_active;
+    clicked = (hot && context->mouse_left_released && owns_active) || keyboard_clicked;
 
     result = henka_ui_push_rect(
         context,
@@ -1512,16 +1673,16 @@ static bool henka_ui_button_internal(
         active ? active_fill : (hot ? hover_fill : idle_fill));
 
     border_color =
-        emphasized || hot || active
+        emphasized || hot || active || focused
             ? accent_color
-            : g_ui_panel_border;
+            : idle_border;
 
     if (result == HENKA_SUCCESS)
     {
         result = henka_ui_push_border(
             context,
             bounds,
-            1.0f,
+            focused ? 2.0f : 1.0f,
             border_color);
     }
 
@@ -1540,7 +1701,8 @@ static bool henka_ui_button_internal(
         return false;
     }
 
-    if (pressed && !henka_ui_set_active_id(context, id))
+    if (pressed && (!henka_ui_set_active_id(context, id) ||
+        (keyboard_navigation && !henka_ui_navigation_focus_from_pointer(context, id))))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
@@ -1548,6 +1710,10 @@ static bool henka_ui_button_internal(
     if (context->mouse_left_released && owns_active)
     {
         henka_ui_clear_active_id(context);
+    }
+    if (keyboard_clicked)
+    {
+        context->consumed_navigation_mask |= HENKA_UI_NAVIGATION_ENTER;
     }
     return clicked;
 }
@@ -1582,6 +1748,7 @@ void henka_ui_destroy(henka_ui_context* context)
         return;
     }
 
+    henka_free(context->navigation_ids);
     henka_free(context->draw_rects);
     henka_free(context->draw_quads);
     henka_free(context->draw_lines);
@@ -1629,7 +1796,7 @@ henka_result henka_ui_begin_frame(
         frame_desc->framebuffer_height <= 0 ||
         !henka_ui_vec2_is_finite(frame_desc->mouse_position) ||
         (frame_desc->text_input == NULL && frame_desc->text_input_size != 0U) ||
-        frame_desc->text_input_size > HENKA_UI_MAX_TEXT_BYTES)
+        frame_desc->text_input_size > HENKA_UI_TEXT_MAX_BYTES)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1642,6 +1809,7 @@ henka_result henka_ui_begin_frame(
     }
 
     context->frame_active = true;
+    context->draw_list_visibility_current = true;
     context->wants_mouse = false;
     context->framebuffer_width = frame_desc->framebuffer_width;
     context->framebuffer_height = frame_desc->framebuffer_height;
@@ -1652,6 +1820,7 @@ henka_result henka_ui_begin_frame(
     context->text_backspace_pressed = frame_desc->text_backspace_pressed;
     context->text_input = frame_desc->text_input;
     context->text_input_size = frame_desc->text_input_size;
+    context->hover_tooltip[0] = '\0';
     context->draw_rect_count = 0U;
     context->draw_quad_count = 0U;
     context->draw_line_count = 0U;
@@ -1667,6 +1836,8 @@ henka_result henka_ui_begin_frame(
         frame_desc->navigation_right_pressed;
     context->navigation_enter_pressed =
         frame_desc->navigation_enter_pressed;
+    context->navigation_wrap = false;
+    context->navigation_enrollment_enabled = true;
     context->consumed_navigation_mask = 0U;
     if (!context->mouse_left_down && !context->mouse_left_released)
     {
@@ -1685,6 +1856,7 @@ henka_result henka_ui_end_frame(henka_ui_context* context)
     }
 
     henka_ui_finalize_navigation(context);
+    henka_ui_flush_hover_tooltip(context);
 
     context->frame_active = false;
     context->mouse_left_pressed = false;
@@ -1696,6 +1868,12 @@ void henka_ui_set_visible(henka_ui_context* context, bool visible)
 {
     if (context != NULL)
     {
+        /* A retained visible panel must not outlive Hide, and a hidden-only
+         * overlay must not flash when the panels reopen. Only a fresh frame
+         * validates the presentation again, even after Hide then Show. The
+         * command storage and font resources remain owned and reusable. */
+        if (context->visible != visible)
+            context->draw_list_visibility_current = false;
         context->visible = visible;
         if (!visible)
         {
@@ -1705,6 +1883,27 @@ void henka_ui_set_visible(henka_ui_context* context, bool visible)
             context->consumed_navigation_mask = 0U;
             context->wants_mouse = false;
         }
+    }
+}
+
+void henka_ui_reset_navigation_focus(henka_ui_context* context)
+{
+    henka_ui_clear_focused_navigation_id(context);
+}
+
+void henka_ui_set_navigation_wrap(henka_ui_context* context, bool wrap)
+{
+    if (context != NULL && context->frame_active)
+    {
+        context->navigation_wrap = wrap;
+    }
+}
+
+void henka_ui_set_navigation_enrollment(henka_ui_context* context, bool enabled)
+{
+    if (context != NULL && context->frame_active)
+    {
+        context->navigation_enrollment_enabled = enabled;
     }
 }
 
@@ -1746,7 +1945,7 @@ henka_result henka_ui_text_field(
     size_t value_capacity,
     bool* out_changed)
 {
-    char candidate[HENKA_UI_MAX_TEXT_BYTES + 1U];
+    char candidate[HENKA_UI_TEXT_MAX_BYTES + 1U];
     henka_ui_draw_checkpoint checkpoint;
     size_t candidate_length;
     size_t value_length;
@@ -2639,7 +2838,7 @@ henka_result henka_ui_disclosure_row(
     if (pressed)
     {
         if (!henka_ui_set_active_id(context, id) ||
-            !henka_ui_set_focused_navigation_id(context, id))
+            !henka_ui_navigation_focus_from_pointer(context, id))
         {
             henka_ui_restore_checkpoint(context, &checkpoint);
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2681,7 +2880,7 @@ static henka_result henka_ui_measure_text_raw(
 
     if (text == NULL || out_width == NULL || out_height == NULL ||
         !henka_ui_float_is_finite(scale) || scale <= 0.0f || scale > HENKA_UI_MAX_SCALE ||
-        !henka_checked_c_string_length(text, HENKA_UI_MAX_TEXT_BYTES, &text_length))
+        !henka_checked_c_string_length(text, HENKA_UI_TEXT_MAX_BYTES, &text_length))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -2773,7 +2972,7 @@ henka_result henka_ui_measure_text_byte_offsets_x_for_context(
 
     if ((byte_offset_count > 0U &&
          (byte_offsets == NULL || out_x_positions == NULL)) ||
-        byte_offset_count > HENKA_UI_MAX_TEXT_BYTES + 1U)
+        byte_offset_count > HENKA_UI_TEXT_MAX_BYTES + 1U)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -2782,7 +2981,7 @@ henka_result henka_ui_measure_text_byte_offsets_x_for_context(
         out_x_positions[index] = 0.0f;
     }
     if (context == NULL || text == NULL ||
-        text_byte_count > HENKA_UI_MAX_TEXT_BYTES ||
+        text_byte_count > HENKA_UI_TEXT_MAX_BYTES ||
         memchr(text, '\0', text_byte_count) != NULL ||
         memchr(text, '\n', text_byte_count) != NULL ||
         memchr(text, '\r', text_byte_count) != NULL ||
@@ -3359,6 +3558,86 @@ henka_result henka_ui_overlay_hint(
     return result;
 }
 
+typedef struct henka_ui_overlay_values_layout
+{
+    float width,height,gap;
+    size_t rows_per_column;
+    bool stacked;
+} henka_ui_overlay_values_layout;
+
+static bool henka_ui_overlay_values_fit(henka_ui_rect available,size_t count,float width,float height,
+    bool stacked,henka_ui_overlay_values_layout* out)
+{
+    const float gap=4.0f;
+    if (!(width>0.0f && height>0.0f) || width>available.width || height>available.height) return false;
+    const double row_capacity=floor(((double)available.height+gap)/(height+gap));
+    if (!(row_capacity>=1.0)) return false;
+    const size_t rows=row_capacity>=(double)count?count:(size_t)row_capacity;
+    const size_t columns=1U+(count-1U)/rows;
+    if ((double)columns*width+(double)(columns-1U)*gap>(double)available.width) return false;
+    *out=(henka_ui_overlay_values_layout){width,height,gap,rows,stacked};
+    return true;
+}
+
+henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
+    const henka_ui_overlay_value* values,size_t count)
+{
+    if (!context || !context->frame_active || !henka_ui_rect_is_finite(available) ||
+        available.width<=0.0f || available.height<=0.0f || (count && !values))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!count) return HENKA_SUCCESS;
+    henka_vec2 logical={0};
+    if (henka_ui_framebuffer_to_logical(context,(henka_vec2){(float)context->framebuffer_width,
+            (float)context->framebuffer_height},&logical)!=HENKA_SUCCESS ||
+        available.x<0.0f || available.y<0.0f || available.x+available.width>logical.x ||
+        available.y+available.height>logical.y) return HENKA_ERROR_LIMIT;
+    float max_label=0.0f,max_value=0.0f,line_height=0.0f;
+    for (size_t i=0U;i<count;++i)
+    {
+        int lw=0,lh=0,vw=0,vh=0;
+        if (!values[i].label || !*values[i].label || !values[i].value || !*values[i].value ||
+            strpbrk(values[i].label,"\r\n\t") || strpbrk(values[i].value,"\r\n\t"))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_result result=henka_ui_measure_text_for_context(context,values[i].label,1.0f,&lw,&lh);
+        if (result==HENKA_SUCCESS) result=henka_ui_measure_text_for_context(context,values[i].value,1.0f,&vw,&vh);
+        if (result!=HENKA_SUCCESS) return result;
+        if (lw<=0 || lh<=0 || vw<=0 || vh<=0) return HENKA_ERROR_ASSET_SOURCE;
+        max_label=fmaxf(max_label,(float)lw);max_value=fmaxf(max_value,(float)vw);
+        line_height=fmaxf(line_height,(float)(lh>vh?lh:vh));
+    }
+    const float pad_x=8.0f,pad_y=4.0f;
+    henka_ui_overlay_values_layout layout={0};
+    /* Compact measured columns first; a genuinely wide label can use a
+     * stacked row without changing the preferred font scale. */
+    if (!henka_ui_overlay_values_fit(available,count,max_label+max_value+3.0f*pad_x,
+            line_height+2.0f*pad_y,false,&layout) &&
+        !henka_ui_overlay_values_fit(available,count,fmaxf(max_label,max_value)+2.0f*pad_x,
+            2.0f*line_height+3.0f*pad_y,true,&layout))
+        return HENKA_ERROR_LIMIT;
+    henka_ui_draw_checkpoint checkpoint;
+    henka_ui_capture_checkpoint(context,&checkpoint);
+    henka_result result=HENKA_SUCCESS;
+    for (size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+    {
+        const size_t column=i/layout.rows_per_column,row=i%layout.rows_per_column;
+        const henka_ui_rect rect={available.x+(float)column*(layout.width+layout.gap),
+            available.y+(float)row*(layout.height+layout.gap),layout.width,layout.height};
+        /* Rounding at the last column/row must not overflow the admitted region. */
+        if (!henka_ui_rect_is_finite(rect) || rect.x+rect.width>available.x+available.width+.001f ||
+            rect.y+rect.height>available.y+available.height+.001f)
+        { result=HENKA_ERROR_LIMIT;break; }
+        result=henka_ui_push_rect(context,rect,g_ui_hint_fill);
+        if (result==HENKA_SUCCESS) result=henka_ui_push_border(context,rect,1.0f,g_ui_hint_border);
+        if (result==HENKA_SUCCESS) result=henka_ui_draw_text(context,rect.x+pad_x,rect.y+pad_y,
+            1.0f,values[i].label,g_ui_muted_text_color);
+        if (result==HENKA_SUCCESS)
+            result=henka_ui_draw_text(context,rect.x+(layout.stacked?pad_x:max_label+2.0f*pad_x),
+                rect.y+(layout.stacked?line_height+2.0f*pad_y:pad_y),1.0f,values[i].value,g_ui_text_color);
+    }
+    if (result!=HENKA_SUCCESS) henka_ui_restore_checkpoint(context,&checkpoint);
+    return result;
+}
+
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
 {
     return henka_ui_button_internal(
@@ -3369,8 +3648,9 @@ bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bo
         g_ui_button_fill,
         g_ui_button_hover,
         g_ui_button_active,
+        g_ui_panel_border,
         g_ui_heading_color,
-        false);
+        false, false);
 }
 
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
@@ -3383,19 +3663,38 @@ bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui
         g_ui_primary_fill,
         g_ui_primary_hover,
         g_ui_primary_active,
+        g_ui_panel_border,
         g_ui_heading_color,
-        true);
+        true, false);
 }
 
-bool henka_ui_selectable(
+bool henka_ui_navigation_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)
+{
+    return henka_ui_button_internal(
+        context,
+        id,
+        bounds,
+        label,
+        g_ui_button_fill,
+        g_ui_button_hover,
+        g_ui_button_active,
+        g_ui_panel_border,
+        g_ui_heading_color,
+        false, true);
+}
+
+static bool henka_ui_selectable_internal(
     henka_ui_context* context,
     const char* id,
     henka_ui_rect bounds,
     const char* label,
-    bool selected)
+    bool selected,
+    bool keyboard_navigation)
 {
     bool active;
     bool clicked;
+    bool focused = false;
+    bool keyboard_clicked = false;
     bool had_active;
     bool hot;
     bool owns_active;
@@ -3415,12 +3714,22 @@ bool henka_ui_selectable(
     }
 
     henka_ui_capture_checkpoint(context, &checkpoint);
+    if (keyboard_navigation)
+    {
+        if (!henka_ui_register_navigation_id(context, id))
+        {
+            henka_ui_restore_checkpoint(context, &checkpoint);
+            return false;
+        }
+        focused = henka_ui_focused_navigation_id_equals(context, id);
+        keyboard_clicked = henka_ui_navigation_enter_activates(context, focused);
+    }
     hot = henka_ui_control_is_hot(context, bounds);
     pressed = hot && context->mouse_left_pressed;
     had_active = henka_ui_active_id_equals(context, id);
     owns_active = had_active || pressed;
     active = context->mouse_left_down && owns_active;
-    clicked = hot && context->mouse_left_released && owns_active;
+    clicked = (hot && context->mouse_left_released && owns_active) || keyboard_clicked;
 
     fill_color = active ? g_ui_button_active :
         (selected ? (hot ? g_ui_selected_hover : g_ui_selected_fill) :
@@ -3458,13 +3767,18 @@ bool henka_ui_selectable(
             label,
             selected ? g_ui_text_color : g_ui_muted_text_color);
     }
+    if (result == HENKA_SUCCESS && focused)
+    {
+        result = henka_ui_push_border(context, bounds, 2.0f, g_ui_heading_color);
+    }
     if (result != HENKA_SUCCESS)
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
     }
 
-    if (pressed && !henka_ui_set_active_id(context, id))
+    if (pressed && (!henka_ui_set_active_id(context, id) ||
+        (keyboard_navigation && !henka_ui_navigation_focus_from_pointer(context, id))))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return false;
@@ -3473,7 +3787,25 @@ bool henka_ui_selectable(
     {
         henka_ui_clear_active_id(context);
     }
+    if (keyboard_clicked)
+    {
+        context->consumed_navigation_mask |= HENKA_UI_NAVIGATION_ENTER;
+    }
     return clicked;
+}
+
+bool henka_ui_selectable(
+    henka_ui_context* context, const char* id, henka_ui_rect bounds,
+    const char* label, bool selected)
+{
+    return henka_ui_selectable_internal(context, id, bounds, label, selected, false);
+}
+
+bool henka_ui_navigation_selectable(
+    henka_ui_context* context, const char* id, henka_ui_rect bounds,
+    const char* label, bool selected)
+{
+    return henka_ui_selectable_internal(context, id, bounds, label, selected, true);
 }
 
 bool henka_ui_tab(
@@ -3715,7 +4047,7 @@ static henka_result henka_ui_segment_internal(
 
     if (pressed &&
         (!henka_ui_set_active_id(context, id) ||
-         !henka_ui_set_focused_navigation_id(context, id)))
+         !henka_ui_navigation_focus_from_pointer(context, id)))
     {
         henka_ui_restore_checkpoint(context, &checkpoint);
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -3781,7 +4113,7 @@ henka_result henka_ui_segmented_select(
         if (labels[index] == NULL ||
             !henka_checked_c_string_length(
                 labels[index],
-                HENKA_UI_MAX_TEXT_BYTES,
+                HENKA_UI_TEXT_MAX_BYTES,
                 &label_length) ||
             label_length == 0U)
         {
@@ -3803,7 +4135,7 @@ henka_result henka_ui_segmented_select(
 
     henka_ui_capture_checkpoint(context, &checkpoint);
     requested_index = *selected_index;
-    had_focused_navigation_id =
+    had_focused_navigation_id = context->navigation_enrollment_enabled &&
         context->focused_navigation_id_set;
     initial_focused_navigation_id[0] = '\0';
     if (had_focused_navigation_id)
@@ -4163,4 +4495,645 @@ henka_result henka_ui_status_chip(
         henka_ui_restore_checkpoint(context, &checkpoint);
     }
     return result;
+}
+
+/* Game-facing dialogue uses the same measured wrap, navigation and pointer
+ * ownership as the other native controls. Only presentation paging lives
+ * here; all branch/cancel effects are authoritative henka_dialogue events. */
+typedef struct henka_ui_dialogue_layout
+{
+    char speaker[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    char body[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    size_t speaker_lines;
+    size_t body_lines;
+    size_t row_count;
+    const size_t* choice_indices;
+    size_t choice_count;
+    const henka_ui_dialogue_summary* summary;
+    size_t summary_rows;
+    float line_height;
+    float header_advance;
+    float button_height;
+    float width;
+    float content_height;
+    float page_content_height;
+    size_t page_start;
+    size_t page_end;
+    size_t previous_start;
+    size_t page_number;
+    size_t page_count;
+} henka_ui_dialogue_layout;
+
+bool henka_ui_dialogue_captures_input(const henka_dialogue* dialogue)
+{
+    henka_dialogue_view view;
+    return henka_dialogue_get_view(dialogue, &view) == HENKA_SUCCESS &&
+        view.state == HENKA_DIALOGUE_ACTIVE;
+}
+
+void henka_ui_dialogue_reset(henka_ui_dialogue* widget, henka_ui_context* context)
+{
+    if (widget == NULL) return;
+    widget->owner = NULL;
+    widget->revision = 0U;
+    widget->first_item = 0U;
+    widget->active = false;
+    widget->layout_ready = false;
+    henka_free(widget->eligible_indices);
+    widget->eligible_indices=NULL;
+    widget->eligible_count=widget->eligible_capacity=0U;
+    widget->eligible_snapshot_valid=false;widget->eligible_error=false;
+    widget->summary_owner=NULL;widget->summary_revision=0U;widget->summary_available=false;
+    /* Preserve the epoch, so a same-instance replacement cannot regain old
+     * pointer ownership merely by reusing graph/revision IDs. */
+    if (context != NULL)
+    {
+        henka_ui_reset_navigation_focus(context);
+        henka_ui_clear_active_id(context);
+        henka_ui_clear_focused_text_id(context);
+    }
+}
+
+static bool henka_ui_dialogue_line(const char* wrapped, size_t line_index, char* out)
+{
+    const char* end;
+    size_t bytes;
+    while (line_index > 0U)
+    {
+        wrapped = strchr(wrapped, '\n');
+        if (wrapped == NULL) return false;
+        ++wrapped;
+        --line_index;
+    }
+    end = strchr(wrapped, '\n');
+    bytes = end != NULL ? (size_t)(end - wrapped) : strlen(wrapped);
+    if (bytes > HENKA_UI_TEXT_MAX_BYTES) return false;
+    memcpy(out, wrapped, bytes);
+    out[bytes] = '\0';
+    return true;
+}
+
+/* Keep currency/sign presentation identical in the inline fallback and
+ * measured two-column view. The label/value pair remains read-only. */
+static henka_result henka_ui_dialogue_summary_value(
+    const henka_ui_dialogue_summary* summary,
+    const henka_ui_dialogue_summary_row* item,
+    char* value,size_t capacity)
+{
+    if(!item->label || !item->value)return HENKA_ERROR_INVALID_ARGUMENT;
+    const char* prefix=summary->prefix?summary->prefix:"";
+    const int written=item->value[0]=='-'
+        ? snprintf(value,capacity,"-%s%s",prefix,item->value+1U)
+        : snprintf(value,capacity,"%s%s",prefix,item->value);
+    return written<0 || (size_t)written>=capacity ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
+}
+
+static henka_result henka_ui_dialogue_row(
+    const henka_ui_context* context,
+    const henka_ui_dialogue_layout* layout,
+    const henka_dialogue_node* node,
+    size_t row,
+    char* text,
+    float* out_height,
+    bool* out_choice)
+{
+    size_t lines;
+    int measured_width;
+    int measured_height;
+    henka_result result;
+
+    const size_t body_rows=layout->speaker_lines+layout->body_lines;
+    *out_choice=row>=body_rows+layout->summary_rows;
+    if(row<body_rows)
+    {
+        const bool speaker=row<layout->speaker_lines;
+        if(!henka_ui_dialogue_line(speaker?layout->speaker:layout->body,
+            speaker?row:row-layout->speaker_lines,text))return HENKA_ERROR_INVALID_STATE;
+        *out_height=layout->line_height;
+        return HENKA_SUCCESS;
+    }
+    if(!*out_choice)
+    {
+        const henka_ui_dialogue_summary* summary=layout->summary;
+        const size_t index=row-body_rows;
+        char source[HENKA_UI_TEXT_MAX_BYTES+1U];
+        int written=0;
+        if(index==0U)written=snprintf(source,sizeof(source),"%s",summary->title);
+        else if(!summary->available)written=snprintf(source,sizeof(source),"Summary unavailable");
+        else
+        {
+            const henka_ui_dialogue_summary_row* item=&summary->rows[index-1U];
+            char value[HENKA_UI_TEXT_MAX_BYTES+1U];
+            result=henka_ui_dialogue_summary_value(summary,item,value,sizeof(value));
+            if(result!=HENKA_SUCCESS)return result;
+            written=snprintf(source,sizeof(source),"%s: %s",item->label,value);
+        }
+        if(written<0 || (size_t)written>=sizeof(source))return HENKA_ERROR_LIMIT;
+        result=henka_ui_wrap_text(context,source,layout->width,text,HENKA_UI_TEXT_MAX_BYTES+1U,&lines);
+        if(result!=HENKA_SUCCESS)return result;
+        result=henka_ui_measure_text_for_context(context,text,1.0f,&measured_width,&measured_height);
+        if(result!=HENKA_SUCCESS)return result;
+        if((float)measured_width>layout->width)return HENKA_ERROR_LIMIT;
+        *out_height=fmaxf(layout->line_height,(float)measured_height+4.0f);
+        return HENKA_SUCCESS;
+    }
+    row-=body_rows+layout->summary_rows;
+    if (row >= layout->choice_count) return HENKA_ERROR_INVALID_STATE;
+    if(layout->choice_indices) row=layout->choice_indices[row];
+    result = henka_ui_wrap_text(context, node->choices[row].label,
+        layout->width - 2.0f * HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING,
+        text, HENKA_UI_TEXT_MAX_BYTES + 1U, &lines);
+    if (result != HENKA_SUCCESS) return result;
+    result = henka_ui_measure_text_for_context(context, text, 1.0f, &measured_width, &measured_height);
+    if (result != HENKA_SUCCESS) return result;
+    if ((float)measured_width > layout->width - 2.0f * HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING)
+        return HENKA_ERROR_LIMIT;
+    *out_height = fmaxf(layout->button_height, (float)measured_height + 12.0f);
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_ui_dialogue_prepare(
+    const henka_ui_context* context,
+    const henka_dialogue_node* node,
+    henka_ui_rect bounds,
+    size_t requested,const size_t* choice_indices,size_t choice_count,
+    const henka_ui_dialogue_summary* summary,henka_ui_dialogue_layout* layout)
+{
+    const float gap = 4.0f;
+    const float padding = 12.0f;
+    char text[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    int text_width;
+    int text_height;
+    size_t row;
+    size_t current_start = 0U;
+    size_t previous = SIZE_MAX;
+    size_t pages = 1U;
+    float used = 0.0f;
+    bool found = false;
+    henka_result result;
+
+    memset(layout, 0, sizeof(*layout));
+    layout->previous_start = SIZE_MAX;
+    layout->choice_indices=choice_indices;layout->choice_count=choice_count;
+    layout->summary=summary;
+    if(summary)
+    {
+        if(!summary->owner || !summary->revision || !summary->title || !*summary->title ||
+            (summary->available && summary->row_count && !summary->rows))return HENKA_ERROR_INVALID_ARGUMENT;
+        if(!henka_checked_size_add(1U,summary->available?summary->row_count:1U,&layout->summary_rows))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    if (!henka_ui_rect_is_finite(bounds) || bounds.width <= 2.0f * padding || bounds.height <= 0.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_ui_measure_text_for_context(context, "Cancel", 1.0f, &text_width, &text_height);
+    if (result != HENKA_SUCCESS) return result;
+    layout->line_height = (float)text_height + 4.0f;
+    /* Shared panel header has a 30-logical-unit backing even with the
+     * small bitmap fallback. Keep dialogue content out of that header. */
+    layout->header_advance = fmaxf(30.0f, padding + layout->line_height);
+    layout->button_height = fmaxf(28.0f, (float)text_height + 12.0f);
+    layout->width = bounds.width - 2.0f * padding;
+    /* Header, footer and at least one real readable choice must fit. */
+    layout->content_height = bounds.height - padding - layout->button_height - layout->header_advance - 2.0f * gap;
+    if (layout->width < 3.0f * ((float)text_width + 2.0f * HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING) + 2.0f * gap ||
+        layout->content_height < layout->button_height)
+        return HENKA_ERROR_LIMIT;
+    if (node->speaker[0] != '\0')
+    {
+        result = henka_ui_wrap_text(context, node->speaker, layout->width,
+            layout->speaker, sizeof(layout->speaker), &layout->speaker_lines);
+        if (result != HENKA_SUCCESS) return result;
+    }
+    result = henka_ui_wrap_text(context, node->text, layout->width,
+        layout->body, sizeof(layout->body), &layout->body_lines);
+    if (result != HENKA_SUCCESS) return result;
+    if (!henka_checked_size_add(layout->speaker_lines, layout->body_lines, &layout->row_count) ||
+        !henka_checked_size_add(layout->row_count,layout->summary_rows,&layout->row_count) ||
+        !henka_checked_size_add(layout->row_count, layout->choice_count, &layout->row_count))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    if (requested >= layout->row_count) requested = 0U;
+    /* Greedy pages preserve authored order at every measured viewport width.
+     * Scan row heights without allocating a second authoritative choice list.
+     * Every row must fit some page; reject before rendering a partial dialogue. */
+    for (row = 0U; row < layout->row_count; ++row)
+    {
+        float height;
+        bool choice;
+        result = henka_ui_dialogue_row(context, layout, node, row, text, &height, &choice);
+        if (result != HENKA_SUCCESS) return result;
+        if (height > layout->content_height) return HENKA_ERROR_LIMIT;
+        if (row > current_start && used + gap + height > layout->content_height)
+        {
+            if (!found && requested < row)
+            {
+                layout->page_start = current_start;
+                layout->page_end = row;
+                layout->previous_start = previous;
+                layout->page_number = pages;
+                layout->page_content_height = used;
+                found = true;
+            }
+            previous = current_start;
+            current_start = row;
+            used = 0.0f;
+            ++pages;
+        }
+        used += (row == current_start ? 0.0f : gap) + height;
+    }
+    if (!found)
+    {
+        layout->page_start = current_start;
+        layout->page_end = layout->row_count;
+        layout->previous_start = previous;
+        layout->page_number = pages;
+        layout->page_content_height = used;
+    }
+    layout->page_count = pages;
+    return HENKA_SUCCESS;
+}
+
+static void henka_ui_dialogue_control_id(
+    const henka_ui_dialogue* widget, const char* control,
+    henka_dialogue_id choice_id, char out[HENKA_UI_MAX_ID_BYTES + 1U])
+{
+    (void)snprintf(out, HENKA_UI_MAX_ID_BYTES + 1U,
+        "dialogue:%llu:%llu:%s:%llu",
+        (unsigned long long)widget->scope_epoch, (unsigned long long)widget->revision,
+        control, (unsigned long long)choice_id);
+}
+
+static henka_result henka_ui_dialogue_button(
+    henka_ui_context* context, const char* id, henka_ui_rect bounds,
+    const char* label, bool multiline, bool primary, bool* out_clicked)
+{
+    const size_t previous = context->draw_quad_count;
+    /* Same shared pointer, focus, and keyboard authority; dialogue controls
+     * retain a readable idle boundary in either existing palette. */
+    *out_clicked = henka_ui_button_internal(context,id,bounds,multiline ? "" : label,
+        primary ? g_ui_primary_fill : g_ui_button_fill,
+        primary ? g_ui_primary_hover : g_ui_button_hover,
+        primary ? g_ui_primary_active : g_ui_button_active,
+        primary ? g_ui_heading_color : g_ui_muted_text_color,
+        g_ui_heading_color,false,true);
+    /* The existing button bool conflates no click and failed drawing.
+     * A successful button always paints its backing quad. Do not commit a
+     * dialogue action from a frame that could not draw a complete control. */
+    if (context->draw_quad_count <= previous) return HENKA_ERROR_INVALID_STATE;
+    if (multiline)
+    {
+        int width;
+        int height;
+        henka_result result = henka_ui_measure_text_for_context(context, label, 1.0f, &width, &height);
+        if (result != HENKA_SUCCESS) return result;
+        return henka_ui_label(context, bounds.x + HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING,
+            bounds.y + (bounds.height - (float)height) * 0.5f, 1.0f, label);
+    }
+    return HENKA_SUCCESS;
+}
+
+/* Game presentation is composed entirely from the active context's shared
+ * palette and normal draw stream. It does not change global/editor themes. */
+static henka_result henka_ui_dialogue_frame(
+    henka_ui_context* context, henka_ui_rect panel,
+    const henka_ui_dialogue_layout* layout)
+{
+    const float padding=12.0f;
+    const henka_ui_rect header={panel.x,panel.y,panel.width,layout->header_advance};
+    const char* title="Dialogue";
+    char page[96];
+    int title_width=0,title_height=0,page_width=0,page_height=0;
+    henka_result result=henka_ui_measure_text_for_context(context,title,1.0f,&title_width,&title_height);
+    (void)snprintf(page,sizeof(page),"Page %zu / %zu",layout->page_number,layout->page_count);
+    if(result==HENKA_SUCCESS) result=henka_ui_measure_text_for_context(context,page,1.0f,&page_width,&page_height);
+    if(result==HENKA_SUCCESS && (float)title_width+(float)page_width+3.0f*padding>panel.width)
+    {
+        (void)snprintf(page,sizeof(page),"%zu / %zu",layout->page_number,layout->page_count);
+        result=henka_ui_measure_text_for_context(context,page,1.0f,&page_width,&page_height);
+    }
+    if(result==HENKA_SUCCESS && ((float)title_width+(float)page_width+3.0f*padding>panel.width ||
+        (float)title_height+4.0f>header.height || (float)page_height+4.0f>header.height))
+        result=HENKA_ERROR_LIMIT;
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,panel,g_ui_panel_fill);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,header,g_ui_panel_header_fill);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_border(context,panel,1.0f,g_ui_panel_border);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,
+        (henka_ui_rect){panel.x,panel.y,panel.width,2.0f},g_ui_semantic_accent);
+    if(result==HENKA_SUCCESS) result=henka_ui_push_rect(context,
+        (henka_ui_rect){header.x,header.y+header.height-1.0f,header.width,1.0f},g_ui_panel_separator);
+    if(result==HENKA_SUCCESS) result=henka_ui_draw_text(context,header.x+padding,
+        header.y+(header.height-(float)title_height)*0.5f,1.0f,title,g_ui_heading_color);
+    if(result==HENKA_SUCCESS) result=henka_ui_draw_text(context,header.x+header.width-padding-(float)page_width,
+        header.y+(header.height-(float)page_height)*0.5f,1.0f,page,g_ui_text_color);
+    return result;
+}
+
+/* One per-node index projection, not a second graph or authority. Compare
+ * exact ordered indices even when the number of available choices is equal.
+ * Any predicate error denies all choices but preserves the Cancel control. */
+static henka_result henka_ui_dialogue_choices(henka_ui_dialogue* widget,henka_dialogue* dialogue,
+    const henka_dialogue_view* view,bool* changed)
+{
+    *changed=false;
+    if(!henka_dialogue_has_choice_gate(dialogue)) return HENKA_SUCCESS;
+    const size_t count=view->node->choice_count;
+    if(count>SIZE_MAX/sizeof(*widget->eligible_indices)) return HENKA_ERROR_LIMIT;
+    if(count>widget->eligible_capacity)
+    {
+        size_t* next=henka_realloc(widget->eligible_indices,count*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        widget->eligible_indices=next;widget->eligible_capacity=count;
+    }
+    size_t used=0U;
+    const bool prior=widget->eligible_snapshot_valid;
+    *changed=!prior || widget->eligible_error;
+    for(size_t i=0U;i<count;++i)
+    {
+        bool visible=false;
+        const henka_result result=henka_dialogue_choice_available_at(dialogue,view->revision,i,&visible);
+        if(result!=HENKA_SUCCESS)
+        {
+            return result;
+        }
+        if(visible)
+        {
+            if(!prior || used>=widget->eligible_count || widget->eligible_indices[used]!=i) *changed=true;
+            widget->eligible_indices[used++]=i;
+        }
+    }
+    if(used!=widget->eligible_count) *changed=true;
+    widget->eligible_count=used;widget->eligible_snapshot_valid=true;widget->eligible_error=false;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_ui_dialogue_draw_with_summary(
+    henka_ui_context* context,
+    henka_ui_dialogue* widget,
+    henka_dialogue* dialogue,
+    henka_ui_rect bounds,const henka_ui_dialogue_summary* summary,
+    bool cancel_pressed,
+    henka_dialogue_event* out_event)
+{
+    const float padding = 12.0f;
+    const float gap = 4.0f;
+    henka_dialogue_view view;
+    henka_ui_dialogue_layout layout;
+    henka_ui_draw_checkpoint checkpoint;
+    bool scope_changed;
+    bool layout_changed;
+    bool choices_changed=false;
+    bool old_press;
+    bool old_release;
+    bool old_enter;
+    bool old_wrap;
+    bool old_enrollment;
+    bool clicked;
+    bool cancel = false;
+    size_t next_start = SIZE_MAX;
+    henka_dialogue_id chosen = 0U;
+    size_t row;
+    float y;
+    float footer_y;
+    float footer_width;
+    henka_ui_rect panel;
+    char id[HENKA_UI_MAX_ID_BYTES + 1U];
+    char text[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    henka_result result;
+
+    if (out_event == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_event = (henka_dialogue_event){0};
+    if (context == NULL || widget == NULL || dialogue == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_dialogue_get_view(dialogue, &view);
+    if (result != HENKA_SUCCESS) return result;
+    if (view.state != HENKA_DIALOGUE_ACTIVE)
+    {
+        if (widget->active) henka_ui_dialogue_reset(widget, context);
+        return HENKA_SUCCESS;
+    }
+    /* Modal capture is independent of rendering success and pointer position.
+     * Discard earlier navigation enrollment before any fallible layout:
+     * a failed widget cannot restore or navigate hidden background controls. */
+    context->wants_mouse = true;
+    context->navigation_id_count = 0U;
+    henka_ui_set_navigation_enrollment(context, false);
+    scope_changed = !widget->active || widget->owner != dialogue || widget->revision != view.revision;
+    if (scope_changed)
+    {
+        if (widget->scope_epoch == UINT64_MAX) return HENKA_ERROR_LIMIT;
+        henka_ui_dialogue_reset(widget, context);
+        ++widget->scope_epoch;
+        widget->owner = dialogue;
+        widget->revision = view.revision;
+        widget->active = true;
+    }
+    /* Explicit host Escape is always available, even on an unrenderable page. */
+    if (cancel_pressed)
+    {
+        result = henka_dialogue_cancel(dialogue, view.revision, out_event);
+        if (result == HENKA_SUCCESS) henka_ui_dialogue_reset(widget, context);
+        return result;
+    }
+    if (!context->frame_active || !context->visible) return HENKA_ERROR_INVALID_STATE;
+    const bool summary_denied=summary && !summary->available;
+    const bool filtered=henka_dialogue_has_choice_gate(dialogue);
+    const henka_result availability=summary_denied?HENKA_SUCCESS:
+        henka_ui_dialogue_choices(widget,dialogue,&view,&choices_changed);
+    if(summary_denied)widget->eligible_snapshot_valid=false;
+    if(availability!=HENKA_SUCCESS)
+    {
+        choices_changed=!widget->eligible_snapshot_valid || !widget->eligible_error || widget->eligible_count!=0U;
+        widget->eligible_count=0U;widget->eligible_snapshot_valid=true;widget->eligible_error=true;
+    }
+    const bool summary_changed=widget->summary_owner!=(summary?summary->owner:NULL) ||
+        widget->summary_revision!=(summary?summary->revision:0U) ||
+        widget->summary_available!=(summary && summary->available);
+    if(choices_changed || summary_changed) widget->first_item=0U;
+    result = henka_ui_dialogue_prepare(context, view.node, bounds, widget->first_item,
+        filtered?widget->eligible_indices:NULL,summary_denied?0U:
+            filtered?widget->eligible_count:view.node->choice_count,summary,&layout);
+    if (result != HENKA_SUCCESS)
+    {
+        widget->layout_ready = false;
+        henka_ui_reset_navigation_focus(context);
+        henka_ui_clear_active_id(context);
+        return result;
+    }
+    layout_changed = choices_changed || summary_changed || !widget->layout_ready ||
+        widget->layout_bounds.x != bounds.x || widget->layout_bounds.y != bounds.y ||
+        widget->layout_bounds.width != bounds.width || widget->layout_bounds.height != bounds.height ||
+        widget->layout_font_profile != context->font_profile ||
+        widget->layout_output_scale != context->output_scale ||
+        widget->layout_app_scale != context->font_app_scale_percent ||
+        widget->first_item != layout.page_start;
+    if (layout_changed && !scope_changed)
+    {
+        if (widget->scope_epoch == UINT64_MAX) return HENKA_ERROR_LIMIT;
+        ++widget->scope_epoch;
+    }
+
+    henka_ui_capture_checkpoint(context, &checkpoint);
+    old_press = context->mouse_left_pressed;
+    old_release = context->mouse_left_released;
+    old_enter = context->navigation_enter_pressed;
+    old_wrap = context->navigation_wrap;
+    old_enrollment = context->navigation_enrollment_enabled;
+    if (scope_changed || layout_changed)
+    {
+        /* A new authoritative node or reflowed page must not consume a
+         * previous frame's press/release or Enter activation. */
+        henka_ui_reset_navigation_focus(context);
+        henka_ui_clear_active_id(context);
+        context->mouse_left_pressed = false;
+        context->mouse_left_released = false;
+        context->navigation_enter_pressed = false;
+    }
+    henka_ui_set_navigation_enrollment(context, true);
+    henka_ui_set_navigation_wrap(context, true);
+    /* The caller supplies a maximum safe envelope, not an obligation to
+     * cover it. The exact measured page height keeps footer and choices in
+     * the same geometry, anchored to the lower edge on every page. */
+    panel = bounds;
+    panel.height = fminf(bounds.height, layout.header_advance + 2.0f * gap +
+        layout.page_content_height + layout.button_height + padding);
+    panel.y = bounds.y + bounds.height - panel.height;
+    result = henka_ui_dialogue_frame(context,panel,&layout);
+    if (result != HENKA_SUCCESS) goto failed;
+
+    y = panel.y + layout.header_advance + gap;
+    for (row = layout.page_start; row < layout.page_end; ++row)
+    {
+        float height;
+        bool choice;
+        result = henka_ui_dialogue_row(context, &layout, view.node, row, text, &height, &choice);
+        if (result != HENKA_SUCCESS) goto failed;
+        if (choice)
+        {
+            size_t choice_index=row-layout.speaker_lines-layout.body_lines-layout.summary_rows;
+            if(layout.choice_indices)choice_index=layout.choice_indices[choice_index];
+            const henka_dialogue_choice* c=&view.node->choices[choice_index];
+            const henka_ui_rect button = {bounds.x + padding, y, layout.width, height};
+            henka_ui_dialogue_control_id(widget, "choice", c->id, id);
+            result = henka_ui_dialogue_button(context, id, button, text, true, false, &clicked);
+            if (result != HENKA_SUCCESS) goto failed;
+            if (clicked && chosen == 0U) chosen = c->id;
+        }
+        else
+        {
+            const size_t body_rows=layout.speaker_lines+layout.body_lines;
+            const bool summary_emphasis=row>=body_rows && layout.summary &&
+                (row==body_rows || (layout.summary->available && layout.summary->rows[row-body_rows-1U].emphasis));
+            const henka_vec4 color=summary_emphasis || row<layout.speaker_lines
+                ? (context->theme==HENKA_UI_THEME_DARK ? g_ui_semantic_info : g_ui_heading_color)
+                : g_ui_text_color;
+            bool aligned=false;
+            /* A receipt is easier to scan when amounts share one trailing
+             * edge. Keep the existing wrapped inline layout whenever the
+             * measured label and amount cannot fit as separate single lines. */
+            if(layout.summary && layout.summary->available && row>body_rows &&
+                row<body_rows+layout.summary_rows && !strchr(text,'\n'))
+            {
+                const henka_ui_dialogue_summary_row* item=&layout.summary->rows[row-body_rows-1U];
+                char value[HENKA_UI_TEXT_MAX_BYTES+1U];
+                int label_width=0,label_height=0,value_width=0,value_height=0;
+                result=henka_ui_dialogue_summary_value(layout.summary,item,value,sizeof(value));
+                if(result!=HENKA_SUCCESS)goto failed;
+                if(!strpbrk(item->label,"\r\n") && !strpbrk(value,"\r\n"))
+                {
+                    result=henka_ui_measure_text_for_context(context,item->label,1.0f,&label_width,&label_height);
+                    if(result==HENKA_SUCCESS)result=henka_ui_measure_text_for_context(context,value,1.0f,&value_width,&value_height);
+                    if(result!=HENKA_SUCCESS)goto failed;
+                    if((float)label_width+(float)value_width+2.0f*padding<=layout.width &&
+                       (float)label_height<=height && (float)value_height<=height)
+                    {
+                        result=henka_ui_draw_text(context,bounds.x+padding,y,1.0f,item->label,color);
+                        if(result==HENKA_SUCCESS)result=henka_ui_draw_text(context,
+                            bounds.x+padding+layout.width-(float)value_width,y,1.0f,value,color);
+                        if(result!=HENKA_SUCCESS)goto failed;
+                        aligned=true;
+                    }
+                }
+            }
+            if(!aligned)result=henka_ui_draw_text(context,bounds.x+padding,y,1.0f,text,color);
+            if (result != HENKA_SUCCESS) goto failed;
+        }
+        y += height + gap;
+    }
+    footer_width = (layout.width - 2.0f * gap) / 3.0f;
+    footer_y = panel.y + panel.height - padding - layout.button_height;
+    if (layout.previous_start != SIZE_MAX)
+    {
+        henka_ui_dialogue_control_id(widget, "back", 0U, id);
+        result = henka_ui_dialogue_button(context, id,
+            (henka_ui_rect){bounds.x + padding, footer_y, footer_width, layout.button_height},
+            "Back", false, false, &clicked);
+        if (result != HENKA_SUCCESS) goto failed;
+        if (clicked) next_start = layout.previous_start;
+    }
+    if (layout.page_end < layout.row_count)
+    {
+        henka_ui_dialogue_control_id(widget, "more", 0U, id);
+        result = henka_ui_dialogue_button(context, id,
+            (henka_ui_rect){bounds.x + padding + footer_width + gap, footer_y, footer_width, layout.button_height},
+            "More", false, true, &clicked);
+        if (result != HENKA_SUCCESS) goto failed;
+        if (clicked) next_start = layout.page_end;
+    }
+    henka_ui_dialogue_control_id(widget, "cancel", 0U, id);
+    result = henka_ui_dialogue_button(context, id,
+        (henka_ui_rect){bounds.x + padding + 2.0f * (footer_width + gap), footer_y, footer_width, layout.button_height},
+        "Cancel", false, false, &cancel);
+    if (result != HENKA_SUCCESS) goto failed;
+
+    context->mouse_left_pressed = old_press;
+    context->mouse_left_released = old_release;
+    context->navigation_enter_pressed = old_enter;
+    widget->first_item = layout.page_start;
+    widget->layout_bounds = bounds;
+    widget->layout_font_profile = context->font_profile;
+    widget->layout_output_scale = context->output_scale;
+    widget->layout_app_scale = context->font_app_scale_percent;
+    widget->layout_ready = true;
+    widget->summary_owner=summary?summary->owner:NULL;
+    widget->summary_revision=summary?summary->revision:0U;
+    widget->summary_available=summary && summary->available;
+    henka_ui_set_navigation_enrollment(context, false);
+    /* Explicit cancellation wins over any simultaneously signaled choice.
+     * Only one authoritative runtime transition can be published. */
+    if (cancel)
+        result = henka_dialogue_cancel(dialogue, view.revision, out_event);
+    else if (chosen != 0U)
+        result = henka_dialogue_choose(dialogue, view.revision, chosen, out_event);
+    else if (next_start != SIZE_MAX)
+    {
+        if (widget->scope_epoch == UINT64_MAX) return HENKA_ERROR_LIMIT;
+        ++widget->scope_epoch;
+        widget->first_item = next_start;
+        henka_ui_reset_navigation_focus(context);
+        henka_ui_clear_active_id(context);
+    }
+    if (out_event->kind != HENKA_DIALOGUE_EVENT_NONE)
+    {
+        /* The next frame must enroll the fresh revision, never stale IDs. */
+        henka_ui_dialogue_reset(widget, context);
+        context->navigation_id_count = 0U;
+    }
+    /* A failed predicate paints only the body and Cancel, reporting the
+     * fault without releasing modal capture or accepting another choice. */
+    return result==HENKA_SUCCESS && out_event->kind==HENKA_DIALOGUE_EVENT_NONE ? availability : result;
+
+failed:
+    henka_ui_restore_checkpoint(context, &checkpoint);
+    context->mouse_left_pressed = old_press;
+    context->mouse_left_released = old_release;
+    context->navigation_enter_pressed = old_enter;
+    context->navigation_wrap = old_wrap;
+    context->navigation_enrollment_enabled = old_enrollment;
+    widget->layout_ready = false;
+    henka_ui_reset_navigation_focus(context);
+    henka_ui_clear_active_id(context);
+    return result;
+}
+henka_result henka_ui_dialogue_draw(henka_ui_context* context,henka_ui_dialogue* widget,
+    henka_dialogue* dialogue,henka_ui_rect bounds,bool cancel_pressed,henka_dialogue_event* out_event)
+{
+    return henka_ui_dialogue_draw_with_summary(context,widget,dialogue,bounds,NULL,cancel_pressed,out_event);
 }

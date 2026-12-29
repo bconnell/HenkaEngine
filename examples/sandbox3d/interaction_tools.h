@@ -186,6 +186,9 @@ size_t sandbox3d_build_topology_silhouette(
     size_t triangle_count,
     sandbox3d_silhouette_segment* out_segments,
     size_t segment_capacity);
+/* Hide handles which would be obscured by editor chrome before either draw
+ * or hit-testing. A surviving move box retains its own drag projection. */
+void sandbox3d_filter_gizmo_model_for_rect(henka_gizmo_model* model,henka_ui_rect framebuffer_rect);
 bool sandbox3d_clip_line_to_rect(
     henka_vec2* start,
     henka_vec2* end,

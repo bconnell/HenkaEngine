@@ -170,6 +170,45 @@ static void henka_test_scene_revision_exhaustion(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_scene_extended_lights(void)
+{
+    henka_scene* scene=NULL;henka_scene* clone=NULL;
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true},out={0};
+    henka_scene_render_resources legacy;
+    const henka_scene_light_entry* entries=NULL;
+    size_t count=0;uint32_t id=UINT32_MAX;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    for(uint32_t i=0;i<12;++i){light.position.x=(float)i;light.enabled=i!=11;
+        HENKA_TEST_ASSERT(henka_scene_add_light(scene,light,&id)==HENKA_SUCCESS&&id==i);}
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(scene,7)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_add_light(scene,light,&id)==HENKA_SUCCESS&&id==7);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,11,&out)==HENKA_SUCCESS&&!out.enabled);
+    HENKA_TEST_ASSERT(henka_scene_get_render_resources(scene,&legacy)==HENKA_SUCCESS);
+    legacy.local_lights[0].intensity=2;
+    HENKA_TEST_ASSERT(henka_scene_set_render_resources(scene,legacy)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12);
+    HENKA_TEST_ASSERT(henka_scene_get_extended_lights(scene,&entries,&count)==HENKA_SUCCESS&&count==8);
+    uint64_t revision=henka_scene_get_render_revision(scene);
+    HENKA_TEST_ASSERT(henka_scene_set_extended_lights(scene,entries,count)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==revision);
+    henka_memory_test_fail_after(0);
+    {henka_result r=henka_scene_add_light(scene,light,&id);henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY&&id==UINT32_MAX);}
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12&&henka_scene_get_render_revision(scene)==revision);
+    henka_memory_test_fail_after(1);
+    {henka_result r=henka_scene_clone(scene,&clone);henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(r==HENKA_ERROR_OUT_OF_MEMORY&&clone==NULL);}
+    HENKA_TEST_ASSERT(henka_scene_clone(scene,&clone)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(clone,5)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,5,&out)==HENKA_SUCCESS&&out.position.x==5);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(clone)==11&&henka_scene_get_light_count(scene)==12);
+    henka_scene_light_entry invalid[2]={{4,light},{4,light}};
+    HENKA_TEST_ASSERT(henka_scene_set_extended_lights(scene,invalid,2)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==12&&henka_scene_get_render_revision(scene)==revision);
+    henka_scene_destroy(clone);henka_scene_destroy(scene);
+}
+
 static void henka_test_scene_deep_hierarchy(void)
 {
     henka_scene* scene;
@@ -2790,8 +2829,41 @@ static void henka_test_scene_render_resources(void)
     henka_scene_destroy(scene);
 }
 
+static void henka_test_scene_ray_interval(float origin_z, float slope)
+{
+    henka_scene* scene = NULL;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    const henka_entity target = henka_scene_create_entity_named(scene, "Inspection panel");
+    const henka_bounds bounds = {{0,0,0},{1,1,1}};
+    const henka_interaction_desc action = {true, 4.0f, "Inspect"};
+    HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene, target, bounds) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction(scene, target, &action) == HENKA_SUCCESS);
+    henka_ray ray = {{slope == 0 ? 0 : -copysignf(1.00001f, slope),0,origin_z},{slope,0,-1}};
+    henka_entity hit = HENKA_INVALID_ENTITY;
+    float distance = 0;
+    HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &hit, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit == target && distance == origin_z - 1.0f);
+    HENKA_TEST_ASSERT(henka_scene_ray_intersects_bounds(ray, bounds, distance, NULL));
+    HENKA_TEST_ASSERT(!henka_scene_ray_intersects_bounds(ray, bounds, nextafterf(distance, 0.0f), NULL));
+    const henka_vec3 observer = {0,0,2};
+    HENKA_TEST_ASSERT(henka_scene_query_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit) == HENKA_INTERACTION_RESULT_AVAILABLE && hit == target);
+    HENKA_TEST_ASSERT(henka_scene_find_available_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit) && hit == target);
+    ray.origin.x = 1.00001f;
+    ray.direction.x = 0;
+    HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &hit, NULL) == HENKA_ERROR_UNKNOWN);
+    ray.direction.x = 0.000005f;
+    HENKA_TEST_ASSERT(!henka_scene_find_available_interaction(scene, ray, HENKA_INVALID_ENTITY,
+        observer, &hit));
+    henka_scene_destroy(scene);
+}
+
 void henka_test_scene(void)
 {
+    henka_test_scene_ray_interval(3.5f, 0.000005f);
+    henka_test_scene_ray_interval(3.5f, -0.000005f);
+    henka_test_scene_ray_interval(2000000.0f, 0);
     henka_bounds bounds;
     henka_camera camera;
     uint32_t flags;
@@ -2878,6 +2950,9 @@ void henka_test_scene(void)
         weather.storm_strength = 0.4f;
         weather.storm_phase = 15.5f;
         HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_SUCCESS);
+        revision=henka_scene_get_render_revision(scene);
+        HENKA_TEST_ASSERT(henka_scene_set_precipitation(scene, weather) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==revision);
         HENKA_TEST_ASSERT(henka_scene_advance_precipitation(scene, 1.0f) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(henka_scene_get_precipitation(scene, &read_weather) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(read_weather.rain_offset.x, 2.0f, 0.0001f);
@@ -3044,7 +3119,11 @@ void henka_test_scene(void)
     {
         HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_indices[light_index]) == HENKA_SUCCESS);
     }
-    HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_index) == HENKA_ERROR_LIMIT);
+    HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_index) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(light_index==HENKA_SCENE_MAX_LOCAL_LIGHTS);
+    HENKA_TEST_ASSERT(henka_scene_get_light_count(scene)==HENKA_SCENE_MAX_LOCAL_LIGHTS+1U);
+    HENKA_TEST_ASSERT(henka_scene_get_light(scene,light_index,&read_light)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_remove_light(scene,light_index)==HENKA_SUCCESS);
     for (light_index = 0U; light_index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++light_index)
     {
         HENKA_TEST_ASSERT(henka_scene_remove_light(scene, light_indices[light_index]) == HENKA_SUCCESS);
@@ -3387,6 +3466,7 @@ void henka_test_scene(void)
     henka_test_scene_capacity_growth();
     henka_test_scene_revision_exhaustion();
     henka_test_scene_hierarchy();
+    henka_test_scene_extended_lights();
     henka_test_scene_deep_hierarchy();
     henka_test_scene_child_enumeration();
     henka_test_scene_indexed_hierarchy();

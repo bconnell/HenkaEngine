@@ -1,13 +1,16 @@
 function Get-PackagedScaleGizmoReport {
     param(
         [Parameter(Mandatory = $true)][string]$StdoutPath,
-        [Parameter(Mandatory = $true)][uint32]$EntityId
+        [Parameter(Mandatory = $true)][uint32]$EntityId,
+        [switch]$Component
     )
 
     $number = '[-+0-9.eE]+'
     $entity = [Regex]::Escape([string]$EntityId)
-    $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo entity=' + $entity +
-        ' mode=Scale space=Local viewport=(?<vx>' + $number + '),(?<vy>' + $number +
+    $recordName = if ($Component) { 'component_scale_gizmo' } else { 'scale_gizmo' }
+    $space = if ($Component) { '(?:World|Local|Normal)' } else { 'Local' }
+    $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC ' + $recordName + ' entity=' + $entity +
+        ' mode=Scale space=' + $space + ' viewport=(?<vx>' + $number + '),(?<vy>' + $number +
         '),(?<vw>' + $number + '),(?<vh>' + $number + ') center=(?<cx>' + $number +
         '),(?<cy>' + $number + ') dead_zone=' + $number + ' scale=(?<sx>' + $number +
         '),(?<sy>' + $number + '),(?<sz>' + $number +
@@ -35,6 +38,8 @@ function Get-PackagedScaleGizmoReport {
         ViewportY = & $parse 'vy'
         ViewportWidth = & $parse 'vw'
         ViewportHeight = & $parse 'vh'
+        CenterX = & $parse 'cx'
+        CenterY = & $parse 'cy'
         ScaleX = & $parse 'sx'
         ScaleY = & $parse 'sy'
         ScaleZ = & $parse 'sz'
@@ -43,6 +48,78 @@ function Get-PackagedScaleGizmoReport {
             Y = [pscustomobject]@{ Visible = $match.Groups['y_visible'].Value -eq '1'; X1 = (& $parse 'x3'); Y1 = (& $parse 'y3'); X2 = (& $parse 'x4'); Y2 = (& $parse 'y4') }
             Z = [pscustomobject]@{ Visible = $match.Groups['z_visible'].Value -eq '1'; X1 = (& $parse 'x5'); Y1 = (& $parse 'y5'); X2 = (& $parse 'x6'); Y2 = (& $parse 'y6') }
         }
+    }
+}
+
+function Get-PackagedComponentScaleState {
+    param(
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][uint32]$EntityId,
+        [Parameter(Mandatory = $true)][ValidateSet('ready','started','preview','committed','unchanged')][string]$Status,
+        [Parameter(Mandatory = $true)][ValidateSet('None','Uniform','X','Y','Z')][string]$Axis,
+        [Parameter(Mandatory = $true)][long]$StartingOffset
+    )
+    $number = '[-+0-9.eE]+'
+    $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC component_scale_state status=' + $Status +
+        ' entity=' + [Regex]::Escape([string]$EntityId) + ' axis=' + $Axis +
+        ' active=(?<active>[0-9]+) selected=(?<selected>[0-9]+) revision=(?<revision>[0-9]+)' +
+        ' source=(?<source>[0-9a-f]{16}) display=(?<display>[0-9a-f]{16}) owner=(?<owner>[0-9a-f]{80})' +
+        ' extent=(?<ex>' + $number + '),(?<ey>' + $number + '),(?<ez>' + $number + ')$'
+    if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pattern `
+            -StartingOffset $StartingOffset -TimeoutMilliseconds 5000)) {
+        throw "Missing fresh component Scale $Status telemetry for entity $EntityId axis $Axis."
+    }
+    $match=Get-LastLogRegexMatch -Path $StdoutPath -Pattern $pattern
+    if ($null -eq $match) { throw 'Component Scale diagnostic disappeared.' }
+    $culture=[Globalization.CultureInfo]::InvariantCulture
+    return [pscustomobject]@{
+        Entity=$EntityId; Active=[uint32]$match.Groups['active'].Value
+        Selected=[int]$match.Groups['selected'].Value; Revision=[uint64]$match.Groups['revision'].Value
+        Source=$match.Groups['source'].Value; Display=$match.Groups['display'].Value
+        Owner=$match.Groups['owner'].Value
+        ExtentX=[double]::Parse($match.Groups['ex'].Value,$culture)
+        ExtentY=[double]::Parse($match.Groups['ey'].Value,$culture)
+        ExtentZ=[double]::Parse($match.Groups['ez'].Value,$culture)
+    }
+}
+
+function Assert-PackagedComponentScaleState {
+    param(
+        [Parameter(Mandatory = $true)]$Before,
+        [Parameter(Mandatory = $true)]$After,
+        [Parameter(Mandatory = $true)][uint32]$FaceId,
+        [Parameter(Mandatory = $true)][ValidateSet('Uniform','X','Y','Z')][string]$Axis,
+        [Parameter(Mandatory = $true)][ValidateSet('unchanged','preview','committed')][string]$Stage
+    )
+    if ($Before.Entity -ne $After.Entity -or $Before.Active -ne $FaceId -or
+        $After.Active -ne $FaceId -or $Before.Selected -ne 1 -or $After.Selected -ne 1 -or
+        $Before.Owner -cne $After.Owner -or
+        $Before.Source -eq '0000000000000000' -or $After.Source -eq '0000000000000000' -or
+        $After.Display -eq '0000000000000000' -or $Before.Source -cne $Before.Display) {
+        throw "Component Scale $Stage lost exact selection/source/owner authority."
+    }
+    if ($Stage -eq 'unchanged') {
+        if ($After.Revision -ne $Before.Revision -or $After.Source -cne $Before.Source -or
+            $After.Display -cne $Before.Display) { throw 'Zero-motion Scale mutated source or history.' }
+    }
+    elseif ($Stage -eq 'preview') {
+        if ($After.Revision -ne $Before.Revision -or $After.Source -cne $Before.Source -or
+            $After.Display -ceq $Before.Display) { throw 'Scale preview did not exclusively change displayed geometry.' }
+    }
+    else {
+        if ($After.Revision -ne ($Before.Revision + 1L) -or $After.Source -ceq $Before.Source -or
+            $After.Display -cne $After.Source) { throw 'Scale release failed the one-revision committed-source contract.' }
+    }
+    foreach ($component in @('X','Y','Z')) {
+        $name='Extent'+$component
+        $old=[double]$Before.$name; $new=[double]$After.$name
+        if ([double]::IsNaN($old) -or [double]::IsInfinity($old) -or
+            [double]::IsNaN($new) -or [double]::IsInfinity($new)) { throw 'Invalid actual face extent.' }
+        $tolerance=[Math]::Max(0.0001,[Math]::Abs($old)*0.0001)
+        if ($Stage -eq 'unchanged' -or $component -ne $Axis) {
+            if ([Math]::Abs($new-$old) -gt $tolerance) { throw "Scale unexpectedly changed actual $component face extent." }
+        }
+        elseif ($new -le ($old+$tolerance)) { throw "Scale did not enlarge actual $Axis face extent." }
     }
 }
 
@@ -362,15 +439,15 @@ function Invoke-PackagedScaleGizmoWorkflow {
     if ($initialSnapEnabled -notin @('0', '1') -or $initialOptionsExpanded -notin @('0', '1')) {
         throw 'The product did not report valid initial Options and Snap state.'
     }
-    $scalePattern = '^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo entity=' + $entity + ' mode=Scale space=Local '
+    $scalePattern = '^HENKA_AUTOMATION_DIAGNOSTIC component_scale_gizmo entity=' + $entity + ' mode=Scale space='
     $report = $null
     $deadline = (Get-Date).AddSeconds(5)
     while ($null -eq $report -and (Get-Date) -lt $deadline) {
-        $report = Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId
+        $report = Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId -Component
         if ($null -eq $report) { Start-Sleep -Milliseconds 100 }
     }
     if ($null -eq $report) {
-        throw "The product did not expose local Scale gizmo geometry for the product-native entity $EntityId."
+        throw "The product did not expose selected-component Scale gizmo geometry for the product-native entity $EntityId."
     }
 
     Assert-HenkaAutomationBackground -Handle $Handle
@@ -422,8 +499,55 @@ function Invoke-PackagedScaleGizmoWorkflow {
         }
     }
 
-    foreach ($axis in @('X', 'Y', 'Z')) {
-        $report = Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId
+    # First prove actual selected-face geometry. A planar face has no extent
+    # along its normal, so require all meaningful axes (at least two) rather
+    # than falsely demanding that the normal-axis scale alter its vertices.
+    $report=Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId -Component
+    if ($null -eq $report) { throw 'Selected-component Scale geometry unavailable.' }
+    $zeroOffset=Get-FileLengthSafe -Path $StdoutPath
+    Send-PackagedScaleUiClick -Handle $Handle -FramebufferWidth $FramebufferWidth `
+        -FramebufferHeight $FramebufferHeight -EventPath $EventPath -StdoutPath $StdoutPath `
+        -FramebufferX $report.CenterX -FramebufferY $report.CenterY -Description 'uniform component Scale zero-motion click'
+    $zeroBefore=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+        -Status started -Axis Uniform -StartingOffset $zeroOffset
+    $zeroAfter=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+        -Status unchanged -Axis Uniform -StartingOffset $zeroOffset
+    Assert-PackagedComponentScaleState -Before $zeroBefore -After $zeroAfter -FaceId $FaceId -Axis Uniform -Stage unchanged
+    Write-Output '[pass] Real uniform component Scale zero-motion click preserved source, revision, selection, and exact owner transform'
+    $componentAxes=@()
+    foreach ($axis in @('X','Y','Z')) {
+        $name='Extent'+$axis
+        if ([double]$zeroBefore.$name -gt 0.0001) {
+            if (-not $report.Axes[$axis].Visible) { throw "Meaningful $axis component Scale handle is hidden." }
+            $componentAxes+=@($axis)
+        }
+        else { Write-Output ("[measured] Component {0} axis has zero face extent; whole-object {0} remains mandatory" -f $axis) }
+    }
+    if ($componentAxes.Count -lt 2) { throw 'The selected Cube Face must have at least two meaningful Scale axes.' }
+
+    foreach ($componentLane in @($true,$false)) {
+        $axes=$componentAxes
+        if (-not $componentLane) {
+            # Explicitly switch the visible selection mode to Vertex. An
+            # empty active selection must expose ordinary object Scale, while
+            # Scale remains armed. Keep all three original object-axis tests.
+            $toolbar=Get-HenkaModelingToolbarFields -Path $StdoutPath
+            $selection=Get-HenkaModelingToolbarRect -Fields $toolbar -Name 'selection'
+            $modeOffset=Get-FileLengthSafe -Path $StdoutPath
+            Send-PackagedScaleUiClick -Handle $Handle -FramebufferWidth $FramebufferWidth `
+                -FramebufferHeight $FramebufferHeight -EventPath $EventPath -StdoutPath $StdoutPath `
+                -FramebufferX ($selection.X+$selection.Width/6.0) -FramebufferY ($selection.Y+$selection.Height*0.5) `
+                -Description 'visible Vertex selection mode to clear active face'
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath `
+                -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar .*mode=Vertex transform=Scale .*selected=0$' `
+                -StartingOffset $modeOffset -TimeoutMilliseconds 5000)) { throw 'Object Scale proof requires explicitly cleared component selection.' }
+            $scalePattern='^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo entity=' + $entity + ' mode=Scale space=Local '
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $scalePattern `
+                -StartingOffset $modeOffset -TimeoutMilliseconds 5000)) { throw 'Missing separate whole-object Local Scale gizmo.' }
+            $axes=@('X','Y','Z')
+        }
+        foreach ($axis in $axes) {
+        $report = Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId -Component:$componentLane
         if ($null -eq $report -or $report.Entity -ne $EntityId) {
             throw "Fresh product-owned Scale geometry for entity $EntityId was unavailable before the $axis-axis interaction."
         }
@@ -468,11 +592,17 @@ function Invoke-PackagedScaleGizmoWorkflow {
         if ($down.Record -ne ($startMove.Record + 1L)) {
             throw "The packaged $axis-axis scale drag start events were interleaved or reordered."
         }
+        if ($componentLane) {
+            $componentBefore=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+                -Status started -Axis $axis -StartingOffset $startOffset
+        }
+        else {
         $startedPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo_drag status=started entity=' +
             $entity + ' axis=' + $axis + ' handle=ScaleAxis mode=Scale dragging=1 '
         if (-not (Wait-FileContainsAfterOffset `
                 -Path $StdoutPath -Pattern $startedPattern -StartingOffset $startOffset -TimeoutMilliseconds 5000)) {
             throw "A real application-local pointer down at the live $axis handle did not start a product Scale drag."
+        }
         }
 
         $moveOffset = Get-FileLengthSafe -Path $StdoutPath
@@ -482,6 +612,12 @@ function Invoke-PackagedScaleGizmoWorkflow {
                 (Format-HenkaAutomationFloat -Value $endPoint.X), (Format-HenkaAutomationFloat -Value $endPoint.Y)) `
             -ExpectedType 'move' -ExpectedButton 'none' -ExpectedReleaseConsumed '0' `
             -Description "$axis scale-handle drag movement"
+        if ($componentLane) {
+            $componentPreview=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+                -Status preview -Axis $axis -StartingOffset $moveOffset
+            Assert-PackagedComponentScaleState -Before $componentBefore -After $componentPreview -FaceId $FaceId -Axis $axis -Stage preview
+        }
+        else {
         if (-not (Wait-FileContainsAfterOffset `
                 -Path $StdoutPath -Pattern $scalePattern -StartingOffset $moveOffset -TimeoutMilliseconds 5000)) {
             throw "The real $axis-axis pointer move did not produce updated product Scale geometry/transform telemetry."
@@ -491,6 +627,7 @@ function Invoke-PackagedScaleGizmoWorkflow {
             throw "The product Scale transform report disappeared after the $axis-axis drag."
         }
         Assert-PackagedScaleComponentChange -Before $before -After $afterMove -Axis $axis
+        }
 
         $releaseOffset = Get-FileLengthSafe -Path $StdoutPath
         $release = Send-PackagedScaleEventAndWaitConsumed `
@@ -501,6 +638,14 @@ function Invoke-PackagedScaleGizmoWorkflow {
             -Description "$axis scale-handle drag release"
         if ($dragMove.Record -ne ($down.Record + 1L) -or $release.Record -ne ($dragMove.Record + 1L)) {
             throw "The packaged $axis-axis scale drag events were interleaved or reordered."
+        }
+        if ($componentLane) {
+            $componentCommitted=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+                -Status committed -Axis $axis -StartingOffset $releaseOffset
+            Assert-PackagedComponentScaleState -Before $componentBefore -After $componentCommitted -FaceId $FaceId -Axis $axis -Stage committed
+            if ($componentPreview.Display -cne $componentCommitted.Source) { throw 'Component release did not commit the actual previewed geometry.' }
+            Write-Output ("[pass] Component {0} Scale drag enlarged actual Face extent {0}, committed one source revision and preserved exact owner transform" -f $axis)
+            continue
         }
         $completedPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo_drag status=completed entity=' +
             $entity + ' axis=' + $axis + ' handle=ScaleAxis mode=Scale dragging=0 '
@@ -518,7 +663,8 @@ function Invoke-PackagedScaleGizmoWorkflow {
             ScaleZ = [double]::Parse($completion.Groups['sz'].Value, [Globalization.CultureInfo]::InvariantCulture)
         }
         Assert-PackagedScaleComponentChange -Before $before -After $final -Axis $axis
-        Write-Output ("[pass] Product-native {0}-axis scale drag changed only the canonical {0} scale component and consumed release" -f $axis)
+        Write-Output ("[pass] Product-native whole-object {0}-axis scale drag changed only the canonical {0} scale component and consumed release" -f $axis)
+        }
     }
 
     if ($initialSnapEnabled -eq '1') {
@@ -566,6 +712,6 @@ function Invoke-PackagedScaleGizmoWorkflow {
     Save-WindowScreenshot `
         -Handle $Handle `
         -Path $AfterScreenshotPath `
-        -Description 'Packaged product-native Scale gizmo after X, Y, and Z axis edits'
-    Write-Output '[pass] Packaged Scale gizmo rendered, changed, and completed all three axis interactions on the product-native Cube'
+        -Description 'Packaged product-native component and whole-object Scale gizmo after verified axis edits'
+    Write-Output '[pass] Packaged Scale gizmo verified selected-face geometry and separate whole-object X/Y/Z axis interactions on the product-native Cube'
 }

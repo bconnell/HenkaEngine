@@ -65,6 +65,15 @@ add_custom_target(external_game_template_assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "${EXTERNAL_GAME_RUNTIME_DIR}/assets"
-    COMMENT "Synchronizing Henka and external game assets"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${EXTERNAL_GAME_RUNTIME_DIR}/third_party/henka-engine"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${HENKA_ENGINE_DIR}/LICENSE"
+        "${EXTERNAL_GAME_RUNTIME_DIR}/third_party/henka-engine/LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/DEVELOPMENT-ONLY.txt"
+        "${EXTERNAL_GAME_RUNTIME_DIR}/DEVELOPMENT-ONLY.txt"
+    COMMENT "Synchronizing Henka and external game development inputs"
+    VERBATIM
 )
 add_dependencies(external_game_minimal external_game_template_assets)

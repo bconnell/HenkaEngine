@@ -4,6 +4,9 @@ param(
     [string]$SandboxPath,
     [string]$CandidateIdentity = "mcp-local-smoke",
     [string]$NativeMarketFixtureExecutable,
+    [string]$StorePlayExecutable,
+    [ValidateSet('market','shop','aisle','checkout','forecourt','capacity-shop')]
+    [string]$MarketView = 'market',
     [ValidateRange(5, 300)]
     [int]$HardTimeoutSeconds = 45
 )
@@ -111,6 +114,38 @@ function Assert-McpSuccess($response, [int]$expected_id, [string]$label)
     }
 }
 
+function Save-StoreObservation([int]$Sequence, [string]$Label) {
+    $pending = "$requestPath.stage"
+    [IO.File]::WriteAllText($pending, "$Label`n", [Text.Encoding]::ASCII)
+    [IO.File]::Move($pending, $requestPath)
+    $frame = Join-Path $marketRoot ('frame-{0:D4}-{1}.bmp' -f $Sequence,$Label)
+    while (-not [IO.File]::Exists($frame)) {
+        if ($process.HasExited) { throw "Editor exited before capture of $Label." }
+        $null = Get-RemainingMilliseconds
+        Start-Sleep -Milliseconds 75
+    }
+    Add-Type -AssemblyName System.Drawing
+    $bitmap = [Drawing.Bitmap]::new($frame)
+    try {
+        if ($bitmap.Width -ne $observe_state.framebuffer.width -or
+            $bitmap.Height -ne $observe_state.framebuffer.height) { throw "Unexpected frame size for $Label." }
+        $colors = @{}
+        for ($y = 0; $y -lt $bitmap.Height; $y += 11) {
+            for ($x = 0; $x -lt $bitmap.Width; $x += 11) {
+                $colors[$bitmap.GetPixel($x,$y).ToArgb()] = $true
+            }
+        }
+        if ($colors.Count -lt 2) { throw "Uniform frame for $Label." }
+        if ($env:HENKA_STORE_FRAMES) {
+            $destination = Join-Path $env:HENKA_STORE_FRAMES "$Label.png"
+            $output = [IO.File]::Open($destination,'CreateNew','Write','None')
+            try { $bitmap.Save($output,[Drawing.Imaging.ImageFormat]::Png) }
+            finally { $output.Dispose() }
+        }
+    } finally { $bitmap.Dispose() }
+    Write-Host "Native store $Label capture SHA256 $((Get-FileHash -LiteralPath $frame).Hash)"
+}
+
 try
 {
     if (-not [string]::IsNullOrWhiteSpace($NativeMarketFixtureExecutable)) {
@@ -118,14 +153,24 @@ try
         $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
         $marketRoot = New-HenkaTemporaryDirectory -RepositoryRoot $repoRoot -Purpose "mcp-kiln-court"
         $marketProject = Join-Path $marketRoot "project"
-        Invoke-HenkaNative -FilePath $fixture -Arguments @('--retain-market',$marketProject) `
+        Invoke-HenkaNative -FilePath $fixture -Arguments @("--retain-$MarketView",$marketProject) `
             -WorkingDirectory $marketRoot -Label 'Generate owned native market fixture' -TimeoutMilliseconds 15000
+        if ($MarketView -eq 'checkout') {
+            Invoke-HenkaNative -FilePath $StorePlayExecutable -Arguments @('--check-store',$marketProject) `
+                -WorkingDirectory $PWD.Path -Label 'Reopen native store and check isolated Play' `
+                -TimeoutMilliseconds (Get-RemainingMilliseconds)
+        }
+        if ($MarketView -notin @('market','capacity-shop')) {
+            $requestPath = Join-Path $marketRoot 'request.txt'
+            $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY'] = $marketRoot
+            $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_REQUEST_FILE'] = $requestPath
+        }
         $eventPath = Join-Path $marketRoot "events.txt"
         [IO.File]::WriteAllBytes($eventPath,[byte[]]@())
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_OWNED'] = '1'
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_INPUT_FILE'] = $eventPath
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_USER_DATA_BASE_PATH'] = $marketProject
-        $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '0'
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '1'
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_START_HIDDEN'] = '1'
     }
     $started = $process.Start()
@@ -186,11 +231,49 @@ try
     $first_object = @($observe_state.objects)[0]
     if ($null -ne $marketRoot) {
         $marketObjects = @($observe_state.objects)
+        $pose = @(9,7,10)
+        $subject = 'Cobalt pot'
         $expected = @('Courtyard','West display','East display','Cobalt pot','Celadon bowl','Ochre pot',
             'Clay planter','Salt bowl','Sunshade mast','Sunshade','Cash desk','Card reader',
             'Courtyard pine','Pine crown','Entry marker')
+        if ($MarketView -ne 'market') {
+            $expected = @(
+                'Polished floor','Paint bay','Paint rack spine','Lower shelf','Upper shelf',
+                'Primer','Primer lid','Blue enamel','Rust paint','Brass planter',
+                'Clay planter','Fastener bay','Bin backing','Bin shelf','Nails',
+                'Screws','Bolts','Sales counter','Countertop','Register',
+                'Till display','West wall','East wall','Rear wall','West facade',
+                'East facade','Lintel','Roof','Canopy','Fascia',
+                'Tool sign','Parking','Bay line one','Bay line two','Service van',
+                'Cargo shell','Cab','Cab roof','Front bumper','Left lamp',
+                'Right lamp','Front left tyre','Front right tyre','Rear left tyre','Rear right tyre',
+                'Meadow','West elm','East elm','Hedgerow',
+                'South island','South dispenser','South meter','South readout',
+                'South crown','South nozzle','South hose','South keypad',
+                'South left guard','South right guard','North island','North dispenser',
+                'North meter','North readout','North crown','North nozzle',
+                'North hose','North keypad','North left guard','North right guard',
+                'Blue lid','Rust lid','Pine stain','Pine stain lid',
+                'Oak stain','Oak stain lid',
+                'West header','West left pier','West right pier','West glazing',
+                'West sill','West transom','West left mullion','West right mullion',
+                'East header','East left pier','East right pier','East glazing',
+                'East sill','East transom','East left mullion','East right mullion')
+            $subject = 'Clay planter'
+            if ($MarketView -eq 'capacity-shop') {
+                $expected += @(0..23 | ForEach-Object { "Capacity item {0:D2}" -f $_ })
+                $subject = 'Capacity item 23'
+            }
+            $pose = switch ($MarketView) {
+                'shop' { 5; 3.2; 12 }
+                'capacity-shop' { 5; 3.2; 12 }
+                'aisle' { 0; 1.55; -0.55 }
+                'checkout' { 0.15; 1.6; -2.85 }
+                'forecourt' { 2.25; 1.65; 8.75 }
+            }
+        }
         if ([int]$observe_state.object_count -ne $expected.Count -or $marketObjects.Count -ne $expected.Count) {
-            throw "Native market scene did not open with exactly 15 authored records."
+            throw "Expected $($expected.Count) authored records. Editor reported $($observe_state.object_count) and returned $($marketObjects.Count). Names: $($marketObjects.name -join ', ')"
         }
         foreach ($name in $expected) {
             $matching = @($marketObjects | Where-Object { $_.name -ceq $name })
@@ -199,12 +282,17 @@ try
                 throw "Native market object missing or not independently editable: $name"
             }
         }
-        if ($null -eq $observe_state.camera -or [Math]::Abs([double]$observe_state.camera.x - 9.0) -gt 0.0001 -or
-            [Math]::Abs([double]$observe_state.camera.y - 7.0) -gt 0.0001 -or
-            [Math]::Abs([double]$observe_state.camera.z - 10.0) -gt 0.0001) {
+        if ($null -eq $observe_state.camera -or [Math]::Abs([double]$observe_state.camera.x - $pose[0]) -gt 0.0001 -or
+            [Math]::Abs([double]$observe_state.camera.y - $pose[1]) -gt 0.0001 -or
+            [Math]::Abs([double]$observe_state.camera.z - $pose[2]) -gt 0.0001) {
             throw "Native market startup discarded the explicitly saved camera pose."
         }
-        $first_object = $marketObjects | Where-Object { $_.name -ceq 'Cobalt pot' } | Select-Object -First 1
+        $first_object = $marketObjects | Where-Object { $_.name -ceq $subject } | Select-Object -First 1
+    }
+    if ($MarketView -notin @('market','capacity-shop')) {
+        . (Join-Path $PSScriptRoot 'henka_ui_automation_helpers.ps1')
+        Send-HenkaAutomationKey -EventPath $eventPath -KeyName 'F4'
+        Save-StoreObservation 1 $MarketView
     }
     $document_id = [UInt64]$first_object.document_id
     if ($document_id -eq 0)
@@ -291,6 +379,10 @@ try
         throw "Post-extrusion observation did not preserve the authoritative modeling result."
     }
 
+    if ($MarketView -eq 'aisle') {
+        Send-HenkaAutomationKey -EventPath $eventPath -KeyName 'F4'
+        Save-StoreObservation 2 'aisle-edit'
+    }
     $undo = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":11,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_undo`",`"arguments`":{`"document_id`":$document_id},$meta}}"
     Assert-McpSuccess $undo 11 "henka.authoring_undo"
     $undo_state = $undo.Value.result.structuredContent.state
@@ -335,6 +427,18 @@ try
         throw "Post-redo observation did not preserve the canonical extruded topology state."
     }
 
+    if ($MarketView -eq 'capacity-shop') {
+        $capacityObjects = @($after_redo.Value.result.structuredContent.state.objects)
+        if ($capacityObjects.Count -ne 115) { throw "Capacity scene lost persistent owners during authoring." }
+        foreach ($other in @($observe_state.objects | Where-Object { [UInt64]$_.document_id -ne $document_id })) {
+            $matches = @($capacityObjects | Where-Object { [UInt64]$_.document_id -eq [UInt64]$other.document_id })
+            if ($matches.Count -ne 1 -or [UInt64]$matches[0].authoring.geometry_revision -ne [UInt64]$other.authoring.geometry_revision -or
+                    ($matches[0].authoring.topology | ConvertTo-Json -Compress) -cne ($other.authoring.topology | ConvertTo-Json -Compress)) {
+                throw "Capacity scene edit mutated an independent owner: $($other.name)"
+            }
+        }
+    }
+
     $invalid_face = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":15,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_select_face`",`"arguments`":{`"document_id`":$document_id,`"face_id`":999999},$meta}}"
     if (-not $invalid_face.Value.result.isError)
     {
@@ -349,13 +453,30 @@ try
 
     $exit = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":17,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.exit`",`"arguments`":{},$meta}}"
     Assert-McpSuccess $exit 17 "henka.exit"
+    # Drain and verify the entire remaining protocol stream, including
+    # renderer shutdown diagnostics that arrive after the final response.
+    $stdout_tail_task = $process.StandardOutput.ReadToEndAsync()
     if (-not $process.WaitForExit((Get-RemainingMilliseconds)))
     {
         throw "Sandbox did not exit after henka.exit before the hard deadline."
     }
-    if ($stderr_task.Wait(2000))
+    if (-not $stdout_tail_task.Wait((Get-RemainingMilliseconds)))
     {
-        $stderr_text = $stderr_task.Result
+        throw "MCP protocol stdout did not close before the hard deadline."
+    }
+    if ($stdout_tail_task.Result.Length -ne 0)
+    {
+        throw "MCP stdout contained trailing non-protocol output: $($stdout_tail_task.Result)"
+    }
+    if (-not $stderr_task.Wait((Get-RemainingMilliseconds)))
+    {
+        throw "MCP diagnostics stderr did not close before the hard deadline."
+    }
+    $stderr_text = $stderr_task.Result
+    if ($null -ne $marketRoot -and $MarketView -notin @('market','capacity-shop') -and
+        $stderr_text -notmatch 'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested')
+    {
+        throw "Actual frame-capture diagnostics were not delivered on stderr."
     }
     if ($process.ExitCode -ne 0)
     {

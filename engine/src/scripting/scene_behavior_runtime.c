@@ -5,6 +5,8 @@
 
 #include <henka/memory.h>
 #include <henka/script_asset.h>
+#include "script_host_internal.h"
+#include "script_runtime_internal.h"
 
 struct henka_scene_behavior_runtime
 {
@@ -252,17 +254,78 @@ henka_result henka_scene_behavior_runtime_dispatch_signal_for_entity(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    return henka_script_behavior_runtime_dispatch_signal_for_entity(
-        runtime->behavior_runtime,
-        entity_id,
-        event,
-        delta_seconds,
-        frame_index,
-        event_id,
-        source_entity,
-        other_entity,
-        event_type,
-        out_report);
+    const bool transactional=event==HENKA_SCRIPT_LIFECYCLE_INTERACT &&
+        henka_script_host_entity_has_project_write(runtime->host,entity_id);
+    henka_result result=transactional?henka_script_host_begin_dialogue_state(runtime->host):HENKA_SUCCESS;
+    if (result==HENKA_SUCCESS)
+    {
+        result=henka_script_behavior_runtime_dispatch_signal_for_entity(runtime->behavior_runtime,
+            entity_id,event,delta_seconds,frame_index,event_id,source_entity,other_entity,event_type,out_report);
+        if (transactional)
+        {
+            const henka_result commit=henka_script_host_end_dialogue_state(runtime->host,result==HENKA_SUCCESS);
+            if (result==HENKA_SUCCESS) result=commit;
+        }
+    }
+    if (out_report && transactional) out_report->first_error=result;
+    return result;
+}
+
+henka_result henka_scene_behavior_runtime_dispatch_dialogue(
+    henka_scene_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    const henka_dialogue* dialogue,const henka_dialogue_event* event,
+    uint64_t* delivered_revision,uint64_t frame_index,
+    henka_script_behavior_batch_report* out_report)
+{
+    if (out_report) *out_report=(henka_script_behavior_batch_report){
+        HENKA_SCRIPT_LIFECYCLE_DIALOGUE,0U,0U,0U,0U,HENKA_SUCCESS};
+    if (!runtime || !runtime->behavior_runtime || !runtime->host || !target_id ||
+        !dialogue || !event || !delivered_revision) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=henka_dialogue_claim_event(dialogue,event,delivered_revision);
+    if (result==HENKA_SUCCESS && event->kind!=HENKA_DIALOGUE_EVENT_STARTED)
+    {
+        result=henka_script_host_begin_dialogue_state(runtime->host);
+        if (result==HENKA_SUCCESS)
+        {
+            result=henka_script_behavior_runtime_dispatch_dialogue_for_entity(
+                runtime->behavior_runtime,target_id,actor_id,event,frame_index,out_report);
+            const henka_result commit=henka_script_host_end_dialogue_state(runtime->host,result==HENKA_SUCCESS);
+            if (result==HENKA_SUCCESS) result=commit;
+        }
+    }
+    if (out_report) out_report->first_error=result;
+    return result;
+}
+
+henka_result henka_scene_behavior_runtime_try_automatic_dialogue(
+    henka_scene_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    henka_dialogue* dialogue,uint64_t* delivered_revision,uint64_t frame_index,
+    const henka_automatic_dialogue_trigger* trigger,henka_dialogue_event* out_event)
+{
+    if (!out_event) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_event=(henka_dialogue_event){0};
+    if (!runtime || !runtime->behavior_runtime || !runtime->host || !target_id ||
+        !actor_id || actor_id==target_id || !dialogue || !delivered_revision || !trigger ||
+        trigger->requester.entity_id!=target_id ||
+        !henka_script_behavior_runtime_has_started_lua(runtime->behavior_runtime,trigger->requester))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    bool eligible=false;
+    henka_result result=henka_script_host_automatic_dialogue_claim(runtime->host,trigger,false,&eligible);
+    if (result!=HENKA_SUCCESS || !eligible) return result;
+    /* Do not start a graph if candidate allocation or host claim failed. */
+    result=henka_script_host_begin_dialogue_state(runtime->host);
+    if (result!=HENKA_SUCCESS) return result;
+    result=henka_script_host_automatic_dialogue_claim(runtime->host,trigger,true,&eligible);
+    if(result==HENKA_SUCCESS && !eligible) result=HENKA_ERROR_INVALID_STATE;
+    if(result==HENKA_SUCCESS) result=henka_dialogue_start(dialogue,out_event);
+    if(result==HENKA_SUCCESS) result=henka_dialogue_claim_event(dialogue,out_event,delivered_revision);
+    if(result==HENKA_SUCCESS && trigger->dispatch_started)
+        result=henka_script_behavior_runtime_dispatch_dialogue_for_entity(
+            runtime->behavior_runtime,target_id,actor_id,out_event,frame_index,NULL);
+    const henka_result commit=henka_script_host_end_dialogue_state(runtime->host,result==HENKA_SUCCESS);
+    if(result==HENKA_SUCCESS) result=commit;
+    if(result!=HENKA_SUCCESS) *out_event=(henka_dialogue_event){0};
+    return result;
 }
 
 henka_result henka_scene_behavior_runtime_reload_behavior_with_diagnostic(

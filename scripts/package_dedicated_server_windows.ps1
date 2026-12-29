@@ -2,16 +2,19 @@ param(
     [switch]$ResetSaveData,
 
     [ValidateSet("Debug", "Release")]
-    [string]$Configuration = "Debug"
+    [string]$Configuration = "Debug",
+    [string]$BuildRoot = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_package_license_policy.ps1")
+. (Join-Path $PSScriptRoot "henka_dedicated_server_package_policy.ps1")
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
-$buildRoot = Get-HenkaBuildRoot -RepositoryRoot $repoRoot
+$buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) { Get-HenkaBuildRoot -RepositoryRoot $repoRoot } else { Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $BuildRoot }
 $packageRoot = Get-HenkaPackageRoot -RepositoryRoot $repoRoot -PackageName "HenkaDedicatedServer"
 $outRoot = Split-Path -Parent $packageRoot
 $packageSaveRoot = Join-Path $packageRoot "save"
@@ -41,7 +44,7 @@ function Remove-HenkaDirectoryTree {
 }
 
 function Assert-NoReparsePoints {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)][string]$Path,[string]$Description = "Dedicated package input")
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $root = Get-Item -LiteralPath $Path -Force
     $items = @($root)
@@ -58,7 +61,14 @@ function Test-PackageComplete {
     foreach ($relative in @("henka_dedicated_server.exe", "server.conf.example", "README.txt", "docs\dedicated-server.md", "PACKAGE_INFO.txt", "save")) {
         if (-not (Test-Path -LiteralPath (Join-Path $Path $relative))) { return $false }
     }
-    return $true
+    try {
+        $text = [IO.File]::ReadAllText((Join-Path $Path 'PACKAGE_INFO.txt'))
+        $hash = [regex]::Match($text, '(?im)^Runtime notice manifest SHA-256:\s*([0-9a-fA-F]{64})\s*$')
+        $pins = [regex]::Match($text, '(?im)^Runtime notice provider pins:\s*([^\r\n]+)\s*$')
+        return ($hash.Success -and $pins.Success -and
+            (Test-HenkaPackageLicenseManifest -PackageRoot $Path -ExpectedHash $hash.Groups[1].Value -ProviderPins $pins.Groups[1].Value.Trim() -Target DedicatedServer) -and
+            @(Get-ChildItem -LiteralPath $Path -Filter '*.dll' -File -Force).Count -eq 0)
+    } catch { return $false }
 }
 
 if (-not (Test-Path -LiteralPath $expectedExe -PathType Leaf)) {
@@ -76,6 +86,14 @@ $currentCommit = Invoke-HenkaGitSingleLine @("rev-parse", "HEAD")
 $sourceIdentity = Get-HenkaSourceIdentity -RepoRoot $repoRoot
 $sourceState = $sourceIdentity.source_state
 $sourceHash = (Get-FileHash -LiteralPath $expectedExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$receiptPath = Join-Path $buildRoot "henka-dedicated-build-info-$Configuration.json"
+if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+    throw "Dedicated-server build receipt missing. Run build_windows.ps1 -BuildTarget henka_dedicated_server -Configuration $Configuration before packaging."
+}
+$receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+Assert-HenkaDedicatedServerBuildReceipt -Receipt $receipt -BuildRoot $buildRoot -Configuration $Configuration -ExecutablePath $expectedExe -SourceCommit $currentCommit -SourceState $sourceState -SourceIdentity $sourceIdentity.source_identity
+$licensePlan = @(Get-HenkaPackageLicensePlan -RepositoryRoot $repoRoot -BuildRoot $buildRoot -Target DedicatedServer)
+
 [System.IO.Directory]::CreateDirectory($outRoot) | Out-Null
 $staleStaging = @(Get-ChildItem -LiteralPath $outRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith(".HenkaDedicatedServer-staging-", [System.StringComparison]::OrdinalIgnoreCase) })
 if ($staleStaging.Count -gt 0) { throw "A prior dedicated-server staging transaction remains: $($staleStaging[0].FullName)" }
@@ -86,6 +104,29 @@ if ($staleBackups.Count -gt 0) {
     foreach ($backup in $staleBackups) { Assert-NoReparsePoints -Path $backup.FullName; Remove-HenkaDirectoryTree -Path $backup.FullName }
 }
 if (Test-Path -LiteralPath $packageRoot) { Assert-NoReparsePoints -Path $packageRoot }
+$operatorConfigs = @()
+if (Test-Path -LiteralPath $packageRoot) {
+    $known = @('henka_dedicated_server.exe','server.conf.example','README.txt','PACKAGE_INFO.txt','docs','save','LICENSE','LICENSES.sha256','licenses')
+    foreach ($item in Get-ChildItem -LiteralPath $packageRoot -Force) {
+        if (-not $item.PSIsContainer -and $item.Extension -ieq '.conf') { $operatorConfigs += $item; continue }
+        if ($known -notcontains $item.Name) { throw "Unrecognized existing server package content; preserve it before refresh: $($item.Name)" }
+    }
+    $oldSample = Join-Path $packageRoot 'server.conf.example'
+    if ((Test-Path -LiteralPath $oldSample -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $oldSample -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $configSource -Algorithm SHA256).Hash) {
+        $priorHash = (Get-FileHash -LiteralPath $oldSample -Algorithm SHA256).Hash.ToLowerInvariant()
+        $preservedName = "server-prior-sample-$priorHash.conf"
+        $existing = Join-Path $packageRoot $preservedName
+        if (Test-Path -LiteralPath $existing) {
+            if ((Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ne $priorHash) {
+                throw 'Prior sample preservation name collides with other data'
+            }
+        } else {
+            $operatorConfigs += [pscustomobject]@{FullName=$oldSample;Name=$preservedName}
+        }
+    }
+}
+
 
 try {
     [System.IO.Directory]::CreateDirectory($stagingRoot) | Out-Null
@@ -99,13 +140,23 @@ try {
         -CleanupCondition "retire only after a replacement package is activated and no consumer uses this package root" `
         -Configuration $Configuration
     [System.IO.Directory]::CreateDirectory((Join-Path $stagingRoot "docs")) | Out-Null
-    [System.IO.Directory]::CreateDirectory((Join-Path $stagingRoot "save")) | Out-Null
+    $licenseManifestHash = Copy-HenkaPackageLicensePlan -Plan $licensePlan -PackageRoot $stagingRoot
+    $licenseProviderPins = (($licensePlan | ForEach-Object { "$($_.Provider)@$($_.Revision)" } | Select-Object -Unique) -join ', ')
+    foreach ($operatorConfig in $operatorConfigs) {
+        Copy-Item -LiteralPath $operatorConfig.FullName -Destination (Join-Path $stagingRoot $operatorConfig.Name)
+        if ((Get-FileHash -LiteralPath $operatorConfig.FullName -Algorithm SHA256).Hash -ne
+            (Get-FileHash -LiteralPath (Join-Path $stagingRoot $operatorConfig.Name) -Algorithm SHA256).Hash) {
+            throw "Operator configuration copy changed: $($operatorConfig.Name)"
+        }
+    }
     Copy-Item -LiteralPath $expectedExe -Destination (Join-Path $stagingRoot "henka_dedicated_server.exe")
     Copy-Item -LiteralPath $configSource -Destination (Join-Path $stagingRoot "server.conf.example")
     Copy-Item -LiteralPath $docsSource -Destination (Join-Path $stagingRoot "docs\dedicated-server.md")
     if (-not $ResetSaveData -and (Test-Path -LiteralPath $packageSaveRoot)) {
         Assert-NoReparsePoints -Path $packageSaveRoot
-        Copy-Item -LiteralPath $packageSaveRoot -Destination (Join-Path $stagingRoot "save") -Recurse -Force
+        Copy-HenkaDedicatedServerSave -Source $packageSaveRoot -StagingRoot $stagingRoot
+    } else {
+        [System.IO.Directory]::CreateDirectory((Join-Path $stagingRoot "save")) | Out-Null
     }
     $packagedHash = (Get-FileHash -LiteralPath (Join-Path $stagingRoot "henka_dedicated_server.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($packagedHash -ne $sourceHash) { throw "The staged dedicated server hash differs from the validated build artifact." }
@@ -135,7 +186,11 @@ Build configuration: $Configuration
 Source executable (relative to build root): examples/dedicated_server/$Configuration/henka_dedicated_server.exe
 Source executable SHA-256: $sourceHash
 Packaged executable SHA-256: $packagedHash
-Runtime dependencies: Henka runtime and ENet are statically linked; no client renderer, SDL, OpenGL, or KTX runtime is packaged.
+Runtime dependencies: dedicated target links the static Henka runtime; conservative notices cover configured runtime providers, not a final linked-object inventory.
+Runtime notice manifest SHA-256: $licenseManifestHash
+Runtime notice provider pins: $licenseProviderPins
+Runtime DLL policy: no declared or packaged app-local DLLs; Windows and MSVC serviced runtimes excluded.
+Distribution status: local candidate only; do not distribute operator saves or configurations.
 Executable: henka_dedicated_server.exe
 Save root: save/
 "@

@@ -9,7 +9,6 @@
 
 #include "ui_font_internal.h"
 
-#define HENKA_UI_MAX_NAVIGATION_ITEMS 256U
 #define HENKA_UI_MAX_SCALE 64.0f
 #define HENKA_UI_MAX_DRAW_ITEMS ((size_t)1048576U)
 
@@ -97,8 +96,9 @@ struct henka_ui_context
     bool focused_text_id_set;
     char focused_text_id[256];
     henka_ui_flow_state flow;
-    char navigation_ids[HENKA_UI_MAX_NAVIGATION_ITEMS][256];
+    char (*navigation_ids)[256];
     size_t navigation_id_count;
+    size_t navigation_id_capacity;
     bool focused_navigation_id_set;
     char focused_navigation_id[256];
     bool navigation_up_pressed;
@@ -106,8 +106,12 @@ struct henka_ui_context
     bool navigation_left_pressed;
     bool navigation_right_pressed;
     bool navigation_enter_pressed;
+    bool navigation_wrap;
+    bool navigation_enrollment_enabled;
     unsigned int consumed_navigation_mask;
     henka_ui_draw_rect* draw_rects;
+    char hover_tooltip[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    henka_ui_rect hover_tooltip_anchor;
     size_t draw_rect_count;
     size_t draw_rect_capacity;
     henka_ui_draw_quad* draw_quads;
@@ -119,7 +123,13 @@ struct henka_ui_context
     henka_ui_draw_triangle* draw_triangles;
     size_t draw_triangle_count;
     size_t draw_triangle_capacity;
+    /* Retained commands belong to the visibility state of their frame. */
+    bool draw_list_visibility_current;
 };
+
+/* Copies a frame-local tooltip; no input or navigation ownership. */
+void henka_ui_queue_hover_tooltip(
+    henka_ui_context* context, henka_ui_rect anchor, const char* text);
 
 /* Profile and app scale are published together between frames only. */
 henka_result henka_ui_context_set_font_profile(

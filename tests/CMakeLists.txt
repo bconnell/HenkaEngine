@@ -111,6 +111,37 @@ add_executable(henka_scene_interaction_target_tests test_scene_interaction_targe
 target_link_libraries(henka_scene_interaction_target_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_scene_interaction_target_tests)
 add_test(NAME henka_scene_interaction_target_tests COMMAND henka_scene_interaction_target_tests)
+add_executable(henka_camera_path_tests test_camera_path.c)
+target_link_libraries(henka_camera_path_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_camera_path_tests)
+add_test(NAME henka_camera_path_tests COMMAND henka_camera_path_tests)
+add_executable(henka_sandbox3d_route_travel_tests test_sandbox3d_route_travel.c
+    ../examples/sandbox3d/project_route_travel.c)
+target_link_libraries(henka_sandbox3d_route_travel_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_route_travel_tests)
+add_test(NAME henka_sandbox3d_route_travel_tests COMMAND henka_sandbox3d_route_travel_tests)
+if(HENKA_BUILD_CLIENT)
+    add_executable(henka_camera_path_render_tests test_camera_path_render.c)
+    target_link_libraries(henka_camera_path_render_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_camera_path_render_tests)
+    add_test(NAME henka_camera_path_render_tests COMMAND henka_camera_path_render_tests)
+    add_executable(henka_route_rig_light_render_tests test_route_rig_light_render.c
+        ../examples/sandbox3d/project_route_travel.c)
+    target_link_libraries(henka_route_rig_light_render_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_route_rig_light_render_tests)
+    add_test(NAME henka_route_rig_light_render_tests COMMAND henka_route_rig_light_render_tests)
+    set_tests_properties(henka_route_rig_light_render_tests PROPERTIES TIMEOUT 90)
+endif()
+
+add_executable(henka_ray_triangle_tests test_ray_triangle.c)
+target_link_libraries(henka_ray_triangle_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_ray_triangle_tests)
+add_test(NAME henka_ray_triangle_tests COMMAND henka_ray_triangle_tests)
+
+add_executable(henka_scene_geometry_batch_tests test_scene_geometry_batch.c)
+target_link_libraries(henka_scene_geometry_batch_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_scene_geometry_batch_tests)
+add_test(NAME henka_scene_geometry_batch_tests COMMAND henka_scene_geometry_batch_tests)
 
 add_executable(henka_system_integrity_tests test_system_integrity.c)
 target_link_libraries(henka_system_integrity_tests PRIVATE henka_runtime)
@@ -326,6 +357,16 @@ henka_enable_project_warnings(henka_script_host_tests)
 
 add_test(NAME henka_script_host_tests COMMAND henka_script_host_tests)
 
+add_executable(henka_dialogue_asset_tests test_dialogue_asset.c)
+target_link_libraries(henka_dialogue_asset_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_dialogue_asset_tests)
+add_test(NAME henka_dialogue_asset_tests COMMAND henka_dialogue_asset_tests)
+
+add_executable(henka_dialogue_tests test_dialogue.c)
+target_link_libraries(henka_dialogue_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_dialogue_tests)
+add_test(NAME henka_dialogue_tests COMMAND henka_dialogue_tests)
+
 add_executable(henka_script_state_tests
     test_script_state.c
 )
@@ -431,6 +472,13 @@ add_test(
     COMMAND henka_sandbox3d_script_editor_tests
 )
 
+if(HENKA_ENABLE_LUA)
+    add_executable(henka_dialogue_script_bridge_tests test_dialogue_script_bridge.c)
+    target_link_libraries(henka_dialogue_script_bridge_tests PRIVATE henka_runtime)
+    henka_enable_project_warnings(henka_dialogue_script_bridge_tests)
+    add_test(NAME henka_dialogue_script_bridge_tests COMMAND henka_dialogue_script_bridge_tests)
+endif()
+
 add_executable(henka_scene_behavior_runtime_tests
     test_scene_behavior_runtime.c
 )
@@ -511,6 +559,54 @@ add_test(
     NAME henka_sandbox3d_play_session_tests
     COMMAND henka_sandbox3d_play_session_tests
 )
+
+add_executable(henka_sandbox3d_project_player_tests
+    ../examples/sandbox3d/scene_document_bridge.c
+    ../examples/sandbox3d/play_session.c
+    ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_scene_catalog.c
+    ../examples/sandbox3d/project_progress.c
+    ../examples/sandbox3d/project_routes.c
+    ../examples/sandbox3d/project_route_travel.c
+    ../examples/sandbox3d/project_save_transaction.c
+    ../examples/sandbox3d/audio_runtime.c
+    ../examples/sandbox3d/editor_font_bootstrap.c
+    ../examples/sandbox3d/editor_automation_frame_capture.c
+    test_sandbox3d_project_player.c)
+target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE henka)
+if(TARGET SDL3::SDL3)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE SDL3::SDL3)
+elseif(TARGET SDL3::SDL3-static)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE SDL3::SDL3-static)
+endif()
+if(WIN32)
+    target_link_libraries(henka_sandbox3d_project_player_tests PRIVATE shell32)
+endif()
+henka_enable_project_warnings(henka_sandbox3d_project_player_tests)
+add_test(NAME henka_sandbox3d_project_player_tests COMMAND henka_sandbox3d_project_player_tests)
+set_tests_properties(henka_sandbox3d_project_player_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 45)
+
+add_test(NAME henka_sandbox3d_project_route_travel_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-travel)
+set_tests_properties(henka_sandbox3d_project_route_travel_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+add_test(NAME henka_sandbox3d_project_route_visual_rig_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-visual-rig)
+set_tests_properties(henka_sandbox3d_project_route_visual_rig_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+add_test(NAME henka_sandbox3d_project_route_rig_lights_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-rig-lights)
+set_tests_properties(henka_sandbox3d_project_route_rig_lights_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+add_test(NAME henka_sandbox3d_project_route_rig_articulation_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-rig-articulation)
+set_tests_properties(henka_sandbox3d_project_route_rig_articulation_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 
 add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/object_authoring_tools.c
@@ -630,6 +726,24 @@ add_test(
 )
 
 if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
+    add_executable(henka_sandbox3d_project_routes_tests
+        ../examples/sandbox3d/scene_document_bridge.c
+        ../examples/sandbox3d/play_session.c
+        ../examples/sandbox3d/game_authoring.c
+        ../examples/sandbox3d/project_path.c
+        ../examples/sandbox3d/project_save_transaction.c
+        ../examples/sandbox3d/project_scene_catalog.c
+        ../examples/sandbox3d/project_routes.c
+        ../examples/sandbox3d/project_route_travel.c
+        test_sandbox3d_project_routes.c)
+    target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE henka)
+    if(TARGET SDL3::SDL3)
+        target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE SDL3::SDL3)
+    else()
+        target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE SDL3::SDL3-static)
+    endif()
+    henka_enable_project_warnings(henka_sandbox3d_project_routes_tests)
+    add_test(NAME henka_sandbox3d_project_routes_tests COMMAND henka_sandbox3d_project_routes_tests)
     add_executable(henka_sandbox3d_project_scene_catalog_tests
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_scene_catalog.c
@@ -1029,6 +1143,20 @@ henka_enable_project_warnings(henka_authoring_production_primitives_tests)
 add_test(NAME henka_authoring_production_primitives_tests
     COMMAND henka_authoring_production_primitives_tests)
 
+# Object actions are client-owned (engine/src/core/action.c in henka).
+# The renderer-free runtime deliberately does not export these functions.
+if(HENKA_BUILD_CLIENT)
+    add_executable(henka_object_selection_tests test_object_selection.c)
+    target_link_libraries(henka_object_selection_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_object_selection_tests)
+    add_test(NAME henka_object_selection_tests COMMAND henka_object_selection_tests)
+endif()
+
+add_executable(henka_authoring_combine_tests test_authoring_combine.c)
+target_link_libraries(henka_authoring_combine_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_combine_tests)
+add_test(NAME henka_authoring_combine_tests COMMAND henka_authoring_combine_tests)
+
 add_executable(henka_authoring_modifiers_tests test_authoring_modifiers.c)
 target_link_libraries(henka_authoring_modifiers_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_authoring_modifiers_tests)
@@ -1345,6 +1473,35 @@ target_link_libraries(henka_terrain_render_tests
 henka_enable_project_warnings(henka_terrain_render_tests)
 add_test(NAME henka_terrain_render_tests COMMAND henka_terrain_render_tests)
 
+# Numerical GPU execution of the production GLSL function against an owned
+# depth texture; checks exact centre equivalence plus fractional phases.
+add_executable(henka_local_shadow_filter_tests test_local_shadow_filter.c)
+target_link_libraries(henka_local_shadow_filter_tests PRIVATE henka)
+target_include_directories(henka_local_shadow_filter_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_local_shadow_filter_tests PRIVATE opengl32)
+else()
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(henka_local_shadow_filter_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_local_shadow_filter_tests)
+add_test(NAME henka_local_shadow_filter_tests
+    COMMAND henka_local_shadow_filter_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
+
+# Verify real retained UI pixels on visibility transitions, including the
+# intentional hidden-overlay contract used by the editor viewport.
+add_executable(henka_ui_presentation_visibility_tests test_ui_presentation_visibility.c)
+target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE henka)
+target_include_directories(henka_ui_presentation_visibility_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_ui_presentation_visibility_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_ui_presentation_visibility_tests)
+add_test(NAME henka_ui_presentation_visibility_tests COMMAND henka_ui_presentation_visibility_tests)
+set_tests_properties(henka_ui_presentation_visibility_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 add_executable(henka_renderer_texture_format_tests
     test_renderer_texture_formats.c
 )
@@ -1412,6 +1569,12 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_dialogue_ui_tests test_dialogue_ui.c)
+target_link_libraries(henka_dialogue_ui_tests PRIVATE henka)
+henka_enable_project_warnings(henka_dialogue_ui_tests)
+add_test(NAME henka_dialogue_ui_tests COMMAND henka_dialogue_ui_tests)
+set_tests_properties(henka_dialogue_ui_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 add_executable(henka_tests
     ../examples/sandbox3d/editor_automation_frame_capture.c
     ../examples/sandbox3d/editor_controls.c
@@ -1539,6 +1702,10 @@ add_test(NAME henka_sandbox3d_automation_frame_capture_tests COMMAND henka_tests
 add_test(NAME henka_sandbox3d_editor_layout_tests COMMAND henka_tests --group sandbox3d_editor_layout)
 add_test(NAME henka_sandbox3d_transform_inspector_tests COMMAND henka_tests --group sandbox3d_transform_inspector)
 add_test(NAME henka_platform_display_scale_tests COMMAND henka_tests --group platform_display_scale)
+# These two invocations run the same object-authoring fixtures, some
+# with shared relative paths. Unrelated focused groups may still run in parallel.
+set_tests_properties(henka_tests henka_sandbox3d_object_authoring_tests
+    PROPERTIES RESOURCE_LOCK henka_object_authoring_fixtures)
 set_tests_properties(henka_ui_font_tests henka_sandbox3d_editor_layout_tests PROPERTIES
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
@@ -1603,6 +1770,27 @@ if(WIN32 AND HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
             -SandboxPath $<TARGET_FILE:henka_sandbox3d>
             -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
             -CandidateIdentity market-ctest-candidate)
+
+    add_test(
+        NAME henka_sandbox3d_native_capacity_startup_smoke
+        COMMAND powershell.exe -NoProfile -File
+            ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
+            -SandboxPath $<TARGET_FILE:henka_sandbox3d>
+            -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
+            -MarketView capacity-shop
+            -CandidateIdentity capacity-ctest-candidate)
+
+    foreach(view IN ITEMS shop aisle checkout forecourt)
+        add_test(
+            NAME henka_sandbox3d_native_store_${view}
+            COMMAND powershell.exe -NoProfile -File
+                ${CMAKE_SOURCE_DIR}/scripts/test_sandbox3d_mcp_stdio_windows.ps1
+                -SandboxPath $<TARGET_FILE:henka_sandbox3d>
+                -NativeMarketFixtureExecutable $<TARGET_FILE:henka_sandbox3d_native_scene_geometry_tests>
+                -StorePlayExecutable $<TARGET_FILE:henka_sandbox3d_game_authoring_native_geometry_tests>
+                -MarketView ${view}
+                -CandidateIdentity store-${view}-ctest)
+    endforeach()
 
     add_test(
         NAME henka_sandbox3d_fixture_scope_tests

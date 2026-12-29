@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_ci_software_opengl_policy.ps1")
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $installer = Join-Path $PSScriptRoot "install_windows_software_opengl.ps1"
@@ -47,12 +48,48 @@ try {
         -SourceDirectory $sourceRelative `
         -TargetDirectory $targetRelative
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "App-local OpenGL installer failed with exit code $LASTEXITCODE."
+    # This synthetic source is deliberately not the pinned runtime; it must
+    # never be accepted after source ownership became a package gate.
+    if ($LASTEXITCODE -eq 0 -or
+        (Test-Path -LiteralPath (Join-Path $target 'opengl32.dll')) -or
+        (Test-Path -LiteralPath (Join-Path $target '.henka-ci-opengl-target.json'))) {
+        throw 'Unowned synthetic OpenGL source was installed or claimed.'
     }
-
-    if (-not (Test-Path -LiteralPath (Join-Path $target "opengl32.dll") -PathType Leaf)) {
-        throw "The installer did not place the OpenGL runtime under the canonical local-root target."
+    $authorizedRoot = [string]$env:HENKA_CI_SOFTWARE_OPENGL_ROOT
+    $authorizedReceipt = [string]$env:HENKA_CI_SOFTWARE_OPENGL_RECEIPT_SHA256
+    if ([string]::IsNullOrWhiteSpace($authorizedRoot) -and
+        [string]::IsNullOrWhiteSpace($authorizedReceipt)) {
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            throw 'Hosted CI did not supply its required pinned OpenGL source receipt.'
+        }
+        Write-Host '[scope] No CI OpenGL source authorized; canonical path and unauthorized-source refusal tested, no real installation attempted.'
+    } else {
+        # Positive end-to-end installation must use the exact already
+        # authorized runtime, not fixture bytes or a new download. Exercise
+        # resolving both source and target from the foreign directory.
+        $prefix = $localRoot.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        $authorizedRoot = [IO.Path]::GetFullPath($authorizedRoot)
+        if (-not $authorizedRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Authorized CI OpenGL root must be under the canonical local root.'
+        }
+        $authorizedRelative = $authorizedRoot.Substring($prefix.Length)
+        $resolvedSource = Resolve-HenkaLocalPath -RepositoryRoot $repoRoot -Path $authorizedRelative
+        if (-not [string]::Equals($resolvedSource,$authorizedRoot,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Authorized relative OpenGL source followed the foreign working directory.'
+        }
+        $rows = @(Get-HenkaCiSoftwareOpenGLSource -SourceDirectory $authorizedRoot -ReceiptHash $authorizedReceipt)
+        $global:LASTEXITCODE = 0
+        & powershell.exe -NoProfile -File $installer `
+            -SourceDirectory $authorizedRelative `
+            -TargetDirectory $targetRelative
+        if ($LASTEXITCODE -ne 0) {
+            throw "Authorized app-local OpenGL installer failed with exit code $LASTEXITCODE."
+        }
+        $installed = @(Get-HenkaCiOpenGLTargetReceipt -TargetDirectory $target -SourceReceiptHash $authorizedReceipt -Rows $rows)
+        if ($installed.Count -ne $rows.Count -or $installed -notcontains 'opengl32.dll') {
+            throw 'Canonical target did not retain the exact authorized runtime inventory.'
+        }
+        Write-Host '[pass] Pinned source and exact target ownership receipt verified.'
     }
 
     $wrongTarget = [System.IO.Path]::GetFullPath(

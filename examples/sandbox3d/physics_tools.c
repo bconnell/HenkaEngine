@@ -49,6 +49,8 @@ henka_physics_shape_type sandbox3d_physics_next_shape_type(
         case HENKA_PHYSICS_SHAPE_BOX:
             return HENKA_PHYSICS_SHAPE_CAPSULE;
         case HENKA_PHYSICS_SHAPE_CAPSULE:
+            return HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+        case HENKA_PHYSICS_SHAPE_ORIENTED_BOX:
             return HENKA_PHYSICS_SHAPE_SPHERE;
         case HENKA_PHYSICS_SHAPE_PLANE:
         case HENKA_PHYSICS_SHAPE_HEIGHTFIELD:

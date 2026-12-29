@@ -54,6 +54,22 @@ $dedicatedServerDocs = Get-RepositoryText "docs/dedicated-server.md"
 $externalProjectDocs = Get-RepositoryText "docs/external-game-projects.md"
 $packageProvenanceDocs = Get-RepositoryText "docs/package-provenance.md"
 $securityPolicy = Get-RepositoryText "SECURITY.md"
+$complianceIndex = Get-RepositoryText "docs/compliance-and-accessibility.md"
+
+if ($readme -notmatch '\]\(docs/compliance-and-accessibility\.md\)') {
+    Add-Finding "README.md: the public compliance and accessibility status must be directly linked"
+}
+foreach ($heading in @("Governance and public records", "Accessibility status", "Distribution and compliance boundaries", "Verification and regression gates")) {
+    if ($complianceIndex -notmatch ("(?m)^## " + [regex]::Escape($heading) + "$")) {
+        Add-Finding "docs/compliance-and-accessibility.md: required public section is missing: $heading"
+    }
+}
+foreach ($link in @("../LICENSE", "../SECURITY.md", "engine-completion-matrix.md", "package-provenance.md", "ui.md", "qa/sandbox3d-manual-checklist.md")) {
+    if ($complianceIndex -notmatch ("\]\(" + [regex]::Escape($link) + "\)")) {
+        Add-Finding "docs/compliance-and-accessibility.md: required evidence link is missing: $link"
+    }
+}
+
 $realismDocs = Get-RepositoryText "docs/realism.md"
 $nextPhases = Get-RepositoryText "docs/roadmap-next-phases.md"
 $scriptCommon = Get-RepositoryText "scripts/henka_script_common.ps1"
@@ -366,6 +382,29 @@ if (-not $sceneDocumentVersionMatch.Success) {
     Add-Finding "engine/include/henka/scene_document.h: current HSCN writer version could not be determined"
 } else {
     $currentSceneDocumentVersion = [int]$sceneDocumentVersionMatch.Groups[1].Value
+    $inlineLightVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $inlineLightVersion = if ($inlineLightVersionMatch.Success) { [int]$inlineLightVersionMatch.Groups[1].Value } else { 0 }
+    $extendedLightVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $extendedLightVersion = if ($extendedLightVersionMatch.Success) { [int]$extendedLightVersionMatch.Groups[1].Value } else { 0 }
+    $precipitationVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $precipitationVersion = if ($precipitationVersionMatch.Success) { [int]$precipitationVersionMatch.Groups[1].Value } else { 0 }
+    $proxyVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $proxyVersion = if ($proxyVersionMatch.Success) { [int]$proxyVersionMatch.Groups[1].Value } else { 0 }
+    $orientedBoxVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $orientedBoxVersion = if ($orientedBoxVersionMatch.Success) { [int]$orientedBoxVersionMatch.Groups[1].Value } else { 0 }
+    $hingedDoorVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $hingedDoorVersion = if ($hingedDoorVersionMatch.Success) { [int]$hingedDoorVersionMatch.Groups[1].Value } else { 0 }
+    if ($inlineLightVersion -lt 1 -or $inlineLightVersion -ge $extendedLightVersion -or
+        $extendedLightVersion -ge $precipitationVersion -or $precipitationVersion -ge $proxyVersion -or
+        $proxyVersion -ge $orientedBoxVersion -or $orientedBoxVersion -ge $hingedDoorVersion -or $hingedDoorVersion -ne $currentSceneDocumentVersion) {
+        Add-Finding "engine/include/henka/scene_document.h: conditional HSCN writer versions are invalid"
+    }
     $currentSceneDocumentClaim = "HSCN v$currentSceneDocumentVersion"
     foreach ($document in @(
         [pscustomobject]@{ Path = "docs/current-capabilities.md"; Text = $capabilities },
@@ -416,13 +455,15 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $audioHistoryPattern = '(?is)Historically,\s*HSCN v' + $audioEmitterVersion +
             ' introduced per-object audio emitter settings and HSCN\s*v' + $audioListenerVersion +
             ' introduced the document-level listener\.\s*The current writer emits HSCN\s*v' +
-            $currentSceneDocumentVersion + '\.'
+            $currentSceneDocumentVersion + ' with authored hinged doors, otherwise v' + $orientedBoxVersion + ' with authored oriented boxes, v' + $proxyVersion + ' with interaction proxy parent IDs, v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
+            ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($audioDocumentation -notmatch $audioHistoryPattern) {
             Add-Finding "docs/audio.md: historical emitter/listener format milestones and current writer version must match Scene Document source"
         }
 
         $audioMatrixPattern = '(?i)Current HSCN v' + $currentSceneDocumentVersion +
-            ' writer; Audio emitter fields introduced in v' + $audioEmitterVersion +
+            ' writer \(v' + $orientedBoxVersion + ' with oriented boxes but no hinged doors, v' + $proxyVersion + ' with interaction proxies but no oriented boxes, v' + $precipitationVersion + ' with precipitation but neither oriented boxes nor proxies, v' + $extendedLightVersion + ' with extended local lights alone, v' +
+            $inlineLightVersion + ' without these extensions\); Audio emitter fields introduced in v' + $audioEmitterVersion +
             ' and listener in v' + $audioListenerVersion + '(?=[;|.])'
         if (-not $audioMatrixMatch.Success -or $audioMatrixMatch.Value -notmatch $audioMatrixPattern) {
             Add-Finding "docs/engine-completion-matrix.md: Audio persistence must distinguish historical field introduction from the current HSCN writer"
@@ -433,7 +474,8 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $renderResourcesVersion = [int]$renderResourcesVersionMatch.Groups[1].Value
         $renderResourcesHistoryPattern = '(?is)Historically,\s*HSCN v' + $renderResourcesVersion +
             ' introduced persisted value-owned light descriptors and\s+local reflection-probe volumes\.\s*' +
-            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + '\.'
+            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with authored hinged doors, otherwise v' + $orientedBoxVersion + ' with authored oriented boxes, v' + $proxyVersion + ' with interaction proxy parent IDs, v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
+            ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($runtimeFoundations -notmatch $renderResourcesHistoryPattern) {
             Add-Finding "docs/runtime-foundations.md: render-resource format history and current writer version must match Scene Document source"
         }

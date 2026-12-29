@@ -4,24 +4,27 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <henka/result.h>
 
 #define SANDBOX3D_MCP_MAX_REQUEST_BYTES 8192U
+/* Small fixed reply and test-seam buffer; NOT the live observation limit. */
 #define SANDBOX3D_MCP_MAX_RESPONSE_BYTES 32768U
 #define SANDBOX3D_MCP_MAX_CANDIDATE_ID_BYTES 256U
 
 typedef struct sandbox3d_mcp_server sandbox3d_mcp_server;
 
-/* Callbacks are owned by the product host.  The protocol layer owns only the
- * bounded request/response framing and never stores product state or IDs. */
+/* Callbacks are owned by the product host. The protocol layer owns request
+ * framing and never stores product state or IDs. Observation returns one
+ * complete henka_malloc-owned JSON string, transferred to the server on success.
+ * On failure it must leave *out_json NULL; partial JSON is never published. */
 typedef struct sandbox3d_mcp_host
 {
     void* user_data;
     henka_result (*observe)(
         void* user_data,
-        char* out_json,
-        size_t out_json_capacity);
+        char** out_json);
     henka_result (*select_object)(
         void* user_data,
         uint64_t document_id,
@@ -68,7 +71,9 @@ henka_result sandbox3d_mcp_server_create(
 void sandbox3d_mcp_server_destroy(sandbox3d_mcp_server* server);
 
 /* Processes one complete newline-delimited JSON-RPC request without touching
- * stdin/stdout.  This is the bounded protocol seam used by self-tests. */
+ * stdin/stdout. This bounded test seam returns an explicit LIMIT error when
+ * a complete response cannot fit; production poll can allocate the measured
+ * observation frame instead. */
 henka_result sandbox3d_mcp_server_process_line(
     sandbox3d_mcp_server* server,
     const char* line,
@@ -84,8 +89,16 @@ bool sandbox3d_mcp_server_consume_bytes(
     const unsigned char* bytes,size_t byte_count,size_t* out_consumed,
     char* out_response,size_t out_response_capacity);
 
-/* Polls local stdio without blocking the engine frame.  At most one request
- * is consumed per call.  Responses are written to stdout and flushed. */
-bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server);
+/* Process-local MCP stdio isolation, before engine/SDL startup. Keep an
+ * exclusive non-inherited duplicate of the original stdout for protocol
+ * responses; redirect ordinary stdout (including CRT and platform writes)
+ * to stderr for the remaining process lifetime. Caller closes the returned
+ * stream after the engine is destroyed. No global environment is changed. */
+henka_result sandbox3d_mcp_stdio_isolate(FILE** out_protocol);
+/* Polls local stdio without blocking the engine frame. At most one request
+ * is consumed per call. Responses use the explicitly supplied isolated
+ * protocol stream and are checked and flushed before returning. */
+henka_result sandbox3d_mcp_server_poll(
+    sandbox3d_mcp_server* server, FILE* protocol_output);
 
 #endif

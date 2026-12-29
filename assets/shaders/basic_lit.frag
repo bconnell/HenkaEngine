@@ -99,6 +99,17 @@ uniform vec4 localLightPositionRange[4];
 uniform vec4 localLightColorIntensity[4];
 uniform vec4 localLightDirectionInner[4];
 uniform vec4 localLightOuterType[4];
+/* Native runtime injects the measured context capacity after #version.
+ * External standalone compilation retains the original four-light ABI. */
+#ifndef HENKA_EXTENDED_LIGHT_CAPACITY
+#define HENKA_EXTENDED_LIGHT_CAPACITY 0
+#endif
+#if HENKA_EXTENDED_LIGHT_CAPACITY > 0
+layout(std140) uniform HenkaExtendedLights {
+    vec4 henkaExtendedLightData[HENKA_EXTENDED_LIGHT_CAPACITY * 4];
+};
+#endif
+
 uniform bool fogEnabled;
 uniform int fogMode;
 uniform vec3 fogColor;
@@ -465,7 +476,35 @@ float shadowFactor(vec3 normal, vec3 lightDir)
     return nearCascadeShadowFactor(normal, lightDir);
 }
 
-float pointShadowFactor(vec3 normal, vec3 lightDir)
+// A cubemap stores radial distance, so offset taps must compare against
+// the radial distance of the same geometric receiver plane. Interpolated
+// shading normals and normal maps cannot define this plane.
+vec3 pointReceiverPlaneNormal()
+{
+    vec3 dx = dFdx(fragWorldPosition);
+    vec3 dy = dFdy(fragWorldPosition);
+    if (any(isnan(dx)) || any(isinf(dx)) || any(isnan(dy)) || any(isinf(dy)))
+    {
+        return vec3(0.0);
+    }
+    float sx = max(max(abs(dx.x), abs(dx.y)), abs(dx.z));
+    float sy = max(max(abs(dy.x), abs(dy.y)), abs(dy.z));
+    if (!(sx > 0.0 && sy > 0.0))
+    {
+        return vec3(0.0);
+    }
+    vec3 plane = cross(dx / sx, dy / sy);
+    float lengthSquared = dot(plane, plane);
+    // Reject nearly collinear derivative directions at the precision of
+    // the normalized single-precision cross product.
+    if (!(lengthSquared > 1.1920929e-7))
+    {
+        return vec3(0.0);
+    }
+    return plane * inversesqrt(lengthSquared);
+}
+
+float pointShadowFactor(vec3 normal, vec3 lightDir, vec3 receiverPlane)
 {
     if (!usePointShadowMap)
     {
@@ -481,10 +520,38 @@ float pointShadowFactor(vec3 normal, vec3 lightDir)
         max(0.002 * (1.0 - saturate(dot(normal, lightDir))), 0.0005);
     vec3 sampleDirection = direction / distanceToLight;
     vec3 offsets[4] = vec3[4](vec3(0.0), vec3(0.02, 0.0, 0.0), vec3(0.0, 0.02, 0.0), vec3(0.0, 0.0, 0.02));
+    float centerCosine = dot(receiverPlane, sampleDirection);
     float visible = 0.0;
     for (int i = 0; i < 4; ++i)
     {
-        visible += texture(pointShadowMap, normalize(sampleDirection + offsets[i])).r >= currentDepth ? 1.0 : 0.0;
+        vec3 tapDirection = normalize(sampleDirection + offsets[i]);
+        float tapDepth = currentDepth;
+        // Preserve the center comparison and original bias. A tangent
+        // plane intersection has relative radial change
+        // |n·center / n·tap - 1| <= |center - tap| / |n·tap|.
+        // Requiring both cosine magnitudes >= sqrt(angular footprint)
+        // bounds the relative extrapolation by that same square root;
+        // the bound approaches zero as the footprint shrinks. Near
+        // grazing incidence or an invalid plane use the original test.
+        // World-space direction is continuous across cube-face seams.
+        if (i != 0)
+        {
+            float footprint = length(tapDirection - sampleDirection);
+            if (footprint > 0.0 && centerCosine * centerCosine >= footprint)
+            {
+                float tapCosine = dot(receiverPlane, tapDirection);
+                if (tapCosine * tapCosine >= footprint && centerCosine * tapCosine > 0.0)
+                {
+                    float receiverDistance = distanceToLight * centerCosine / tapCosine;
+                    if (receiverDistance > 0.0 && receiverDistance <= pointShadowFarPlane)
+                    {
+                        tapDepth += (receiverDistance - distanceToLight) /
+                            max(pointShadowFarPlane, 0.0001);
+                    }
+                }
+            }
+        }
+        visible += texture(pointShadowMap, tapDirection).r >= tapDepth ? 1.0 : 0.0;
     }
     return visible / 4.0;
 }
@@ -510,17 +577,29 @@ float localShadowFactor(vec3 normal, vec3 lightDir)
     }
     float nDotL = saturate(dot(normal, lightDir));
     float currentDepth = shadowCoordinate.z - max(0.0015 * (1.0 - nDotL), 0.0005);
-    vec2 texelSize = 1.0 / vec2(textureSize(localShadowMap, 0));
+    // Interpolate comparison results, never depths: averaging depths
+    // before comparison can leak light across a real occluder. This is the
+    // continuous bilinear extension of the previous 3x3 nearest PCF.
+    // At texel centres its weights are exactly the original nine taps.
+    vec2 dimensions = vec2(textureSize(localShadowMap, 0));
+    vec2 texel = shadowCoordinate.xy * dimensions - vec2(0.5);
+    vec2 baseTexel = floor(texel);
+    vec2 phase = fract(texel);
+    vec4 weightX = vec4(1.0 - phase.x, 1.0, 1.0, phase.x);
+    vec4 weightY = vec4(1.0 - phase.y, 1.0, 1.0, phase.y);
     float visible = 0.0;
-    for (int x = -1; x <= 1; ++x)
+    for (int x = 0; x < 4; ++x)
     {
-        for (int y = -1; y <= 1; ++y)
+        for (int y = 0; y < 4; ++y)
         {
-            float sampleDepth = texture(localShadowMap, shadowCoordinate.xy + vec2(x, y) * texelSize).r;
-            visible += sampleDepth >= currentDepth ? 1.0 : 0.0;
+            // NEAREST samples at exact texel centres retain the shadow
+            // texture's existing lit-border behavior outside its extent.
+            vec2 sampleUV = (baseTexel + vec2(x, y) - vec2(0.5)) / dimensions;
+            float sampleDepth = texture(localShadowMap, sampleUV).r;
+            visible += weightX[x] * weightY[y] * (sampleDepth >= currentDepth ? 1.0 : 0.0);
         }
     }
-    return visible / 9.0;
+    return saturate(visible / 9.0);
 }
 
 vec3 evaluateSkyAtmosphere(vec3 direction, vec3 gradient, vec3 sunVector,
@@ -849,6 +928,13 @@ vec4 sampleTerrainMetallicRoughnessTexture(int layerIndex, vec2 uv)
 
 void main()
 {
+    // Derivatives require uniform control flow, before alpha discard or
+    // per-fragment branches. The point-shadow admission flag is a uniform.
+    vec3 pointReceiverPlane = vec3(0.0);
+    if (usePointShadowMap)
+    {
+        pointReceiverPlane = pointReceiverPlaneNormal();
+    }
     vec4 surfaceColor = baseColor;
     if (useTerrainLayers)
     {
@@ -1276,24 +1362,41 @@ void main()
                     vec3(0.0)),
                 vec3(65504.0));
         }
-        for (int lightIndex = 0; lightIndex < 4; ++lightIndex)
+        for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex)
         {
-            if (lightIndex >= localLightCount)
+            vec4 positionRange, colorIntensity, directionInner, outerType;
+            if (lightIndex < 4)
             {
-                break;
+                positionRange = localLightPositionRange[lightIndex];
+                colorIntensity = localLightColorIntensity[lightIndex];
+                directionInner = localLightDirectionInner[lightIndex];
+                outerType = localLightOuterType[lightIndex];
             }
-            vec3 toLocalLight = localLightPositionRange[lightIndex].xyz - fragWorldPosition;
+            else
+            {
+#if HENKA_EXTENDED_LIGHT_CAPACITY > 0
+                int extendedIndex = (lightIndex - 4) * 4;
+                if (extendedIndex >= HENKA_EXTENDED_LIGHT_CAPACITY * 4) break;
+                positionRange = henkaExtendedLightData[extendedIndex];
+                colorIntensity = henkaExtendedLightData[extendedIndex + 1];
+                directionInner = henkaExtendedLightData[extendedIndex + 2];
+                outerType = henkaExtendedLightData[extendedIndex + 3];
+#else
+                break;
+#endif
+            }
+            vec3 toLocalLight = positionRange.xyz - fragWorldPosition;
             float localDistance = length(toLocalLight);
             vec3 localLightDirection = safeNormalize(toLocalLight, normal);
-            float localRange = max(localLightPositionRange[lightIndex].w, 0.0001);
+            float localRange = max(positionRange.w, 0.0001);
             float rangeFade = saturate(1.0 - localDistance / localRange);
             float attenuation = rangeFade * rangeFade / max(localDistance * localDistance, 1.0);
-            if (localLightOuterType[lightIndex].y > 0.5)
+            if (outerType.y > 0.5)
             {
-                float cone = dot(-localLightDirection, safeNormalize(localLightDirectionInner[lightIndex].xyz, vec3(0.0, -1.0, 0.0)));
+                float cone = dot(-localLightDirection, safeNormalize(directionInner.xyz, vec3(0.0, -1.0, 0.0)));
                 attenuation *= smoothstep(
-                    localLightOuterType[lightIndex].x,
-                    localLightDirectionInner[lightIndex].w,
+                    outerType.x,
+                    directionInner.w,
                     cone);
             }
             float localNDotL = saturate(dot(normal, localLightDirection));
@@ -1304,12 +1407,12 @@ void main()
             float localDistribution = distributionGGX(localNDotH, alpha);
             float localVisibility = visibilitySmithGGXCorrelated(nDotV, localNDotL, alpha);
             vec3 localRadiance = min(
-                clamp(localLightColorIntensity[lightIndex].rgb, vec3(0.0), vec3(16.0)) *
-                clamp(localLightColorIntensity[lightIndex].w, 0.0, 100000.0) * attenuation,
+                clamp(colorIntensity.rgb, vec3(0.0), vec3(16.0)) *
+                clamp(colorIntensity.w, 0.0, 100000.0) * attenuation,
                 vec3(65504.0));
-            float localShadow = localLightOuterType[lightIndex].z > 1.5 ?
-                pointShadowFactor(normal, localLightDirection) :
-                (localLightOuterType[lightIndex].z > 0.5 ?
+            float localShadow = outerType.z > 1.5 ?
+                pointShadowFactor(normal, localLightDirection, pointReceiverPlane) :
+                (outerType.z > 0.5 ?
                     localShadowFactor(normal, localLightDirection) : 1.0);
             float localMicrofacetResponse = min(
                 localDistribution * localVisibility,

@@ -24,6 +24,7 @@ $copyTargets = @(
     "SECURITY.md",
     "SUPPORT.md",
     "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
     "LICENSE",
     "engine\include\henka\action.h",
     "engine\include\henka\scene_document.h",
@@ -67,6 +68,20 @@ try {
     if ((Invoke-TruthCheck) -ne 0) {
         throw "Documentation truth baseline unexpectedly failed."
     }
+
+    $withoutComplianceLink = $readmeSource.Replace("docs/compliance-and-accessibility.md", "docs/current-capabilities.md")
+    if ($withoutComplianceLink -eq $readmeSource) { throw "Public compliance link fixture is missing." }
+    [System.IO.File]::WriteAllText($readmePath, $withoutComplianceLink)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing public compliance navigation." }
+    Write-Host "[pass] Documentation truth rejected missing public compliance navigation."
+    [System.IO.File]::WriteAllText($readmePath, $readmeSource)
+
+    $compliancePath = Join-Path $probeRoot "docs\compliance-and-accessibility.md"
+    $complianceSource = [System.IO.File]::ReadAllText($compliancePath)
+    [System.IO.File]::WriteAllText($compliancePath, $complianceSource.Replace("## Accessibility status", "## Feature progress"))
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing accessibility status." }
+    Write-Host "[pass] Documentation truth rejected missing accessibility status."
+    [System.IO.File]::WriteAllText($compliancePath, $complianceSource)
 
     $matrixLineEndingPath = Join-Path $probeRoot "docs\engine-completion-matrix.md"
     $matrixLineEndingSource = [System.IO.File]::ReadAllText($matrixLineEndingPath)
@@ -128,14 +143,19 @@ try {
 
     $matrixPath = Join-Path $probeRoot "docs\engine-completion-matrix.md"
     $matrixSource = [System.IO.File]::ReadAllText($matrixPath)
-    $matrixAudioProbe = [regex]::Replace(
+    # Locate the exact Audio writer claim structurally rather than freezing
+    # the list of conditional formats. The production checker still requires
+    # every source-derived milestone and fallback, so this mutation cannot
+    # silently pass after a new HSCN version adds an intermediate format.
+    $matrixAudioClaims = [regex]::Matches(
         $matrixSource,
-        '(?i)Current HSCN v\d+ writer; Audio emitter fields introduced in v\d+ and listener in v\d+(?:[;|.])',
-        'Scene Document v6',
-        1)
-    if ($matrixAudioProbe -eq $matrixSource) {
-        throw "Documentation truth regression could not locate the Audio matrix format claim."
+        '(?im)^\|\s*Audio\s*\|[^\r\n]*?(?<claim>Current HSCN v\d+ writer \([^\r\n|)]+\); Audio emitter fields introduced in v\d+ and listener in v\d+)(?=[;|.])')
+    if ($matrixAudioClaims.Count -ne 1) {
+        throw "Documentation truth regression could not uniquely locate the Audio matrix format claim."
     }
+    $matrixAudioClaim = $matrixAudioClaims[0].Groups["claim"]
+    $matrixAudioProbe = $matrixSource.Remove($matrixAudioClaim.Index, $matrixAudioClaim.Length).Insert(
+        $matrixAudioClaim.Index, 'Scene Document v6')
     [System.IO.File]::WriteAllText($matrixPath, $matrixAudioProbe)
     if ((Invoke-TruthCheck) -eq 0) {
         throw "Documentation truth accepted a stale Audio matrix version claim."
@@ -152,6 +172,19 @@ try {
         throw "Documentation truth accepted a stale render-resource writer-format claim."
     }
     Write-Host "[pass] Documentation truth rejected a stale render-resource writer-format claim."
+    [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
+    $writerClaims = [regex]::Matches($runtimeFoundationsSource,
+        '(?i)The current writer emits HSCN\s*v\d+(?<fallback> with [^\r\n.]+)(?=\.)')
+    if ($writerClaims.Count -ne 1) {
+        throw "Documentation truth regression could not uniquely locate conditional writer fallback."
+    }
+    $fallback = $writerClaims[0].Groups["fallback"]
+    $unconditionalWriter = $runtimeFoundationsSource.Remove($fallback.Index, $fallback.Length)
+    [System.IO.File]::WriteAllText($runtimeFoundationsPath, $unconditionalWriter)
+    if ((Invoke-TruthCheck) -eq 0) {
+        throw "Documentation truth accepted omission of the inline-light fallback writer."
+    }
+    Write-Host "[pass] Documentation truth rejected omission of conditional HSCN writer fallback."
     [System.IO.File]::WriteAllText($runtimeFoundationsPath, $runtimeFoundationsSource)
 
     $sceneArchitecturePath = Join-Path $probeRoot "docs\scene-authoring-architecture.md"

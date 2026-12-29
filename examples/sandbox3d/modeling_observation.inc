@@ -70,6 +70,12 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
     sandbox3d_tile composite;
     sandbox3d_paint_composite(sandbox3d_authoring_paint(obj),NULL,&composite);
     const sandbox3d_tile* image=&composite;
+    henka_transform world;
+    if (henka_scene_get_entity_world_transform(state->scene,
+            sandbox3d_authoring_object_get_entity(obj), &world) != HENKA_SUCCESS) return;
+    const float world_components[]={world.position.x,world.position.y,world.position.z,
+        world.rotation.x,world.rotation.y,world.rotation.z,world.rotation.w,
+        world.scale.x,world.scale.y,world.scale.z};
     printf("MODEL_FRAME %llu %llu %llu %d %zu %zu %d %llx",
         (unsigned long long)henka_engine_get_frame_index(state->engine),
         (unsigned long long)sandbox3d_authoring_object_get_entity(obj),
@@ -87,7 +93,7 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
     size_t bytes=0;
     /* Read the effective scene material independently of the editable tile. */
     printf(" %d ",owned?1:0);
-    if (owned && henka_scene_get_entity_material(state->scene,entity,&effective)==HENKA_SUCCESS &&
+    if (henka_scene_get_entity_material(state->scene,entity,&effective)==HENKA_SUCCESS &&
         effective.use_texture && effective.base_color_texture &&
         henka_assets_get_runtime_texture_recipe(henka_engine_get_asset_manager(state->engine),
             effective.base_color_texture,&pixels,&bytes)==HENKA_SUCCESS &&
@@ -101,10 +107,11 @@ static void sandbox3d_observe_modeling(sandbox3d_state* state)
         for (size_t x=0;x<SANDBOX3D_TILE;++x)
             if (image->pixel[y][x]) ++coverage;
     const sandbox3d_paint* paint=sandbox3d_authoring_paint(obj);
-    printf(" %zu %d %zu %zu %zu %zu %zu %zu\n",rig?(size_t)rig->count:0U,
+    printf(" %zu %d %zu %zu %zu %zu %zu %zu %llx\n",rig?(size_t)rig->count:0U,
         sandbox3d_authoring_object_skin_binding_is_current(obj)?1:0,
         sandbox3d_authoring_object_get_clip_slot(obj),
         sandbox3d_authoring_object_get_clip_slot_count(obj),
-        clip?henka_skeletal_clip_get_key_count(clip):0U,coverage,paint->extra+1,paint->active);
+        clip?henka_skeletal_clip_get_key_count(clip):0U,coverage,paint->extra+1,paint->active,
+        (unsigned long long)sandbox3d_observe_bytes(1,world_components,sizeof(world_components)));
     fflush(stdout);
 }

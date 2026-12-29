@@ -137,6 +137,24 @@ typedef struct henka_model_data
     henka_model_material_source material_source;
 } henka_model_data;
 
+/* Optional OBJ authoring provenance. One sparse span per original planar,
+ * strictly convex polygon whose validated draw triangulation is exactly a
+ * winding-preserving boundary fan. Offsets refer to the unchanged triangle
+ * index stream, not a second copy of vertex geometry. Other source n-gons
+ * stay triangulated and increment triangulated_polygon_count. No grouping
+ * is inferred from unrelated triangle records. */
+typedef struct henka_obj_polygon_span
+{
+    uint32_t first_index;
+    uint32_t index_count;
+} henka_obj_polygon_span;
+typedef struct henka_obj_polygon_provenance
+{
+    henka_obj_polygon_span* polygons;
+    size_t polygon_count;
+    size_t triangulated_polygon_count;
+} henka_obj_polygon_provenance;
+
 /*
  * Loaders require a zero-initialized destination before its first load. A
  * later successful load replaces the owned destination data; a failed load
@@ -145,6 +163,22 @@ typedef struct henka_model_data
 /* OBJ loading enforces bounded source, record, output, numeric, and renderer-count limits. */
 henka_result henka_model_data_load_obj(const char* path, henka_model_data* out_model);
 henka_result henka_model_data_load_obj_from_memory(const char* source, const char* label, henka_model_data* out_model);
+
+/* Opt-in, renderer-identical import. Both destinations must be zero-initialized;
+ * success replaces both owned values, failure preserves both. */
+henka_result henka_model_data_load_obj_with_provenance(
+    const char* path, henka_model_data* out_model, henka_obj_polygon_provenance* out_provenance);
+henka_result henka_model_data_load_obj_from_memory_with_provenance(
+    const char* source, const char* label, henka_model_data* out_model,
+    henka_obj_polygon_provenance* out_provenance);
+void henka_obj_polygon_provenance_destroy(henka_obj_polygon_provenance* provenance);
+/* Revalidate a known source span and return original boundary vertex indices
+ * in the cyclic order whose native fan reproduces the renderer triangles.
+ * NULL indices with zero capacity queries the count only. Failure does not
+ * publish any corner indices. */
+henka_result henka_obj_polygon_corner_indices(
+    const henka_model_data* model, henka_obj_polygon_span polygon,
+    uint32_t* out_indices, size_t capacity, size_t* out_count);
 /* glTF 2.0 and GLB loading support bounded triangle primitives and core vertex attributes. */
 henka_result henka_model_data_load_gltf(const char* path, henka_model_data* out_model);
 henka_result henka_model_data_load_gltf_from_memory(

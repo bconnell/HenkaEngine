@@ -1293,3 +1293,227 @@ henka_result henka_ui_draw_font_text_centered_limited(
         maximum_line_count,
         true);
 }
+
+/* Shared measured wrapping previously local to the Sandbox editor. Preserve
+ * the same renderer text bound and Unicode codepoint boundaries. */
+static size_t henka_ui_wrap_next_boundary(const char* text, size_t offset, size_t length)
+{
+    const henka_ui_utf8_decoded decoded = henka_ui_text_decode_utf8((const uint8_t*)text + offset, length - offset);
+    return offset + decoded.byte_count;
+}
+
+static henka_result henka_ui_wrap_measure_width(const henka_ui_context* ui, const char* text, float* out_width)
+{
+    int width = 0;
+    int height = 0;
+    const henka_result result = henka_ui_measure_text_for_context(ui, text, 1.0f, &width, &height);
+    if (result == HENKA_SUCCESS) *out_width = (float)width;
+    return result;
+}
+
+static henka_result henka_ui_wrap_measure_candidate(
+    const henka_ui_context* ui,
+    const char* line,
+    size_t line_bytes,
+    const char* addition,
+    size_t addition_bytes,
+    float* out_width,
+    char* scratch,
+    size_t scratch_capacity)
+{
+    if (line_bytes > scratch_capacity || addition_bytes > scratch_capacity - line_bytes ||
+        line_bytes + addition_bytes >= scratch_capacity)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    if (line_bytes > 0U)
+    {
+        memcpy(scratch, line, line_bytes);
+    }
+    if (addition_bytes > 0U)
+    {
+        memcpy(scratch + line_bytes, addition, addition_bytes);
+    }
+    scratch[line_bytes + addition_bytes] = '\0';
+    return henka_ui_wrap_measure_width(ui, scratch, out_width);
+}
+
+henka_result henka_ui_wrap_text(
+    const henka_ui_context* ui,
+    const char* text,
+    float maximum_width,
+    char* out_text,
+    size_t out_capacity,
+    size_t* out_line_count)
+{
+    char candidate[HENKA_UI_TEXT_MAX_BYTES + 1U];
+    size_t text_length;
+    size_t source_offset = 0U;
+    size_t written = 0U;
+    size_t line_start = 0U;
+    size_t line_count = 1U;
+    int validation_width = 0;
+    int validation_height = 0;
+
+    if (out_line_count == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *out_line_count = 0U;
+    if (ui == NULL || text == NULL || out_text == NULL || out_capacity == 0U ||
+        (!isfinite(maximum_width) || maximum_width <= 0.0f))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!henka_checked_c_string_length(text, HENKA_UI_TEXT_MAX_BYTES, &text_length))
+        return HENKA_ERROR_LIMIT;
+    {
+        const henka_result validation = henka_ui_measure_text_for_context(
+            ui, text, 1.0f, &validation_width, &validation_height);
+        if (validation != HENKA_SUCCESS) return validation;
+    }
+
+    while (source_offset < text_length)
+    {
+        size_t token_start;
+        size_t token_end;
+        size_t token_offset;
+        size_t current_line_bytes = written - line_start;
+        float measured_width = 0.0f;
+        henka_result result;
+
+        if (text[source_offset] == '\r' || text[source_offset] == '\n')
+        {
+            if (written + 1U >= out_capacity || written >= HENKA_UI_TEXT_MAX_BYTES)
+            {
+                return HENKA_ERROR_LIMIT;
+            }
+            out_text[written++] = '\n';
+            if (text[source_offset] == '\r' && source_offset + 1U < text_length &&
+                text[source_offset + 1U] == '\n')
+            {
+                source_offset += 2U;
+            }
+            else
+            {
+                ++source_offset;
+            }
+            line_start = written;
+            if (line_count == SIZE_MAX)
+            {
+                return HENKA_ERROR_NUMERIC_RANGE;
+            }
+            ++line_count;
+            continue;
+        }
+        if (text[source_offset] == ' ' || text[source_offset] == '\t')
+        {
+            ++source_offset;
+            continue;
+        }
+
+        token_start = source_offset;
+        while (source_offset < text_length && text[source_offset] != ' ' &&
+            text[source_offset] != '\t' && text[source_offset] != '\r' &&
+            text[source_offset] != '\n')
+        {
+            source_offset = henka_ui_wrap_next_boundary(
+                text, source_offset, text_length);
+        }
+        token_end = source_offset;
+        token_offset = token_start;
+
+        if (current_line_bytes > 0U)
+        {
+            size_t addition_bytes = token_end - token_start + 1U;
+            char addition[HENKA_UI_TEXT_MAX_BYTES + 1U];
+            addition[0] = ' ';
+            memcpy(addition + 1U, text + token_start, token_end - token_start);
+            result = henka_ui_wrap_measure_candidate(
+                ui, out_text + line_start, current_line_bytes,
+                addition, addition_bytes, &measured_width,
+                candidate, sizeof(candidate));
+            if (result != HENKA_SUCCESS)
+            {
+                return result;
+            }
+            if (measured_width <= maximum_width)
+            {
+                if (written + addition_bytes >= out_capacity ||
+                    written + addition_bytes > HENKA_UI_TEXT_MAX_BYTES)
+                {
+                    return HENKA_ERROR_LIMIT;
+                }
+                memcpy(out_text + written, addition, addition_bytes);
+                written += addition_bytes;
+                out_text[written] = '\0';
+                continue;
+            }
+
+            if (written + 1U >= out_capacity || written >= HENKA_UI_TEXT_MAX_BYTES)
+            {
+                return HENKA_ERROR_LIMIT;
+            }
+            out_text[written++] = '\n';
+            line_start = written;
+            if (line_count == SIZE_MAX)
+            {
+                return HENKA_ERROR_NUMERIC_RANGE;
+            }
+            ++line_count;
+        }
+
+        while (token_offset < token_end)
+        {
+            size_t next = henka_ui_wrap_next_boundary(
+                text, token_offset, token_end);
+            const size_t unit_bytes = next - token_offset;
+            const size_t current_bytes = written - line_start;
+
+            result = henka_ui_wrap_measure_candidate(
+                ui, out_text + line_start, current_bytes,
+                text + token_offset, unit_bytes, &measured_width,
+                candidate, sizeof(candidate));
+            if (result != HENKA_SUCCESS)
+            {
+                return result;
+            }
+            if (measured_width > maximum_width)
+            {
+                if (current_bytes == 0U)
+                {
+                    return HENKA_ERROR_LIMIT;
+                }
+                if (written + 1U >= out_capacity || written >= HENKA_UI_TEXT_MAX_BYTES)
+                {
+                    return HENKA_ERROR_LIMIT;
+                }
+                out_text[written++] = '\n';
+                line_start = written;
+                if (line_count == SIZE_MAX)
+                {
+                    return HENKA_ERROR_NUMERIC_RANGE;
+                }
+                ++line_count;
+                continue;
+            }
+
+            if (written + unit_bytes >= out_capacity ||
+                written + unit_bytes > HENKA_UI_TEXT_MAX_BYTES)
+            {
+                return HENKA_ERROR_LIMIT;
+            }
+            memcpy(out_text + written, text + token_offset, unit_bytes);
+            written += unit_bytes;
+            token_offset = next;
+        }
+    }
+
+    if (out_capacity <= written)
+    {
+        return HENKA_ERROR_LIMIT;
+    }
+    out_text[written] = '\0';
+    *out_line_count = line_count;
+    return HENKA_SUCCESS;
+}

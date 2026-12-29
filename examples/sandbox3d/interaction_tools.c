@@ -1301,6 +1301,53 @@ size_t sandbox3d_build_topology_silhouette(
     return output_count;
 }
 
+void sandbox3d_filter_gizmo_model_for_rect(henka_gizmo_model* model,henka_ui_rect framebuffer_rect)
+{
+    if (!model || !model->valid || model->handle_count>HENKA_GIZMO_MAX_HANDLES ||
+        framebuffer_rect.width<=0.0f || framebuffer_rect.height<=0.0f)
+        return;
+    const henka_ui_rect local={(float)(framebuffer_rect.x-model->viewport.x),
+        (float)(framebuffer_rect.y-model->viewport.y),framebuffer_rect.width,framebuffer_rect.height};
+    /* The widest visible axis is five logical pixels. Include its half
+     * stroke in the intersection; do not use a segment AABB which hides
+     * diagonals whose real pixels never intersect the toolbar. */
+    const henka_ui_rect line_rect={local.x-2.5f,local.y-2.5f,local.width+5.0f,local.height+5.0f};
+    size_t kept=0U;
+    for (size_t i=0U;i<model->handle_count;++i)
+    {
+        henka_gizmo_handle_model* handle=&model->handles[i];
+        if (!handle->visible) continue;
+        bool hidden=false;
+        if (handle->type==HENKA_GIZMO_HANDLE_MOVE_BOX || handle->type==HENKA_GIZMO_HANDLE_SCALE_UNIFORM)
+        {
+            const float x=handle->screen_center.x,y=handle->screen_center.y;
+            const float w=handle->screen_half_extents.x+1.0f,h=handle->screen_half_extents.y+1.0f;
+            hidden=x+w>=local.x && x-w<=local.x+local.width &&
+                y+h>=local.y && y-h<=local.y+local.height;
+        }
+        else if (handle->type==HENKA_GIZMO_HANDLE_ROTATE_RING)
+        {
+            for (size_t j=0U;j+1U<handle->point_count && j+1U<HENKA_GIZMO_RING_SAMPLES;++j)
+            {
+                henka_vec2 start=handle->points[j],end=handle->points[j+1U];
+                if (sandbox3d_clip_line_to_rect(&start,&end,line_rect)) { hidden=true; break; }
+            }
+        }
+        else
+        {
+            henka_vec2 start=handle->screen_start,end=handle->screen_end;
+            hidden=sandbox3d_clip_line_to_rect(&start,&end,line_rect);
+        }
+        if (!hidden) model->handles[kept++]=*handle;
+    }
+    model->handle_count=kept;
+    if (!kept)
+    {
+        model->valid=false;
+        model->dead_zone_radius=0.0f;
+    }
+}
+
 static bool sandbox3d_clip_line_parameter(float p, float q, float* t0, float* t1)
 {
     float r;

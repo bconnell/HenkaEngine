@@ -29,6 +29,29 @@ typedef struct henka_ray
     henka_vec3 direction;
 } henka_ray;
 
+/* Two-sided triangle intersection, inclusive edges and ray parameter range
+ * [0, maximum_distance]. Direction need not be normalized: the returned
+ * parameter is a world distance only for unit directions. Weights are the
+ * barycentric coefficients of second and third; outputs are optional and
+ * remain unchanged on misses or invalid inputs. */
+bool henka_ray_intersects_triangle(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    float* out_distance, henka_vec2* weights);
+/* Same intersection core, optionally rejecting back faces according to
+ * counterclockwise winding (a ray approaching its front is accepted). */
+bool henka_ray_intersects_triangle_with_culling(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    bool cull_backfaces,
+    float* out_distance, henka_vec2* weights);
+
 typedef struct henka_bounds
 {
     henka_vec3 center;
@@ -89,6 +112,22 @@ henka_result henka_camera_screen_point_to_ray(
     int framebuffer_height,
     henka_vec2 screen_position,
     henka_ray* out_ray);
+/* Normalized screen ray from the near plane to the far plane. */
+henka_result henka_camera_screen_pick_segment(
+    const henka_camera* camera, int width, int height, henka_vec2 point,
+    henka_ray* out_ray, float* out_length);
+/* Value snapshot for repeated projections from the same camera and viewport.
+ * Prepare again after any camera or viewport change. No allocations or retained
+ * camera pointer; caller must not modify fields in a prepared snapshot. */
+typedef struct henka_camera_prepared_projection
+{
+    henka_mat4 view_projection;
+    int framebuffer_width, framebuffer_height;
+} henka_camera_prepared_projection;
+henka_result henka_camera_prepare_projection(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_camera_prepared_projection* out);
+henka_result henka_camera_world_to_screen_prepared(const henka_camera_prepared_projection* prepared,
+    henka_vec3 world_position, henka_vec2* out_screen_position, float* out_depth);
 henka_result henka_camera_world_to_screen(
     const henka_camera* camera,
     int framebuffer_width,

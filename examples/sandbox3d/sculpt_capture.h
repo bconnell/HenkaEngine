@@ -20,12 +20,15 @@ typedef struct sandbox3d_sculpt_capture
     henka_authoring_sculpt_dab* samples;
     size_t count, capacity, admitted, processed;
     henka_vec3 previous_center;
+    henka_vec3 deferred_center;
+    bool has_deferred_center;
 } sandbox3d_sculpt_capture;
 
 static inline void sandbox3d_sculpt_finish(sandbox3d_sculpt_capture* stroke)
 {
     henka_free(stroke->samples);
     stroke->samples = NULL;
+    stroke->has_deferred_center=false;
     stroke->count = stroke->capacity = stroke->admitted = stroke->processed = 0;
     stroke->armed = stroke->active = stroke->live = false;
 }
@@ -53,7 +56,14 @@ static inline henka_result sandbox3d_sculpt_sample(sandbox3d_sculpt_capture* str
         const henka_vec3 p=stroke->count ? stroke->samples[stroke->count-1U].center : stroke->previous_center;
         const double x=(double)p.x-point.x,y=(double)p.y-point.y,z=(double)p.z-point.z;
         const double distance=hypot(hypot(x,y),z);
-        if (distance==0 || (!final && distance<0.25*stroke->brush.radius)) return HENKA_SUCCESS;
+        if (distance==0 || (!final && distance<0.25*stroke->brush.radius))
+        {
+            /* Release can arrive in a later frame without further motion.
+             * Retain the original surface hit, never a displaced re-pick. */
+            stroke->has_deferred_center=distance!=0;
+            stroke->deferred_center=point;
+            return HENKA_SUCCESS;
+        }
     }
     if (stroke->count >= stroke->admitted || stroke->count >= SIZE_MAX-stroke->processed) return HENKA_ERROR_LIMIT;
     if (stroke->count == stroke->capacity)
@@ -68,6 +78,7 @@ static inline henka_result sandbox3d_sculpt_sample(sandbox3d_sculpt_capture* str
         stroke->samples = samples;
         stroke->capacity = next;
     }
+    stroke->has_deferred_center=false;
     stroke->samples[stroke->count]=stroke->brush;
     stroke->samples[stroke->count++].center=point;
     return HENKA_SUCCESS;

@@ -262,7 +262,26 @@ henka_result henka_authoring_mesh_recover_quads(
     float uv_epsilon,
     size_t* out_merged_pairs);
 
-/* Converts polygons to deterministic fan triangles and computes normals from
+/* Original corner offsets preserve face IDs and per-corner UVs. A successful
+ * NULL result denotes the allocation-free fan. Otherwise the caller owns
+ * corner_count - 2 triples and releases them with henka_free. */
+typedef struct henka_authoring_triangle_corners
+{
+    size_t corner[3];
+} henka_authoring_triangle_corners;
+
+henka_result henka_authoring_mesh_face_tessellation(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id,
+    henka_authoring_triangle_corners** out);
+
+static inline henka_authoring_triangle_corners henka_authoring_triangle_at(
+    const henka_authoring_triangle_corners* triangles, size_t index)
+{
+    const henka_authoring_triangle_corners fan = {{0U, index + 1U, index + 2U}};
+    return triangles ? triangles[index] : fan;
+}
+
+/* Converts polygons to deterministic triangles and computes normals from
  * winding plus smooth-face and hard-edge intent. Output buffers are borrowed.
  * Counts are cleared before validation and remain zero on failure. */
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data);
@@ -274,12 +293,23 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
  * creation. Checkpoint after a successful edit; the initial mesh is captured
  * at history creation. Meshes from another lineage are rejected even when
  * their descriptors match, while transactional clones from the owner lineage
- * remain valid history subjects. */
+ * remain valid history subjects. Checkpoints may grow capacity. Undo and
+ * redo require the current checkpoint capacity and restore the capacity
+ * of the destination snapshot along with the geometry. */
 henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* initial_mesh, size_t max_steps, henka_authoring_mesh_history** out_history);
 void henka_authoring_mesh_history_destroy(henka_authoring_mesh_history* history);
 henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_history* history, const henka_authoring_mesh* mesh);
 bool henka_authoring_mesh_history_can_undo(const henka_authoring_mesh_history* history);
 bool henka_authoring_mesh_history_can_redo(const henka_authoring_mesh_history* history);
+/* Publish a prepared history destination before moving either stack.
+ * Success transfers ownership of candidate to publish. On failure publish
+ * must leave the live mesh intact and the caller retains its history.
+ * The callback must not reenter or destroy this history. */
+typedef henka_result (*henka_authoring_history_publish_fn)(
+    void* context, henka_authoring_mesh* candidate);
+henka_result henka_authoring_mesh_history_publish(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context);
 henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh);
 henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh);
 

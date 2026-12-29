@@ -10,6 +10,9 @@ typedef struct sandbox3d_uv_drag
 {
     bool captured;
     uint64_t frame, owner, revision;
+    uintptr_t paint_owner;
+    uint64_t paint_revision;
+    size_t paint_layer;
     unsigned int mode;
     bool split, island;
     henka_authoring_face_id selected, hit;
@@ -41,6 +44,8 @@ static inline sandbox3d_uv_gesture sandbox3d_uv_drag_step(sandbox3d_uv_drag* dra
         !isfinite(now.start.y) || !(now.rect.width>0 && now.rect.height>0) ||
         (!input.pressed && (now.frame<=drag->frame || now.frame-drag->frame!=1U)) ||
         now.owner!=drag->owner || now.revision!=drag->revision || now.selected!=drag->selected ||
+        now.paint_owner!=drag->paint_owner || now.paint_revision!=drag->paint_revision ||
+        now.paint_layer!=drag->paint_layer ||
         now.mode!=drag->mode || now.split!=drag->split || now.island!=drag->island ||
         now.rect.x!=drag->rect.x || now.rect.y!=drag->rect.y ||
         now.rect.width!=drag->rect.width || now.rect.height!=drag->rect.height)

@@ -19,6 +19,9 @@ typedef struct sandbox3d_native_scene_metadata
     henka_skin_binding* binding;
     henka_skeletal_clip** clips;
     size_t slots,active_slot;
+    bool startup_clip_enabled;
+    size_t startup_clip_slot;
+    henka_skeletal_playback startup_clip_mode;
     bool applied;
     sandbox3d_tile applied_tile;
     henka_settings* definition;
@@ -167,6 +170,27 @@ static inline henka_result sandbox3d_scene_metadata_attach_clips(
     return r;
 }
 
+/* v7 is an explicit gameplay activation contract over a bound v6 clip
+ * library, never inferred from the editor's currently selected slot. The
+ * caller owns candidate settings and discards them on an incomplete write. */
+static inline henka_result sandbox3d_scene_metadata_attach_startup_clip(
+    henka_settings* settings,henka_skeletal_clip* const* clips,size_t slots,
+    size_t slot,henka_skeletal_playback mode)
+{
+    if (!settings || !clips || slot>=slots || !clips[slot] ||
+        mode<HENKA_SKELETAL_CLAMP || mode>HENKA_SKELETAL_PING_PONG ||
+        henka_settings_get_int(settings,"native_scene.version",0)!=6 ||
+        henka_settings_get_int(settings,"animation.base",0)!=5)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char number[32];
+    const int n=snprintf(number,sizeof(number),"%zu",slot);
+    if(n<0 || (size_t)n>=sizeof(number))return HENKA_ERROR_LIMIT;
+    henka_result r=henka_settings_set_string(settings,"gameplay.startup_slot",number);
+    if(r==HENKA_SUCCESS)r=henka_settings_set_int(settings,"gameplay.startup_mode",(int)mode);
+    if(r==HENKA_SUCCESS)r=henka_settings_set_int(settings,"native_scene.version",7);
+    return r;
+}
+
 static inline henka_result sandbox3d_scene_metadata_read_clips(
     const henka_settings* settings,sandbox3d_native_scene_metadata* next)
 {
@@ -195,7 +219,8 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
-    const bool animated = version == 6;
+    const bool startup = version == 7;
+    const bool animated = version == 6 || startup;
     if (animated) version = henka_settings_get_int(settings,"animation.base",0);
     const bool bound = version == 5;
     if (bound && !source) return HENKA_ERROR_ASSET_SOURCE;
@@ -233,12 +258,30 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (r==HENKA_SUCCESS && bound)
         r=henka_skin_binding_read_weights(settings,source,&next.rig,&next.binding);
     if (r==HENKA_SUCCESS && animated) r=sandbox3d_scene_metadata_read_clips(settings,&next);
+    if(r==HENKA_SUCCESS && startup)
+    {
+        const int mode=henka_settings_get_int(settings,"gameplay.startup_mode",-1);
+        size_t slot=0U;
+        if(!next.binding || !sandbox3d_paint_index(
+                henka_settings_get_string(settings,"gameplay.startup_slot",NULL),&slot) ||
+            slot>=next.slots || !next.clips[slot] || mode<HENKA_SKELETAL_CLAMP ||
+            mode>HENKA_SKELETAL_PING_PONG)
+            r=HENKA_ERROR_ASSET_SOURCE;
+        else
+        {
+            next.startup_clip_enabled=true;
+            next.startup_clip_slot=slot;
+            next.startup_clip_mode=(henka_skeletal_playback)mode;
+        }
+    }
     henka_settings* canonical=NULL;
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_rig(&next.recipe,&next.paint,
         next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&next.rig,&canonical);
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_attach_binding(canonical,next.binding);
     if (r==HENKA_SUCCESS && animated)
         r=sandbox3d_scene_metadata_attach_clips(canonical,next.clips,next.slots,next.active_slot);
+    if(r==HENKA_SUCCESS && startup)r=sandbox3d_scene_metadata_attach_startup_clip(canonical,
+        next.clips,next.slots,next.startup_clip_slot,next.startup_clip_mode);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
     if (r==HENKA_SUCCESS) *output=next;
@@ -294,10 +337,10 @@ static inline henka_result sandbox3d_scene_metadata_validate_material_file(
     return r==HENKA_SUCCESS && (!exists || !regular)?HENKA_ERROR_ASSET_SOURCE:r;
 }
 
-static inline henka_result sandbox3d_scene_metadata_load_mesh(
+static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
     const henka_authoring_mesh* source,
     const char* root,const henka_scene_document_object* object,henka_settings** output,
-    sandbox3d_native_scene_metadata* decoded)
+    sandbox3d_native_scene_metadata* decoded,bool startup_only)
 {
     if (!root || !object || !output || *output || !decoded ||
         object->source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
@@ -317,7 +360,16 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh(
     {
         henka_authoring_mesh* owned=NULL;
         const int format=henka_settings_get_int(*output,"native_scene.version",0);
-        if (!source && (format==5 || (format==6 && henka_settings_get_int(*output,"animation.base",0)==5)))
+        /* During initial Play admission, only v7 needs geometry/clip
+         * decoding. Earlier formats were already admitted by scene load;
+         * do not clone every nonparticipating rig/paint/material again. */
+        if(startup_only && format>=1 && format<=6)
+        {
+            henka_free(mesh_path);henka_free(metadata_path);
+            return HENKA_SUCCESS;
+        }
+        if (!source && (format==5 || ((format==6 || format==7) &&
+            henka_settings_get_int(*output,"animation.base",0)==5)))
         {
             r=sandbox3d_project_path_get_file_state(mesh_path,&exists,&regular);
             if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
@@ -335,6 +387,13 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh(
     if (r!=HENKA_SUCCESS) {henka_settings_destroy(*output);*output=NULL;}
     henka_free(mesh_path);henka_free(metadata_path);
     return r;
+}
+static inline henka_result sandbox3d_scene_metadata_load_mesh(
+    const henka_authoring_mesh* source,const char* root,
+    const henka_scene_document_object* object,henka_settings** output,
+    sandbox3d_native_scene_metadata* decoded)
+{
+    return sandbox3d_scene_metadata_load_mesh_mode(source,root,object,output,decoded,false);
 }
 static inline henka_result sandbox3d_scene_metadata_load(
     const char* root,const henka_scene_document_object* object,henka_settings** output,

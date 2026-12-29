@@ -947,10 +947,18 @@ static henka_key henka_translate_key(SDL_Keycode keycode)
             return HENKA_KEY_ENTER;
         case SDLK_LCTRL:
             return HENKA_KEY_LEFT_CTRL;
+        case SDLK_RCTRL:
+            return HENKA_KEY_RIGHT_CTRL;
         case SDLK_LALT:
             return HENKA_KEY_LEFT_ALT;
+        case SDLK_RALT:
+            /* Preserve the physical key; never alias to Left Alt or Ctrl.
+             * SDL Windows can report an AltGr press as RALT alone. */
+            return HENKA_KEY_RIGHT_ALT;
         case SDLK_LSHIFT:
             return HENKA_KEY_LEFT_SHIFT;
+        case SDLK_RSHIFT:
+            return HENKA_KEY_RIGHT_SHIFT;
         case SDLK_HOME:
             return HENKA_KEY_HOME;
         case SDLK_UP:

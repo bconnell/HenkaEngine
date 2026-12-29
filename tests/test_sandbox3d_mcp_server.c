@@ -1,13 +1,24 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "../examples/sandbox3d/mcp_server.h"
 
 typedef struct test_host_state
 {
     size_t observations;
+    size_t observation_payload;
     size_t selections;
     size_t mode_changes;
     size_t face_selections;
@@ -20,11 +31,29 @@ typedef struct test_host_state
     float extrusion_distance;
 } test_host_state;
 
-static henka_result test_observe(void* user_data, char* out_json, size_t capacity)
+static henka_result test_observe(void* user_data, char** out_json)
 {
     test_host_state* state = (test_host_state*)user_data;
     ++state->observations;
-    (void)snprintf(out_json, capacity, "{\"observed\":true,\"selected_id\":%llu}", (unsigned long long)state->selected_id);
+    *out_json = NULL;
+    if (state->observation_payload)
+    {
+        const size_t payload = state->observation_payload;
+        const char prefix[] = "{\"observed\":true,\"payload\":\"";
+        const char suffix[] = "\"}";
+        size_t length = sizeof(prefix)-1U+payload+sizeof(suffix);
+        *out_json = (char*)henka_malloc(length);
+        if (*out_json == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+        memcpy(*out_json,prefix,sizeof(prefix)-1U);
+        memset(*out_json+sizeof(prefix)-1U,'x',payload);
+        memcpy(*out_json+sizeof(prefix)-1U+payload,suffix,sizeof(suffix));
+    }
+    else
+    {
+        *out_json = (char*)henka_malloc(128U);
+        if (*out_json == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+        (void)snprintf(*out_json, 128U, "{\"observed\":true,\"selected_id\":%llu}", (unsigned long long)state->selected_id);
+    }
     return HENKA_SUCCESS;
 }
 
@@ -232,6 +261,97 @@ static int expect_balanced_json(const char* value, const char* label)
         return 0;
     }
     return 1;
+}
+
+/* Independent production transport regression. Four pipelined complete frames
+ * arrive in one read; an intentionally large result is measured and emitted
+ * whole before the following request. Allocation failures must remain JSON and not
+ * invoke mutation or leave the next frame stranded. */
+static int test_large_transport(sandbox3d_mcp_server* server, test_host_state* state)
+{
+    static const char requests[] =
+        "{\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"tools/list\"}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":94,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}\n";
+    enum { PAYLOAD = 100000 };
+    const size_t memory_before = henka_memory_get_allocation_count();
+    const size_t observations_before=state->observations;
+    FILE* output=NULL;
+    char* line=NULL;
+    int ok=0;
+#if defined(_WIN32)
+    HANDLE read_pipe=NULL, write_pipe=NULL;
+    HANDLE original_input=GetStdHandle(STD_INPUT_HANDLE);
+    DWORD written=0U;
+    if (!CreatePipe(&read_pipe,&write_pipe,NULL,0U)) goto cleanup;
+    if (!WriteFile(write_pipe,requests,(DWORD)(sizeof(requests)-1U),&written,NULL) ||
+        written!=(DWORD)(sizeof(requests)-1U) ||
+        !SetStdHandle(STD_INPUT_HANDLE,read_pipe)) goto cleanup;
+#else
+    int descriptors[2]={-1,-1};
+    int original_input=dup(STDIN_FILENO);
+    if (pipe(descriptors)!=0) goto cleanup;
+    if (write(descriptors[1],requests,sizeof(requests)-1U)!=(ssize_t)(sizeof(requests)-1U) ||
+        dup2(descriptors[0],STDIN_FILENO)<0) goto cleanup;
+#endif
+#if defined(_WIN32)
+    if (tmpfile_s(&output)!=0) goto cleanup;
+#else
+    output=tmpfile();
+#endif
+    line=(char*)henka_malloc(PAYLOAD+4096U);
+    if (!output || !line) goto cleanup;
+    state->observation_payload=PAYLOAD;
+    if (sandbox3d_mcp_server_poll(server,output)!=HENKA_SUCCESS ||
+        sandbox3d_mcp_server_poll(server,output)!=HENKA_SUCCESS) goto cleanup;
+    /* The first allocation builds the mock state; the second, exact envelope,
+     * must fail with a valid response. Next request fails its host allocation. */
+    henka_memory_test_fail_after(1U);
+    if (sandbox3d_mcp_server_poll(server,output)!=HENKA_SUCCESS ||
+        sandbox3d_mcp_server_poll(server,output)!=HENKA_SUCCESS) goto cleanup;
+    henka_memory_test_disable_failures();
+    rewind(output);
+    if (!fgets(line,PAYLOAD+4096U,output) ||
+        !expect_balanced_json(line,"large complete transport observation") ||
+        !expect_contains(line,"\"id\":91","large observation identity") ||
+        strlen(line)<PAYLOAD || line[strlen(line)-1U]!='\n') goto cleanup;
+    {
+        const char* payload=strstr(line,"\"payload\":\"");
+        size_t count=0U;
+        if (!payload) goto cleanup;
+        payload+=strlen("\"payload\":\"");
+        while (*payload=='x') {++payload;++count;}
+        if (count!=PAYLOAD || *payload!='\"') goto cleanup;
+    }
+    if (!fgets(line,PAYLOAD+4096U,output) || !expect_balanced_json(line,"next frame JSON") ||
+        !expect_contains(line,"\"id\":92","next pipelined identity") ||
+        !fgets(line,PAYLOAD+4096U,output) || !expect_balanced_json(line,"failure frame JSON") ||
+        !expect_contains(line,"\"id\":93","OOM frame identity") ||
+        !expect_contains(line,"\"error\":","explicit envelope allocation error") ||
+        !fgets(line,PAYLOAD+4096U,output) || !expect_balanced_json(line,"host allocation failure frame JSON") ||
+        !expect_contains(line,"\"id\":94","host allocation OOM identity") ||
+        !expect_contains(line,"\"isError\":true","explicit host allocation error") ||
+        !expect_contains(line,"\"state\":null","no partial JSON on failure") ||
+        fgets(line,PAYLOAD+4096U,output)!=NULL || state->observations!=observations_before+3U)
+        goto cleanup;
+    ok=1;
+cleanup:
+    state->observation_payload=0U;
+    henka_memory_test_disable_failures();
+    henka_free(line);
+    if (output) fclose(output);
+#if defined(_WIN32)
+    (void)SetStdHandle(STD_INPUT_HANDLE,original_input);
+    if (read_pipe) CloseHandle(read_pipe);
+    if (write_pipe) CloseHandle(write_pipe);
+#else
+    if (original_input>=0) {(void)dup2(original_input,STDIN_FILENO);close(original_input);}
+    if (descriptors[0]>=0) close(descriptors[0]);
+    if (descriptors[1]>=0) close(descriptors[1]);
+#endif
+    if (henka_memory_get_allocation_count()!=memory_before) return 0;
+    return ok;
 }
 
 int main(void)
@@ -449,6 +569,16 @@ int main(void)
        "{\"jsonrpc\":\"2.0\",\"id\":45,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.select_object\",\"arguments\":{\"document_id\":7},\"_meta\":{\"name\":\"henka.exit\",\"document_id\":8}}}",
        response,sizeof(response))!=HENKA_SUCCESS || state.selections!=selections_before_meta+1U ||
        state.selected_id!=7U || state.exits!=previous.exits+1U) goto cleanup;
+    /* Fixed caller receives explicit error instead of truncated response. */
+    state.observation_payload=100000U;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}",
+        response,sizeof(response))!=HENKA_ERROR_LIMIT ||
+        !expect_balanced_json(response,"bounded buffer error") ||
+        !expect_contains(response,"\"id\":90","bounded buffer identity") ||
+        !expect_contains(response,"\"error\":","bounded buffer explicit error")) goto cleanup;
+    state.observation_payload=0U;
+    if (!test_large_transport(server,&state)) goto cleanup;
     result = 0;
 
 cleanup:

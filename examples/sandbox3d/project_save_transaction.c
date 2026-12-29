@@ -758,6 +758,19 @@ static henka_result sandbox3d_project_stage_native_file(
     return HENKA_ERROR_LIMIT;
 }
 
+bool sandbox3d_project_native_geometry_import_source_supported(
+    const henka_scene_document_object* object)
+{
+    if (!object || object->source.kind != HENKA_SCENE_DOCUMENT_SOURCE_ASSET ||
+        object->source.asset_kind != HENKA_SCENE_DOCUMENT_ASSET_MESH ||
+        object->sprite2d.enabled || object->tilemap2d.enabled) return false;
+    const size_t length = strlen(object->source.path);
+    if (length <= 4U) return false;
+    const char* suffix = object->source.path + length - 4U;
+    return suffix[0] == '.' && (suffix[1]=='o' || suffix[1]=='O') &&
+        (suffix[2]=='b' || suffix[2]=='B') && (suffix[3]=='j' || suffix[3]=='J');
+}
+
 henka_result sandbox3d_project_prepare_native_geometry(
     const henka_scene_document* candidate_scene,
     const char* project_root, const char* scene_relative_path,
@@ -786,7 +799,10 @@ henka_result sandbox3d_project_prepare_native_geometry(
         henka_scene_document_object object;
         if (!sources[i].mesh ||
             henka_scene_document_get_object(candidate_scene,sources[i].id,&object)!=HENKA_SUCCESS ||
-            object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_ASSET || object.sprite2d.enabled || object.tilemap2d.enabled ||
+            (object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_ASSET &&
+                (!sources[i].imported_asset_mesh ||
+                 !sandbox3d_project_native_geometry_import_source_supported(&object))) ||
+            object.sprite2d.enabled || object.tilemap2d.enabled ||
             (object.source.native_metadata_path[0] && !sources[i].metadata))
             return HENKA_ERROR_INVALID_ARGUMENT;
         if (sources[i].metadata)

@@ -68,6 +68,13 @@ function Get-HenkaSceneObjectsPagerReport {
         }
     }
 
+    if ($previousRect.X -lt ($nextRect.X + $nextRect.Width) -and
+        $nextRect.X -lt ($previousRect.X + $previousRect.Width) -and
+        $previousRect.Y -lt ($nextRect.Y + $nextRect.Height) -and
+        $nextRect.Y -lt ($previousRect.Y + $previousRect.Height)) {
+        return $null
+    }
+
     return [PSCustomObject]@{
         Page = $page
         PageCount = $pageCount

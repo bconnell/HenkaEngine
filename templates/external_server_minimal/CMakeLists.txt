@@ -31,3 +31,19 @@ target_link_libraries(external_server_minimal
     PRIVATE
         henka_runtime
 )
+
+# A repeatable development notice target, not an install or export target.
+# TARGET_FILE_DIR only selects a path under CMake 3.25's CMP0112 policy.
+add_custom_target(external_server_template_notices
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:external_server_minimal>/third_party/henka-engine"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${HENKA_ENGINE_DIR}/LICENSE"
+        "$<TARGET_FILE_DIR:external_server_minimal>/third_party/henka-engine/LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/DEVELOPMENT-ONLY.txt"
+        "$<TARGET_FILE_DIR:external_server_minimal>/DEVELOPMENT-ONLY.txt"
+    COMMENT "Synchronizing Henka external server development notices"
+    VERBATIM
+)
+add_dependencies(external_server_minimal external_server_template_notices)

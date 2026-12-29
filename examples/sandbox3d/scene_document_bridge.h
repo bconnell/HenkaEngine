@@ -56,6 +56,10 @@ henka_result sandbox3d_scene_document_bridge_get_object(
 henka_result sandbox3d_scene_document_bridge_overlay_material(
     const henka_scene_document_renderer* renderer,
     henka_material* in_out_material);
+/* Compare all pointer-free material presentation fields shared by capture and
+ * application; dependency identities are checked separately by callers. */
+bool sandbox3d_scene_document_bridge_material_scalars_equal(
+    const henka_material* left,const henka_material* right);
 /* Candidate-first resolution; preserve input material on failure. */
 henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
     henka_asset_manager* assets, const henka_scene_document_renderer* renderer,

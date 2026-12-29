@@ -174,9 +174,52 @@ static void henka_test_sandbox3d_authoring_vertex_points(void)
 
     henka_authoring_mesh_destroy(mesh);
 }
+static void henka_test_sandbox3d_gizmo_overlay_hit_agreement(void)
+{
+    henka_gizmo_model model={0};
+    henka_gizmo_handle_hit hit;
+    henka_gizmo_overlay_model overlay;
+    model.valid=true;
+    model.viewport=(henka_viewport){100,80,400,300};
+    model.target_entity=1U;
+    model.mode=HENKA_GIZMO_MODE_MOVE;
+    model.handle_count=3U;
+    /* Shaft crossing toolbar, a visible diagonal whose AABB overlaps it but
+     * actual painted segment doesn't, plus a truly covered end box. */
+    model.handles[0].visible=true;
+    model.handles[0].type=HENKA_GIZMO_HANDLE_MOVE_AXIS;
+    model.handles[0].axis=HENKA_GIZMO_AXIS_X;
+    model.handles[0].screen_start=(henka_vec2){5,50};
+    model.handles[0].screen_end=(henka_vec2){5,120};
+    model.handles[0].hit_tolerance=10;
+    model.handles[1].visible=true;
+    model.handles[1].type=HENKA_GIZMO_HANDLE_MOVE_AXIS;
+    model.handles[1].axis=HENKA_GIZMO_AXIS_Y;
+    model.handles[1].screen_start=(henka_vec2){0,0};
+    model.handles[1].screen_end=(henka_vec2){100,100};
+    model.handles[1].hit_tolerance=10;
+    model.handles[2].visible=true;
+    model.handles[2].type=HENKA_GIZMO_HANDLE_MOVE_BOX;
+    model.handles[2].axis=HENKA_GIZMO_AXIS_Z;
+    model.handles[2].screen_center=(henka_vec2){6,96};
+    model.handles[2].screen_half_extents=(henka_vec2){4,4};
+    model.mouse_local=(henka_vec2){5,96};
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model,&hit)==HENKA_SUCCESS && hit.hit);
+    sandbox3d_filter_gizmo_model_for_rect(&model,(henka_ui_rect){100,170,12,15});
+    HENKA_TEST_ASSERT(model.valid && model.handle_count==1U && model.handles[0].axis==HENKA_GIZMO_AXIS_Y);
+    HENKA_TEST_ASSERT(henka_gizmo_build_overlay_model(&model,&overlay)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(overlay.primitive_count==1U && overlay.primitives[0].axis==HENKA_GIZMO_AXIS_Y);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model,&hit)==HENKA_SUCCESS && !hit.hit);
+    model.mouse_local=(henka_vec2){50,50};
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model,&hit)==HENKA_SUCCESS && hit.hit && hit.axis==HENKA_GIZMO_AXIS_Y);
+    sandbox3d_filter_gizmo_model_for_rect(&model,(henka_ui_rect){145,125,10,10});
+    HENKA_TEST_ASSERT(!model.valid && model.handle_count==0U && model.dead_zone_radius==0.0f);
+}
+
 void henka_test_sandbox3d_interaction(void)
 {
     henka_test_sandbox3d_authoring_cage_overlay();
+    henka_test_sandbox3d_gizmo_overlay_hit_agreement();
     henka_test_sandbox3d_authoring_vertex_points();
     double autosave_elapsed_seconds = 0.0;
     henka_camera camera;

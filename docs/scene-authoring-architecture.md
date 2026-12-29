@@ -105,10 +105,23 @@ A failed materialization keeps the active scene intact. Candidate state is valid
 Game Authoring saves a bounded `henka.project` file beside the selected scene.
 The manifest stores a schema version and one confined `startup_scene` path. It
 selects the Scene Document to open; it does not duplicate Scene Document
-objects, runtime state, or subsystem-owned resources.
+objects, runtime state, or subsystem-owned resources. Optional `player_mode`,
+`player_controller_id`, and `player_eye_height` identify an explicit root
+Character Controller in the startup scene; no player is guessed from a name
+or array order. The legacy default is `free_fly` (no ID or eye setting).
+Malformed settings reject project load before publication. A syntactically
+valid binding may be repaired in the editor, but invalid actor identity fails
+Play before publishing runtime state. A startup-scene switch with the binding
+still set is rejected so document-local IDs cannot silently transfer to a
+new scene; the move transaction retains the original scene's identity.
+For configured editor Play, the same controller eye and actor identity own
+the game view. Hiding Tools enables gameplay input, showing Tools makes
+the player input neutral, and stopping the isolated Play scene restores
+the prior editing camera. An unbound project's editor observer is unchanged.
 
-Save As selects the newly saved scene as startup. Open Scene also provides a
-Startup action that validates the selected scene and stages a project-setting
+For an unbound project, Save As selects the newly saved scene as startup.
+An active explicit player binding prevents a startup-changing Save As until
+that binding is explicitly revised. Open Scene also provides a Startup action that validates the selected scene and stages a project-setting
 change; it leaves the active Scene Document, runtime scene, and saved scene file
 unchanged. The draft is committed with Save or reverted through Discard; Cancel
 retains it. Opening a scene changes the active document without changing the
@@ -283,7 +296,17 @@ scale is not approximated. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 
-HSCN v28 persists an optional confined native authoring metadata reference alongside
+New Scene Document object insertion and editing share the scene runtime's
+pose admission, including its existing planar-transform exception. This
+prevents an accepted authoring edit from creating a scene that the current
+runtime cannot present. Actual small geometry remains authorable at identity
+scale; this check imposes no new geometry-size constraint and does not expand
+the runtime's current transform domain. Historical structurally readable
+documents retain their original pose data for explicit recovery. Save rejects
+runtime-inadmissible object poses before touching the destination, rather than
+silently coercing their scale or publishing an unopenable project.
+
+Since HSCN v28, Scene Documents persist an optional confined native authoring metadata reference alongside
 its authoritative geometry source. Metadata does not replace the HAMS mesh and
 is absent when reading v1-v27. Normal Save and Save As stage the optional
 metadata generation together with committed geometry; Open restores the stored
@@ -317,7 +340,7 @@ New/remapped owners, active edit gestures, unsupported bodies, contacts,
 joints or transforms/bounds changed on an unlisted linked body are rejected
 before publication. Broader structural and contact reconciliation remain open.
 
-HSCN v28 persists lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box collider configuration, including a disabled authored oriented-box shape, as well as v31 decorative interaction proxy parent identities and v30 authored initial precipitation and the v29 extended local lights, lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -326,8 +349,10 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v28 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v33 and applies defaults
 for fields absent from older versions without rewriting the source file.
+The writer emits v33 only when an authored hinged door is enabled, otherwise v32 when an object has the explicit oriented-box shape, otherwise v31 for an interaction proxy parent ID, v30 for nonzero authored precipitation, v29 for a nonempty sparse local-light extension, and v28 without these extensions. v33 adds a flagged object-local record of seven 32-bit fields (six finite floats and a positive duration in fixed ticks), preserving exact earlier conditional forms. v32 retains the v31 wire layout and admits the explicit oriented-box shape value in the existing physics record; half extents and world-space collider offset retain their existing semantics. Earlier readers reject v32; the current reader rejects an oriented-box shape under v1-v31 and rejects unrecognized shape values without replacing the active document. v29 appends a nonzero count and ascending distinct slot IDs beyond the four legacy slots after the scene-name field; each record includes its full active light descriptor, including the independently enabled flag. v30 permits a zero light count and appends twelve little-endian floats (rain, snow, wind x/y, rain offset x/y/z, snow offset x/y/z, storm strength, storm phase). Unknown, duplicate or malformed slots, nonfinite/out-of-range weather values and invalid/truncated lengths fail closed before replacing the document. Pre-v30 scenes default to zero precipitation. Utility Settings provides authored rain, snow, storm and horizontal wind adjustments, phase reset and clear; these edit the active scene only when Play is stopped. Save persists the descriptor; the isolated Play clock advances the clone, leaving authored data unchanged.
+V31 retains the v30 weather block (zero weather is valid) and stores an unsigned 64-bit stable direct parent ID immediately after the existing interaction prompt for each explicitly flagged proxy object. Unflagged objects retain their prior layout. The Interaction inspector stages Bind Parent Use / Clear Parent Use through ordinary Game Authoring history. A proxy is a noninteractive decorative child expressly pinned to its actual direct parent; graphical activation requires actual rendered child mesh geometry, and a visible explicitly interactive parent assembly may intentionally omit its own renderer; disabled, hidden, helper, stale or excluded parent fails closed, with no recursive ancestor delegation. The exact nearest geometry remains authoritative, unrelated nearer geometry blocks, and the HUD availability preflight tests the child's bounds but evaluates its pinned parent's range. Clear before reparenting or deleting an owner while the proxy would survive; deleting an entire validated subtree leaves no dangling proxy. Older documents default to no proxy; no legacy click-through.
 Scene names are stored by v17 and later; earlier files use the `Untitled Scene` default.
 Weather uses a 48-byte v18 extension before the scene-name field; v1-v17 load disabled clouds and zero aerial extinction. HSCN v19 inserts a bounded four-byte lunar dark fraction after weather and before the name; v1-v18 default to a fully illuminated Moon.
 Version-gated migrations include the v7 controller default, v8 controller

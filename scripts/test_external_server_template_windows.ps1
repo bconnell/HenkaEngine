@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "henka_script_common.ps1")
+. (Join-Path $PSScriptRoot "henka_external_template_notice_policy.ps1")
 
 function Invoke-ExternalServerNative {
     param(
@@ -20,6 +21,12 @@ function Invoke-ExternalServerNative {
 
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $templateRoot = Join-Path $repoRoot "templates\external_server_minimal"
+$templateLicense = Join-Path $templateRoot 'HENKA_TEMPLATE_LICENSE.txt'
+$engineLicense = Join-Path $repoRoot 'LICENSE'
+if ((Get-FileHash -LiteralPath $templateLicense -Algorithm SHA256).Hash -ne
+    (Get-FileHash -LiteralPath $engineLicense -Algorithm SHA256).Hash) {
+    throw "Template source MIT notice differs from its engine source authority."
+}
 $validationParent = Join-Path (Get-HenkaBuildRoot -RepositoryRoot $repoRoot) "tv"
 $validationRoot = Join-Path $validationParent "external_server_minimal"
 $validationSource = Join-Path $validationRoot "external_server_minimal_src"
@@ -98,6 +105,16 @@ $templateExe = Join-Path $validationBuild "Debug\external_server_minimal.exe"
 if (-not (Test-Path -LiteralPath $templateExe -PathType Leaf)) {
     throw "The external server template executable was not produced: $templateExe"
 }
+$noticeOutputRoot = Split-Path -Parent $templateExe
+$developmentMarkerSource = Join-Path $templateRoot 'DEVELOPMENT-ONLY.txt'
+Assert-HenkaExternalTemplateNotices -RuntimeRoot $noticeOutputRoot -EngineLicense $engineLicense -DevelopmentMarkerSource $developmentMarkerSource
+Write-Host "[pass] External consumer development notices; not a distribution package"
+$validationSourceIdentity = Get-HenkaSourceIdentity -RepoRoot $repoRoot
+Write-Host ("External consumer validation-only engine source identity: " + $validationSourceIdentity.source_identity)
+Write-Host ("External consumer validation-only executable SHA-256: " + (Get-FileHash -LiteralPath $templateExe -Algorithm SHA256).Hash.ToLowerInvariant())
+Write-Host ("External consumer engine notice SHA-256: " + (Get-FileHash -LiteralPath $engineLicense -Algorithm SHA256).Hash.ToLowerInvariant())
+
+
 $result = Invoke-HenkaNativeCapture `
     -FilePath $templateExe `
     -WorkingDirectory (Split-Path -Parent $templateExe) `

@@ -335,7 +335,7 @@ Scene data preserves:
 
 Scene data stays CPU-owned until manager/renderer instantiation publishes dependent meshes and material instances.
 
-Instantiation applies the first active glTF camera and publishes active punctual lights into the runtime scene. The runtime currently supports a bounded four-local-light list. Instantiation builds imported entities and Scene-wide camera/light bindings in an independent candidate, then publishes the complete candidate. If a valid active scene would exceed the local-light capacity or any candidate mutation fails, instantiation returns the error before changing the target scene or its revision watermarks.
+Instantiation applies the first active glTF camera and publishes active punctual lights into the runtime scene. The runtime owns stable local-light slots with dynamically allocated sparse extension beyond the four legacy inline slots. Instantiation builds imported entities and Scene-wide camera/light bindings in an independent candidate, then publishes the complete candidate; allocation, representability, invalid descriptor or revision failures leave the target scene and revision watermarks unchanged. Authored light capacity is independent of rendering capacity. The GL renderer admits enabled lights according to the measured uniform-block capacity and compatible linked material shaders, or fails explicitly without omitting authored data. The first four enabled lights retain the legacy uniforms.
 
 A valid scene may contain cameras, lights, and nodes without mesh buffers. Mesh-bearing scenes require valid bounded buffers and accessors. Triangle-list, triangle-strip, and triangle-fan primitives are normalized to the same triangle-list runtime representation; point and line modes remain unsupported.
 

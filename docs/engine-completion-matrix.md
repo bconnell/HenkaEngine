@@ -57,16 +57,16 @@ These are material open items that prevent full product completion:
 | Camera and viewport navigation | Perspective/orthographic camera math, presets, framing, orbit/pan/dolly, follow, world/screen conversion, Compass presentation, and persisted viewport preferences | `engine/src/scene/camera.c`, `camera_follow.c`; camera headers; camera and Compass tests; Sandbox camera tools | Camera state is used by the editor and packaged Sandbox; Scene Document stores the supported authored camera boundary | **Available (unhardened)** | Touchpad/laptop navigation and broader camera rigs, blending, collision, shake, and cinematic workflows remain open. |
 | Editor workspace and UI | Docked workspace, panels, detached-window foundation, layout persistence, Scene View, Scene Objects scene-name editing, Object Details with numeric World Transform Inspector, modeling controls, bundled scalable typography, and one persisted 100/125/150/200% editor-scale preference | `engine/src/ui/`; `examples/sandbox3d/editor_layout.c`, `editor_ui_state.c`, `editor_controls.c`; UI/editor tests and Windows interaction scripts | Packaged product workflow exercises the World Transform Inspector on a real Add Cube: disclosure, Position X edit, Game Authoring Apply, pending-edit Revert, and screenshot capture. Matched packaged main-window framebuffer captures at 1280x720 and 1920x1080 across 100%, 125%, 150%, and 200% compare Atkinson Hyperlegible Regular with Noto Sans; both are readable, and Atkinson Hyperlegible Regular is the bundled product default. One metrics authority drives measurement, fitting, layout, and drawing. The packaged detach workflow verifies context font/scale identity and a later engine render-complete while hidden; Win32 `PrintWindow` output is not treated as detached OpenGL visual evidence. Available packaged captures report OS display scale 1/1. | **In Progress** | Broader desktop usability, hierarchy/project workflows, native icon authorship readiness (see [Coding Standard](coding-standard.md#production-editor-icons)), non-100% OS display-scale proof, dense control presentation, and continuing packaged visual QA remain active work. |
 | Native modeling and content authoring | Product-native primitives, editable meshes, component selection, topology analysis, bounded transactional vertex/edge/face operations including bounded face-winding flip, bounded compatible interior-triangle edge flip, and transactional batch deletion preserving one renderable face, bounded batch face-corner rip from pairwise-compatible selected surface vertices, connected face-region extrusion, pairwise and multi-chain boundary-edge extrusion, bounded single-sided and pairwise-disjoint compatible interior-edge extrusion, simple connected interior-edge-path extrusion across compatible quad strips, independent simple connected interior-edge-path batch extrusion, bounded three-edge branching interior bevel fans and branching fan-region extrusion, contiguous same-face boundary-edge-chain extrusion, pairwise boundary-vertex extrusion, contiguous same-face boundary-vertex-chain extrusion, batch loose-vertex extrusion, compatible closed interior vertex-fan offset/cap replacement with per-face metadata preservation, pairwise fan-disjoint or connected compatible closed interior vertex-fan batch extrusion, bounded disconnected or full-edge-connected face inset, bounded disconnected or full-edge-connected face bevel, bounded disconnected or full-edge-connected face subdivision, deterministic planar face triangulation for one face or a bounded batch of unique planar faces that may share existing edges or meet at vertices, bounded compatible boundary-edge bridging including equal-length open or closed boundary-edge chains, one or more independent closed boundary-loop fills, uniformly spaced multi-cut across compatible open quad strips and closed rings including pairwise-disjoint, vertex-connected, and compatible face-overlapping intersecting quad-strip networks, bounded pairwise-disjoint, contiguous same-face, and independent multi-chain boundary face-backed edge split, bounded pairwise-disjoint face-backed edge-delete batches, bounded pairwise-disjoint compatible interior-edge-dissolve batches, bounded standalone loose-edge midpoint split and delete batches, UV/material state, explicit edge-seam editing, deterministic all-island UV packing, bounded planar-chart, cylindrical, and spherical/ellipsoidal UV unwrap, bounded OBJ, binary PLY, and binary STL export, and editor preview/apply/cancel paths for the integrated operations | `authoring_mesh.h`, `authoring_modeling.h`, `authoring_topology.h`; `object_authoring_tools.h`; mesh/modeling/topology/UV sources; authoring and visible-modeling tests | HAMS v8 persists loose topology, explicit UV seam state, configured face-corner capacities above the former 32-corner limit, and authored material slots/region bindings; OBJ export covers geometry, face-corner UVs, and standalone line records; binary PLY covers polygons, UVs, region/smooth metadata and hard/seam edge records; binary STL covers oriented facets only; native authoring, evaluated replacement, material promotion, seam editing, all-island packing, disconnected or full-edge-connected face inset/bevel/subdivision, planar face triangulation, bounded batch face-corner rip, boundary-edge bridging, one or more independent closed boundary-loop fills, closed-fan cap replacement, connected or fan-disjoint compatible closed-fan batch extrusion, boundary-edge chain and independent boundary-edge chain extrusion, pairwise-disjoint compatible interior-edge extrusion, compatible interior-edge extrusion, connected interior-edge-path extrusion, independent simple connected interior-edge-path batch extrusion, branching interior bevel fans, branching fan-region extrusion, uniformly spaced quad-strip multi-cut and pairwise-disjoint, vertex-connected, and compatible face-overlapping intersecting quad-strip networks, pairwise-disjoint, contiguous same-face, and independent multi-chain face-backed edge splits, bounded face-backed edge-delete batches, bounded face-winding flip, bounded compatible interior-triangle edge flip, bounded vertex-disjoint face-normal translation, bounded planar face triangulation batches that may share existing edges or meet at vertices, transactional selected-face deletion, bounded compatible interior-edge-dissolve batches, and standalone loose-edge midpoint split and delete batches use the shared source/history boundary; the integrated operations have mesh-level and routed transactional coverage with Sandbox preview/apply/cancel/undo/redo routing | **Available** | Mixed, cyclic, overlapping, or unsupported connected interior fan/edge sets, overlapping or generalized seam-rip workflows, vertex-only, ambiguous multi-edge, or otherwise unsupported batch bevel, subdivision, or triangulation selections, branching bevel or extrusion domains beyond the supported three-edge valence-three fan, generalized interior surface-connected vertex/edge extrusion beyond the supported open-fan, connected or fan-disjoint closed-fan, pairwise-disjoint compatible interior-edge, compatible single-sided interior-edge, and independent simple connected interior-edge-path batch domains, generalized branching edge-bridge or split workflows beyond the bounded pairwise-disjoint, same-face boundary-chain, independent multi-chain face-backed, and standalone loose-edge split/delete domains, general branching, consumed-seed, duplicate-traversal, and otherwise ambiguous loop-cut networks beyond the bounded compatible intersecting quad-strip domain, broader automatic UV unwrap beyond bounded planar-chart, cylindrical side-surface, and spherical/ellipsoidal surface projections, texture painting beyond the bounded UV Atlas Paint 64 pixel tile, rigging, animation authoring, source export beyond the documented OBJ/PLY/STL contracts, individual editor export and independent PLY/STL reader acceptance, and production-quality arbitrary asset authoring remain outside this bounded foundational scope. |
-| Scene Document and Game Authoring | Registered scene objects, persistent scene-level name, authored transforms/identity/visibility/interaction, bounded renderer/material values, direct lighting/fog/environment, value-owned local lights and reflection probes, Audio, Physics including sphere/box/upright-capsule configuration, behavior attachments, Play mapping, manifest-selected startup scenes, transactional saved-scene relocation and atomic saved-scene duplication and confirmed deletion of an inactive non-startup scene, prefab-instance provenance and explicit non-root local-transform override metadata, and HSCN v28 `.hscene` persistence with v1-v27 migration (v1-v16 names default to `Untitled Scene`; pre-v18 clouds are disabled; pre-v19 Moon is fully illuminated; pre-v20 sprites are absent; pre-v21 tile-layer references are absent; pre-v22 tileset references are absent; pre-v23 player bindings are absent; pre-v24 camera profiles, parallax/repetition and 2D lighting are absent; pre-v25 particle emitters are absent; pre-v26 independent sprite animation bindings are absent; pre-v27 authored physics-world references and independent controller bindings are absent) | `scene_document.h`, `scene_document.c`; `scene_document_bridge.c`, `game_authoring.c`, `project_save_transaction.c`, `play_session.c`; Game Authoring and Scene Document tests | Scene rename enters Game Authoring undo/redo; saved-document comparison, Terrain dirty state, and pending startup-scene settings feed one Save/Discard/Cancel transition authority for New/Open/Reload/Close; Save proceeds only after persistence succeeds, Cancel retains the active document, and invalid Open preserves it; `henka.project` selects one confined startup `.hscene`; the Open Scene Startup action stages that setting without replacing the active document, Save commits it, and Discard/Cancel preserve the transition contract; Move Scene rejects occupied destinations, updates startup selection transactionally, preserves active draft state, and restores exact source/manifest bytes after replacement failure; Duplicate Scene copies a saved scene to an unused path while preserving the active scene, manifest, and draft; Delete Scene rejects active/startup targets, cancellation is non-mutating, and confirmation removes only the selected file; packaged New/Save As/Open/Move/Duplicate/Delete/Startup/Reload, refreshable paginated `.hscene` catalog filtering and selection, and close Cancel/Save workflows exercise the editor path | **Foundation** | Project-wide unsaved settings, broader scene/project management and organization, complete project serialization, broader component coverage, and end-user Game/Play workflows remain incomplete. |
+| Scene Document and Game Authoring | Registered scene objects, persistent scene-level name, authored transforms/identity/visibility/interaction, bounded renderer/material values, direct lighting/fog/environment, value-owned local lights and reflection probes, Audio, Physics including sphere/axis-aligned-box/upright-capsule/oriented-box configuration, behavior attachments, Play mapping, manifest-selected startup scenes, transactional saved-scene relocation and atomic saved-scene duplication and confirmed deletion of an inactive non-startup scene, prefab-instance provenance and explicit non-root local-transform override metadata, and HSCN v28/v29/v30/v31/v32/v33 `.hscene` persistence with v1-v32 migration (v1-v16 names default to `Untitled Scene`; pre-v18 clouds are disabled; pre-v19 Moon is fully illuminated; pre-v20 sprites are absent; pre-v21 tile-layer references are absent; pre-v22 tileset references are absent; pre-v23 player bindings are absent; pre-v24 camera profiles, parallax/repetition and 2D lighting are absent; pre-v25 particle emitters are absent; pre-v26 independent sprite animation bindings are absent; pre-v27 authored physics-world references and independent controller bindings are absent) | `scene_document.h`, `scene_document.c`; `scene_document_bridge.c`, `game_authoring.c`, `project_save_transaction.c`, `play_session.c`; Game Authoring and Scene Document tests | Scene rename enters Game Authoring undo/redo; saved-document comparison, Terrain dirty state, and pending startup-scene settings feed one Save/Discard/Cancel transition authority for New/Open/Reload/Close; Save proceeds only after persistence succeeds, Cancel retains the active document, and invalid Open preserves it; `henka.project` selects one confined startup `.hscene`; the Open Scene Startup action stages that setting without replacing the active document, Save commits it, and Discard/Cancel preserve the transition contract; Move Scene rejects occupied destinations, updates startup selection transactionally, preserves active draft state, and restores exact source/manifest bytes after replacement failure; Duplicate Scene copies a saved scene to an unused path while preserving the active scene, manifest, and draft; Delete Scene rejects active/startup targets, cancellation is non-mutating, and confirmation removes only the selected file; packaged New/Save As/Open/Move/Duplicate/Delete/Startup/Reload, refreshable paginated `.hscene` catalog filtering and selection, and close Cancel/Save workflows exercise the editor path | **Foundation** | Project-wide unsaved settings, broader scene/project management and organization, complete project serialization, broader component coverage, and end-user Game/Play workflows remain incomplete. |
 | Undo/redo and history | Bounded Game Authoring history for scene-name and object/hierarchy transactions; native mesh, material, terrain, and workspace histories remain subsystem-local | `authoring_mesh.c`, `game_authoring.c`, terrain history, workspace persistence; authoring, hierarchy, material, terrain, and editor tests | Supported operations commit through their owning transactional history boundary; Game Authoring undo/redo restores scene names and authored Scene Document objects through the same authority; package-level and cross-owner history is not complete | **Foundation** | Cross-subsystem history, broader editor coverage, and complete project-level history remain open. |
 | Scene hierarchy and parenting | Runtime parent/unparent/reparent, keep-local/keep-world transforms, cycle rejection, persisted parent IDs, bounded prefab snapshot hierarchy, parent-first identity-safe Scene Objects projection, explicit Object Details hierarchy controls, and bounded Game Authoring transaction history for hierarchy objects | Scene hierarchy APIs and `scene_document.c`; `examples/sandbox3d/scene_hierarchy_projection.c`, `game_authoring.c`, and `main.c`; physics/controller hierarchy tests | Runtime and Scene Document foundations are connected; the Scene Objects panel and Object Details hierarchy group project and mutate the canonical parent relationship without creating a second hierarchy authority, Game Authoring history replays supported object transactions through the same bridge, and linked physics/controller owners can consume live hierarchy transforms through the explicit pre-step bridge | **In Progress** | Broader subsystem transform propagation, broader project serialization, cross-subsystem/project history, and broader packaged visual proof remain open. |
 | Prefabs and reusable scene objects | Bounded `.hprefab` capture/save/load/update, instantiate/under-parent, structural refresh, transform/material overrides, duplicate/detach/unpack, Apply/Revert history, and editor Create/Place/Update From Selected/Apply/Revert/Unpack/Delete workflow | `prefab.h`, `engine/src/core/prefab.c`, `scene_document.h`, `game_authoring.c`, Object Details/Asset Browser, Prefab and Game Authoring regressions | Project-relative Prefab identity/provenance round-trips through HSCN; persisted source-local IDs remain stable across compatible structural refresh; packaged Sandbox public Prefab smoke, packaged Game Authoring source-refresh/save-load/Play-restart smoke, and the external game template exercise public save/load/instantiate/override/duplicate/detach without Sandbox-source dependency | **Available within bounded 3D Prefab scope** | Nested Prefab composition, ambiguous membership-change migration, and cross-project asset relocation resilience remain future expansion beyond this bounded workflow. |
 | Terrain and world | Four material layers, height/paint edits, collision patches, normals, bounded LOD, streaming observers, resident CPU/physics/render owners, persistence, and server/client authority | `engine/src/terrain/`; terrain public headers; terrain unit, workflow, process, visual, and server/client tests | Save/reload, streaming, headless/server, and Sandbox Rendered paths are exercised; package visual evidence is bounded | **Foundation** | Four-way corner visual approval, broader-world streaming, background regeneration, and larger-world product workflows remain open. |
-| Physics | Bounded current rigid-body v1: fixed-step static, dynamic, and kinematic bodies; sphere, upright capsule, axis-aligned box, plane, bounded heightfield, and bounded static triangle-mesh collision; contacts, impulses, friction, restitution, triggers, raycasts, failure-safe replacement, and persisted authored sphere/box/capsule configuration | `engine/src/core/physics.c`; `physics.h`; Scene Document bridge; physics, heightfield, triangle-mesh, and Sandbox physics tests; packaged `--physics-smoke-test` | Runtime scene/entity transforms, Terrain collision paths, Scene Document save/load, and Play materialization are connected; the packaged Physics smoke uses six real scene-linked bodies for fixed-step, event, raycast, and reset proof plus bounded heightfield and triangle-mesh contact/raycast production checks | **Available** | Opt-in translational CCD supports sphere/upright capsule/AABB, planes and static triangle meshes, reciprocal body sweep queries, swept events and transactional rollback. Native Debug and Release aggregate regressions have passed; dedicated packaged CCD interaction and representative performance acceptance remain outstanding. Runtime distance, spring, fixed, hinge and slider constraints are staged, using bounded sequential velocity rows and shape-compatible angular degrees of freedom; native acceptance pending. Sampled heightfield CCD is staged for sphere/capsule center and AABB corner probes, with bounded bilinear cell traversal. Explicit runtime oriented boxes with SAT/closest-feature contacts, translational sweeps, raycasts and shape-specific angular inertia/impulses are staged. Bounded runtime compound unions of local sphere/OBB parts, actual child casts, rays and debug enumeration, and full volume-weighted inertia are staged. Conservative opt-in angular CCD and simultaneous motion queries are staged for rotating OBB/compound pairs, including swept trigger events; rotating oriented-box and compound terrain probes use local bilinear interval envelopes (native acceptance pending); invariant plane-normal spin and bounded flat yaw-platform support are staged; unresolved general grazing still refuses the candidate. Runtime Play mode, OBB/compound geometry overrides and document-ID joint materialization are staged without changing HSCN. General resting/rolling angular CCD, compound and oriented box persistence/UI, mesh/mesh, dynamic or kinematic mesh bodies, arbitrary concave Scene Document authoring, staged bounded impact-time and final-contact/hard-joint velocity coupling (native acceptance pending), staged clipped box face/plane contact patches with accumulated two-axis friction (native acceptance pending), staged bounded final-pose cross-pair accumulated convergence with hard joints (native acceptance pending), staged exact-time simultaneous CCD pair convergence (native acceptance pending), staged aligned compound child patches (native acceptance pending), staged independent final-pose compound normal groups with separate cached impulses (native acceptance pending), staged clipped static triangle-mesh final-pose manifolds (native acceptance pending), staged indexed coplanar sphere-child final-pose seam handling (native acceptance pending), broader capsule/box and swept seam handling and staged actual multi-normal/triangle impact groups at earliest pose (native acceptance pending), staged discrete transactional warm starting and solver diagnostics (native acceptance pending), staged first zero-time CCD support warm starting (native acceptance pending), broader continuous impact history, joint persistence and UI, and broader gameplay features remain open. |
+| Physics | Bounded current rigid-body v1: fixed-step static, dynamic, and kinematic bodies; sphere, upright capsule, axis-aligned box, plane, bounded heightfield, and bounded static triangle-mesh collision; contacts, impulses, friction, restitution, triggers, raycasts, failure-safe replacement, and persisted authored sphere/axis-aligned-box/capsule/oriented-box configuration | `engine/src/core/physics.c`; `physics.h`; Scene Document bridge; physics, heightfield, triangle-mesh, and Sandbox physics tests; packaged `--physics-smoke-test` | Runtime scene/entity transforms, Terrain collision paths, Scene Document save/load, and Play materialization are connected; the packaged Physics smoke uses six real scene-linked bodies for fixed-step, event, raycast, and reset proof plus bounded heightfield and triangle-mesh contact/raycast production checks | **Available** | Opt-in translational CCD supports sphere/upright capsule/AABB, planes and static triangle meshes, reciprocal body sweep queries, swept events and transactional rollback. Native Debug and Release aggregate regressions have passed; dedicated packaged CCD interaction and representative performance acceptance remain outstanding. Runtime distance, spring, fixed, hinge and slider constraints are staged, using bounded sequential velocity rows and shape-compatible angular degrees of freedom; native acceptance pending. Sampled heightfield CCD is staged for sphere/capsule center and AABB corner probes, with bounded bilinear cell traversal. Explicit runtime oriented boxes with SAT/closest-feature contacts, translational sweeps, raycasts and shape-specific angular inertia/impulses are staged. Bounded runtime compound unions of local sphere/OBB parts, actual child casts, rays and debug enumeration, and full volume-weighted inertia are staged. Conservative opt-in angular CCD and simultaneous motion queries are staged for rotating OBB/compound pairs, including swept trigger events; rotating oriented-box and compound terrain probes use local bilinear interval envelopes (native acceptance pending); invariant plane-normal spin and bounded flat yaw-platform support are staged; unresolved general grazing still refuses the candidate. Runtime Play mode, transient OBB/compound geometry overrides and document-ID joint materialization retain their independent authority. HSCN v32 now persists authored OBB geometry, including the existing world-space offset and half extents; measured inspector controls expose the explicit shape without replacing AABB. Native Scene Document and Play collision/rollback gates exercise it. General resting/rolling angular CCD, compound persistence/UI, mesh/mesh, dynamic or kinematic mesh bodies, arbitrary concave Scene Document authoring, staged bounded impact-time and final-contact/hard-joint velocity coupling (native acceptance pending), staged clipped box face/plane contact patches with accumulated two-axis friction (native acceptance pending), staged bounded final-pose cross-pair accumulated convergence with hard joints (native acceptance pending), staged exact-time simultaneous CCD pair convergence (native acceptance pending), staged aligned compound child patches (native acceptance pending), staged independent final-pose compound normal groups with separate cached impulses (native acceptance pending), staged clipped static triangle-mesh final-pose manifolds (native acceptance pending), staged indexed coplanar sphere-child final-pose seam handling (native acceptance pending), broader capsule/box and swept seam handling and staged actual multi-normal/triangle impact groups at earliest pose (native acceptance pending), staged discrete transactional warm starting and solver diagnostics (native acceptance pending), staged first zero-time CCD support warm starting (native acceptance pending), broader continuous impact history, joint persistence and UI, and broader gameplay features remain open. |
 | Character Controller | Real dynamic upright capsule body, bounded planar input, acceleration/deceleration, jump queueing, wall sliding, walkable-plane grounding, bounded kinematic-platform inheritance, teleport, Scene Document values, and Play linkage | `character_controller.c`, `character_controller.h`; `test_character_controller.c` and Game Authoring tests | Authored values migrate and apply through Scene Document; live scene/entity synchronization is production-backed | **Foundation** | World-level CCD sweeps the existing owned upright capsule through primitive and static-mesh geometry; native linked-controller regressions cover thin walls and tangential motion. Staged optional static and translating-kinematic swept up/forward/down step offsets, downward ground snap, accepted-path trigger observation and constant-speed tangent slope velocity. Staged grounded flat yaw-platform chord inheritance under angular CCD; native acceptance, rotating-edge/tilting/dynamic-surface traversal, time-parameterized moving step trajectories, broader slope response, persisted traversal settings and graphical authoring, and full packaged gameplay proof remain open; sampled terrain sweep support is staged in the shared world. |
 | Lighting and environment | Scene-owned sky/environment, separate sun where configured, local lights, directional shadows, bounded probes/IBL, and Rendered scene presentation | Scene environment API, `renderer_opengl.c`, lighting/shadow/IBL scripts and renderer tests | Environment settings persist through the supported settings path and are consumed by packaged Rendered startup/reference paths | **In Progress** | Broader lighting authoring, probe/post-processing quality, hardware-portability evidence, and full visual-quality acceptance remain open; historical localized reflection artifacts are retained as regression/history and route to Modeling when reproduced in authored geometry. |
 | Scripting and behaviors | Bounded HenkaScript and Lua compilation/adapters, compiler-owned editor tokenization, Scene Document attachments, Play dispatch, state persistence, and cross-language events | `engine/src/scripting/`; scripting public headers; script source/host/runtime/backend/state tests and Sandbox script editor | Attachments and state use the Scene Document/Play boundary; packaged end-user project scripting is not complete | **In Progress** | Broader host APIs, debugger presentation, end-user project workflows, and stable script packaging/versioning remain open. |
-| Audio | Runtime WAV/Ogg/MP3/FLAC loading, resident/streamed bounded voices, buses, listener/emitter spatialization, real scene-object ownership, persistence, script bindings, and SDL output boundary | `engine/src/core/audio.c`, decoder, SDL output; `audio.h`; audio, asset, Sandbox runtime, and packaged smoke coverage | Current HSCN v28 writer; Audio emitter fields introduced in v3 and listener in v4; Play, Object Details, asset manager, mixer, and packaged output are connected within the bounded scope | **Available within bounded runtime scope** | Long-form packaged content, effects, occlusion, broader spatial features, and device-thread synchronization remain open. |
+| Audio | Runtime WAV/Ogg/MP3/FLAC loading, resident/streamed bounded voices, buses, listener/emitter spatialization, real scene-object ownership, persistence, script bindings, and SDL output boundary | `engine/src/core/audio.c`, decoder, SDL output; `audio.h`; audio, asset, Sandbox runtime, and packaged smoke coverage | Current HSCN v33 writer (v32 with oriented boxes but no hinged doors, v31 with interaction proxies but no oriented boxes, v30 with precipitation but neither oriented boxes nor proxies, v29 with extended local lights alone, v28 without these extensions); Audio emitter fields introduced in v3 and listener in v4; Play, Object Details, asset manager, mixer, and packaged output are connected within the bounded scope | **Available within bounded runtime scope** | Long-form packaged content, effects, occlusion, broader spatial features, and device-thread synchronization remain open. |
 | Networking and dedicated server | Renderer-free runtime consumer, fixed ticks, loopback, terrain authority, snapshots, reconnect/late-join selection, persistence, and graceful shutdown | `engine/src/network/`; `network.h`; dedicated-server, terrain, and external-server tests/scripts | External server template and packaged server checks exercise the supported boundary | **Foundation** | Authentication, scale, broader residency orchestration, and multiplayer soak remain open. |
 | Packaging and external projects | Windows Sandbox/server packaging, provenance, startup contract, external game/server templates, and bounded public-consumer smoke paths | `package_*`, `check_packaged_*`, external-template scripts; `PACKAGE_INFO.txt` contract; exact-candidate package/test gates | Package records commit/source/config/toolchain/hash; external projects consume public boundaries without Sandbox source | **Foundation** | Broader project/editor serialization, release distribution, platform expansion, and full external authoring workflows remain open. |
 | Diagnostics and validation | CTest executable regressions, repository/public-content/integrity gates, package provenance, application-local automation, and visual-evidence capture | `tests/`, `scripts/check_*`, `scripts/test_*`, `scripts/materialize_exact_candidate_windows.ps1`; exact publication validation | Exact candidate can be materialized from Git object state and tested independently; human visual QA remains authoritative for perceptual claims | **Available within Windows validation scope** | More complete semantic visual coverage and broader non-Windows validation remain open. |
@@ -165,7 +165,7 @@ scope are future expansion and do not change the status of this boundary.
 | Texture, color, and sampling | Bounded OpenGL texture formats, color-space descriptors, mip/filter/wrap state, anisotropy, and material texture binding | `engine/include/henka/texture.h`; `texture.c`; OpenGL texture upload path; texture/material tests | **Available within bounded texture scope** | High-resolution residency, broader compressed-format coverage, and material-detail quality remain open expansions. |
 | Renderer resource lifetime and resize | Transactional IBL/HDR/bloom/temporal/probe target creation, failure fallback, deletion, memory accounting, and viewport-driven recreation | `renderer_opengl.c`; renderer diagnostics; resize, failure, probe, and package smoke coverage | **Available within bounded OpenGL scope** | Longer-duration soak and device-loss recovery remain broader platform-hardening work. |
 | Editor and authoring integration | Scene View shading controls, runtime scene/material authority, and renderer diagnostics used by the editor | `examples/sandbox3d/main.c`; editor/authoring bridge; packaged interaction scripts | **Available within renderer-integration scope** | Selection/topology presentation, desktop readability, and direct modeling authoring remain Modeling/UI work. |
-| Persistence, Play, and package boundary | Renderer-owned scene/material/environment/render-settings/local-light/reflection-probe state and authored Physics configuration consumed through Scene Document, Play, exact package provenance, and bounded external runtime smoke | Scene Document/Game Authoring paths; HSCN v28 persistence tests; package/provenance scripts; hosted Windows package jobs | **Available within bounded renderer-state/package scope** | Broader project/editor serialization, complete end-user Game/Play workflows, and external-project visual acceptance remain with their owning capabilities. Human visual acceptance of the packaged renderer references remains a separate perceptual gate. |
+| Persistence, Play, and package boundary | Renderer-owned scene/material/environment/render-settings/local-light/reflection-probe state and authored Physics configuration consumed through Scene Document, Play, exact package provenance, and bounded external runtime smoke | Scene Document/Game Authoring paths; HSCN v28/v29/v30/v31/v32/v33 persistence tests; package/provenance scripts; hosted Windows package jobs | **Available within bounded renderer-state/package scope** | Broader project/editor serialization, complete end-user Game/Play workflows, and external-project visual acceptance remain with their owning capabilities. Human visual acceptance of the packaged renderer references remains a separate perceptual gate. |
 
 The ledger is intentionally evidence-based: source implementation, shader
 contracts, unit tests, or reference fixtures alone do not close a user-facing
@@ -230,7 +230,7 @@ The runtime evaluates ordered radial dabs on a triangle-only authoring surface, 
 
 ### Staged native procedural vegetation
 
-The native authoring API provides seeded tree and grass constructors. Trees contain individually closed tapered trunk and branch shells and low polygon crown lobes, with separate wood and foliage material regions. Grass uses closed, tapered and bent blade shells. Both produce editable triangular topology, face-corner UVs, explicit seam and cap-edge markings, and reject invalid dimensions, excessive counts, insufficient capacities and degenerate output. Tree parameters support 1–24 branches and 4–12 radial segments; grass supports 1–64 blades, subject to mesh capacity. Repeated identical parameters and seed are intended to reproduce the same mesh within the same build. Native editor Tree and Grass actions use bounded defaults and a stable part-name-derived seed. The asset manifest stores the new kind and baked HAMS mesh; it does not store a live regeneration recipe. Older readers may reject the new kinds. Intersecting shells are not Boolean unions. Automatic texturing, species simulation, wind, terrain scattering and collision generation are not provided. Regression sources cover topology, UVs, seeds, failure cases and native asset save/reload. Native vegetation runtime and scene-bridge regressions pass in Windows Debug and Release; individual visual acceptance remains outstanding.
+The native authoring API provides seeded tree and grass constructors. Trees contain individually closed tapered trunk and branch shells and low polygon crown lobes, with separate wood and foliage material regions. Grass uses closed, tapered and bent blade shells. Both now produce quad-sided editable topology with quad-dominant planar caps (odd counts may retain a real closing triangle), face-corner UVs, explicit seam and cap-edge markings, and reject invalid dimensions, excessive counts, insufficient capacities and degenerate output. Tree parameters support 1–24 branches and 4–12 radial segments; grass supports 1–64 blades, subject to mesh capacity. Repeated identical parameters and seed are intended to reproduce the same mesh within the same build. Native editor Tree and Grass actions use bounded defaults and a stable part-name-derived seed. The asset manifest stores the new kind and baked HAMS mesh; it does not store a live regeneration recipe. Older readers may reject the new kinds. Intersecting shells are not Boolean unions. Automatic texturing, species simulation, wind, terrain scattering and collision generation are not provided. Regression sources cover topology, UVs, seeds, failure cases and native asset save/reload. Earlier triangular vegetation passed Windows Debug and Release. The quad-topology correction requires its own exact hosted validation; existing baked assets retain their stored topology.
 
 ### Staged live modifier preview editing
 
@@ -532,4 +532,939 @@ Private candidate positions and previously verified face normals are reused betw
 
 ### Native market startup and authored camera integrity
 
-The real Sandbox startup initially fell back to the default scene: candidate gizmo helpers were being looked up as persisted records. The coordinator now enumerates its canonical authored document and resolves the existing generation-checked binding for each record; helper entities cannot become authored owners. Native startup diagnostics preserve errors and MCP output stays JSON-only. First-frame fallback framing no longer replaces an explicitly authored camera restored by the scene bridge. The 15-object market fixture can be generated into a new owned directory for actual MCP executable acceptance; all objects must remain independently editable, the authored camera must survive startup, and a selected vessel must pass extrusion and canonical undo/redo. The Linux Mesa software OpenGL capture lane verified three distinct restored camera views and rendered native geometry. This remains a blockout/engineering test, not final art, physical GPU, private Shadowed Remains, or complete gameplay acceptance.
+The real Sandbox startup initially fell back to the default scene: candidate gizmo helpers were being looked up as persisted records. The coordinator now enumerates its canonical authored document and resolves the existing generation-checked binding for each record; helper entities cannot become authored owners. Native startup diagnostics preserve errors and MCP output stays JSON-only. First-frame fallback framing no longer replaces an explicitly authored camera restored by the scene bridge. The native 49-object market fixture can be generated into a new owned directory for actual executable acceptance. Planar and render-only objects no longer acquire invalid editor proxy boxes; authored static root boxes retain their exact validated bounds. The Linux Mesa software OpenGL editor opened all 49 independently editable objects with the saved cameras, captured three distinct views, extruded a planter, verified undo/redo, saved and reopened the edit in a new process. Actual Play input exercised movement, aiming, checkout interaction and Stop without changing the saved scene. Ordinary saved asset scenes use the same transactional startup path, so a reused entity ID cannot inherit a stale default authoring owner. This remains a blockout/engineering test, not final art, physical GPU, private Shadowed Remains, or complete gameplay acceptance.
+
+### Component selection, manipulation and visibility integrity
+
+Native editor-created tree and grass panels and vessel closures preserve authored
+quad topology. Cones preserve true apex triangles while exposing longitudinal
+quad bands. All thirteen native primitive kinds were exercised; renderer
+triangulation does not split a logical authored quad into separate pick IDs.
+Existing baked sources are not silently retopologized. Opt-in OBJ provenance
+preserves validated original convex planar polygon grouping and exact draw
+triangle winding and corner attributes, without changing render-only OBJ loads.
+Concave/nonplanar source faces retain their original validated triangles with an
+explicit fallback count. The native file import API is available and Make Editable supports bound ordinary OBJ asset documents with separate native HAMS publication; actual editor Make Editable, native quad extrusion, real Save input and fresh reopening were verified without changing the original OBJ. General asset insertion and independent physical Windows acceptance remain separate. Exact coincident positions weld
+without collapsing distinct nearby features.
+
+Move, Rotate and Scale use selected source geometry, not the owning entity's
+transform. Pointer and keyboard previews commit one history entry or cancel
+without mutation; numeric identity and stationary clicks do not create edits.
+Selection IDs are revalidated after topology changes, and active pivots survive
+mode changes when still valid. The visible and hit-tested gizmo geometry share
+clipping and ownership. The cone apex ID is initialized before any dependent
+construction, retaining the successful-creation guard.
+
+Normal click, hover and box selection share visibility rules. Unrelated opaque
+rendered triangles use actual indexed geometry, drawn LOD, materials, hierarchy,
+and culling without retaining a second permanent CPU geometry buffer. Source
+vertex/edge selection also rejects unrelated faces on the same mesh; incident
+faces preserve useful proximity behavior. X-Ray bypasses occlusion but preserves
+the editor's front-facing selection policy. A box ray already identifies its
+projected vertex or edge sample and does not repeat ambiguous pointer ranking.
+The shared public triangle intersection uses scale-aware double-precision
+arithmetic and an optional winding-culling policy. Point and edge pointer
+ranking separates proximity from depth; an exact aligned component no longer
+loses to a nearby off-axis component merely because it is closer. Parallel
+segments and endpoint-constrained rays return the correct forward depth. Headless visibility reports
+renderer unavailability rather than claiming visible geometry.
+
+Independent cloud software OpenGL gates verified actual pointer Scale, keyboard
+G/R/S, scene-owner invariance, cancel and history; native visible tree, grass and
+cone captures; normal rear-face hover/click exclusion and X-Ray selection;
+mesh openings, hierarchy, LOD, mirrored geometry and allocation/renderer
+failures. Dense fixtures verified 1,024 face, 1,089 vertex and 2,112 edge
+selection counts. A transient prepared spatial index accelerated dense perspective vertex and edge box selection from about 493 and 1,035 ms to 11 and 15 ms on the same cloud fixture, preserving the counts with about 131 KB of temporary tracked storage. Face selection reuses the prepared broad phase while preserving exact logical face and fan order, reducing the same 1,024-face fixture from about 429 to 85 ms with a source blocker and 487 to 94 ms with an external opaque blocker. An independent 8,424-case logical-ID/depth/status comparison preserved original slot-order ties. Cloud measurements do not establish laptop performance. The scoped Release
+client and renderer-free configurations passed 142 and 106 CTest entries,
+respectively, on the reconciled candidate before the separate hosted acceptance
+migration. The actual Windows package interaction and full physical play/scene
+acceptance remain independent gates; none are inferred from cloud results.
+
+### Earlier independent candidate evidence
+
+A focused sanitizer harness with injected input observed one entity write
+during component Scale. With the shared component transaction, Scale cancel
+and Rotate confirm followed by undo and redo produced zero entity writes and
+zero outstanding tracked allocations. The Windows visible workflow now checks
+both keys against source, preview, history and world transform observations.
+That graphical gate and the MSVC repair still require a new hosted result.
+
+### Bay Supply project and interaction checks
+
+Run 52191392678 on 1468903b3232fe0c982cb2fa16bd3fc09e43a390 passed the
+Windows sanitizer job after the cone repair. That result predates Bay Supply.
+The new public project uses 49 editable sources. Three camera exports passed
+GCC ASan and UBSan scene round trips along with the original 15 object market.
+Tests verify unique saved sources, world and local shelf offsets, moving stock
+with a parent, duplicate ownership rejection and unchanged geometry files.
+The native scene transaction suite exercised 41 allocation boundaries, plus
+292 runtime definition, 308 rig, 192 rich metadata and 225 animation boundaries.
+
+The direct project loader omitted local bounds. A focused loader harness
+using stub graphics failed on the first reopened object. Publishing mesh and
+bounds together restored all 49 and resolved the primer and sales counter
+from the aisle. Windows tests exercise opening the project, interaction range,
+isolated Play, selection and face history. Exterior, aisle, checkout and edit
+captures require independent review. The fixture has no purchase logic,
+cashier behavior, player route or standalone package acceptance yet.
+
+Debug and Release in 52191392678 both stopped at MSVC C4701 for the
+component pivot. Both pivot locals now start initialized, and failure paths
+still reject invalid selections. A separate regression showed the Normal
+handle pointing against reflected face winding. The selection and gizmo paths
+now share the cofactor transform. Positive, single and double reflection
+cases passed the focused sanitizer test. Windows revalidation remains open.
+
+### Surface selection and polygon evaluation follow-up
+
+Parent tree b3764c136cac811b3a8afe38176b08c7548e60e1 passed hosted sanitizer
+in run 52192421806. That evidence excludes the changes below.
+
+* Reproduced projected brush hits through a foreground mesh and a false
+  surface across a cutout. Brush depth now uses the eligible scene mesh
+  test. Evaluation, overlays, box sampling and ray UVs share corner indices.
+  The notched panel has area 10, six positive triangles and no hit inside
+  the opening. Allocation failure leaves UV output and selection unchanged.
+* Reproduced failure to move a face with three leading collinear corners
+  and failure to frame a 48 sided cap. Normal movement uses polygon winding.
+  Hover, selected outline and bounds borrow the validated source loop.
+  Both caps retain all corners. The small output buffer case still fails.
+* Strict GCC syntax and six focused ASan/UBSan cases passed with zero live
+  Henka allocations. Separate bounds and keyboard harnesses passed using
+  editor code with graphics stubs. Eleven optimized native suites passed.
+  One 12,288 triangle sample took 34.606 ms for retopology and 23.288 ms
+  for sculpt. This measures CPU operations, not interactive frame times.
+
+Open checks include Windows integration, physical pointer and DPI behavior,
+view dependent visibility for animated and alpha masked blockers, warped
+polygon policy, and visual review of the saved store and standalone player.
+
+### Elapsed Play time
+
+An isolated editor dispatch with a counting tick callback produced 30, 60
+and 144 ticks over one second at those display rates. The fixed step now
+accumulates elapsed time and shares its rate with native rigs. A wider
+sweep caught floating point drift at 49 Hz. After compensation, all 997
+integer rates from 4 through 1000 Hz produced 60 ticks in the same harness.
+The physics admission window bounds each update and retains remaining
+time. Strict GCC syntax passed. Actual rendered rig checks for 30, 60 and
+144 Hz, pause, invalid time and retained stall time await Windows execution.
+
+### Direct project player
+
+The sandbox executable now accepts a saved project directory with
+`--play-project`. It uses the project loader, Play clone, camera controls,
+interaction dispatch, audio runtime and fixed simulation without editor UI.
+The package test creates an aisle project, checks one rendered frame for
+draws and dropped entities, and compares file hashes before and after.
+GCC strict syntax passed. Four sanitizer callback cases used simulated
+renderer counters and tick results with a real scene camera. Success,
+zero draws, dropped entities and failed tick behaved as expected.
+Independent native software-OpenGL execution opened the copied 49-object
+project in the hidden render check, and actual F/W/F/Escape input remained
+nonfatal while moving the camera; all 51 project files stayed unchanged.
+Physical output queue saturation formerly terminated Play, despite successful
+simulation. Bounded queue/device errors now warn and retry; an invalid
+simulation delta remains fatal. A persistent native project-player test
+exercises the real bounded SDL queue, recovery and fatal negative control;
+an empty saved scene also fails the measured draw gate. Windows package execution, physical audio
+hardware, collision-controlled navigation and distributable export remain open.
+
+### Individual face transforms and small blockers
+
+Individual Normal rotation failed on the collinear source and numeric
+rotation could transform shared corners repeatedly. Both routes now use
+the gizmo's disjoint face rule. Normal rotation computes winding once
+per face. The regression checks quarter turn coordinates, undo and
+rejection without a revision change on 50 connected faces.
+
+An opaque 0.5 mm panel missed a center ray. The shared triangle predicate
+now uses double precision and a determinant tolerance relative to its
+products. Center, short ray and outside controls passed. Strict GCC syntax
+and the six focused sanitizer cases passed with zero live Henka allocations.
+The scene query harness still hit Primer and Sales counter on reopened
+geometry. Actual editor depth and precision review remain open.
+
+### Store restore and camera clipping
+
+Windows run 52192421806 at 664fcdbc895dc45caf4f1a3f46ef2d3fb9e93c85
+passed sanitizer. Debug and Release each passed 209 of 212. The store
+round trips and native Play targeting passed. All three editor opens
+missed the required 49 records before capture. A separate sanitizer
+harness reproduced failure in the editor physics binding at Tool sign
+with zero Z extent. The independent repair proposed positive floating-point resolution for degenerate editor proxy axes. The reconciled scene restoration instead keeps render-only surfaces unbound and attaches only explicitly authorized, matching editor proxies; the generic helper remains confined to existing editor proxy operations. The 49-object editor-open and Play proofs above apply to the reconciled approach.
+
+Off-axis orthographic selection incorrectly used a perspective facing
+test. The repaired parallel view passed both selection modes before a
+second regression exposed selection beyond the far plane. The new screen
+segment and depth checks need hosted verification. The earlier independent candidate was applied to parent a30b9ecee8d0b57f8362c166068fee57361960d6. The reconciled version retains the shared near/far segment and authoritative renderer occlusion; current combined validation remains separate.
+
+
+### Native scene authoring registry capacity
+
+A valid 73-object scene formerly failed startup at the unrelated 64-part asset
+limit, leaving only the default ground. Native editor owners and optional
+physics bindings now reserve matched dynamic storage with checked sizes and
+transactional publication. The scene format's own validation remains intact;
+no arbitrary editor limit is substituted. A native graphical run opened all
+73 editable records, added a native Cube through the visible tool (74 total),
+edited the last original owner, verified undo/redo and unchanged neighbor
+geometry, saved and reopened all 74 records. A separate native Delete click
+returned to 73 without changing the original owners. Native automated coverage
+checks that partial allocation failures preserve the previous slots and that
+the registry grows past 64. The physics world's independent admission rules
+remain in force. Physical Windows acceptance of this expanded fixture is open.
+
+
+### Reconciled planar tessellation and selection
+
+The shared source-corner tessellation now drives evaluated triangles, overlays,
+paint rays, normal pointer and prepared box selection consistently. Concave
+planar notches therefore neither render nor occlude through their cutouts.
+Non-simple or dynamically deformed loops outside the strict planar
+triangulation domain retain the existing preview-compatible fan, not a
+pretended general remeshing result; allocation and capacity failures propagate.
+The renderer's actual opaque draw policy remains authoritative for other
+objects. A focused negative control restored the old prepared fan and falsely
+occluded the notch, while the reconciled code passed. Strict C17 object
+authoring and ten independent ray/mesh/UV/sculpt/modifier/vegetation suites passed.
+
+
+### MCP transport and viewport parity
+
+MCP mode reserves an exclusive, non-inherited copy of its original protocol
+output before initialization. Runtime CRT, engine, SDL, typography and
+capture diagnostics use the process-local diagnostic stream, leaving JSON-RPC
+responses on their own checked and flushed stream through shutdown. An actual
+captured 49-object scene reproduced non-JSON diagnostic pollution in the
+previous process; isolation removed it without suppressing the diagnostics
+or changing existing authored files. Normal non-MCP output is unchanged.
+
+Normal and X-Ray hover/click now use the same transformed source-winding
+eligibility as box selection in perspective and orthographic views. X-Ray
+still bypasses occluders, but cannot choose rear-facing components. Loose-edge
+endpoints have no adjacent winding to reject, and are selectable. A mirrored,
+nonuniform source exposed the former disagreement; a focused overlapping
+layer test preserved Normal selection when the eligible surface was hidden
+and chose the eligible farther component in X-Ray. Screen-pixel-proportional
+proximity is now addressed in the following scoped validation; broader
+production-scale clipped-polygon selection remains an independent concern.
+
+
+### Learned validation safeguards
+
+The earlier Windows Debug native-geometry test timed out after an assertion
+compared a current rig mesh against a stale pre-rate-sweep pointer. The
+failure-injection witness now captures both current runtime mesh identities
+and phases immediately before injection, preserving the same rollback
+assertions. Windows test assertions report to stderr rather than an unattended
+modal dialog. Fixed-name exclusive test-file reservations now use unique
+owned paths, so a failed character fixture cannot poison a later invocation.
+An isolated test preserved all preexisting sentinel files through concurrent
+and repeated executions. The aggregate and overlapping object-authoring
+suite share a narrow fixture resource lock.
+
+
+### Logical-pixel selection and modifier accessibility
+
+Real pointer input on the same orthographic editor fixture formerly selected
+vertices and edges 20 logical pixels away when zoomed near, but missed even
+4 pixels when zoomed far. Both paths of real pointer selection now share
+screen-space proximity, the outline's logical sizing, viewport and camera
+clipping, and visibility at the sampled source point. A native actual
+pointer run at projection heights 2 and 100 accepted 4 pixels and rejected
+20 pixels for both component modes. Focused native regressions check
+perspective-correct depth and simulated 100%, 150% and 200% DPI conversion.
+Physical high-DPI validation and representative dense-mesh pointer latency
+remain distinct gates where not independently measured.
+
+Right Ctrl and Right Alt formerly mapped to unknown in the actual SDL input
+path. Right Ctrl now works for built-in Ctrl actions; Right Alt is distinct
+and does not alias Left Alt or Ctrl, avoiding automatic AltGr shortcuts.
+The custom profile loader validates the completed candidate rather than
+misinterpreting a binding's temporary serialization order. Native regressions
+cover both-key release, focus loss, right-key workflows, text events and
+persisted profile conflicts. No keyboard-only or screen-reader conformance
+claim is implied.
+
+
+The screen-space pointer query is more expensive than the former incorrect
+raw-world radius in one dense cloud sample (1,089 vertices and 2,112 edges):
+vertex about 1.586 ms vs 0.091 ms, edge about 6.457 ms vs 0.333 ms.
+Prepared camera projection now shares the same authoritative view-projection
+calculation once per query, without a persistent mesh cache. The same workload
+measured about 0.082 ms per vertex query and 0.559 ms per edge query. An
+independent 1,458-case camera projection oracle matched the prior point
+results, including rotated perspective and orthographic cameras. These are
+cloud measurements, not physical laptop performance. Explicit initial values
+preserve the existing success guards and address a Windows C4701 compiler warning.
+
+The previous transform dispatch also intercepted Ctrl+M before the visible
+workspace could handle it. Actual native focus, maximization and restoration
+passed at 100% and 200% UI scale after the shortcut priority repair. Plain M,
+an already active modal transform, Escape restoration and captured-camera
+input remained intact in independent negative controls. The packaged
+typography lane checks the exact header expansion and restoration without
+an additional renderer launch.
+
+
+### Screen brush bounds and keyboard-safe dirty-scene decisions
+
+Screen-space sculpt, projection-paint and queued skin-weight routing now
+use the same camera near-to-far segment as selection rather than an
+effectively unbounded ray.
+A real orthographic viewport stroke previously produced an identical preview
+on in-frustum and far-clipped source geometry. The clipped stroke now leaves
+both source and displayed geometry unchanged, while the in-frustum stroke produces
+an editable preview and retains the source until Apply. Native actual
+Cancel, repeated stroke, Apply, Undo and Redo retained exact expected
+positions and topology; a saved native authoring generation was reloaded
+and published through real scene Save, then reopened in a fresh application
+with the edited positions and material topology intact. Native controls
+cover both perspective and orthographic clipping and preserve existing
+brush history and raw programmatic-ray contracts. A real two-bone native
+fixture also reproduced a clipped queued sample altering weights; near and
+far clipped samples now preserve weights, while a visible sample produces
+a normalized blend and undo restores the previous binding.
+
+The dirty-scene Save/Discard/Cancel dialog formerly required a pointer for
+all three actions apart from Escape. Its opt-in navigation buttons now use
+the existing UI action/focus path. Enter without a focused option remains
+inert. Actual native scene editing and keyboard Cancel retained the dirty
+mesh and source files; keyboard Discard reloaded the original topology;
+keyboard Save published a new generation; real in-process reload and an
+independent fresh process both restored the edit while preserving original
+HAMS bytes. Actual 100% and 200% UI scale flows passed and the visible focus
+border was measured in native capture. The existing packaged authoring
+test checks keyboard Cancel and Discard. Broader keyboard-only and physical
+assistive technology acceptance remain open.
+
+
+A representative real two-face Retriangulate workflow passed additive viewport
+selection, preview, Cancel, repeated preview, Apply, Undo, Redo, scene Save
+and fresh reopening. A separate native read of original and saved HAMS
+confirmed all six vertex identities/positions, all four face identities and
+material/smoothing records, and the two neighboring faces' ordered vertices,
+edges and corner UVs remained intact; only the selected diagonal changed.
+This is selected-region acceptance on the tested fixture, not generalized
+automatic retopology completion.
+
+
+### Scene Objects keyboard selection and focus
+
+The active Scene Objects panel now enrolls its real rows and page controls
+in the shared UI navigation inventory. The prior 256-item navigation limit
+is replaced by checked demand growth under the existing UI draw-resource
+ceiling. The actual 49-object native scene exercised Tab, Down, Enter,
+Next and Previous pages, nested-object selection, focus departure and
+pointer selection. Page changes preserve the selected object, an unfocused
+Enter cannot activate a stale row, and modal actions do not activate the
+old hierarchy focus. Original authored project and mesh bytes remained
+unchanged. A separate native 200% scale run selected the first reachable
+row and measured its focus border; the full 100% flow exercised nested
+selection and paging. The packaged authoring gate now requires canonical
+keyboard selection for the Ground row. Tree expansion/collapse, broader
+keyboard-only authoring and platform assistive-technology acceptance are
+still open.
+
+
+### Implicit native rendering and projection control visibility
+
+An enabled native authoring mesh or primitive with no explicit material path
+or override could open without a shader, leaving valid geometry absent from
+the rendered scene. The native authoring coordinator now materializes the
+same basic shader used by the default native material. Unmodified implicit
+material state stays implicit and clean when saved; a real color change
+becomes an explicit override without changing neighboring objects. Native
+regressions cover both source kinds, actual opaque occlusion, isolated Play,
+clean-state checks and document save. Actual rendered viewport captures
+confirmed the default opaque blocker rejects a projected paint stroke, a
+visible sculpt stroke changes the displayed geometry, and the selected-region
+Retriangulate preview survives real Apply/Undo/Redo/Save and fresh reopen.
+The earlier clipping-only fixture did not establish rendered visibility until
+this shader correction was independently exercised.
+
+The view compass originally emitted its projection label and button before
+the nearly opaque shared information backing, obscuring the interactive
+Persp/Ortho control. The backing is now emitted first, preserving the existing
+interaction and camera paths. The native ordered-quad regression covers idle,
+hover and hidden information states. A matched 200% actual viewport capture
+showed the previously dim label region become legible: 166 bright pixels
+versus zero before the repair, without asserting generalized contrast
+conformance.
+
+
+### Responsive hierarchy paging and native paint ownership
+
+Actual 1280x720 at 200% UI scale exposed overlapping Previous/Next hit targets
+and a page counter outside the Scene Objects panel. The shared measured pager
+now reserves space for a single-row counter where it fits and stacks the
+counter above nonoverlapping full-size buttons in a narrow panel. Tests
+cover logical widths 90 through 500 and counts through INT_MAX. Actual
+keyboard and pointer Next/Previous at 100% and 200% preserve the selected
+object and authored bytes; the existing packaged telemetry parser now rejects
+overlapping hit rectangles.
+
+Fresh reopen of a scene with applied and independently edited working paint
+layers restored the effective manager-owned texture but lost the editor's
+native material owner binding. Reselecting now reuses only the existing
+valid manager-owned identity, without promotion or allocation of a second
+material. An unrelated default-material neighbor remains unowned. Actual
+projected/layered paint and UV apply/cancel/history, Save, fresh reopen,
+selection switching, and Apply of the working layer directly after reopen
+retained source and working state, changed only the intended applied texture,
+and preserved the original HAMS and native metadata generation. A second
+fresh process recovered the new applied texture and existing material identity.
+
+The custom asset-root primitive fixture now separately verifies a missing
+required shader rejects scene construction without publishing a live scene or
+changing the persisted manifest/scene. The same supplied distribution shader
+is staged into the fixture's explicitly configured root and real primitive
+reopen then verifies the shader, original identities, dimensions and implicit
+material state. It never searches an untrusted working directory at runtime.
+
+
+### Object Details reorder identity and measured controls
+
+The native Authoring group is contextually pinned first, but the previous
+Up/Down actions passed displayed indexes directly to persisted canonical
+order. Actual keyboard and pointer interaction on a selected native object
+confirmed a hidden unrelated order mutation. Visible group movement now
+resolves both canonical identities, rejects movement across the pinned group,
+and leaves its persisted slot unchanged. The pinned group is identified in
+the UI; reachable group actions use measured full-size Up/Down labels and
+stack when needed rather than drawing blank clipped buttons. The Scene Name
+Rename action also uses its full measured label in both layout paths.
+Native layout and UI tests cover valid and rejected movements, compact
+headers, and unchanged canonical order. Real pointer movement at 100% and
+200% updated the intended two groups only. A fresh process rendered the saved
+ordering, and keyboard focus plus Enter restored the exact previous canonical
+order; authored source files were unchanged. This is progressive workflow
+modernization, not completion of the visual redesign or every Inspector
+keyboard path.
+
+
+### Integrated gameplay acceptance priorities
+
+The native rendered store fixture is a regression scene, not a finished
+commercial game. Completion of a realistic shop chapter requires these
+connected, independently checked boundaries:
+
+1. Author, inspect and reopen a coherent editable scene with actual store
+   geometry, materials, collision and object provenance; preserve the
+   intended final visual fidelity, not only a demonstration frame.
+2. Bind explicitly authorized player input and camera to an authored
+   character controller; prove walking/turning, wall/counter collision,
+   reachability and jump/grounding as applicable in the actual player.
+   The original standalone player used a fly camera while the existing
+   global input bridge drove all available controllers. The opt-in project
+   binding now selects one authored root controller and anchors the eye to
+   its live physics transform; the legacy unbound mode is preserved. Native
+   saved-player callback tests verify physics and player ownership. A saved
+   standalone process has now verified rendered startup, camera-relative
+   walking, yaw, wall collision, checkout interaction and clean exit.
+   Physical input and full intended-scene visual acceptance remain open.
+3. Prove proximity and focused interaction, inspection, collision-independent
+   trigger activation, noninteractive obstruction, and intentionally hidden
+   interaction proxies where supported. Do not substitute generic pointer
+   selection tests for gameplay interaction.
+4. Add native reusable dialogue/choice presentation and lifecycle on top of
+   existing input, Audio and typed script-state authorities, preserving
+   deterministic consequences and developer-chosen visibility. A dialogue
+   audio bus or generic event signal is not a dialogue system.
+5. Prove checkout/state changes and an explicit runtime scene transition,
+   recoverable checkpoint and reentry without altering authoring originals.
+   Runtime transition orchestration and automatic campaign persistence remain
+   open; existing explicit script-state persistence is not equivalent.
+6. Reuse the same authoring and runtime interfaces for a packaged chapter,
+   including actual player input, distinct game-facing UI, records, recovery
+   and accessibility verification. Gate final game acceptance on an actual
+   coherent authored scene and gameplay, never on passing unit tests alone.
+
+These priorities advance alongside measured editor presentation improvements.
+The design direction is incremental modern UI/UX in the affected
+workflow, not replacement of working systems or diversion from gameplay.
+
+
+### Measured Object Details project command grid
+
+The existing scene commands now have a shared measured label inventory and
+responsive rows. The former nominal-width Duplicate control clipped its
+label at 200% UI scale. The final short row expands the actual text and
+padding requirement while retaining the other six commands and the existing
+content-height reservation. Native layout coverage checks individual label
+clearance, canonical command order, nonoverlap and refusal of unsupported
+narrow geometry. Actual 100% and 200% viewport interaction opened and canceled
+Duplicate, Move, Open and Save As; deliberate unsaved native edits exercised
+New and Reload dirty-state decisions, unarmed Enter refusal, keyboard Cancel
+and successful Discard restoring original topology. The authored document and
+mesh bytes remained unchanged in these flows. A separate deliberate scratch
+edit at 200% then exercised the actual Save pointer action, published the new
+native topology while retaining previous HAMS generations byte-exact, and
+restored the new topology through actual Reload. Save and path authority are
+the existing actions rather than duplicate implementations.
+
+
+### Gameplay interaction through invisible logic volumes
+
+The shared nearest-bounds query formerly allowed a renderer-disabled,
+noninteractive trigger to intercept a player's F ray before a real
+interactive counter. The gameplay interaction filter now excludes only
+noninteractive renderer-disabled logic/trigger entities; rendered blockers
+still obstruct and deliberately interactive invisible proxies remain valid.
+The ordinary editor picker and the physics trigger authority are unchanged.
+A strict native query regression reproduced the original failure. The native
+Play regression saved and reopened a real Scene Document with active physics
+trigger, dispatched the actual Lua interaction through the trigger to the
+counter, verified rendered blocking and deliberately interactive invisible
+proxy behavior, and restored the authored state when Play ended. This is
+an engine behavior gate, not proof of the entire shop chapter or dialogue
+system.
+
+
+### Explicit native player binding
+
+The optional project manifest player mode binds one validated startup-scene
+root Character Controller by document ID and a finite world-Y eye offset.
+Legacy unbound projects remain free-fly. Native tests verify invalid or
+ambiguous configuration, wrong actor identity, source state preservation,
+camera-relative and pitch-independent movement, the selected controller's
+live eye, and a second controller that advances physics without receiving
+player movement. A saved native player callback fixture used actual engine
+input records for W/yaw/F, a wall collision, an independent Lua interaction
+with actor self-exclusion, and preserved project, scene and script bytes
+through Stop. Independent actual production CLI `--check-project` and
+`--play-project` on the combined native application rendered three draw calls
+with zero budget drops, consumed twenty owned input records, demonstrated
+camera-relative walking and yaw before the actor settled at a real wall,
+then dispatched F to the exact authored checkout target and exited through
+Escape with status zero. Native source document, manifest and Lua file hashes
+and file inventory remained exactly unchanged. The standalone process uses
+controlled native input records; physical mouse/window and intended full
+scene visual acceptance are separate.
+
+### Responsive viewport compass and input priority
+
+The complete navigation overlay (including ring, labels, information strip
+and marker hit geometry) now fits the allocated viewport instead of
+extending beyond the scene. Projected axis anchors retain their true
+orientation; overlapping marker badges are separated with leader lines so
+opposite axis choices remain reachable. Existing scale and visibility
+preferences are respected. Native regressions cover six orientations, both
+sides, selectable scales, pointer geometry and projection/axis transitions.
+Actual 100% and 200% captures exposed a second defect: the main dispatch
+selected underlying geometry when clicking the compass. The pre-dispatch
+pointer gate now uses the same visible compass layout and hit geometry as
+drawing. Actual paired native 100% and 200% runs verified projection toggle,
+opposing axis snapping, globe drag, no accidental object selection, and
+successful deliberate selection outside the overlay, with all 49 authored
+objects and project/mesh bytes preserved. This does not establish full
+physical DPI or assistive technology conformance.
+
+A separate measured information-strip refinement retained the compact globe
+while enforcing readable control bounds and an independent multiline position
+readout. The exact combined native 200% capture measured the projection
+label at 60 by 20 physical pixels, versus 26 by 9 before the refinement;
+median sampled glyph/background contrast was 11.57:1, with 8.36:1 while
+hovered. Actual Persp/Ortho and orientation-to-position interactions produced
+three nonoverlapping position lines and never selected the underlying object.
+All 49 authored scene objects, original document/mesh/metadata bytes and
+allocation shutdown remained intact. These are scoped sampled visual and
+interaction results, not generalized accessibility certification.
+
+
+### Detailed native checkout asset witness
+
+A copied native store regression scene was extended from 49 to 67 objects.
+Existing Register and Till sources were extended through native bevel and
+normal extrusion; editable drawer, pull, lock, stand, inset display, keypad,
+keys, scanner surround and readout geometry were authored as native meshes.
+Two independently inspected 1280x720 native rendered views showed the
+recognizable checkout assembly with editable materials and readable display.
+Actual viewport selection identified the drawer component. A separate real
+keycap face extrusion, Save and fresh process reopen changed only that
+component's mesh generation (384 to 392 vertices, 312 to 320 faces) while
+all 67 canonical identities, names and parents, the other 66 mesh source
+paths, and all prior HAMS generations remained unchanged. This is an
+editable hard-surface prototype and integration witness, not a photorealistic
+or functional commercial register or a finished private game scene.
+
+
+### Native dialogue runtime foundation
+
+The shared headless runtime now provides an independent `henka_dialogue`
+state machine over a copied, caller-authored UTF-8 graph with stable graph,
+node and choice IDs. It validates duplicate/dangling identities, entry
+reachability and possible explicit completion (cycles with exits are valid),
+retains authored choice order, and emits deterministic value events for
+start, choose, end and cancel. Instance revisions reject stale input even
+after reentry; transitions allocate no new memory and do not mutate game
+script/campaign state. The initialized output slot contract preserves an
+existing live graph on a rejected replacement. The native regression suite
+covers invalid graphs, ownership, allocation fault boundaries, stale actions
+and a 4,096-node graph. See [dialogue runtime](dialogue-runtime.md) for the
+adapter contract. A native authored dialogue asset, game-facing widgets,
+input focus, audio and persistent game consequences remain separate gates;
+there is no finished game conversation claim.
+
+
+### Native checkout lighting and material study
+
+A separate copied checkout witness retained all 67 object identities,
+world transforms and mesh topologies and all 69 existing HAMS files. The
+original scene had outdoor directional and ambient lighting despite being
+inside a closed store. Native Scene Document lighting and material changes
+added plausible store illumination, distinct plastic/metal/glass reflectance,
+local shadows and emissive display/scanner details. Five actual 1280x720
+same-camera native renders were compared; the focused checkout-light variant
+made the most meaningful visual improvement without replacing geometry.
+Native document save/reopen and exact prior asset preservation were checked.
+The original 512-pixel local spotlight shadow sampling produced visible
+stair-step aliasing on small nearby details. A subsequent phase-continuous
+comparison filter on the same shadow map reduces discontinuities without
+allocating a higher-resolution resource or changing shader ABI. Broader
+all-light shadow quality and physical-GPU performance remain open.
+This remains a stylized editable model, not final photorealism.
+
+
+### Continuous local spotlight shadow comparison
+
+The previous fixed nearest 3x3 depth-comparison sampling changed tap
+coverage abruptly at fractional texel boundaries. The revised weighted
+4x4 comparison kernel interpolates comparison results, not raw depth,
+and is equivalent to the original 3x3 kernel at texel centers. It retains
+one existing shared 512x512 D24 local map, existing world-space bias and
+border behavior, with no additional shadow resource or shader interface.
+An independent native OpenGL 315-sample framebuffer oracle reproduced the
+old fractional-edge mismatch and passed the new comparison (maximum
+normalized 8-bit quantization error 0.001961). Same-camera actual checkout
+receiver crops showed approximately 83% reduction in sampled luminance
+second-difference step discontinuities, with comparable average luminance
+and dark shadow coverage. Alternating loaded cloud software-render samples
+observed the same frame count with 1.7–3.1% CPU-time differences; physical
+GPU cost is unverified. This is a scoped spotlight quality improvement,
+not a claim of complete all-light renderer conformance.
+
+### Viewport sculpt after component scaling
+
+PR 241 at 80e3b989576390646fe61f3840b87aa445873966, tree
+270e457db897899c3e310d1ff4d44a839da0f669, includes the scene registry,
+authored collider policy and player travel changes. Windows run 52233029152
+passed sanitizer, Release, all 225 Debug cases and packaged project playback.
+Visible selected face retopology and refinement passed before the sculpt
+press failed at frame 9864. The source and preview digests remained equal.
+
+The component hotkey path keeps Scale selected. The viewport brush armed
+without activating Select, so the existing input gate refused the press.
+An isolated panel test reproduced that transition. After routing through
+the tool setter, the panel test passed from Move, Rotate, Scale and Select.
+The harness simulated UI events and the tool setter. Strict GCC syntax
+passed with declaration shims for SDL in the test translation unit.
+The Windows interaction test now requires Select at arm time as well as
+the original preview, movement, stationary, release and history checks.
+
+The four editor captures in artifact 18025058649 show an exterior, an aisle,
+a checkout and a selected planter during editing. The layout reads as a
+store blockout. Sparse merchandise, plain surfaces and a missing forecourt
+service area remain visible. These images do not establish realism or
+acceptance of a private game. Recheck visible sculpt and subsequent gates
+on the revised source before integration.
+
+### Bay Supply forecourt and stock verification
+
+Parent a16789785b635de689c5f2635226600fb71cf381, tree
+fd105ee0f85d0e720b6092d11ea0a01c15284d6d. Hosted run 52289600574
+tests that parent and cannot certify the expanded scene.
+
+The public fixture adds two dispenser assemblies, swept hoses with shared
+rings and per-corner UV seams, protective posts and shelf stock. The
+forecourt camera has its own editor capture test. Only authored root
+slabs receive static boxes. The display components remain visual owners.
+
+Cloud GCC with ASan and UBSan passed the transaction suite, including
+75 objects in each of four saved views, 99 owners sharing 75 mesh files
+in the capacity case, and allocation fault counts of 41, 292, 308, 192,
+230 and 225. An isolated bounds query on the reopened project identified
+primer, counter and both dispensers nearby and rejected each from afar.
+That probe bypasses graphical mesh refinement. Hosted editor capture,
+mesh picking, Play isolation, packaged behavior and visual quality remain
+open for these changes. This scene is still a modeling fixture.
+
+### Shallow and distant scene rays
+
+On a9ad229555396336f6c89d4ada6c50878f28741f, tree
+d60016e456356734880a8cbc9ee220f01b8126d2, both signs of a 0.000005
+lateral direction missed a panel 2.5 units ahead. A direct ray from
+2,000,000 units also missed. All three failed at the public picker.
+The scene and renderer now use one slab interval with an explicit
+endpoint. The unbounded picker uses the representable float distance
+range. Gameplay reach and camera clipping remain separate.
+
+Cloud GCC ASan and UBSan passed all three focused cases in normal and
+headless scene builds, including availability and negative controls.
+The normal build also passed exact endpoint and adjacent shorter segment
+checks. Four shop bounds probes still pass. The broader local scene
+suite stopped at managed prefab shader setup because the isolated engine
+adapter has no asset manager. Full graphics and Windows tests remain open.
+
+### Dense ordered stroke evaluation
+
+Parent fc2bbfa8d5193dd9cb10995f4ac3397abeaf4331, tree
+e4d252f23d0914385e36782939cd401c2de6c0e9. An explicit 16 dab stroke
+failed after regional retopology of 49,152 faces. A 64 dab path on
+12,288 faces also returned a limit before validating its invalid final
+radius. Offline transactions now validate the supplied array and retain
+one private candidate independent of path length. The interactive frame
+budget still applies. Dense interactive scheduling remains open.
+
+Strict GCC ASan and UBSan sculpt and modifier suites passed, including
+exact position parity against eight shorter strokes for all 6,146
+vertices. LeakSanitizer could not run under the cloud tracer. A separate
+optimized 49,152 face run measured 407.099 ms CPU for 4,096 flips and
+288.268 ms for 16 dabs affecting 2,465 vertices. These are single CPU
+observations, not viewport latency. Windows and rendered acceptance
+remain open.
+
+### Sculpt release after a short move
+
+On b11a729eec7b99821477c68435605d7750f1f47a, tree
+a3acb47d730ac76f6c9c533720b5ac9f2b869084, a short move followed by
+a stationary frame and release lost the final dab. The isolated update
+handler with a controlled surface sample at x=11 recorded one sample
+and zero endpoint applications. It now applies that endpoint once without
+another surface query. Returning to the previous center clears it. Failed
+segments restore the prior pending hit and cancellation clears it.
+
+The selection suite passed with ASan and UBSan including 256 frame
+transitions. Strict GCC syntax passed with platform declarations supplied
+by the cloud harness. The isolated handler used simulated preview calls.
+A real editor release and resulting mesh still require Windows validation.
+
+### Projected paint and sculpt ownership
+
+Parent 510c45b20c590dc47853dcbdedabe20f61059901, tree
+c273131e0d8a8ec717d549e17329dc679561f388. The isolated paint control
+failed four checks. Move, Rotate and Scale remained selected when
+projection armed, and an armed sculpt brush could compete for the next
+press. Both panels now use a shared Select transition and reject competing
+gestures. Switching tools clears pending projection in the input loop.
+
+The instrumented controls now pass all five projection cases and all
+four sculpt transitions. Strict GCC syntax passed. The Windows modeling
+gate now checks actual press and release, delayed paint publication,
+geometry isolation, capture and undo/redo. Its result remains open.
+
+### Public storefront glazing
+
+Parent 1fe91d01975ee4521f27538a513892e6bf87fda1, tree
+e59c13478524ccaa80ff1eaeb16aa928ffe2350e. The earlier store captures
+in Windows run 52289600574, artifact 18047438719, show solid front
+walls on both sides of the entrance. The fixture now has two openings
+with independent glazing, piers, sills, transoms and mullions. Visible
+trim has no implicit physics. Each pane has a saved static box.
+
+The GCC ASan and UBSan transaction suite passed all four 91 object views
+and the 115 owner case with 91 mesh files. A separate cloud probe loaded
+the saved materials and HAMS bounds, used the saved box helper with the
+owner lookup and binding isolated, and checked real physics rays. Both
+panes were hit at 0.9875 metres, the entrance was clear and all four
+interaction range probes still passed. Graphical blending, editor binding,
+movement, Play and packaging require the updated Windows candidate.
+
+### Paint target continuity
+
+Parent 5a8d1a8facd044e7e3ac756ff6be7bb02e353203, tree
+73e58ec5c1c5a8bf1503dd7311904a1202481036. A controlled projection probe
+accepted two stale commits. A different live owner had the same entity
+number and geometry revision. A deleted layer was replaced with a blank
+layer at the same index. Pixel comparison alone missed both changes.
+
+Canvas and projection gestures now check the transient paint binding,
+layer index and edit revision. Successful changes and history traversal
+advance that revision. No address is written to the saved project.
+The isolated probe rejected both stale commits and a history round trip,
+and accepted ordinary publication. The ASan and UBSan selection suite
+and strict syntax checks passed. Hosted replacement layer execution
+and visual acceptance remain open. The address check distinguishes
+concurrent owners. Reload still relies on cancelling gesture state.
+
+### Native scene reload ownership
+
+Parent a3cb711ad77557b7357cefe7a5e104d34ca803fd, tree
+18059b093ef0909f0cde4bc59b7f4f1970aaa03a. In an isolated check of
+the editor reload preconditions, an idle paint preference blocked
+reload. Armed or active projection, armed or active sculpt and active
+or closing skin input could each pass the same check with painting off.
+The editor now checks those operations directly. All 14 gate combinations
+passed after seven failures before the repair. GCC syntax checks passed.
+The probe controlled the asset controller and path lookup. Full reload
+with replacement owners and interactive cancellation remains open.
+
+### Hosted evidence and constrained gizmo movement
+
+Windows run 52289600574 passed on a16789785b635de689c5f2635226600fb71cf381.
+The temporary merge dc6c50c1dc884ea02f132fae50c1736829ed96d5 had no
+file differences. Debug passed 225 tests in 542.45 seconds and Release
+passed 225 in 724.46 seconds. Sanitizers, packaged tests and visible
+modeling passed. The sculpt release reported one processed dab and live
+preview. This establishes the press and preview repair. It does not
+verify the later deferred endpoint change.
+
+Run 52341262890 targets b534f4a480ad939293437ee220df8b09a06e7602,
+tree 98bcc4c62ef778f830abbd983385d002185dfa03. On that tree a cloud
+CPU buffer adapter initially leaked composite parts because it omitted
+the renderer backend alias. After fixing the adapter, 12 isolated
+ASan and UBSan object checks passed with zero tracked allocations
+remaining, including the layer replacement case, mirrored occlusion
+and component gizmo history. The 1,024 face selection behind 2,048
+blocker triangles took 373.589 ms under instrumentation. The adapter
+does not exercise an OpenGL context.
+
+Three constrained movement probes failed on that parent. Orthogonal
+travel snapped an off-grid position, raised a mirrored scale to the
+minimum and changed uniform size by snapping a unit multiplier.
+The repair preserves the starting transform at zero constrained movement.
+Shared numeric snapping also rejects an unrepresentable result without
+writing infinity. A decimal tie regression caught during review preserves
+the existing 0.25 to 0.3 behavior on a 0.1 grid. Strict focused checks
+and the full gizmo test function passed with GCC ASan and UBSan in the
+cloud harness. Windows and visible input remain open for this change.
+
+### Paused rig cancellation
+
+Parent d3a27a943473b6a89fcaa3af42a5bc303fdb14f7, tree
+c091c3c1eb6fe92952a0f140ab7240eeff188028. Moving a joint and restoring
+the original pose through the previous manual preview path discarded
+the paused clip cursor at tick 500. The editor now retains playback state
+during provisional joint updates. Cancellation or returning to the start
+restores the baseline. Acceptance leaves a manual pose. Clip mutation and
+resume are blocked during the gesture. If pose restoration fails, the
+last valid pose remains manual and the failure is reported.
+
+Cloud ASan and UBSan passed the owned clip, playback and skin preview
+tests with zero tracked allocations left. Checks include the paused cursor,
+pose restoration, rejected clip deletion, allocation failure on first
+motion and committing a manual pose. The test adapter uses CPU mesh
+buffers. Windows joint pointer input and graphical playback remain open.
+
+### Recover quads on selected faces
+
+The regional evaluator and editor previously rejected Recover Quads.
+The existing recovery pass now filters candidate pairs before ranking.
+Both live face IDs must be selected. Whole mesh recovery and saved
+recipes retain their original scope. No automatic conversion occurs.
+
+GCC with ASan and UBSan passed modifier, sculpt and quad recovery tests
+(including 25 rollback boundaries) and the CPU mesh adapter's object
+workflow with zero tracked allocations remaining. Cases cover a partial
+selection across two trapezoids, invalid IDs, triangle storage limits,
+preview cancellation, apply, undo and redo. The visible editor script
+now checks the sheared cube preview and cancellation. Windows execution
+and visual review of that capture remain open. This operation recovers
+compatible pairs only. General surface reconstruction remains open.
+
+### Store framing and Play inspection
+
+For b534f4a480ad939293437ee220df8b09a06e7602, Windows run 52341262890
+passed Release (226 tests in 697.52 seconds), sanitizer runtime and
+packaged project playback. The five captures in artifact 18069114684
+show the entrance, forecourt, checkout, aisle and aisle edit. The scene
+is still a blockout. The moved planter was at the left edge in the
+editor and its center projected outside a 512 by 720 viewport (x -0.085).
+
+The aisle now aims at the reopened planter. A first adjustment still
+picked the rack spine. The corrected saved ray picked the planter at
+3.865 m in the CPU bounds probe. Its center projects to (0.500, 0.500)
+at 512 by 720 and 1280 by 720. Five near and far interaction probes
+passed including the new clay planter inspection. Native transaction
+tests passed under ASan and UBSan including 41 fault boundaries and
+115 owners. Full Play coordinator testing and replacement Windows
+captures for this change remain open.
+
+### Projected stroke transform ownership
+
+The editor checked the target transform between frames, but the direct
+projection API accepted a second sample after the object moved 0.125 m.
+Mesh and paint revisions were unchanged. The stroke now owns the world
+transform used by both the editor and the API. Changed transforms reject
+sampling and release without modifying pixels or advancing paint history.
+
+The failing sample regression passed after repair. Strict GCC syntax and
+12 object tests with ASan and UBSan on CPU buffers passed with zero live
+tracked allocations. The instrumented 1024 face occlusion case took
+284.948 ms. Windows run 52341262890 passed visible modeling on the earlier
+b534f4a4 candidate. It does not cover the new stroke guard.
+
+### Direct paint palette and layer clearing
+
+The optional palette exposes the existing 16 ink values by name and
+marks the active one. The original cycling control remains available.
+Clear Layer uses the normal reversible pixel commit. It leaves other
+layers in place, skips hidden layers and records no edit for empty tiles.
+
+GCC strict syntax and the modeling selection suite passed with ASan
+and UBSan. A control harness exercised all 16 choices, capture release,
+clear, undo and hidden protection. The suite also checked allocation
+failure, no change on a second clear and paint serialization. Actual
+pointer input, DPI layout and Windows palette capture remain open.
+The Windows workflow now requests separate modeling image retention
+for visual review and requires the existing forecourt capture.
+
+### Native lighting recovery and reference evidence
+
+The integrated candidate under review is 52b68834319a03ab8fff749a7af26047f235c51e,
+tree 18629dbd717c7256ea2d9ea421b9eb7bf7dd75ea. Windows run 52399846705
+tested a merge with identical contents. Debug passed 226 tests in
+1005.21 seconds, Release passed 226 in 908.20 seconds and sanitizers
+passed 155 in 204.39 seconds. All 42 modeling PNG hashes in artifact
+18096637295 matched the log. The five store frames show a blockout.
+
+The production IBL reference path still used a window capture. Branch
+commit 5b94d5dde012563bd2ac2bf5bb50efe76e38b4f2 now requests the existing
+native framebuffer and checks two views. A smooth synthetic trough had
+a center to shoulder ratio of 0.674 but local contrast of only 5.13.
+The compact dark injection raised local contrast to 54.13. The Windows
+detector tests and both real renders need independent verification.
+The earlier CI pass does not cover these changes.
+
+### Native reference verification
+
+Run 52412405909 failed because the checker used desktop positions on
+borderless frames. Run 52413505437 passed the controls and both native
+views at 2d1ec13c3f921ff6eaacf005bbcdcf4afd89113b, tree
+eb64f121f27432f58a024700c653df569e9e5f86. Artifact 18100216013 contains
+the same PNG bytes as the failed run. Camera projection corrected the
+sample positions without changing thresholds. Both images resolved
+nine subjects and eight adjacent steps with zero localized defects.
+
+| View | Ladder range | PNG SHA256 |
+| --- | ---: | --- |
+| Wide | 42.80 | 3728911b524012c5949f2a04b5fcf415a0d57f009c2f2c4e04554dd728bf5f10 |
+| Close | 32.71 | c37de2bcc3516cd830155e25cf1d1d33be3591f64fb9f6ddf68f31213fe6b8a6 |
+
+These are Windows software OpenGL references. Hardware acceptance,
+scene realism and integrated branch validation remain separate.
+
+### Reconciled authored route, physical door and rig light work
+
+The previously reviewed local route and physical-scene work was recovered
+on top of the consolidated native modeling candidate. Nine archived source
+patches reapplied cleanly; the tenth (rig spotlights) conflicted only in the
+player call-site context after door-State configuration. Both functions are
+retained, in order, before restoring the destination checkpoint. Thirty of
+34 reviewed v53 postimage blobs are byte-identical; the remaining four
+preserve current scene selection revisions, current test registrations and
+current validation history. The v32 oriented-box and v33 hinged-door
+serialization extensions, orbital sweep, door-State rehydration, actual
+camera route, visual rig and attached authored spotlights have their prior
+strict native tests restored; the old formats are preserved when features
+are not used. No project-specific scene or asset is included in this work.
+
+The recovered Linux headless build passed all 112 registered tests, and
+focused real OpenGL tests for route travel, rig/spotlight rendering, player,
+scene document, play session and project routes passed. Documentation
+truth and repository hygiene passed. The local graphical build uses SDL
+Offscreen and Mesa software OpenGL with KTX2 disabled for this validation
+scope only. Exact full integrated platform and desktop acceptance remain
+required; these results do not establish physical vehicle simulation or
+production-game completion.

@@ -42,6 +42,9 @@ add_executable(henka_sandbox3d
     scene_name_editor.c
     scene_path_editor.c
     project_scene_catalog.c
+    project_progress.c
+    project_routes.c
+    project_route_travel.c
     mcp_server.c
     audio_runtime.c
     script_editor_model.c
@@ -54,6 +57,7 @@ add_executable(henka_sandbox3d
 # supplies the platform entry point while keeping CLI/pipe-based automation.
 if(WIN32)
     set_target_properties(henka_sandbox3d PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_libraries(henka_sandbox3d PRIVATE shell32)
 endif()
 
 target_link_libraries(henka_sandbox3d
@@ -79,6 +83,11 @@ if(HENKA_ENABLE_KTX2_TRANSCODER)
 endif()
 
 henka_enable_project_warnings(henka_sandbox3d)
+# Declare runtime sidecars through the target graph, not arbitrary files
+# beside the executable. A static-only dependency build emits an empty list.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/henka-sandbox-runtime-dlls-$<CONFIG>.txt"
+    CONTENT "$<JOIN:$<TARGET_RUNTIME_DLLS:henka_sandbox3d>,\n>")
+
 
 # Showcase source assets do not vary by configuration. Keep one generated
 # output set for the whole multi-config build tree, then copy it into the

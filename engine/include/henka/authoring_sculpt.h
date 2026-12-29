@@ -6,7 +6,7 @@
 /* Legacy batch size for source compatibility. Admission depends on live topology. */
 #define HENKA_AUTHORING_SCULPT_MAX_DABS 64U
 
-/* Number of dabs admitted by the synchronous work budget. Zero for no surface. */
+/* Viewport work allowance per frame. This does not limit offline strokes. */
 size_t henka_authoring_mesh_sculpt_capacity(const henka_authoring_mesh* mesh);
 
 typedef enum henka_authoring_sculpt_mode
@@ -47,7 +47,9 @@ typedef struct henka_authoring_sculpt_report
     size_t applied_dabs;
 } henka_authoring_sculpt_report;
 
-/* Evaluate a bounded ordered stroke on a triangular authoring surface.
+/* Evaluate an ordered stroke on a triangular authoring surface. The caller
+ * supplies dab_count valid entries. Work scales with path length and topology.
+ * Interactive callers should schedule input with the frame allowance.
  * Each dab uses a simultaneous immutable-position snapshot and a compact
  * radial falloff. Hard/seamed/boundary edges may be protected. All dabs
  * succeed together or the source is unchanged. Triangle collapse and

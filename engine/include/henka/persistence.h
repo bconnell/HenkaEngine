@@ -47,6 +47,9 @@ void henka_settings_destroy(henka_settings* settings);
 
 /* Loads are transactional. Saves replace the destination only after success. */
 henka_result henka_settings_load_file(henka_settings* settings, const char* path);
+/* Same syntax and transactional parser, but duplicate keys (including
+ * whitespace-normalized aliases) are rejected rather than overwritten. */
+henka_result henka_settings_load_file_unique(henka_settings* settings,const char* path);
 henka_result henka_settings_save_file(const henka_settings* settings, const char* path);
 /* Immutable settings generation; never replace an existing destination. */
 henka_result henka_settings_save_file_new(const henka_settings* settings,const char* path);

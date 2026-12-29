@@ -987,6 +987,25 @@ try {
         $null -eq $outOfOrderRelease -or $outOfOrderRelease.Consumed) {
         throw 'The click-consumption check accepted an unconsumed or non-monotonic release.'
     }
+    $modelPattern = '(?m)^MODEL_FRAME (\d+) 2097171 2 [01] 26\r?$'
+    $modelInput = 'HENKA_AUTOMATION_DIAGNOSTIC input record=83 type=button-down button=left release_consumed=0'
+    $freshModel = "MODEL_FRAME 100 2097171 2 0 26`n$modelInput`nMODEL_FRAME 101 2097171 2 1 26"
+    $modelArgs = @{Record=83;Type='button-down';Button='left';ReleaseConsumed='0';AfterFrame=100;ModelFramePattern=$modelPattern}
+    $modelReceipt = Get-HenkaModelInputFrameReceipt -Log $freshModel @modelArgs
+    if ($null -eq $modelReceipt -or $modelReceipt.Frame -ne 101 -or $modelReceipt.Record -ne 83) {
+        throw 'Model input receipt lost the first completed frame following its consumed input.'
+    }
+    foreach ($invalidModel in @(
+        "MODEL_FRAME 101 2097171 2 1 26`n$modelInput",
+        "$modelInput`nMODEL_FRAME 100 2097171 2 1 26",
+        ($freshModel -replace 'record=83','record=82'),
+        ($freshModel -replace 'type=button-down','type=button-up'),
+        "$modelInput`nHENKA_AUTOMATION_DIAGNOSTIC input record=84 type=move button=none release_consumed=0`nMODEL_FRAME 101 2097171 2 1 26"
+    )) {
+        if ($null -ne (Get-HenkaModelInputFrameReceipt -Log $invalidModel @modelArgs)) {
+            throw 'Model input receipt accepted a stale, wrong, unfinished, or interleaved event.'
+        }
+    }
     $clickLogPath = Join-Path $testDirectory 'click-consumption.log'
     $clickLogLines = @(
         'HENKA_AUTOMATION_DIAGNOSTIC input record=71 type=move button=none release_consumed=0',

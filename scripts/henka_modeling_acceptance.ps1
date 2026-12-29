@@ -6,7 +6,7 @@ $py = [double]$panel.Groups['y'].Value
 $pw = [double]$panel.Groups['width'].Value
 $ph = [double]$panel.Groups['height'].Value
 $ownerId = ''
-$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)\r?$'
+$framePattern = '(?m)^MODEL_FRAME (\d+) (\d+) (\d+) ([01]) (\d+) (\d+) (\d+) ([a-f0-9]+) ([0-9a-f,]+) ([0-9a-f,]+) ([01]) (none|[a-f0-9]+) (\d+) ([01]) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ([a-f0-9]+)\r?$'
 
 # Read only the most recent complete layouts. Grow the window if even one
 # submitted frame spans the initial read buffer. Never truncate the evidence log.
@@ -68,7 +68,7 @@ function Read-ModelFrame([long]$After = -1) {
                     Bones=[int]$m.Groups[13].Value;Bound=[int]$m.Groups[14].Value
                     Slot=[long]$m.Groups[15].Value;Slots=[long]$m.Groups[16].Value;KeyCount=[long]$m.Groups[17].Value
                     Coverage=[int]$m.Groups[18].Value;Layers=[long]$m.Groups[19].Value;Layer=[long]$m.Groups[20].Value
-                    Controls=$controls;Line=$m.Value}
+                    World=$m.Groups[21].Value;Controls=$controls;Line=$m.Value}
             }
         }
         Start-Sleep -Milliseconds 75
@@ -105,6 +105,33 @@ function Invoke-ModelControl([string]$Id) {
     $updated = Read-ModelFrame -After ([long]$ack.Groups[1].Value)
     Write-Host "$Id $($updated.Line)"
     return $updated
+}
+
+function Invoke-ModelGestureInput([string]$Event,[string]$Type,[string]$Button,[string]$Release,[string]$Label) {
+    $before = Read-ModelFrame
+    $record = [long][IO.File]::ReadAllLines($automationInputPath).Length + 1L
+    $cursor = (Get-Item -LiteralPath $stdoutPath).Length
+    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine $Event -SettleMilliseconds 0
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $log = Read-ModelTail $cursor
+        $ack = Get-HenkaModelInputFrameReceipt -Log $log -Record $record -Type $Type -Button $Button `
+            -ReleaseConsumed $Release -AfterFrame $before.Frame -ModelFramePattern $framePattern
+        if ($null -ne $ack) {
+            # The next submitted layout proves the acknowledged frame completed
+            # the synchronous engine/render loop. No later input is queued yet.
+            $frameMatch = [regex]::Match($ack.Line,$framePattern)
+            if ($ownerId -and $frameMatch.Groups[2].Value -ne $ownerId) { throw 'Gesture acknowledgement changed modeling owner.' }
+            $completed = Read-ModelFrame -After $ack.Frame
+            $reasons = [regex]::Matches((Read-ModelTail $cursor),'(?m)^MODEL_SCULPT [^\r\n]+') | ForEach-Object { $_.Value }
+            Write-Host "$Label input=$record acknowledged=$($ack.Line) completed=$($completed.Line) $($reasons -join '; ')"
+            return $completed
+        }
+        Start-Sleep -Milliseconds 75
+    } while ($clock.Elapsed.TotalSeconds -lt 5)
+    $observed = Read-ModelFrame
+    $reasons = [regex]::Matches($log,'(?m)^MODEL_SCULPT [^\r\n]+') | ForEach-Object { $_.Value }
+    throw "No completed $Label receipt for input $record ($Event), after frame $($before.Frame). $($observed.Line) $($reasons -join '; ')"
 }
 
 function Save-ModelFrame([string]$Label) {
@@ -153,6 +180,63 @@ Assert-ModelSource $skewed $prepared.View
 $null = Invoke-ModelControl authoring_priority_mode_face
 $regionFaces = Invoke-ModelControl authoring_select_all_top
 if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection is incomplete.' }
+# Verify the editable source and its scene owner independently.
+function Wait-ComponentTransform([long]$After, [bool]$Preview, [string]$World) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $sample = Read-ModelFrame $After
+        if ($sample.World -ne $World) { throw "Component command moved the entity. $($sample.Line)" }
+        if ([bool]$sample.Preview -eq $Preview) { return $sample }
+        $After = $sample.Frame
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw "Component preview state did not settle. $($sample.Line)"
+}
+foreach ($hotkey in @('R','S')) {
+    $x0 = Format-HenkaAutomationFloat -Value $initialPickX
+    $x1 = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.08)
+    $y0 = Format-HenkaAutomationFloat -Value $initialPickY
+    foreach ($finish in @('Escape','Enter')) {
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $x0 $y0"
+        $before = Read-ModelFrame
+        Assert-ModelSource $before $skewed.Source
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName $hotkey
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName 'Y'
+        Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $x1 $y0"
+        $moving = Wait-ComponentTransform $before.Frame $true $before.World
+        Assert-ModelPreview $moving $before.Source
+        Save-ModelFrame "component-$hotkey-$finish"
+        Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName $finish
+        $done = Wait-ComponentTransform $moving.Frame $false $before.World
+        if ($finish -eq 'Escape') {
+            Assert-ModelSource $done $before.Source
+            if ($done.Revision -ne $before.Revision) { throw 'Cancel changed geometry revision.' }
+        } else {
+            Assert-ModelSource $done $moving.View
+            Assert-ModelSource (Invoke-ModelControl authoring_undo) $before.Source
+            Assert-ModelSource (Invoke-ModelControl authoring_redo) $moving.View
+            Assert-ModelSource (Invoke-ModelControl authoring_undo) $before.Source
+        }
+    }
+}
+$regionFaces = Invoke-ModelControl authoring_select_all_top
+if ($regionFaces.Selected -ne [int]($skewed.Source.Split(',')[2])) { throw 'Face selection lost after history.' }
+Select-ModelModifier 16
+$quadPreview = Invoke-ModelControl native_region_preview
+Assert-ModelPreview $quadPreview $skewed.Source
+$splitCounts = $skewed.Source.Split(',')
+$mergedCounts = $quadPreview.View.Split(',')
+$recovered = [int]$splitCounts[2] - [int]$mergedCounts[2]
+if ($recovered -le 0 -or ([int]$splitCounts[1] - [int]$mergedCounts[1]) -ne $recovered -or
+    $splitCounts[0] -ne $mergedCounts[0] -or $splitCounts[4] -ne $mergedCounts[4] -or
+    $quadPreview.World -ne $regionFaces.World) {
+    throw "Selected quad recovery changed positions, owner transform or unexpected topology. $($quadPreview.Line)"
+}
+Save-ModelFrame 'region-quads'
+$cancelQuads = Invoke-ModelControl native_region_cancel
+Assert-ModelSource $cancelQuads $skewed.Source
+if ($cancelQuads.Selected -ne $regionFaces.Selected -or $cancelQuads.Revision -ne $regionFaces.Revision) {
+    throw 'Cancelling quad recovery changed the selection or source revision.'
+}
 Select-ModelModifier 15
 $localPass = Invoke-ModelControl native_region_preview
 Assert-ModelPreview $localPass $skewed.Source
@@ -221,24 +305,30 @@ foreach ($brush in @('pinch','spread','relax','polish','crease','ridge','twist_p
     Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
 }
 $null = Invoke-ModelControl sculpt_input_mode
+$armCursor = (Get-Item -LiteralPath $stdoutPath).Length
 $null = Invoke-ModelControl sculpt_inflate
+$armed = Wait-ModelAck $armCursor '(?m)^MODEL_SCULPT \d+ armed owner=\d+ revision=\d+ brush=sculpt_inflate [^\r\n]+' 'sculpt viewport arm'
+Write-Host $armed.Value
+if ($armed.Value -notmatch ' select=1$') { throw "Viewport sculpt did not acquire Select after Scale." }
 $sx = Format-HenkaAutomationFloat -Value $initialPickX
 $sy = Format-HenkaAutomationFloat -Value $initialPickY
 $ex = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.025)
-Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $sx $sy"
-Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left down $sx $sy"
+$null = Invoke-ModelGestureInput "move $sx $sy" move none 0 'sculpt approach'
 try {
-    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "move $ex $sy"
-    $held = Read-ModelFrame -After (Read-ModelFrame).Frame
+    $pressed = Invoke-ModelGestureInput "button left down $sx $sy" button-down left 0 'sculpt press'
+    Assert-ModelPreview $pressed $refined.Source
+    $held = Invoke-ModelGestureInput "move $ex $sy" move none 0 'sculpt held move'
     Assert-ModelPreview $held $refined.Source
     $steady = Read-ModelFrame -After $held.Frame
     Assert-ModelPreview $steady $refined.Source
     if ($steady.View -ne $held.View) { throw 'Stationary pointer repeated a sculpt dab.' }
     Save-ModelFrame 'live-inflate'
+} catch {
+    Write-Host "Sculpt gesture failed before release: $_"
+    throw
 } finally {
-    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "button left up $ex $sy"
+    $surface = Invoke-ModelGestureInput "button left up $ex $sy" button-up left 1 'sculpt release'
 }
-$surface = Read-ModelFrame -After (Read-ModelFrame).Frame
 Assert-ModelPreview $surface $refined.Source
 Save-ModelFrame 'viewport-inflate'
 Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
@@ -347,7 +437,24 @@ foreach ($kind in @('corner','edge')) {
 }
 $null = Invoke-ModelControl uv_atlas_component_mode
 Write-Host '[pass] Atlas drag guide, isolation, release, cancellation and component modes.'
-$null = Invoke-ModelControl uv_paint_mode
+$cleanPaint = Invoke-ModelControl uv_paint_mode
+if ($cleanPaint.Coverage -ne 0) { throw 'Expected a clean projection target.' }
+$null = Invoke-ModelControl uv_project
+$null = Invoke-ModelGestureInput "move $sx $sy" move none 0 'projection approach'
+try {
+    $wet = Invoke-ModelGestureInput "button left down $sx $sy" button-down left 0 'projection press'
+    if ($wet.Paint -ne $cleanPaint.Paint) { throw 'Projection published before release.' }
+} finally {
+    $projected = Invoke-ModelGestureInput "button left up $sx $sy" button-up left 1 'projection release'
+}
+Assert-ModelSource $projected $stroke.View
+if ($projected.Coverage -lt 1 -or $projected.Paint -eq $cleanPaint.Paint) {
+    throw 'Surface projection did not reach the active paint layer.'
+}
+Save-ModelFrame 'projected-ink'
+if ((Invoke-ModelControl uv_undo).Paint -ne $cleanPaint.Paint) { throw 'Projection undo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $projected.Paint) { throw 'Projection redo failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $cleanPaint.Paint) { throw 'Projection cleanup failed.' }
 $null = Invoke-ModelControl uv_larger
 $diskCanvas = Find-ModelControl atlas_canvas
 if ($diskCanvas.Coverage -ne 0) { throw 'Expected a clean paint fixture.' }
@@ -384,6 +491,29 @@ $layerRect = $layerCanvas.Controls['atlas_canvas']
 Send-HenkaAutomationClick -EventPath $automationInputPath -X ($layerRect.X+$layerRect.W/4) -Y ($layerRect.Y-$layerRect.H/4)
 $overlay = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($overlay.Paint -eq $painted.Paint) { throw 'Layer stroke missing.' }
+$emptyLayer = Invoke-ModelControl uv_layer_clear
+if ($emptyLayer.Layers -ne 2 -or $emptyLayer.Layer -ne 1 -or $emptyLayer.Paint -ne $painted.Paint) {
+    throw 'Clear changed the layer stack or the underlying image.'
+}
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Clear undo failed.' }
+if ((Invoke-ModelControl uv_redo).Paint -ne $painted.Paint) { throw 'Clear redo failed.' }
+$null = Invoke-ModelControl uv_palette
+$blue = Invoke-ModelControl uv_color_10
+if ($blue.Paint -ne $painted.Paint) { throw 'Ink selection edited the image.' }
+Save-ModelFrame 'palette'
+$null = Invoke-ModelControl uv_palette
+$blueCanvas = Find-ModelControl atlas_canvas
+$blueRect = $blueCanvas.Controls['atlas_canvas']
+Send-HenkaAutomationClick -EventPath $automationInputPath -X ($blueRect.X+$blueRect.W/4) -Y ($blueRect.Y-$blueRect.H/4)
+$blueStroke = Read-ModelFrame -After (Read-ModelFrame).Frame
+if ($blueStroke.Paint -eq $painted.Paint -or $blueStroke.Paint -eq $overlay.Paint) {
+    throw 'The same stroke with a different palette entry must produce a different composite.'
+}
+if ((Invoke-ModelControl uv_undo).Paint -ne $painted.Paint) { throw 'Blue stroke undo failed.' }
+if ((Invoke-ModelControl uv_undo).Paint -ne $overlay.Paint) { throw 'Original overlay did not return.' }
+$null = Invoke-ModelControl uv_palette
+$null = Invoke-ModelControl uv_color_2
+$null = Invoke-ModelControl uv_palette
 $copyFrame = Invoke-ModelControl uv_layer_duplicate
 if ($copyFrame.Layers -ne 3 -or $copyFrame.Layer -ne 2 -or $copyFrame.Paint -ne $overlay.Paint) { throw 'Duplicate changed the composite.' }
 if ((Invoke-ModelControl uv_layer_hide).Paint -ne $overlay.Paint) { throw 'Copy replaced the original.' }

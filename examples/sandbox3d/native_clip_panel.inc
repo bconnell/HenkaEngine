@@ -135,6 +135,42 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
             }
         }
     }
+    bool startup_enabled=false;
+    size_t startup_slot=0U;
+    henka_skeletal_playback startup_mode=HENKA_SKELETAL_CLAMP;
+    if(sandbox3d_authoring_object_get_startup_clip(object,&startup_enabled,&startup_slot,&startup_mode)==HENKA_SUCCESS)
+    {
+        const char* modes[]={"Once","Loop","Ping-pong"};
+        if(startup_enabled)
+            (void)snprintf(slot_label,sizeof(slot_label),"Gameplay Start: slot %zu (%s)",startup_slot+1U,modes[(unsigned)startup_mode]);
+        else
+            (void)snprintf(slot_label,sizeof(slot_label),"Gameplay Start: Off");
+        sandbox3d_rig_label(state,viewport,slot_label);
+        if(!playing && !fading)
+        {
+            if(startup_enabled && sandbox3d_rig_button(state,viewport,"native_clip_startup_disable","Disable Gameplay Start"))
+            {
+                sandbox3d_rig_result(state,"Disable gameplay start",sandbox3d_authoring_object_set_startup_clip(
+                    object,false,0U,HENKA_SKELETAL_CLAMP));
+                return;
+            }
+            if(clip && sandbox3d_authoring_object_skin_binding_is_current(object) &&
+                (!startup_enabled || startup_slot!=slot) &&
+                sandbox3d_rig_button(state,viewport,"native_clip_startup_use","Use Selected Clip at Gameplay Start"))
+            {
+                sandbox3d_rig_result(state,"Set gameplay start",sandbox3d_authoring_object_set_startup_clip(
+                    object,true,slot,startup_enabled?startup_mode:HENKA_SKELETAL_LOOP));
+                return;
+            }
+            if(startup_enabled && sandbox3d_rig_button(state,viewport,"native_clip_startup_mode","Cycle Gameplay Playback Mode"))
+            {
+                const henka_skeletal_playback next=(henka_skeletal_playback)(((unsigned)startup_mode+1U)%3U);
+                sandbox3d_rig_result(state,"Gameplay playback mode",sandbox3d_authoring_object_set_startup_clip(
+                    object,true,startup_slot,next));
+                return;
+            }
+        }
+    }
     if (playing && sandbox3d_rig_button(state,viewport,"native_clip_pause","Pause Clip"))
     {
         const henka_result r=sandbox3d_authoring_object_pause_animation(object);

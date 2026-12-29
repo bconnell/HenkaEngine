@@ -7,14 +7,25 @@
 #include <string.h>
 
 #define SANDBOX3D_VIEW_COMPASS_RING_SAMPLES 48U
-#define SANDBOX3D_VIEW_COMPASS_SMALL_DIAMETER 136.0f
 #define SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER 160.0f
-#define SANDBOX3D_VIEW_COMPASS_LARGE_DIAMETER 192.0f
-#define SANDBOX3D_VIEW_COMPASS_MIN_DIAMETER 120.0f
-#define SANDBOX3D_VIEW_COMPASS_MAX_DIAMETER SANDBOX3D_VIEW_COMPASS_LARGE_DIAMETER
 #define SANDBOX3D_VIEW_COMPASS_INFO_HEIGHT 29.0f
+#define SANDBOX3D_VIEW_COMPASS_POSITION_INFO_HEIGHT 54.0f
 #define SANDBOX3D_VIEW_COMPASS_INFO_WIDTH 156.0f
-#define SANDBOX3D_VIEW_COMPASS_INFO_PROJECTION_WIDTH 48.0f
+#define SANDBOX3D_VIEW_COMPASS_INFO_PROJECTION_WIDTH 58.0f
+/* Envelope covers the projected marker hit rectangle and cardinal glyph:
+ * 80 * 1.08 + 13 (marker) or 8 + 5.6 + 0.875 (label stroke).
+ * It also covers the widest tick (80 * 1.14 + 2.5 + .7). */
+#define SANDBOX3D_VIEW_COMPASS_EXTENT 102.0f
+#define SANDBOX3D_VIEW_COMPASS_MARGIN 6.0f
+#define SANDBOX3D_VIEW_COMPASS_INFO_GAP 5.0f
+/* Keep the text strip usable even as the globe contracts to fit a narrow
+ * scene. Logical control minima also scale with the editor DPI preference. */
+#define SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH 96.0f
+#define SANDBOX3D_VIEW_COMPASS_MIN_INFO_HEIGHT 22.0f
+#define SANDBOX3D_VIEW_COMPASS_MIN_POSITION_HEIGHT 45.0f
+#define SANDBOX3D_VIEW_COMPASS_MIN_PROJECTION_WIDTH 34.0f
+#define SANDBOX3D_VIEW_COMPASS_MIN_PROJECTION_HEIGHT 18.0f
+#define SANDBOX3D_VIEW_COMPASS_MIN_GLOBE_SCALE 0.30f
 #define SANDBOX3D_VIEW_COMPASS_DRAG_THRESHOLD 4.0f
 
 static bool sandbox3d_compass_vec3_is_finite(henka_vec3 value)
@@ -167,7 +178,7 @@ void sandbox3d_view_compass_state_reset(
 
 bool sandbox3d_view_compass_compute_layout(
     henka_viewport viewport,
-    sandbox3d_view_compass_preferences* preferences,
+    const sandbox3d_view_compass_preferences* preferences,
     sandbox3d_view_compass_layout* out_layout)
 {
     float diameter;
@@ -177,6 +188,17 @@ bool sandbox3d_view_compass_compute_layout(
     float info_width;
     float x;
     float y;
+    float base_scale;
+    float envelope_height;
+    float info_height_units;
+    float minimum_info_height;
+    float maximum_base_scale;
+    float minimum_base_scale;
+    float width_budget;
+    float height_budget;
+    float half_width;
+    const float maximum_preference = sandbox3d_view_compass_scale_for_index(2U);
+    const float minimum_preference = sandbox3d_view_compass_scale_for_index(0U);
 
     if (out_layout != NULL)
     {
@@ -189,70 +211,73 @@ bool sandbox3d_view_compass_compute_layout(
         return false;
     }
 
-    diameter = SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER * preferences->scale;
-    display_scale = preferences->scale;
-    available_width = (float)viewport.width - 24.0f;
-    available_height = (float)viewport.height - 52.0f;
-    if (diameter > available_width)
-    {
-        display_scale *= available_width / diameter;
-        diameter = available_width;
-    }
-    if (diameter > available_height)
-    {
-        display_scale *= available_height / diameter;
-        diameter = available_height;
-    }
-    if (available_width < SANDBOX3D_VIEW_COMPASS_SMALL_DIAMETER ||
-        available_height < SANDBOX3D_VIEW_COMPASS_SMALL_DIAMETER)
-    {
-        diameter = sandbox3d_compass_clamp(
-            fminf(available_width, available_height),
-            SANDBOX3D_VIEW_COMPASS_MIN_DIAMETER,
-            SANDBOX3D_VIEW_COMPASS_MAX_DIAMETER);
-    }
-    else
-    {
-        diameter = sandbox3d_compass_clamp(
-            diameter,
-            SANDBOX3D_VIEW_COMPASS_SMALL_DIAMETER,
-            SANDBOX3D_VIEW_COMPASS_MAX_DIAMETER);
-    }
-    display_scale = diameter / SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER;
-    info_width = SANDBOX3D_VIEW_COMPASS_INFO_WIDTH * display_scale;
+    info_height_units = preferences->show_info && preferences->info_mode == SANDBOX3D_VIEW_COMPASS_INFO_POSITION
+        ? SANDBOX3D_VIEW_COMPASS_POSITION_INFO_HEIGHT : SANDBOX3D_VIEW_COMPASS_INFO_HEIGHT;
+    minimum_info_height = info_height_units == SANDBOX3D_VIEW_COMPASS_POSITION_INFO_HEIGHT
+        ? SANDBOX3D_VIEW_COMPASS_MIN_POSITION_HEIGHT : SANDBOX3D_VIEW_COMPASS_MIN_INFO_HEIGHT;
+    envelope_height = SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f +
+        SANDBOX3D_VIEW_COMPASS_INFO_GAP + info_height_units;
+    available_width = (float)viewport.width - 2.0f * SANDBOX3D_VIEW_COMPASS_MARGIN;
+    available_height = (float)viewport.height - 2.0f * SANDBOX3D_VIEW_COMPASS_MARGIN;
+    if (available_width < SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH ||
+        available_height <= minimum_info_height) return false;
+
+    /* Leave a usable scene area in narrow/high-DPI viewports. Determine a
+     * responsive Normal baseline using the largest selectable preference,
+     * so Small/Normal/Large remain genuinely distinct at each viewport.
+     * Fit against the complete painted and interactive envelope. */
+    width_budget = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH, (float)viewport.width * 0.55f);
+    height_budget = (float)viewport.height * 0.72f;
+    minimum_base_scale = SANDBOX3D_VIEW_COMPASS_MIN_GLOBE_SCALE / minimum_preference;
+    maximum_base_scale = fminf(available_width /
+        (SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f * maximum_preference),
+        fminf(available_height / (envelope_height * maximum_preference),
+            (available_height - minimum_info_height) /
+                ((SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f + SANDBOX3D_VIEW_COMPASS_INFO_GAP) * maximum_preference)));
+    if (maximum_base_scale < minimum_base_scale) return false;
+    base_scale = fminf(1.0f, fminf(
+        width_budget / (SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f * maximum_preference),
+        fminf(height_budget / (envelope_height * maximum_preference),
+            (height_budget - minimum_info_height) /
+                ((SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f + SANDBOX3D_VIEW_COMPASS_INFO_GAP) * maximum_preference))));
+    base_scale = fminf(maximum_base_scale, fmaxf(minimum_base_scale, base_scale));
+    display_scale = base_scale * preferences->scale;
+
+    diameter = SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER * display_scale;
+    info_width = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH, SANDBOX3D_VIEW_COMPASS_INFO_WIDTH * display_scale);
+    half_width = fmaxf(info_width * 0.5f, SANDBOX3D_VIEW_COMPASS_EXTENT * display_scale);
     x = preferences->side == SANDBOX3D_VIEW_COMPASS_SIDE_LEFT
-        ? (float)viewport.x + 12.0f
-        : (float)viewport.x + (float)viewport.width - diameter - 12.0f;
-    y = (float)viewport.y + 12.0f;
-    if (x < (float)viewport.x + 4.0f ||
-        x + diameter > (float)viewport.x + (float)viewport.width - 4.0f ||
-        y < (float)viewport.y + 4.0f ||
-        y + diameter > (float)viewport.y + (float)viewport.height - 4.0f)
-    {
-        return false;
-    }
+        ? (float)viewport.x + SANDBOX3D_VIEW_COMPASS_MARGIN + half_width - diameter * 0.5f
+        : (float)viewport.x + (float)viewport.width - SANDBOX3D_VIEW_COMPASS_MARGIN - half_width - diameter * 0.5f;
+    y = (float)viewport.y + SANDBOX3D_VIEW_COMPASS_MARGIN +
+        SANDBOX3D_VIEW_COMPASS_EXTENT * display_scale - diameter * 0.5f;
 
     {
-        const float info_y = y + diameter + 6.0f * display_scale;
-        const float info_height = SANDBOX3D_VIEW_COMPASS_INFO_HEIGHT * display_scale;
+        const float info_y = y + diameter * 0.5f +
+            (SANDBOX3D_VIEW_COMPASS_EXTENT + SANDBOX3D_VIEW_COMPASS_INFO_GAP) * display_scale;
+        const float info_height = fmaxf(minimum_info_height, info_height_units * display_scale);
+        const float projection_height = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_PROJECTION_HEIGHT,
+            (SANDBOX3D_VIEW_COMPASS_INFO_HEIGHT - 6.0f) * display_scale);
         const henka_ui_rect info_bounds = {
             x + (diameter - info_width) * 0.5f,
             info_y,
             info_width,
             info_height};
-        const float projection_width = SANDBOX3D_VIEW_COMPASS_INFO_PROJECTION_WIDTH * display_scale;
+        const float projection_width = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_PROJECTION_WIDTH,
+            SANDBOX3D_VIEW_COMPASS_INFO_PROJECTION_WIDTH * display_scale);
+        const float projection_inset = fmaxf(2.0f, 3.0f * display_scale);
         const henka_ui_rect projection_bounds = {
-            info_bounds.x + info_bounds.width - projection_width - 3.0f * display_scale,
-            info_bounds.y + 3.0f * display_scale,
+            info_bounds.x + info_bounds.width - projection_width - projection_inset,
+            info_bounds.y + (info_height - projection_height) * 0.5f,
             projection_width,
-            info_height - 6.0f * display_scale};
+            projection_height};
         *out_layout = (sandbox3d_view_compass_layout){
             (henka_ui_rect){x, y, diameter, diameter},
             info_bounds,
             (henka_ui_rect){
                 info_bounds.x,
                 info_bounds.y,
-                info_bounds.width - projection_width - 5.0f * display_scale,
+                info_bounds.width - projection_width - projection_inset - fmaxf(2.0f, 2.0f * display_scale),
                 info_bounds.height},
             projection_bounds,
             (henka_vec2){x + diameter * 0.5f, y + diameter * 0.5f},
@@ -604,30 +629,31 @@ static henka_vec3 sandbox3d_compass_lower_latitude_sample(float angle)
 
 static void sandbox3d_compass_draw_centered_label(
     henka_ui_context* ui,
-    henka_vec2 point,
+    henka_ui_rect bounds,
     float scale,
     const char* label,
     henka_ui_semantic_color color)
 {
     int width = 0;
     int height = 0;
+    float fitted = fmaxf(scale, 0.98f);
+    const float padding = 2.0f;
 
-    if (ui == NULL || label == NULL || label[0] == '\0' || scale <= 0.0f)
-    {
+    if (ui == NULL || label == NULL || label[0] == '\0' || scale <= 0.0f ||
+        bounds.width <= padding || bounds.height <= padding) return;
+    if (henka_ui_measure_text_for_context(ui, label, fitted, &width, &height) != HENKA_SUCCESS)
         return;
-    }
-    if (henka_ui_measure_text_for_context(ui, label, scale, &width, &height) != HENKA_SUCCESS)
+    if ((float)width > bounds.width - padding || (float)height > bounds.height - padding)
     {
-        width = 0;
-        height = 7;
+        fitted *= fminf((bounds.width - padding) / fmaxf((float)width, 1.0f),
+            (bounds.height - padding) / fmaxf((float)height, 1.0f));
+        if (henka_ui_measure_text_for_context(ui, label, fitted, &width, &height) != HENKA_SUCCESS)
+            return;
     }
-    (void)henka_ui_label_colored(
-        ui,
-        point.x - (float)width * 0.5f,
-        point.y - (float)height * 0.5f,
-        scale,
-        label,
-        color);
+    (void)henka_ui_label_colored(ui,
+        bounds.x + (bounds.width - (float)width) * 0.5f,
+        bounds.y + (bounds.height - (float)height) * 0.5f,
+        fitted, label, color);
 }
 
 static void sandbox3d_compass_draw_cardinal_glyph(
@@ -651,6 +677,17 @@ static void sandbox3d_compass_draw_cardinal_glyph(
     }
     switch (label[0])
     {
+        case 'T':
+            (void)henka_ui_overlay_line(ui, (henka_vec2){left, top}, (henka_vec2){right, top}, stroke, color);
+            (void)henka_ui_overlay_line(ui, (henka_vec2){center.x, top}, (henka_vec2){center.x, bottom}, stroke, color);
+            break;
+        case 'B':
+            (void)henka_ui_overlay_line(ui, (henka_vec2){left, top}, (henka_vec2){left, bottom}, stroke, color);
+            (void)henka_ui_overlay_line(ui, (henka_vec2){left, top}, (henka_vec2){right, top}, stroke, color);
+            (void)henka_ui_overlay_line(ui, (henka_vec2){right, top}, (henka_vec2){right, bottom}, stroke, color);
+            (void)henka_ui_overlay_line(ui, (henka_vec2){left, middle}, (henka_vec2){right, middle}, stroke, color);
+            (void)henka_ui_overlay_line(ui, (henka_vec2){left, bottom}, (henka_vec2){right, bottom}, stroke, color);
+            break;
         case 'N':
             (void)henka_ui_overlay_line(ui, (henka_vec2){left, bottom}, (henka_vec2){left, top}, stroke, color);
             (void)henka_ui_overlay_line(ui, (henka_vec2){left, top}, (henka_vec2){right, bottom}, stroke, color);
@@ -771,15 +808,112 @@ static void sandbox3d_compass_draw_heading_needle(
     }
 }
 
+static bool sandbox3d_compass_marker_overlaps(
+    henka_vec2 center, float spacing,
+    const sandbox3d_view_compass_marker* previous, size_t count)
+{
+    size_t i;
+    for (i = 0U; i < count; ++i)
+    {
+        if (fabsf(center.x - previous[i].center.x) < spacing &&
+            fabsf(center.y - previous[i].center.y) < spacing) return true;
+    }
+    return false;
+}
+
+bool sandbox3d_view_compass_build_axis_markers(
+    const henka_camera* camera,
+    const sandbox3d_view_compass_layout* layout,
+    sandbox3d_view_compass_marker out_markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT])
+{
+    size_t i;
+    float spacing;
+    float projection_radius;
+    if (layout == NULL || out_markers == NULL || !isfinite(layout->scale) ||
+        layout->scale <= 0.0f || !isfinite(layout->radius) || layout->radius <= 0.0f)
+        return false;
+    spacing = 28.0f * layout->scale;
+    projection_radius = layout->radius * 1.08f;
+    /* Orthographic projection can put opposite directions at the same
+     * screen point. Keep all six distinct clickable badges. The genuine
+     * projected anchor remains unchanged; only overlapping badges move.
+     * The 28-unit lattice has 29 candidates within the 86.4-unit normal
+     * projection circle. Each previously placed badge excludes at most
+     * four lattice points, so six axes always fit. */
+    for (i = 0U; i < SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT; ++i)
+    {
+        const henka_vec3 direction = sandbox3d_compass_direction_for_view((sandbox3d_view_compass_axis_view)i);
+        sandbox3d_view_compass_marker* marker = &out_markers[i];
+        if (!sandbox3d_view_compass_project_direction(camera, direction, projection_radius,
+                layout->center, &marker->anchor, &marker->front)) return false;
+        marker->center = marker->anchor;
+        if (sandbox3d_compass_marker_overlaps(marker->center, spacing, out_markers, i))
+        {
+            int row;
+            int column;
+            float best = FLT_MAX;
+            bool found = false;
+            for (row = -3; row <= 3; ++row)
+            {
+                for (column = -3; column <= 3; ++column)
+                {
+                    const henka_vec2 offset = {(float)column * spacing, (float)row * spacing};
+                    const henka_vec2 point = {layout->center.x + offset.x, layout->center.y + offset.y};
+                    const henka_vec2 delta = sandbox3d_compass_subtract(point, marker->anchor);
+                    const float distance_sq = delta.x * delta.x + delta.y * delta.y;
+                    if (sandbox3d_compass_vec2_length(offset) > projection_radius ||
+                        sandbox3d_compass_marker_overlaps(point, spacing, out_markers, i) ||
+                        distance_sq >= best) continue;
+                    best = distance_sq;
+                    marker->center = point;
+                    found = true;
+                }
+            }
+            if (!found) return false;
+        }
+        marker->hit_bounds = (henka_ui_rect){marker->center.x - 13.0f * layout->scale,
+            marker->center.y - 13.0f * layout->scale, 26.0f * layout->scale, 26.0f * layout->scale};
+    }
+    return true;
+}
+
+static bool sandbox3d_compass_globe_contains(
+    const sandbox3d_view_compass_layout* layout, henka_vec2 point)
+{
+    /* The visible globe and its surrounding ring are navigation, not
+     * an object-picking surface. Use the same radius for drawing input
+     * and the earlier viewport ownership query. */
+    return sandbox3d_compass_point_inside(point, layout->center, layout->radius * 1.17f + 3.0f * layout->scale);
+}
+
+bool sandbox3d_view_compass_owns_point(
+    henka_viewport viewport,
+    const henka_camera* camera,
+    const sandbox3d_view_compass_state* state,
+    const sandbox3d_view_compass_preferences* preferences,
+    henka_vec2 point)
+{
+    sandbox3d_view_compass_layout layout;
+    sandbox3d_view_compass_marker markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT];
+    size_t i;
+    if (state == NULL || !sandbox3d_view_compass_compute_layout(viewport, preferences, &layout))
+        return false;
+    if (state->drag_active || sandbox3d_compass_globe_contains(&layout, point) ||
+        henka_ui_rect_contains(layout.projection_bounds, point) ||
+        (preferences->show_info && henka_ui_rect_contains(layout.info_bounds, point))) return true;
+    if (sandbox3d_view_compass_build_axis_markers(camera, &layout, markers))
+    {
+        for (i = 0U; i < SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT; ++i)
+            if (henka_ui_rect_contains(markers[i].hit_bounds, point)) return true;
+    }
+    return false;
+}
+
 static bool sandbox3d_compass_draw_marker(
     henka_ui_context* ui,
-    const henka_camera* camera,
-    henka_vec2 center,
-    float radius,
-    henka_vec3 direction,
+    const sandbox3d_view_compass_marker* marker,
     const char* id,
     const char* label,
-    bool show_label,
     sandbox3d_view_compass_axis_view view,
     bool enabled,
     sandbox3d_view_compass_state* state,
@@ -789,70 +923,30 @@ static bool sandbox3d_compass_draw_marker(
     bool smooth_navigation,
     float scale)
 {
-    henka_ui_interaction_state interaction;
-    henka_vec2 point;
-    bool front;
-    henka_ui_rect hit_bounds;
+    henka_ui_interaction_state interaction = {0};
+    if (marker == NULL || henka_ui_custom_interaction(ui, id,
+        henka_ui_rect_contains(marker->hit_bounds, henka_ui_get_mouse_position(ui)),
+        enabled, &interaction) != HENKA_SUCCESS) return false;
 
-    if (!sandbox3d_view_compass_project_direction(camera, direction, radius * 1.08f, center, &point, &front))
     {
-        return false;
-    }
-    hit_bounds = (henka_ui_rect){point.x - 13.0f * scale, point.y - 13.0f * scale, 26.0f * scale, 26.0f * scale};
-    interaction = (henka_ui_interaction_state){0};
-    if (henka_ui_custom_interaction(
-            ui,
-            id,
-            henka_ui_rect_contains(hit_bounds, henka_ui_get_mouse_position(ui)),
-            enabled,
-            &interaction) != HENKA_SUCCESS)
-    {
-        return false;
-    }
-    {
-        const float marker_radius = (interaction.hovered ? 5.0f : 3.5f) * scale;
-        const henka_vec4 marker_color = interaction.hovered
-            ? (henka_vec4){0.25f, 0.70f, 1.0f, 0.96f}
-            : (front
-                ? (henka_vec4){0.86f, 0.91f, 0.96f, 0.94f}
-                : (henka_vec4){0.42f, 0.50f, 0.60f, 0.30f});
-        const henka_vec2 radial = sandbox3d_compass_subtract(point, center);
-        const float radial_length = sandbox3d_compass_vec2_length(radial);
-        henka_vec2 label_point = point;
-
-        if (radial_length > 0.001f)
+        const henka_vec4 border = interaction.hovered
+            ? (henka_vec4){0.48f, 0.78f, 1.0f, 1.0f}
+            : marker->front
+                ? (henka_vec4){0.80f, 0.90f, 1.0f, 0.97f}
+                : (henka_vec4){0.48f, 0.60f, 0.72f, 0.95f};
+        const henka_vec4 glyph = interaction.hovered
+            ? (henka_vec4){0.60f, 0.85f, 1.0f, 1.0f}
+            : (henka_vec4){0.88f, 0.94f, 1.0f, 1.0f};
+        if (sandbox3d_compass_vec2_length(sandbox3d_compass_subtract(marker->center, marker->anchor)) > 0.01f)
         {
-            label_point.x += radial.x / radial_length * 8.0f * scale;
-            label_point.y += radial.y / radial_length * 8.0f * scale;
+            (void)henka_ui_overlay_line(ui, marker->anchor, marker->center,
+                1.25f * scale, border);
+            (void)henka_ui_overlay_disc(ui, marker->anchor, 2.0f * scale, border);
         }
-        (void)henka_ui_overlay_disc(ui, point, marker_radius, marker_color);
-        (void)henka_ui_overlay_circle(ui, point, marker_radius + 2.0f * scale, 0.8f * scale, marker_color);
-        if (show_label)
-        {
-            sandbox3d_compass_draw_cardinal_glyph(
-                ui,
-                label_point,
-                label,
-                1.40f * scale,
-                interaction.hovered
-                    ? (henka_vec4){0.48f, 0.69f, 0.87f, 1.0f}
-                    : (front
-                        ? (henka_vec4){0.88f, 0.94f, 1.0f, 1.0f}
-                        : (henka_vec4){0.40f, 0.52f, 0.64f, 0.85f}));
-        }
-        else
-        {
-            (void)henka_ui_overlay_line(ui,
-                (henka_vec2){point.x - 4.0f * scale, point.y},
-                (henka_vec2){point.x, point.y - 4.0f * scale},
-                1.0f * scale,
-                marker_color);
-            (void)henka_ui_overlay_line(ui,
-                (henka_vec2){point.x, point.y - 4.0f * scale},
-                (henka_vec2){point.x + 4.0f * scale, point.y},
-                1.0f * scale,
-                marker_color);
-        }
+        (void)henka_ui_overlay_disc(ui, marker->center, 10.0f * scale,
+            (henka_vec4){0.04f, 0.06f, 0.09f, 0.98f});
+        (void)henka_ui_overlay_circle(ui, marker->center, 10.0f * scale, 1.2f * scale, border);
+        sandbox3d_compass_draw_cardinal_glyph(ui, marker->center, label, 1.80f * scale, glyph);
     }
     if (interaction.released && target_valid &&
         sandbox3d_view_compass_begin_snap(state, in_out_camera, target, view, smooth_navigation))
@@ -973,15 +1067,15 @@ bool sandbox3d_view_compass_draw(
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 0.80f,
         sandbox3d_compass_horizontal_sample, true,
-        (henka_vec4){0.55f, 0.67f, 0.78f, 0.58f}, 1.25f * scale);
+        (henka_vec4){0.55f, 0.67f, 0.78f, 0.40f}, 1.25f * scale);
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 0.74f,
         sandbox3d_compass_longitude_sample, true,
-        (henka_vec4){0.56f, 0.67f, 0.77f, 0.34f}, 0.8f * scale);
+        (henka_vec4){0.56f, 0.67f, 0.77f, 0.25f}, 0.8f * scale);
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 0.74f,
         sandbox3d_compass_meridian_sample, true,
-        (henka_vec4){0.56f, 0.67f, 0.77f, 0.32f}, 0.8f * scale);
+        (henka_vec4){0.56f, 0.67f, 0.77f, 0.23f}, 0.8f * scale);
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 0.66f,
         sandbox3d_compass_latitude_sample, true,
@@ -1044,12 +1138,25 @@ bool sandbox3d_view_compass_draw(
 
     if (!input_blocked)
     {
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){1.0f, 0.0f, 0.0f}, "compass_front", "N", true, SANDBOX3D_VIEW_COMPASS_FRONT, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){-1.0f, 0.0f, 0.0f}, "compass_back", "S", true, SANDBOX3D_VIEW_COMPASS_BACK, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){0.0f, 0.0f, 1.0f}, "compass_left", "E", true, SANDBOX3D_VIEW_COMPASS_LEFT, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){0.0f, 0.0f, -1.0f}, "compass_right", "W", true, SANDBOX3D_VIEW_COMPASS_RIGHT, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){0.0f, 1.0f, 0.0f}, "compass_bottom", "", false, SANDBOX3D_VIEW_COMPASS_BOTTOM, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
-        changed |= sandbox3d_compass_draw_marker(ui, in_out_camera, layout.center, layout.radius, (henka_vec3){0.0f, -1.0f, 0.0f}, "compass_top", "", false, SANDBOX3D_VIEW_COMPASS_TOP, true, state, in_out_camera, *in_out_target, target_valid, preferences->smooth_navigation, scale);
+        static const char* const ids[] = {"compass_front", "compass_back", "compass_left", "compass_right", "compass_top", "compass_bottom"};
+        static const char* const labels[] = {"N", "S", "E", "W", "T", "B"};
+        sandbox3d_view_compass_marker markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT];
+        if (sandbox3d_view_compass_build_axis_markers(in_out_camera, &layout, markers))
+        {
+            size_t i;
+            for (i = 0U; i < SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT; ++i)
+                changed |= sandbox3d_compass_draw_marker(ui, &markers[i], ids[i], labels[i],
+                    (sandbox3d_view_compass_axis_view)i, true, state, in_out_camera, *in_out_target,
+                    target_valid, preferences->smooth_navigation, scale);
+        }
+    }
+
+    /* Draw the shared backing before either of its controls. The ordered
+     * quad stream otherwise composites it over the projection's label and
+     * hover feedback, making an actionable control appear disabled. */
+    if (preferences->show_info)
+    {
+        (void)henka_ui_overlay_rect(ui, layout.info_bounds, (henka_vec4){0.035f, 0.050f, 0.075f, 0.96f});
     }
 
     projection_interaction = (henka_ui_interaction_state){0};
@@ -1072,18 +1179,16 @@ bool sandbox3d_view_compass_draw(
             : (henka_vec4){0.06f, 0.10f, 0.15f, 0.80f});
     sandbox3d_compass_draw_centered_label(
         ui,
-        (henka_vec2){
-            layout.projection_bounds.x + layout.projection_bounds.width * 0.5f,
-            layout.projection_bounds.y + layout.projection_bounds.height * 0.5f},
+        layout.projection_bounds,
         0.92f * scale,
         in_out_camera->projection_mode == HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC ? "Ortho" : "Persp",
-        projection_interaction.hovered ? HENKA_UI_COLOR_INFO : HENKA_UI_COLOR_NORMAL);
+        HENKA_UI_COLOR_NORMAL);
 
     globe_interaction = (henka_ui_interaction_state){0};
     (void)henka_ui_custom_interaction(
         ui,
         "view_compass_globe",
-        sandbox3d_compass_point_inside(mouse, layout.center, layout.radius * 0.82f),
+        sandbox3d_compass_globe_contains(&layout, mouse),
         !input_blocked,
         &globe_interaction);
     if (globe_interaction.pressed)
@@ -1122,7 +1227,10 @@ bool sandbox3d_view_compass_draw(
         switch (preferences->info_mode)
         {
             case SANDBOX3D_VIEW_COMPASS_INFO_POSITION:
-                snprintf(info, sizeof(info), "X%.1f Y%.1f Z%.1f", in_out_camera->position.x, in_out_camera->position.y, in_out_camera->position.z);
+                /* Position is rendered as three independently fitted lines
+                 * below, avoiding the projection control and keeping each
+                 * coordinate legible in compact viewports. */
+                info[0] = '\0';
                 break;
             case SANDBOX3D_VIEW_COMPASS_INFO_TARGET:
                 if (target_valid)
@@ -1140,7 +1248,6 @@ bool sandbox3d_view_compass_draw(
                 snprintf(info, sizeof(info), "%03.0f  %+03.0f", heading_value, pitch_degrees);
                 break;
         }
-        (void)henka_ui_overlay_rect(ui, layout.info_bounds, (henka_vec4){0.035f, 0.050f, 0.075f, 0.96f});
         (void)henka_ui_overlay_line(ui,
             (henka_vec2){layout.info_bounds.x, layout.info_bounds.y},
             (henka_vec2){layout.info_bounds.x + layout.info_bounds.width, layout.info_bounds.y},
@@ -1156,14 +1263,28 @@ bool sandbox3d_view_compass_draw(
             (henka_vec2){layout.info_bounds.x + layout.info_bounds.width * 0.5f + 8.0f * scale, layout.info_bounds.y},
             1.0f * scale,
             (henka_vec4){0.24f, 0.46f, 0.66f, 0.75f});
-        sandbox3d_compass_draw_centered_label(
-            ui,
-            (henka_vec2){
-                layout.info_cycle_bounds.x + layout.info_cycle_bounds.width * 0.5f,
-                layout.info_cycle_bounds.y + layout.info_cycle_bounds.height * 0.5f},
-            0.98f * scale,
-            info,
-            HENKA_UI_COLOR_NORMAL);
+        if (preferences->info_mode == SANDBOX3D_VIEW_COMPASS_INFO_POSITION)
+        {
+            static const char names[] = {'X', 'Y', 'Z'};
+            const float values[] = {in_out_camera->position.x, in_out_camera->position.y, in_out_camera->position.z};
+            henka_ui_rect row = layout.info_cycle_bounds;
+            size_t i;
+            row.height /= 3.0f;
+            for (i = 0U; i < 3U; ++i)
+            {
+                /* Very large values use explicit scientific notation to
+                 * prevent a long decimal from becoming microscopic. */
+                snprintf(info, sizeof(info), fabsf(values[i]) < 10000.0f ? "%c%.1f" : "%c%.2e",
+                    names[i], (double)values[i]);
+                sandbox3d_compass_draw_centered_label(ui, row, 0.98f * scale, info, HENKA_UI_COLOR_NORMAL);
+                row.y += row.height;
+            }
+        }
+        else
+        {
+            sandbox3d_compass_draw_centered_label(ui, layout.info_cycle_bounds,
+                0.98f * scale, info, HENKA_UI_COLOR_NORMAL);
+        }
         info_interaction = (henka_ui_interaction_state){0};
         (void)henka_ui_custom_interaction(ui, "view_compass_info", henka_ui_rect_contains(layout.info_cycle_bounds, mouse), !input_blocked, &info_interaction);
         if (info_interaction.released)

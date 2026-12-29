@@ -8,11 +8,20 @@
 /* Shared renderer-free directory authority. Existing non-directory entries are errors. */
 henka_result henka_persistence_create_directory_tree(const char* path);
 
+#define HENKA_PERSISTENCE_SLOT_PATH_CAPACITY 96U
+henka_result henka_persistence_slot_relative_path(const char* slot_name,
+    char out_path[HENKA_PERSISTENCE_SLOT_PATH_CAPACITY]);
+
 typedef henka_result (*henka_persistence_stream_writer)(FILE* file, const void* context);
 /* The callback borrows the reserved file. This owner alone flushes, closes
  * and publishes or removes its reserved temporary. */
 henka_result henka_persistence_write_atomic_stream(const char* path,
     henka_persistence_stream_writer writer, const void* context);
+
+/* Same unique temp and flush contract, but a new destination must not
+ * already exist. Uses the existing same-volume no-clobber publication. */
+henka_result henka_persistence_write_atomic_stream_new(const char* path,
+    henka_persistence_stream_writer writer,const void* context);
 
 /* Fixed-suffix asset publication retains caller format and exclusive ownership. */
 typedef henka_result (*henka_persistence_asset_encoder)(

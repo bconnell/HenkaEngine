@@ -1,4 +1,5 @@
 #include <henka/script_backends.h>
+#include "script_host_internal.h"
 
 #include <stdbool.h>
 #include <math.h>
@@ -740,7 +741,7 @@ static int henka_lua_state_get_i32(lua_State* state)
     argument = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     if (henka_lua_invoke_host(
-            backend, HENKA_SCRIPT_API_STATE_GET_I32, &argument, 1U, &output) != HENKA_SUCCESS ||
+            backend, lua_toboolean(state,lua_upvalueindex(2))?HENKA_SCRIPT_API_PROJECT_STATE_GET_I32:HENKA_SCRIPT_API_STATE_GET_I32, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_I32)
     {
         return luaL_error(state, "State.GetI32 is unavailable in this runtime");
@@ -767,7 +768,7 @@ static int henka_lua_state_set_i32(lua_State* state)
     arguments[1] = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_I32, {.i32 = value}, false};
     if (henka_lua_invoke_host(
-            backend, HENKA_SCRIPT_API_STATE_SET_I32, arguments, 2U, &output) != HENKA_SUCCESS ||
+            backend, lua_toboolean(state,lua_upvalueindex(2))?HENKA_SCRIPT_API_PROJECT_STATE_SET_I32:HENKA_SCRIPT_API_STATE_SET_I32, arguments, 2U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)
     {
         return luaL_error(state, "State.SetI32 failed");
@@ -790,7 +791,7 @@ static int henka_lua_state_get_bool(lua_State* state)
     argument = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_STATE_KEY, {.state_key = (uint32_t)state_key}, false};
     if (henka_lua_invoke_host(
-            backend, HENKA_SCRIPT_API_STATE_GET_BOOL, &argument, 1U, &output) != HENKA_SUCCESS ||
+            backend, lua_toboolean(state,lua_upvalueindex(2))?HENKA_SCRIPT_API_PROJECT_STATE_GET_BOOL:HENKA_SCRIPT_API_STATE_GET_BOOL, &argument, 1U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_BOOL)
     {
         return luaL_error(state, "State.GetBool is unavailable in this runtime");
@@ -816,13 +817,34 @@ static int henka_lua_state_set_bool(lua_State* state)
     arguments[1] = (henka_script_api_value){
         HENKA_SCRIPT_API_VALUE_BOOL, {.boolean = lua_toboolean(state, 2) != 0}, false};
     if (henka_lua_invoke_host(
-            backend, HENKA_SCRIPT_API_STATE_SET_BOOL, arguments, 2U, &output) != HENKA_SUCCESS ||
+            backend, lua_toboolean(state,lua_upvalueindex(2))?HENKA_SCRIPT_API_PROJECT_STATE_SET_BOOL:HENKA_SCRIPT_API_STATE_SET_BOOL, arguments, 2U, &output) != HENKA_SUCCESS ||
         output.type != HENKA_SCRIPT_API_VALUE_RESULT)
     {
         return luaL_error(state, "State.SetBool failed");
     }
     lua_pushinteger(state, (lua_Integer)output.as.result);
     return 1;
+}
+
+/* Guard before argument conversion, so even pcall of a malformed forbidden
+ * host API cannot hide an attempted side effect in a typed transaction. */
+static int henka_lua_guarded_api(lua_State* state)
+{
+    henka_lua_behavior_backend* backend=(henka_lua_behavior_backend*)lua_touserdata(state,lua_upvalueindex(2));
+    const bool state_api=lua_toboolean(state,lua_upvalueindex(3))!=0;
+    const bool project_api=lua_toboolean(state,lua_upvalueindex(4))!=0;
+    henka_script_host* host=backend?backend->active_host:NULL;
+    if (!henka_script_host_preflight_lua_api(host,state_api))
+        return luaL_error(state,"Only typed State APIs are allowed in this transaction");
+    const int arguments=lua_gettop(state);
+    lua_pushvalue(state,lua_upvalueindex(1));
+    lua_insert(state,1);
+    if (lua_pcall(state,arguments,LUA_MULTRET,0)!=LUA_OK)
+    {
+        henka_script_host_lua_api_failed(host,project_api);
+        return lua_error(state);
+    }
+    return lua_gettop(state);
 }
 
 static void henka_lua_register_api_function(
@@ -840,8 +862,15 @@ static void henka_lua_register_api_function(
         lua_pushvalue(state, -1);
         lua_setglobal(state, table_name);
     }
+    const bool project_api=strcmp(table_name,"ProjectState")==0;
+    const bool state_api=project_api || strcmp(table_name,"State")==0;
     lua_pushlightuserdata(state, backend);
-    lua_pushcclosure(state, function, 1);
+    lua_pushboolean(state,project_api);
+    lua_pushcclosure(state, function, 2);
+    lua_pushlightuserdata(state,backend);
+    lua_pushboolean(state,state_api);
+    lua_pushboolean(state,project_api);
+    lua_pushcclosure(state,henka_lua_guarded_api,4);
     lua_setfield(state, -2, function_name);
     lua_pop(state, 1);
 }
@@ -898,6 +927,10 @@ static void henka_lua_register_api(henka_lua_behavior_backend* backend)
         backend->state, backend, "State", "GetBool", henka_lua_state_get_bool);
     henka_lua_register_api_function(
         backend->state, backend, "State", "SetBool", henka_lua_state_set_bool);
+    henka_lua_register_api_function(backend->state,backend,"ProjectState","GetI32",henka_lua_state_get_i32);
+    henka_lua_register_api_function(backend->state,backend,"ProjectState","SetI32",henka_lua_state_set_i32);
+    henka_lua_register_api_function(backend->state,backend,"ProjectState","GetBool",henka_lua_state_get_bool);
+    henka_lua_register_api_function(backend->state,backend,"ProjectState","SetBool",henka_lua_state_set_bool);
 }
 
 henka_result henka_lua_behavior_backend_create(
@@ -1031,6 +1064,42 @@ void henka_lua_behavior_backend_destroy(henka_lua_behavior_backend* backend)
     }
 }
 
+/* Construct all strings/table entries inside a protected Lua call, since
+ * the bounded Lua allocator can reject even a short ID string. */
+static void henka_lua_dialogue_id_field(lua_State* state,const char* field,uint64_t id)
+{
+    char text[21];
+    const int length=snprintf(text,sizeof(text),"%llu",(unsigned long long)id);
+    if (length<=0 || (size_t)length>=sizeof(text))
+    {
+        (void)luaL_error(state,"Invalid native dialogue identity");
+        return;
+    }
+    lua_pushlstring(state,text,(size_t)length);
+    lua_setfield(state,-2,field);
+}
+
+static int henka_lua_dialogue_protected_call(lua_State* state)
+{
+    const henka_script_behavior_context* context=lua_touserdata(state,1);
+    const int callable=(int)lua_tointeger(state,2);
+    if (!context || !context->dialogue_event) return luaL_error(state,"Missing native dialogue event");
+    const henka_dialogue_event* event=context->dialogue_event;
+    lua_rawgeti(state,LUA_REGISTRYINDEX,callable);
+    lua_createtable(state,0,8);
+    lua_pushinteger(state,(lua_Integer)event->kind);
+    lua_setfield(state,-2,"kind");
+    henka_lua_dialogue_id_field(state,"target_id",context->entity_id);
+    henka_lua_dialogue_id_field(state,"actor_id",context->event_source_entity);
+    henka_lua_dialogue_id_field(state,"graph_id",event->graph_id);
+    henka_lua_dialogue_id_field(state,"revision",event->revision);
+    henka_lua_dialogue_id_field(state,"from_node",event->from_node);
+    henka_lua_dialogue_id_field(state,"choice_id",event->choice_id);
+    henka_lua_dialogue_id_field(state,"to_node",event->to_node);
+    lua_call(state,1,0);
+    return 0;
+}
+
 henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     const henka_script_behavior_context* context,
     void* user_data,
@@ -1047,7 +1116,8 @@ henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     if (context == NULL || backend == NULL || backend->state == NULL ||
         out_instructions_used == NULL ||
         context->language != HENKA_SCRIPT_LANGUAGE_LUA ||
-        context->event > HENKA_SCRIPT_LIFECYCLE_DESTROY ||
+        context->event > HENKA_SCRIPT_LIFECYCLE_DIALOGUE ||
+        (context->event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE && !context->dialogue_event) ||
         backend->dispatching)
     {
         return HENKA_SCRIPT_CALLBACK_FAILED;
@@ -1064,23 +1134,34 @@ henka_script_behavior_callback_result henka_lua_behavior_backend_callback(
     backend->instructions_used = 0U;
     backend->budget_exhausted = false;
     lua_sethook(backend->state, henka_lua_budget_hook, LUA_MASKCOUNT, 1);
-    lua_rawgeti(backend->state, LUA_REGISTRYINDEX, callable);
-    if (context->event == HENKA_SCRIPT_LIFECYCLE_EVENT)
+    if (context->event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE)
     {
-        lua_pushinteger(backend->state, (lua_Integer)context->event_id);
-        lua_pushinteger(backend->state, (lua_Integer)context->event_source_entity);
+        if (!lua_checkstack(backend->state,3)) status=LUA_ERRMEM;
+        else
+        {
+            lua_pushcfunction(backend->state,henka_lua_dialogue_protected_call);
+            lua_pushlightuserdata(backend->state,(void*)context);
+            lua_pushinteger(backend->state,(lua_Integer)callable);
+            status=lua_pcall(backend->state,2,0,0);
+        }
     }
-    else if (henka_lua_event_has_arguments(context->event))
+    else
     {
-        lua_pushinteger(backend->state, (lua_Integer)context->event_other_entity);
-        lua_pushinteger(backend->state, (lua_Integer)context->event_type);
+        lua_rawgeti(backend->state, LUA_REGISTRYINDEX, callable);
+        if (context->event == HENKA_SCRIPT_LIFECYCLE_EVENT)
+        {
+            lua_pushinteger(backend->state, (lua_Integer)context->event_id);
+            lua_pushinteger(backend->state, (lua_Integer)context->event_source_entity);
+        }
+        else if (henka_lua_event_has_arguments(context->event))
+        {
+            lua_pushinteger(backend->state, (lua_Integer)context->event_other_entity);
+            lua_pushinteger(backend->state, (lua_Integer)context->event_type);
+        }
+        status = lua_pcall(backend->state,
+            context->event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
+                henka_lua_event_has_arguments(context->event) ? 2 : 0,0,0);
     }
-    status = lua_pcall(
-        backend->state,
-        context->event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
-            henka_lua_event_has_arguments(context->event) ? 2 : 0,
-        0,
-        0);
     lua_sethook(backend->state, NULL, 0, 0);
     backend->active_host = NULL;
     backend->dispatching = false;

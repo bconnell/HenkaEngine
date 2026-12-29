@@ -781,3 +781,82 @@ bool sandbox3d_editor_ui_reorder_details_group(
     return sandbox3d_editor_ui_details_group_order_is_valid(
         state->details_group_order);
 }
+
+bool sandbox3d_editor_ui_details_display_order(
+    const sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    unsigned char* out_order)
+{
+    size_t i;
+    if (state == NULL || out_order == NULL || out_order == state->details_group_order ||
+        !sandbox3d_editor_ui_details_group_order_is_valid(state->details_group_order))
+        return false;
+    memcpy(out_order, state->details_group_order, sizeof(state->details_group_order));
+    if (!prioritize_authoring) return true;
+    for (i = 0U; i < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT; ++i)
+    {
+        if (out_order[i] == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING)
+        {
+            memmove(out_order + 1U, out_order, i * sizeof(out_order[0]));
+            out_order[0] = SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool sandbox3d_editor_ui_details_move_target(
+    const sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    sandbox3d_editor_details_group_id group, int direction,
+    size_t* from, size_t* to)
+{
+    unsigned char display[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
+    size_t i, group_position, neighbor_position;
+    unsigned char neighbor;
+    if ((direction != -1 && direction != 1) ||
+        (int)group < 0 || group >= SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT ||
+        !sandbox3d_editor_ui_details_display_order(state, prioritize_authoring, display))
+        return false;
+    for (group_position = 0U; group_position < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT; ++group_position)
+        if (display[group_position] == (unsigned char)group) break;
+    if (group_position >= SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT ||
+        (direction < 0 && group_position == 0U) ||
+        (direction > 0 && group_position + 1U >= SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT))
+        return false;
+    neighbor_position = direction < 0 ? group_position - 1U : group_position + 1U;
+    neighbor = display[neighbor_position];
+    if (prioritize_authoring && (group == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING ||
+        neighbor == SANDBOX3D_EDITOR_DETAILS_GROUP_AUTHORING))
+        return false;
+    *from = *to = SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT;
+    for (i = 0U; i < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT; ++i)
+    {
+        if (state->details_group_order[i] == (unsigned char)group) *from = i;
+        if (state->details_group_order[i] == neighbor) *to = i;
+    }
+    return *from < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT &&
+        *to < SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT;
+}
+
+bool sandbox3d_editor_ui_details_group_can_move(
+    const sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    sandbox3d_editor_details_group_id group, int direction)
+{
+    size_t from = 0U, to = 0U;
+    return sandbox3d_editor_ui_details_move_target(
+        state, prioritize_authoring, group, direction, &from, &to);
+}
+
+bool sandbox3d_editor_ui_move_visible_details_group(
+    sandbox3d_editor_ui_state* state, bool prioritize_authoring,
+    sandbox3d_editor_details_group_id group, int direction)
+{
+    size_t from = 0U, to = 0U;
+    unsigned char moving;
+    if (!sandbox3d_editor_ui_details_move_target(
+            state, prioritize_authoring, group, direction, &from, &to))
+        return false;
+    moving = state->details_group_order[from];
+    state->details_group_order[from] = state->details_group_order[to];
+    state->details_group_order[to] = moving;
+    return true;
+}

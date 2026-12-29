@@ -363,7 +363,9 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
     const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
     if (!counts.faces) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (dab_count > henka_authoring_mesh_sculpt_capacity(mesh)) return HENKA_ERROR_LIMIT;
+    /* The caller owns the complete path. Scratch storage scales with live
+     * topology alone, so a frame scheduling hint cannot limit this transaction. */
+    if (dab_count > SIZE_MAX / sizeof(*dabs)) return HENKA_ERROR_LIMIT;
     for (size_t i=0U;i<dab_count;++i)
         if (!sculpt_valid_dab(&dabs[i])) return HENKA_ERROR_INVALID_ARGUMENT;
     sculpt_vertex* vertices=henka_calloc(counts.vertices,sizeof(*vertices));

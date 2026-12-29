@@ -1249,6 +1249,30 @@ function ConvertFrom-HenkaAutomationInputRecordLine {
     return $fields
 }
 
+# The receipt is confined to a single queued input and its next completed
+# modeling layout. Neither earlier frames nor a later input can acknowledge it.
+function Get-HenkaModelInputFrameReceipt {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Log,
+        [Parameter(Mandatory = $true)][long]$Record,
+        [Parameter(Mandatory = $true)][ValidateSet('move','button-down','button-up')][string]$Type,
+        [Parameter(Mandatory = $true)][ValidateSet('none','left')][string]$Button,
+        [Parameter(Mandatory = $true)][ValidateSet('0','1')][string]$ReleaseConsumed,
+        [Parameter(Mandatory = $true)][long]$AfterFrame,
+        [Parameter(Mandatory = $true)][string]$ModelFramePattern
+    )
+    $inputPattern = '(?m)^HENKA_AUTOMATION_DIAGNOSTIC input record={0} type={1} button={2} release_consumed={3}\r?$' -f $Record,$Type,$Button,$ReleaseConsumed
+    $inputAck = [regex]::Match($Log,$inputPattern)
+    if (!$inputAck.Success) { return $null }
+    $following = $Log.Substring($inputAck.Index + $inputAck.Length)
+    $model = [regex]::Match($following,$ModelFramePattern)
+    if (!$model.Success -or [long]$model.Groups[1].Value -le $AfterFrame) { return $null }
+    if ($following.Substring(0,$model.Index) -match '(?m)^HENKA_AUTOMATION_DIAGNOSTIC input record=') {
+        return $null
+    }
+    return [pscustomobject]@{Record=$Record;Frame=[long]$model.Groups[1].Value;Line=$model.Value}
+}
+
 function ConvertFrom-HenkaGameAuthoringPlayControlsLine {
     param([Parameter(Mandatory = $true)][string]$Line)
 

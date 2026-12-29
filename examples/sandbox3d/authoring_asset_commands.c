@@ -145,6 +145,8 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
         request.primitive.height = 2.0f;
     }
 
+    if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CONE)
+        request.primitive.subdivisions = 4U;
     if (action == SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE)
     {
         request.primitive.height = 4.0f;

@@ -114,8 +114,8 @@ With a visible unlocked selection:
 | `X`, `Y`, `Z` | Choose transform axis |
 | `Enter` / `Left Mouse` | Confirm |
 | `Escape` / `Right Mouse` | Cancel and restore original transform |
-| `Left Ctrl` | Stepped adjustment |
-| `Left Shift` | Finer movement |
+| Either `Ctrl` | Stepped adjustment |
+| Either `Shift` | Finer movement |
 
 Changing selection, clearing selection, hiding or locking the target, or changing tools cancels the active transform session.
 
@@ -453,6 +453,8 @@ The transform gizmo:
 - stops safely when viewport state changes during drag;
 - uses internal helper pieces excluded from normal runtime selection and Scene Objects.
 
+In Vertex, Edge or Face mode, Move, Rotate and Scale target the selected mesh components, not the whole object. G/R/S use the same edit session. X/Y/Z constrain an axis, numeric rotation uses degrees, and numeric scale uses a multiplier. Confirm to commit one undoable edit; Escape or lost capture cancels. Normal selection respects unrelated opaque geometry; X-Ray permits selecting through it while retaining the front-facing rule.
+
 Hidden objects are automatically transform-locked. Showing an object does not unlock it. `Unlock Transform` is explicit.
 
 Direct Transform QA controls exercise selected-object mutation through the same Action API and provide a diagnostic path when gizmo interaction needs investigation.
@@ -598,7 +600,7 @@ Current fields include:
 
 ### New Scene
 
-In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document, Terrain, or project startup-scene selection has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If all three are clean, the new scene opens immediately. Cancel retains the current scene and edits. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
+In Game Authoring, **New Scene** is available from the Actions group without selecting an object. If the Scene Document, Terrain, or project startup-scene selection has unsaved changes, the shared Save / Discard / Cancel prompt protects them before replacement. If all three are clean, the new scene opens immediately. Cancel retains the current scene and edits. In this prompt, Tab and Shift+Tab (or Down and Up) move visible focus through Save, Discard, and Cancel; Enter activates the focused choice, and Escape cancels. No choice is preselected for Enter when the prompt opens or reopens. New Scene creates an empty, unsaved scene with the normal camera and default environment and clears the selection; it does not modify the previously saved scene file.
 
 The new scene has no saved path. Save and Reload fail closed until a path exists; use **Save As** to choose a project-relative scene path. A successful Save As writes the new `.hscene` file and selects it as the project's startup scene.
 
@@ -864,6 +866,7 @@ Scene View remains the main viewport and is not detachable yet.
 - Studio and Assembly provide two additional bounded local layout snapshots.
 - Restoring a slot redocks detached panels before applying the snapshot.
 - `Tab` / `Shift+Tab` cycles focus across visible workspace panels.
+- With Scene Objects focused, Up and Down move the visible row focus without changing the active object. Enter selects the focused object through the same hierarchy action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
 - The focused header shows a green accent.
 - Merged workspace tabs can activate, reorder, and accept dropped panels.
 - Tools > Undo Layout / Redo Layout operate on bounded workspace history.
@@ -883,7 +886,7 @@ Property groups have:
 
 Wheel and continuous touchpad deltas remain with the panel body while hovered. Scene View retains wheel ownership for camera zoom.
 
-Object Details supports bounded up/down property-group reordering. The order is presentation-only and persists independently of selected-object state.
+Object Details supports bounded **Up** and **Down** property-group reordering. Authoring is pinned to the top when a native-editable object is selected, and unavailable movements are not shown. The order is presentation-only and persists independently of selected-object state. The action labels retain their full readable size in compact layouts.
 
 ## Diagnostics
 
@@ -1149,7 +1152,7 @@ progress.
 
 ### Physics limits
 
-- The bounded 3D Physics V1 runtime supports sphere, upright capsule, axis-aligned box, plane, static heightfield and static triangle-mesh colliders. The normal authored Scene Document covers the supported sphere/box/capsule subset. See [3D Physics](../physics.md) for shape-pair restrictions.
+- The bounded 3D Physics runtime supports sphere, upright capsule, axis-aligned box, explicit oriented box, plane, static heightfield and static triangle-mesh colliders. The authored Scene Document covers sphere, axis-aligned box, upright capsule and oriented box; select the explicit Oriented Box in the Physics shape cycle for a rotated box collider in Play. The collider offset remains world-space; a hinged door needs separately validated rotation and pivot control. See [3D Physics](../physics.md) for shape-pair restrictions.
 - Advanced collider/solver features remain future work.
 - Manual desktop QA remains required for collision feel and debug-overlay readability.
 
@@ -1172,3 +1175,55 @@ The bounded Prefab workflow is available through the normal editor surfaces:
 - use **Delete Instance** to remove the complete mapped instance.
 
 Apply does not silently rewrite the reusable `.hprefab` source. Instance Apply/Revert participates in the existing Game Authoring undo/redo authority. Unsupported or ambiguous provenance fails closed.
+
+### Play a saved project
+
+Run `HenkaSandbox3D.exe --play-project "C:\Games\MyProject"` from the
+package directory. Choose the directory containing the Henka project.
+The player opens the startup scene in Rendered mode. It uses a separate
+Play scene and leaves the editor closed. Move with WASD, hold the right
+mouse button to look around, press F to interact and Esc to exit.
+Without an explicit player binding the historical free camera remains active
+and can pass through walls. For an opt-in first-person controller, configure
+these optional settings in the project's existing `henka.project` file:
+
+```text
+player_mode=controller
+player_controller_id=1
+player_eye_height=0.65
+```
+
+Use the actual startup-scene document ID of an authored root object with a
+Character Controller, not an object name or the first available controller.
+The example ID and eye height are illustrative; eye height is a finite
+world-Y offset from that actor. WASD then uses camera-relative, pitch-independent
+planar input, the camera follows the physics actor, and F excludes that actor.
+Other controllers continue physics without receiving the same global movement.
+Assigning this project binding is currently manifest configuration, not a
+complete editor player-setup workflow. Editor Play also follows the configured
+actor: start Play, hide Tools with F4, move with WASD, use the right mouse
+button to look, and press F to dispatch an interaction. While Tools are
+visible, the configured player receives neutral gameplay input. Stop restores
+the prior editing camera and does not change authored transforms. Editor
+dialogue presentation and cinematic control transitions are separate
+integration work. If the binding points to a missing or invalid controller,
+Play fails without mutating the authoring scene. Changing
+the bound startup path requires explicit rebinding; the existing scene move
+transaction retains its identity. For free-camera projects omit the three
+settings. Player meshes may be configured not to render from inside the
+first-person eye. [Standalone dialogue bindings](../dialogue-project-play.md) are separate from
+player control. Runtime scene changes and automatic campaign persistence are
+not implied by either.
+
+For optional scene-local progress, launch
+`HenkaSandbox3D.exe --play-project "C:\Games\MyProject" --progress my-game chapter`.
+Reuse the same stable project ID and slot. Escape outside dialogue saves
+committed State and exits; Escape inside dialogue cancels it. Ordinary
+window close or an interrupted/failed session does not save. See
+[Standalone progress](../project-player-progress.md) for the user-data
+location, lock behavior and restart scope.
+
+For automated testing, `--check-project` opens the same project hidden,
+steps Play once and checks the rendered draw count and resource drops.
+It requires a visible subject in the saved view. A successful check does
+not evaluate visual quality or guarantee that every level is playable.

@@ -70,7 +70,7 @@ foreach ($relativePath in $trackedPaths) {
     }
 
     if (-not $relativePath.StartsWith("third_party/", [System.StringComparison]::OrdinalIgnoreCase) -and
-        (Get-Item -LiteralPath $absolutePath).Length -gt 10MB) {
+        (Get-Item -LiteralPath $absolutePath -Force).Length -gt 10MB) {
         Add-Finding "${relativePath}: first-party file exceeds the 10 MiB repository limit"
     }
 }

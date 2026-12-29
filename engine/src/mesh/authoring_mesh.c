@@ -3065,6 +3065,78 @@ static bool authoring_face_has_hard_edge_at_vertex(
     return false;
 }
 
+henka_result henka_authoring_mesh_face_tessellation(
+    const henka_authoring_mesh* mesh, henka_authoring_face_id id,
+    henka_authoring_triangle_corners** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = NULL;
+    const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, id);
+    if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (face->corner_count == 3U) return HENKA_SUCCESS;
+    /* Retain the historical diagonal for convex and warped surfaces. Only
+     * change a planar fan when one of its triangles reverses winding. */
+    const henka_authoring_vertex* first = authoring_vertex_const(mesh, face->vertices[0]);
+    if (!first) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec3 origin = first->position;
+    henka_vec3 prior = {0};
+    henka_vec3 reference = {0};
+    bool reversed = false;
+    for (size_t i = 1U; i < face->corner_count; ++i)
+    {
+        const henka_authoring_vertex* v = authoring_vertex_const(mesh, face->vertices[i]);
+        if (!v) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_vec3 delta = henka_vec3_subtract(v->position, origin);
+        const henka_vec3 area = henka_vec3_cross(prior, delta);
+        if (henka_vec3_dot(area, reference) < 0.0f) reversed = true;
+        if (henka_vec3_dot(area, area) > 0.0f) reference = area;
+        prior = delta;
+    }
+    if (!reversed) return HENKA_SUCCESS;
+
+    double normal[3];
+    if (!henka_authoring_mesh_face_normal_area_internal(mesh, face, normal))
+        return HENKA_SUCCESS;
+    for (size_t i = 1U; i < face->corner_count; ++i)
+    {
+        const henka_vec3 delta = henka_vec3_subtract(
+            authoring_vertex_const(mesh, face->vertices[i])->position, origin);
+        const double offset = normal[0]*delta.x + normal[1]*delta.y + normal[2]*delta.z;
+        if (fabs(offset) > 1e-4) return HENKA_SUCCESS;
+    }
+
+    henka_authoring_vertex_id (*triangles)[3] = NULL;
+    henka_vec2 (*uvs)[3] = NULL;
+    henka_result result = henka_authoring_face_triangles_internal(mesh, face, &triangles, &uvs);
+    /* A pose or interactive bevel can give a retained loop no simple planar
+     * interior (e.g. an overlap or collapse). Render and query the historical
+     * triangles in that domain rather than rejecting an existing surface.
+     * Resource/representation failures must still reach the caller. */
+    if (result == HENKA_ERROR_INVALID_ARGUMENT) return HENKA_SUCCESS;
+    if (result != HENKA_SUCCESS) return result;
+    henka_authoring_triangle_corners* spans = henka_calloc(face->corner_count - 2U, sizeof(*spans));
+    if (!spans) result = HENKA_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; result == HENKA_SUCCESS && i < face->corner_count - 2U; ++i)
+    {
+        for (size_t j = 0; j < 3U; ++j)
+        {
+            size_t k = 0;
+            while (k < face->corner_count && face->vertices[k] != triangles[i][j]) ++k;
+            if (k == face->corner_count)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                break;
+            }
+            spans[i].corner[j] = k;
+        }
+    }
+    henka_free(triangles);
+    henka_free(uvs);
+    if (result == HENKA_SUCCESS) *out = spans;
+    else henka_free(spans);
+    return result;
+}
+
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data)
 {
     henka_vec3* face_normals = NULL;
@@ -3182,6 +3254,13 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
             continue;
         }
         face_normals[face_index] = authoring_face_normal(mesh, face);
+        if (face->corner_count > 3U)
+        {
+            henka_vec3 winding;
+            if (henka_authoring_mesh_get_face_normal(mesh, face->id, &winding) == HENKA_SUCCESS &&
+                henka_vec3_dot(winding, face_normals[face_index]) < 0.0f)
+                face_normals[face_index] = winding;
+        }
         if (henka_vec3_length(face_normals[face_index]) <= 0.00001f)
         {
             result = HENKA_ERROR_NUMERIC_RANGE;
@@ -3289,12 +3368,16 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
             out_data->vertices[output_vertex].tangent = (henka_vec4){1.0f, 0.0f, 0.0f, 1.0f};
             ++output_vertex;
         }
-        for (corner = 1U; corner + 1U < face->corner_count; ++corner)
+        henka_authoring_triangle_corners* triangles = NULL;
+        result = henka_authoring_mesh_face_tessellation(mesh, face->id, &triangles);
+        if (result != HENKA_SUCCESS) goto cleanup;
+        for (corner = 0; corner < face->corner_count - 2U; ++corner)
         {
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count);
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + corner);
-            out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + corner + 1U);
+            const henka_authoring_triangle_corners tri = henka_authoring_triangle_at(triangles, corner);
+            for (size_t k = 0; k < 3U; ++k)
+                out_data->indices[output_index++] = (uint32_t)(output_vertex - face->corner_count + tri.corner[k]);
         }
+        henka_free(triangles);
     }
     out_data->vertex_count = required_vertices;
     out_data->index_count = required_indices;
@@ -3313,7 +3396,8 @@ static bool authoring_desc_equal(const henka_authoring_mesh_desc* left, const he
         left->max_faces == right->max_faces && left->max_face_corners == right->max_face_corners;
 }
 
-static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh)
+static henka_result authoring_clone_with_space(const henka_authoring_mesh* source,
+    const henka_authoring_mesh_desc* space, henka_authoring_mesh** out_mesh)
 {
     henka_authoring_mesh* clone;
     size_t index;
@@ -3322,7 +3406,10 @@ static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* so
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    result = henka_authoring_mesh_create(&source->desc, &clone);
+    if (space && (space->max_vertices < source->desc.max_vertices ||
+        space->max_edges < source->desc.max_edges || space->max_faces < source->desc.max_faces ||
+        space->max_face_corners < source->desc.max_face_corners)) return HENKA_ERROR_INVALID_ARGUMENT;
+    result = henka_authoring_mesh_create(space ? space : &source->desc, &clone);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -3377,6 +3464,14 @@ static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* so
     *out_mesh = clone;
     return HENKA_SUCCESS;
 }
+
+static henka_result authoring_mesh_clone_internal(const henka_authoring_mesh* source,
+    henka_authoring_mesh** out_mesh)
+{
+    return authoring_clone_with_space(source, NULL, out_mesh);
+}
+
+#include "authoring_combine.inc"
 
 henka_result henka_authoring_mesh_clone(const henka_authoring_mesh* source, henka_authoring_mesh** out_mesh)
 {
@@ -3754,6 +3849,18 @@ henka_result henka_authoring_mesh_recover_quads(
     float uv_epsilon,
     size_t* out_merged_pairs)
 {
+    return henka_authoring_mesh_recover_quads_internal(mesh, minimum_normal_dot,
+        minimum_diagonal_ratio, uv_epsilon, NULL, 0U, out_merged_pairs);
+}
+
+henka_result henka_authoring_mesh_recover_quads_internal(
+    henka_authoring_mesh* mesh,
+    float minimum_normal_dot,
+    float minimum_diagonal_ratio,
+    float uv_epsilon,
+    const henka_authoring_face_id* region, size_t region_count,
+    size_t* out_merged_pairs)
+{
     authoring_quad_candidate* candidates = NULL;
     typedef struct quad_loop
     {
@@ -3789,9 +3896,32 @@ henka_result henka_authoring_mesh_recover_quads(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (mesh->active_faces < 2U) return HENKA_SUCCESS;
+    if ((region == NULL) != (region_count == 0U) || region_count > mesh->active_faces)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (region)
+    {
+        /* Use the pairing scratch space for membership before sorting. */
+        paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
+        if (!paired) return HENKA_ERROR_OUT_OF_MEMORY;
+        for (size_t i = 0; i < region_count; ++i)
+        {
+            const size_t slot = authoring_face_slot(mesh, region[i]);
+            if (slot >= mesh->desc.max_faces || paired[slot])
+            {
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+                goto cleanup;
+            }
+            paired[slot] = true;
+        }
+        if (region_count < 2U) goto cleanup;
+    }
+    if (mesh->active_faces < 2U) goto cleanup;
     candidates = henka_calloc(mesh->active_edges, sizeof(*candidates));
-    if (!candidates) return HENKA_ERROR_OUT_OF_MEMORY;
+    if (!candidates)
+    {
+        result = HENKA_ERROR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
 
     for (edge_index = 0U;
          edge_index < mesh->desc.max_edges;
@@ -3805,6 +3935,18 @@ henka_result henka_authoring_mesh_recover_quads(
                 uv_epsilon,
                 &candidates[candidate_count]))
         {
+            if (region)
+            {
+                const authoring_quad_candidate* pair = &candidates[candidate_count];
+                const size_t a = authoring_face_slot(mesh, pair->first_face);
+                const size_t b = authoring_face_slot(mesh, pair->second_face);
+                if (a >= mesh->desc.max_faces || b >= mesh->desc.max_faces)
+                {
+                    result = HENKA_ERROR_INVALID_STATE;
+                    goto cleanup;
+                }
+                if (!paired[a] || !paired[b]) continue;
+            }
             ++candidate_count;
         }
     }
@@ -3827,7 +3969,8 @@ henka_result henka_authoring_mesh_recover_quads(
     }
     const size_t capacity = mesh->active_faces / 2U < candidate_count
         ? mesh->active_faces / 2U : candidate_count;
-    paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
+    if (paired) memset(paired, 0, mesh->desc.max_faces * sizeof(*paired));
+    else paired = henka_calloc(mesh->desc.max_faces, sizeof(*paired));
     loops = henka_calloc(capacity, sizeof(*loops));
     updates = henka_calloc(capacity * 2U, sizeof(*updates));
     if (!paired || !loops || !updates)
@@ -3948,12 +4091,21 @@ static henka_result authoring_history_append(
 
 static bool authoring_history_mesh_matches(
     const henka_authoring_mesh_history* history,
-    const henka_authoring_mesh* mesh)
+    const henka_authoring_mesh* mesh,
+    bool allow_growth)
 {
-    return history != NULL && mesh != NULL && history->undo_count > 0U &&
-        history->owner_lineage_id != 0U &&
-        history->owner_lineage_id == mesh->lineage_id &&
-        authoring_desc_equal(&history->undo[0]->desc, &mesh->desc);
+    if (!history || !mesh || !history->undo_count || !history->owner_lineage_id ||
+        history->owner_lineage_id != mesh->lineage_id)
+        return false;
+
+    /* Only checkpointing may introduce larger storage. Restore always
+     * requires the current capacity, even after crossing a growth step. */
+    const henka_authoring_mesh_desc* current = &history->undo[history->undo_count - 1U]->desc;
+    return authoring_desc_equal(current, &mesh->desc) ||
+        (allow_growth && current->max_vertices <= mesh->desc.max_vertices &&
+         current->max_edges <= mesh->desc.max_edges &&
+         current->max_faces <= mesh->desc.max_faces &&
+         current->max_face_corners <= mesh->desc.max_face_corners);
 }
 
 henka_result henka_authoring_mesh_history_create(const henka_authoring_mesh* initial_mesh, size_t max_steps, henka_authoring_mesh_history** out_history)
@@ -4019,7 +4171,7 @@ henka_result henka_authoring_mesh_history_checkpoint(henka_authoring_mesh_histor
 {
     henka_authoring_mesh* snapshot = NULL;
     henka_result result;
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_validate(mesh))
+    if (!authoring_history_mesh_matches(history, mesh, true) || !henka_authoring_mesh_validate(mesh))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4064,7 +4216,9 @@ static henka_result authoring_history_restore(
     size_t target_index,
     henka_authoring_mesh** opposite,
     size_t* target_count,
-    size_t* opposite_count)
+    size_t* opposite_count,
+    henka_authoring_history_publish_fn publish,
+    void* context)
 {
     henka_authoring_mesh* current = NULL;
     henka_authoring_mesh* replacement = NULL;
@@ -4094,8 +4248,21 @@ static henka_result authoring_history_restore(
     opposite_snapshot = restoring_redo
         ? target[*target_count - 1U]
         : current;
-    authoring_mesh_swap(mesh, replacement);
-    henka_authoring_mesh_destroy(replacement);
+    if (publish)
+    {
+        result = publish(context, replacement);
+        if (result != HENKA_SUCCESS)
+        {
+            henka_authoring_mesh_destroy(replacement);
+            henka_authoring_mesh_destroy(current);
+            return result;
+        }
+    }
+    else
+    {
+        authoring_mesh_swap(mesh, replacement);
+        henka_authoring_mesh_destroy(replacement);
+    }
     if (!restoring_redo)
     {
         henka_authoring_mesh_destroy(target[*target_count - 1U]);
@@ -4109,30 +4276,41 @@ static henka_result authoring_history_restore(
         opposite, opposite_count, history->max_steps, opposite_snapshot);
 }
 
+static henka_result authoring_history_move(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context)
+{
+    if (!authoring_history_mesh_matches(history, mesh, false) ||
+        !(undo ? henka_authoring_mesh_history_can_undo(history)
+               : henka_authoring_mesh_history_can_redo(history)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    henka_authoring_mesh*** opposite = undo ? &history->redo : &history->undo;
+    size_t* capacity = undo ? &history->redo_capacity : &history->undo_capacity;
+    size_t* count = undo ? &history->redo_count : &history->undo_count;
+    const henka_result reserve = authoring_history_reserve(opposite, capacity, *count, history->max_steps);
+    if (reserve != HENKA_SUCCESS) return reserve;
+    return authoring_history_restore(history, mesh, undo ? history->undo : history->redo,
+        undo ? history->undo_count - 2U : history->redo_count - 1U,
+        *opposite, undo ? &history->undo_count : &history->redo_count, count, publish, context);
+}
+
+henka_result henka_authoring_mesh_history_publish(
+    henka_authoring_mesh_history* history, henka_authoring_mesh* mesh, bool undo,
+    henka_authoring_history_publish_fn publish, void* context)
+{
+    if (!publish) return HENKA_ERROR_INVALID_ARGUMENT;
+    return authoring_history_move(history, mesh, undo, publish, context);
+}
+
 henka_result henka_authoring_mesh_history_undo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_history_can_undo(history))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    const henka_result reserve=authoring_history_reserve(&history->redo,&history->redo_capacity,
-        history->redo_count,history->max_steps);
-    if (reserve!=HENKA_SUCCESS) return reserve;
-    return authoring_history_restore(history, mesh, history->undo, history->undo_count - 2U,
-        history->redo, &history->undo_count, &history->redo_count);
+    return authoring_history_move(history, mesh, true, NULL, NULL);
 }
 
 henka_result henka_authoring_mesh_history_redo(henka_authoring_mesh_history* history, henka_authoring_mesh* mesh)
 {
-    if (!authoring_history_mesh_matches(history, mesh) || !henka_authoring_mesh_history_can_redo(history))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    const henka_result reserve=authoring_history_reserve(&history->undo,&history->undo_capacity,
-        history->undo_count,history->max_steps);
-    if (reserve!=HENKA_SUCCESS) return reserve;
-    return authoring_history_restore(history, mesh, history->redo, history->redo_count - 1U,
-        history->undo, &history->redo_count, &history->undo_count);
+    return authoring_history_move(history, mesh, false, NULL, NULL);
 }
 
 typedef struct authoring_binary_sink

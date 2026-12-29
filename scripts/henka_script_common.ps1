@@ -849,6 +849,13 @@ function Get-HenkaBuildArtifact {
             Target = if ([string]::IsNullOrWhiteSpace($target)) { "default" } else { $target }
         }
     }
+    if ($target -eq "henka_dedicated_server") {
+        return [pscustomobject]@{
+            Path = Join-Path $BuildRoot "examples\dedicated_server\$Configuration\henka_dedicated_server.exe"
+            Kind = "executable"
+            Target = $target
+        }
+    }
     if ($target -eq "henka" -or $target -eq "henka_runtime") {
         return [pscustomobject]@{
             Path = Join-Path $BuildRoot "engine\$Configuration\$target.lib"
@@ -1346,7 +1353,7 @@ function ConvertFrom-HenkaCTestJsonListing {
     }
 }
 
-function Get-HenkaCTestCommandRecords {
+function Get-HenkaCTestJsonListing {
     param(
         [Parameter(Mandatory = $true)]
         [string]$BuildRoot,
@@ -1360,7 +1367,7 @@ function Get-HenkaCTestCommandRecords {
     $testManifest = Join-Path $BuildRoot "CTestTestfile.cmake"
     if (-not (Test-Path -LiteralPath $BuildRoot -PathType Container) -or
         -not (Test-Path -LiteralPath $testManifest -PathType Leaf)) {
-        return @()
+        return ""
     }
 
     $cmake = Get-HenkaCMakePath
@@ -1399,11 +1406,21 @@ function Get-HenkaCTestCommandRecords {
     if ($jsonStart -lt 0 -or $jsonEnd -lt $jsonStart) {
         throw "CTest did not return a JSON test listing for '$BuildRoot'."
     }
-    $jsonText = ([string]$capture.Stdout).Substring(
+    return ([string]$capture.Stdout).Substring(
         $jsonStart, $jsonEnd - $jsonStart + 1)
-    return @(ConvertFrom-HenkaCTestJsonListing `
-        -JsonText $jsonText `
-        -BuildRoot $BuildRoot)
+}
+
+function Get-HenkaCTestCommandRecords {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildRoot,
+        [ValidateSet("Debug", "Release")]
+        [string]$Configuration = "Debug",
+        [string]$TestFilter = ""
+    )
+    $jsonText = Get-HenkaCTestJsonListing -BuildRoot $BuildRoot -Configuration $Configuration -TestFilter $TestFilter
+    if ([string]::IsNullOrWhiteSpace($jsonText)) { return @() }
+    return @(ConvertFrom-HenkaCTestJsonListing -JsonText $jsonText -BuildRoot $BuildRoot)
 }
 
 function Assert-HenkaCTestFilterMatchesRegisteredTests {

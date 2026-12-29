@@ -227,6 +227,16 @@ Run the exact Release path with:
 .\scripts\test_windows.ps1 -Configuration Release
 ```
 
+The hosted Windows CI separates its bounded full build from native test
+execution. The validation build uses the same compiler configuration and
+records provenance. The subsequent exact prepared mode verifies the source,
+primary executable, complete registered CTest commands and native test
+binary identities, executes every case without rebuilding, and checks the
+inventory again before recording validated provenance. A missing or changed
+prepared build is an error, not a skipped test. Local default commands above
+continue to configure/build/test as before.
+
+
 For a single executable-backed test, provide an exact regular-expression
 filter:
 

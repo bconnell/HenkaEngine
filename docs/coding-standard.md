@@ -20,6 +20,13 @@
 - Validate arguments where practical.
 - Do not allow silent failure paths.
 - Log meaningful failure information for startup, asset, platform, and renderer problems.
+- Initialize optional or conditionally produced output locals to an explicit
+  safe sentinel before calls, and retain the success guard before consuming
+  them. This is required for guarded pointer, UV, distance and geometry results;
+  do not suppress uninitialized-value diagnostics to accommodate one compiler.
+- Validate changed code with the project's existing strict compiler gates.
+  Passing a different toolchain does not prove MSVC or platform acceptance.
+
 
 ## File organization
 

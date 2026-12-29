@@ -15,7 +15,13 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(28)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(33)
+#define HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION UINT32_C(33)
+#define HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION UINT32_C(32)
+#define HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION UINT32_C(31)
+#define HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION UINT32_C(30)
+#define HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION UINT32_C(29)
+#define HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION UINT32_C(28)
 #define HENKA_SCENE_DOCUMENT_PHYSICS2D_FORMAT_VERSION UINT32_C(27)
 #define HENKA_SCENE_DOCUMENT_PASSIVE_ANIMATION2D_FORMAT_VERSION UINT32_C(26)
@@ -185,13 +191,30 @@ typedef struct henka_scene_document_interaction
     bool enabled;
     float max_distance;
     char prompt[HENKA_SCENE_DOCUMENT_MAX_PROMPT_BYTES];
+    /* Explicit pinned direct parent; zero is ordinary nearest-hit behavior. */
+    henka_scene_document_id proxy_parent_id;
 } henka_scene_document_interaction;
+
+/* One-way authored gameplay opening, activated by the ordinary interaction
+ * on a root solid kinematic centered OBB. Local pivot is scaled with the
+ * object; rotation is a signed axis-angle vector in local axes, radians.
+ * Positive duration uses the native Play fixed tick. Disabled is all zero. */
+typedef struct henka_scene_document_hinged_door
+{
+    bool enabled;
+    henka_vec3 hinge_local;
+    henka_vec3 rotation_local;
+    uint32_t duration_ticks;
+} henka_scene_document_hinged_door;
 
 typedef struct henka_scene_document_physics
 {
     bool enabled;
     henka_physics_body_type body_type;
     henka_physics_shape_type shape;
+    /* World-space offset from the body transform position, as in the
+     * runtime collider descriptor. An oriented box rotates about its
+     * collider center; this offset does not rotate with the object. */
     henka_vec3 collider_offset;
     float sphere_radius;
     float capsule_radius;
@@ -319,6 +342,7 @@ typedef struct henka_scene_document_object
     henka_scene_document_source source;
     henka_scene_document_renderer renderer;
     henka_scene_document_interaction interaction;
+    henka_scene_document_hinged_door hinged_door;
     henka_scene_document_physics physics;
     henka_scene_document_character_controller character_controller;
     henka_audio_emitter_config audio;
@@ -392,6 +416,25 @@ henka_result henka_scene_document_content_equal(
     const henka_scene_document* right,
     bool* out_equal);
 size_t henka_scene_document_get_object_count(const henka_scene_document* document);
+/* Compact read-only projection for hierarchy and interaction-proxy validation.
+ * Copying complete document objects (including behavior and material payloads)
+ * is unnecessary in those paths, particularly on bounded worker stacks.
+ * These functions preserve the output on invalid index or ID. */
+typedef struct henka_scene_document_link_info
+{
+    henka_scene_document_id id;
+    henka_scene_document_id parent_id;
+    henka_scene_document_id interaction_proxy_parent_id;
+    bool interaction_enabled;
+    bool has_2d_presentation;
+} henka_scene_document_link_info;
+henka_result henka_scene_document_get_link_info_at(
+    const henka_scene_document* document,size_t index,
+    henka_scene_document_link_info* out_info);
+henka_result henka_scene_document_get_link_info(
+    const henka_scene_document* document,henka_scene_document_id id,
+    henka_scene_document_link_info* out_info);
+
 henka_result henka_scene_document_get_object_at(
     const henka_scene_document* document,
     size_t index,
@@ -435,6 +478,12 @@ henka_result henka_scene_document_set_environment(
 henka_result henka_scene_document_get_environment(
     const henka_scene_document* document,
     henka_scene_environment_desc* out_environment);
+/* Authored initial precipitation. Older documents default to zero; runtime
+ * advancement is not a document write. Invalid values are non-mutating. */
+henka_result henka_scene_document_set_precipitation(henka_scene_document* document,
+    henka_scene_precipitation_desc precipitation);
+henka_result henka_scene_document_get_precipitation(const henka_scene_document* document,
+    henka_scene_precipitation_desc* out_precipitation);
 /* The authored render settings contain direct lighting and fog values.
  * Value-owned local lights and probe volumes are stored separately; renderer
  * owned textures, shaders, and captured probe resources are not serialized.
@@ -448,6 +497,20 @@ henka_result henka_scene_document_get_render_settings(
 /* Local lights and reflection-probe volumes are value-owned authored scene
  * configuration. Renderer-owned captured textures are derived after load and
  * are not serialized as document state. */
+/* v28 remains the exact wire format for scenes with no extension.
+ * v29 carries a sorted sparse extension. Legacy resource setters affect
+ * only the first four slots and reflection probes. */
+henka_result henka_scene_document_get_extended_lights(const henka_scene_document* document,
+    const henka_scene_light_entry** out_entries,size_t* out_count);
+henka_result henka_scene_document_set_extended_lights(henka_scene_document* document,
+    const henka_scene_light_entry* entries,size_t count);
+henka_result henka_scene_document_add_light(henka_scene_document* document,
+    henka_scene_light_desc light,uint32_t* out_index);
+henka_result henka_scene_document_get_light(const henka_scene_document* document,
+    uint32_t index,henka_scene_light_desc* out);
+henka_result henka_scene_document_update_light(henka_scene_document* document,
+    uint32_t index,henka_scene_light_desc light);
+henka_result henka_scene_document_remove_light(henka_scene_document* document,uint32_t index);
 henka_result henka_scene_document_set_render_resources(
     henka_scene_document* document,
     henka_scene_render_resources resources);

@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include <henka/memory.h>
+#include "script_runtime_internal.h"
+#include "script_host_internal.h"
 
 typedef struct henka_script_behavior_slot
 {
@@ -43,7 +45,8 @@ static const henka_script_lifecycle_descriptor g_lifecycle_schema[] =
     {HENKA_SCRIPT_LIFECYCLE_TRIGGER_ENTER, "OnTriggerEnter", 2U, {HENKA_SCRIPT_API_VALUE_ENTITY, HENKA_SCRIPT_API_VALUE_I32}},
     {HENKA_SCRIPT_LIFECYCLE_TRIGGER_STAY, "OnTriggerStay", 2U, {HENKA_SCRIPT_API_VALUE_ENTITY, HENKA_SCRIPT_API_VALUE_I32}},
     {HENKA_SCRIPT_LIFECYCLE_TRIGGER_EXIT, "OnTriggerExit", 2U, {HENKA_SCRIPT_API_VALUE_ENTITY, HENKA_SCRIPT_API_VALUE_I32}},
-    {HENKA_SCRIPT_LIFECYCLE_DESTROY, "OnDestroy", 0U, {HENKA_SCRIPT_API_VALUE_VOID, HENKA_SCRIPT_API_VALUE_VOID}}
+    {HENKA_SCRIPT_LIFECYCLE_DESTROY, "OnDestroy", 0U, {HENKA_SCRIPT_API_VALUE_VOID, HENKA_SCRIPT_API_VALUE_VOID}},
+    {HENKA_SCRIPT_LIFECYCLE_DIALOGUE, "OnDialogue", 1U, {HENKA_SCRIPT_API_VALUE_DIALOGUE_EVENT, HENKA_SCRIPT_API_VALUE_VOID}}
 };
 
 static const size_t g_lifecycle_schema_count =
@@ -141,7 +144,7 @@ static bool henka_script_behavior_resolve(
 static bool henka_script_behavior_event_is_valid(henka_script_lifecycle_event event)
 {
     return event >= HENKA_SCRIPT_LIFECYCLE_CREATE &&
-        event <= HENKA_SCRIPT_LIFECYCLE_DESTROY;
+        event <= HENKA_SCRIPT_LIFECYCLE_DIALOGUE;
 }
 
 static bool henka_script_behavior_delta_is_valid(float delta_seconds)
@@ -162,6 +165,7 @@ static bool henka_script_behavior_transition_is_valid(
         case HENKA_SCRIPT_LIFECYCLE_UPDATE:
         case HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE:
         case HENKA_SCRIPT_LIFECYCLE_INTERACT:
+        case HENKA_SCRIPT_LIFECYCLE_DIALOGUE:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_ENTER:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_STAY:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_EXIT:
@@ -195,6 +199,7 @@ static henka_script_behavior_state henka_script_behavior_state_after(
         case HENKA_SCRIPT_LIFECYCLE_UPDATE:
         case HENKA_SCRIPT_LIFECYCLE_FIXED_UPDATE:
         case HENKA_SCRIPT_LIFECYCLE_INTERACT:
+        case HENKA_SCRIPT_LIFECYCLE_DIALOGUE:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_ENTER:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_STAY:
         case HENKA_SCRIPT_LIFECYCLE_COLLISION_EXIT:
@@ -234,6 +239,7 @@ static henka_result henka_script_behavior_dispatch_one(
     uint64_t event_source_entity,
     uint64_t event_other_entity,
     uint32_t event_type,
+    const henka_dialogue_event* dialogue_event,
     henka_script_behavior_report* out_report)
 {
     henka_script_behavior_slot* slot = &runtime->slots[index];
@@ -292,7 +298,8 @@ static henka_result henka_script_behavior_dispatch_one(
         event_id,
         event_source_entity,
         event_other_entity,
-        event_type};
+        event_type,
+        dialogue_event};
     previous_state = slot->state;
     if (slot->host != NULL &&
         henka_script_host_set_execution_context(
@@ -310,6 +317,9 @@ static henka_result henka_script_behavior_dispatch_one(
         }
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (slot->host)
+        henka_script_host_begin_project_callback(slot->host,slot->language==HENKA_SCRIPT_LANGUAGE_LUA,
+            event==HENKA_SCRIPT_LIFECYCLE_INTERACT || event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE);
     runtime->dispatching = true;
     callback_result = slot->callback(&context, slot->user_data, &instructions_used);
     runtime->dispatching = false;
@@ -318,6 +328,8 @@ static henka_result henka_script_behavior_dispatch_one(
         host_context_clear_result = henka_script_host_set_execution_context(
             slot->host,
             (henka_script_state_identity){0U, 0U});
+        const henka_result project_result=henka_script_host_end_project_callback(slot->host);
+        if (host_context_clear_result==HENKA_SUCCESS) host_context_clear_result=project_result;
     }
     if (instructions_used > slot->instruction_budget ||
         callback_result == HENKA_SCRIPT_CALLBACK_BUDGET_EXHAUSTED)
@@ -587,7 +599,7 @@ henka_result henka_script_behavior_runtime_dispatch(
         out_report->result = HENKA_SCRIPT_BEHAVIOR_INVALID_STATE;
     }
     if (runtime == NULL || runtime->dispatching ||
-        event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
+        (event == HENKA_SCRIPT_LIFECYCLE_EVENT || event == HENKA_SCRIPT_LIFECYCLE_DIALOGUE) ||
         !henka_script_behavior_event_is_valid(event) ||
         !henka_script_behavior_delta_is_valid(delta_seconds) ||
         !henka_script_behavior_resolve(runtime, behavior, &index))
@@ -606,6 +618,7 @@ henka_result henka_script_behavior_runtime_dispatch(
             0U,
             0U,
             0U,
+            NULL,
             out_report);
         runtime->dispatching = false;
         return result;
@@ -628,7 +641,7 @@ henka_result henka_script_behavior_runtime_dispatch_all(
         out_report->first_error = HENKA_SUCCESS;
     }
     if (runtime == NULL || runtime->dispatching ||
-        event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
+        (event == HENKA_SCRIPT_LIFECYCLE_EVENT || event == HENKA_SCRIPT_LIFECYCLE_DIALOGUE) ||
         !henka_script_behavior_event_is_valid(event) ||
         !henka_script_behavior_delta_is_valid(delta_seconds))
     {
@@ -657,6 +670,7 @@ henka_result henka_script_behavior_runtime_dispatch_all(
             0U,
             0U,
             0U,
+            NULL,
             &report);
         if (result != HENKA_SUCCESS && first_error == HENKA_SUCCESS)
         {
@@ -718,6 +732,7 @@ henka_result henka_script_behavior_runtime_dispatch_event(
             source_entity,
             0U,
             0U,
+            NULL,
             out_report);
         runtime->dispatching = false;
         return result;
@@ -766,6 +781,91 @@ henka_result henka_script_behavior_runtime_dispatch_event_all(
             source_entity,
             0U,
             0U,
+            NULL,
+            &report);
+        if (result != HENKA_SUCCESS && first_error == HENKA_SUCCESS)
+        {
+            first_error = result;
+        }
+        if (out_report != NULL)
+        {
+            if (report.result == HENKA_SCRIPT_BEHAVIOR_EXECUTED)
+            {
+                ++out_report->executed;
+            }
+            else if (report.result == HENKA_SCRIPT_BEHAVIOR_SKIPPED_DISABLED ||
+                     report.result == HENKA_SCRIPT_BEHAVIOR_SKIPPED_STOPPED)
+            {
+                ++out_report->skipped;
+            }
+            else
+            {
+                ++out_report->failed;
+            }
+        }
+    }
+    runtime->dispatching = false;
+    if (out_report != NULL)
+    {
+        out_report->first_error = first_error;
+    }
+    return first_error;
+}
+
+static henka_result henka_script_behavior_runtime_dispatch_signal_internal(
+    henka_script_behavior_runtime* runtime,
+    uint64_t entity_id,
+    henka_script_lifecycle_event event,
+    float delta_seconds,
+    uint64_t frame_index,
+    uint32_t event_id,
+    uint64_t source_entity,
+    uint64_t other_entity,
+    uint32_t event_type,
+    const henka_dialogue_event* dialogue_event,
+    henka_script_behavior_batch_report* out_report)
+{
+    size_t index;
+    henka_result first_error = HENKA_SUCCESS;
+    if (out_report != NULL)
+    {
+        memset(out_report, 0, sizeof(*out_report));
+        out_report->event = event;
+        out_report->first_error = HENKA_SUCCESS;
+    }
+    if (runtime == NULL || runtime->dispatching || entity_id == 0U ||
+        event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
+        ((event==HENKA_SCRIPT_LIFECYCLE_DIALOGUE)!=(dialogue_event!=NULL)) ||
+        !henka_script_behavior_event_is_valid(event) ||
+        !henka_script_behavior_delta_is_valid(delta_seconds))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    runtime->dispatching = true;
+    for (index = 0U; index < HENKA_SCRIPT_RUNTIME_MAX_BEHAVIORS; ++index)
+    {
+        henka_script_behavior_report report;
+        henka_result result;
+        if (!runtime->slots[index].occupied ||
+            runtime->slots[index].entity_id != entity_id)
+        {
+            continue;
+        }
+        if (out_report != NULL)
+        {
+            ++out_report->attempted;
+        }
+        result = henka_script_behavior_dispatch_one(
+            runtime,
+            index,
+            event,
+            delta_seconds,
+            frame_index,
+            event_id,
+            source_entity,
+            other_entity,
+            event_type,
+            dialogue_event,
             &report);
         if (result != HENKA_SUCCESS && first_error == HENKA_SUCCESS)
         {
@@ -797,84 +897,38 @@ henka_result henka_script_behavior_runtime_dispatch_event_all(
 }
 
 henka_result henka_script_behavior_runtime_dispatch_signal_for_entity(
-    henka_script_behavior_runtime* runtime,
-    uint64_t entity_id,
-    henka_script_lifecycle_event event,
-    float delta_seconds,
-    uint64_t frame_index,
-    uint32_t event_id,
-    uint64_t source_entity,
-    uint64_t other_entity,
-    uint32_t event_type,
+    henka_script_behavior_runtime* runtime,uint64_t entity_id,
+    henka_script_lifecycle_event event,float delta_seconds,uint64_t frame_index,
+    uint32_t event_id,uint64_t source_entity,uint64_t other_entity,uint32_t event_type,
     henka_script_behavior_batch_report* out_report)
 {
-    size_t index;
-    henka_result first_error = HENKA_SUCCESS;
-    if (out_report != NULL)
+    return henka_script_behavior_runtime_dispatch_signal_internal(runtime,entity_id,event,delta_seconds,
+        frame_index,event_id,source_entity,other_entity,event_type,NULL,out_report);
+}
+
+bool henka_script_behavior_runtime_has_started_lua(const henka_script_behavior_runtime* runtime,
+    henka_script_state_identity identity)
+{
+    if(!runtime) return false;
+    for(size_t i=0U;i<HENKA_SCRIPT_RUNTIME_MAX_BEHAVIORS;++i)
     {
-        memset(out_report, 0, sizeof(*out_report));
-        out_report->event = event;
-        out_report->first_error = HENKA_SUCCESS;
+        const henka_script_behavior_slot* slot=&runtime->slots[i];
+        if(slot->occupied && slot->entity_id==identity.entity_id && slot->behavior_id==identity.behavior_id &&
+            slot->enabled && slot->language==HENKA_SCRIPT_LANGUAGE_LUA && slot->state==HENKA_SCRIPT_BEHAVIOR_STARTED)
+            return true;
     }
-    if (runtime == NULL || runtime->dispatching || entity_id == 0U ||
-        event == HENKA_SCRIPT_LIFECYCLE_EVENT ||
-        !henka_script_behavior_event_is_valid(event) ||
-        !henka_script_behavior_delta_is_valid(delta_seconds))
-    {
+    return false;
+}
+
+henka_result henka_script_behavior_runtime_dispatch_dialogue_for_entity(
+    henka_script_behavior_runtime* runtime,uint64_t target_id,uint64_t actor_id,
+    const henka_dialogue_event* event,uint64_t frame_index,henka_script_behavior_batch_report* out_report)
+{
+    if (!event || (event->kind!=HENKA_DIALOGUE_EVENT_STARTED && event->kind!=HENKA_DIALOGUE_EVENT_CHOICE &&
+        event->kind!=HENKA_DIALOGUE_EVENT_ENDED && event->kind!=HENKA_DIALOGUE_EVENT_CANCELLED))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    runtime->dispatching = true;
-    for (index = 0U; index < HENKA_SCRIPT_RUNTIME_MAX_BEHAVIORS; ++index)
-    {
-        henka_script_behavior_report report;
-        henka_result result;
-        if (!runtime->slots[index].occupied ||
-            runtime->slots[index].entity_id != entity_id)
-        {
-            continue;
-        }
-        if (out_report != NULL)
-        {
-            ++out_report->attempted;
-        }
-        result = henka_script_behavior_dispatch_one(
-            runtime,
-            index,
-            event,
-            delta_seconds,
-            frame_index,
-            event_id,
-            source_entity,
-            other_entity,
-            event_type,
-            &report);
-        if (result != HENKA_SUCCESS && first_error == HENKA_SUCCESS)
-        {
-            first_error = result;
-        }
-        if (out_report != NULL)
-        {
-            if (report.result == HENKA_SCRIPT_BEHAVIOR_EXECUTED)
-            {
-                ++out_report->executed;
-            }
-            else if (report.result == HENKA_SCRIPT_BEHAVIOR_SKIPPED_DISABLED ||
-                     report.result == HENKA_SCRIPT_BEHAVIOR_SKIPPED_STOPPED)
-            {
-                ++out_report->skipped;
-            }
-            else
-            {
-                ++out_report->failed;
-            }
-        }
-    }
-    runtime->dispatching = false;
-    if (out_report != NULL)
-    {
-        out_report->first_error = first_error;
-    }
-    return first_error;
+    return henka_script_behavior_runtime_dispatch_signal_internal(runtime,target_id,
+        HENKA_SCRIPT_LIFECYCLE_DIALOGUE,0.0f,frame_index,0U,actor_id,0U,0U,event,out_report);
 }
 
 size_t henka_script_behavior_runtime_get_count(

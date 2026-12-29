@@ -87,6 +87,9 @@
 #ifndef GL_MAX_COLOR_ATTACHMENTS
 #define GL_MAX_COLOR_ATTACHMENTS 0x8CDF
 #endif
+#ifndef GL_DEPTH_CLAMP
+#define GL_DEPTH_CLAMP 0x864F
+#endif
 #ifndef GL_MAX_TEXTURE_SIZE
 #define GL_MAX_TEXTURE_SIZE 0x0D33
 #endif
@@ -165,6 +168,7 @@ typedef struct henka_opengl_shader_data
     uint32_t contract_version;
     uint64_t source_hash;
     uint64_t generation;
+    size_t extended_light_capacity;
     size_t location_count;
     struct henka_opengl_uniform_location_entry
     {
@@ -172,6 +176,13 @@ typedef struct henka_opengl_shader_data
         GLint location;
     } locations[144]; /* 130 distinct current material uniform names, plus bounded headroom. */
 } henka_opengl_shader_data;
+
+typedef struct henka_opengl_weather_depth_target
+{
+    GLuint framebuffer, texture;
+    int width, height;
+    henka_mat4 matrix;
+} henka_opengl_weather_depth_target;
 
 typedef struct henka_opengl_renderer_state
 {
@@ -184,6 +195,10 @@ typedef struct henka_opengl_renderer_state
     henka_sprite2d_vertex* sprite2d_vertices;
     henka_opengl_ui_font_residency ui_font;
     GLuint viewport_program;
+    size_t extended_light_capacity;
+    GLuint extended_light_buffer;
+    GLuint extended_light_binding;
+    float* extended_light_staging;
     henka_opengl_shader_data viewport_shader_data;
     GLuint tone_program;
     henka_opengl_shader_data tone_shader_data;
@@ -298,6 +313,7 @@ typedef struct henka_opengl_renderer_state
     bool reflection_fallback_active;
     GLuint shadow_program;
     henka_opengl_shader_data shadow_shader_data;
+    henka_opengl_weather_depth_target weather_depth[2];
     GLuint shadow_framebuffer;
     GLuint shadow_depth_texture;
     int shadow_resolution;
@@ -580,6 +596,13 @@ typedef struct henka_opengl_functions
     PFNGLDELETEPROGRAMPROC DeleteProgram;
     PFNGLUSEPROGRAMPROC UseProgram;
     PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation;
+    PFNGLGETUNIFORMBLOCKINDEXPROC GetUniformBlockIndex;
+    PFNGLGETACTIVEUNIFORMBLOCKIVPROC GetActiveUniformBlockiv;
+    PFNGLUNIFORMBLOCKBINDINGPROC UniformBlockBinding;
+    PFNGLGETUNIFORMINDICESPROC GetUniformIndices;
+    PFNGLGETACTIVEUNIFORMSIVPROC GetActiveUniformsiv;
+    PFNGLBINDBUFFERBASEPROC BindBufferBase;
+
     PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
     PFNGLUNIFORM4FPROC Uniform4f;
     PFNGLUNIFORM4FVPROC Uniform4fv;
@@ -591,6 +614,8 @@ typedef struct henka_opengl_functions
     PFNGLUNIFORM1FPROC Uniform1f;
     PFNGLGENVERTEXARRAYSPROC GenVertexArrays;
     PFNGLGENBUFFERSPROC GenBuffers;
+    PFNGLMAPBUFFERRANGEPROC MapBufferRange;
+    PFNGLUNMAPBUFFERPROC UnmapBuffer;
     PFNGLBINDVERTEXARRAYPROC BindVertexArray;
     PFNGLBINDBUFFERPROC BindBuffer;
     PFNGLBUFFERDATAPROC BufferData;
@@ -629,6 +654,22 @@ typedef struct henka_opengl_functions
     PFNGLGETQUERYOBJECTUI64VPROC GetQueryObjectui64v;
 } henka_opengl_functions;
 
+/* One exact full-part gameplay ray result. Vertex/index buffers are
+ * allocated and uploaded once (GL_STATIC_DRAW), then released with this
+ * backend owner; terrain weight updates use a separate buffer. No geometry
+ * copy, scene pointer, or persistent global lookup is retained. */
+typedef struct henka_opengl_interaction_memo
+{
+    henka_mat4 model;
+    henka_ray ray;
+    float maximum_distance;
+    float distance;
+    int vertex_count;
+    int index_count;
+    bool hit;
+    bool valid;
+} henka_opengl_interaction_memo;
+
 typedef struct henka_opengl_mesh_data
 {
     GLuint vao;
@@ -640,6 +681,7 @@ typedef struct henka_opengl_mesh_data
     GLenum primitive_mode;
     GLsizei index_count;
     uint64_t tracked_gpu_bytes;
+    henka_opengl_interaction_memo interaction_memo;
 } henka_opengl_mesh_data;
 
 typedef struct henka_opengl_texture_data
@@ -1226,6 +1268,15 @@ static bool henka_opengl_load_functions(void)
     HENKA_GL_LOAD(DeleteProgram);
     HENKA_GL_LOAD(UseProgram);
     HENKA_GL_LOAD(GetUniformLocation);
+#define HENKA_GL_LOAD_OPTIONAL_LIGHT(name) do { SDL_FunctionPointer address=SDL_GL_GetProcAddress("gl" #name); memcpy(&g_gl.name,&address,sizeof(address)); } while(0)
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(GetUniformBlockIndex);
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(GetActiveUniformBlockiv);
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(UniformBlockBinding);
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(GetUniformIndices);
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(GetActiveUniformsiv);
+    HENKA_GL_LOAD_OPTIONAL_LIGHT(BindBufferBase);
+#undef HENKA_GL_LOAD_OPTIONAL_LIGHT
+
     HENKA_GL_LOAD(UniformMatrix4fv);
     HENKA_GL_LOAD(Uniform4f);
     HENKA_GL_LOAD(Uniform4fv);
@@ -1237,6 +1288,8 @@ static bool henka_opengl_load_functions(void)
     HENKA_GL_LOAD(Uniform1f);
     HENKA_GL_LOAD(GenVertexArrays);
     HENKA_GL_LOAD(GenBuffers);
+    HENKA_GL_LOAD(MapBufferRange);
+    HENKA_GL_LOAD(UnmapBuffer);
     HENKA_GL_LOAD(BindVertexArray);
     HENKA_GL_LOAD(BindBuffer);
     HENKA_GL_LOAD(BufferData);
@@ -1578,6 +1631,91 @@ static bool henka_populate_shader_location_table(
         }
     }
     return true;
+}
+
+/* GL3.3 std140 vec4 array stride is 16 bytes; four lanes contain
+ * one canonical packed light. Measured capacity is renderer-specific. */
+#define HENKA_EXTENDED_LIGHT_FLOATS 16U
+static void henka_opengl_measure_local_light_capacity(henka_opengl_renderer_state* state)
+{
+    GLint bytes=0,blocks=0,bindings=0;
+    if(g_gl.GetUniformBlockIndex==NULL || g_gl.GetActiveUniformBlockiv==NULL ||
+        g_gl.UniformBlockBinding==NULL || g_gl.GetUniformIndices==NULL ||
+        g_gl.GetActiveUniformsiv==NULL || g_gl.BindBufferBase==NULL)return;
+    glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE,&bytes);
+    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_BLOCKS,&blocks);
+    glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS,&bindings);
+    if(bytes<64 || blocks<=0 || bindings<=0)return;
+    state->extended_light_capacity=(size_t)bytes/(HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float));
+    if(state->extended_light_capacity>(size_t)(INT_MAX-4))state->extended_light_capacity=(size_t)(INT_MAX-4);
+    state->extended_light_binding=(GLuint)(bindings-1);
+    HENKA_LOG_INFO("HENKA_LOCAL_LIGHT_CAPACITY max_block_bytes=%d extended=%zu binding=%u",bytes,state->extended_light_capacity,(unsigned int)state->extended_light_binding);
+}
+static bool henka_opengl_prepare_extended_light_buffer(henka_opengl_renderer_state* state)
+{
+    if(state->extended_light_buffer)return true;
+    const size_t bytes=state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float);
+    if(!bytes)return false;
+    float* staging=henka_malloc(bytes);
+    if(!staging)return false;
+    GLuint buffer=0;GLint previous=0;
+    /* Do not silently drain a previous error or spin on context loss. */
+    GLenum previous_error=glGetError();
+    if(previous_error!=GL_NO_ERROR){
+        HENKA_LOG_ERROR("Cannot allocate light buffer with prior GL error 0x%x",(unsigned int)previous_error);
+        henka_free(staging);return false;
+    }
+    glGetIntegerv(GL_UNIFORM_BUFFER_BINDING,&previous);
+    g_gl.GenBuffers(1,&buffer);g_gl.BindBuffer(GL_UNIFORM_BUFFER,buffer);
+    g_gl.BufferData(GL_UNIFORM_BUFFER,(GLsizeiptr)bytes,NULL,GL_DYNAMIC_DRAW);
+    GLenum error=glGetError();g_gl.BindBuffer(GL_UNIFORM_BUFFER,(GLuint)previous);
+    if(!buffer||error!=GL_NO_ERROR){
+        if(buffer)g_gl.DeleteBuffers(1,&buffer);
+        henka_free(staging);return false;
+    }
+    state->extended_light_buffer=buffer;state->extended_light_staging=staging;
+    henka_opengl_memory_add_category(state,&state->tracked_render_target_bytes,(uint64_t)bytes);
+    return true;
+}
+static bool henka_opengl_validate_extended_light_block(henka_opengl_renderer_state* state,
+    GLuint program,henka_opengl_shader_data* data)
+{
+    GLuint block=g_gl.GetUniformBlockIndex(program,"HenkaExtendedLights");
+    if(block==GL_INVALID_INDEX)return false;
+    GLint bytes=0,offset=-1,stride=0,block_index=-1;
+    const GLchar* name="henkaExtendedLightData[0]";GLuint index=GL_INVALID_INDEX;
+    g_gl.GetActiveUniformBlockiv(program,block,GL_UNIFORM_BLOCK_DATA_SIZE,&bytes);
+    g_gl.GetUniformIndices(program,1,&name,&index);
+    if(index==GL_INVALID_INDEX)return false;
+    g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_OFFSET,&offset);
+    g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_ARRAY_STRIDE,&stride);
+    g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_BLOCK_INDEX,&block_index);
+    if(bytes<=0||(size_t)bytes!=state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)||
+        offset!=0||stride!=16||block_index!=(GLint)block)return false;
+    if(!henka_opengl_prepare_extended_light_buffer(state))return false;
+    g_gl.UniformBlockBinding(program,block,state->extended_light_binding);
+    if(glGetError()!=GL_NO_ERROR)return false;
+    data->extended_light_capacity=state->extended_light_capacity;
+    return true;
+}
+static bool henka_opengl_compile_material_fragment(GLuint shader,const char* source,
+    const char* label,henka_opengl_renderer_state* state,bool* out_extended)
+{
+    const char* marker="#ifndef HENKA_EXTENDED_LIGHT_CAPACITY";
+    *out_extended=false;
+    if(!state||!state->extended_light_capacity||!strstr(source,marker))
+        return henka_compile_shader(shader,source,label);
+    const char* line=strchr(source,'\n');
+    if(!line||strncmp(source,"#version",8)!=0)return false;
+    const size_t prefix_len=(size_t)(line-source)+1U;
+    if(prefix_len>=128U)return false;
+    char prefix[128],define[96];
+    memcpy(prefix,source,prefix_len);prefix[prefix_len]='\0';
+    int written=snprintf(define,sizeof(define),"#define HENKA_EXTENDED_LIGHT_CAPACITY %zu\n",state->extended_light_capacity);
+    if(written<=0||(size_t)written>=sizeof(define))return false;
+    const char* parts[]={prefix,define,line+1};
+    if(!henka_compile_shader_parts(shader,parts,3,label))return false;
+    *out_extended=true;return true;
 }
 
 static bool henka_validate_shader_contract(
@@ -3444,6 +3582,17 @@ static void henka_opengl_sync_ibl_resources(
     }
 }
 
+static void henka_opengl_delete_weather_target(henka_opengl_renderer_state* state,
+    henka_opengl_weather_depth_target* target)
+{
+    if (target->texture != 0U) glDeleteTextures(1, &target->texture);
+    if (target->framebuffer != 0U) g_gl.DeleteFramebuffers(1, &target->framebuffer);
+    if (target->width > 0 && target->height > 0)
+        henka_opengl_memory_remove_category(state, &state->tracked_render_target_bytes,
+            (uint64_t)target->width * (uint64_t)target->height * 4U);
+    *target = (henka_opengl_weather_depth_target){0};
+}
+
 static void henka_opengl_delete_shadow_target(henka_opengl_renderer_state* state)
 {
     uint64_t target_bytes = 0U;
@@ -3729,9 +3878,9 @@ static henka_result henka_opengl_create_hdr_target(
     return HENKA_SUCCESS;
 }
 
-static henka_result henka_opengl_create_shadow_target(
-    henka_opengl_renderer_state* state,
-    int resolution)
+/* Shared depth-only raster allocation for lighting and weather. */
+static henka_result henka_opengl_allocate_depth_raster(int width, int height,
+    GLuint* out_framebuffer, GLuint* out_texture, char* reason, size_t reason_size)
 {
     GLuint depth_texture = 0U;
     GLuint framebuffer = 0U;
@@ -3742,16 +3891,7 @@ static henka_result henka_opengl_create_shadow_target(
     GLint previous_read_buffer = GL_BACK;
     henka_result texture_storage_result = HENKA_SUCCESS;
 
-    if (state == NULL || resolution <= 0)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    if (resolution > 4096)
-    {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow resolution exceeds limit");
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    henka_opengl_discard_prior_texture_errors("directional shadow texture storage");
+    henka_opengl_discard_prior_texture_errors("depth raster texture storage");
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_framebuffer);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previous_active_texture);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
@@ -3763,7 +3903,7 @@ static henka_result henka_opengl_create_shadow_target(
     {
         if (depth_texture != 0U) glDeleteTextures(1, &depth_texture);
         if (framebuffer != 0U) g_gl.DeleteFramebuffers(1, &framebuffer);
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "GPU object allocation failed");
+        (void)snprintf(reason, reason_size, "GPU object allocation failed");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3784,11 +3924,11 @@ static henka_result henka_opengl_create_shadow_target(
         const float border_color[] = {1.0f, 1.0f, 1.0f, 1.0f};
         glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border_color);
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, resolution, resolution, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-    texture_storage_result = henka_opengl_collect_texture_errors("directional shadow texture storage");
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    texture_storage_result = henka_opengl_collect_texture_errors("depth raster texture storage");
     if (texture_storage_result != HENKA_SUCCESS)
     {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow texture allocation failed");
+        (void)snprintf(reason, reason_size, "shadow texture allocation failed");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3803,7 +3943,7 @@ static henka_result henka_opengl_create_shadow_target(
     glReadBuffer(GL_NONE);
     if (g_gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
-        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "incomplete shadow framebuffer");
+        (void)snprintf(reason, reason_size, "incomplete shadow framebuffer");
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_framebuffer);
         g_gl.ActiveTexture((GLenum)previous_active_texture);
         glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
@@ -3818,6 +3958,24 @@ static henka_result henka_opengl_create_shadow_target(
     glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
     glDrawBuffer((GLenum)previous_draw_buffer);
     glReadBuffer((GLenum)previous_read_buffer);
+    *out_framebuffer = framebuffer;
+    *out_texture = depth_texture;
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_opengl_create_shadow_target(
+    henka_opengl_renderer_state* state, int resolution)
+{
+    GLuint framebuffer=0U, depth_texture=0U;
+    if (state == NULL || resolution <= 0) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (resolution > 4096)
+    {
+        (void)snprintf(state->shadow_failure_reason, sizeof(state->shadow_failure_reason), "shadow resolution exceeds limit");
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    henka_result result=henka_opengl_allocate_depth_raster(resolution,resolution,
+        &framebuffer,&depth_texture,state->shadow_failure_reason,sizeof(state->shadow_failure_reason));
+    if (result != HENKA_SUCCESS) return result;
     henka_opengl_delete_shadow_target(state);
     state->shadow_framebuffer = framebuffer;
     state->shadow_depth_texture = depth_texture;
@@ -4158,7 +4316,7 @@ static henka_result henka_opengl_create_point_shadow_target(
 static henka_result henka_opengl_create_render_programs(
     henka_opengl_renderer_state* state)
 {
-    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationSnowOffset"};
+    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
     static const char* bloom_extract_uniforms[] = {"hdrTexture", "threshold"};
     static const char* bloom_blur_uniforms[] = {"sourceTexture", "direction"};
     static const char* ibl_conversion_uniforms[] = {"equirectangularTexture", "rotation", "viewProjection"};
@@ -4183,7 +4341,7 @@ static henka_result henka_opengl_create_render_programs(
     static const char* const tone_fragment[] = {
         "#version 330 core\n",
         "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
-        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationSnowOffset;\n",
+        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationRainRadiance; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
         "float materialRoughnessAt(vec2 at){ return clamp(texture(roughnessTexture, at).r, 0.045, 1.0); }\n",
         "#define ssrRoughness materialRoughnessAt(at)\n",
         "uniform bool useScreenSpaceIndirect; uniform float ssgiRadius; uniform float ssgiThickness; uniform float ssgiIntensity; uniform float ssgiMaxRadiance;",
@@ -4211,9 +4369,11 @@ static henka_result henka_opengl_create_render_programs(
         "    h ^= h >> 13u;\n",
         "    return float(h & 65535u) / 65535.0;\n",
         "}\n",
-        "float precipitationParticle(vec3 world, vec3 offset, float amount, bool snow)\n",
+        "float precipitationParticle(vec3 world, vec3 offset, float amount, bool snow, vec2 worldPixel)\n",
         "{\n",
-        "    vec3 q = mod(world - offset, 256.0);\n",
+        "    // Rain samples represent narrow moving drops, not decimeter-wide translucent blobs.\n",
+        "    // An anisotropic 0.125 x 0.25 x 0.125 m rain cell retains natural density and motion in world units.\n",
+        "    vec3 q = mod(world - offset, 256.0) * (snow ? vec3(1.0) : vec3(8.0,4.0,8.0));\n",
         "    ivec3 cell = ivec3(floor(q));\n",
         "    if (precipitationHash(cell) >= amount) return 0.0;\n",
         "    vec3 center = vec3(\n",
@@ -4221,10 +4381,19 @@ static henka_result henka_opengl_create_render_programs(
         "        0.5,\n",
         "        0.2 + 0.6 * precipitationHash(cell + ivec3(0,0,37)));\n",
         "    vec3 local = fract(q) - center;\n",
-        "    float radial = length(local.xz);\n",
-        "    float width = snow ? 0.12 : 0.065;\n",
-        "    float halfHeight = snow ? 0.13 : 0.44;\n",
-        "    return (1.0 - smoothstep(width * 0.5, width, radial)) *\n",
+        "    // A rain plane integrates the drop through its cell depth: measure the\n",
+        "    // lateral projected distance, not a zero-thickness radial slice. This\n",
+        "    // avoids rain disappearing when all planes align with cell boundaries.\n",
+        "    vec2 rightXZ = precipitationRight.xz;\n",
+        "    float rightLength = length(rightXZ);\n",
+        "    vec2 lateral = rightLength > 0.000001 ? rightXZ / rightLength : vec2(1.0,0.0);\n",
+        "    float radial = snow ? length(local.xz) : abs(dot(local.xz, lateral));\n",
+        "    float width = snow ? 0.12 : 0.045;\n",
+        "    float halfHeight = snow ? 0.13 : 0.30;\n",
+        "    // Stabilize subpixel rain coverage without broadening the world-space drop.\n",
+        "    float footprint = snow ? 0.0 : clamp(length(worldPixel) * 4.0, 0.0001, 0.25);\n",
+        "    float coverage = snow ? 1.0 : min(1.0, width / footprint);\n",
+        "    return coverage * (1.0 - smoothstep(max(0.0, width * 0.5 - footprint), width + footprint, radial)) *\n",
         "        (1.0 - smoothstep(halfHeight * 0.65, halfHeight, abs(local.y)));\n",
         "}\n",
         "float precipitationFlash(float phase, float strength)\n",
@@ -4233,7 +4402,12 @@ static henka_result henka_opengl_create_render_programs(
         "    return clamp(strength, 0.0, 1.0) *\n",
         "        smoothstep(4.0, 4.30, phase) * (1.0 - smoothstep(4.30, 5.20, phase));\n",
         "}\n",
-        "vec3 precipitationComposite(vec3 color, vec2 at, float depth)\n",
+        "float precipitationExposure(vec3 world, mat4 shelterMatrix, sampler2D shelterDepth)\n",
+        "{\n",
+        "    vec3 samplePoint = (shelterMatrix * vec4(world, 1.0)).xyz * 0.5 + 0.5;\n",
+        "    return samplePoint.z <= texture(shelterDepth, samplePoint.xy).r + 0.000001 ? 1.0 : 0.0;\n",
+        "}\n",
+        "vec3 precipitationComposite(vec3 color, vec3 sceneRadiance, vec2 at, float depth)\n",
         "{\n",
         "    if (max(max(precipitationStrength.x, precipitationStrength.y), precipitationStrength.z) <= 0.0)\n",
         "        return color;\n",
@@ -4243,24 +4417,33 @@ static henka_result henka_opengl_create_render_programs(
         "    float sceneDistance = depth >= 0.9999 ? -farPoint.z : -viewPosition(at, depth).z;\n",
         "    float rain = 0.0;\n",
         "    float snow = 0.0;\n",
-        "    const float planes[3] = float[3](1.5, 3.5, 7.5);\n",
         "    for (int layer = 0; layer < 3; ++layer)\n",
         "    {\n",
-        "        float distance = planes[layer];\n",
+        "        float distance = precipitationSamplePlanes[layer];\n",
+        "        vec3 point = mix(nearPoint, farPoint, clamp((nearPoint.z + distance) / span, 0.0, 1.0));\n",
+        "        vec3 relative = precipitationRight * point.x + precipitationUp * point.y - precipitationForward * point.z;\n",
+        "        vec3 world = mod(precipitationCamera, 256.0) + relative;\n",
+        "        // Derivatives precede per-fragment depth and random-cell rejection.\n",
+        "        vec2 worldPixel = fwidth(world.xz);\n",
         "        if (distance <= -nearPoint.z || distance >= -farPoint.z || distance >= sceneDistance)\n",
         "            continue;\n",
-        "        vec3 point = mix(nearPoint, farPoint, clamp((nearPoint.z + distance) / span, 0.0, 1.0));\n",
-        "        vec3 world = mod(precipitationCamera, 256.0) + precipitationRight * point.x +\n",
-        "            precipitationUp * point.y - precipitationForward * point.z;\n",
+        "        vec3 shelterPoint = precipitationCamera + relative;\n",
         "        float weight = 1.0 - float(layer) * 0.2;\n",
-        "        if (precipitationStrength.x > 0.0)\n",
-        "            rain = max(rain, precipitationParticle(world, precipitationRainOffset,\n",
-        "                precipitationStrength.x, false) * weight);\n",
-        "        if (precipitationStrength.y > 0.0)\n",
-        "            snow = max(snow, precipitationParticle(world, precipitationSnowOffset,\n",
-        "                precipitationStrength.y, true) * weight);\n",
+        "        if (precipitationStrength.x > 0.0) {\n",
+        "            float particle = precipitationParticle(world, precipitationRainOffset, precipitationStrength.x, false, worldPixel);\n",
+        "            if (particle > 0.0) rain = max(rain, particle * weight * precipitationExposure(shelterPoint, rainShelterMatrix, rainShelterTexture)); }\n",
+        "        if (precipitationStrength.y > 0.0) {\n",
+        "            float particle = precipitationParticle(world, precipitationSnowOffset, precipitationStrength.y, true, worldPixel);\n",
+        "            if (particle > 0.0) snow = max(snow, particle * weight * precipitationExposure(shelterPoint, snowShelterMatrix, snowShelterTexture)); }\n",
         "    }\n",
-        "    color = mix(color, vec3(0.62, 0.74, 0.88), 0.38 * rain);\n",
+        "    // Water is not emissive. Estimate a scattered-light lobe from\n",
+        "    // scene incident radiance and nearby reflected HDR radiance. Use\n",
+        "    // the same exposure/grade as geometry instead of fixed LDR glow.\n",
+        "    if (rain > 0.0) {\n",
+        "        vec3 rainColor = presentColor(precipitationRainRadiance + 0.18 * max(sceneRadiance, vec3(0.0)));\n",
+        "        if (useRenderedGrade) rainColor = clamp(pow(max(rainColor, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0));\n",
+        "        color = mix(color, rainColor, 0.24 * rain);\n",
+        "    }\n",
         "    color = mix(color, vec3(0.91, 0.94, 1.0), 0.70 * snow);\n",
         "    float flash = precipitationFlash(precipitationStrength.w, precipitationStrength.z);\n",
         "    if (flash > 0.0)\n",
@@ -4288,7 +4471,7 @@ static henka_result henka_opengl_create_render_programs(
         "    return clamp(color, vec3(0.0), vec3(1.0));\n",
         "}\n",
         "vec3 sharpen(vec2 at, vec2 texel, vec3 color, float strength){ vec3 crossNeighborhood = (presentColor(texture(hdrTexture, clamp(at+vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at+vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb)) * 0.25; return clamp(color + (color-crossNeighborhood)*clamp(strength,0.0,0.2),vec3(0.0),vec3(1.0)); }\n",
-        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; if (useScreenSpaceIndirect) hdrColor += screenIndirectDiffuse(uv, texel, currentDepth, hdrColor); if (useBloom) hdrColor += texture(bloomTexture, uv).rgb * max(bloomStrength, 0.0); if (useScreenSpaceReflections) hdrColor = screenReflection(uv, texel, currentDepth, hdrColor); if (useAmbientOcclusion) hdrColor *= mix(1.0, 0.92, normalAwareOcclusion(uv, texel, currentDepth)); vec3 color = presentColor(hdrColor); if (useRenderedGrade) color = clamp(pow(max(color, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0)); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); if (useMotionVectors) historyUv = clamp(uv - motion, vec2(0.001), vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, historyUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(historyUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float motionResponsiveness = useMotionVectors ? clamp(length(motion) * 12.0, 0.0, 0.75) : 0.0; float historyWeight = clamp(temporalBlend, 0.0, 0.25) * depthConfidence * (1.0-reactive) * (1.0-motionResponsiveness); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0))); color = mix(color, historyColor, historyWeight); } color = sharpen(uv, texel, color, useTemporalHistory ? sharpenStrength : 0.0); color = precipitationComposite(color, uv, currentDepth); outColor = vec4(color, 1.0); }\n"};
+        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; if (useScreenSpaceIndirect) hdrColor += screenIndirectDiffuse(uv, texel, currentDepth, hdrColor); if (useBloom) hdrColor += texture(bloomTexture, uv).rgb * max(bloomStrength, 0.0); if (useScreenSpaceReflections) hdrColor = screenReflection(uv, texel, currentDepth, hdrColor); if (useAmbientOcclusion) hdrColor *= mix(1.0, 0.92, normalAwareOcclusion(uv, texel, currentDepth)); vec3 color = presentColor(hdrColor); if (useRenderedGrade) color = clamp(pow(max(color, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0)); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); if (useMotionVectors) historyUv = clamp(uv - motion, vec2(0.001), vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, historyUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(historyUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float motionResponsiveness = useMotionVectors ? clamp(length(motion) * 12.0, 0.0, 0.75) : 0.0; float historyWeight = clamp(temporalBlend, 0.0, 0.25) * depthConfidence * (1.0-reactive) * (1.0-motionResponsiveness); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0))); color = mix(color, historyColor, historyWeight); } color = sharpen(uv, texel, color, useTemporalHistory ? sharpenStrength : 0.0); color = precipitationComposite(color, hdrColor, uv, currentDepth); outColor = vec4(color, 1.0); }\n"};
     static const char* bloom_extract_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D hdrTexture; uniform float threshold; out vec4 outColor;\n"
@@ -4819,21 +5002,24 @@ static henka_mat4 henka_opengl_get_spot_light_matrix(const henka_scene_light_des
 
 static bool henka_opengl_mesh_requires_material_sections(const henka_mesh* mesh);
 
+static const henka_mesh* henka_ray_evaluated_mesh(const henka_scene_entity_record* entity,
+    henka_vec3 center,henka_vec3 camera_position);
+
 static void henka_opengl_draw_shadow_pass(
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
     henka_mat4 light_matrix,
     GLuint framebuffer,
-    int resolution)
+    int width, int height, bool shelter)
 {
     size_t index;
 
-    if (framebuffer == 0U || resolution <= 0 || state->shadow_program == 0U)
+    if (framebuffer == 0U || width <= 0 || height <= 0 || state->shadow_program == 0U)
     {
         return;
     }
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, resolution, resolution);
+    glViewport(0, 0, width, height);
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -4850,21 +5036,30 @@ static void henka_opengl_draw_shadow_pass(
         {
             continue;
         }
-        if (henka_mesh_get_part_count(entity->mesh) == 0U)
+        const henka_mesh* mesh=entity->mesh;
+        if (shelter)
+        {
+            henka_bounds bounds;
+            const henka_entity id=henka_scene_get_entity_at_storage_index(scene,index);
+            const henka_vec3 center=henka_scene_get_entity_world_bounds(scene,id,&bounds)==HENKA_SUCCESS ?
+                bounds.center : entity->transform.position;
+            mesh=henka_ray_evaluated_mesh(entity,center,scene->camera.position);
+        }
+        if (henka_mesh_get_part_count(mesh) == 0U)
         {
             continue;
         }
         material_sections_active = !entity->material_asset_overridden &&
-            henka_opengl_mesh_requires_material_sections(entity->mesh);
+            henka_opengl_mesh_requires_material_sections(mesh);
         henka_set_uniform_mat4_owned(
             state->shadow_program,
             &state->shadow_shader_data,
             "model",
             henka_transform_to_mat4(entity->transform));
         henka_set_uniform_mat4_owned(state->shadow_program, &state->shadow_shader_data, "lightMatrix", light_matrix);
-        for (part_index = 0U; part_index < henka_mesh_get_part_count(entity->mesh); ++part_index)
+        for (part_index = 0U; part_index < henka_mesh_get_part_count(mesh); ++part_index)
         {
-            const henka_mesh_part* part = &entity->mesh->parts[part_index];
+            const henka_mesh_part* part = &mesh->parts[part_index];
             const henka_opengl_mesh_data* mesh_data =
                 (const henka_opengl_mesh_data*)part->backend_data;
             const size_t section_count = material_sections_active && part->draw_sections != NULL &&
@@ -4904,13 +5099,18 @@ static void henka_opengl_draw_shadow_pass(
                     first_index = section->first_index;
                     index_count = section->index_count;
                 }
-                if (!material->cast_shadows || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
+                /* Shelter is distinct from light shadow authoring. Alpha-masked
+                 * geometry uses the same texture threshold; blended materials
+                 * are explicitly nonblocking until physical permeability is
+                 * authored independently of optical transparency. */
+                if ((!shelter && !material->cast_shadows) || material->alpha_mode == HENKA_MATERIAL_ALPHA_BLENDED ||
                     ((entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U &&
-                        !material->terrain_layers_enabled) || index_count == 0U)
+                        !material->terrain_layers_enabled) || index_count == 0U ||
+                    (shelter && mesh_data->primitive_mode != GL_TRIANGLES))
                 {
                     continue;
                 }
-                if (material->double_sided)
+                if (shelter || material->double_sided)
                 {
                     glDisable(GL_CULL_FACE);
                 }
@@ -4944,14 +5144,14 @@ static void henka_opengl_draw_shadow_pass(
                     (GLsizei)index_count,
                     GL_UNSIGNED_INT,
                     (const void*)(uintptr_t)(first_index * sizeof(uint32_t)));
-                if (state->scene_shadow_draw_calls < UINT64_MAX)
+                if (!shelter && state->scene_shadow_draw_calls < UINT64_MAX)
                 {
                     state->scene_shadow_draw_calls += 1U;
                 }
                 terrain_shadow_drawn = terrain_shadow_drawn || material->terrain_layers_enabled;
             }
         }
-        if (!state->reflection_probe_capture_active && terrain_shadow_drawn)
+        if (!shelter && !state->reflection_probe_capture_active && terrain_shadow_drawn)
         {
             state->scene_terrain_shadow_draw_calls += 1U;
             state->scene_terrain_pass_flags |= HENKA_RENDERED_TERRAIN_PASS_SHADOW;
@@ -5115,10 +5315,198 @@ static void henka_opengl_draw_point_shadow_pass(
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, 0U);
 }
 
+/* The procedural precipitation currently samples these three camera depth
+ * planes. One authority drives both shelter coverage and the tone shader. */
+static const float henka_weather_sample_planes[3]={1.5f,3.5f,7.5f};
+
+static henka_result henka_opengl_weather_project(const henka_camera* camera,
+    henka_vec2 wind, float fall_speed, int max_texture, henka_opengl_weather_depth_target* out)
+{
+    const henka_vec3 direction=henka_vec3_normalize((henka_vec3){wind.x,-fall_speed,wind.y});
+    const henka_vec3 up_hint=fabsf(direction.y)>.94f ? (henka_vec3){1,0,0} : (henka_vec3){0,1,0};
+    const henka_vec3 right=henka_vec3_normalize(henka_vec3_cross(direction,up_hint));
+    const henka_vec3 up=henka_vec3_cross(right,direction);
+    const henka_vec3 camera_right=henka_camera_get_right(camera);
+    const henka_vec3 camera_up=henka_camera_get_up(camera);
+    const henka_vec3 camera_forward=henka_camera_get_forward(camera);
+    float lo[3]={FLT_MAX,FLT_MAX,FLT_MAX},hi[3]={-FLT_MAX,-FLT_MAX,-FLT_MAX};
+    for(size_t i=0;i<3U;++i)
+    {
+        const float distance=henka_weather_sample_planes[i];
+        if(distance<=camera->near_plane||distance>=camera->far_plane) continue;
+        const float half_height=camera->projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC ?
+            camera->orthographic_height*.5f : tanf(camera->field_of_view_radians*.5f)*distance;
+        const float half_width=half_height*camera->aspect_ratio;
+        for(int x=-1;x<=1;x+=2) for(int y=-1;y<=1;y+=2)
+        {
+            const henka_vec3 relative=henka_vec3_add(henka_vec3_scale(camera_forward,distance),
+                henka_vec3_add(henka_vec3_scale(camera_right,(float)x*half_width),
+                    henka_vec3_scale(camera_up,(float)y*half_height)));
+            const float v[3]={henka_vec3_dot(relative,right),henka_vec3_dot(relative,up),
+                henka_vec3_dot(relative,direction)};
+            for(size_t k=0;k<3U;++k){lo[k]=fminf(lo[k],v[k]);hi[k]=fmaxf(hi[k],v[k]);}
+        }
+    }
+    *out=(henka_opengl_weather_depth_target){0};
+    if(lo[0]==FLT_MAX) return HENKA_SUCCESS; /* Camera clips all sample planes. */
+    /* Half the narrow rain radius is the maximum shelter texel footprint.
+     * Two-texel guard prevents edge lookup error; align map origin to
+     * world-space texels to avoid moving-camera shelter shimmer. */
+    const float texel=.0325f;
+    const float camera_xy[2]={henka_vec3_dot(camera->position,right),henka_vec3_dot(camera->position,up)};
+    int dimensions[2]={0,0};
+    for(size_t k=0;k<2U;++k)
+    {
+        const double lower=floor(((double)camera_xy[k]+(double)lo[k])/(double)texel)-2.0;
+        const double upper=ceil(((double)camera_xy[k]+(double)hi[k])/(double)texel)+2.0;
+        const double required=upper-lower;
+        if(!isfinite(required)||required<1.0||required>(double)max_texture) return HENKA_ERROR_LIMIT;
+        /* Round allocation to 64-texel blocks, without losing requested
+         * precision at the actual driver limit. */
+        const double padded=fmin(ceil(required/64.0)*64.0,(double)max_texture);
+        dimensions[k]=(int)padded;
+        lo[k]=(float)(lower*(double)texel-(double)camera_xy[k]);
+        hi[k]=lo[k]+(float)dimensions[k]*texel;
+    }
+    const float near_margin=1.0f;
+    const henka_vec3 eye=henka_vec3_add(camera->position,
+        henka_vec3_scale(direction,lo[2]-near_margin));
+    out->matrix=henka_mat4_multiply(henka_mat4_orthographic(lo[0],hi[0],lo[1],hi[1],.1f,
+        hi[2]-lo[2]+2.0f*near_margin),henka_mat4_look_at(eye,henka_vec3_add(eye,direction),up));
+    for(size_t i=0;i<16U;++i) if(!isfinite(out->matrix.m[i])) return HENKA_ERROR_LIMIT;
+    out->width=dimensions[0];out->height=dimensions[1];
+    return HENKA_SUCCESS;
+}
+
+static henka_result henka_opengl_prepare_weather_shelter(henka_opengl_renderer_state* state,const henka_scene* scene)
+{
+    const henka_scene_precipitation_desc* weather=&scene->precipitation;
+    const bool separate=weather->rain>0.0f && weather->snow>0.0f &&
+        (weather->wind.x!=0.0f || weather->wind.y!=0.0f);
+    const size_t count=separate ? 2U : weather->rain>0.0f || weather->snow>0.0f ? 1U : 0U;
+    for(size_t i=count;i<2U;++i) henka_opengl_delete_weather_target(state,&state->weather_depth[i]);
+    if(count==0U) return HENKA_SUCCESS;
+    if(state->shadow_program==0U || glGetError()!=GL_NO_ERROR) return HENKA_ERROR_RENDERER;
+    GLint max_texture=0,viewport[4]={0},program=0,vao=0,draw_fbo=0,read_fbo=0,active=0,texture0=0;
+    GLint depth_func=GL_LESS,cull_mode=GL_BACK,polygon[2]={GL_FILL,GL_FILL};
+    GLboolean depth_mask=GL_TRUE;
+    GLdouble clear_depth=1.0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max_texture);
+    GLint max_viewport[2]={0};glGetIntegerv(GL_MAX_VIEWPORT_DIMS,max_viewport);
+    if(max_viewport[0]<max_texture)max_texture=max_viewport[0];
+    if(max_viewport[1]<max_texture)max_texture=max_viewport[1];
+    GLint max_units=0;glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&max_units);
+    if(max_texture<=0 || max_units<10) return HENKA_ERROR_LIMIT;
+    glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw_fbo);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read_fbo);glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glGetIntegerv(GL_DEPTH_FUNC,&depth_func);glGetIntegerv(GL_CULL_FACE_MODE,&cull_mode);
+    glGetIntegerv(GL_POLYGON_MODE,polygon);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_mask);
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE,&clear_depth);
+    const GLboolean depth_test=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE);
+    const GLboolean clamp=glIsEnabled(GL_DEPTH_CLAMP),scissor=glIsEnabled(GL_SCISSOR_TEST);
+    g_gl.ActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture0);
+    /* Orthographic upstream triangles beyond the fitted near interval clamp
+     * to depth 0; downstream triangles clamp to 1 and cannot shelter. This
+     * covers tall roofs without expanding the depth interval to arbitrary
+     * world bounds or relying on their AABBs. */
+    glEnable(GL_DEPTH_CLAMP);glDisable(GL_SCISSOR_TEST);glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);glClearDepth(1.0);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    henka_result result=glGetError()==GL_NO_ERROR?HENKA_SUCCESS:HENKA_ERROR_RENDERER;
+    for(size_t i=0;i<count && result==HENKA_SUCCESS;++i)
+    {
+        henka_opengl_weather_depth_target candidate={0};
+        henka_opengl_weather_depth_target* target=&state->weather_depth[i];
+        result=henka_opengl_weather_project(&scene->camera,weather->wind,
+            i==0U && weather->rain>0.0f?(float)HENKA_PRECIPITATION_RAIN_FALL_SPEED:
+                (float)HENKA_PRECIPITATION_SNOW_FALL_SPEED,max_texture,&candidate);
+        if(result!=HENKA_SUCCESS) break;
+        if(candidate.width==0){henka_opengl_delete_weather_target(state,target);continue;}
+        if(target->width!=candidate.width||target->height!=candidate.height)
+        {
+            char reason[96]={0};
+            result=henka_opengl_allocate_depth_raster(candidate.width,candidate.height,
+                &candidate.framebuffer,&candidate.texture,reason,sizeof(reason));
+            if(result!=HENKA_SUCCESS){HENKA_LOG_ERROR("Weather shelter allocation: %s",reason);break;}
+            henka_opengl_delete_weather_target(state,target);
+            *target=candidate;
+            henka_opengl_memory_add_category(state,&state->tracked_render_target_bytes,
+                (uint64_t)target->width*(uint64_t)target->height*4U);
+        }
+        target->matrix=candidate.matrix;
+        henka_opengl_draw_shadow_pass(state,scene,target->matrix,target->framebuffer,
+            target->width,target->height,true);
+        if(glGetError()!=GL_NO_ERROR) result=HENKA_ERROR_RENDERER;
+    }
+    g_gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER,(GLuint)draw_fbo);
+    g_gl.BindFramebuffer(GL_READ_FRAMEBUFFER,(GLuint)read_fbo);
+    g_gl.UseProgram((GLuint)program);g_gl.BindVertexArray((GLuint)vao);
+    g_gl.ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,(GLuint)texture0);
+    g_gl.ActiveTexture((GLenum)active);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    glDepthFunc((GLenum)depth_func);glClearDepth(clear_depth);glDepthMask(depth_mask);
+    glCullFace((GLenum)cull_mode);glPolygonMode(GL_FRONT_AND_BACK,(GLenum)polygon[0]);
+    if(depth_test) glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+    if(cull) glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
+    if(scissor) glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+    if(clamp) glEnable(GL_DEPTH_CLAMP);else glDisable(GL_DEPTH_CLAMP);
+    if(glGetError()!=GL_NO_ERROR) result=HENKA_ERROR_RENDERER;
+    if(result!=HENKA_SUCCESS)
+    {
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
+    }
+    return result;
+}
+
 static bool henka_opengl_precipitation_active(const henka_scene* scene)
 {
     return scene->precipitation.rain > 0.0f || scene->precipitation.snow > 0.0f ||
         scene->precipitation.storm_strength > 0.0f;
+}
+
+/* Bounded lighting approximation for the existing camera-relative rain
+ * planes. This is not a per-drop light transport solver: low-order sky,
+ * ambient, directional and camera-neighborhood local lighting are shared;
+ * the presentation shader includes reflected HDR radiance at the pixel.
+ * Use the same local-light range and cone attenuation as material lighting,
+ * with no arbitrary light-count cut or independent authoring state. */
+static henka_vec3 henka_opengl_rain_radiance(const henka_scene* scene)
+{
+    const henka_scene_environment_desc* environment=&scene->environment;
+    henka_vec3 sky=henka_vec3_scale(
+        henka_vec3_add(environment->horizon_color,environment->zenith_color),
+        0.20f*environment->intensity);
+    henka_vec3 scattered=henka_vec3_add(sky,scene->ambient_color);
+    scattered=henka_vec3_add(scattered,henka_vec3_scale(scene->light_color,
+        0.18f*scene->light_intensity));
+    for(size_t i=0U;i<HENKA_SCENE_MAX_LOCAL_LIGHTS+scene->extended_lights.count;++i)
+    {
+        const henka_scene_light_desc* light=NULL;
+        if(i<HENKA_SCENE_MAX_LOCAL_LIGHTS)
+        {
+            if(scene->local_light_active[i])light=&scene->local_lights[i];
+        }
+        else light=&scene->extended_lights.entries[i-HENKA_SCENE_MAX_LOCAL_LIGHTS].light;
+        if(!light||!light->enabled||light->range<=0.0f||light->intensity<=0.0f)continue;
+        const henka_vec3 from_light=henka_vec3_subtract(scene->camera.position,light->position);
+        const float distance=henka_vec3_length(from_light);
+        if(!isfinite(distance)||distance>=light->range)continue;
+        const float fade=1.0f-distance/light->range;
+        float attenuation=fade*fade/fmaxf(distance*distance,1.0f);
+        if(light->type==HENKA_SCENE_LIGHT_SPOT&&distance>0.00001f)
+        {
+            const float cone=henka_vec3_dot(henka_vec3_scale(from_light,1.0f/distance),
+                henka_vec3_normalize(light->direction));
+            const float span=fmaxf(light->inner_cone_cosine-light->outer_cone_cosine,0.00001f);
+            const float x=fminf(fmaxf((cone-light->outer_cone_cosine)/span,0.0f),1.0f);
+            attenuation*=x*x*(3.0f-2.0f*x);
+        }
+        scattered=henka_vec3_add(scattered,henka_vec3_scale(light->color,
+            0.08f*fminf(light->intensity,100000.0f)*attenuation));
+    }
+    return (henka_vec3){fminf(fmaxf(scattered.x,0.0f),65504.0f),
+        fminf(fmaxf(scattered.y,0.0f),65504.0f),
+        fminf(fmaxf(scattered.z,0.0f),65504.0f)};
 }
 
 static void henka_opengl_present_hdr(
@@ -5205,7 +5593,18 @@ static void henka_opengl_present_hdr(
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationUp", henka_camera_get_up(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationForward", henka_camera_get_forward(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationRainOffset", weather->rain_offset);
+            if(weather->rain>0.0f)
+                henka_set_uniform_vec3_owned(state->tone_program,&state->tone_shader_data,
+                    "precipitationRainRadiance",henka_opengl_rain_radiance(scene));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationSnowOffset", weather->snow_offset);
+            const bool separate=weather->rain>0.0f && weather->snow>0.0f &&
+                (weather->wind.x!=0.0f || weather->wind.y!=0.0f);
+            henka_set_uniform_vec3_owned(state->tone_program,&state->tone_shader_data,"precipitationSamplePlanes",
+                (henka_vec3){henka_weather_sample_planes[0],henka_weather_sample_planes[1],henka_weather_sample_planes[2]});
+            henka_set_uniform_int_owned(state->tone_program,&state->tone_shader_data,"rainShelterTexture",8);
+            henka_set_uniform_int_owned(state->tone_program,&state->tone_shader_data,"snowShelterTexture",separate?9:8);
+            henka_set_uniform_mat4_owned(state->tone_program,&state->tone_shader_data,"rainShelterMatrix",state->weather_depth[0].matrix);
+            henka_set_uniform_mat4_owned(state->tone_program,&state->tone_shader_data,"snowShelterMatrix",state->weather_depth[separate?1:0].matrix);
         }
     }
     henka_set_uniform_int_owned(state->tone_program, &state->tone_shader_data, "hdrTexture", 0);
@@ -5310,9 +5709,17 @@ static void henka_opengl_present_hdr(
         state->screen_space_reflections_active ?
             state->hdr_roughness_texture :
             0U);
+    g_gl.ActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, use_precipitation ? state->weather_depth[0].texture : 0U);
+    g_gl.ActiveTexture(GL_TEXTURE9);
+    glBindTexture(GL_TEXTURE_2D, use_precipitation ? state->weather_depth[1].texture : 0U);
     g_gl.BindVertexArray(state->tone_vertex_array);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     g_gl.BindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0U);
+    g_gl.ActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, 0U);
+    g_gl.ActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0U);
     g_gl.ActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0U);
@@ -5500,6 +5907,7 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
     }
     HENKA_LOG_INFO("HENKA_OPENGL_CUBEMAP_SEAMLESS status=PASS");
 
+    henka_opengl_measure_local_light_capacity(state);
     result = henka_opengl_renderer_set_vsync(renderer, enable_vsync);
     if (result != HENKA_SUCCESS)
     {
@@ -5577,6 +5985,8 @@ henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struc
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
         henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
@@ -5700,6 +6110,8 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         henka_opengl_delete_cascade_shadow_target(state);
         henka_opengl_delete_local_shadow_target(state);
         henka_opengl_delete_point_shadow_target(state);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
         henka_opengl_delete_dynamic_ibl(state);
         henka_opengl_delete_ibl_resources(state);
         henka_opengl_delete_reflection_probe_resources(state);
@@ -5767,6 +6179,11 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
         {
             g_gl.DeleteQueries(1, &state->scene_gpu_query);
         }
+        if(state->extended_light_buffer){
+            henka_opengl_memory_remove_category(state,&state->tracked_render_target_bytes,
+                (uint64_t)(state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)));
+            g_gl.DeleteBuffers(1,&state->extended_light_buffer);
+        }
         if (state->instance_buffer != 0U)
         {
             henka_opengl_memory_remove_category(
@@ -5789,6 +6206,7 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
     }
 
     henka_free(state->sprite2d_vertices);
+    henka_free(state->extended_light_staging);
     henka_free(state);
     renderer->backend_state = NULL;
 }
@@ -7097,6 +7515,68 @@ static void henka_opengl_reset_instance_attributes(
     }
 }
 
+static bool henka_opengl_material_extended_light_compatible(const henka_material* material,size_t required)
+{
+    if(!material||!material->shader||!material->use_lighting||material->type==HENKA_MATERIAL_TYPE_UNLIT)return true;
+    const henka_opengl_shader_data* data=(const henka_opengl_shader_data*)material->shader->backend_data;
+    if(!data)return true; /* no renderer draw for missing backend */
+    if(data->contract_type!=HENKA_SHADER_CONTRACT_MATERIAL &&
+        henka_opengl_shader_uniform_location(data->program,data,"localLightCount")<0)return true;
+    return data->extended_light_capacity>=required;
+}
+static bool henka_opengl_mesh_extended_light_compatible(const henka_scene_entity_record* entity,
+    const henka_mesh* mesh,size_t required)
+{
+    if(!mesh)return true;
+    if(entity->material_asset_overridden||!henka_opengl_mesh_requires_material_sections(mesh))
+        return henka_opengl_material_extended_light_compatible(&entity->material,required);
+    for(size_t p=0;p<mesh->part_count;++p){
+        const henka_mesh_part* part=&mesh->parts[p];
+        if(!part->draw_sections||!part->draw_section_count){
+            if(!henka_opengl_material_extended_light_compatible(&entity->material,required))return false;
+        }else for(size_t i=0;i<part->draw_section_count;++i){
+            const henka_material_asset* asset=part->draw_sections[i].material_asset;
+            if(!henka_opengl_material_extended_light_compatible(asset?&asset->material:&entity->material,required))return false;
+        }
+    }
+    return true;
+}
+static bool henka_opengl_scene_extended_light_compatible(const henka_scene* scene,size_t required)
+{
+    for(size_t i=0;i<scene->entity_capacity;++i){
+        const henka_scene_entity_record* e=&scene->entities[i];
+        if(!e->active||!e->visible||!e->renderer_enabled||!e->mesh||
+            ((e->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)&&!e->material.terrain_layers_enabled))continue;
+        if(!henka_opengl_mesh_extended_light_compatible(e,e->mesh,required))return false;
+        for(size_t l=0;l<e->lod.level_count;++l)
+            if(!henka_opengl_mesh_extended_light_compatible(e,e->lod.meshes[l],required))return false;
+    }
+    return true;
+}
+static void henka_opengl_pack_local_light(const henka_scene_light_desc* light,float* out,float shadow_kind)
+{
+    const float values[HENKA_EXTENDED_LIGHT_FLOATS]={
+        light->position.x,light->position.y,light->position.z,light->range,
+        light->color.x,light->color.y,light->color.z,light->intensity,
+        light->direction.x,light->direction.y,light->direction.z,light->inner_cone_cosine,
+        light->outer_cone_cosine,light->type==HENKA_SCENE_LIGHT_SPOT?1.0f:0.0f,shadow_kind,0.0f};
+    memcpy(out,values,sizeof(values));
+}
+static henka_result henka_opengl_upload_extended_lights(henka_opengl_renderer_state* state,size_t count)
+{
+    if(!state->extended_light_buffer)return count?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
+    GLenum prior=glGetError();
+    if(prior!=GL_NO_ERROR){
+        HENKA_LOG_ERROR("Extended light upload stopped on prior GL error 0x%x",(unsigned int)prior);
+        return HENKA_ERROR_RENDERER;
+    }
+    GLint previous=0;glGetIntegerv(GL_UNIFORM_BUFFER_BINDING,&previous);
+    g_gl.BindBuffer(GL_UNIFORM_BUFFER,state->extended_light_buffer);
+    if(count)g_gl.BufferSubData(GL_UNIFORM_BUFFER,0,(GLsizeiptr)(count*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)),state->extended_light_staging);
+    g_gl.BindBufferBase(GL_UNIFORM_BUFFER,state->extended_light_binding,state->extended_light_buffer);
+    g_gl.BindBuffer(GL_UNIFORM_BUFFER,(GLuint)previous);
+    return glGetError()==GL_NO_ERROR?HENKA_SUCCESS:HENKA_ERROR_RENDERER;
+}
 henka_result henka_opengl_renderer_draw_scene(
     struct henka_renderer* renderer,
     const struct henka_scene* scene)
@@ -7136,6 +7616,8 @@ henka_result henka_opengl_renderer_draw_scene(
     int local_light_count = 0;
     int local_shadow_light_index = -1;
     int point_shadow_light_index = -1;
+    const henka_scene_light_desc* spot_shadow_light=NULL;
+    const henka_scene_light_desc* point_shadow_light=NULL;
     Uint64 cpu_start_ticks;
     henka_temporal_camera_motion temporal_camera_motion = {0};
     bool temporal_camera_motion_valid = false;
@@ -7171,6 +7653,20 @@ henka_result henka_opengl_renderer_draw_scene(
         state->viewport_program == 0U)
     {
         return HENKA_ERROR_RENDERER;
+    }
+    size_t enabled_lights=0,extended_count=0;
+    if(policy.use_scene_lighting){
+        for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)
+            if(scene->local_light_active[i]&&scene->local_lights[i].enabled)++enabled_lights;
+        for(size_t i=0;i<scene->extended_lights.count;++i)
+            if(scene->extended_lights.entries[i].light.enabled)++enabled_lights;
+        extended_count=enabled_lights>HENKA_SCENE_MAX_LOCAL_LIGHTS?enabled_lights-HENKA_SCENE_MAX_LOCAL_LIGHTS:0;
+        if(extended_count>state->extended_light_capacity || (extended_count&&
+            (!state->extended_light_buffer||!henka_opengl_scene_extended_light_compatible(scene,extended_count)))){
+            HENKA_LOG_ERROR("Local light render admission refused: %zu enabled lights, %zu extended capacity, or incompatible material. Authored lights retained.",
+                enabled_lights,state->extended_light_capacity);
+            return HENKA_ERROR_LIMIT;
+        }
     }
     scene_identity_changed = state->previous_scene_valid &&
         state->previous_scene != scene;
@@ -7243,40 +7739,35 @@ henka_result henka_opengl_renderer_draw_scene(
         state->scene_occlusion_tested_entities = 0U;
         state->scene_occlusion_culled_entities = 0U;
     }
-    for (index = 0U; index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++index)
+    if(policy.use_scene_lighting){
+        for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS+scene->extended_lights.count;++i){
+            const henka_scene_light_desc* light=NULL;
+            if(i<HENKA_SCENE_MAX_LOCAL_LIGHTS){
+                if(scene->local_light_active[i])light=&scene->local_lights[i];
+            }else light=&scene->extended_lights.entries[i-HENKA_SCENE_MAX_LOCAL_LIGHTS].light;
+            if(!light||!light->enabled)continue;
+            float shadow_kind=0.0f;
+            if(!spot_shadow_light&&light->type==HENKA_SCENE_LIGHT_SPOT){
+                spot_shadow_light=light;local_shadow_light_index=local_light_count;shadow_kind=1.0f;
+            }
+            if(!point_shadow_light&&light->type==HENKA_SCENE_LIGHT_POINT){
+                point_shadow_light=light;point_shadow_light_index=local_light_count;shadow_kind=2.0f;
+            }
+            if((size_t)local_light_count<HENKA_SCENE_MAX_LOCAL_LIGHTS){
+                float packed[HENKA_EXTENDED_LIGHT_FLOATS];
+                henka_opengl_pack_local_light(light,packed,shadow_kind);
+                memcpy(local_light_position_range+local_light_count*4,packed,4*sizeof(float));
+                memcpy(local_light_color_intensity+local_light_count*4,packed+4,4*sizeof(float));
+                memcpy(local_light_direction_inner+local_light_count*4,packed+8,4*sizeof(float));
+                memcpy(local_light_outer_type+local_light_count*4,packed+12,4*sizeof(float));
+            }else henka_opengl_pack_local_light(light,state->extended_light_staging+
+                ((size_t)local_light_count-HENKA_SCENE_MAX_LOCAL_LIGHTS)*HENKA_EXTENDED_LIGHT_FLOATS,shadow_kind);
+            ++local_light_count;
+        }
+    }
     {
-        const henka_scene_light_desc* light = &scene->local_lights[index];
-        if (!policy.use_scene_lighting)
-        {
-            continue;
-        }
-        if (!scene->local_light_active[index] || !light->enabled)
-        {
-            continue;
-        }
-        local_light_position_range[local_light_count * 4U + 0U] = light->position.x;
-        local_light_position_range[local_light_count * 4U + 1U] = light->position.y;
-        local_light_position_range[local_light_count * 4U + 2U] = light->position.z;
-        local_light_position_range[local_light_count * 4U + 3U] = light->range;
-        local_light_color_intensity[local_light_count * 4U + 0U] = light->color.x;
-        local_light_color_intensity[local_light_count * 4U + 1U] = light->color.y;
-        local_light_color_intensity[local_light_count * 4U + 2U] = light->color.z;
-        local_light_color_intensity[local_light_count * 4U + 3U] = light->intensity;
-        local_light_direction_inner[local_light_count * 4U + 0U] = light->direction.x;
-        local_light_direction_inner[local_light_count * 4U + 1U] = light->direction.y;
-        local_light_direction_inner[local_light_count * 4U + 2U] = light->direction.z;
-        local_light_direction_inner[local_light_count * 4U + 3U] = light->inner_cone_cosine;
-        local_light_outer_type[local_light_count * 4U + 0U] = light->outer_cone_cosine;
-        local_light_outer_type[local_light_count * 4U + 1U] = light->type == HENKA_SCENE_LIGHT_SPOT ? 1.0f : 0.0f;
-        if (local_shadow_light_index < 0 && light->type == HENKA_SCENE_LIGHT_SPOT)
-        {
-            local_shadow_light_index = local_light_count;
-        }
-        if (point_shadow_light_index < 0 && light->type == HENKA_SCENE_LIGHT_POINT)
-        {
-            point_shadow_light_index = local_light_count;
-        }
-        ++local_light_count;
+        henka_result upload_result=henka_opengl_upload_extended_lights(state,extended_count);
+        if(upload_result!=HENKA_SUCCESS)return upload_result;
     }
 
     rendered = henka_renderer_get_viewport_shading_mode(renderer) ==
@@ -7298,31 +7789,14 @@ henka_result henka_opengl_renderer_draw_scene(
         scene, shadow_direction, 12.0f, 24.0f, state->shadow_resolution);
     cascade_shadow_matrix = henka_opengl_get_light_matrix(
         scene, shadow_direction, 72.0f, 96.0f, state->cascade_shadow_resolution);
-    local_shadow_matrix = henka_mat4_identity();
-    if (local_shadow_light_index >= 0)
-    {
-        size_t shadow_index = 0U;
-        for (; shadow_index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++shadow_index)
-        {
-            const henka_scene_light_desc* light = &scene->local_lights[shadow_index];
-            if (scene->local_light_active[shadow_index] && light->enabled &&
-                light->type == HENKA_SCENE_LIGHT_SPOT)
-            {
-                local_shadow_matrix = henka_opengl_get_spot_light_matrix(light);
-                break;
-            }
-        }
-    }
-    if (local_shadow_light_index >= 0)
-    {
-        local_light_outer_type[local_shadow_light_index * 4U + 2U] = 1.0f;
-    }
-    if (point_shadow_light_index >= 0)
-    {
-        local_light_outer_type[point_shadow_light_index * 4U + 2U] = 2.0f;
-    }
+    local_shadow_matrix=spot_shadow_light?henka_opengl_get_spot_light_matrix(spot_shadow_light):henka_mat4_identity();
     if (!state->reflection_probe_capture_active)
         state->celestial_shadow_moon = false;
+    if (!state->reflection_probe_capture_active && (!rendered || !policy.use_hdr_presentation))
+    {
+        henka_opengl_delete_weather_target(state,&state->weather_depth[0]);
+        henka_opengl_delete_weather_target(state,&state->weather_depth[1]);
+    }
     if (policy.use_hdr_presentation && !state->reflection_probe_capture_active)
     {
         henka_viewport scene_viewport = henka_renderer_get_scene_viewport(renderer);
@@ -7337,6 +7811,11 @@ henka_result henka_opengl_renderer_draw_scene(
                 &scene_target_policy))
         {
             policy.use_hdr_presentation = false;
+            if(rendered && henka_opengl_precipitation_active(scene))
+            {
+                HENKA_LOG_ERROR("Weather shelter unavailable: rendered HDR scene target required");
+                return HENKA_ERROR_RENDERER;
+            }
             HENKA_LOG_WARN(
                 "Scene View HDR target unavailable; falling back to direct framebuffer rendering");
         }
@@ -7348,32 +7827,25 @@ henka_result henka_opengl_renderer_draw_scene(
             state->celestial_shadow_moon = directional_shadows_for_scene && shadow_source_moon;
             henka_opengl_draw_shadow_pass(
                 state, scene, light_matrix,
-                state->shadow_framebuffer, state->shadow_resolution);
+                state->shadow_framebuffer, state->shadow_resolution, state->shadow_resolution, false);
             if (state->cascade_shadow_framebuffer_complete)
             {
                 henka_opengl_draw_shadow_pass(
                     state, scene, cascade_shadow_matrix,
-                    state->cascade_shadow_framebuffer, state->cascade_shadow_resolution);
+                    state->cascade_shadow_framebuffer, state->cascade_shadow_resolution, state->cascade_shadow_resolution, false);
             }
             if (local_shadow_light_index >= 0 && state->local_shadow_framebuffer_complete)
             {
                 henka_opengl_draw_shadow_pass(
                     state, scene, local_shadow_matrix,
-                    state->local_shadow_framebuffer, state->local_shadow_resolution);
+                    state->local_shadow_framebuffer, state->local_shadow_resolution, state->local_shadow_resolution, false);
             }
-            if (point_shadow_light_index >= 0)
+            if(point_shadow_light)henka_opengl_draw_point_shadow_pass(state,scene,point_shadow_light);
+            const henka_result shelter_result=henka_opengl_prepare_weather_shelter(state,scene);
+            if(shelter_result!=HENKA_SUCCESS)
             {
-                size_t point_index = 0U;
-                for (; point_index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++point_index)
-                {
-                    const henka_scene_light_desc* light = &scene->local_lights[point_index];
-                    if (scene->local_light_active[point_index] && light->enabled &&
-                        light->type == HENKA_SCENE_LIGHT_POINT)
-                    {
-                        henka_opengl_draw_point_shadow_pass(state, scene, light);
-                        break;
-                    }
-                }
+                HENKA_LOG_ERROR("Weather shelter unavailable: %s",henka_result_to_string(shelter_result));
+                return shelter_result;
             }
         }
         if (policy.use_hdr_presentation)
@@ -8328,20 +8800,9 @@ henka_result henka_opengl_renderer_draw_scene(
         {
             henka_vec3 point_shadow_position = {0.0f, 0.0f, 0.0f};
             float point_shadow_far_plane = 1.0f;
-            if (point_shadow_light_index >= 0)
-            {
-                size_t point_index = 0U;
-                for (; point_index < HENKA_SCENE_MAX_LOCAL_LIGHTS; ++point_index)
-                {
-                    const henka_scene_light_desc* light = &scene->local_lights[point_index];
-                    if (scene->local_light_active[point_index] && light->enabled &&
-                        light->type == HENKA_SCENE_LIGHT_POINT)
-                    {
-                        point_shadow_position = light->position;
-                        point_shadow_far_plane = fmaxf(0.1f, fminf(light->range, 10000.0f));
-                        break;
-                    }
-                }
+            if(point_shadow_light){
+                point_shadow_position=point_shadow_light->position;
+                point_shadow_far_plane=fmaxf(0.1f,fminf(point_shadow_light->range,10000.0f));
             }
             henka_set_uniform_vec3(program, "pointShadowLightPosition", point_shadow_position);
             henka_set_uniform_float(program, "pointShadowFarPlane", point_shadow_far_plane);
@@ -9342,9 +9803,14 @@ static henka_result henka_opengl_renderer_draw_ui_resources(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (ui_context->draw_quad_count == 0U &&
-        ui_context->draw_line_count == 0U &&
-        ui_context->draw_triangle_count == 0U)
+    /* Visibility changes retire the previous frame, not the context. A
+     * freshly authored hidden-only overlay is intentional (e.g. F4 hints).
+     * Both main and detached surfaces share this validation; detached
+     * presentation still clears/swaps the window, without stale UI. */
+    if (!ui_context->draw_list_visibility_current ||
+        (ui_context->draw_quad_count == 0U &&
+         ui_context->draw_line_count == 0U &&
+         ui_context->draw_triangle_count == 0U))
     {
         return HENKA_SUCCESS;
     }
@@ -10423,6 +10889,290 @@ henka_result henka_opengl_renderer_set_wireframe(
     (void)enabled;
     return HENKA_SUCCESS;
 }
+static henka_vec3 henka_occlusion_world_point(henka_mat4 model, henka_vec3 p)
+{
+    /* Same column-major evaluated model matrix as the scene drawing path. */
+    return (henka_vec3){
+        model.m[0]*p.x+model.m[4]*p.y+model.m[8]*p.z+model.m[12],
+        model.m[1]*p.x+model.m[5]*p.y+model.m[9]*p.z+model.m[13],
+        model.m[2]*p.x+model.m[6]*p.y+model.m[10]*p.z+model.m[14]};
+}
+
+static bool henka_occlusion_triangle(henka_scene_occlusion_sample sample,
+    henka_vec3 a,henka_vec3 b,henka_vec3 c,bool double_sided)
+{
+    float distance;
+    if (!henka_ray_intersects_triangle_with_culling(
+            sample.ray,a,b,c,sample.maximum_distance,!double_sided,&distance,NULL))
+        return false;
+    /* The target plane itself and near-equal coplanar geometry do not hide
+     * selection. Relative float ULP tolerance only, no world-unit cutoff. */
+    const float tolerance=8.0f*FLT_EPSILON*fmaxf(fabsf(distance),fabsf(sample.maximum_distance));
+    return distance>=0.0f && distance+tolerance<sample.maximum_distance;
+}
+
+static bool henka_occlusion_material(const henka_material* m)
+{
+    return m && m->shader && m->depth_test &&
+        m->alpha_mode==HENKA_MATERIAL_ALPHA_OPAQUE &&
+        m->transmission==0.0f && m->transmission_texture==NULL;
+}
+
+static henka_result henka_occlusion_part(const henka_scene_entity_record* entity,
+    const henka_mesh_part* part, bool sections, const bool* eligible,
+    henka_scene_occlusion_sample* samples,size_t count,
+    bool* geometry_hit,float* geometry_distance)
+{
+    if (part->primitive!=HENKA_MESH_PRIMITIVE_TRIANGLES) return HENKA_SUCCESS;
+    size_t remaining=0U;
+    for (size_t q=0;q<count;++q) if (eligible[q] && !samples[q].occluded) ++remaining;
+    if (!remaining) return HENKA_SUCCESS;
+    henka_opengl_mesh_data* data=part->backend_data;
+    size_t vbytes,ibytes;
+    if (!data || part->vertex_count<=0 || part->index_count<=0 ||
+        part->index_count%3 || !henka_checked_draw_buffer_size((size_t)part->vertex_count,sizeof(henka_vertex),&vbytes) ||
+        !henka_checked_draw_buffer_size((size_t)part->index_count,sizeof(unsigned int),&ibytes))
+        return HENKA_ERROR_INVALID_STATE;
+    const bool sectioned=sections && part->draw_sections && part->draw_section_count;
+    const size_t section_count=sectioned?part->draw_section_count:1U;
+    /* Material section ranges are mutable, so only the full immutable
+     * triangle buffer is memoized. Selection occlusion keeps the existing
+     * material/visibility path and is never admitted to this cache. */
+    const bool memo_eligible=geometry_hit!=NULL && !sectioned && count==1U;
+    const float requested_distance=memo_eligible?*geometry_distance:0.0f;
+    const henka_mat4 model=henka_transform_to_mat4(entity->transform);
+    bool part_hit=false;
+    bool opaque=false;
+    for (size_t section=0;section<section_count;++section)
+    {
+        const henka_mesh_draw_section* ds=sections && part->draw_sections && part->draw_section_count
+            ? &part->draw_sections[section]:NULL;
+        const henka_material* material=ds && ds->material_asset ? &ds->material_asset->material:&entity->material;
+        opaque=opaque || henka_occlusion_material(material);
+    }
+    if (!opaque && geometry_hit==NULL) return HENKA_SUCCESS;
+    if (SDL_GL_GetCurrentContext()==NULL || !g_gl.MapBufferRange || !g_gl.UnmapBuffer)
+        return HENKA_ERROR_INVALID_STATE;
+
+    /* The rendered vertex/index buffers are the authoritative evaluated mesh.
+     * Borrow their bytes once per part, not once per component and without a
+     * permanently duplicated vertex buffer. Preserve unrelated GL bindings. */
+    GLint previous_read=0,previous_write=0;
+    henka_opengl_interaction_memo* memo=&data->interaction_memo;
+    GLenum error=glGetError();
+    /* GL has no API to requeue an error. Report prior failure rather than
+     * clearing it silently or looping indefinitely on a lost context. */
+    if (error!=GL_NO_ERROR)
+    {
+        memo->valid=false;
+        HENKA_LOG_ERROR("opaque visibility rejected prior GL error 0x%x",(unsigned)error);
+        return HENKA_ERROR_RENDERER;
+    }
+    if (memo_eligible && memo->valid &&
+        memo->vertex_count==part->vertex_count && memo->index_count==part->index_count &&
+        memcmp(memo->model.m,model.m,sizeof(model.m))==0 &&
+        memcmp(&memo->ray.origin,&samples[0].ray.origin,sizeof(henka_vec3))==0 &&
+        memcmp(&memo->ray.direction,&samples[0].ray.direction,sizeof(henka_vec3))==0 &&
+        memcmp(&memo->maximum_distance,&requested_distance,sizeof(float))==0)
+    {
+        if (memo->hit)
+        {
+            *geometry_hit=true;
+            *geometry_distance=memo->distance;
+        }
+        return HENKA_SUCCESS;
+    }
+    if(memo_eligible) memo->valid=false;
+    glGetIntegerv(GL_COPY_READ_BUFFER_BINDING,&previous_read);
+    glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING,&previous_write);
+    if ((error=glGetError())!=GL_NO_ERROR)
+    {
+        memo->valid=false;
+        HENKA_LOG_ERROR("opaque visibility could not capture GL bindings 0x%x",(unsigned)error);
+        return HENKA_ERROR_RENDERER;
+    }
+    const henka_vertex* vertices=NULL;
+    const unsigned int* indices=NULL;
+    henka_result result=HENKA_SUCCESS;
+    g_gl.BindBuffer(GL_COPY_READ_BUFFER,data->vertex_buffer);
+    g_gl.BindBuffer(GL_COPY_WRITE_BUFFER,data->index_buffer);
+    if ((error=glGetError())==GL_NO_ERROR)
+    {
+        vertices=g_gl.MapBufferRange(GL_COPY_READ_BUFFER,0,(GLsizeiptr)vbytes,GL_MAP_READ_BIT);
+        error=glGetError();
+        if (vertices && error==GL_NO_ERROR)
+        {
+            indices=g_gl.MapBufferRange(GL_COPY_WRITE_BUFFER,0,(GLsizeiptr)ibytes,GL_MAP_READ_BIT);
+            error=glGetError();
+        }
+    }
+    if (!vertices || !indices || error!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility could not map mesh buffers 0x%x",(unsigned)error);
+        result=HENKA_ERROR_RENDERER;
+    }
+    for (size_t section=0;result==HENKA_SUCCESS && remaining && section<section_count;++section)
+    {
+        const henka_mesh_draw_section* ds=sections && part->draw_sections && part->draw_section_count
+            ? &part->draw_sections[section]:NULL;
+        const henka_material* material=ds && ds->material_asset ? &ds->material_asset->material:&entity->material;
+        if (geometry_hit==NULL && !henka_occlusion_material(material)) continue;
+        const size_t first=ds?ds->first_index:0U,n=ds?ds->index_count:(size_t)part->index_count;
+        if (first>(size_t)part->index_count || n>(size_t)part->index_count-first || n%3)
+        { result=HENKA_ERROR_INVALID_STATE;break; }
+        for (size_t i=first;remaining && i<first+n;i+=3U)
+        {
+            if (indices[i]>=(unsigned)part->vertex_count || indices[i+1U]>=(unsigned)part->vertex_count ||
+                indices[i+2U]>=(unsigned)part->vertex_count) {result=HENKA_ERROR_INVALID_STATE;break;}
+            const henka_vec3 a=henka_occlusion_world_point(model,vertices[indices[i]].position);
+            const henka_vec3 b=henka_occlusion_world_point(model,vertices[indices[i+1U]].position);
+            const henka_vec3 c=henka_occlusion_world_point(model,vertices[indices[i+2U]].position);
+            if (geometry_hit!=NULL)
+            {
+                float hit_distance=0.0f;
+                /* Interaction is a two-sided physical surface query, not
+                 * a transparency or material/shader policy change. */
+                if (henka_ray_intersects_triangle(samples[0].ray,a,b,c,
+                        *geometry_distance,&hit_distance,NULL))
+                {
+                    *geometry_hit=true;
+                    *geometry_distance=hit_distance;
+                    part_hit=true;
+                }
+            }
+            else for (size_t q=0;q<count;++q)
+                if (eligible[q] && !samples[q].occluded &&
+                    henka_occlusion_triangle(samples[q],a,b,c,material->double_sided))
+                {
+                    samples[q].occluded=true;
+                    --remaining;
+                }
+        }
+    }
+    if (indices && !g_gl.UnmapBuffer(GL_COPY_WRITE_BUFFER)) result=HENKA_ERROR_RENDERER;
+    if (vertices && !g_gl.UnmapBuffer(GL_COPY_READ_BUFFER)) result=HENKA_ERROR_RENDERER;
+    g_gl.BindBuffer(GL_COPY_READ_BUFFER,(GLuint)previous_read);
+    g_gl.BindBuffer(GL_COPY_WRITE_BUFFER,(GLuint)previous_write);
+    if ((error=glGetError())!=GL_NO_ERROR)
+    {
+        HENKA_LOG_ERROR("opaque visibility GL cleanup failed 0x%x",(unsigned)error);
+        result=HENKA_ERROR_RENDERER;
+    }
+    /* Publish only after successful GPU map, validation, unmap and binding
+     * restoration. A failed read can never be replayed as a valid result. */
+    if(result!=HENKA_SUCCESS) memo->valid=false;
+    else if(memo_eligible)
+    {
+        *memo=(henka_opengl_interaction_memo){model,samples[0].ray,requested_distance,
+            *geometry_distance,part->vertex_count,part->index_count,part_hit,true};
+    }
+    return result;
+}
+
+static const henka_mesh* henka_ray_evaluated_mesh(const henka_scene_entity_record* entity,
+    henka_vec3 center,henka_vec3 camera_position)
+{
+    const henka_mesh* mesh=entity->mesh;
+    const float lod_distance=henka_vec3_length(henka_vec3_subtract(center,camera_position));
+    if (entity->lod.level_count>0U && isfinite(lod_distance))
+    {
+        const henka_mesh* selected=entity->lod.meshes[entity->lod.level_count-1U];
+        for (uint32_t i=0;i<entity->lod.level_count;++i)
+            if (lod_distance<=entity->lod.max_distances[i]) {selected=entity->lod.meshes[i];break;}
+        if (selected && selected->part_count) mesh=selected;
+    }
+    return mesh;
+}
+
+static bool henka_ray_mesh_context_current(const henka_mesh* mesh)
+{
+    const henka_opengl_renderer_state* owner_state=mesh && mesh->renderer ? mesh->renderer->backend_state:NULL;
+    return owner_state && owner_state->gl_context && SDL_GL_GetCurrentContext()==owner_state->gl_context;
+}
+
+henka_result henka_opengl_scene_interaction_mesh_hit(const henka_scene_entity_record* entity,
+    henka_vec3 camera_position,henka_ray ray,float maximum_distance,bool* out_hit,float* out_distance)
+{
+    if (!entity || !entity->mesh || !out_hit || !out_distance ||
+        !isfinite(maximum_distance) || maximum_distance<0.0f) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_hit=false;*out_distance=maximum_distance;
+    const henka_vec3 center=entity->has_local_bounds
+        ? henka_occlusion_world_point(henka_transform_to_mat4(entity->transform),entity->local_bounds.center)
+        : entity->transform.position;
+    const henka_mesh* mesh=henka_ray_evaluated_mesh(entity,center,camera_position);
+    if (!henka_ray_mesh_context_current(mesh)) return HENKA_ERROR_RENDERER;
+    bool found=false,eligible=true;
+    float nearest=maximum_distance;
+    henka_scene_occlusion_sample sample={ray,maximum_distance,false};
+    for (uint32_t i=0;i<mesh->part_count;++i)
+    {
+        const henka_result result=henka_occlusion_part(entity,&mesh->parts[i],
+            !entity->material_asset_overridden && henka_opengl_mesh_requires_material_sections(mesh),
+            &eligible,&sample,1U,&found,&nearest);
+        if (result!=HENKA_SUCCESS) return result;
+    }
+    *out_hit=found;*out_distance=nearest;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_test_opaque_occlusion(const henka_scene* scene,const henka_camera* camera,
+    henka_entity target,henka_entity excluded,henka_scene_occlusion_sample* samples,size_t count)
+{
+    if (!scene || !henka_camera_is_valid(camera) || !henka_scene_is_entity_valid(scene,target) || (count && !samples))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t q=0;q<count;++q)
+    {
+        const henka_ray ray=samples[q].ray;
+        const float length=henka_vec3_length(ray.direction);
+        if (!isfinite(length) || fabsf(length-1.0f)>0.001f ||
+            !isfinite(ray.origin.x) || !isfinite(ray.origin.y) || !isfinite(ray.origin.z) ||
+            !isfinite(samples[q].maximum_distance) || samples[q].maximum_distance<=0.0f)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        samples[q].occluded=false;
+    }
+    if (!count) return HENKA_SUCCESS;
+    bool* eligible=henka_calloc(count,sizeof(*eligible));
+    if (!eligible) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result result=HENKA_SUCCESS;
+    henka_entity target_owner=target;
+    if (henka_scene_get_entity_selection_owner(scene,target,&target_owner)!=HENKA_SUCCESS) target_owner=target;
+    for (size_t index=0;result==HENKA_SUCCESS && index<scene->entity_capacity;++index)
+    {
+        const henka_scene_entity_record* entity=&scene->entities[index];
+        if (!entity->active || !entity->visible || !entity->renderer_enabled ||
+            !entity->mesh || (entity->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)!=0U) continue;
+        const henka_entity id=henka_scene_get_entity_at_storage_index(scene,index);
+        if (id==target || id==excluded || entity->selection_owner==target_owner) continue;
+        henka_bounds world_bounds;
+        const bool has_bounds=henka_scene_get_entity_world_bounds(scene,id,&world_bounds)==HENKA_SUCCESS;
+        bool relevant=false;
+        for (size_t q=0;q<count;++q)
+        {
+            eligible[q]=!samples[q].occluded && (!has_bounds || henka_scene_ray_intersects_bounds(
+                samples[q].ray,world_bounds,samples[q].maximum_distance,NULL));
+            relevant=relevant || eligible[q];
+        }
+        if (!relevant) continue;
+
+        const henka_mesh* mesh=henka_ray_evaluated_mesh(entity,
+            has_bounds?world_bounds.center:entity->transform.position,camera->position);
+        if (!henka_ray_mesh_context_current(mesh))
+        {
+            result=HENKA_ERROR_RENDERER;
+            break;
+        }
+        for (uint32_t i=0;i<mesh->part_count;++i)
+        {
+            result=henka_occlusion_part(entity,&mesh->parts[i],
+                !entity->material_asset_overridden && henka_opengl_mesh_requires_material_sections(mesh),
+                eligible,samples,count,NULL,NULL);
+            if (result!=HENKA_SUCCESS) break;
+        }
+    }
+    henka_free(eligible);
+    return result;
+}
+
 henka_result henka_opengl_renderer_create_mesh_from_data(
     struct henka_renderer* renderer,
     const henka_vertex* vertices,
@@ -10969,6 +11719,8 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     henka_opengl_shader_data location_data;
     uint64_t source_hash;
     GLuint vertex_shader;
+    bool extended=false;
+    henka_opengl_renderer_state* state=NULL;
 
     if (renderer == NULL || vertex_path == NULL || fragment_path == NULL ||
         contract == NULL || out_shader == NULL ||
@@ -10978,6 +11730,7 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     }
 
     *out_shader = NULL;
+    state=(henka_opengl_renderer_state*)renderer->backend_state;
 
     vertex_source = henka_read_text_file(vertex_path);
     fragment_source = henka_read_text_file(fragment_path);
@@ -10992,7 +11745,7 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     vertex_shader = g_gl.CreateShader(GL_VERTEX_SHADER);
     fragment_shader = g_gl.CreateShader(GL_FRAGMENT_SHADER);
     if (!henka_compile_shader(vertex_shader, vertex_source, vertex_path) ||
-        !henka_compile_shader(fragment_shader, fragment_source, fragment_path))
+        !henka_opengl_compile_material_fragment(fragment_shader,fragment_source,fragment_path,state,&extended))
     {
         g_gl.DeleteShader(vertex_shader);
         g_gl.DeleteShader(fragment_shader);
@@ -11027,6 +11780,11 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
         henka_free(vertex_source);
         henka_free(fragment_source);
         return HENKA_ERROR_RENDERER;
+    }
+    if(extended&&!henka_opengl_validate_extended_light_block(state,program,&location_data)){
+        HENKA_LOG_ERROR("Measured extended-light shader block validation failed for '%s'",fragment_path);
+        g_gl.DeleteProgram(program);g_gl.DeleteShader(vertex_shader);g_gl.DeleteShader(fragment_shader);
+        henka_free(vertex_source);henka_free(fragment_source);return HENKA_ERROR_RENDERER;
     }
     henka_add_optional_shader_locations(program, &location_data);
     source_hash = henka_shader_source_hash(vertex_source, fragment_source);

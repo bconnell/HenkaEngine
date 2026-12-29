@@ -705,8 +705,8 @@ henka_result henka_file_atomic_replace(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_persistence_write_atomic_stream(const char* path,
-    henka_persistence_stream_writer writer, const void* context)
+static henka_result henka_persistence_write_atomic_stream_mode(const char* path,
+    henka_persistence_stream_writer writer,const void* context,bool replace)
 {
     if (!path || !path[0] || !writer) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r = henka_path_ensure_parent_directory(path);
@@ -718,10 +718,23 @@ henka_result henka_persistence_write_atomic_stream(const char* path,
     r = writer(file, context);
     if (r == HENKA_SUCCESS) r = henka_persistence_flush_file(file);
     if (fclose(file) != 0 && r == HENKA_SUCCESS) r = HENKA_ERROR_ASSET_SOURCE;
-    if (r == HENKA_SUCCESS) r = henka_file_atomic_replace(temporary, path);
-    if (r != HENKA_SUCCESS) (void)remove(temporary);
+    if (r == HENKA_SUCCESS)
+        r=replace ? henka_file_atomic_replace(temporary,path) : henka_file_publish_new(temporary,path);
+    if (r != HENKA_SUCCESS || !replace) (void)remove(temporary);
     henka_free(temporary);
     return r;
+}
+
+henka_result henka_persistence_write_atomic_stream(const char* path,
+    henka_persistence_stream_writer writer,const void* context)
+{
+    return henka_persistence_write_atomic_stream_mode(path,writer,context,true);
+}
+
+henka_result henka_persistence_write_atomic_stream_new(const char* path,
+    henka_persistence_stream_writer writer,const void* context)
+{
+    return henka_persistence_write_atomic_stream_mode(path,writer,context,false);
 }
 
 bool henka_persistence_ranges_overlap(const void* a, size_t n, const void* b, size_t m)
@@ -1285,7 +1298,7 @@ static henka_settings_line_result henka_settings_file_reader_read_line(
     }
 }
 
-henka_result henka_settings_load_file(henka_settings* settings, const char* path)
+static henka_result henka_settings_load_file_internal(henka_settings* settings, const char* path,bool reject_duplicate)
 {
     FILE* file;
     henka_settings_file_reader reader;
@@ -1407,7 +1420,12 @@ henka_result henka_settings_load_file(henka_settings* settings, const char* path
             return HENKA_ERROR_OUT_OF_MEMORY;
         }
 
-        result = henka_settings_set_string(loaded, key, value);
+        if (reject_duplicate && henka_settings_has_key(loaded,key))
+        {
+            HENKA_LOG_WARN("Rejecting duplicate settings key at line %u in %s",line_number,path);
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        else result = henka_settings_set_string(loaded, key, value);
         henka_free(key);
         henka_free(value);
 
@@ -1444,6 +1462,16 @@ henka_result henka_settings_load_file(henka_settings* settings, const char* path
     henka_settings_move_assign(settings, loaded);
     henka_settings_destroy(loaded);
     return HENKA_SUCCESS;
+}
+
+henka_result henka_settings_load_file(henka_settings* settings,const char* path)
+{
+    return henka_settings_load_file_internal(settings,path,false);
+}
+
+henka_result henka_settings_load_file_unique(henka_settings* settings,const char* path)
+{
+    return henka_settings_load_file_internal(settings,path,true);
 }
 
 static henka_result henka_settings_save_file_internal(const henka_settings* settings,const char* path,bool replace)
@@ -1779,29 +1807,28 @@ henka_result henka_settings_remove(henka_settings* settings,const char* key)
     return HENKA_SUCCESS;
 }
 
+henka_result henka_persistence_slot_relative_path(const char* slot_name,
+    char out_path[HENKA_PERSISTENCE_SLOT_PATH_CAPACITY])
+{
+    if (!out_path || !henka_save_slot_name_is_valid(slot_name))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const int written=snprintf(out_path,HENKA_PERSISTENCE_SLOT_PATH_CAPACITY,
+        "saves/%s.save",slot_name);
+    return written<0 || (size_t)written>=HENKA_PERSISTENCE_SLOT_PATH_CAPACITY
+        ? HENKA_ERROR_UNKNOWN : HENKA_SUCCESS;
+}
+
 henka_result henka_save_data_build_slot_path(const char* user_data_base_path, const char* slot_name, char** out_path)
 {
-    char relative_path[96];
-
-    if (out_path == NULL)
-    {
+    char relative_path[HENKA_PERSISTENCE_SLOT_PATH_CAPACITY];
+    if (!out_path) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_path=NULL;
+    if (!user_data_base_path || !*user_data_base_path)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    *out_path = NULL;
-    if (user_data_base_path == NULL || user_data_base_path[0] == '\0' ||
-        !henka_save_slot_name_is_valid(slot_name))
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    const int written = snprintf(relative_path, sizeof(relative_path), "saves/%s.save", slot_name);
-    if (written < 0 || (size_t)written >= sizeof(relative_path))
-    {
-        return HENKA_ERROR_UNKNOWN;
-    }
-
-    return henka_path_resolve_confined(user_data_base_path, relative_path, out_path);
+    const henka_result result=henka_persistence_slot_relative_path(slot_name,relative_path);
+    return result==HENKA_SUCCESS
+        ? henka_path_resolve_confined(user_data_base_path,relative_path,out_path)
+        : result;
 }
 
 henka_result henka_save_data_create(henka_save_data** out_save_data)

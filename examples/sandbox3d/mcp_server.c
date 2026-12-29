@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "mcp_server.h"
 
 #include <ctype.h>
@@ -9,9 +12,13 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <io.h>
+#include <fcntl.h>
 #else
 #include <sys/select.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
 #endif
 
 #include <henka/memory.h>
@@ -48,8 +55,8 @@ static void sandbox3d_mcp_writer_init(
     writer->buffer = buffer;
     writer->capacity = capacity;
     writer->length = 0U;
-    writer->valid = buffer != NULL && capacity > 0U;
-    if (writer->valid)
+    writer->valid = capacity > 0U;
+    if (writer->valid && writer->buffer != NULL)
     {
         writer->buffer[0] = '\0';
     }
@@ -67,8 +74,9 @@ static void sandbox3d_mcp_writer_char(
         }
         return;
     }
-    writer->buffer[writer->length++] = value;
-    writer->buffer[writer->length] = '\0';
+    if (writer->buffer != NULL) writer->buffer[writer->length] = value;
+    ++writer->length;
+    if (writer->buffer != NULL) writer->buffer[writer->length] = '\0';
 }
 
 static void sandbox3d_mcp_writer_literal(
@@ -404,6 +412,38 @@ static bool sandbox3d_mcp_parse_float(sandbox3d_mcp_span span,float* out_value)
     *out_value=value;return true;
 }
 
+static void sandbox3d_mcp_write_error(
+    const char* request_id, int code, const char* message,
+    char* out_response, size_t out_response_capacity);
+
+static void sandbox3d_mcp_format_semantic_result(
+    sandbox3d_mcp_writer* writer,
+    const sandbox3d_mcp_server* server,
+    const char* request_id,
+    bool is_error,
+    const char* text,
+    const char* state_json)
+{
+    sandbox3d_mcp_writer_literal(writer, "{\"jsonrpc\":\"2.0\",\"id\":");
+    sandbox3d_mcp_writer_literal(writer, request_id);
+    sandbox3d_mcp_writer_literal(writer, ",\"result\":{\"isError\":");
+    sandbox3d_mcp_writer_literal(writer, is_error ? "true" : "false");
+    sandbox3d_mcp_writer_literal(writer, ",\"content\":[{\"type\":\"text\",\"text\":");
+    sandbox3d_mcp_writer_json_string(writer, text == NULL ? "" : text);
+    sandbox3d_mcp_writer_literal(writer, "}],\"structuredContent\":{\"candidate_identity\":");
+    if (server != NULL && server->candidate_identity[0] != '\0')
+    {
+        sandbox3d_mcp_writer_json_string(writer, server->candidate_identity);
+    }
+    else
+    {
+        sandbox3d_mcp_writer_literal(writer, "null");
+    }
+    sandbox3d_mcp_writer_literal(writer, ",\"state\":");
+    sandbox3d_mcp_writer_literal(writer, state_json == NULL ? "null" : state_json);
+    sandbox3d_mcp_writer_literal(writer, "}}}");
+}
+
 static void sandbox3d_mcp_write_semantic_result(
     const sandbox3d_mcp_server* server,
     const char* request_id,
@@ -415,31 +455,10 @@ static void sandbox3d_mcp_write_semantic_result(
 {
     sandbox3d_mcp_writer writer;
     sandbox3d_mcp_writer_init(&writer, out_response, out_response_capacity);
-    sandbox3d_mcp_writer_literal(&writer, "{\"jsonrpc\":\"2.0\",\"id\":");
-    sandbox3d_mcp_writer_literal(&writer, request_id);
-    sandbox3d_mcp_writer_literal(&writer, ",\"result\":{\"isError\":");
-    sandbox3d_mcp_writer_literal(&writer, is_error ? "true" : "false");
-    sandbox3d_mcp_writer_literal(&writer, ",\"content\":[{\"type\":\"text\",\"text\":");
-    sandbox3d_mcp_writer_json_string(&writer, text == NULL ? "" : text);
-    sandbox3d_mcp_writer_literal(&writer, "}],\"structuredContent\":{\"candidate_identity\":");
-    if (server != NULL && server->candidate_identity[0] != '\0')
-    {
-        sandbox3d_mcp_writer_json_string(&writer, server->candidate_identity);
-    }
-    else
-    {
-        sandbox3d_mcp_writer_literal(&writer, "null");
-    }
-    sandbox3d_mcp_writer_literal(&writer, ",\"state\":");
-    sandbox3d_mcp_writer_literal(&writer, state_json == NULL ? "null" : state_json);
-    sandbox3d_mcp_writer_literal(&writer, "}}}");
+    sandbox3d_mcp_format_semantic_result(&writer, server, request_id, is_error, text, state_json);
     if (!writer.valid)
-    {
-        if (out_response != NULL && out_response_capacity > 0U)
-        {
-            out_response[0] = '\0';
-        }
-    }
+        sandbox3d_mcp_write_error(request_id, -32603, "Unable to serialize complete MCP response.",
+            out_response, out_response_capacity);
 }
 
 static void sandbox3d_mcp_write_error(
@@ -565,11 +584,59 @@ static void sandbox3d_mcp_write_tools(
         out_response_capacity);
 }
 
-henka_result sandbox3d_mcp_server_process_line(
+/* Serialize from actual state bytes, not an arbitrary object count. The
+ * protocol output is allocated only when it exceeds the small fixed seam.
+ * Fixed test callers get an explicit error; production sends the full frame. */
+static henka_result sandbox3d_mcp_write_observation(
+    sandbox3d_mcp_server* server, const char* request_id,
+    char* out_response, size_t capacity, char** out_dynamic)
+{
+    char* state = NULL;
+    henka_result result = server->host.observe(server->host.user_data, &state);
+    sandbox3d_mcp_writer measured;
+    if (result != HENKA_SUCCESS || state == NULL)
+    {
+        if (result == HENKA_SUCCESS) result = HENKA_ERROR_INVALID_STATE;
+        henka_free(state);
+        sandbox3d_mcp_write_semantic_result(server, request_id, true,
+            henka_result_to_string(result), "null", out_response, capacity);
+        return result;
+    }
+    sandbox3d_mcp_writer_init(&measured, NULL, SIZE_MAX);
+    sandbox3d_mcp_format_semantic_result(&measured, server, request_id, false,
+        "Henka observation", state);
+    if (!measured.valid)
+        result = HENKA_ERROR_LIMIT;
+    else if (measured.length >= capacity)
+    {
+        if (out_dynamic == NULL)
+            result = HENKA_ERROR_LIMIT;
+        else
+        {
+            *out_dynamic = (char*)henka_malloc(measured.length + 1U);
+            if (*out_dynamic == NULL) result = HENKA_ERROR_OUT_OF_MEMORY;
+            else
+            {
+                out_response = *out_dynamic;
+                capacity = measured.length + 1U;
+            }
+        }
+    }
+    if (result == HENKA_SUCCESS)
+        sandbox3d_mcp_write_semantic_result(server, request_id, false, "Henka observation",
+            state, out_response, capacity);
+    else
+        sandbox3d_mcp_write_error(request_id, -32603, henka_result_to_string(result),
+            out_response, capacity);
+    henka_free(state);
+    return result;
+}
+
+static henka_result sandbox3d_mcp_server_process_line_internal(
     sandbox3d_mcp_server* server,
     const char* line,
     char* out_response,
-    size_t out_response_capacity)
+    size_t out_response_capacity, char** out_dynamic)
 {
     char request_id[96];
     char method[64];
@@ -662,21 +729,8 @@ henka_result sandbox3d_mcp_server_process_line(
     }
     state_json[0] = '\0';
     if (strcmp(tool_name, "henka.observe") == 0)
-    {
-        result = server->host.observe(
-            server->host.user_data,
-            state_json,
-            sizeof(state_json));
-        sandbox3d_mcp_write_semantic_result(
-            server,
-            request_id,
-            result != HENKA_SUCCESS,
-            result == HENKA_SUCCESS ? "Henka observation" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
-            out_response,
-            out_response_capacity);
-        return result;
-    }
+        return sandbox3d_mcp_write_observation(server, request_id, out_response,
+            out_response_capacity, out_dynamic);
     if (strcmp(tool_name, "henka.select_object") == 0)
     {
         const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
@@ -695,7 +749,7 @@ henka_result sandbox3d_mcp_server_process_line(
             request_id,
             result != HENKA_SUCCESS,
             result == HENKA_SUCCESS ? "Henka selection" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -721,7 +775,7 @@ henka_result sandbox3d_mcp_server_process_line(
             request_id,
             result != HENKA_SUCCESS,
             result == HENKA_SUCCESS ? "Henka authoring selection mode" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -748,7 +802,7 @@ henka_result sandbox3d_mcp_server_process_line(
             request_id,
             result != HENKA_SUCCESS,
             result == HENKA_SUCCESS ? "Henka authoring face selection" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -774,7 +828,7 @@ henka_result sandbox3d_mcp_server_process_line(
             request_id,
             result != HENKA_SUCCESS,
             result == HENKA_SUCCESS ? "Henka authoring face extrusion" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -815,7 +869,7 @@ henka_result sandbox3d_mcp_server_process_line(
                     ? "Henka authoring undo"
                     : "Henka authoring redo")
                 : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -831,7 +885,7 @@ henka_result sandbox3d_mcp_server_process_line(
             request_id,
             result != HENKA_SUCCESS,
             result == HENKA_SUCCESS ? "Henka candidate shutdown requested" : henka_result_to_string(result),
-            state_json[0] == '\0' ? "null" : state_json,
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
         return result;
@@ -840,9 +894,20 @@ henka_result sandbox3d_mcp_server_process_line(
     return HENKA_ERROR_UNKNOWN;
 }
 
-bool sandbox3d_mcp_server_consume_bytes(
+henka_result sandbox3d_mcp_server_process_line(
+    sandbox3d_mcp_server* server, const char* line,
+    char* out_response, size_t out_response_capacity)
+{
+    henka_result result = sandbox3d_mcp_server_process_line_internal(server,
+        line, out_response, out_response_capacity, NULL);
+    if (out_response != NULL && out_response_capacity > 0U && out_response[0] == '\0')
+        return HENKA_ERROR_LIMIT;
+    return result;
+}
+
+static bool sandbox3d_mcp_server_consume_bytes_internal(
     sandbox3d_mcp_server* server,const unsigned char* bytes,size_t byte_count,
-    size_t* out_consumed,char* out_response,size_t out_response_capacity)
+    size_t* out_consumed,char* out_response,size_t out_response_capacity, char** out_dynamic)
 {
     if (out_consumed) *out_consumed=0U;
     if (out_response && out_response_capacity) out_response[0]='\0';
@@ -859,7 +924,7 @@ bool sandbox3d_mcp_server_consume_bytes(
             else
             {
                 server->frame[server->frame_length]='\0';
-                (void)sandbox3d_mcp_server_process_line(server,server->frame,out_response,out_response_capacity);
+                (void)sandbox3d_mcp_server_process_line_internal(server,server->frame,out_response,out_response_capacity,out_dynamic);
             }
             server->frame_length=0U;server->frame_rejected=false;
             return true;
@@ -873,6 +938,14 @@ bool sandbox3d_mcp_server_consume_bytes(
         server->frame[server->frame_length++]=(char)c;
     }
     return false;
+}
+
+bool sandbox3d_mcp_server_consume_bytes(
+    sandbox3d_mcp_server* server,const unsigned char* bytes,size_t byte_count,
+    size_t* out_consumed,char* out_response,size_t out_response_capacity)
+{
+    return sandbox3d_mcp_server_consume_bytes_internal(server,bytes,byte_count,
+        out_consumed,out_response,out_response_capacity,NULL);
 }
 
 /* Do not use fgets after select/PeekNamedPipe: a partial line can block the
@@ -911,25 +984,99 @@ static size_t sandbox3d_mcp_read_available(sandbox3d_mcp_server* server)
 #endif
 }
 
-bool sandbox3d_mcp_server_poll(sandbox3d_mcp_server* server)
+henka_result sandbox3d_mcp_stdio_isolate(FILE** out_protocol)
 {
-    if (!server) return false;
+    if (!out_protocol || *out_protocol) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* No runtime code may still have buffered protocol bytes here. */
+    if (fflush(stdout) != 0 || fflush(stderr) != 0) return HENKA_ERROR_PLATFORM;
+#if defined(_WIN32)
+    const int output=_fileno(stdout), diagnostics=_fileno(stderr);
+    if (output < 0 || diagnostics < 0 || output == diagnostics)
+        return HENKA_ERROR_PLATFORM;
+    const int protocol_fd=_dup(output);
+    if (protocol_fd < 0) return HENKA_ERROR_PLATFORM;
+    const intptr_t protocol_handle=_get_osfhandle(protocol_fd);
+    if (protocol_handle == -1 ||
+        !SetHandleInformation((HANDLE)protocol_handle,HANDLE_FLAG_INHERIT,0U) ||
+        _setmode(protocol_fd,_O_BINARY) == -1)
+    {
+        (void)_close(protocol_fd);
+        return HENKA_ERROR_PLATFORM;
+    }
+    FILE* protocol=_fdopen(protocol_fd,"wb");
+    if (!protocol) { (void)_close(protocol_fd); return HENKA_ERROR_PLATFORM; }
+    if (_dup2(diagnostics,output) != 0)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+    /* SDL and Win32 code may bypass the CRT. Never leave the process's
+     * Win32 stdout pointing at the protocol pipe or a closed handle. */
+    const intptr_t redirected_handle=_get_osfhandle(output);
+    if (redirected_handle == -1 ||
+        !SetStdHandle(STD_OUTPUT_HANDLE,(HANDLE)redirected_handle))
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+#else
+    const int output=fileno(stdout), diagnostics=fileno(stderr);
+    if (output < 0 || diagnostics < 0 || output == diagnostics)
+        return HENKA_ERROR_PLATFORM;
+    const int protocol_fd=dup(output);
+    if (protocol_fd < 0) return HENKA_ERROR_PLATFORM;
+    if (fcntl(protocol_fd,F_SETFD,FD_CLOEXEC) == -1)
+    {
+        (void)close(protocol_fd);
+        return HENKA_ERROR_PLATFORM;
+    }
+    FILE* protocol=fdopen(protocol_fd,"wb");
+    if (!protocol) { (void)close(protocol_fd); return HENKA_ERROR_PLATFORM; }
+    if (dup2(diagnostics,output) == -1)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+    /* Broken client pipes must become checked output errors, not skip the
+     * engine and scene shutdown by delivering a fatal process signal. */
+    if (signal(SIGPIPE,SIG_IGN) == SIG_ERR)
+    {
+        (void)fclose(protocol);
+        return HENKA_ERROR_PLATFORM;
+    }
+#endif
+    *out_protocol=protocol;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_mcp_server_poll(
+    sandbox3d_mcp_server* server, FILE* protocol_output)
+{
+    if (!server || !protocol_output) return HENKA_ERROR_INVALID_ARGUMENT;
     if (server->pending_offset==server->pending_length)
     {
-        if (server->stdin_closed) return false;
+        if (server->stdin_closed) return HENKA_SUCCESS;
         server->pending_offset=0U;
         server->pending_length=sandbox3d_mcp_read_available(server);
-        if (!server->pending_length) return false;
+        if (!server->pending_length) return HENKA_SUCCESS;
     }
     char response[SANDBOX3D_MCP_MAX_RESPONSE_BYTES];
     size_t consumed=0U;
-    const bool completed=sandbox3d_mcp_server_consume_bytes(server,
+    char* dynamic_response = NULL;
+    const bool completed=sandbox3d_mcp_server_consume_bytes_internal(server,
         server->pending+server->pending_offset,server->pending_length-server->pending_offset,
-        &consumed,response,sizeof(response));
+        &consumed,response,sizeof(response),&dynamic_response);
     server->pending_offset+=consumed;
-    if (completed && response[0])
+    henka_result result = HENKA_SUCCESS;
+    if (completed)
     {
-        fputs(response,stdout);fputc('\n',stdout);fflush(stdout);
+        const char* message = dynamic_response != NULL ? dynamic_response : response;
+        if (message[0] == '\0')
+            result = HENKA_ERROR_LIMIT; /* must not silently drop a completed frame */
+        else if (fputs(message,protocol_output) == EOF ||
+            fputc('\n',protocol_output) == EOF || fflush(protocol_output) != 0)
+            result = HENKA_ERROR_PLATFORM;
     }
-    return completed;
+    henka_free(dynamic_response);
+    return result;
 }

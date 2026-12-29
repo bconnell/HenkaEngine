@@ -154,6 +154,8 @@ typedef struct henka_scene_entity_presentation_update
     henka_material material;
     bool apply_renderer_enabled;
     bool renderer_enabled;
+    bool apply_interaction_proxy_parent;
+    henka_entity interaction_proxy_parent;
 } henka_scene_entity_presentation_update;
 
 typedef enum henka_scene_environment_mode
@@ -229,9 +231,10 @@ typedef struct henka_scene_cloud_desc
     float shadow_strength;
 } henka_scene_cloud_desc;
 
-/* Transient weather presentation. Rain/snow/storm strength in [0,1].
+/* Value-owned weather presentation. Rain/snow/storm strength in [0,1].
  * Wind is world units per second. Rain and snow offsets are periodic world
- * cells in [0,256); storm phase is seconds in [0,16). Not HSCN document data.
+ * cells in [0,256); storm phase is seconds in [0,16). Authored initial values
+ * can be persisted independently of runtime advancement in HSCN v30.
  * Zero initialization disables every effect. */
 typedef struct henka_scene_precipitation_desc
 {
@@ -311,6 +314,13 @@ typedef struct henka_scene_light_desc
     bool enabled;
 } henka_scene_light_desc;
 
+/* Sparse active entries beyond the four historical inline slots. The
+ * descriptor value owns no external resources. */
+typedef struct henka_scene_light_entry
+{
+    uint32_t index;
+    henka_scene_light_desc light;
+} henka_scene_light_entry;
 typedef enum henka_scene_fog_mode
 {
     HENKA_SCENE_FOG_LINEAR = 0,
@@ -418,6 +428,9 @@ henka_entity henka_scene_create_entity_named(henka_scene* scene, const char* nam
 void henka_scene_destroy_entity(henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_valid(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_visible(const henka_scene* scene, henka_entity entity);
+/* Live selection eligibility identity. Changes only when visibility or the
+ * helper role changes; does not add another scene revision. Zero is invalid. */
+uint64_t henka_scene_get_entity_selection_revision(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_renderer_enabled(
     const henka_scene* scene,
     henka_entity entity);
@@ -482,6 +495,7 @@ henka_result henka_scene_get_entity_material_asset_state(
 henka_result henka_scene_get_entity_local_bounds(const henka_scene* scene, henka_entity entity, henka_bounds* out_bounds);
 henka_result henka_scene_get_entity_world_bounds(const henka_scene* scene, henka_entity entity, henka_bounds* out_bounds);
 henka_result henka_scene_get_entity_interaction(const henka_scene* scene, henka_entity entity, henka_interaction_desc* out_interaction);
+henka_result henka_scene_get_entity_interaction_proxy_parent(const henka_scene* scene,henka_entity entity,henka_entity* out_parent);
 henka_result henka_scene_get_entity_flags(const henka_scene* scene, henka_entity entity, uint32_t* out_flags);
 /* Returns the user-facing logical owner for a render child. New entities own
  * themselves until an importer or editor assigns a valid owner. */
@@ -519,6 +533,9 @@ bool henka_scene_has_entity_sprite2d(const henka_scene* scene, henka_entity enti
 henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_entity entity,
     henka_scene_sprite2d* out_sprite);
 
+/* Shared runtime pose admission, including the existing planar domain.
+ * This does not allocate, mutate a scene, or impose geometry-size limits. */
+henka_result henka_scene_transform_validate(henka_transform transform);
 henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity entity, henka_transform transform);
 /* Applies name, transform, visibility, renderer enablement, interaction, and
  * optionally inline material state as one preflighted scene transaction. */
@@ -547,6 +564,19 @@ henka_result henka_scene_translate_entity(henka_scene* scene, henka_entity entit
 henka_result henka_scene_rotate_entity(henka_scene* scene, henka_entity entity, henka_quat delta_rotation);
 henka_result henka_scene_scale_entity(henka_scene* scene, henka_entity entity, henka_vec3 scale_multiplier);
 henka_result henka_scene_set_entity_mesh(henka_scene* scene, henka_entity entity, henka_mesh* mesh);
+/* Atomic publication of caller-owned render meshes and their matching local
+ * bounds. Changes must be in ascending unique live entity-ID order; this
+ * permits allocation-free linear preflight. No mesh ownership is transferred.
+ * All geometry and revisions remain unchanged if any change is invalid.
+ * A nonempty successful batch advances scene/content revision once. */
+typedef struct henka_scene_geometry_change
+{
+    henka_entity entity;
+    henka_mesh* mesh;
+    henka_bounds bounds;
+} henka_scene_geometry_change;
+henka_result henka_scene_set_geometry_batch(henka_scene* scene,
+    const henka_scene_geometry_change* changes, size_t count);
 henka_result henka_scene_clear_entity_mesh(henka_scene* scene, henka_entity entity);
 henka_result henka_scene_set_entity_material(henka_scene* scene, henka_entity entity, henka_material material);
 /* Associates a borrowed manager-owned definition with the entity. Passing
@@ -574,19 +604,58 @@ henka_result henka_scene_set_entity_renderer_enabled(
 henka_result henka_scene_set_entity_local_bounds(henka_scene* scene, henka_entity entity, henka_bounds bounds);
 henka_result henka_scene_clear_entity_local_bounds(henka_scene* scene, henka_entity entity);
 henka_result henka_scene_set_entity_interaction(henka_scene* scene, henka_entity entity, const henka_interaction_desc* interaction);
+/* Explicit noninteractive decorative hit delegation to the current direct
+ * parent only. A graphical child must be a rendered mesh to activate.
+ * A nonzero generation-checked parent remains pinned; clear
+ * before changing ownership. Zero removes delegation. */
+henka_result henka_scene_set_entity_interaction_proxy_parent(henka_scene* scene,henka_entity entity,henka_entity parent);
 henka_result henka_scene_set_entity_flags(henka_scene* scene, henka_entity entity, uint32_t flags);
 bool henka_scene_is_entity_helper(const henka_scene* scene, henka_entity entity);
 bool henka_scene_is_entity_transform_locked(const henka_scene* scene, henka_entity entity);
 henka_interaction_result henka_scene_can_interact(const henka_scene* scene, henka_entity entity, henka_vec3 observer_position);
 henka_result henka_scene_pick_entity(const henka_scene* scene, henka_ray ray, henka_entity* out_entity, float* out_distance);
-/* Resolve the nearest visible non-helper bounds hit, without allowing a ray
- * through a nearer non-interactive object. Actor exclusion is optional; the
+/* Client renderer geometry visibility. Samples use normalized world-space
+ * rays and strictly positive maximum distances to the target component.
+ * Opaque, depth-tested, render-enabled unrelated meshes only; helpers,
+ * the target's logical owner and the optional editor floor are excluded.
+ * Transparent/masked/transmissive surfaces are intentionally nonblocking.
+ * Returns an error if geometry cannot be inspected; outputs on failure are
+ * not authoritative. The headless runtime returns HENKA_ERROR_RENDERER with
+ * conservative occluded outputs. No persistent CPU mesh copy is retained. */
+typedef struct henka_scene_occlusion_sample
+{
+    henka_ray ray;
+    float maximum_distance;
+    bool occluded;
+} henka_scene_occlusion_sample;
+henka_result henka_scene_test_opaque_occlusion(
+    const henka_scene* scene, const henka_camera* camera, henka_entity target,
+    henka_entity excluded, henka_scene_occlusion_sample* samples, size_t count);
+
+/* Resolve the nearest visible non-helper gameplay hit. Rendered triangles
+ * refine broad-phase bounds in graphical builds; nearer real geometry
+ * blocks interaction. Mesh-less/headless proxies retain bounds. Renderer-disabled
+ * noninteractive logic/trigger volumes do not block gameplay targeting;
+ * explicitly interactive renderer-disabled proxies remain eligible.
+ * Ordinary scene picking and physics/trigger behavior are unchanged.
+ * A nearest noninteractive hit delegates only when explicitly pinned to
+ * its live direct parent; a hidden, invalid, helper, excluded or disabled
+ * parent cannot be activated. No ancestor traversal or unrelated click-through.
+ * Actor exclusion is optional; the
  * independent observer position controls authored range. Only AVAILABLE
- * publishes an entity; other outcomes leave it invalid. Conservative AABB
- * targeting shares the existing scene picker, not a mesh-level raycast. */
+ * publishes an entity; other outcomes leave it invalid. Geometry read
+ * failure leaves interaction unavailable; no click-through fallback. */
 henka_interaction_result henka_scene_query_interaction(
     const henka_scene* scene, henka_ray ray, henka_entity excluded_actor,
     henka_vec3 observer_position, henka_entity* out_target);
+/* Availability-only projection of the exact interaction resolver for HUD
+ * polling. If no enabled, in-range, visible non-helper candidate bounds
+ * intersect the ray, no evaluated mesh read is needed. Otherwise the full
+ * authoritative resolver selects the exact nearer hit and blockers. False
+ * includes all non-AVAILABLE outcomes and leaves out_target invalid; use
+ * henka_scene_query_interaction to preserve explicit action failure reasons. */
+bool henka_scene_find_available_interaction(const henka_scene* scene,
+    henka_ray ray, henka_entity excluded_actor, henka_vec3 observer_position, henka_entity* out_target);
 /* Identical camera values are a successful no-op and do not advance the scene revision. */
 henka_result henka_scene_set_camera(henka_scene* scene, const henka_camera* camera);
 henka_result henka_scene_get_camera(const henka_scene* scene, henka_camera* out_camera);
@@ -640,7 +709,9 @@ henka_result henka_scene_advance_environment_time(
     float delta_seconds);
 /* Runtime precipitation is value-owned and cloned with a scene. Applications
  * drive the independent clock explicitly, even with paused solar time.
- * No allocation, implicit wall clock, collision or precipitation persistence. */
+ * No allocation, implicit wall clock or collision. The Scene Document owns
+ * authored initial values; advancing a Play clone does not change them. */
+bool henka_scene_precipitation_is_valid(const henka_scene_precipitation_desc* precipitation);
 henka_result henka_scene_set_precipitation(
     henka_scene* scene, henka_scene_precipitation_desc precipitation);
 henka_result henka_scene_get_precipitation(
@@ -705,6 +776,14 @@ henka_result henka_scene_get_entity_lod(
     const henka_scene* scene,
     henka_entity entity,
     henka_scene_lod_desc* out_lod);
+/* Legacy render_resources get/set projects only slots 0..3; replacing it
+ * never removes extended lights. Borrowed sorted extension remains valid
+ * until the next light mutation or scene destruction. */
+henka_result henka_scene_get_extended_lights(const henka_scene* scene,
+    const henka_scene_light_entry** out_entries,size_t* out_count);
+henka_result henka_scene_set_extended_lights(henka_scene* scene,
+    const henka_scene_light_entry* entries,size_t count);
+size_t henka_scene_get_light_count(const henka_scene* scene);
 henka_result henka_scene_add_light(
     henka_scene* scene,
     henka_scene_light_desc light,
@@ -713,6 +792,23 @@ henka_result henka_scene_update_light(
     henka_scene* scene,
     uint32_t light_index,
     henka_scene_light_desc light);
+/* A pose-only compare-and-swap for sorted existing light slots. Expected
+ * is the exact descriptor obtained from get_light. Desired direction must
+ * already be unit length within float representation tolerance (so exact
+ * previously admitted snapshots can be restored without renormalization).
+ * All entries validate before publication; no allocation, slot creation,
+ * removal or photometry mutation. One render revision for actual changes. */
+typedef struct henka_scene_light_pose_update
+{
+    uint32_t index;
+    henka_scene_light_desc expected;
+    henka_vec3 position,direction;
+} henka_scene_light_pose_update;
+henka_result henka_scene_validate_light_pose_updates(const henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count);
+henka_result henka_scene_update_light_poses(henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count);
+
 henka_result henka_scene_remove_light(
     henka_scene* scene,
     uint32_t light_index);

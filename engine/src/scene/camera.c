@@ -1,6 +1,8 @@
 #include <henka/camera.h>
 
+#include <float.h>
 #include <math.h>
+#include <float.h>
 #include <stddef.h>
 
 #include <henka/core.h>
@@ -1166,17 +1168,48 @@ henka_result henka_camera_screen_point_to_ray(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_camera_world_to_screen(
-    const henka_camera* camera,
-    int framebuffer_width,
-    int framebuffer_height,
+henka_result henka_camera_screen_pick_segment(
+    const henka_camera* camera, int width, int height, henka_vec2 point,
+    henka_ray* out_ray, float* out_length)
+{
+    henka_ray ray;
+    if (out_ray) *out_ray=(henka_ray){{0.0f,0.0f,0.0f},{0.0f,0.0f,-1.0f}};
+    if (out_length) *out_length=0.0f;
+    if (!out_ray || !out_length ||
+        henka_camera_screen_point_to_ray(camera, width, height, point, &ray) != HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const float cosine = henka_vec3_dot(henka_camera_get_forward(camera), ray.direction);
+    if (!(cosine > 0.0f)) return HENKA_ERROR_NUMERIC_RANGE;
+    const float length = (camera->far_plane - camera->near_plane) / cosine;
+    ray.origin = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, camera->near_plane / cosine));
+    if (!isfinite(length) || length <= 0.0f || !henka_vec3_is_finite(ray.origin))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out_ray = ray;
+    *out_length = length;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_prepare_projection(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_camera_prepared_projection* out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out = (henka_camera_prepared_projection){0};
+    if (!henka_camera_is_valid(camera) || framebuffer_width <= 0 || framebuffer_height <= 0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_mat4 view = henka_camera_get_view_matrix(camera);
+    const henka_mat4 projection = henka_camera_get_projection_matrix(camera);
+    out->view_projection = henka_mat4_multiply(projection, view);
+    out->framebuffer_width = framebuffer_width;
+    out->framebuffer_height = framebuffer_height;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_world_to_screen_prepared(
+    const henka_camera_prepared_projection* prepared,
     henka_vec3 world_position,
     henka_vec2* out_screen_position,
     float* out_depth)
 {
-    henka_mat4 projection;
-    henka_mat4 view;
-    henka_mat4 view_projection;
     float clip[4];
     float ndc_x;
     float ndc_y;
@@ -1197,9 +1230,8 @@ henka_result henka_camera_world_to_screen(
         *out_depth = 0.0f;
     }
 
-    if (!henka_camera_is_valid(camera) ||
-        framebuffer_width <= 0 ||
-        framebuffer_height <= 0 ||
+    if (!prepared || prepared->framebuffer_width <= 0 ||
+        prepared->framebuffer_height <= 0 ||
         !henka_vec3_is_finite(world_position))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1210,10 +1242,7 @@ henka_result henka_camera_world_to_screen(
     world[2] = world_position.z;
     world[3] = 1.0f;
 
-    view = henka_camera_get_view_matrix(camera);
-    projection = henka_camera_get_projection_matrix(camera);
-    view_projection = henka_mat4_multiply(projection, view);
-    henka_mat4_multiply_vec4(&view_projection, world, clip);
+    henka_mat4_multiply_vec4(&prepared->view_projection, world, clip);
     if (!isfinite(clip[0]) ||
         !isfinite(clip[1]) ||
         !isfinite(clip[2]) ||
@@ -1234,8 +1263,8 @@ henka_result henka_camera_world_to_screen(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    screen_x = (ndc_x * 0.5f + 0.5f) * (float)framebuffer_width;
-    screen_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * (float)framebuffer_height;
+    screen_x = (ndc_x * 0.5f + 0.5f) * (float)prepared->framebuffer_width;
+    screen_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * (float)prepared->framebuffer_height;
     if (!isfinite(screen_x) || !isfinite(screen_y))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1249,6 +1278,16 @@ henka_result henka_camera_world_to_screen(
     }
 
     return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_world_to_screen(const henka_camera* camera, int framebuffer_width,
+    int framebuffer_height, henka_vec3 world_position, henka_vec2* out_screen_position, float* out_depth)
+{
+    /* The prepared entry point owns numerical projection and output failure
+     * semantics. A failed preparation leaves an invalid zero snapshot. */
+    henka_camera_prepared_projection prepared;
+    (void)henka_camera_prepare_projection(camera, framebuffer_width, framebuffer_height, &prepared);
+    return henka_camera_world_to_screen_prepared(&prepared, world_position, out_screen_position, out_depth);
 }
 
 void henka_camera_apply_mouse_look(henka_camera* camera, float delta_yaw_radians, float delta_pitch_radians)
@@ -1300,7 +1339,7 @@ void henka_camera_move_fly(henka_camera* camera, const struct henka_engine* engi
     }
 
     speed = camera->movement_speed;
-    if (henka_input_is_key_down(engine, HENKA_KEY_LEFT_SHIFT))
+    if (henka_input_is_shift_down(engine))
     {
         speed *= camera->fast_movement_multiplier;
     }
@@ -1386,4 +1425,88 @@ bool henka_camera_equal(
         left->aspect_ratio == right->aspect_ratio &&
         left->movement_speed == right->movement_speed &&
         left->fast_movement_multiplier == right->fast_movement_multiplier;
+}
+
+/* Float vertices and ray inputs are exact values in double. Form edge
+ * differences before products in double so finite tiny/large triangles
+ * retain their scale, without an absolute determinant/area threshold. */
+bool henka_ray_intersects_triangle_with_culling(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    bool cull_backfaces,
+    float* out_distance,
+    henka_vec2* weights)
+{
+    if (!isfinite(maximum_distance) || maximum_distance < 0.0f ||
+        !henka_vec3_is_finite(ray.origin) || !henka_vec3_is_finite(ray.direction) ||
+        !henka_vec3_is_finite(first) || !henka_vec3_is_finite(second) ||
+        !henka_vec3_is_finite(third))
+    {
+        return false;
+    }
+
+    const double u[3] = {(double)second.x-first.x,(double)second.y-first.y,(double)second.z-first.z};
+    const double v[3] = {(double)third.x-first.x,(double)third.y-first.y,(double)third.z-first.z};
+    const double d[3] = {ray.direction.x,ray.direction.y,ray.direction.z};
+    const double p[3] = {d[1]*v[2]-d[2]*v[1],d[2]*v[0]-d[0]*v[2],d[0]*v[1]-d[1]*v[0]};
+    const double det = u[0]*p[0]+u[1]*p[1]+u[2]*p[2];
+    /* The magnitude of the six determinant terms bounds double arithmetic
+     * uncertainty. Reject numerically unresolved parallel/degenerate rays,
+     * but scale the bound with the actual products (not triangle size). */
+    const double magnitude =
+        fabs(u[0]*d[1]*v[2])+fabs(u[0]*d[2]*v[1])+
+        fabs(u[1]*d[2]*v[0])+fabs(u[1]*d[0]*v[2])+
+        fabs(u[2]*d[0]*v[1])+fabs(u[2]*d[1]*v[0]);
+    if (!isfinite(det) || fabs(det)<=8.0*DBL_EPSILON*magnitude ||
+        (cull_backfaces && det<0.0))
+    {
+        return false;
+    }
+
+    const double s[3] = {(double)ray.origin.x-first.x,(double)ray.origin.y-first.y,(double)ray.origin.z-first.z};
+    const double q[3] = {s[1]*u[2]-s[2]*u[1],s[2]*u[0]-s[0]*u[2],s[0]*u[1]-s[1]*u[0]};
+    const double sign = det<0.0 ? -1.0 : 1.0;
+    const double positive_det = sign*det;
+    /* Compare signed numerators before division: exact zero and triangle
+     * endpoints are inclusive while genuinely outside barycentrics are not
+     * inflated by a fixed world-space or barycentric epsilon. */
+    const double bary_u = sign*(s[0]*p[0]+s[1]*p[1]+s[2]*p[2]);
+    const double bary_v = sign*(d[0]*q[0]+d[1]*q[1]+d[2]*q[2]);
+    const double ray_t = sign*(v[0]*q[0]+v[1]*q[1]+v[2]*q[2]);
+    if (!(bary_u>=0.0 && bary_v>=0.0 && bary_u+bary_v<=positive_det &&
+          ray_t>=0.0 && ray_t<=(double)maximum_distance*positive_det))
+    {
+        return false;
+    }
+    const double distance = ray_t/positive_det;
+    if (!isfinite(distance) || distance>(double)maximum_distance)
+    {
+        return false;
+    }
+    if (out_distance) *out_distance=(float)distance;
+    if (weights)
+    {
+        weights->x=(float)(bary_u/positive_det);
+        weights->y=(float)(bary_v/positive_det);
+        /* Keep the public float barycentrics inside the closed simplex if
+         * rounding the two independent double ratios crosses its edge. */
+        if (weights->x+weights->y>1.0f) weights->y=1.0f-weights->x;
+    }
+    return true;
+}
+
+bool henka_ray_intersects_triangle(
+    henka_ray ray,
+    henka_vec3 first,
+    henka_vec3 second,
+    henka_vec3 third,
+    float maximum_distance,
+    float* out_distance,
+    henka_vec2* weights)
+{
+    return henka_ray_intersects_triangle_with_culling(
+        ray,first,second,third,maximum_distance,false,out_distance,weights);
 }

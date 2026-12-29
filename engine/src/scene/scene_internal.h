@@ -13,6 +13,8 @@
  */
 /* Intrusive, slot-ordered adjacency: no separate allocations or borrowed
  * addresses into the reallocatable entity table. */
+#include "local_light_collection.h"
+
 typedef struct henka_scene_children
 {
     henka_entity first;
@@ -25,6 +27,8 @@ typedef struct henka_scene_entity_record
     bool active;
     uint64_t generation;
     bool visible;
+    /* Last scene content revision changing selection eligibility. */
+    uint64_t selection_revision;
     uint32_t flags;
     henka_entity selection_owner;
     henka_entity parent;
@@ -47,6 +51,7 @@ typedef struct henka_scene_entity_record
     bool has_local_bounds;
     henka_bounds local_bounds;
     henka_interaction_desc interaction;
+    henka_entity interaction_proxy_parent;
     char* interaction_prompt;
     bool renderer_enabled;
     bool has_sprite2d;
@@ -60,6 +65,10 @@ typedef struct henka_scene_hierarchy_frame
     henka_entity next_child;
     bool entered;
 } henka_scene_hierarchy_frame;
+
+/* Authoritative procedural precipitation fall speeds, world units/sec. */
+#define HENKA_PRECIPITATION_RAIN_FALL_SPEED 18.0
+#define HENKA_PRECIPITATION_SNOW_FALL_SPEED 2.0
 
 struct henka_scene
 {
@@ -90,6 +99,7 @@ struct henka_scene
     henka_scene_light_desc local_lights[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     bool local_light_active[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     henka_scene_fog_desc fog;
+    henka_local_light_extension extended_lights;
 };
 
 /* One atomic scene frame with optional player pose/sprite, optional camera
@@ -208,4 +218,9 @@ void henka_scene_release_physics2d_link(henka_scene* scene,const void* owner);
 henka_result henka_scene_acquire_audio_link(henka_scene* scene);
 void henka_scene_release_audio_link(henka_scene* scene);
 bool henka_scene_is_destroyed(const henka_scene* scene);
+/* Shared broad phase for picking, gameplay and renderer occlusion.
+ * The interval includes both the origin and the supplied endpoint. */
+bool henka_scene_ray_intersects_bounds(henka_ray ray, henka_bounds bounds,
+    float maximum_distance, float* out_distance);
+
 #endif

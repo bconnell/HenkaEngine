@@ -11,6 +11,8 @@
 #endif
 #include <process.h>
 #include <windows.h>
+#elif defined(__linux__)
+#include <pthread.h>
 #endif
 
 #include <henka/core.h>
@@ -148,20 +150,28 @@ cleanup:
     return success;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
 typedef struct test_bounded_hierarchy_worker_context
 {
     const sandbox3d_scene_document_bridge* bridge;
     henka_result result;
 } test_bounded_hierarchy_worker_context;
 
+#if defined(_WIN32)
 static unsigned int __stdcall test_bounded_hierarchy_worker(void* context)
+#else
+static void* test_bounded_hierarchy_worker(void* context)
+#endif
 {
     test_bounded_hierarchy_worker_context* worker =
         (test_bounded_hierarchy_worker_context*)context;
     worker->result = sandbox3d_scene_document_bridge_apply_hierarchy(
         worker->bridge);
+    #if defined(_WIN32)
     return worker->result == HENKA_SUCCESS ? 0U : 1U;
+    #else
+    return NULL;
+    #endif
 }
 
 static bool test_hierarchy_apply_with_bounded_stack(void)
@@ -179,9 +189,14 @@ static bool test_hierarchy_apply_with_bounded_stack(void)
     henka_entity child_entity = HENKA_INVALID_ENTITY;
     henka_entity child_parent = HENKA_INVALID_ENTITY;
     test_bounded_hierarchy_worker_context worker;
+#if defined(_WIN32)
     uintptr_t thread_handle = 0U;
     unsigned int thread_id = 0U;
     unsigned long thread_exit_code = 1UL;
+#else
+    pthread_t worker_thread;
+    pthread_attr_t attributes;
+#endif
     bool success = false;
 
     if (henka_scene_document_create(&document) != HENKA_SUCCESS ||
@@ -211,8 +226,21 @@ static bool test_hierarchy_apply_with_bounded_stack(void)
         goto cleanup;
     }
 
+    henka_scene_document_link_info info={0},indexed={0};
+    if (henka_scene_document_get_link_info(document,child_id,&info)!=HENKA_SUCCESS ||
+        henka_scene_document_get_link_info_at(document,1U,&indexed)!=HENKA_SUCCESS ||
+        info.id!=child_id || info.parent_id!=root_id ||
+        indexed.id!=info.id || indexed.parent_id!=info.parent_id ||
+        info.interaction_enabled || info.has_2d_presentation ||
+        info.interaction_proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID ||
+        henka_scene_document_get_link_info_at(document,SIZE_MAX,&info)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        info.id!=child_id || info.parent_id!=root_id ||
+        henka_scene_document_get_link_info(document,HENKA_INVALID_SCENE_DOCUMENT_ID,&info)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        info.id!=child_id || info.parent_id!=root_id)
+        goto cleanup;
     worker.bridge = bridge;
     worker.result = HENKA_ERROR_UNKNOWN;
+#if defined(_WIN32)
     thread_handle = _beginthreadex(
         NULL,
         64U * 1024U,
@@ -226,7 +254,22 @@ static bool test_hierarchy_apply_with_bounded_stack(void)
     }
     if (WaitForSingleObject((HANDLE)thread_handle, INFINITE) != WAIT_OBJECT_0 ||
         GetExitCodeThread((HANDLE)thread_handle, &thread_exit_code) == 0U ||
-        thread_exit_code != 0UL || worker.result != HENKA_SUCCESS ||
+        thread_exit_code != 0UL)
+    {
+        goto cleanup;
+    }
+#else
+    if (pthread_attr_init(&attributes)!=0) goto cleanup;
+    /* Independent Linux red/green worker: former full-object copies
+     * overflowed this 32 KiB stack in an ordinary Debug build. */
+    int worker_error=pthread_attr_setstacksize(&attributes,32U*1024U);
+    if (worker_error==0)
+        worker_error=pthread_create(&worker_thread,&attributes,
+            test_bounded_hierarchy_worker,&worker);
+    (void)pthread_attr_destroy(&attributes);
+    if (worker_error!=0 || pthread_join(worker_thread,NULL)!=0) goto cleanup;
+#endif
+    if (worker.result != HENKA_SUCCESS ||
         henka_scene_get_entity_parent(
             scene, child_entity, &child_parent) != HENKA_SUCCESS ||
         child_parent != root_entity)
@@ -236,10 +279,12 @@ static bool test_hierarchy_apply_with_bounded_stack(void)
     success = true;
 
 cleanup:
+#if defined(_WIN32)
     if (thread_handle != 0U)
     {
         CloseHandle((HANDLE)thread_handle);
     }
+#endif
     sandbox3d_scene_document_bridge_destroy(bridge);
     henka_scene_destroy(scene);
     henka_scene_document_destroy(document);
@@ -448,7 +493,7 @@ int main(void)
         fprintf(stderr, "hierarchy capacity transaction test failed\n");
         return 1;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
     if (!test_hierarchy_apply_with_bounded_stack())
     {
         fprintf(stderr, "hierarchy apply exceeded the bounded worker stack\n");
