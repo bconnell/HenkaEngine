@@ -224,7 +224,8 @@ henka_result henka_assets_load_texture_with_descriptor(
  * and descriptor. Paths undergo confined regular-file preflight at each I/O;
  * callers must own the root and exclude concurrent path substitution.
  * Project resolution prefers present scoped files, retaining the legacy
- * engine-base namespace only for absent project dependencies. */
+ * engine-base namespace only for absent dependencies with no known
+ * project source. A known source retains its root across descriptor changes. */
 henka_result henka_assets_load_texture_in_root(
     henka_asset_manager* manager,const char* root,const char* path,
     const henka_texture_descriptor* descriptor,henka_texture** out_texture);

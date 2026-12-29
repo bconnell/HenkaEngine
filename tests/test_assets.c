@@ -2581,6 +2581,21 @@ static void henka_test_project_material_texture_root(void)
         henka_assets_load_project_texture(manager,root,relative,&descriptor,&replacement)!=HENKA_SUCCESS ||
         replacement!=same)
         goto cleanup;
+    /* A new descriptor is a new cache entry, not a new source owner. */
+    {
+        const henka_texture_descriptor data = henka_texture_descriptor_default_data();
+        henka_texture* variant = NULL;
+        henka_asset_metadata variant_meta = {0};
+        if (henka_assets_load_project_texture(manager, root, "./root-only.ppm", &data, &variant) != HENKA_SUCCESS ||
+            henka_assets_get_texture_metadata(manager, variant, &variant_meta) != HENKA_SUCCESS ||
+            !variant_meta.fallback || !variant_meta.source_root || strcmp(variant_meta.source_root, root) != 0 ||
+            !henka_test_write_file(path, ppm, sizeof(ppm) - 1U) ||
+            sandbox3d_asset_browser_retry(manager, &variant_meta) != HENKA_SUCCESS ||
+            henka_texture_get_info(variant, &info) != HENKA_SUCCESS || info.width != 2 ||
+            henka_texture_get_info(peer, &info) != HENKA_SUCCESS || info.width != 1 ||
+            remove(path) != 0)
+            goto cleanup;
+    }
 #if !defined(_WIN32)
     replacement = NULL;
     if (symlink("../project-texture-peer/root-only.ppm",alias_path)!=0) goto cleanup;

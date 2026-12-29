@@ -2453,26 +2453,35 @@ henka_result henka_assets_load_texture_with_descriptor(
  * file. A known project identity is never silently rebound after deletion. */
 static henka_result henka_assets_select_project_texture_root(
     henka_asset_manager* manager, const char* root, const char* path,
-    const henka_texture_descriptor* descriptor, const char** out_root)
+    const char** out_root)
 {
     *out_root = NULL;
     if (root == NULL) return HENKA_SUCCESS;
-    if (!manager || !path || !descriptor || !root[0])
+    if (!manager || !path || !root[0])
         return HENKA_ERROR_INVALID_ARGUMENT;
     char* source = NULL;
     char* resolved = NULL;
-    char* key = NULL;
     henka_result result = henka_assets_normalize_source_path(path, &source);
-    if (result == HENKA_SUCCESS)
-        result = henka_assets_make_texture_cache_key(path, descriptor, &key);
     bool local = false;
     if (result == HENKA_SUCCESS)
         result = henka_path_probe_confined_file(root, source, &resolved, &local);
     if (result == HENKA_SUCCESS && !local)
-        local = henka_asset_manager_find_texture_entry_in_root_const(manager, key, root) != NULL;
+    {
+        /* Sampling and color settings distinguish GPU entries, but every
+         * variant of the same file must recover from its original root. */
+        for (size_t i = 0U; i < manager->texture_count; ++i)
+        {
+            const henka_asset_texture_entry* entry = &manager->texture_entries[i];
+            if (henka_assets_texture_roots_equal(entry->source_root, root) &&
+                henka_assets_resolved_paths_equal(entry->source_path, source))
+            {
+                local = true;
+                break;
+            }
+        }
+    }
     henka_free(resolved);
     henka_free(source);
-    henka_free(key);
     if (result == HENKA_SUCCESS && local &&
         !henka_assets_resolved_paths_equal(root,henka_engine_get_asset_base_path(manager->engine)))
         *out_root = root;
@@ -2487,7 +2496,7 @@ henka_result henka_assets_load_project_texture(
         return HENKA_ERROR_INVALID_ARGUMENT;
     const char* selected_root = NULL;
     const henka_result result = henka_assets_select_project_texture_root(
-        manager, root, path, descriptor, &selected_root);
+        manager, root, path, &selected_root);
     if (result != HENKA_SUCCESS) return result;
     return henka_assets_load_texture_in_root(manager, selected_root, path, descriptor, out_texture);
 }
@@ -2502,7 +2511,7 @@ henka_result henka_assets_validate_project_texture_source(
     if (!metadata.reload_supported) return HENKA_SUCCESS;
     const char* selected_root = NULL;
     const henka_result result = henka_assets_select_project_texture_root(
-        manager, root, metadata.source_path, &metadata.texture_descriptor, &selected_root);
+        manager, root, metadata.source_path, &selected_root);
     if (result != HENKA_SUCCESS) return result;
     return henka_assets_texture_roots_equal(selected_root, metadata.source_root)
         ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
