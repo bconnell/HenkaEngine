@@ -82,6 +82,13 @@ int main(void)
     memcpy(object.name,"Second timed owner",sizeof("Second timed owner"));
     assert(henka_scene_document_add_object(doc,&object,&second_timed_owner)==HENKA_SUCCESS && second_timed_owner==7U);
     assert(henka_scene_document_add_behavior(doc,second_timed_owner,&behavior,&second_timed_behavior)==HENKA_SUCCESS && second_timed_behavior==8U);
+    henka_scene_document_object door=henka_scene_document_object_default();
+    door.physics.enabled=true;door.physics.body_type=HENKA_PHYSICS_BODY_KINEMATIC;
+    door.physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;door.physics.box_half_extents=(henka_vec3){.5f,1,.04f};
+    door.interaction.enabled=true;door.interaction.max_distance=3;
+    door.hinged_door=(henka_scene_document_hinged_door){true,{-.5f,0,-.04f},{0,1.57f,0},60};
+    henka_scene_document_id door_id=0;
+    assert(henka_scene_document_add_object(doc,&door,&door_id)==HENKA_SUCCESS&&door_id==9U);
     assert(henka_scene_document_save_file(doc,root,"shop.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_save_file(doc,root,"home.hscene")==HENKA_SUCCESS);
     henka_scene_document_destroy(doc);
@@ -112,6 +119,40 @@ int main(void)
         source->project_grants[0].write && !destination->project_grants[0].write &&
         source->project_grants[0].project.entity_id==900U && destination->project_grants[0].project_key==17U);
     sandbox3d_project_routes_destroy(routes);routes=NULL;
+    henka_settings* native_door=manifest();
+    set(native_door,"project_state_enabled","true");
+    set(native_door,"runtime_scene.home.door_state.9","700:701:12");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    destination=sandbox3d_project_routes_find_scene(routes,"home.hscene");
+    assert(destination->door_state_count==1U&&destination->door_states[0].door_id==9U);
+    henka_script_state_store* door_state=NULL;
+    assert(henka_script_state_store_create(&door_state)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_door_state(routes,door_state)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(door_state,(henka_script_state_identity){700,701},12,
+        (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_BOOL,.as.boolean=true})==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_door_state(routes,door_state)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(door_state,(henka_script_state_identity){700,701},12,
+        (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_I32,.as.i32=1})==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_validate_door_state(routes,door_state)==HENKA_ERROR_INVALID_STATE);
+    henka_script_state_store_destroy(door_state);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(native_door,"runtime_scene.shop.project_state.1.2.5","700:701:12:bool:r");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(native_door,"runtime_scene.shop.project_state.1.2.5","700:701:12:bool:rw");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    set(native_door,"runtime_scene.shop.project_state.1.2.5","700:701:12:i32:r");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(native_door,"runtime_scene.shop.project_state.1.2.5")==HENKA_SUCCESS);
+    set(native_door,"runtime_scene.shop.door_state.9","700:701:12");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(native_door,"runtime_scene.shop.door_state.9")==HENKA_SUCCESS);
+    set(native_door,"runtime_scene.home.door_state.1","800:801:12");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(native_door,"runtime_scene.home.door_state.1")==HENKA_SUCCESS);
+    set(native_door,"runtime_scene.home.door_state.09","800:801:13");
+    assert(sandbox3d_project_routes_load(root,native_door,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    henka_settings_destroy(native_door);
     const char* grant_key="runtime_scene.home.project_state.1.2.7";
     set(project,grant_key,"900:901:17:bool:r"); /* same domain key, conflicting type */
     assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
@@ -129,6 +170,69 @@ int main(void)
     set(project,grant_key,"900:901:17:i32:write"); /* malformed direction */
     assert(sandbox3d_project_routes_load(root,project,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
     henka_settings_destroy(project);
+    henka_settings* travel=manifest();
+    set(travel,"project_state_enabled","true");
+    set(travel,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    set(travel,"runtime_route.checkout.condition_object","1");
+    set(travel,"runtime_route.checkout.condition_behavior","2");
+    set(travel,"runtime_route.checkout.condition_key","5");
+    set(travel,"runtime_route.checkout.condition_scope","project");
+    set(travel,"runtime_route.checkout.travel.key.1","2,1,1,2,0,0,0,linear");
+    set(travel,"runtime_route.checkout.travel.key.0","0,1,1,0,0,0,0,ease");
+    set(travel,"runtime_route.checkout.travel.entry_seconds","0.5");
+    assert(sandbox3d_project_routes_load(root,travel,"shop.hscene",&routes)==HENKA_SUCCESS && routes);
+    route=&routes->routes[0];source=&routes->scenes[route->source];
+    assert(route->travel.project_condition && route->travel.key_count==2U &&
+        route->travel.entry_declared && route->travel.entry_seconds==0.5);
+    henka_script_state_store* route_state=NULL;
+    assert(henka_script_state_store_create(&route_state)==HENKA_SUCCESS);
+    bool allowed=true;
+    assert(sandbox3d_route_travel_project_condition(&route->travel,true,source->project_grants,
+        source->project_grant_count,route_state,route->condition_identity,route->condition_key,
+        route->condition_value,&allowed)==HENKA_SUCCESS && !allowed);
+    const henka_script_state_identity domain={900U,901U};
+    const henka_script_state_value paid={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=-7}};
+    assert(henka_script_state_store_set(route_state,domain,17U,paid)==HENKA_SUCCESS);
+    assert(sandbox3d_route_travel_project_condition(&route->travel,true,source->project_grants,
+        source->project_grant_count,route_state,route->condition_identity,route->condition_key,
+        route->condition_value,&allowed)==HENKA_SUCCESS && allowed);
+    assert(sandbox3d_route_travel_project_condition(&route->travel,true,NULL,0U,
+        route_state,route->condition_identity,route->condition_key,route->condition_value,&allowed)!=HENKA_SUCCESS && !allowed);
+    henka_script_state_store_destroy(route_state);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    static const struct {const char* key;const char* invalid;const char* valid;} bad_travel[]={
+        {"runtime_route.checkout.condition_scope","global","project"},
+        {"runtime_route.checkout.condition_key","6","5"},
+        {"runtime_route.checkout.condition_behavior","4","2"},
+        {"runtime_scene.shop.project_state.1.2.5","900:901:17:bool:r","900:901:17:i32:rw"},
+        {"runtime_route.checkout.travel.key.1","0,1,1,2,0,0,0,linear","2,1,1,2,0,0,0,linear"},
+        {"runtime_route.checkout.travel.key.1","2,1,1,0,0,0,0,linear","2,1,1,2,0,0,0,linear"},
+        {"runtime_route.checkout.travel.entry_seconds","0","0.5"}};
+    for(size_t i=0U;i<sizeof(bad_travel)/sizeof(bad_travel[0]);++i)
+    {
+        set(travel,bad_travel[i].key,bad_travel[i].invalid);
+        assert(sandbox3d_project_routes_load(root,travel,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+        set(travel,bad_travel[i].key,bad_travel[i].valid);
+    }
+    set(travel,"runtime_route.checkout.travel.key.02","3,1,1,3,0,0,0,ease");
+    assert(sandbox3d_project_routes_load(root,travel,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    assert(henka_settings_remove(travel,"runtime_route.checkout.travel.key.02")==HENKA_SUCCESS);
+    assert(henka_settings_remove(travel,"runtime_scene.shop.project_state.1.2.5")==HENKA_SUCCESS);
+    set(travel,"runtime_scene.home.project_state.1.2.5","900:901:17:i32:rw");
+    assert(sandbox3d_project_routes_load(root,travel,"shop.hscene",&routes)!=HENKA_SUCCESS && !routes);
+    set(travel,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    const size_t travel_allocations=henka_memory_get_allocation_count();
+    bool travel_loaded=false;
+    for(size_t i=0U;i<512U;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result result=sandbox3d_project_routes_load(root,travel,"shop.hscene",&routes);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS){assert(routes);travel_loaded=true;break;}
+        assert(!routes && henka_memory_get_allocation_count()==travel_allocations);
+    }
+    assert(travel_loaded);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    henka_settings_destroy(travel);
     henka_settings* single_scene=NULL;
     assert(henka_settings_create(&single_scene)==HENKA_SUCCESS);
     set(single_scene,"schema_version","1");set(single_scene,"startup_scene","shop.hscene");

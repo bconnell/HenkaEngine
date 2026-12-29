@@ -4391,6 +4391,136 @@ static void henka_test_physics_angular_sweep(void)
     henka_physics_world_destroy(w);
 }
 
+static void henka_test_physics_orbital_rotation(void)
+{
+    henka_physics_world* w=NULL;
+    henka_scene* scene=NULL;
+    henka_physics_body_id leaf,obstacle,trigger;
+    const henka_vec3 pivot={0,0,0},quarter={0,1.5707963267948966f,0};
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Orbital leaf");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    henka_physics_body_desc desc=henka_test_physics_body(HENKA_PHYSICS_BODY_KINEMATIC,
+        henka_physics_collider_oriented_box((henka_vec3){.04f,.2f,.04f}),(henka_vec3){1,0,0});
+    desc.linked_entity=entity;desc.linked_scene=scene;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&leaf)==HENKA_SUCCESS);
+    henka_physics_body_state before,after;
+    henka_transform scene_before,scene_after;
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&before)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&scene_before)==HENKA_SUCCESS);
+    const uint64_t revision=henka_scene_get_render_revision(scene);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,henka_physics_collider_sphere(.035f),
+        (henka_vec3){.70710678f,0,-.70710678f});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&obstacle)==HENKA_SUCCESS);
+    henka_physics_sweep_hit hit={0};
+    HENKA_TEST_ASSERT(henka_physics_body_sweep_motion_against(w,leaf,obstacle,
+        (henka_vec3){-1,0,-1},quarter,false,&hit)==HENKA_SUCCESS&&!hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,pivot,quarter,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit&&hit.body==obstacle&&hit.fraction>.4&&hit.fraction<.5);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&scene_after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&before.transform,&after.transform,sizeof(before.transform))==0);
+    HENKA_TEST_ASSERT(memcmp(&scene_before,&scene_after,sizeof(scene_before))==0);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)==revision);
+    /* A trigger at the true arc and a solid on the chord are not blockers. */
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(w,obstacle)==HENKA_SUCCESS);
+    desc.collider.is_trigger=true;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&trigger)==HENKA_SUCCESS);
+    desc.collider.is_trigger=false;desc.transform.position=(henka_vec3){.5f,0,-.5f};
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&obstacle)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_sweep_motion_against(w,leaf,obstacle,
+        (henka_vec3){-1,0,-1},quarter,false,&hit)==HENKA_SUCCESS&&hit.hit);
+    const henka_physics_sweep_hit sentinel=hit;
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,(henka_vec3){NAN,0,0},quarter,&hit)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(memcmp(&hit,&sentinel,sizeof(hit))==0);
+    /* A valid clear cast cannot publish when the scene revision is exhausted. */
+    scene->render_revision=UINT64_MAX;scene->content_revision=UINT64_MAX;
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,pivot,quarter,&hit)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&hit,&sentinel,sizeof(hit))==0);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&before.transform,&after.transform,sizeof(before.transform))==0);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&scene_after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(memcmp(&scene_before,&scene_after,sizeof(scene_before))==0);
+    scene->render_revision=revision;scene->content_revision=revision;
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,pivot,quarter,&hit)==HENKA_SUCCESS&&!hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_transform(scene,entity,&scene_after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.x,0,0.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.z,-1,0.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.rotation.y,.70710678f,0.00001f);
+    HENKA_TEST_ASSERT(memcmp(&after.transform,&scene_after,sizeof(scene_after))==0);
+    HENKA_TEST_ASSERT(memcmp(&before.initial_transform,&after.initial_transform,sizeof(before.initial_transform))==0);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene)>revision);
+    henka_physics_world_destroy(w);henka_scene_destroy(scene);
+
+    /* Full-sized centered hinged OBB, genuine capsule only in the moving arc. */
+    HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_KINEMATIC,
+        henka_physics_collider_oriented_box((henka_vec3){.518f,1.04f,.039f}),
+        (henka_vec3){0,1.25f,3.275f});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&leaf)==HENKA_SUCCESS);
+    desc=henka_test_physics_body(HENKA_PHYSICS_BODY_KINEMATIC,
+        henka_physics_collider_capsule(.32f,.48f),(henka_vec3){.1f,1.04f,2.75f});
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&obstacle)==HENKA_SUCCESS);
+    const henka_vec3 hinge={-.518f,1.25f,3.236f};
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,hinge,quarter,&hit)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit&&hit.body==obstacle&&hit.fraction>0&&hit.fraction<1);
+    HENKA_TEST_ASSERT(henka_physics_body_destroy(w,obstacle)==HENKA_SUCCESS);
+    /* Non-reciprocal filters must not obstruct the same real path. */
+    desc.collider.layer=2;desc.collider.mask=2;
+    HENKA_TEST_ASSERT(henka_physics_body_create(w,&desc,&obstacle)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,hinge,quarter,&hit)==HENKA_SUCCESS&&!hit.hit);
+    HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.x,-.479f,.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.z,2.718f,.00001f);
+    HENKA_TEST_ASSERT(henka_physics_body_set_angular_velocity(w,leaf,quarter)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,hinge,quarter,&hit)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,obstacle,hinge,quarter,&hit)==HENKA_ERROR_INVALID_ARGUMENT);
+    henka_physics_world_destroy(w);
+}
+
+static void henka_test_physics_orbit_near_jambs(void)
+{
+    /* A real narrow hinge-side clearance persists across the whole arc;
+     * the far corner requires larger clearance than a center chord. */
+    for(unsigned narrow=0;narrow<2;++narrow)
+    {
+        henka_physics_world* w=NULL;
+        henka_physics_body_id leaf,left,right;
+        HENKA_TEST_ASSERT(henka_physics_world_create(&w)==HENKA_SUCCESS);
+        const float half=narrow?.5155f:.518f;
+        const henka_vec3 pivot={-.518f,1.25f,3.236f},quarter={0,1.57079632679f,0};
+        henka_physics_body_desc d=henka_test_physics_body(HENKA_PHYSICS_BODY_KINEMATIC,
+            henka_physics_collider_oriented_box((henka_vec3){half,1.04f,.039f}),
+            (henka_vec3){pivot.x+half,pivot.y,3.275f});
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&d,&leaf)==HENKA_SUCCESS);
+        d=henka_test_physics_body(HENKA_PHYSICS_BODY_STATIC,
+            henka_physics_collider_box((henka_vec3){.39f,1.3475f,.18f}),(henka_vec3){-.91f,1.5525f,3.16f});
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&d,&left)==HENKA_SUCCESS);
+        d.collider=henka_physics_collider_box((henka_vec3){.415f,1.3475f,.18f});
+        d.transform.position=(henka_vec3){.935f,1.5525f,3.16f};
+        HENKA_TEST_ASSERT(henka_physics_body_create(w,&d,&right)==HENKA_SUCCESS);
+        henka_physics_sweep_hit hit;
+        henka_physics_body_state before,after;
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&before)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_physics_body_sweep_rotate_about_point(w,leaf,pivot,quarter,&hit)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(narrow?!hit.hit:(hit.hit&&hit.body==right&&hit.fraction>0&&hit.fraction<.1));
+        HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(memcmp(&before.transform,&after.transform,sizeof(before.transform))==0);
+        if(narrow)
+        {
+            for(unsigned tick=0;tick<60;++tick)
+                HENKA_TEST_ASSERT(henka_physics_body_try_rotate_about_point(w,leaf,pivot,
+                    (henka_vec3){0,quarter.y/60,0},&hit)==HENKA_SUCCESS&&!hit.hit);
+            HENKA_TEST_ASSERT(henka_physics_body_get_state(w,leaf,&after)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.x,-.479f,.0001f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(after.transform.position.z,2.7205f,.0001f);
+        }
+        henka_physics_world_destroy(w);
+    }
+}
+
 static void henka_test_physics_angular_plane_invariant(void)
 {
     henka_physics_world* w=NULL;
@@ -4617,6 +4747,8 @@ static void henka_test_physics_large_impact_batch(void)
 void henka_test_physics(void)
 {
     henka_test_physics_angular_sweep();
+    henka_test_physics_orbital_rotation();
+    henka_test_physics_orbit_near_jambs();
     henka_test_physics_angular_plane_invariant();
     henka_test_physics_angular_compound();
     henka_test_physics_angular_heightfield();

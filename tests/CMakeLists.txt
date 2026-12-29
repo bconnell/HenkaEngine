@@ -125,6 +125,12 @@ if(HENKA_BUILD_CLIENT)
     target_link_libraries(henka_camera_path_render_tests PRIVATE henka)
     henka_enable_project_warnings(henka_camera_path_render_tests)
     add_test(NAME henka_camera_path_render_tests COMMAND henka_camera_path_render_tests)
+    add_executable(henka_route_rig_light_render_tests test_route_rig_light_render.c
+        ../examples/sandbox3d/project_route_travel.c)
+    target_link_libraries(henka_route_rig_light_render_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_route_rig_light_render_tests)
+    add_test(NAME henka_route_rig_light_render_tests COMMAND henka_route_rig_light_render_tests)
+    set_tests_properties(henka_route_rig_light_render_tests PROPERTIES TIMEOUT 90)
 endif()
 
 add_executable(henka_ray_triangle_tests test_ray_triangle.c)
@@ -580,6 +586,21 @@ henka_enable_project_warnings(henka_sandbox3d_project_player_tests)
 add_test(NAME henka_sandbox3d_project_player_tests COMMAND henka_sandbox3d_project_player_tests)
 set_tests_properties(henka_sandbox3d_project_player_tests PROPERTIES
     ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 45)
+
+add_test(NAME henka_sandbox3d_project_route_travel_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-travel)
+set_tests_properties(henka_sandbox3d_project_route_travel_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+add_test(NAME henka_sandbox3d_project_route_visual_rig_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-visual-rig)
+set_tests_properties(henka_sandbox3d_project_route_visual_rig_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
+add_test(NAME henka_sandbox3d_project_route_rig_lights_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-route-rig-lights)
+set_tests_properties(henka_sandbox3d_project_route_rig_lights_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 
 add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/object_authoring_tools.c

@@ -43096,35 +43096,36 @@ details_group_physics:
         }
         if (authored_object_available)
         {
-            if (sandbox3d_details_flow_next_row(
-                    state,
-                    flow_desc.bounds,
-                    26.0f,
-                    1U,
-                    &row))
+            const henka_physics_body_type next_body_type =
+                sandbox3d_physics_next_body_type(authored_object.physics.body_type);
+            const henka_physics_shape_type next_shape_type =
+                sandbox3d_physics_next_shape_type(authored_object.physics.shape);
+            const char* const physics_labels[3] = {
+                authored_object.physics.enabled ? "Disable" : "Enable",
+                henka_physics_body_type_get_label(next_body_type),
+                henka_physics_shape_type_get_label(next_shape_type)};
+            henka_ui_rect physics_controls[3] = {{0}};
+            size_t physics_rows = 0U;
+            /* Use the existing measured Details control flow. In particular
+             * the explicit Oriented Box label must not be clipped by the
+             * previous fixed three-column button width at high DPI. */
+            if (sandbox3d_details_flow_next_text_control_grid(
+                    state, flow_desc.bounds, flow_desc.row_spacing,
+                    physics_labels, 3U, 1.0f, 56.0f, 12.0f, 6.0f, 26.0f,
+                    4.0f, physics_controls, 3U, &physics_rows))
             {
-                const float gap = 6.0f;
-                const float button_width = (row.width - gap * 2.0f) / 3.0f;
-                const henka_physics_body_type next_body_type =
-                    sandbox3d_physics_next_body_type(authored_object.physics.body_type);
                 if (henka_ui_button(
-                        state->ui,
-                        "game_authoring_physics_enabled",
-                        (henka_ui_rect){row.x, row.y, button_width, row.height},
-                        authored_object.physics.enabled ? "Disable" : "Enable") &&
+                        state->ui, "game_authoring_physics_enabled",
+                        physics_controls[0], physics_labels[0]) &&
                     !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
                 {
                     authored_object.physics.enabled = !authored_object.physics.enabled;
                     (void)sandbox3d_commit_game_authoring_object(
-                        state,
-                        entity,
-                        &authored_object);
+                        state, entity, &authored_object);
                 }
                 if (henka_ui_button(
-                        state->ui,
-                        "game_authoring_physics_body",
-                        (henka_ui_rect){row.x + button_width + gap, row.y, button_width, row.height},
-                        henka_physics_body_type_get_label(next_body_type)) &&
+                        state->ui, "game_authoring_physics_body",
+                        physics_controls[1], physics_labels[1]) &&
                     !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
                 {
                     authored_object.physics.body_type = next_body_type;
@@ -43134,25 +43135,16 @@ details_group_physics:
                         authored_object.physics.mass = 1.0f;
                     }
                     (void)sandbox3d_commit_game_authoring_object(
-                        state,
-                        entity,
-                        &authored_object);
+                        state, entity, &authored_object);
                 }
                 if (henka_ui_button(
-                        state->ui,
-                        "game_authoring_physics_shape",
-                        (henka_ui_rect){row.x + (button_width + gap) * 2.0f, row.y, button_width, row.height},
-                        henka_physics_shape_type_get_label(
-                            sandbox3d_physics_next_shape_type(
-                                authored_object.physics.shape))) &&
+                        state->ui, "game_authoring_physics_shape",
+                        physics_controls[2], physics_labels[2]) &&
                     !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
                 {
-                    authored_object.physics.shape = sandbox3d_physics_next_shape_type(
-                        authored_object.physics.shape);
+                    authored_object.physics.shape = next_shape_type;
                     (void)sandbox3d_commit_game_authoring_object(
-                        state,
-                        entity,
-                        &authored_object);
+                        state, entity, &authored_object);
                 }
             }
             if (sandbox3d_details_flow_next_row(

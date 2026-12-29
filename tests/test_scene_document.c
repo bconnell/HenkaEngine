@@ -2735,8 +2735,133 @@ done:
 #undef PROXY_CHECK
 }
 
+static bool test_scene_document_oriented_box(void)
+{
+    const char* legacy="build/test_tmp/scene_obb31.hscene";
+    const char* current="build/test_tmp/scene_obb32.hscene";
+    const char* roundtrip="build/test_tmp/scene_obb_roundtrip.hscene";
+    const char marker[]="ORIENTED-BOX-CODEC-WITNESS";
+    henka_scene_document *doc=NULL,*loaded=NULL,*copy=NULL;
+    henka_scene_document_id parent=0,child=0,box=0;
+    henka_scene_document_object owner=henka_scene_document_object_default(),proxy=owner,object=owner,seen={0},prior={0};
+    bool success=false,equal=false;FILE* file=NULL;uint8_t* bytes=NULL;long length=0,shape_offset=-1;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define OBB_CHECK(e) do{if(!(e)){fprintf(stderr,"oriented box document %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    OBB_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_document_create(&loaded)==HENKA_SUCCESS&&henka_scene_document_create(&copy)==HENKA_SUCCESS);
+    owner.interaction.enabled=true;owner.interaction.max_distance=3.0f;
+    OBB_CHECK(henka_scene_document_add_object(doc,&owner,&parent)==HENKA_SUCCESS);
+    proxy.parent_id=parent;proxy.interaction.proxy_parent_id=parent;
+    OBB_CHECK(henka_scene_document_add_object(doc,&proxy,&child)==HENKA_SUCCESS);
+    object.physics.enabled=true;object.physics.box_half_extents=(henka_vec3){0.2f,0.9f,0.7f};
+    object.physics.collider_offset=(henka_vec3){0.15f,0.0f,-0.1f};
+    object.transform.position=(henka_vec3){1.0f,1.5f,2.0f};
+    memcpy(object.interaction.prompt,marker,sizeof(marker));
+    OBB_CHECK(henka_scene_document_add_object(doc,&object,&box)==HENKA_SUCCESS);
+    OBB_CHECK(henka_scene_document_get_object(doc,box,&object)==HENKA_SUCCESS);
+    prior=object;
+    OBB_CHECK(henka_scene_document_save_file(doc,".",legacy)==HENKA_SUCCESS);
+    object.physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;
+    object.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},0.71f);
+    object.transform.scale=(henka_vec3){1.2f,0.9f,1.1f};
+    /* An earlier proxy must not hide a newer OBB later in the document. */
+    OBB_CHECK(henka_scene_document_set_object(doc,&object)==HENKA_SUCCESS);
+    OBB_CHECK(henka_scene_document_copy(copy,doc)==HENKA_SUCCESS);
+    seen=object;seen.physics.box_half_extents.z=0;
+    OBB_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    seen=object;seen.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+    OBB_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    seen=object;seen.physics.shape=HENKA_PHYSICS_SHAPE_COMPOUND;
+    OBB_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    OBB_CHECK(henka_scene_document_content_equal(copy,doc,&equal)==HENKA_SUCCESS&&equal);
+    OBB_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    file=test_scene_document_open_file(current,"rb");
+    OBB_CHECK(file&&fseek(file,0,SEEK_END)==0&&(length=ftell(file))>80&&fseek(file,0,SEEK_SET)==0);
+    bytes=henka_calloc((size_t)length,1U);OBB_CHECK(bytes&&fread(bytes,1,(size_t)length,file)==(size_t)length);
+    fclose(file);file=NULL;
+    OBB_CHECK(bytes[4]==32);
+    for(size_t i=40U;i+sizeof(marker)+8U<(size_t)length;++i)
+        if(memcmp(bytes+i,marker,sizeof(marker)-1U)==0)
+        {OBB_CHECK(shape_offset<0);shape_offset=(long)(i+sizeof(marker)-1U+4U);}
+    OBB_CHECK(shape_offset>=0&&bytes[shape_offset]==(uint8_t)HENKA_PHYSICS_SHAPE_ORIENTED_BOX);
+    henka_free(bytes);bytes=NULL;
+    OBB_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_SUCCESS);
+    OBB_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    OBB_CHECK(henka_scene_document_get_object(loaded,box,&seen)==HENKA_SUCCESS&&seen.physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX&&seen.physics.collider_offset.x==0.15f&&seen.transform.scale.z==1.1f);
+    OBB_CHECK(henka_scene_document_save_file(loaded,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(current,roundtrip));
+    OBB_CHECK(test_scene_document_patch_u32(current,4L,31U));
+    OBB_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_ERROR_INVALID_ARGUMENT);
+    OBB_CHECK(henka_scene_document_content_equal(loaded,copy,&equal)==HENKA_SUCCESS&&equal);
+    OBB_CHECK(henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    OBB_CHECK(test_scene_document_patch_u32_and_checksum(current,shape_offset,(uint32_t)HENKA_PHYSICS_SHAPE_TRIANGLE_MESH));
+    OBB_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_ERROR_INVALID_ARGUMENT);
+    OBB_CHECK(henka_scene_document_content_equal(loaded,copy,&equal)==HENKA_SUCCESS&&equal);
+    /* A disabled authored collider keeps its exact shape and new schema. */
+    object.physics.enabled=false;
+    OBB_CHECK(henka_scene_document_set_object(doc,&object)==HENKA_SUCCESS&&henka_scene_document_save_file(doc,".",current)==HENKA_SUCCESS);
+    OBB_CHECK(henka_scene_document_load_file(loaded,".",current)==HENKA_SUCCESS&&henka_scene_document_get_object(loaded,box,&seen)==HENKA_SUCCESS&&seen.physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX&&!seen.physics.enabled);
+    /* Returning to the pre-extension configuration restores exact old bytes. */
+    OBB_CHECK(henka_scene_document_set_object(doc,&prior)==HENKA_SUCCESS);
+    OBB_CHECK(henka_scene_document_save_file(doc,".",roundtrip)==HENKA_SUCCESS&&test_scene_document_files_equal(legacy,roundtrip));
+    success=true;
+done:
+    if(file)fclose(file);
+    henka_free(bytes);henka_scene_document_destroy(copy);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(legacy);(void)remove(current);(void)remove(roundtrip);
+    return success&&henka_memory_get_allocation_count()==baseline;
+#undef OBB_CHECK
+}
+
+static bool test_scene_document_hinged_door(void)
+{
+    const char* old="build/test_tmp/door32.hscene",*path="build/test_tmp/door33.hscene",
+        *round="build/test_tmp/door_roundtrip.hscene";
+    henka_scene_document *doc=NULL,*loaded=NULL;
+    henka_scene_document_id id=0;
+    henka_scene_document_object door=henka_scene_document_object_default(),prior,seen;
+    bool equal=false,ok=false;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define DOOR_CHECK(e) do{if(!(e)){fprintf(stderr,"hinged door document %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    DOOR_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    door.physics.enabled=true;door.physics.body_type=HENKA_PHYSICS_BODY_KINEMATIC;
+    door.physics.shape=HENKA_PHYSICS_SHAPE_ORIENTED_BOX;door.physics.box_half_extents=(henka_vec3){.5f,1,.05f};
+    door.interaction.enabled=true;door.interaction.max_distance=3;
+    DOOR_CHECK(henka_scene_document_add_object(doc,&door,&id)==HENKA_SUCCESS&&henka_scene_document_get_object(doc,id,&door)==HENKA_SUCCESS);
+    prior=door;
+    DOOR_CHECK(henka_scene_document_save_file(doc,".",old)==HENKA_SUCCESS);
+    door.hinged_door=(henka_scene_document_hinged_door){true,{-.5f,0,-.05f},{0,1.57079632679f,0},60};
+    DOOR_CHECK(henka_scene_document_set_object(doc,&door)==HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    DOOR_CHECK(henka_scene_document_get_object(loaded,id,&seen)==HENKA_SUCCESS&&seen.hinged_door.enabled&&seen.hinged_door.duration_ticks==60&&seen.hinged_door.hinge_local.x==-.5f);
+    DOOR_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
+    DOOR_CHECK(test_scene_document_patch_u32(path,4L,32U));
+    DOOR_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    DOOR_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    seen=door;seen.physics.collider_offset.x=.01f;
+    DOOR_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    seen=door;seen.hinged_door.duration_ticks=0;
+    DOOR_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    seen=door;seen.hinged_door.enabled=false;
+    DOOR_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    seen=door;seen.interaction.enabled=false;
+    DOOR_CHECK(henka_scene_document_set_object(doc,&seen)==HENKA_ERROR_INVALID_ARGUMENT);
+    DOOR_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    DOOR_CHECK(henka_scene_document_set_object(doc,&prior)==HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_save_file(doc,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(old,round));
+    DOOR_CHECK(henka_scene_document_load_file(loaded,".",old)==HENKA_SUCCESS&&henka_scene_document_get_object(loaded,id,&seen)==HENKA_SUCCESS&&!seen.hinged_door.enabled);
+    ok=true;
+done:
+    henka_scene_document_destroy(doc);henka_scene_document_destroy(loaded);
+    (void)remove(old);(void)remove(path);(void)remove(round);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef DOOR_CHECK
+}
+
 int main(void)
 {
+    if(!test_scene_document_oriented_box())return 1;
+    if(!test_scene_document_hinged_door())return 1;
     if(!test_scene_document_extended_lights())return 1;
     if(!test_scene_document_precipitation())return 1;
     if(!test_scene_document_interaction_proxy())return 1;

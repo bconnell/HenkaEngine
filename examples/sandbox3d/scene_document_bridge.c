@@ -1100,6 +1100,10 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
             out_desc->collider = henka_physics_collider_box(
                 object.physics.box_half_extents);
             break;
+        case HENKA_PHYSICS_SHAPE_ORIENTED_BOX:
+            out_desc->collider = henka_physics_collider_oriented_box(
+                object.physics.box_half_extents);
+            break;
         case HENKA_PHYSICS_SHAPE_CAPSULE:
             out_desc->collider = henka_physics_collider_capsule(
                 object.physics.capsule_radius,

@@ -15,7 +15,9 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(31)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(33)
+#define HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION UINT32_C(33)
+#define HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION UINT32_C(32)
 #define HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION UINT32_C(31)
 #define HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION UINT32_C(30)
 #define HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION UINT32_C(29)
@@ -193,11 +195,26 @@ typedef struct henka_scene_document_interaction
     henka_scene_document_id proxy_parent_id;
 } henka_scene_document_interaction;
 
+/* One-way authored gameplay opening, activated by the ordinary interaction
+ * on a root solid kinematic centered OBB. Local pivot is scaled with the
+ * object; rotation is a signed axis-angle vector in local axes, radians.
+ * Positive duration uses the native Play fixed tick. Disabled is all zero. */
+typedef struct henka_scene_document_hinged_door
+{
+    bool enabled;
+    henka_vec3 hinge_local;
+    henka_vec3 rotation_local;
+    uint32_t duration_ticks;
+} henka_scene_document_hinged_door;
+
 typedef struct henka_scene_document_physics
 {
     bool enabled;
     henka_physics_body_type body_type;
     henka_physics_shape_type shape;
+    /* World-space offset from the body transform position, as in the
+     * runtime collider descriptor. An oriented box rotates about its
+     * collider center; this offset does not rotate with the object. */
     henka_vec3 collider_offset;
     float sphere_radius;
     float capsule_radius;
@@ -325,6 +342,7 @@ typedef struct henka_scene_document_object
     henka_scene_document_source source;
     henka_scene_document_renderer renderer;
     henka_scene_document_interaction interaction;
+    henka_scene_document_hinged_door hinged_door;
     henka_scene_document_physics physics;
     henka_scene_document_character_controller character_controller;
     henka_audio_emitter_config audio;

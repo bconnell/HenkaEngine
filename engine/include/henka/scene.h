@@ -789,6 +789,23 @@ henka_result henka_scene_update_light(
     henka_scene* scene,
     uint32_t light_index,
     henka_scene_light_desc light);
+/* A pose-only compare-and-swap for sorted existing light slots. Expected
+ * is the exact descriptor obtained from get_light. Desired direction must
+ * already be unit length within float representation tolerance (so exact
+ * previously admitted snapshots can be restored without renormalization).
+ * All entries validate before publication; no allocation, slot creation,
+ * removal or photometry mutation. One render revision for actual changes. */
+typedef struct henka_scene_light_pose_update
+{
+    uint32_t index;
+    henka_scene_light_desc expected;
+    henka_vec3 position,direction;
+} henka_scene_light_pose_update;
+henka_result henka_scene_validate_light_pose_updates(const henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count);
+henka_result henka_scene_update_light_poses(henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count);
+
 henka_result henka_scene_remove_light(
     henka_scene* scene,
     uint32_t light_index);

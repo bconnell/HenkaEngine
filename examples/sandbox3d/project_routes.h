@@ -5,6 +5,8 @@
 #include <henka/scene_document.h>
 #include <henka/script_state.h>
 #include <henka/scene_behavior_runtime.h>
+#include "project_route_travel.h"
+#include "door_state_binding.h"
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
@@ -81,6 +83,8 @@ typedef struct sandbox3d_runtime_scene
     henka_scene_document_id player_id;
     henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
+    sandbox3d_door_state_binding* door_states;
+    size_t door_state_count;
     sandbox3d_project_hud_field* hud;
     size_t hud_count;
     bool automatic_dialogue_declared;
@@ -106,6 +110,7 @@ typedef struct sandbox3d_runtime_route
     henka_script_state_identity condition_identity;
     uint32_t condition_key;
     henka_script_state_value condition_value;
+    sandbox3d_route_travel travel;
 } sandbox3d_runtime_route;
 
 typedef struct sandbox3d_project_routes
@@ -145,4 +150,7 @@ const henka_automatic_dialogue_trigger* sandbox3d_project_scene_automatic_at(
     const sandbox3d_runtime_scene* scene,size_t index,const char** graph);
 henka_result sandbox3d_project_routes_validate_clock_state(const sandbox3d_project_routes* routes,
     const henka_script_state_store* state);
+henka_result sandbox3d_project_routes_validate_door_state(const sandbox3d_project_routes* routes,
+    const henka_script_state_store* state);
+
 #endif

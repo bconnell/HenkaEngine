@@ -3,8 +3,12 @@
 
 #include <henka/camera_path.h>
 #include <henka/script.h>
+#include <henka/scene_document.h>
 
 typedef struct sandbox3d_route_travel_key sandbox3d_route_travel_key;
+typedef struct sandbox3d_route_rig_heading sandbox3d_route_rig_heading;
+typedef struct sandbox3d_route_rig_light sandbox3d_route_rig_light;
+typedef struct sandbox3d_route_visual_rig sandbox3d_route_visual_rig;
 
 /* Zero initialization is the legacy local-State, immediate route. Only
  * explicit authored fields change it. The parsed descriptor owns its keys. */
@@ -16,6 +20,13 @@ typedef struct sandbox3d_route_travel
     double entry_seconds;
     sandbox3d_route_travel_key* keys;
     size_t key_count, key_capacity;
+    henka_scene_document_id rig_root;
+    bool rig_offset_declared;
+    henka_vec3 rig_offset;
+    sandbox3d_route_rig_heading* rig_headings;
+    size_t rig_heading_count,rig_heading_capacity;
+    sandbox3d_route_rig_light* rig_lights;
+    size_t rig_light_count,rig_light_capacity;
 } sandbox3d_route_travel;
 
 /* Handles condition_scope=scene|project and
@@ -43,6 +54,23 @@ henka_result sandbox3d_route_travel_compile(const sandbox3d_route_travel* declar
  * preserves the camera/declaration/output; no authority or scene is changed. */
 henka_result sandbox3d_route_travel_compile_entry(const sandbox3d_route_travel* declaration,
     const henka_camera* live_camera,henka_camera_path** out_path);
+
+/* Optional visual rig: canonical root, root-local seat offset and one
+ * independent world +Y rotation heading per existing path key. The same
+ * native sampler supplies heading timing; no physical movement authority. */
+/* Optional existing enabled spotlight slots. Exact authored/Play
+ * descriptor identity is required before the live pose lease begins. */
+henka_result sandbox3d_route_visual_rig_validate_light_sources(const sandbox3d_route_travel* declaration,
+    const henka_scene* authored,const henka_scene* live);
+henka_result sandbox3d_route_visual_rig_begin(const sandbox3d_route_travel* declaration,
+    henka_scene* scene,henka_entity root,const henka_camera* live_camera,sandbox3d_route_visual_rig** out);
+henka_result sandbox3d_route_visual_rig_validate(const sandbox3d_route_visual_rig* rig);
+henka_result sandbox3d_route_visual_rig_apply(sandbox3d_route_visual_rig* rig,
+    const henka_camera* camera,double elapsed);
+/* Restores exact original root pose only while the complete lease still
+ * owns its hierarchy. Destroy releases storage, never mutates the scene. */
+henka_result sandbox3d_route_visual_rig_restore(sandbox3d_route_visual_rig* rig);
+void sandbox3d_route_visual_rig_destroy(sandbox3d_route_visual_rig* rig);
 
 /* Project mode authorizes the existing condition identity/key as a source
  * scene requester, not a raw project identity. The host must supply the

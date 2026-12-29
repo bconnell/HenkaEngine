@@ -92,7 +92,7 @@ capsule/heightfield, and capsule/static-triangle-mesh contacts plus raycasts.
 An upright rotation around the Y axis is accepted; tilted capsule transforms
 are rejected rather than treated as a different shape. Nonuniform horizontal
 scale uses the larger X/Z scale for a conservative bounded radius. Scene
-Document physics authoring supports sphere, axis-aligned box, and capsule
+Document physics authoring supports sphere, axis-aligned box, upright capsule, and explicit oriented-box
 shapes. Runtime heightfield authoring remains an explicit Terrain path and is
 not implicitly serialized by the Scene Document bridge.
 
@@ -169,7 +169,7 @@ unchanged. Editor-style transforms continue to use the Action API and
 synchronize their linked body so gizmos and Transform QA remain usable.
 
 Scene Documents persist the supported authored Physics configuration for
-enabled sphere, axis-aligned box, and upright capsule bodies: body type,
+enabled sphere, axis-aligned box, upright capsule, and explicit oriented-box bodies: body type,
 collider offset, shape dimensions, trigger state, mass, material values, and
 layer/mask filters. Load
 applies those values transactionally to the authored scene, and Play
@@ -180,7 +180,7 @@ path and are not implicitly serialized by the Scene Document bridge.
 
 ## Current Limits
 
-- The axis-aligned box remains the default box shape. Oriented boxes are a separate runtime shape; Scene Document authoring persists sphere, axis-aligned box, and upright capsule colliders only.
+- The axis-aligned box remains the default box shape. Oriented boxes are a separate runtime and HSCN v32 authored shape. Their half extents are local and scale with the object. The existing collider offset is world-space, not an offset that rotates about a hinge. The editor mesh-bound AABB proxy remains separate; Play materializes the exact authored OBB. Compound bodies and 3D joints remain transient runtime authoring, not HSCN components.
 - Integration validates acceleration, damping, velocity, position, angular delta, and quaternion state before commit. Collision geometry, contact normals, penetration, contact points, impulses, friction, and positional correction are likewise required to remain finite and representable.
 - Triangle meshes are bounded static colliders. They support sphere, upright
   capsule, and axis-aligned box contacts plus raycasts. Mesh/mesh,
@@ -223,7 +223,7 @@ The continuous path traverses the existing bilinear sampled heightfield cell by 
 
 ## Staged explicit oriented boxes
 
-A distinct `HENKA_PHYSICS_SHAPE_ORIENTED_BOX` preserves the original AABB contract. Oriented box pairs use 15-axis SAT, including swept interval intersection for fixed orientation. Sphere/upright capsule pairs use convex segment-to-box closest-feature distance in the local box frame; meshes use local-space swept triangle SAT; planes use projected support; terrain uses actual vertex probes within its sampled surface contract. Raycasts use local slab intersection. The existing world transaction and collision events remain authoritative. Orientation is frozen during each translational cast; angular CCD is not yet claimed. Contacts are single representative points, not clipped multipoint manifolds. This initial API is runtime-only; scene persistence and production editor controls are not yet integrated. Native execution pending.
+A distinct `HENKA_PHYSICS_SHAPE_ORIENTED_BOX` preserves the original AABB contract. Oriented box pairs use 15-axis SAT, including swept interval intersection for fixed orientation. Sphere/upright capsule pairs use convex segment-to-box closest-feature distance in the local box frame; meshes use local-space swept triangle SAT; planes use projected support; terrain uses actual vertex probes within its sampled surface contract. Raycasts use local slab intersection. The existing world transaction and collision events remain authoritative. Orientation is frozen during each translational cast; angular CCD is not yet claimed. Contacts are single representative points, not clipped multipoint manifolds. HSCN v32 Scene Document persistence and the measured Game Inspector shape cycle now admit the explicit OBB shape and exact Play materialization. Native regressions exercise rotated geometry, player capsule contact and failed-candidate cleanup. Broader hinge/compound persistence, angular motion authoring and packaged visual acceptance remain separate.
 
 Oriented boxes use their actual local diagonal inertia tensor transformed to world axes for torque integration, constraint rows and contact-point impulses. Friction includes angular effective mass. Contacts involving an OBB use this response; legacy pairs retain their prior behavior. The new path still uses one representative contact point and does not include gyroscopic integration or full manifold clipping. Tests exercise a rotated thin box ray, swept capsule against that rotated geometry and an analytic box torque/inertia case. Native execution pending.
 
@@ -270,6 +270,18 @@ Direct oriented-box/plane contacts use the actual supporting vertices. Box face/
 ## Staged compound support manifolds
 
 The compound response collects actual child-pair witnesses at the current candidate pose and builds the supported face patches from those child geometries. Contacts aligned with the selected pair normal are reduced to at most eight distinct points by deterministic tangent-direction extrema. The parent owns the impulse response and inertia; a gap between children is not filled with an artificial collision surface. Repeated child/surface visits are charged to the same shared collision budget, and exhaustion propagates as a transactional limit failure. A single witness remains the fallback for unmatched or isolated contacts. Multi-normal groups, full mesh face clipping, persistent caches and cross-pair convergence remain open. Regression sources cover separated sphere or box feet contacting a plane or an oriented box, symmetric torque, grounding and unique pair events. Native execution pending.
+
+## Explicit pivot-centered kinematic clearance
+
+`henka_physics_body_try_rotate_about_point` certifies a circular center trajectory around a world-space pivot together with the oriented box's actual angular trajectory. It is not a linearly interpolated center chord. The existing angular interval search bounds orbital center travel by the arc length from its midpoint in addition to the shape's rotation envelope. A whole-orbit broadphase for a frozen box evaluates all eight moving OBB corners using their analytic sinusoidal world-axis extrema, with outward numerical padding; only a strict separating axis skips the otherwise unchanged exact interval traversal. The input must be a stationary, solid kinematic oriented box with zero collider offset and no attached joint. All reciprocal-filtered solid obstacles share the existing traversal budgets and are frozen at their authoritative current poses; this explicit operation does not generate swept trigger events. A clear result publishes the transform through the existing body/linked-scene transaction, while a blocked result reports the earliest conservative witness and leaves both unchanged. Unsupported or unresolvable geometry, exhausted budgets, invalid input and failed publication are explicit errors with no pose or output mutation. This primitive does not implement a motor, game door behavior, persisted hinge, or simultaneous motion against a moving obstacle. Native regression fixtures distinguish a true arc-only obstacle from a chord-only obstacle, verify capsule obstruction and filter semantics, and exercise scene revision exhaustion.
+
+### Authored hinged-door gameplay motion
+
+HSCN v33 adds an explicit root-object hinged door descriptor, requiring an enabled interaction and centered solid kinematic OBB. The local hinge point follows authored scale and orientation; the local signed axis-angle specifies the one-way opening and the positive duration uses Play's fixed ticks. Ordinary F interaction first performs a read-only full-arc clearance certificate; each actual subsequent fixed tick rechecks current solids using the same orbital path. A newly arrived obstruction stops motion at the last certified pose. Reinteraction can retry; the existing authored interaction callback is dispatched only once after the endpoint. Stop restores the authored closed pose. Script position mutation, conflicting collider overrides/joints and separate physics bodies under the moving leaf are rejected rather than silently competing for its transform. With the optional manifest-bound ProjectState Boolean described below, checkpoint rehydration restores the physical open pose before script callbacks. This is not a general constraint motor, editor door authoring UI or generic script transform authority.
+
+### Native door state in project progress
+
+A project with the existing `project_state_enabled=true` may declare `runtime_scene.<scene>.door_state.<document-id>=<project-entity>:<project-behavior>:<key>`. The document ID must identify an opted-in v33 hinged door in that exact scene. The typed Boolean is native-owned: one door per project identity/key, no competing native clock/automatic-once authority, and script grants may only read the exact Boolean. The existing typed HUD may display it. A missing or false value means the authored closed pose; missing is only reserved as false after an initially clear interaction request, so capacity exhaustion cannot publish motion. TRUE is written by replacing the existing slot after the final certified tick, before dispatching the ordinary once-only endpoint callback. It records physical open state, not chapter completion, a separate award, or rendering quality. Existing HCP3 progress owns persistence; no second save file or scene rewrite is used. On fresh Play startup, after all authored bodies are materialized but before behavior callbacks, TRUE is rehydrated using the actual full-orbit clearance certificate. Wrong type, obstruction or unsupported geometry fails closed; no callback is replayed and previous checkpoint bytes remain unchanged. An incomplete interrupted opening restores the authored closed geometry from the false receipt.
 
 ## Staged invariant angular support and flat rotating platforms
 

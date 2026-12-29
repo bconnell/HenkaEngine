@@ -99,6 +99,7 @@ int main(void)
     c.aspect_ratio=2;
     VERIFY(henka_scene_set_camera(scene,&c)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_advance(player,1)==HENKA_SUCCESS);
+    VERIFY(henka_camera_path_player_validate_pose(player)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_cancel(player)==HENKA_SUCCESS);
     VERIFY(henka_scene_get_camera(scene,&c)==HENKA_SUCCESS);
     checkpoint.aspect_ratio=2;
@@ -116,6 +117,7 @@ int main(void)
     c.position.x=27;
     VERIFY(henka_scene_set_camera(scene,&c)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_advance(player,1)==HENKA_ERROR_INVALID_STATE);
+    VERIFY(henka_camera_path_player_validate_pose(player)==HENKA_ERROR_INVALID_STATE);
     VERIFY(henka_camera_path_player_cancel(player)==HENKA_ERROR_INVALID_STATE);
     VERIFY(henka_camera_path_player_get(player,&state,&elapsed,&duration)==HENKA_SUCCESS&&elapsed==0);
     VERIFY(henka_scene_get_camera(scene,&c)==HENKA_SUCCESS&&c.position.x==27);
@@ -123,6 +125,7 @@ int main(void)
     VERIFY(henka_camera_path_player_destroy(player)==HENKA_SUCCESS);player=NULL;
     VERIFY(henka_camera_path_player_begin(single,scene,&player)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_get(player,&state,&elapsed,&duration)==HENKA_SUCCESS&&state==HENKA_CAMERA_PATH_COMPLETED&&duration==0);
+    VERIFY(henka_camera_path_player_validate_pose(player)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_cancel(player)==HENKA_SUCCESS);
     VERIFY(henka_scene_get_camera(scene,&c)==HENKA_SUCCESS&&c.position.x==27);
     VERIFY(henka_camera_path_player_destroy(player)==HENKA_SUCCESS);player=NULL;

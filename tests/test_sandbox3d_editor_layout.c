@@ -1656,6 +1656,35 @@ void henka_test_sandbox3d_editor_layout(void)
             }
 
             {
+                const char* const physics_labels[] = {"Disable", "Kinematic", "Oriented Box"};
+                const henka_ui_rect bounds={48.0f,36.0f,230.0f,160.0f};
+                henka_ui_flow_desc flow={0};
+                flow.bounds=bounds;flow.row_spacing=6.0f;
+                for(size_t scale=1U;scale<=2U;++scale)
+                {
+                    henka_ui_rect controls[3]={{0}};
+                    size_t rows=0U;bool visible=false;float reserved=0.0f;
+                    HENKA_TEST_ASSERT(henka_ui_flow_begin(ui_context,&flow)==HENKA_SUCCESS);
+                    HENKA_TEST_ASSERT(sandbox3d_editor_layout_flow_text_control_grid_for_context(
+                        ui_context,bounds,flow.row_spacing,physics_labels,3U,(float)scale,
+                        56.0f,12.0f,6.0f,26.0f,4.0f,controls,3U,&rows,&visible));
+                    HENKA_TEST_ASSERT(visible&&rows>0U);
+                    if(scale==2U)HENKA_TEST_ASSERT(rows>1U);
+                    for(size_t i=0U;i<3U;++i)
+                    {
+                        int measured_width=0,measured_height=0;
+                        HENKA_TEST_ASSERT(henka_ui_measure_text_for_context(ui_context,physics_labels[i],
+                            (float)scale,&measured_width,&measured_height)==HENKA_SUCCESS);
+                        HENKA_TEST_ASSERT(controls[i].width>=(float)measured_width+24.0f);
+                        HENKA_TEST_ASSERT(henka_test_rect_is_contained(bounds,controls[i]));
+                        for(size_t j=0U;j<i;++j)
+                            HENKA_TEST_ASSERT(!henka_test_rects_overlap(controls[i],controls[j]));
+                    }
+                    HENKA_TEST_ASSERT(henka_ui_flow_end(ui_context,&reserved)==HENKA_SUCCESS&&reserved>0.0f);
+                }
+            }
+
+            {
                 const henka_ui_rect flow_bounds = {
                     48.0f, 36.0f, 230.0f, 160.0f};
                 const float flow_spacing = 6.0f;

@@ -67,6 +67,10 @@ henka_result henka_camera_path_player_begin(const henka_camera_path* path,
     henka_scene* scene, henka_camera_path_player** out_player);
 henka_result henka_camera_path_player_get(const henka_camera_path_player* player,
     henka_camera_path_player_state* state, double* elapsed, double* duration);
+/* Read-only ownership preflight for a coordinated visual rig transaction.
+ * Expected pose is the existing lease authority; lens changes are allowed. */
+henka_result henka_camera_path_player_validate_pose(const henka_camera_path_player* player);
+
 /* Monotonic, finite nonnegative delta; elapsed only advances if the complete
  * candidate camera validates. Delta after pause/completion is rejected, not
  * silently accumulated. */

@@ -33,6 +33,47 @@ static bool physics_angular_pose(const henka_physics_body_state* b,double time,h
         henka_physics_geometry_valid(out->transform,out->collider);
 }
 
+/* Optional center orbit for the existing interval certifier. Store the
+ * initial radial vector in double precision: a large shared world origin
+ * must not lose the local hinge radius through float subtraction. */
+typedef struct physics_angular_orbit
+{
+    henka_vec3 pivot;
+    double radial[3],axis[3],radius,speed;
+} physics_angular_orbit;
+
+static bool physics_angular_pose_path(const henka_physics_body_state* body,double time,
+    const physics_angular_orbit* orbit,henka_physics_body_state* out)
+{
+    if (!orbit) return physics_angular_pose(body,time,out);
+    *out=*body;
+    if(time==0) return true;
+    const double half=orbit->speed*time*0.5;
+    if (!isfinite(half)) return false;
+    const double sn=sin(half),cs=cos(half);
+    henka_quat delta;
+    if (!henka_physics_try_float(orbit->axis[0]*sn,&delta.x) ||
+        !henka_physics_try_float(orbit->axis[1]*sn,&delta.y) ||
+        !henka_physics_try_float(orbit->axis[2]*sn,&delta.z) ||
+        !henka_physics_try_float(cs,&delta.w)) return false;
+    delta=henka_quat_normalize(delta);
+    if (!henka_physics_quaternion_normalized(delta)) return false;
+    /* Rotate the center using the same delta quaternion as the rendered
+     * box orientation. Evaluate q*v*q^-1 in double precision. */
+    const double x=delta.x,y=delta.y,z=delta.z,w=delta.w;
+    const double a=orbit->radial[0],b=orbit->radial[1],c=orbit->radial[2];
+    const double tx=2*(y*c-z*b),ty=2*(z*a-x*c),tz=2*(x*b-y*a);
+    if (!henka_physics_try_vec3(
+            (double)orbit->pivot.x+a+w*tx+y*tz-z*ty,
+            (double)orbit->pivot.y+b+w*ty+z*tx-x*tz,
+            (double)orbit->pivot.z+c+w*tz+x*ty-y*tx,
+            &out->transform.position)) return false;
+    out->transform.rotation=henka_quat_normalize(
+        henka_quat_multiply(delta,body->transform.rotation));
+    return henka_physics_quaternion_normalized(out->transform.rotation) &&
+        henka_physics_geometry_valid(out->transform,out->collider);
+}
+
 static bool physics_angular_radius(const henka_physics_body_state* b,double* radius)
 {
     *radius=0;
@@ -71,6 +112,23 @@ static bool physics_angular_bound(const henka_physics_body_state* body,double ha
      * from an unrepresentable spatial tolerance. */
     const double magnitude=fmax(1.0,physics_angular_length(body->transform.position)+radius+translation);
     *bound=translation+rotation+8.0*FLT_EPSILON*magnitude;
+    return isfinite(*bound);
+}
+
+static bool physics_angular_bound_path(const henka_physics_body_state* body,double half_time,
+    const physics_angular_orbit* orbit,double* bound)
+{
+    if (!physics_angular_bound(body,half_time,bound)) return false;
+    if (!orbit || half_time==0) return true;
+    /* The center's traveled arc length bounds its chord displacement in
+     * either direction from the midpoint. Adding the existing box-surface
+     * rotation bound certifies every point on the exact orbital interval.
+     * Include float pose/quaternion publication error at the pivot scale;
+     * an unresolvable numerical envelope must fail closed. */
+    const double travel=orbit->radius*orbit->speed*half_time;
+    const double magnitude=fmax(1.0,physics_angular_length(orbit->pivot)+
+        physics_angular_length(body->transform.position)+orbit->radius+travel);
+    *bound+=travel+16.0*FLT_EPSILON*magnitude;
     return isfinite(*bound);
 }
 
@@ -360,15 +418,20 @@ static henka_result physics_angular_invariant_cast(const henka_physics_body_stat
     return r;
 }
 
-static henka_result physics_angular_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
-    double duration,bool blocking,size_t* surface_budget,size_t* interval_budget,bool* supported,bool* hit,
-    double* fraction,henka_physics_contact* contact)
+static henka_result physics_angular_cast_path(const henka_physics_body_state* a,const henka_physics_body_state* b,
+    double duration,bool blocking,const physics_angular_orbit* orbit,size_t* surface_budget,
+    size_t* interval_budget,bool* supported,bool* hit,double* fraction,henka_physics_contact* contact)
 {
     *hit=false;*supported=true;*fraction=0;
-    bool handled;
-    const henka_result invariant=physics_angular_invariant_cast(a,b,duration,blocking,surface_budget,
-        &handled,supported,hit,fraction,contact);
-    if (invariant!=HENKA_SUCCESS || handled) return invariant;
+    /* The invariant shortcuts assume straight center paths. Do not
+     * apply them to a center orbit, even when its endpoints agree. */
+    if (!orbit)
+    {
+        bool handled;
+        const henka_result invariant=physics_angular_invariant_cast(a,b,duration,blocking,surface_budget,
+            &handled,supported,hit,fraction,contact);
+        if (invariant!=HENKA_SUCCESS || handled) return invariant;
+    }
     if (duration==0)
         return physics_ccd_cast(a,b,0,PHYSICS_CCD_MESH_OBSERVE,surface_budget,supported,hit,fraction,contact);
     /* Initial contact is inclusive. Later motion cannot silently erase
@@ -387,8 +450,8 @@ static henka_result physics_angular_cast(const henka_physics_body_state* a,const
         const double half_time=duration*(interval.high-interval.low)*0.5;
         henka_physics_body_state x,y;
         double ax,by;
-        if (!physics_angular_pose(a,mid*duration,&x) || !physics_angular_pose(b,mid*duration,&y) ||
-            !physics_angular_bound(&x,half_time,&ax) || !physics_angular_bound(&y,half_time,&by))
+        if (!physics_angular_pose_path(a,mid*duration,orbit,&x) || !physics_angular_pose(b,mid*duration,&y) ||
+            !physics_angular_bound_path(&x,half_time,orbit,&ax) || !physics_angular_bound(&y,half_time,&by))
             return HENKA_ERROR_NUMERIC_RANGE;
         bool found;
         henka_physics_contact envelope;
@@ -415,6 +478,14 @@ static henka_result physics_angular_cast(const henka_physics_body_state* a,const
         stack[count++]=(physics_angular_interval){interval.low,mid,interval.depth+1U};
     }
     return HENKA_SUCCESS;
+}
+
+static henka_result physics_angular_cast(const henka_physics_body_state* a,const henka_physics_body_state* b,
+    double duration,bool blocking,size_t* surface_budget,size_t* interval_budget,bool* supported,bool* hit,
+    double* fraction,henka_physics_contact* contact)
+{
+    return physics_angular_cast_path(a,b,duration,blocking,NULL,surface_budget,
+        interval_budget,supported,hit,fraction,contact);
 }
 
 static bool physics_angular_inward(const henka_physics_body_state* a,const henka_physics_body_state* b,
@@ -467,4 +538,182 @@ henka_result henka_physics_body_sweep_motion_against(const henka_physics_world* 
         next.normal=henka_vec3_scale(contact.normal,-1);next.penetration=contact.penetration;
     }
     *out=next;return HENKA_SUCCESS;
+}
+
+/* Whole-orbit separating world-axis certificate for a rigid OBB against
+ * a frozen box. A corner's coordinate along an axis is exactly
+ * constant + A*cos(theta) + B*sin(theta). Endpoints and stationary extrema
+ * bound every pose, not merely the sampled endpoints. This is a broad
+ * phase only: ambiguous/overlapping axis intervals keep the original
+ * complete interval certifier and its budgets. */
+static bool physics_angular_orbit_box_bounds(const henka_physics_body_state* a,
+    const physics_angular_orbit* orbit,double low[3],double high[3])
+{
+    physics_obb box;
+    if(!physics_obb_build(a,&box))return false;
+    const double pivot[3]={orbit->pivot.x,orbit->pivot.y,orbit->pivot.z};
+    const double tau=6.28318530717958647692;
+    for(size_t k=0;k<3;++k){low[k]=DBL_MAX;high[k]=-DBL_MAX;}
+    for(unsigned corner=0;corner<8;++corner)
+    {
+        double r[3];
+        for(size_t k=0;k<3;++k)
+        {
+            r[k]=box.center[k]-pivot[k];
+            for(size_t j=0;j<3;++j)r[k]+=box.axes[j][k]*box.half[j]*((corner&(1U<<j))?1:-1);
+        }
+        const double axis_dot=physics_ccd_dot(orbit->axis,r);
+        const double cross[3]={orbit->axis[1]*r[2]-orbit->axis[2]*r[1],
+            orbit->axis[2]*r[0]-orbit->axis[0]*r[2],orbit->axis[0]*r[1]-orbit->axis[1]*r[0]};
+        for(size_t k=0;k<3;++k)
+        {
+            const double constant=pivot[k]+axis_dot*orbit->axis[k];
+            const double co=r[k]-axis_dot*orbit->axis[k],si=cross[k];
+            const double radius=hypot(co,si);
+            double minimum=-radius,maximum=radius;
+            if(orbit->speed<tau)
+            {
+                const double endpoint=co*cos(orbit->speed)+si*sin(orbit->speed);
+                minimum=fmin(co,endpoint);maximum=fmax(co,endpoint);
+                double phase=atan2(si,co);
+                if(phase<0)phase+=tau;
+                if(phase<=orbit->speed)maximum=radius;
+                phase+=tau*.5;
+                if(phase>=tau)phase-=tau;
+                if(phase<=orbit->speed)minimum=-radius;
+            }
+            low[k]=fmin(low[k],constant+minimum);high[k]=fmax(high[k],constant+maximum);
+        }
+    }
+    /* Widen, never shrink, for the published float position, normalized
+     * rotation and OBB axis evaluations. This broadphase is not admitted
+     * near the skin or when a meaningful finite bound cannot be formed. */
+    const double magnitude=fmax(1,physics_angular_length(orbit->pivot)+
+        physics_angular_length(a->transform.position)+orbit->radius+
+        box.half[0]+box.half[1]+box.half[2]);
+    const double pad=32.0*FLT_EPSILON*magnitude+HENKA_PHYSICS_ANGULAR_SKIN;
+    for(size_t k=0;k<3;++k)
+    {
+        low[k]-=pad;high[k]+=pad;
+        if(!isfinite(low[k])||!isfinite(high[k]))return false;
+    }
+    return true;
+}
+
+static bool physics_angular_orbit_box_separated(const henka_physics_body_state* target,
+    const double low[3],const double high[3])
+{
+    if(target->collider.shape!=HENKA_PHYSICS_SHAPE_BOX &&
+        target->collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX)return false;
+    physics_obb box;
+    if(!physics_obb_build(target,&box))return false;
+    const double magnitude=fmax(1,physics_angular_length(target->transform.position)+
+        physics_angular_length(target->collider.offset)+box.half[0]+box.half[1]+box.half[2]);
+    const double pad=16.0*FLT_EPSILON*magnitude;
+    for(size_t k=0;k<3;++k)
+    {
+        double extent=pad;
+        for(size_t j=0;j<3;++j)extent+=fabs(box.axes[j][k])*box.half[j];
+        if(isfinite(extent)&&(high[k]<box.center[k]-extent||low[k]>box.center[k]+extent))
+            return true;
+    }
+    return false;
+}
+
+static henka_result physics_angular_prepare_orbit(const henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
+    henka_physics_sweep_hit* out_blocker,henka_transform* out_end)
+{
+    if (!world || !out_blocker || !henka_physics_is_finite_vec3(world_pivot) ||
+        !henka_physics_is_finite_vec3(angular_displacement)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_physics_body_record* source=henka_physics_find_body_const(world,body);
+    if (!source || source->state.type!=HENKA_PHYSICS_BODY_KINEMATIC ||
+        source->state.collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        source->state.collider.is_trigger ||
+        source->state.collider.offset.x!=0 || source->state.collider.offset.y!=0 ||
+        source->state.collider.offset.z!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (physics_angular_length(source->state.linear_velocity)!=0 ||
+        physics_angular_length(source->state.angular_velocity)!=0) return HENKA_ERROR_INVALID_STATE;
+    for(size_t i=0;i<world->joint_count;++i)
+        if(world->joints[i].desc.body_a==body || world->joints[i].desc.body_b==body)
+            return HENKA_ERROR_INVALID_STATE;
+
+    henka_physics_sweep_hit next={0};
+    physics_angular_orbit orbit={0};
+    orbit.speed=physics_angular_length(angular_displacement);
+    if (orbit.speed==0) {*out_blocker=next;*out_end=source->state.transform;return HENKA_SUCCESS;}
+    orbit.pivot=world_pivot;
+    orbit.radial[0]=(double)source->state.transform.position.x-world_pivot.x;
+    orbit.radial[1]=(double)source->state.transform.position.y-world_pivot.y;
+    orbit.radial[2]=(double)source->state.transform.position.z-world_pivot.z;
+    orbit.radius=hypot(hypot(orbit.radial[0],orbit.radial[1]),orbit.radial[2]);
+    orbit.axis[0]=angular_displacement.x/orbit.speed;
+    orbit.axis[1]=angular_displacement.y/orbit.speed;
+    orbit.axis[2]=angular_displacement.z/orbit.speed;
+    henka_physics_body_state a=source->state,end;
+    a.angular_velocity=angular_displacement;
+    if (!physics_angular_pose_path(&a,1,&orbit,&end)) return HENKA_ERROR_NUMERIC_RANGE;
+    double low[3],high[3];
+    const bool has_bounds=physics_angular_orbit_box_bounds(&a,&orbit,low,high);
+
+    /* Every candidate obstacle shares the existing budgets, and no
+     * body, scene or contact state changes until the complete clearance
+     * certificate is available. Freeze the targets as in read-only casts. */
+    size_t surface_budget=HENKA_PHYSICS_CCD_MAX_SURFACE_VISITS;
+    size_t interval_budget=HENKA_PHYSICS_ANGULAR_MAX_INTERVALS;
+    for(size_t i=0;i<world->body_capacity;++i)
+    {
+        const henka_physics_body_record* target=&world->bodies[i];
+        if (!target->active || target->state.id==body ||
+            target->state.collider.is_trigger ||
+            !(a.collider.mask&target->state.collider.layer) ||
+            !(target->state.collider.mask&a.collider.layer)) continue;
+        henka_physics_body_state b=target->state;
+        b.type=HENKA_PHYSICS_BODY_STATIC;
+        b.linear_velocity=b.angular_velocity=(henka_vec3){0,0,0};
+        if(has_bounds&&physics_angular_orbit_box_separated(&b,low,high))continue;
+        bool supported=false,hit=false;
+        double fraction=0;
+        henka_physics_contact contact={0};
+        const henka_result r=physics_angular_cast_path(&a,&b,1,false,&orbit,
+            &surface_budget,&interval_budget,&supported,&hit,&fraction,&contact);
+        if(r!=HENKA_SUCCESS)return r;
+        if(!supported)return HENKA_ERROR_INVALID_STATE;
+        if(hit&&(!next.hit||fraction<next.fraction||
+            (fraction==next.fraction&&b.id<next.body)))
+        {
+            next.hit=true;next.body=b.id;next.fraction=fraction;
+            next.point=contact.point;next.normal=henka_vec3_scale(contact.normal,-1);
+            next.penetration=contact.penetration;
+        }
+    }
+    *out_blocker=next;
+    *out_end=end.transform;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_physics_body_sweep_rotate_about_point(const henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
+    henka_physics_sweep_hit* out_blocker)
+{
+    henka_transform end;
+    return physics_angular_prepare_orbit(world,body,world_pivot,angular_displacement,out_blocker,&end);
+}
+
+henka_result henka_physics_body_try_rotate_about_point(henka_physics_world* world,
+    henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
+    henka_physics_sweep_hit* out_blocker)
+{
+    if (!out_blocker) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_physics_sweep_hit next;
+    henka_transform end;
+    henka_result r=physics_angular_prepare_orbit(world,body,world_pivot,angular_displacement,&next,&end);
+    if (r!=HENKA_SUCCESS) return r;
+    if(!next.hit && physics_angular_length(angular_displacement)!=0)
+    {
+        r=henka_physics_body_set_transform(world,body,end,true);
+        if(r!=HENKA_SUCCESS)return r;
+    }
+    *out_blocker=next;
+    return HENKA_SUCCESS;
 }

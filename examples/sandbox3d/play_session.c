@@ -1,4 +1,5 @@
 #include "play_session.h"
+#include "door_motion.h"
 
 #include <stdio.h>
 #include <math.h>
@@ -23,6 +24,7 @@ typedef struct sandbox3d_play_snapshot
     henka_physics_body_id body;
     henka_character_controller* character_controller;
     float character_controller_max_speed;
+    sandbox3d_door_motion door;
 } sandbox3d_play_snapshot;
 
 struct sandbox3d_play_session
@@ -39,6 +41,8 @@ struct sandbox3d_play_session
     henka_script_state_store* project_state_store;
     const henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
+    const sandbox3d_door_state_binding* door_states;
+    size_t door_state_count;
     henka_scene_behavior_runtime* behavior_runtime;
     sandbox3d_play_input_query input_query;
     void* input_user_data;
@@ -77,6 +81,25 @@ static size_t sandbox3d_play_session_find_snapshot(
         }
     }
     return SIZE_MAX;
+}
+
+static const sandbox3d_door_state_binding* sandbox3d_play_door_state(
+    const sandbox3d_play_session* session,henka_scene_document_id id)
+{
+    for(size_t i=0;i<session->door_state_count;++i)
+        if(session->door_states[i].door_id==id)return &session->door_states[i];
+    return NULL;
+}
+
+static henka_result sandbox3d_play_door_state_read(const sandbox3d_play_session* session,
+    const sandbox3d_door_state_binding* binding,bool* open,bool* present)
+{
+    henka_script_state_value value;
+    henka_result r=henka_script_state_store_get(session->project_state_store,binding->project,binding->key,&value,present);
+    if(r!=HENKA_SUCCESS)return r;
+    if(*present&&value.type!=HENKA_SCRIPT_STATE_VALUE_BOOL)return HENKA_ERROR_INVALID_STATE;
+    *open=*present&&value.as.boolean;
+    return HENKA_SUCCESS;
 }
 
 static size_t sandbox3d_play_session_find_snapshot_by_body(
@@ -433,6 +456,11 @@ static henka_result sandbox3d_play_session_script_dispatch(
                     out_value, HENKA_ERROR_INVALID_ARGUMENT);
                 return HENKA_SUCCESS;
             }
+            if(session->snapshots[snapshot_index].door.enabled)
+            {
+                sandbox3d_play_session_set_result_value(out_value,HENKA_ERROR_INVALID_STATE);
+                return HENKA_SUCCESS;
+            }
             entity = session->snapshots[snapshot_index].entity;
             {
                 const henka_transform previous_transform = transform;
@@ -732,7 +760,7 @@ static void sandbox3d_play_session_clear_snapshot(
             true,
             HENKA_INVALID_PHYSICS_BODY_ID,
             NULL,
-            0.0f};
+            0.0f,{0}};
     }
 }
 
@@ -1038,12 +1066,26 @@ henka_result sandbox3d_play_session_set_project_state(sandbox3d_play_session* se
     henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count)
 {
     if (!session || session->state!=SANDBOX3D_PLAY_SESSION_STOPPED || !store ||
-        store==session->script_state_store) return HENKA_ERROR_INVALID_ARGUMENT;
+        session->door_state_count || store==session->script_state_store) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_result result=henka_script_project_state_validate_grants(grants,count);
     if (result!=HENKA_SUCCESS) return result;
     session->project_state_store=store;session->project_grants=grants;session->project_grant_count=count;
     return HENKA_SUCCESS;
 }
+
+henka_result sandbox3d_play_session_set_door_states(sandbox3d_play_session* session,
+    const sandbox3d_door_state_binding* bindings,size_t count)
+{
+    if(!session||session->state!=SANDBOX3D_PLAY_SESSION_STOPPED||
+       (count&&(!bindings||!session->project_state_store)))return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result r=sandbox3d_door_states_validate(
+        sandbox3d_scene_document_bridge_get_document(session->bridge),session->project_state_store,
+        session->project_grants,session->project_grant_count,bindings,count);
+    if(r!=HENKA_SUCCESS)return r;
+    session->door_states=bindings;session->door_state_count=count;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_play_session_set_audio_system(
     sandbox3d_play_session* session,
     henka_audio_system* audio_system)
@@ -1227,6 +1269,30 @@ henka_result sandbox3d_play_session_interact(
     if (result != HENKA_SUCCESS || out_target->result != HENKA_INTERACTION_RESULT_AVAILABLE)
         return result;
     if (session->behavior_runtime == NULL) return HENKA_ERROR_INVALID_STATE;
+    const size_t at=sandbox3d_play_session_find_snapshot(session,out_target->document_id);
+    if(at!=SIZE_MAX&&session->snapshots[at].door.enabled)
+    {
+        sandbox3d_play_snapshot* snapshot=&session->snapshots[at];
+        const bool was_requested=snapshot->door.requested;
+        result=sandbox3d_door_motion_request(&snapshot->door,session->physics_world,snapshot->body,actor_id);
+        const sandbox3d_door_state_binding* binding=sandbox3d_play_door_state(session,snapshot->document_id);
+        if(result==HENKA_SUCCESS&&binding&&!was_requested&&snapshot->door.requested)
+        {
+            bool open=false,present=false;
+            result=sandbox3d_play_door_state_read(session,binding,&open,&present);
+            if(result==HENKA_SUCCESS&&open)result=HENKA_ERROR_INVALID_STATE;
+            if(result==HENKA_SUCCESS&&!present)
+                result=henka_script_state_store_set(session->project_state_store,binding->project,binding->key,
+                    (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_BOOL,.as.boolean=false});
+            if(result!=HENKA_SUCCESS)snapshot->door.requested=false;
+        }
+        if(result!=HENKA_SUCCESS)
+        {
+            session->state=SANDBOX3D_PLAY_SESSION_PAUSED_ERROR;
+            session->last_error=result;
+        }
+        return result;
+    }
     result = henka_scene_behavior_runtime_dispatch_signal_for_entity(
         session->behavior_runtime,out_target->document_id,HENKA_SCRIPT_LIFECYCLE_INTERACT,
         SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS,session->frame_index,0U,
@@ -1365,6 +1431,9 @@ static henka_result sandbox3d_play_validate_colliders(const sandbox3d_play_sessi
         if (v->collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX && v->collider.shape!=HENKA_PHYSICS_SHAPE_COMPOUND)
             return HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t k=0;k<i;++k) if (values[k].document_id==v->document_id) return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_scene_document_object object;
+        if(sandbox3d_scene_document_bridge_get_object(s->bridge,v->document_id,&object)!=HENKA_SUCCESS ||
+            object.hinged_door.enabled) return HENKA_ERROR_INVALID_ARGUMENT;
         henka_physics_body_desc body;
         henka_result r=sandbox3d_scene_document_bridge_make_physics_body_desc(s->bridge,v->document_id,&body);
         if (r!=HENKA_SUCCESS) return r;
@@ -1390,7 +1459,7 @@ henka_result sandbox3d_play_session_set_collider_overrides(sandbox3d_play_sessio
 static bool sandbox3d_play_endpoint(const sandbox3d_play_session* s,henka_scene_document_id id,bool* dynamic)
 {
     henka_scene_document_object object;
-    if (sandbox3d_scene_document_bridge_get_object(s->bridge,id,&object)!=HENKA_SUCCESS) return false;
+    if (sandbox3d_scene_document_bridge_get_object(s->bridge,id,&object)!=HENKA_SUCCESS||object.hinged_door.enabled) return false;
     if (object.character_controller.enabled || sandbox3d_play_session_find_character_controller(s,id)!=SIZE_MAX)
     {*dynamic=true;return !object.physics.enabled;}
     *dynamic=object.physics.body_type==HENKA_PHYSICS_BODY_DYNAMIC;
@@ -1506,6 +1575,21 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             return sandbox3d_play_session_abort_start_with_error(
                 session, HENKA_ERROR_INVALID_ARGUMENT);
         }
+        if(object.physics.enabled||object.character_controller.enabled||
+            sandbox3d_play_session_find_character_controller(session,document_id)!=SIZE_MAX)
+        {
+            /* A moving root leaf cannot silently drag separately simulated
+             * child bodies. Decorative children must have no body authority. */
+            henka_scene_document_id parent=object.parent_id;
+            while(parent!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+            {
+                henka_scene_document_object ancestor;
+                result=sandbox3d_scene_document_bridge_get_object(session->bridge,parent,&ancestor);
+                if(result!=HENKA_SUCCESS||ancestor.hinged_door.enabled)
+                    return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_ARGUMENT);
+                parent=ancestor.parent_id;
+            }
+        }
         scene = sandbox3d_scene_document_bridge_get_scene(session->bridge);
         if (henka_scene_get_entity_transform(scene, entity, &transform) != HENKA_SUCCESS)
         {
@@ -1520,7 +1604,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             henka_scene_is_entity_renderer_enabled(scene, entity),
             HENKA_INVALID_PHYSICS_BODY_ID,
             NULL,
-            0.0f};
+            0.0f,{0}};
         ++session->snapshot_count;
         controller_config_index = sandbox3d_play_session_find_character_controller(
             session, document_id);
@@ -1586,6 +1670,18 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
                     session, body_result);
             }
             session->snapshots[session->snapshot_count - 1U].body = body;
+        }
+        if(object.hinged_door.enabled)
+        {
+            sandbox3d_play_snapshot* snapshot=&session->snapshots[session->snapshot_count-1U];
+            henka_physics_body_state actual;
+            result=henka_physics_body_get_state(session->physics_world,snapshot->body,&actual);
+            if(result!=HENKA_SUCCESS||actual.collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX||
+               actual.collider.offset.x!=0||actual.collider.offset.y!=0||actual.collider.offset.z!=0)
+                return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_ARGUMENT);
+            result=sandbox3d_door_motion_prepare(&snapshot->door,&object.hinged_door,actual.transform);
+            if(result!=HENKA_SUCCESS)
+                return sandbox3d_play_session_abort_start_with_error(session,result);
         }
         if (object.audio.enabled)
         {
@@ -1672,6 +1768,27 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
     }
     result=sandbox3d_play_materialize_joints(session);
     if (result!=HENKA_SUCCESS) return sandbox3d_play_session_abort_start_with_error(session,result);
+    /* All physical obstacles now exist. Restore only validated persisted
+     * TRUE receipts; no callback or persistent mutation during startup. */
+    for(size_t i=0;i<session->door_state_count;++i)
+    {
+        const sandbox3d_door_state_binding* binding=&session->door_states[i];
+        bool open=false,present=false;
+        result=sandbox3d_play_door_state_read(session,binding,&open,&present);
+        if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
+        if(!open)continue;
+        const size_t at=sandbox3d_play_session_find_snapshot(session,binding->door_id);
+        if(at==SIZE_MAX||!session->snapshots[at].door.enabled)
+            return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_STATE);
+        sandbox3d_play_snapshot* snapshot=&session->snapshots[at];
+        henka_physics_sweep_hit hit;
+        result=henka_physics_body_try_rotate_about_point(session->physics_world,snapshot->body,
+            snapshot->door.pivot,snapshot->door.rotation,&hit);
+        if(result==HENKA_SUCCESS&&hit.hit)result=HENKA_ERROR_INVALID_STATE;
+        if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
+        snapshot->door.elapsed_ticks=snapshot->door.duration_ticks;snapshot->door.completed=true;
+    }
+
     {
         henka_script_behavior_batch_report report;
         result = sandbox3d_play_session_bind_script_host(session);
@@ -1862,6 +1979,42 @@ static henka_result sandbox3d_play_session_sync_character_controllers(
     return HENKA_SUCCESS;
 }
 
+static henka_result sandbox3d_play_session_advance_doors(sandbox3d_play_session* session)
+{
+    for(size_t i=0;i<session->snapshot_count;++i)
+    {
+        sandbox3d_play_snapshot* snapshot=&session->snapshots[i];
+        bool finished;
+        henka_result r=sandbox3d_door_motion_advance(&snapshot->door,session->physics_world,
+            snapshot->body,&finished);
+        if(r!=HENKA_SUCCESS)return r;
+        if(finished)
+        {
+            const sandbox3d_door_state_binding* binding=sandbox3d_play_door_state(session,snapshot->document_id);
+            if(binding)
+            {
+                bool open=false,present=false;
+                r=sandbox3d_play_door_state_read(session,binding,&open,&present);
+                if(r!=HENKA_SUCCESS||!present||open)return HENKA_ERROR_INVALID_STATE;
+                /* Reservation before motion ensures this existing typed slot
+                 * replacement cannot allocate or consume capacity. */
+                r=henka_script_state_store_set(session->project_state_store,binding->project,binding->key,
+                    (henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_BOOL,.as.boolean=true});
+                if(r!=HENKA_SUCCESS)return r;
+            }
+            henka_script_behavior_batch_report report;
+            /* Marked complete before dispatch; never repeat a consumed callback. */
+            r=henka_scene_behavior_runtime_dispatch_signal_for_entity(session->behavior_runtime,
+                snapshot->document_id,HENKA_SCRIPT_LIFECYCLE_INTERACT,
+                SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS,session->frame_index,0U,
+                snapshot->door.actor_id,snapshot->door.actor_id,
+                (uint32_t)HENKA_INTERACTION_RESULT_AVAILABLE,&report);
+            if(r!=HENKA_SUCCESS)return r;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_play_session_run_fixed_tick(
     sandbox3d_play_session* session)
 {
@@ -1904,6 +2057,10 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_sync_character_controllers(session);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        result = sandbox3d_play_session_advance_doors(session);
     }
     if (result == HENKA_SUCCESS)
     {

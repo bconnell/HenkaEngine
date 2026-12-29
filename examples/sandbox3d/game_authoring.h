@@ -254,6 +254,11 @@ henka_result sandbox3d_game_authoring_get_entity_for_document_id(
     const sandbox3d_game_authoring* authoring,
     henka_scene_document_id document_id,
     henka_entity* out_entity);
+/* Validate canonical nonphysical visual-only subtree. When require_play
+ * is true, resolve the exact currently owned Play entity, never edit IDs. */
+henka_result sandbox3d_game_authoring_resolve_visual_rig(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id root,bool require_play,henka_entity* out);
+
 henka_result sandbox3d_game_authoring_update_object_for_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity entity,
@@ -458,6 +463,9 @@ henka_result sandbox3d_game_authoring_configure_runtime_scope(
  * owner outlives this coordinator and every Play host. */
 henka_result sandbox3d_game_authoring_configure_project_state(sandbox3d_game_authoring* authoring,
     henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
+henka_result sandbox3d_game_authoring_configure_door_states(sandbox3d_game_authoring* authoring,
+    const sandbox3d_door_state_binding* bindings,size_t count);
+
 henka_result sandbox3d_game_authoring_restore_progress_snapshot(
     sandbox3d_game_authoring* authoring,const henka_script_progress* progress,const char* scene,bool* present);
 henka_result sandbox3d_game_authoring_stage_progress_snapshot(

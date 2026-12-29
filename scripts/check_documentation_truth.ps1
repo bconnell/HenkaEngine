@@ -394,9 +394,15 @@ if (-not $sceneDocumentVersionMatch.Success) {
     $proxyVersionMatch = [regex]::Match($sceneDocumentHeader,
         '(?m)^#define\s+HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
     $proxyVersion = if ($proxyVersionMatch.Success) { [int]$proxyVersionMatch.Groups[1].Value } else { 0 }
+    $orientedBoxVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $orientedBoxVersion = if ($orientedBoxVersionMatch.Success) { [int]$orientedBoxVersionMatch.Groups[1].Value } else { 0 }
+    $hingedDoorVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $hingedDoorVersion = if ($hingedDoorVersionMatch.Success) { [int]$hingedDoorVersionMatch.Groups[1].Value } else { 0 }
     if ($inlineLightVersion -lt 1 -or $inlineLightVersion -ge $extendedLightVersion -or
         $extendedLightVersion -ge $precipitationVersion -or $precipitationVersion -ge $proxyVersion -or
-        $proxyVersion -ne $currentSceneDocumentVersion) {
+        $proxyVersion -ge $orientedBoxVersion -or $orientedBoxVersion -ge $hingedDoorVersion -or $hingedDoorVersion -ne $currentSceneDocumentVersion) {
         Add-Finding "engine/include/henka/scene_document.h: conditional HSCN writer versions are invalid"
     }
     $currentSceneDocumentClaim = "HSCN v$currentSceneDocumentVersion"
@@ -449,14 +455,14 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $audioHistoryPattern = '(?is)Historically,\s*HSCN v' + $audioEmitterVersion +
             ' introduced per-object audio emitter settings and HSCN\s*v' + $audioListenerVersion +
             ' introduced the document-level listener\.\s*The current writer emits HSCN\s*v' +
-            $currentSceneDocumentVersion + ' with interaction proxy parent IDs, otherwise v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
+            $currentSceneDocumentVersion + ' with authored hinged doors, otherwise v' + $orientedBoxVersion + ' with authored oriented boxes, v' + $proxyVersion + ' with interaction proxy parent IDs, v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
             ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($audioDocumentation -notmatch $audioHistoryPattern) {
             Add-Finding "docs/audio.md: historical emitter/listener format milestones and current writer version must match Scene Document source"
         }
 
         $audioMatrixPattern = '(?i)Current HSCN v' + $currentSceneDocumentVersion +
-            ' writer \(v' + $precipitationVersion + ' with precipitation but no proxies, v' + $extendedLightVersion + ' with extended local lights but neither proxy nor precipitation, v' +
+            ' writer \(v' + $orientedBoxVersion + ' with oriented boxes but no hinged doors, v' + $proxyVersion + ' with interaction proxies but no oriented boxes, v' + $precipitationVersion + ' with precipitation but neither oriented boxes nor proxies, v' + $extendedLightVersion + ' with extended local lights alone, v' +
             $inlineLightVersion + ' without these extensions\); Audio emitter fields introduced in v' + $audioEmitterVersion +
             ' and listener in v' + $audioListenerVersion + '(?=[;|.])'
         if (-not $audioMatrixMatch.Success -or $audioMatrixMatch.Value -notmatch $audioMatrixPattern) {
@@ -468,7 +474,7 @@ if (-not $sceneDocumentVersionMatch.Success) {
         $renderResourcesVersion = [int]$renderResourcesVersionMatch.Groups[1].Value
         $renderResourcesHistoryPattern = '(?is)Historically,\s*HSCN v' + $renderResourcesVersion +
             ' introduced persisted value-owned light descriptors and\s+local reflection-probe volumes\.\s*' +
-            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with interaction proxy parent IDs, otherwise v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
+            'The current writer emits HSCN\s*v' + $currentSceneDocumentVersion + ' with authored hinged doors, otherwise v' + $orientedBoxVersion + ' with authored oriented boxes, v' + $proxyVersion + ' with interaction proxy parent IDs, v' + $precipitationVersion + ' with authored precipitation, v' + $extendedLightVersion +
             ' with extended local lights or v' + $inlineLightVersion + '\.'
         if ($runtimeFoundations -notmatch $renderResourcesHistoryPattern) {
             Add-Finding "docs/runtime-foundations.md: render-resource format history and current writer version must match Scene Document source"

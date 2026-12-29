@@ -5619,6 +5619,58 @@ henka_result henka_scene_update_light(henka_scene* scene,uint32_t index,henka_sc
     if(r==HENKA_SUCCESS)henka_scene_bump_render_revision(scene);
     return r;
 }
+
+static henka_result henka_scene_prepare_light_pose_updates(const henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count,bool* changed)
+{
+    if(!scene || scene->destroyed || (count && !updates) ||
+        count>SIZE_MAX/sizeof(*updates))return HENKA_ERROR_INVALID_ARGUMENT;
+    *changed=false;
+    for(size_t i=0U;i<count;++i)
+    {
+        const henka_scene_light_pose_update* update=&updates[i];
+        if(i && updates[i-1U].index>=update->index)return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_scene_light_desc current={0};
+        if(henka_scene_get_light(scene,update->index,&current)!=HENKA_SUCCESS ||
+            !henka_local_light_desc_equal(&current,&update->expected))return HENKA_ERROR_INVALID_STATE;
+        henka_scene_light_desc candidate=current;
+        candidate.position=update->position;candidate.direction=update->direction;
+        const float length=henka_vec3_length(candidate.direction);
+        if(!isfinite(length) || fabsf(length-1.0f)>4.0f*FLT_EPSILON)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        /* Existing validation is authoritative. Keep the caller's already
+         * canonical direction bits, including an exact saved snapshot. */
+        henka_scene_light_desc validated=candidate;
+        if(henka_scene_validate_light(&validated)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+        if(!henka_local_light_desc_equal(&current,&candidate))*changed=true;
+    }
+    return *changed && !henka_scene_render_revision_available(scene)?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
+}
+henka_result henka_scene_validate_light_pose_updates(const henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count)
+{
+    bool changed=false;
+    return henka_scene_prepare_light_pose_updates(scene,updates,count,&changed);
+}
+henka_result henka_scene_update_light_poses(henka_scene* scene,
+    const henka_scene_light_pose_update* updates,size_t count)
+{
+    bool changed=false;
+    const henka_result result=henka_scene_prepare_light_pose_updates(scene,updates,count,&changed);
+    if(result!=HENKA_SUCCESS || !changed)return result;
+    /* All entries and identities were preflighted. No allocation, topology
+     * change, normalization or fallible operation between publications. */
+    for(size_t i=0U;i<count;++i)
+    {
+        const henka_scene_light_pose_update* update=&updates[i];
+        henka_scene_light_desc* target=update->index<HENKA_SCENE_MAX_LOCAL_LIGHTS?
+            &scene->local_lights[update->index]:
+            &scene->extended_lights.entries[henka_local_light_find(&scene->extended_lights,update->index)].light;
+        target->position=update->position;target->direction=update->direction;
+    }
+    (void)henka_scene_bump_render_revision(scene);
+    return HENKA_SUCCESS;
+}
 henka_result henka_scene_remove_light(henka_scene* scene,uint32_t index)
 {
     if(!scene||scene->destroyed)return HENKA_ERROR_INVALID_ARGUMENT;

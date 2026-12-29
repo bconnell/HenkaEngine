@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "door_state_binding.h"
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
@@ -92,6 +93,10 @@ henka_result sandbox3d_play_session_set_script_state_store(
     henka_script_state_store* store);
 henka_result sandbox3d_play_session_set_project_state(sandbox3d_play_session* session,
     henka_script_state_store* store,const henka_script_project_state_grant* grants,size_t count);
+/* Borrowed validated native-owned project Boolean declarations. */
+henka_result sandbox3d_play_session_set_door_states(sandbox3d_play_session* session,
+    const sandbox3d_door_state_binding* bindings,size_t count);
+
 /* The audio system is borrowed and must outlive the session. Play instantiates
  * persisted emitters only when this system is configured; enabled authored
  * Audio therefore fails closed instead of being silently omitted. */

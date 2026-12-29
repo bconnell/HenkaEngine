@@ -78,6 +78,8 @@ struct sandbox3d_game_authoring
     henka_script_state_store* project_state_store;
     const henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
+    const sandbox3d_door_state_binding* door_states;
+    size_t door_state_count;
     /* Edit-owned state is never borrowed by a live Play host.  The last
      * stopped Play store is retained only for an explicit save operation. */
     henka_script_state_store* play_script_state_store;
@@ -5203,6 +5205,68 @@ henka_result sandbox3d_game_authoring_get_entity_for_document_id(
         out_entity);
 }
 
+
+henka_result sandbox3d_game_authoring_resolve_visual_rig(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id root,bool require_play,henka_entity* out)
+{
+    if(!authoring || !root || !out)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=HENKA_INVALID_ENTITY;
+    const sandbox3d_scene_document_bridge* bridge=require_play?authoring->play_bridge:authoring->bridge;
+    if(!bridge || (require_play && sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING))
+        return HENKA_ERROR_INVALID_STATE;
+    const henka_scene_document* document=sandbox3d_scene_document_bridge_get_document(bridge);
+    const henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(bridge);
+    henka_scene_document_object root_object={0};
+    henka_result result=henka_scene_document_get_object(document,root,&root_object);
+    if(result!=HENKA_SUCCESS || root_object.parent_id)return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t count=henka_scene_document_get_object_count(document);
+    size_t members=0U,edges=0U;
+    henka_entity root_entity=HENKA_INVALID_ENTITY;
+    bool geometry=false;
+    for(size_t i=0U;result==HENKA_SUCCESS && i<count;++i)
+    {
+        henka_scene_document_object object={0};
+        result=henka_scene_document_get_object_at(document,i,&object);
+        if(result!=HENKA_SUCCESS)break;
+        henka_scene_document_id ancestor=object.id;
+        for(size_t step=0U;result==HENKA_SUCCESS && ancestor && ancestor!=root;++step)
+        {
+            if(step>=count){result=HENKA_ERROR_INVALID_STATE;break;}
+            henka_scene_document_object parent={0};
+            result=henka_scene_document_get_object(document,ancestor,&parent);
+            ancestor=parent.parent_id;
+        }
+        if(result!=HENKA_SUCCESS)break;
+        if(ancestor!=root)continue;
+        if(object.physics.enabled || object.character_controller.enabled || object.player2d.enabled ||
+            object.behavior_count || object.sprite2d.enabled || object.tilemap2d.enabled || object.particle2d_enabled)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_entity entity=HENKA_INVALID_ENTITY,parent=HENKA_INVALID_ENTITY,expected_parent=HENKA_INVALID_ENTITY;
+        result=sandbox3d_scene_document_bridge_get_entity(bridge,object.id,&entity);
+        if(result==HENKA_SUCCESS && object.parent_id)
+            result=sandbox3d_scene_document_bridge_get_entity(bridge,object.parent_id,&expected_parent);
+        if(result==HENKA_SUCCESS)result=henka_scene_get_entity_parent(scene,entity,&parent);
+        if(result!=HENKA_SUCCESS || parent!=expected_parent)return HENKA_ERROR_INVALID_STATE;
+        if(require_play)
+            for(size_t j=0U;j<authoring->native_play_count;++j)
+                if(authoring->native_play[j].entity==entity)return HENKA_ERROR_INVALID_STATE;
+        size_t children=0U;
+        result=henka_scene_get_entity_child_count(scene,entity,&children);
+        if(result!=HENKA_SUCCESS || children>SIZE_MAX-edges)return HENKA_ERROR_INVALID_STATE;
+        edges+=children;++members;
+        if(object.id==root)root_entity=entity;
+        else if(henka_scene_is_entity_visible(scene,entity) && henka_scene_is_entity_renderer_enabled(scene,entity))
+        {
+            henka_mesh* mesh=NULL;
+            if(henka_scene_get_entity_mesh(scene,entity,&mesh)==HENKA_SUCCESS && mesh)geometry=true;
+        }
+    }
+    if(result!=HENKA_SUCCESS)return result;
+    if(!members || edges!=members-1U || !geometry || root_entity==HENKA_INVALID_ENTITY)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=root_entity;return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_game_authoring_update_object_for_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity entity,
@@ -7746,6 +7810,21 @@ henka_result sandbox3d_game_authoring_configure_project_state(sandbox3d_game_aut
     }
     return result;
 }
+
+henka_result sandbox3d_game_authoring_configure_door_states(sandbox3d_game_authoring* authoring,
+    const sandbox3d_door_state_binding* bindings,size_t count)
+{
+    if(!authoring||!authoring->runtime_scope||!authoring->project_state_store||
+        authoring->door_states||authoring->play_script_state_store||
+        sandbox3d_game_authoring_is_play_locked(authoring)||(count&&!bindings))
+        return HENKA_ERROR_INVALID_STATE;
+    const henka_result r=sandbox3d_door_states_validate(authoring->document,
+        authoring->project_state_store,authoring->project_grants,authoring->project_grant_count,bindings,count);
+    if(r!=HENKA_SUCCESS)return r;
+    authoring->door_states=bindings;authoring->door_state_count=count;
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_game_authoring_progress_scene_matches(
     const sandbox3d_game_authoring* authoring,const char* scene)
 {
@@ -7980,6 +8059,8 @@ henka_result sandbox3d_game_authoring_start_play(
     if (result==HENKA_SUCCESS && authoring->project_state_store)
         result=sandbox3d_play_session_set_project_state(play_session,authoring->project_state_store,
             authoring->project_grants,authoring->project_grant_count);
+    if(result==HENKA_SUCCESS&&authoring->door_state_count)
+        result=sandbox3d_play_session_set_door_states(play_session,authoring->door_states,authoring->door_state_count);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_set_audio_system(

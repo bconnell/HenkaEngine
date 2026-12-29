@@ -987,6 +987,470 @@ static void write_timed_routed_project(const char* root,bool broken)
     assert(fwrite(routes,1U,strlen(routes),manifest)==strlen(routes) && fclose(manifest)==0);
 }
 
+/* Generic, native authored travel witness. The same real F interaction
+ * publishes the project receipt (success), or only a local shadow (denied).
+ * Local-State revocation uses a permitted OnUpdate phase; project writes
+ * are deliberately confined to OnInteract. */
+static void write_travel_project_duration(const char* root,unsigned mode,const char* entry,const char* endpoint)
+{
+    write_automatic_project(root);
+    char path[512];(void)snprintf(path,sizeof(path),"%s/switch.lua",root);
+    if(mode==1U)
+        replace_owned_manifest(path,"function OnInteract() assert(State.SetBool(1,true)==0) end");
+    else if(mode==2U)
+        replace_owned_manifest(path,
+            "function OnInteract() assert(State.SetBool(50,true)==0) end "
+            "function OnUpdate(dt) local v,p=State.GetBool(50); if v and p then "
+            "assert(State.SetBool(50,false)==0) end end");
+    else
+        replace_owned_manifest(path,
+            "function OnInteract() local n,p=State.GetI32(60); "
+            "assert(State.SetI32(60,(p and n or 0)+1)==0); assert(ProjectState.SetBool(1,true)==0) end");
+    (void)snprintf(path,sizeof(path),"%s/logic.lua",root);
+    replace_owned_manifest(path,"-- No autonomous dialogue in this travel fixture.\n");
+    (void)snprintf(path,sizeof(path),"%s/return.lua",root);
+    write_owned(path,mode==3U?"function OnStart() error('fixture destination rejected') end":
+        "function OnStart() assert(State.SetI32(61,1)==0) end");
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_behavior behavior={0};
+    assert(henka_scene_document_get_behavior(document,3U,5U,&behavior)==HENKA_SUCCESS);
+    memcpy(behavior.asset_path,"return.lua",sizeof("return.lua"));
+    assert(henka_scene_document_set_behavior(document,3U,&behavior)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(document,root,"home.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    (void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    char manifest[4096];
+    const int n=snprintf(manifest,sizeof(manifest),
+        "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=1\nplayer_eye_height=0.6\n"
+        "project_state_enabled=true\nruntime_scene.main.path=main.hscene\n"
+        "runtime_scene.main.clock.identity=800:801:1\n"
+        "runtime_scene.main.project_state.3.5.1=900:901:1:bool:rw\n"
+        "runtime_scene.home.path=home.hscene\nruntime_scene.home.player_mode=controller\n"
+        "runtime_scene.home.player_controller_id=1\nruntime_scene.home.player_eye_height=0.6\n"
+        "runtime_scene.home.clock.identity=800:801:2\n"
+        "runtime_route.out.source=main\nruntime_route.out.destination=home\nruntime_route.out.exit_id=3\n"
+        "runtime_route.out.spawn_id=1\nruntime_route.out.condition_object=3\nruntime_route.out.condition_behavior=5\n"
+        "runtime_route.out.condition_key=%u\nruntime_route.out.condition_bool=true\n"
+        "runtime_route.out.condition_scope=%s\nruntime_route.out.travel.entry_seconds=%s\n"
+        "runtime_route.out.travel.key.0=0,0,1.6,0,-1.5707963267948966,0,0,linear\n"
+        "runtime_route.out.travel.key.1=%s,2,1.6,2,-1.5707963267948966,0,0,linear\n",
+        mode==2U?50U:1U,mode==2U?"scene":"project",entry,endpoint);
+    assert(n>0 && (size_t)n<sizeof(manifest));
+    replace_owned_manifest(path,manifest);
+}
+
+static void write_travel_project(const char* root,unsigned mode)
+{
+    write_travel_project_duration(root,mode,"1","4");
+}
+
+
+static void write_visual_rig_fixture(const char* root,bool lights)
+{
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    memcpy(object.name,"Native travel cabin root",sizeof("Native travel cabin root"));
+    object.transform.position=(henka_vec3){-0.2f,0.99817486f,-0.1f};
+    henka_scene_document_id root_id=0U,child_id=0U;
+    assert(henka_scene_document_add_object(document,&object,&root_id)==HENKA_SUCCESS);
+    object=henka_scene_document_object_default();
+    memcpy(object.name,"Native cabin dashboard",sizeof("Native cabin dashboard"));
+    object.parent_id=root_id;object.transform.position=(henka_vec3){0.5f,0.55f,-1.5f};
+    object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+    object.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+    object.source.primitive_dimensions=(henka_vec3){0.15f,0.2f,0.3f};
+    assert(henka_scene_document_add_object(document,&object,&child_id)==HENKA_SUCCESS && child_id!=root_id);
+    if(lights)
+    {
+        for(uint32_t i=0U;i<5U;++i)
+        {
+            const bool attached=i==0U || i==4U;
+            const float local_x=i==0U?-0.3f:0.3f;
+            henka_scene_light_desc light={attached?HENKA_SCENE_LIGHT_SPOT:HENKA_SCENE_LIGHT_POINT,
+                {-0.2f+local_x,0.99817486f+0.3f,-0.1f-0.6f},{0,-0.2f,-1},
+                {1,0.9f,0.8f},10,8,0.96f,0.85f,attached};
+            uint32_t slot=UINT32_MAX;
+            assert(henka_scene_document_add_light(document,light,&slot)==HENKA_SUCCESS && slot==i);
+        }
+    }
+    assert(henka_scene_document_save_file(document,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);
+    char path[512];(void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    FILE* manifest=owned_file(path,"ab");assert(manifest);
+    assert(fprintf(manifest,
+        "runtime_route.out.travel.rig.root=%llu\nruntime_route.out.travel.rig.offset=0.2,0.55,0.1\n"
+        "runtime_route.out.travel.rig.heading.0=0\nruntime_route.out.travel.rig.heading.1=0.5\n",
+        (unsigned long long)root_id)>0);
+    if(lights)assert(fputs("runtime_route.out.travel.rig.light.0=-0.3,0.3,-0.6,0,-0.2,-1\n"
+        "runtime_route.out.travel.rig.light.4=0.3,0.3,-0.6,0,-0.2,-1\n",manifest)>=0);
+    assert(fclose(manifest)==0);
+}
+static bool travel_fixture_light_equal(henka_scene_light_desc a,henka_scene_light_desc b)
+{
+    return a.type==b.type && a.enabled==b.enabled && a.position.x==b.position.x &&
+        a.position.y==b.position.y && a.position.z==b.position.z && a.direction.x==b.direction.x &&
+        a.direction.y==b.direction.y && a.direction.z==b.direction.z && a.color.x==b.color.x &&
+        a.color.y==b.color.y && a.color.z==b.color.z && a.intensity==b.intensity && a.range==b.range &&
+        a.inner_cone_cosine==b.inner_cone_cosine && a.outer_cone_cosine==b.outer_cone_cosine;
+}
+typedef struct travel_test_run
+{
+    sandbox3d_project_player player;
+    unsigned mode,phase;
+    uint64_t started_ns,deadline_ns,source_clock;
+    henka_camera original;
+    henka_vec3 original_eye;
+    bool endpoint_rendered,finished,rig,lights;
+    henka_entity rig_root,rig_child;
+    henka_transform original_rig,original_child;
+    henka_scene_light_desc original_lights[5];
+} travel_test_run;
+
+static void travel_test_assert_rendered(henka_engine* engine)
+{
+    henka_engine_diagnostics diagnostics={0};
+    assert(henka_engine_get_diagnostics(engine,&diagnostics)==HENKA_SUCCESS &&
+        diagnostics.viewport_shading_mode==HENKA_VIEWPORT_SHADING_RENDERED &&
+        diagnostics.rendered_scene_draw_calls>0U && diagnostics.rendered_scene_budget_dropped_entities==0U);
+}
+
+/* Called by the actual engine loop between renderer frames. The test
+ * issues ordinary native input edges, never substitutes frame time,
+ * diagnostics, camera sampling, interaction hits or State. */
+static void travel_test_update(henka_engine* engine,double elapsed,void* data)
+{
+    travel_test_run* test=data;
+    sandbox3d_project_player* player=&test->player;
+    uint64_t now=0U;
+    assert(henka_time_monotonic_now_ns(&now)==HENKA_SUCCESS && now<test->deadline_ns);
+    if(test->phase==0U)
+    {
+        sandbox3d_project_player_frame(engine,elapsed,player);
+        assert(player->result==HENKA_SUCCESS && player->submitted && player->hint_target==3U);
+        if(test->rig)
+        {
+            henka_camera current={0};
+            assert(henka_scene_get_camera(sandbox3d_game_authoring_get_play_scene(player->coordinator),&current)==HENKA_SUCCESS);
+            /* Actual actor settles on the authored floor before taking the
+             * calibrated seat. No injected pose or elapsed time. */
+            if(fabsf(current.position.y-1.54817486f)>0.0000005f)return;
+        }
+        test->phase=1U;return;
+    }
+    if(test->phase==1U)
+    {
+        travel_test_assert_rendered(engine);
+        henka_scene* scene=sandbox3d_game_authoring_get_play_scene(player->coordinator);
+        henka_scene_document_id actor=0U;
+        assert(henka_scene_get_camera(scene,&test->original)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_get_player_eye(player->coordinator,&actor,&test->original_eye)==HENKA_SUCCESS && actor==1U);
+        if(test->rig)
+        {
+            const sandbox3d_runtime_route* route=sandbox3d_project_routes_find_exit(player->routes,player->route_scene,3U);
+            assert(route && sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,route->travel.rig_root,true,&test->rig_root)==HENKA_SUCCESS);
+            assert(henka_scene_get_entity_child_at_index(scene,test->rig_root,0U,&test->rig_child)==HENKA_SUCCESS);
+            assert(henka_scene_get_entity_local_transform(scene,test->rig_root,&test->original_rig)==HENKA_SUCCESS &&
+                henka_scene_get_entity_local_transform(scene,test->rig_child,&test->original_child)==HENKA_SUCCESS);
+            if(test->lights)
+            {
+                assert(henka_scene_get_light_count(scene)==5U);
+                for(uint32_t i=0U;i<5U;++i)
+                    assert(henka_scene_get_light(scene,i,&test->original_lights[i])==HENKA_SUCCESS);
+            }
+        }
+        assert(henka_input_automation_apply_event(&engine->input,"key F down"));
+        assert(henka_input_automation_apply_event(&engine->input,"key W down"));
+        test->started_ns=now;
+        sandbox3d_project_player_frame(engine,elapsed,player);
+        assert(player->result==HENKA_SUCCESS && !player->dialogue.active);
+        assert((player->travel_route!=NULL)==(test->mode!=1U));
+        if(test->mode!=1U)
+        {
+            henka_camera initial={0};
+            assert(henka_scene_get_camera(scene,&initial)==HENKA_SUCCESS &&
+                initial.position.x==test->original.position.x && initial.position.y==test->original.position.y &&
+                initial.position.z==test->original.position.z &&
+                initial.yaw_radians==test->original.yaw_radians &&
+                initial.pitch_radians==test->original.pitch_radians &&
+                initial.roll_radians==test->original.roll_radians);
+            assert(!player->travel_final_submitted && player->hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID);
+            assert((player->travel_rig!=NULL)==test->rig);
+            if(test->rig)
+            {
+                henka_transform live={0};
+                assert(henka_scene_get_entity_local_transform(scene,test->rig_root,&live)==HENKA_SUCCESS &&
+                    !memcmp(&live,&test->original_rig,sizeof(live)));
+            }
+        }
+        test->phase=2U;return;
+    }
+    if(test->phase==2U)
+    {
+        if(test->mode==1U)
+        {
+            assert(henka_input_automation_apply_event(&engine->input,"key F up"));
+            assert(henka_input_automation_apply_event(&engine->input,"key W up"));
+            sandbox3d_project_player_frame(engine,elapsed,player);
+            assert(player->result==HENKA_SUCCESS && !player->travel_route && !strcmp(player->route_scene->path,"main.hscene"));
+            test->phase=3U;return;
+        }
+        assert(player->travel_route && !player->dialogue.active);
+        henka_scene_document_id actor=0U;henka_vec3 eye={0};
+        assert(sandbox3d_game_authoring_get_player_eye(player->coordinator,&actor,&eye)==HENKA_SUCCESS && actor==1U &&
+            fabsf(eye.x-test->original_eye.x)<0.01f && fabsf(eye.z-test->original_eye.z)<0.01f);
+        if(test->mode==4U)
+            assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE down"));
+        if(player->travel_final_submitted)
+        {
+            const henka_scene* scene=sandbox3d_game_authoring_get_play_scene(player->coordinator);
+            henka_camera final={0};
+            assert(test->mode!=4U && !test->endpoint_rendered);
+            travel_test_assert_rendered(engine);
+            assert(henka_scene_get_camera(scene,&final)==HENKA_SUCCESS &&
+                fabsf(final.position.x-2.0f)<0.0001f && fabsf(final.position.y-1.6f)<0.0001f &&
+                fabsf(final.position.z-2.0f)<0.0001f);
+            assert(now-test->started_ns>=UINT64_C(150000000));
+            henka_engine_diagnostics receipt={0};
+            assert(henka_engine_get_diagnostics(engine,&receipt)==HENKA_SUCCESS);
+            if(test->rig)
+            {
+                henka_transform rig_pose={0},child_pose={0},child_local={0};
+                assert(henka_scene_get_entity_world_transform(scene,test->rig_root,&rig_pose)==HENKA_SUCCESS &&
+                    henka_scene_get_entity_world_transform(scene,test->rig_child,&child_pose)==HENKA_SUCCESS &&
+                    henka_scene_get_entity_local_transform(scene,test->rig_child,&child_local)==HENKA_SUCCESS);
+                const henka_quat heading=henka_quat_from_axis_angle((henka_vec3){0,1,0},0.5f);
+                const henka_vec3 seat=henka_vec3_add(rig_pose.position,henka_quat_rotate_vec3(rig_pose.rotation,(henka_vec3){0.2f,0.55f,0.1f}));
+                const henka_vec3 child_expected=henka_vec3_add(rig_pose.position,henka_quat_rotate_vec3(rig_pose.rotation,test->original_child.position));
+                assert(henka_vec3_length(henka_vec3_subtract(seat,final.position))<0.00001f &&
+                    henka_vec3_length(henka_vec3_subtract(child_expected,child_pose.position))<0.00001f &&
+                    fabsf(rig_pose.rotation.y-heading.y)<0.00001f && fabsf(rig_pose.rotation.w-heading.w)<0.00001f &&
+                    fabsf(final.yaw_radians+1.57079632679f)<0.00001f &&
+                    !memcmp(&child_local,&test->original_child,sizeof(child_local)) &&
+                    receipt.rendered_scene_draw_calls>=4U);
+                if(test->lights)
+                {
+                    assert(henka_scene_get_light_count(scene)==5U);
+                    for(uint32_t i=0U;i<5U;++i)
+                    {
+                        henka_scene_light_desc seen={0};
+                        assert(henka_scene_get_light(scene,i,&seen)==HENKA_SUCCESS);
+                        if(i==0U || i==4U)
+                        {
+                            henka_scene_light_desc expected=test->original_lights[i];
+                            const henka_vec3 position=henka_vec3_add(rig_pose.position,
+                                henka_quat_rotate_vec3(rig_pose.rotation,(henka_vec3){i==0U?-0.3f:0.3f,0.3f,-0.6f}));
+                            const henka_vec3 direction=henka_vec3_normalize(henka_quat_rotate_vec3(rig_pose.rotation,
+                                henka_vec3_normalize((henka_vec3){0,-0.2f,-1})));
+                            assert(henka_vec3_length(henka_vec3_subtract(position,seen.position))<0.00001f &&
+                                henka_vec3_length(henka_vec3_subtract(direction,seen.direction))<0.00001f);
+                            expected.position=seen.position;expected.direction=seen.direction;
+                            assert(travel_fixture_light_equal(seen,expected));
+                        }
+                        else assert(travel_fixture_light_equal(seen,test->original_lights[i]));
+                    }
+                    puts("Native inline+extended attached spot positions/directions and photometry PASS");
+                }
+                printf("Native cabin endpoint world seat=(%.6f,%.6f,%.6f) heading=%.6f independent camera yaw=%.6f draws=%u\n",
+                    (double)seat.x,(double)seat.y,(double)seat.z,0.5,(double)final.yaw_radians,receipt.rendered_scene_draw_calls);
+            }
+            printf("Rendered travel endpoint mode=%u draws=%u dropped=%u elapsed_ns=%llu\n",
+                test->mode,receipt.rendered_scene_draw_calls,receipt.rendered_scene_budget_dropped_entities,
+                (unsigned long long)(now-test->started_ns));
+            test->endpoint_rendered=true;
+        }
+        sandbox3d_project_player_frame(engine,elapsed,player);
+        assert(player->result==HENKA_SUCCESS && !player->dialogue.active);
+        if(player->travel_route)return;
+        assert(test->endpoint_rendered==(test->mode!=4U));
+        if(test->mode==0U)
+        {
+            bool present=false;uint64_t destination_clock=1U;
+            assert(!strcmp(player->route_scene->path,"home.hscene") && player->route_render_pending);
+            assert(henka_script_state_store_get_host_time_ns(player->project_state,
+                (henka_script_state_identity){800U,801U},1U,&test->source_clock,&present)==HENKA_SUCCESS &&
+                present && test->source_clock>=UINT64_C(150000000));
+            assert(henka_script_state_store_get_host_time_ns(player->project_state,
+                (henka_script_state_identity){800U,801U},2U,&destination_clock,&present)==HENKA_SUCCESS &&
+                present && destination_clock==0U);
+        }
+        else
+        {
+            henka_scene* scene=sandbox3d_game_authoring_get_play_scene(player->coordinator);
+            henka_camera restored={0};
+            assert(!strcmp(player->route_scene->path,"main.hscene") &&
+                henka_scene_get_camera(scene,&restored)==HENKA_SUCCESS &&
+                restored.position.x==test->original.position.x && restored.position.y==test->original.position.y &&
+                restored.position.z==test->original.position.z &&
+                restored.yaw_radians==test->original.yaw_radians &&
+                restored.pitch_radians==test->original.pitch_radians &&
+                restored.roll_radians==test->original.roll_radians);
+            assert(!henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
+            if(test->rig)
+            {
+                henka_transform root_pose={0},child_pose={0};
+                assert(henka_scene_get_entity_local_transform(scene,test->rig_root,&root_pose)==HENKA_SUCCESS &&
+                    henka_scene_get_entity_local_transform(scene,test->rig_child,&child_pose)==HENKA_SUCCESS &&
+                    !memcmp(&root_pose,&test->original_rig,sizeof(root_pose)) &&
+                    !memcmp(&child_pose,&test->original_child,sizeof(child_pose)));
+                if(test->lights)
+                {
+                    assert(henka_scene_get_light_count(scene)==5U);
+                    for(uint32_t i=0U;i<5U;++i)
+                    {
+                        henka_scene_light_desc seen={0};
+                        assert(henka_scene_get_light(scene,i,&seen)==HENKA_SUCCESS &&
+                            travel_fixture_light_equal(seen,test->original_lights[i]));
+                    }
+                }
+            }
+        }
+        assert(player->route_release_input && !player->travel_player && !player->travel_path && !player->travel_rig);
+        test->phase=3U;return;
+    }
+    if(test->phase==3U)
+    {
+        /* The destination (or restored source on failures) has now rendered
+         * through the actual engine. Held F/W must not cause reactivation. */
+        travel_test_assert_rendered(engine);
+        sandbox3d_project_player_frame(engine,elapsed,player);
+        assert(player->result==HENKA_SUCCESS && !player->travel_route && !player->dialogue.active);
+        assert(!strcmp(player->route_scene->path,test->mode==0U?"home.hscene":"main.hscene"));
+        assert(henka_input_automation_apply_event(&engine->input,"key F up"));
+        assert(henka_input_automation_apply_event(&engine->input,"key W up"));
+        if(test->mode==4U)assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE up"));
+        test->phase=4U;return;
+    }
+    assert(test->phase==4U);
+    assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE down"));
+    sandbox3d_project_player_frame(engine,elapsed,player);
+    assert(player->result==HENKA_SUCCESS && player->progress_exit_requested && player->submitted);
+    test->finished=true;
+}
+
+static void test_travel_case(unsigned mode,bool rig,bool lights)
+{
+    char root[256],path[512];
+    (void)snprintf(root,sizeof(root),"native-travel-%llu-%u-%u",(unsigned long long)time(NULL),mode,lights?2U:rig?1U:0U);
+    /* Short expressly test-only authored key times; production fixture
+     * exports and actual monotonic execution remain unchanged. */
+    write_travel_project_duration(root,mode==4U?0U:mode,"0.05","0.1");
+    if(rig)write_visual_rig_fixture(root,lights);
+    static const char* authored[]={"henka.project","main.hscene","home.hscene","switch.lua","logic.lua","return.lua","automatic.hdlg"};
+    unsigned char before[sizeof(authored)/sizeof(authored[0])][8192];
+    size_t sizes[sizeof(authored)/sizeof(authored[0])];
+    for(size_t i=0U;i<sizeof(authored)/sizeof(authored[0]);++i)
+    {
+        (void)snprintf(path,sizeof(path),"%s/%s",root,authored[i]);
+        sizes[i]=read_exact(path,before[i],sizeof(before[i]));
+    }
+    const size_t baseline=henka_memory_get_allocation_count();
+    travel_test_run test={0};test.mode=mode;test.rig=rig;test.lights=lights;
+    sandbox3d_project_player* player=&test.player;
+    henka_engine_config config={0};
+    config.application_name="Native rendered route travel fixture";config.asset_base_path=".";
+    config.window_width=320;config.window_height=240;config.window_start_hidden=true;
+    config.on_update=travel_test_update;config.user_data=&test;
+    henka_engine* engine=NULL;
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&player->edit,&player->coordinator)==HENKA_SUCCESS);
+    henka_settings* manifest=NULL;sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_game_authoring_read_runtime_manifest(player->coordinator,&manifest)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,manifest,"main.hscene",&routes)==HENKA_SUCCESS);
+    henka_settings_destroy(manifest);
+    player->routes=routes;player->route_scene=&routes->scenes[routes->startup];player->route_project_root=root;
+    assert(henka_script_progress_create(routes->scene_count,&player->snapshots)==HENKA_SUCCESS);
+    assert(henka_script_progress_enable_project_state(player->snapshots)==HENKA_SUCCESS);
+    assert(henka_script_state_store_create(&player->project_state)==HENKA_SUCCESS);
+    assert(sandbox3d_project_residence_prepare(player->route_scene,player->project_state)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_runtime_scope(player->coordinator,player->route_scene->scope)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_project_state(player->coordinator,player->project_state,
+        player->route_scene->project_grants,player->route_scene->project_grant_count)==HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(player->snapshots,player->project_state)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_validate_routes(routes,player->route_scene,player->coordinator,player->edit)==HENKA_SUCCESS);
+    if(rig)
+    {
+        henka_entity rejected=HENKA_INVALID_ENTITY;
+        assert(sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,1U,false,&rejected)!=HENKA_SUCCESS &&
+            rejected==HENKA_INVALID_ENTITY); /* actual controller */
+        assert(sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,2U,false,&rejected)!=HENKA_SUCCESS &&
+            rejected==HENKA_INVALID_ENTITY); /* actual static collider */
+        assert(sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,3U,false,&rejected)!=HENKA_SUCCESS &&
+            rejected==HENKA_INVALID_ENTITY); /* actual authored behavior */
+    }
+    assert(sandbox3d_project_player_setup_dialogue(engine,player)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(player->coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_set_spawn_camera(engine,player->coordinator,1U)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stage_progress_snapshot(player->coordinator,player->snapshots,"main.hscene")==HENKA_SUCCESS);
+    assert(henka_script_progress_set_active_scene(player->snapshots,"main.hscene")==HENKA_SUCCESS);
+    assert(henka_engine_set_scene(engine,sandbox3d_game_authoring_get_play_scene(player->coordinator))==HENKA_SUCCESS);
+    assert(henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)==HENKA_SUCCESS);
+    engine->input.automation_input_owned=true;
+    uint64_t start=0U;
+    assert(henka_time_monotonic_now_ns(&start)==HENKA_SUCCESS);
+    test.deadline_ns=start+UINT64_C(30000000000);
+    assert(sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL)==HENKA_SUCCESS);
+    assert(henka_engine_run(engine)==HENKA_SUCCESS && test.finished && player->result==HENKA_SUCCESS);
+    assert(!player->travel_player && !player->travel_route);
+    sandbox3d_project_player_release_dialogue(engine,player);
+    assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(player->coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_commit_progress_snapshot(player->coordinator,player->snapshots,player->route_scene->path)==HENKA_SUCCESS);
+    assert(henka_script_progress_replace_existing_project_state(player->snapshots,player->project_state)==HENKA_SUCCESS);
+    /* Explicit owned checkpoint, fresh decoded collection, no synthetic
+     * progress records. Failed candidates never register a destination. */
+    assert(henka_script_progress_save(player->snapshots,root,"travel","fixture",NULL)==HENKA_SUCCESS);
+    henka_script_progress* restored=NULL;bool present=false;
+    assert(henka_script_progress_create(routes->scene_count,&restored)==HENKA_SUCCESS);
+    assert(henka_script_progress_enable_project_state(restored)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(restored,root,"travel","fixture",NULL,&present)==HENKA_SUCCESS && present);
+    assert(!strcmp(henka_script_progress_get_active_scene(restored),mode==0U?"home.hscene":"main.hscene") &&
+        henka_script_progress_get_scene_count(restored)==(mode==0U?2U:1U));
+    henka_script_state_store* project=NULL,*source=NULL,*destination=NULL;
+    assert(henka_script_progress_clone_project_state(restored,&project,&present)==HENKA_SUCCESS && present);
+    uint64_t source_ns=0U,destination_ns=0U;
+    assert(henka_script_state_store_get_host_time_ns(project,(henka_script_state_identity){800U,801U},1U,&source_ns,&present)==HENKA_SUCCESS &&
+        present && source_ns>0U && (mode!=0U || source_ns==test.source_clock));
+    assert(henka_script_state_store_get_host_time_ns(project,(henka_script_state_identity){800U,801U},2U,&destination_ns,&present)==HENKA_SUCCESS &&
+        present==(mode==0U));
+    henka_script_state_value value={0};
+    assert(henka_script_state_store_get(project,(henka_script_state_identity){900U,901U},1U,&value,&present)==HENKA_SUCCESS &&
+        present==(mode!=1U && mode!=2U));
+    if(present)assert(value.type==HENKA_SCRIPT_STATE_VALUE_BOOL && value.as.boolean);
+    assert(henka_script_progress_clone_scene(restored,"main.hscene",&source,&present)==HENKA_SUCCESS && present);
+    assert(henka_script_state_store_get(source,(henka_script_state_identity){3U,5U},mode==1U?1U:mode==2U?50U:60U,&value,&present)==HENKA_SUCCESS && present);
+    if(mode==1U || mode==2U)assert(value.type==HENKA_SCRIPT_STATE_VALUE_BOOL && value.as.boolean==(mode==1U));
+    else assert(value.type==HENKA_SCRIPT_STATE_VALUE_I32 && value.as.i32==1);
+    assert(henka_script_progress_clone_scene(restored,"home.hscene",&destination,&present)==HENKA_SUCCESS && present==(mode==0U));
+    if(present)assert(henka_script_state_store_get(destination,(henka_script_state_identity){3U,5U},61U,&value,&present)==HENKA_SUCCESS &&
+        present && value.type==HENKA_SCRIPT_STATE_VALUE_I32 && value.as.i32==1);
+    henka_script_state_store_destroy(project);henka_script_state_store_destroy(source);henka_script_state_store_destroy(destination);
+    henka_script_progress_destroy(restored);
+    sandbox3d_game_authoring_destroy(player->coordinator);sandbox3d_audio_runtime_destroy(player->audio);henka_scene_destroy(player->edit);
+    henka_script_state_store_destroy(player->project_state);henka_script_progress_destroy(player->snapshots);sandbox3d_project_routes_destroy(routes);
+    henka_engine_destroy(engine);
+    assert(henka_memory_get_allocation_count()==baseline);
+    unsigned char after[sizeof(before[0])];
+    for(size_t i=0U;i<sizeof(authored)/sizeof(authored[0]);++i)
+    {
+        (void)snprintf(path,sizeof(path),"%s/%s",root,authored[i]);
+        assert(read_exact(path,after,sizeof(after))==sizes[i] && memcmp(before[i],after,sizes[i])==0);
+        assert(remove(path)==0);
+    }
+    (void)snprintf(path,sizeof(path),"%s/saves/travel.save",root);assert(remove(path)==0);
+    (void)snprintf(path,sizeof(path),"%s/saves",root);
+#ifdef _WIN32
+    assert(_rmdir(path)==0 && _rmdir(root)==0);
+#else
+    assert(rmdir(path)==0 && rmdir(root)==0);
+#endif
+    printf("Rendered route mode %u PASS; source ns=%llu destination ns=%llu\n",mode,
+        (unsigned long long)source_ns,(unsigned long long)destination_ns);
+}
+
 int main(int argc,char** argv)
 {
     /* Also exercise the native hidden player check on an owner-supplied
@@ -1005,6 +1469,20 @@ int main(int argc,char** argv)
     {write_timed_routed_project(argv[2],false);return 0;}
     if(argc==3 && !strcmp(argv[1],"--retain-timed-broken-route"))
     {write_timed_routed_project(argv[2],true);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-travel-project"))
+    {write_travel_project(argv[2],0U);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-travel-denied"))
+    {write_travel_project(argv[2],1U);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-travel-revoked"))
+    {write_travel_project(argv[2],2U);return 0;}
+    if(argc==3 && !strcmp(argv[1],"--retain-travel-broken"))
+    {write_travel_project(argv[2],3U);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--test-route-travel"))
+    {for(unsigned mode=0U;mode<5U;++mode)test_travel_case(mode,false,false);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--test-route-visual-rig"))
+    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,false);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--test-route-rig-lights"))
+    {for(unsigned mode=0U;mode<5U;++mode)if(mode!=1U)test_travel_case(mode,true,true);return 0;}
     assert(argc==1);
     test_progress_lock_and_paths();
     test_residence_clock();

@@ -161,7 +161,7 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v31, applying versioned defaults for fields absent from HSCN v1-v30 files. Saves use HSCN v31 only with explicit parent-use proxy identities, v30 when authored precipitation is nonzero without proxies, v29 for an extended local-light collection without precipitation or proxies, otherwise retain v28.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v33, applying versioned defaults for fields absent from HSCN v1-v32 files. Saves use HSCN v33 with authored hinged-door configuration, otherwise v32 only with explicit authored oriented-box configuration (including disabled colliders), otherwise v31 with parent-use proxy identities, v30 with nonzero authored precipitation, v29 with an extended local-light collection, or v28.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
@@ -306,7 +306,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v31 persists explicit decorative interaction proxy parent identities alongside v30 authored initial rain, snow, wind, periodic offsets and storm phase, the v29 sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box colliders alongside v31 decorative interaction proxy parent identities, v30 authored initial rain, snow, wind, periodic offsets and storm phase, the v29 sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -1091,7 +1091,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v30 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31/v32/v33 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v33 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 

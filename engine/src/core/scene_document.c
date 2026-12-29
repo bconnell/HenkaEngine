@@ -48,6 +48,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D UINT32_C(4194304)
 #define HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA UINT32_C(8388608)
 #define HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY UINT32_C(16777216)
+#define HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR UINT32_C(33554432)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_BYTES 88U
 #define HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES 44U
 #define HENKA_SCENE_DOCUMENT_PLAYER2D_FIXED_BYTES 56U
@@ -82,7 +83,7 @@
     HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D | \
     HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D | HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D | HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D | \
     HENKA_SCENE_DOCUMENT_FLAG_LIGHT2D | HENKA_SCENE_DOCUMENT_FLAG_PARTICLE2D | HENKA_SCENE_DOCUMENT_FLAG_PASSIVE_ANIMATION2D | \
-    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D | HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA | HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY)
+    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D | HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA | HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY | HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -142,9 +143,17 @@ static bool henka_scene_document_has_precipitation(const henka_scene_document_st
 
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    bool has_proxy=false,has_oriented=false;
     for(size_t i=0U;i<storage->object_count;++i)
+    {
+        if(storage->objects[i].hinged_door.enabled) return HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION;
+        if(storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+            has_oriented=true;
         if(storage->objects[i].interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
-            return HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION;
+            has_proxy=true;
+    }
+    if(has_oriented) return HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION;
+    if(has_proxy) return HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION;
     if(henka_scene_document_has_precipitation(storage)) return HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION;
     return storage->extended_lights.count?HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION:
         HENKA_SCENE_DOCUMENT_INLINE_LIGHT_FORMAT_VERSION;
@@ -940,11 +949,26 @@ static henka_result henka_scene_document_validate_object(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
+    const henka_scene_document_hinged_door* door=&object->hinged_door;
+    const double angle=hypot(hypot(door->rotation_local.x,door->rotation_local.y),door->rotation_local.z);
+    if (!henka_scene_document_finite_vec3(door->hinge_local) ||
+        !henka_scene_document_finite_vec3(door->rotation_local) ||
+        (door->enabled ? (!interaction->enabled || object->parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID ||
+            !object->physics.enabled || object->physics.is_trigger ||
+            object->physics.body_type!=HENKA_PHYSICS_BODY_KINEMATIC ||
+            object->physics.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+            object->physics.collider_offset.x!=0 || object->physics.collider_offset.y!=0 ||
+            object->physics.collider_offset.z!=0 || !door->duration_ticks || angle<=0 ||
+            angle>6.28318530717958647692) :
+            (door->duration_ticks || angle!=0 || door->hinge_local.x!=0 ||
+                door->hinge_local.y!=0 || door->hinge_local.z!=0))) return HENKA_ERROR_INVALID_ARGUMENT;
+
     physics = &object->physics;
     if (physics->body_type < HENKA_PHYSICS_BODY_STATIC ||
         physics->body_type > HENKA_PHYSICS_BODY_KINEMATIC ||
         physics->shape < HENKA_PHYSICS_SHAPE_SPHERE ||
-        physics->shape > HENKA_PHYSICS_SHAPE_CAPSULE ||
+        (physics->shape > HENKA_PHYSICS_SHAPE_CAPSULE &&
+            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX) ||
         !henka_scene_document_finite_vec3(physics->collider_offset) ||
         !henka_scene_document_finite_vec3(physics->box_half_extents) ||
         !isfinite(physics->sphere_radius) ||
@@ -963,12 +987,14 @@ static henka_result henka_scene_document_validate_object(
     {
         if (physics->shape != HENKA_PHYSICS_SHAPE_SPHERE &&
             physics->shape != HENKA_PHYSICS_SHAPE_BOX &&
-            physics->shape != HENKA_PHYSICS_SHAPE_CAPSULE)
+            physics->shape != HENKA_PHYSICS_SHAPE_CAPSULE &&
+            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
         if ((physics->shape == HENKA_PHYSICS_SHAPE_SPHERE && physics->sphere_radius <= 0.0f) ||
-            (physics->shape == HENKA_PHYSICS_SHAPE_BOX &&
+            ((physics->shape == HENKA_PHYSICS_SHAPE_BOX ||
+                physics->shape == HENKA_PHYSICS_SHAPE_ORIENTED_BOX) &&
                 (physics->box_half_extents.x <= 0.0f ||
                     physics->box_half_extents.y <= 0.0f ||
                     physics->box_half_extents.z <= 0.0f)) ||
@@ -985,6 +1011,20 @@ static henka_result henka_scene_document_validate_object(
             physics->layer == 0U || physics->mask == 0U)
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (physics->shape == HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+        {
+            henka_physics_collider_desc collider =
+                henka_physics_collider_oriented_box(physics->box_half_extents);
+            collider.offset = physics->collider_offset;
+            collider.layer = physics->layer;
+            collider.mask = physics->mask;
+            collider.is_trigger = physics->is_trigger;
+            /* Use the runtime geometry authority, not a second set of
+             * authored limits. Reject invalid oriented geometry before
+             * publishing, including scaled/offset numeric overflow. */
+            if (henka_physics_collider_validate(collider, object->transform) != HENKA_SUCCESS)
+                return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
     character_controller = &object->character_controller;
@@ -2417,6 +2457,8 @@ static bool henka_scene_document_payload_size(
         }
         if (object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID &&
             !henka_scene_document_size_add(&size,sizeof(uint64_t))) return false;
+        if (object->hinged_door.enabled &&
+            !henka_scene_document_size_add(&size,7U*sizeof(uint32_t))) return false;
         if (object->sprite2d.enabled)
         {
             const size_t path_length = strlen(object->sprite2d.atlas_path);
@@ -2660,6 +2702,7 @@ static void henka_scene_document_encode_object(
     if (object->renderer.material_override) flags |= HENKA_SCENE_DOCUMENT_FLAG_MATERIAL_OVERRIDE;
     if (object->interaction.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_ENABLED;
     if (object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID) flags |= HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY;
+    if (object->hinged_door.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR;
     if (object->physics.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_PHYSICS_ENABLED;
     if (object->physics.is_trigger) flags |= HENKA_SCENE_DOCUMENT_FLAG_TRIGGER;
     if (object->audio.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_AUDIO_ENABLED;
@@ -2830,6 +2873,17 @@ static void henka_scene_document_encode_object(
     henka_scene_document_writer_string(writer, object->interaction.prompt);
     if(object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
         henka_scene_document_writer_u64(writer,object->interaction.proxy_parent_id);
+    if(object->hinged_door.enabled)
+    {
+        const henka_scene_document_hinged_door* door=&object->hinged_door;
+        henka_scene_document_writer_float(writer,door->hinge_local.x);
+        henka_scene_document_writer_float(writer,door->hinge_local.y);
+        henka_scene_document_writer_float(writer,door->hinge_local.z);
+        henka_scene_document_writer_float(writer,door->rotation_local.x);
+        henka_scene_document_writer_float(writer,door->rotation_local.y);
+        henka_scene_document_writer_float(writer,door->rotation_local.z);
+        henka_scene_document_writer_u32(writer,door->duration_ticks);
+    }
     henka_scene_document_writer_u32(writer, (uint32_t)object->physics.body_type);
     henka_scene_document_writer_u32(writer, (uint32_t)object->physics.shape);
     henka_scene_document_writer_float(writer, object->physics.collider_offset.x);
@@ -3529,6 +3583,8 @@ static bool henka_scene_document_decode_object(
             !henka_scene_document_reader_u64(reader, &object->parent_id)) ||
         !henka_scene_document_reader_u32(reader, &flags) ||
         (flags & ~HENKA_SCENE_DOCUMENT_KNOWN_FLAGS) != 0U ||
+        (format_version<HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION &&
+            (flags&HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR)!=0U) ||
         (format_version<HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
             (flags&HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY)!=0U) ||
         (format_version<HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
@@ -3738,11 +3794,25 @@ static bool henka_scene_document_decode_object(
         !henka_scene_document_reader_string(reader, object->interaction.prompt, sizeof(object->interaction.prompt)) ||
         ((flags&HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY)!=0U &&
             (!henka_scene_document_reader_u64(reader,&object->interaction.proxy_parent_id) ||
-             object->interaction.proxy_parent_id==HENKA_INVALID_SCENE_DOCUMENT_ID)) ||
-        !henka_scene_document_reader_u32(reader, &value)) return false;
+             object->interaction.proxy_parent_id==HENKA_INVALID_SCENE_DOCUMENT_ID))) return false;
+    if((flags&HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR)!=0U)
+    {
+        henka_scene_document_hinged_door* door=&object->hinged_door;
+        door->enabled=true;
+        if(!henka_scene_document_reader_float(reader,&door->hinge_local.x) ||
+           !henka_scene_document_reader_float(reader,&door->hinge_local.y) ||
+           !henka_scene_document_reader_float(reader,&door->hinge_local.z) ||
+           !henka_scene_document_reader_float(reader,&door->rotation_local.x) ||
+           !henka_scene_document_reader_float(reader,&door->rotation_local.y) ||
+           !henka_scene_document_reader_float(reader,&door->rotation_local.z) ||
+           !henka_scene_document_reader_u32(reader,&door->duration_ticks)) return false;
+    }
+    if (!henka_scene_document_reader_u32(reader, &value)) return false;
     object->physics.body_type = (henka_physics_body_type)value;
     if (!henka_scene_document_reader_u32(reader, &value)) return false;
     object->physics.shape = (henka_physics_shape_type)value;
+    if (object->physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
+        format_version<HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION) return false;
     if (!henka_scene_document_reader_float(reader, &object->physics.collider_offset.x) ||
         !henka_scene_document_reader_float(reader, &object->physics.collider_offset.y) ||
         !henka_scene_document_reader_float(reader, &object->physics.collider_offset.z) ||
@@ -4307,6 +4377,8 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_NATIVE_METADATA_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_EXTENDED_LIGHT_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4497,7 +4569,7 @@ henka_result henka_scene_document_load_file(
         }
     }
     if (reader.failed || reader.position != reader.size ||
-        (format_version==HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
+        (format_version>=HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
          henka_scene_document_writer_version(candidate)!=format_version) ||
         henka_scene_document_validate_storage(candidate) != HENKA_SUCCESS)
     {

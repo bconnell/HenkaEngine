@@ -199,6 +199,12 @@ henka_result henka_camera_path_player_get(const henka_camera_path_player* player
     return HENKA_SUCCESS;
 }
 
+henka_result henka_camera_path_player_validate_pose(const henka_camera_path_player* player)
+{
+    henka_camera camera={0};
+    return active_camera(player,&camera);
+}
+
 henka_result henka_camera_path_player_advance(henka_camera_path_player* player, double delta_seconds)
 {
     if (player == NULL || !isfinite(delta_seconds) || delta_seconds < 0)

@@ -56,7 +56,7 @@ numeric State key, and exactly one of:
 - `condition_i32=<canonical signed 32-bit integer>`
 - `condition_bool=true` or `condition_bool=false`
 
-The route checks the current committed **source scene-local** State value
+By default (or with explicit `condition_scope=scene`) the route checks the current committed **source scene-local** State value
 after the ordinary successful OnInteract. Missing/mistyped or unequal State
 denies the route; it is never interpreted as false/zero. An authored dialogue
 can set the value through its existing committed OnDialogue State consequence.
@@ -69,6 +69,131 @@ A return route can be separately declared with its own source scene, exit,
 condition and destination spawn. Every transition requires a new eligible
 explicit F press. The same numeric local object or behavior IDs in different
 scenes do not identify the same State.
+
+## Opt-in project-State conditions and camera travel
+
+An explicit `condition_scope=project` uses the same condition object,
+behavior, key and typed expected value, but resolves the key through the
+**source scene's** existing validated ProjectState grant. For example,
+when the route above uses source requester `4:6` and key `3`:
+
+```text
+project_state_enabled=true
+runtime_scene.shop.project_state.4.6.3=900:901:17:i32:r
+runtime_route.checkout.condition_scope=project
+runtime_route.checkout.travel.entry_seconds=0.5
+runtime_route.checkout.travel.key.0=0,0,1.6,0,0,0,0,ease
+runtime_route.checkout.travel.key.1=3,0,1.6,4,0,0,0,linear
+```
+
+The grant's exact declared type and requester are required. Missing State,
+including an absent expected false, denies arrival; wrong type or invalid
+grant fails closed. The once-claim key of an automatic event is not a
+route condition. The project grant does not authorize an arbitrary scene
+load, increment a receipt or create a duplicate local flag.
+
+Travel is optional and independent of condition scope. With no travel
+keys, arrival remains immediate after eligible F. With travel keys, the
+native camera path requires at least two distinct positions, strictly
+increasing times from zero and contiguous canonical zero-based ordinals.
+Each value is seconds, world x/y/z, yaw/pitch/roll in radians, and
+`linear` or `ease`. Optional positive `entry_seconds` blends continuously
+from the actual source camera pose to key zero; without it the start pose
+must already match exactly. No arbitrary key count is imposed beyond
+representation and allocation limits.
+
+During travel the source Play and source scene residence remain active;
+neutral input prevents ordinary movement, mouse look, interaction and
+automatic dialogue. A single transient path owner uses monotonic elapsed
+time (not the simulation's admitted tick count). Slow rendering may skip
+visual samples rather than lengthen authored wall-clock duration; the
+final camera pose is submitted and a successful rendered frame must return
+before arrival is considered. A later update rechecks the live condition
+before staging the destination. The source camera lease restores its
+original pose and releases before any candidate or source is destroyed.
+Escape during travel is cancellation, not exit/save, and the input
+release gate prevents a held interaction or movement from carrying across.
+A revoked condition or failed candidate retains the actual source after
+legitimate OnInteract and neutral simulation; a new F is required to retry.
+No implicit persistent progress checkpoint or destination publication occurs
+during travel. An unsupported clock, camera ownership conflict, render
+failure or invalid State is not a successful arrival.
+
+### Optional cinematic visual rig
+
+A travel route can explicitly attach a nonphysical authored root with native
+rendered child geometry to the moving seat camera:
+
+```text
+runtime_route.checkout.travel.rig.root=20
+runtime_route.checkout.travel.rig.offset=0.2,0.55,0.1
+runtime_route.checkout.travel.rig.heading.0=0
+runtime_route.checkout.travel.rig.heading.1=0.5
+```
+
+The seat offset is in the authored root's local coordinates, including its
+preserved scale and rotation. Heading is an independent world +Y rotation
+in radians, not the camera yaw convention. One heading is required for
+every existing path key, with the same time, easing and shortest-arc
+interpolation. The actual initial source camera must already be calibrated
+to the original rig seat (ordinary float representation tolerance only).
+Entry blending starts at that live root heading and pose. Without entry
+blending, key zero's heading must match the original orientation.
+The optical yaw/pitch/roll can therefore look around independently while
+the rig and all its native child geometry move along the authored path.
+
+The root and hierarchy must be canonical scene-owned 3D objects, with
+rendered child geometry. Physical colliders, controllers, authored
+behaviors and active native animation ownership are rejected anywhere in
+that subtree; use a separate authorized scene requester for scripted
+interaction or State. This feature is deliberately a visual cinematic
+representation, not a vehicle controller or a collision/route-clearance
+simulation. Physical path admission remains a separate requirement.
+
+A transient Play-only lease snapshots the original root and verifies the
+generation-checked child identities, parents, local transforms and child
+counts. Each accepted frame uses the same native path timing and
+authoritative scene transform setter. Camera and rig restore before
+candidate creation, on cancellation or revoked admission; external pose
+conflicts fail closed rather than clobber another owner. No source Scene
+Document, asset, or persistent actor transform is modified. A route with
+no rig declaration remains camera-only.
+
+### Existing spotlights attached to a cinematic rig
+
+Optionally reference existing authored, enabled spotlight slots (inline
+or sparse extended) using their exact numerical scene light identities:
+
+```text
+runtime_route.checkout.travel.rig.light.2=-0.55,0.04,-2.1,0,-0.015,-1
+runtime_route.checkout.travel.rig.light.3=0.55,0.04,-2.1,0,-0.015,-1
+```
+
+Each value is root-local position x/y/z followed by root-local direction
+x/y/z. Author the actual light positions and directions to match the
+rig's original pose; the runtime validates the calibration without
+snapping, and the complete authored descriptor must match the live Play
+slot. Direction is normalized when parsing and then rotated with the
+actor's world heading, not camera look. Position uses the actual root
+transform and scale. The route cannot create lights, enable a disabled
+light, change color, intensity, range or cones, or attach a missing slot
+or non-spotlight. Multiple slots share an allocation-free, pose-only
+compare-and-swap batch: all exact expected descriptors and canonical unit
+directions validate before any pose is published; only one render
+revision is advanced for a changed batch. Exact original descriptors
+restore on cancellation, revocation, or before destination staging.
+The original Scene Document and all unrelated scene lights stay unchanged.
+
+The existing scene light index can be reused after removal and does not
+carry an independent generation. During standalone travel the exclusive
+runtime owns these slots and there is no scripted light creation/removal
+authority. A missing or changed descriptor fails closed. An externally
+removed and re-added *bit-identical* descriptor in the same slot is not
+distinguishable under existing index semantics; no broader generation
+claim is made. A future concurrent light-topology owner must provide an
+appropriate lease or generation before sharing these slots. These attached
+spotlights are authored visual illumination, not vehicle dynamics, physical
+collision, photometric certification or an automatic headlamp design.
 
 ## Transition transaction
 
@@ -112,7 +237,7 @@ does not write authored project data. To opt into per-user progress:
 HenkaSandbox3D --play-project <project-directory> --progress my-game chapter
 ```
 
-Explicit Escape outside dialogue after a successful frame saves the active
+Explicit Escape outside dialogue and camera travel after a successful frame saves the active
 scene and independent visited-scene typed State in one atomic HCP2 slot.
 Transitions never automatically write the slot. On restart the active
 canonical scene is loaded before OnStart, with its own State, and every

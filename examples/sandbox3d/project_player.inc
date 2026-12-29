@@ -39,6 +39,12 @@ typedef struct sandbox3d_project_player
     sandbox3d_project_hud_runtime state_hud;
     sandbox3d_project_dialogue_summary_runtime summary;
     sandbox3d_project_residence_clock residence;
+    const sandbox3d_runtime_route* travel_route;
+    henka_camera_path* travel_path;
+    henka_camera_path_player* travel_player;
+    sandbox3d_route_visual_rig* travel_rig;
+    uint64_t travel_sample;
+    bool travel_final_submitted;
 } sandbox3d_project_player;
 
 static henka_result sandbox3d_project_player_sync_dialogue_font(
@@ -368,7 +374,7 @@ static void sandbox3d_project_player_hint(henka_engine* engine,sandbox3d_project
 
 static henka_result sandbox3d_project_player_validate_routes(
     const sandbox3d_project_routes* routes,const sandbox3d_runtime_scene* scene,
-    const sandbox3d_game_authoring* coordinator)
+    const sandbox3d_game_authoring* coordinator,const henka_scene* authored_scene)
 {
     if (!routes || !scene || !coordinator || !sandbox3d_game_authoring_has_authored_camera(coordinator))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -390,6 +396,14 @@ static henka_result sandbox3d_project_player_validate_routes(
                         condition_valid=true;
         }
         if (!exit_valid || !condition_valid) return HENKA_ERROR_INVALID_ARGUMENT;
+        if(route->travel.rig_root)
+        {
+            henka_entity root=HENKA_INVALID_ENTITY;
+            henka_result result=sandbox3d_game_authoring_resolve_visual_rig(coordinator,route->travel.rig_root,false,&root);
+            if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_validate_light_sources(
+                &route->travel,authored_scene,authored_scene);
+            if(result!=HENKA_SUCCESS)return result;
+        }
     }
     return HENKA_SUCCESS;
 }
@@ -438,24 +452,37 @@ static henka_result sandbox3d_project_player_set_spawn_camera(
     return result;
 }
 
-/* Only this explicit F edge requests a route. Before the destructive
- * retirement boundary, destination errors leave the source coordinator,
- * live Play scene, camera, dialogue and State intact (after legitimate
- * OnInteract). A failed retirement is terminal, never a fake VM rollback. */
+static henka_result sandbox3d_project_player_route_allowed(
+    const sandbox3d_project_player* player,const sandbox3d_runtime_route* route,bool* allowed)
+{
+    *allowed=false;
+    if(route->travel.project_condition)
+        return sandbox3d_route_travel_project_condition(&route->travel,player->routes->project_state_enabled,
+            player->route_scene->project_grants,player->route_scene->project_grant_count,player->project_state,
+            route->condition_identity,route->condition_key,route->condition_value,allowed);
+    henka_script_state_value actual={0};
+    bool present=false;
+    const henka_result result=sandbox3d_game_authoring_read_live_state(player->coordinator,
+        route->condition_identity,route->condition_key,&actual,&present);
+    if(result==HENKA_SUCCESS && present && actual.type==route->condition_value.type)
+        *allowed=actual.type==HENKA_SCRIPT_STATE_VALUE_BOOL?actual.as.boolean==route->condition_value.as.boolean:
+            actual.as.i32==route->condition_value.as.i32;
+    return result;
+}
+
+/* Only an explicit F edge requests a route. Before destructive retirement,
+ * destination errors leave source Play and State intact (after legitimate
+ * OnInteract and neutral travel simulation). */
 static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     sandbox3d_project_player* player,const sandbox3d_runtime_route* route,bool* changed)
 {
     *changed=false;
     const sandbox3d_runtime_scene* source=player->route_scene;
     const sandbox3d_runtime_scene* destination=&player->routes->scenes[route->destination];
-    henka_script_state_value actual={0};
-    bool present=false;
-    henka_result result=sandbox3d_game_authoring_read_live_state(player->coordinator,
-        route->condition_identity,route->condition_key,&actual,&present);
-    if (result!=HENKA_SUCCESS) return result;
-    if (!present || actual.type!=route->condition_value.type ||
-        (actual.type==HENKA_SCRIPT_STATE_VALUE_BOOL && actual.as.boolean!=route->condition_value.as.boolean) ||
-        (actual.type==HENKA_SCRIPT_STATE_VALUE_I32 && actual.as.i32!=route->condition_value.as.i32))
+    bool allowed=false,present=false;
+    henka_result result=sandbox3d_project_player_route_allowed(player,route,&allowed);
+    if(result!=HENKA_SUCCESS)return result;
+    if(!allowed)
     {
         sandbox3d_project_player_route_log("condition denied",source,destination,HENKA_SUCCESS);
         return HENKA_SUCCESS;
@@ -472,9 +499,12 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         if (result==HENKA_SUCCESS)
             result=sandbox3d_game_authoring_configure_project_state(candidate.coordinator,candidate.project_state,
                 destination->project_grants,destination->project_grant_count);
+        if(result==HENKA_SUCCESS&&destination->door_state_count)
+            result=sandbox3d_game_authoring_configure_door_states(candidate.coordinator,
+                destination->door_states,destination->door_state_count);
     }
     if (result==HENKA_SUCCESS)
-        result=sandbox3d_project_player_validate_routes(player->routes,destination,candidate.coordinator);
+        result=sandbox3d_project_player_validate_routes(player->routes,destination,candidate.coordinator,candidate.edit);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_restore_progress_snapshot(candidate.coordinator,player->snapshots,
             destination->path,&present);
@@ -491,6 +521,21 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         result=sandbox3d_game_authoring_start_play(candidate.coordinator);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_project_player_set_spawn_camera(engine,candidate.coordinator,route->spawn_id);
+    /* Re-admit against live source and staged ProjectState using only the
+     * source requester grant. Lifecycle writes to ProjectState are forbidden;
+     * independently verify candidate startup cannot publish revoked admission.
+     * No destination snapshot is registered before the recheck. */
+    if(result==HENKA_SUCCESS)result=sandbox3d_project_player_route_allowed(player,route,&allowed);
+    if(result==HENKA_SUCCESS && allowed && route->travel.project_condition)
+        result=sandbox3d_route_travel_project_condition(&route->travel,player->routes->project_state_enabled,
+            source->project_grants,source->project_grant_count,candidate.project_state,route->condition_identity,
+            route->condition_key,route->condition_value,&allowed);
+    if(result==HENKA_SUCCESS && !allowed)
+    {
+        sandbox3d_project_player_destroy_route_candidate(&candidate);
+        sandbox3d_project_player_route_log("candidate condition denied; source retained",source,destination,HENKA_SUCCESS);
+        return HENKA_SUCCESS;
+    }
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_stage_progress_snapshot(candidate.coordinator,player->snapshots,destination->path);
     if (result!=HENKA_SUCCESS)
@@ -573,6 +618,214 @@ static bool sandbox3d_project_player_route_input_held(henka_engine* engine)
         henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT);
 }
 
+static void sandbox3d_project_player_pump_audio(sandbox3d_project_player* player,
+    const henka_camera* camera,double elapsed)
+{
+    if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
+    {
+        henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, camera);
+        if (audio == HENKA_SUCCESS)
+            audio = sandbox3d_audio_runtime_pump(player->audio, elapsed);
+        /* The optional physical output has a bounded producer queue and
+         * device recovery. Expected backpressure or device loss may not
+         * terminate or roll back the already advanced Play simulation. */
+        if (audio == HENKA_ERROR_LIMIT || audio == HENKA_ERROR_PLATFORM)
+        {
+            if (!player->audio_error_reported)
+                fprintf(stderr, "Project audio output temporarily unavailable (%s); playback remains bounded and will retry.\n",
+                    henka_result_to_string(audio));
+            player->audio_error_reported = true;
+        }
+        else
+        {
+            player->audio_error_reported = false;
+            /* Unexpected audio contract errors still fail the player. */
+            player->result = audio;
+        }
+    }
+}
+
+/* Restore the source pose before any candidate creation or scene destruction.
+ * An externally changed camera is never clobbered; abandon only that lease
+ * and propagate the failure. */
+static henka_result sandbox3d_project_player_release_travel(sandbox3d_project_player* player)
+{
+    henka_result result=sandbox3d_route_visual_rig_validate(player->travel_rig);
+    if(player->travel_rig && result==HENKA_SUCCESS && player->travel_player)
+    {
+        result=henka_camera_path_player_validate_pose(player->travel_player);
+        if(result==HENKA_SUCCESS && !henka_scene_has_render_revision_capacity(
+            sandbox3d_game_authoring_get_play_scene(player->coordinator),
+            player->travel_route && player->travel_route->travel.rig_light_count?4U:2U))result=HENKA_ERROR_LIMIT;
+    }
+    if(player->travel_player)
+    {
+        /* Combined rig/camera restore only after both owners validate.
+         * Conflicting external ownership is terminal and never clobbered. */
+        if(result==HENKA_SUCCESS)result=henka_camera_path_player_cancel(player->travel_player);
+        if(result!=HENKA_SUCCESS)(void)henka_camera_path_player_abandon(player->travel_player);
+        const henka_result destroyed=henka_camera_path_player_destroy(player->travel_player);
+        if(result==HENKA_SUCCESS)result=destroyed;
+    }
+    if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_restore(player->travel_rig);
+    sandbox3d_route_visual_rig_destroy(player->travel_rig);player->travel_rig=NULL;
+    henka_camera_path_destroy(player->travel_path);
+    player->travel_player=NULL;player->travel_path=NULL;player->travel_route=NULL;
+    player->travel_sample=0U;player->travel_final_submitted=false;
+    return result;
+}
+
+static henka_result sandbox3d_project_player_begin_travel(henka_engine* engine,
+    sandbox3d_project_player* player,henka_scene* scene,const sandbox3d_runtime_route* route,bool* started)
+{
+    *started=false;
+    bool allowed=false;
+    henka_result result=sandbox3d_project_player_route_allowed(player,route,&allowed);
+    const sandbox3d_runtime_scene* destination=&player->routes->scenes[route->destination];
+    if(result!=HENKA_SUCCESS)return result;
+    if(!allowed)
+    {
+        sandbox3d_project_player_route_log("condition denied",player->route_scene,destination,HENKA_SUCCESS);
+        return HENKA_SUCCESS;
+    }
+    henka_camera camera={0};
+    result=henka_scene_get_camera(scene,&camera);
+    if(result==HENKA_SUCCESS)result=sandbox3d_route_travel_compile_entry(&route->travel,&camera,&player->travel_path);
+    if(result==HENKA_SUCCESS && !player->travel_path)result=HENKA_ERROR_INVALID_STATE;
+    if(result==HENKA_SUCCESS && route->travel.rig_root)
+    {
+        henka_entity root=HENKA_INVALID_ENTITY;
+        result=sandbox3d_game_authoring_resolve_visual_rig(player->coordinator,route->travel.rig_root,true,&root);
+        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_validate_light_sources(&route->travel,player->edit,scene);
+        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_begin(&route->travel,scene,root,&camera,&player->travel_rig);
+    }
+    if(result==HENKA_SUCCESS && player->travel_rig && !henka_scene_has_render_revision_capacity(scene,route->travel.rig_light_count?7U:4U))
+        result=HENKA_ERROR_LIMIT;
+    if(result==HENKA_SUCCESS)result=henka_time_monotonic_now_ns(&player->travel_sample);
+    if(result==HENKA_SUCCESS)result=henka_camera_path_player_begin(player->travel_path,scene,&player->travel_player);
+    if(result!=HENKA_SUCCESS)
+    {
+        const henka_result released=sandbox3d_project_player_release_travel(player);
+        sandbox3d_project_player_route_log("travel rejected; source retained",player->route_scene,destination,result);
+        return released;
+    }
+    player->travel_route=route;
+    result=sandbox3d_game_authoring_set_play_input_context(player->coordinator,NULL,NULL,camera.position);
+    if(result!=HENKA_SUCCESS){(void)sandbox3d_project_player_release_travel(player);return result;}
+    sandbox3d_project_player_hint(engine,player,scene,&camera,player->route_scene->player_id,0,0,false,false);
+    sandbox3d_project_player_route_log("travel started",player->route_scene,destination,HENKA_SUCCESS);
+    if(sandbox3d_automation_input_is_owned())
+    {
+        printf("HENKA_AUTOMATION_DIAGNOSTIC project_route_travel_start camera=%.9g,%.9g,%.9g.\n",
+            (double)camera.position.x,(double)camera.position.y,(double)camera.position.z);
+        fflush(stdout);
+    }
+    *started=true;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
+    sandbox3d_project_player* player,henka_scene* scene,double elapsed)
+{
+    const sandbox3d_runtime_route* route=player->travel_route;
+    const sandbox3d_runtime_scene* source=player->route_scene;
+    const sandbox3d_runtime_scene* destination=&player->routes->scenes[route->destination];
+    const bool cancel=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+    if(cancel)henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+    henka_camera camera={0};
+    int width=0,height=0;
+    henka_result result=henka_scene_get_camera(scene,&camera);
+    if(result==HENKA_SUCCESS)result=henka_engine_get_framebuffer_size(engine,&width,&height);
+    if(result==HENKA_SUCCESS)result=sandbox3d_game_authoring_set_play_input_context(player->coordinator,NULL,NULL,camera.position);
+    if(result==HENKA_SUCCESS)result=sandbox3d_game_authoring_advance_play(player->coordinator,elapsed);
+    if(result==HENKA_SUCCESS && source->clock_key)
+        result=sandbox3d_project_residence_now(&player->residence,source,player->project_state,NULL);
+    if(result!=HENKA_SUCCESS)return result;
+    if(cancel)
+    {
+        player->route_release_input=true;
+        result=sandbox3d_project_player_release_travel(player);
+        sandbox3d_project_player_route_log("travel cancelled; source retained",source,destination,result);
+        if(result==HENKA_SUCCESS)result=henka_scene_get_camera(scene,&camera);
+        if(result==HENKA_SUCCESS)sandbox3d_project_player_pump_audio(player,&camera,elapsed);
+        return result==HENKA_SUCCESS?player->result:result;
+    }
+    uint64_t now=0U;
+    result=henka_time_monotonic_now_ns(&now);
+    if(result!=HENKA_SUCCESS || now<player->travel_sample)
+        return result==HENKA_SUCCESS?HENKA_ERROR_INVALID_STATE:result;
+    const double seconds=(double)(now-player->travel_sample)/1e9;
+    player->travel_sample=now;
+    henka_camera_path_player_state state=HENKA_CAMERA_PATH_PLAYING;
+    double path_elapsed=0.0,duration=0.0;
+    result=sandbox3d_route_visual_rig_validate(player->travel_rig);
+    if(result==HENKA_SUCCESS && player->travel_rig)
+        result=henka_camera_path_player_validate_pose(player->travel_player);
+    if(result==HENKA_SUCCESS && player->travel_rig && !henka_scene_has_render_revision_capacity(scene,route->travel.rig_light_count?7U:4U))
+        result=HENKA_ERROR_LIMIT;
+    if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
+    if(result==HENKA_SUCCESS && state==HENKA_CAMERA_PATH_PLAYING)
+        result=henka_camera_path_player_advance(player->travel_player,seconds);
+    if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
+    if(result==HENKA_SUCCESS)result=henka_scene_get_camera(scene,&camera);
+    if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
+    if(result!=HENKA_SUCCESS)return result;
+    if(width>0 && height>0)
+    {
+        /* The lease owns pose only; the ordinary responsive lens remains
+         * authoritative. A changed aspect ratio does not invalidate pose. */
+        henka_camera_set_aspect_ratio(&camera,(float)width/(float)height);
+        result=henka_scene_set_camera(scene,&camera);
+        if(result!=HENKA_SUCCESS)return result;
+        if(state==HENKA_CAMERA_PATH_COMPLETED)
+        {
+            if(player->travel_final_submitted)
+            {
+                /* The engine invokes this update only after the previous
+                 * frame returned successfully from actual rendering. */
+                henka_engine_diagnostics diagnostics={0};
+                result=henka_engine_get_diagnostics(engine,&diagnostics);
+                if(result==HENKA_SUCCESS && (diagnostics.viewport_shading_mode!=HENKA_VIEWPORT_SHADING_RENDERED ||
+                    diagnostics.rendered_scene_draw_calls==0U || diagnostics.rendered_scene_budget_dropped_entities!=0U))result=HENKA_ERROR_INVALID_STATE;
+                if(result!=HENKA_SUCCESS)return result;
+                if(sandbox3d_automation_input_is_owned())
+                {
+                    printf("HENKA_AUTOMATION_DIAGNOSTIC project_route_travel_final scene=%s elapsed=%.9g duration=%.9g draw_calls=%llu dropped=%llu camera=%.9g,%.9g,%.9g.\n",
+                        source->path,path_elapsed,duration,(unsigned long long)diagnostics.rendered_scene_draw_calls,
+                        (unsigned long long)diagnostics.rendered_scene_budget_dropped_entities,
+                        (double)camera.position.x,(double)camera.position.y,(double)camera.position.z);
+                    fflush(stdout);
+                }
+                /* Re-read the live source condition after the final frame
+                 * and neutral source update; no stale admission token. */
+                bool allowed=false;
+                result=sandbox3d_project_player_route_allowed(player,route,&allowed);
+                const henka_result released=sandbox3d_project_player_release_travel(player);
+                player->route_release_input=true;
+                if(result==HENKA_SUCCESS)result=released;
+                if(result!=HENKA_SUCCESS)return result;
+                if(!allowed)
+                    sandbox3d_project_player_route_log("travel condition revoked; source retained",source,destination,HENKA_SUCCESS);
+                else
+                {
+                    bool changed=false;
+                    result=sandbox3d_project_player_transition(engine,player,route,&changed);
+                    if(changed || result!=HENKA_SUCCESS)return result;
+                }
+                /* Source retained: keep its audio listener and queue active
+                 * for this already-admitted simulation frame. */
+                result=henka_scene_get_camera(scene,&camera);
+                if(result==HENKA_SUCCESS)sandbox3d_project_player_pump_audio(player,&camera,elapsed);
+                return result==HENKA_SUCCESS?player->result:result;
+            }
+            player->travel_final_submitted=true;
+        }
+    }
+    else player->travel_final_submitted=false;
+    sandbox3d_project_player_pump_audio(player,&camera,elapsed);
+    return player->result;
+}
+
 static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed, void* data)
 {
     sandbox3d_project_player* player = data;
@@ -604,6 +857,12 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             }
         }
         player->route_render_pending=false;
+    }
+    if (player->travel_route)
+    {
+        player->result=sandbox3d_project_player_travel_frame(engine,player,scene,elapsed);
+        if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+        return;
     }
     if (player->route_release_input && !sandbox3d_project_player_route_input_held(engine))
         player->route_release_input=false;
@@ -710,6 +969,27 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             {
                 bool changed=false;
                 if (player_id!=player->route_scene->player_id) player->result=HENKA_ERROR_INVALID_STATE;
+                else if(route->travel.key_count)
+                {
+                    player->result=sandbox3d_project_player_begin_travel(engine,player,scene,route,&changed);
+                    if(changed)
+                    {
+                        /* Account the preceding frame's simulation debt
+                         * without applying its input or advancing the newly
+                         * acquired path before the initial pose is rendered. */
+                        player->result=sandbox3d_game_authoring_advance_play(player->coordinator,elapsed);
+                        if(player->result==HENKA_SUCCESS && player->travel_rig)
+                            player->result=sandbox3d_route_visual_rig_validate(player->travel_rig);
+                        if(player->result==HENKA_SUCCESS && player->travel_rig)
+                            player->result=henka_camera_path_player_validate_pose(player->travel_player);
+                        if(player->result==HENKA_SUCCESS && player->route_scene->clock_key)
+                            player->result=sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL);
+                        if(player->result==HENKA_SUCCESS)sandbox3d_project_player_pump_audio(player,&camera,elapsed);
+                        if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+                        else player->submitted=true;
+                        return;
+                    }
+                }
                 else player->result=sandbox3d_project_player_transition(engine,player,route,&changed);
                 if (changed) return;
                 if (player->result!=HENKA_SUCCESS)
@@ -779,28 +1059,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             }
         }
     }
-    if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
-    {
-        henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, &camera);
-        if (audio == HENKA_SUCCESS)
-            audio = sandbox3d_audio_runtime_pump(player->audio, elapsed);
-        /* The optional physical output has a bounded producer queue and
-         * device recovery. Expected backpressure or device loss may not
-         * terminate or roll back the already advanced Play simulation. */
-        if (audio == HENKA_ERROR_LIMIT || audio == HENKA_ERROR_PLATFORM)
-        {
-            if (!player->audio_error_reported)
-                fprintf(stderr, "Project audio output temporarily unavailable (%s); playback remains bounded and will retry.\n",
-                    henka_result_to_string(audio));
-            player->audio_error_reported = true;
-        }
-        else
-        {
-            player->audio_error_reported = false;
-            /* Unexpected audio contract errors still fail the player. */
-            player->result = audio;
-        }
-    }
+    sandbox3d_project_player_pump_audio(player,&camera,elapsed);
     if (player->result==HENKA_SUCCESS && !player->check)
         sandbox3d_project_player_hint(engine,player,scene,&camera,player_id,width,height,
             !modal_at_start && !dialogue_interaction_frame && !route_neutral,
@@ -923,6 +1182,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
             if (result==HENKA_SUCCESS && present && value.type!=grant->type) result=HENKA_ERROR_INVALID_STATE;
         }
         if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_clock_state(routes,player.project_state);
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_door_state(routes,player.project_state);
         if(result==HENKA_SUCCESS && !check)result=sandbox3d_project_residence_prepare(player.route_scene,player.project_state);
         if (result==HENKA_SUCCESS) result=henka_script_progress_put_project_state(snapshots,player.project_state);
     }
@@ -932,7 +1192,10 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         if (result==HENKA_SUCCESS && player.project_state)
             result=sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
                 player.route_scene->project_grants,player.route_scene->project_grant_count);
-        if (result==HENKA_SUCCESS) result=sandbox3d_project_player_validate_routes(routes,player.route_scene,player.coordinator);
+        if(result==HENKA_SUCCESS&&player.route_scene->door_state_count)
+            result=sandbox3d_game_authoring_configure_door_states(player.coordinator,
+                player.route_scene->door_states,player.route_scene->door_state_count);
+        if (result==HENKA_SUCCESS) result=sandbox3d_project_player_validate_routes(routes,player.route_scene,player.coordinator,player.edit);
         bool present=false;
         if (result==HENKA_SUCCESS) result=sandbox3d_game_authoring_restore_progress_snapshot(
             player.coordinator,snapshots,player.route_scene->path,&present);
@@ -965,6 +1228,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
     if (result == HENKA_SUCCESS) result = henka_engine_run(engine);
     sandbox3d_project_residence_pause(&player.residence);
     if (result == HENKA_SUCCESS) result = player.result;
+    const henka_result travel_released=sandbox3d_project_player_release_travel(&player);
+    if(result==HENKA_SUCCESS)result=travel_released;
     if (result == HENKA_SUCCESS && check && !player.verified) result = HENKA_ERROR_INVALID_STATE;
     /* The opt-in explicit save action is nonmodal Escape after at least
      * one successful frame. SDL can map SIGTERM to an ordinary quit; a

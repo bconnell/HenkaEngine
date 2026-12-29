@@ -1152,7 +1152,7 @@ progress.
 
 ### Physics limits
 
-- The bounded 3D Physics V1 runtime supports sphere, upright capsule, axis-aligned box, plane, static heightfield and static triangle-mesh colliders. The normal authored Scene Document covers the supported sphere/box/capsule subset. See [3D Physics](../physics.md) for shape-pair restrictions.
+- The bounded 3D Physics runtime supports sphere, upright capsule, axis-aligned box, explicit oriented box, plane, static heightfield and static triangle-mesh colliders. The authored Scene Document covers sphere, axis-aligned box, upright capsule and oriented box; select the explicit Oriented Box in the Physics shape cycle for a rotated box collider in Play. The collider offset remains world-space; a hinged door needs separately validated rotation and pivot control. See [3D Physics](../physics.md) for shape-pair restrictions.
 - Advanced collider/solver features remain future work.
 - Manual desktop QA remains required for collision feel and debug-overlay readability.
 
