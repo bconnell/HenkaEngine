@@ -643,6 +643,81 @@ static void test_native_play_animation(henka_engine* engine,const char* parent)
     assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS && slot==1U && phase==0U);
     assert(sandbox3d_game_authoring_stop_play(coordinator)==HENKA_SUCCESS);
     sandbox3d_game_authoring_destroy(coordinator);henka_scene_destroy(authored);
+    coordinator=NULL;authored=NULL;
+    /* Independent reuse fixture: same animated clip, but every vertex of
+       the second immutable binding uses the unchanged root joint. A moving
+       unused flex joint must not allocate or replace its exact render mesh. */
+    assert(henka_scene_document_get_object(startup_document,ids[1],&startup_object)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_load(root,&startup_object,&startup_settings,&startup_decoded)==HENKA_SUCCESS);
+    const henka_authoring_mesh* static_rest=henka_skin_binding_get_rest_mesh(startup_decoded.binding);
+    const henka_authoring_mesh_desc static_desc=henka_authoring_mesh_get_desc(static_rest);
+    for(size_t i=0U;i<static_desc.max_vertices;++i)
+    {
+        henka_authoring_vertex_id v;
+        if(henka_authoring_mesh_get_vertex_id_at(static_rest,i,&v)!=HENKA_SUCCESS)continue;
+        const henka_skin_influence influence={0U,1.0f};
+        const henka_skin_weights weights={1U,&influence};
+        assert(henka_skin_binding_set_weights(startup_decoded.binding,v,&weights)==HENKA_SUCCESS);
+    }
+    henka_settings* static_settings=NULL;
+    assert(sandbox3d_scene_metadata_encode_rig(&recipe,&paint,NULL,NULL,NULL,
+        henka_skin_binding_get_skeleton(startup_decoded.binding),&static_settings)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_binding(static_settings,startup_decoded.binding)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_clips(static_settings,startup_decoded.clips,
+        startup_decoded.slots,0U)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_attach_startup_clip(static_settings,startup_decoded.clips,
+        startup_decoded.slots,1U,HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+    assert(henka_settings_save_file(static_settings,asset_paths[3])==HENKA_SUCCESS);
+    henka_settings_destroy(static_settings);
+    henka_settings_destroy(startup_settings);startup_settings=NULL;sandbox3d_scene_metadata_destroy(&startup_decoded);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&authored,&coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(coordinator)==HENKA_SUCCESS);
+    play=sandbox3d_game_authoring_get_play_scene(coordinator);
+    for(size_t i=0U;i<2U;++i)
+    {
+        assert(sandbox3d_game_authoring_get_entity_for_document_id(coordinator,ids[i],&entities[i])==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(authored,entities[i],&rest[i])==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(play,entities[i],&runtime[i])==HENKA_SUCCESS && runtime[i]!=rest[i]);
+    }
+    henka_scene_object_info before_static={0};
+    assert(henka_scene_get_entity_info(play,entities[1],&before_static)==HENKA_SUCCESS&&before_static.has_bounds);
+    assert(sandbox3d_game_authoring_tick_play(coordinator)==HENKA_SUCCESS);
+    henka_mesh* changed=NULL,*same=NULL;
+    assert(henka_scene_get_entity_mesh(play,entities[0],&changed)==HENKA_SUCCESS&&changed!=runtime[0]);
+    assert(henka_scene_get_entity_mesh(play,entities[1],&same)==HENKA_SUCCESS&&same==runtime[1]);
+    /* Even if a runtime attachment is disturbed, republish the exact same
+       validated cached geometry and bounds after the next fixed tick. */
+    henka_scene_geometry_change disturbance={entities[1],rest[1],before_static.local_bounds};
+    disturbance.bounds.extents.x*=.5f;
+    assert(henka_scene_set_geometry_batch(play,&disturbance,1U)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_tick_play(coordinator)==HENKA_SUCCESS);
+    henka_scene_object_info restored_static={0};
+    assert(henka_scene_get_entity_mesh(play,entities[1],&same)==HENKA_SUCCESS&&same==runtime[1]);
+    assert(henka_scene_get_entity_info(play,entities[1],&restored_static)==HENKA_SUCCESS&&restored_static.has_bounds&&
+        !memcmp(&restored_static.local_bounds,&before_static.local_bounds,sizeof(henka_bounds)));
+    for(size_t i=2U;i<30U;++i)
+    {
+        assert(sandbox3d_game_authoring_tick_play(coordinator)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(play,entities[1],&same)==HENKA_SUCCESS&&same==runtime[1]);
+    }
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS&&phase==500U&&playing);
+    for(size_t i=30U;i<60U;++i)
+    {
+        assert(sandbox3d_game_authoring_tick_play(coordinator)==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(play,entities[1],&same)==HENKA_SUCCESS&&same==runtime[1]);
+    }
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS&&phase==0U&&playing);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[0],&slot,&phase,&playing)==HENKA_SUCCESS&&phase==1000U&&!playing);
+    henka_memory_test_fail_after(0U);
+    const henka_result static_failure=sandbox3d_game_authoring_tick_play(coordinator);
+    henka_memory_test_disable_failures();
+    assert(static_failure!=HENKA_SUCCESS&&sandbox3d_game_authoring_get_play_state(coordinator)==SANDBOX3D_PLAY_SESSION_PAUSED_ERROR);
+    assert(sandbox3d_game_authoring_get_native_clip_state(coordinator,ids[1],&slot,&phase,&playing)==HENKA_SUCCESS&&phase==0U&&playing);
+    assert(henka_scene_get_entity_mesh(play,entities[1],&same)==HENKA_SUCCESS&&same==runtime[1]);
+    assert(sandbox3d_game_authoring_stop_play(coordinator)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(coordinator);henka_scene_destroy(authored);
+    fixture_write_bytes(asset_paths[3],original[3],lengths[3]);
+    puts("Native exact used-joint reuse: distinct unused flex, geometry identity, authoritative republish, loop and failure rollback PASS");
     henka_scene_document_destroy(startup_document);
     for(size_t i=0U;i<5U;++i)
     {
