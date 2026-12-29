@@ -98,7 +98,7 @@ flowchart LR
 
 Asset-manager resources remain manager-owned borrowed objects.
 
-A failed materialization keeps the active scene intact. Candidate state is validated before publication. Simultaneous presentation updates resolve all explicit parent and child transforms against the candidate hierarchy, independent of argument order; implicit descendants retain their local transforms. Invalid component poses reject the transaction.
+A failed materialization keeps the active scene intact. Candidate state is validated before publication. During one native project Open or Reload transaction, identical resolved HAMS source paths share the newly materialized immutable render geometry and its local picking bounds. Each placement still owns its independent transform, material and scene state; editor and Play geometry replacements affect only their target entity. The existing coordinator tracks each unique owned mesh, retains old meshes still borrowed by non-document entities, and discards candidate-only meshes on rollback. The temporary path index is cleared at the end of each transaction so a later reload reads current source bytes. If the optional index cannot be allocated, the ordinary independent materialization path remains available. Simultaneous presentation updates resolve all explicit parent and child transforms against the candidate hierarchy, independent of argument order; implicit descendants retain their local transforms. Invalid component poses reject the transaction.
 
 ## Project entry selection
 
