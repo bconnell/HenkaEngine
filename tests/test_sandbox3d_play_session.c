@@ -823,7 +823,9 @@ static bool test_persisted_oriented_box_play(void)
         PLAY_OBB_CHECK(entities[i]!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS&&sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
     }
     PLAY_OBB_CHECK(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==HENKA_INVALID_SCENE_DOCUMENT_ID);
     PLAY_OBB_CHECK(sandbox3d_play_session_start(session)==HENKA_ERROR_INVALID_ARGUMENT);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==ids[2]);
     PLAY_OBB_CHECK(henka_physics_world_get_body_count(world)==0U&&!sandbox3d_scene_document_bridge_is_play_locked(bridge)&&sandbox3d_play_session_get_state(session)==SANDBOX3D_PLAY_SESSION_STOPPED);
     PLAY_OBB_CHECK(henka_scene_document_content_equal(document,loaded,&equal)==HENKA_SUCCESS&&equal);
     PLAY_OBB_CHECK(henka_scene_document_get_object(loaded,ids[2],&object[2])==HENKA_SUCCESS);
@@ -832,6 +834,7 @@ static bool test_persisted_oriented_box_play(void)
     camera.yaw_radians=0;
     PLAY_OBB_CHECK(henka_scene_set_camera(scene,&camera)==HENKA_SUCCESS&&sandbox3d_play_session_set_player_controller(session,ids[1],0.6f)==HENKA_SUCCESS&&sandbox3d_play_session_set_input_context(session,test_character_controller_input_query,&input,(henka_vec3){-3,0.6f,0.1f})==HENKA_SUCCESS);
     PLAY_OBB_CHECK(sandbox3d_play_session_start(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==2U);
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_last_collider_failure_document_id(session)==HENKA_INVALID_SCENE_DOCUMENT_ID);
     for(size_t i=0;i<henka_physics_world_get_debug_shape_count(world);++i)
     {
         henka_physics_debug_shape shape;

@@ -191,6 +191,10 @@ sandbox3d_play_session_state sandbox3d_play_session_get_state(
     const sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_get_last_error(
     const sandbox3d_play_session* session);
+/* Exact document identity of a collider rejected while starting Play.
+ * Zero for no collider failure; cleared at the next stopped-state start. */
+henka_scene_document_id sandbox3d_play_session_get_last_collider_failure_document_id(
+    const sandbox3d_play_session* session);
 /* Returns the borrowed Play-only Script Host. It is valid until the session
  * stops and must not be destroyed, retained, or reconfigured by the caller. */
 henka_script_host* sandbox3d_play_session_get_script_host(

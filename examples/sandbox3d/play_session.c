@@ -52,6 +52,7 @@ struct sandbox3d_play_session
     float player_eye_height;
     sandbox3d_play_session_state state;
     henka_result last_error;
+    henka_scene_document_id last_collider_failure_document_id;
     uint64_t frame_index;
     char project_root[SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES];
     size_t snapshot_count;
@@ -1043,6 +1044,12 @@ henka_result sandbox3d_play_session_get_last_error(
     return session == NULL ? HENKA_ERROR_INVALID_ARGUMENT : session->last_error;
 }
 
+henka_scene_document_id sandbox3d_play_session_get_last_collider_failure_document_id(
+    const sandbox3d_play_session* session)
+{
+    return session == NULL ? HENKA_INVALID_SCENE_DOCUMENT_ID : session->last_collider_failure_document_id;
+}
+
 henka_script_host* sandbox3d_play_session_get_script_host(
     const sandbox3d_play_session* session)
 {
@@ -1526,6 +1533,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         session->last_error = HENKA_ERROR_INVALID_ARGUMENT;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    session->last_collider_failure_document_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     result=sandbox3d_play_validate_colliders(session,session->collider_overrides,session->collider_override_count);
     if (result==HENKA_SUCCESS) result=sandbox3d_play_validate_joints(session,session->joints,session->joint_count);
     if (result!=HENKA_SUCCESS) {session->last_error=result;return result;}
@@ -1666,6 +1674,15 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
                 : descriptor_result;
             if (body_result != HENKA_SUCCESS)
             {
+                /* Preserve the editable legacy document and atomic Play
+                 * rollback, but identify the exact failing authored collider.
+                 * A generic "invalid argument" cannot guide a scene repair. */
+                session->last_collider_failure_document_id=document_id;
+                fprintf(stderr,
+                    "Project Play collider rejected: document_id=%llu shape=%u result=%s.\n",
+                    (unsigned long long)document_id,
+                    (unsigned)(descriptor_result==HENKA_SUCCESS ? body_desc.collider.shape : object.physics.shape),
+                    henka_result_to_string(body_result));
                 return sandbox3d_play_session_abort_start_with_error(
                     session, body_result);
             }
