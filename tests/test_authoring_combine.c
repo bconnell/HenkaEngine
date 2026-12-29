@@ -76,6 +76,27 @@ int main(void)
     CHECK(henka_authoring_mesh_evaluate(result.mesh,&data)==HENKA_SUCCESS && data.index_count==12);
     CHECK(vertices[0].normal.z>0.99f && vertices[4].normal.z>0.99f);
     henka_authoring_combination_destroy(&result);
+    /* Equal rotated frames must preserve exact local positions, including
+     * the equivalent opposite quaternion sign and loose edges. */
+    {
+        henka_authoring_combine_part aligned[2] = {parts[0], parts[1]};
+        aligned[0].world.rotation = (henka_quat){.2f,.3f,.4f,.5f};
+        aligned[0].world.scale = (henka_vec3){-3.5f,.125f,7.0f};
+        aligned[1].world = aligned[0].world;
+        for (size_t pass = 0U; pass < 2U; ++pass)
+        {
+            if (pass) aligned[1].world.rotation = (henka_quat){-.2f,-.3f,-.4f,-.5f};
+            CHECK(henka_authoring_mesh_combine_candidate(aligned,2,&result)==HENKA_SUCCESS);
+            for (size_t i = 0U; i < 6U; ++i)
+            {
+                const uint32_t id = mapped(&result,1,HENKA_COMBINE_VERTEX,ids[i]);
+                const henka_authoring_vertex* v = henka_authoring_mesh_get_vertex(result.mesh,id);
+                CHECK(v && v->position.x==positions[i].x && v->position.y==positions[i].y &&
+                    v->position.z==positions[i].z);
+            }
+            henka_authoring_combination_destroy(&result);
+        }
+    }
     parts[1].world.scale.y=0;
     CHECK(henka_authoring_mesh_combine_candidate(parts,2,&result)==HENKA_ERROR_INVALID_ARGUMENT);
     parts[1].world.scale.y=1;

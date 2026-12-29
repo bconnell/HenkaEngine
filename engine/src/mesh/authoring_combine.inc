@@ -76,6 +76,16 @@ static henka_result combine_append(const henka_authoring_combine_part* parts,siz
     world.rotation=henka_quat_normalize(world.rotation);
     const henka_quat q=henka_quat_normalize(target.rotation);
     const henka_quat inverse={-q.x,-q.y,-q.z,q.w};
+    /* The two signs of a unit quaternion encode the same rotation.
+     * Identical local frames require no floating point round trip. */
+    const henka_quat w = world.rotation;
+    const bool same_rotation =
+        (w.x==q.x && w.y==q.y && w.z==q.z && w.w==q.w) ||
+        (w.x==-q.x && w.y==-q.y && w.z==-q.z && w.w==-q.w);
+    const bool same_frame = same_rotation &&
+        world.position.x==target.position.x && world.position.y==target.position.y &&
+        world.position.z==target.position.z && world.scale.x==target.scale.x &&
+        world.scale.y==target.scale.y && world.scale.z==target.scale.z;
     const bool flip=combine_reflected(world.scale)!=combine_reflected(target.scale);
     henka_result r;
     henka_authoring_combine_mapping* slots=c->mappings+c->count;
@@ -120,11 +130,15 @@ static henka_result combine_append(const henka_authoring_combine_part* parts,siz
         uint32_t id=v->id;
         if (part)
         {
-            const henka_vec3 p={v->position.x*world.scale.x,v->position.y*world.scale.y,v->position.z*world.scale.z};
-            const henka_vec3 delta=henka_vec3_subtract(world.position,target.position);
-            const henka_vec3 a=henka_quat_rotate_vec3(inverse,
-                henka_vec3_add(delta,henka_quat_rotate_vec3(world.rotation,p)));
-            const henka_vec3 local={a.x/target.scale.x,a.y/target.scale.y,a.z/target.scale.z};
+            henka_vec3 local = v->position;
+            if (!same_frame)
+            {
+                const henka_vec3 p={v->position.x*world.scale.x,v->position.y*world.scale.y,v->position.z*world.scale.z};
+                const henka_vec3 delta=henka_vec3_subtract(world.position,target.position);
+                const henka_vec3 a=henka_quat_rotate_vec3(inverse,
+                    henka_vec3_add(delta,henka_quat_rotate_vec3(world.rotation,p)));
+                local=(henka_vec3){a.x/target.scale.x,a.y/target.scale.y,a.z/target.scale.z};
+            }
             if (!isfinite(local.x)||!isfinite(local.y)||!isfinite(local.z)) return HENKA_ERROR_NUMERIC_RANGE;
             r=henka_authoring_mesh_add_vertex(dest,local,v->uv,
                 combine_region_id(ids,n,bindings,v->material_region),&id);
