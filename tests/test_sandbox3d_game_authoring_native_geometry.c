@@ -1133,6 +1133,68 @@ static void test_authored_weather_capture(const char* parent)
     assert(sandbox3d_game_authoring_open_project_with_engine(root,engine,&scene,&authoring)==HENKA_SUCCESS);
     assert(fixture_render_capture(engine,scene,captures[6])==HENKA_SUCCESS);
     assert(fixture_weather_changed_channels(captures[0],captures[6])==0U);
+    /* Water cannot emit its own light.  Verify a physically unilluminated
+       gradient with zero scene lighting independently from visible rain and
+       existing shelter/motion gates. A fixed glowing overlay fails here. */
+    char dark_clear[512],dark_rain[512],lit_clear[512],lit_rain[512];
+    assert(snprintf(dark_clear,sizeof(dark_clear),"%s/dark-clear.bmp",root)>0);
+    assert(snprintf(dark_rain,sizeof(dark_rain),"%s/dark-rain.bmp",root)>0);
+    assert(snprintf(lit_clear,sizeof(lit_clear),"%s/lit-clear.bmp",root)>0);
+    assert(snprintf(lit_rain,sizeof(lit_rain),"%s/lit-rain.bmp",root)>0);
+    henka_scene_render_settings light_before;
+    henka_scene_environment_desc env_before;
+    assert(henka_scene_get_render_settings(scene,&light_before)==HENKA_SUCCESS);
+    assert(henka_scene_get_environment(scene,&env_before)==HENKA_SUCCESS);
+    henka_scene_environment_desc dark_env=env_before;
+    dark_env.ground_color=(henka_vec3){0,0,0};
+    dark_env.horizon_color=dark_env.ground_color;dark_env.zenith_color=dark_env.ground_color;
+    dark_env.intensity=0.0f;dark_env.time_of_day_enabled=false;
+    assert(henka_scene_set_environment(scene,dark_env)==HENKA_SUCCESS);
+    henka_scene_set_light_intensity(scene,0.0f);
+    henka_scene_set_ambient_color(scene,(henka_vec3){0,0,0});
+    assert(fixture_render_capture(engine,scene,dark_clear)==HENKA_SUCCESS);
+    assert(henka_scene_set_precipitation(scene,conditions[0])==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,dark_rain)==HENKA_SUCCESS);
+    const size_t dark_changes=fixture_weather_changed_channels(dark_clear,dark_rain);
+    printf("Unilluminated rain changed channels: %zu\n",dark_changes);
+    fflush(stdout);
+    assert(dark_changes==0U);
+    /* A fifth (extended) local light also illuminates the same rain without
+       creating visible geometry. No active light cap is introduced. */
+    char local_clear[512],local_rain[512],local_retired[512];
+    assert(snprintf(local_clear,sizeof(local_clear),"%s/local-clear.bmp",root)>0);
+    assert(snprintf(local_rain,sizeof(local_rain),"%s/local-rain.bmp",root)>0);
+    assert(snprintf(local_retired,sizeof(local_retired),"%s/local-retired.bmp",root)>0);
+    henka_scene_light_desc local={0};local.type=HENKA_SCENE_LIGHT_POINT;
+    local.position=(henka_vec3){0,0,-1};local.color=(henka_vec3){.9f,.8f,.7f};
+    local.direction=(henka_vec3){0,-1,0};local.inner_cone_cosine=1.0f;local.outer_cone_cosine=.5f;
+    local.intensity=10.0f;local.range=8.0f;local.enabled=false;
+    uint32_t lights[5];
+    for(size_t i=0U;i<4U;++i)assert(henka_scene_add_light(scene,local,&lights[i])==HENKA_SUCCESS);
+    local.enabled=true;
+    assert(henka_scene_add_light(scene,local,&lights[4])==HENKA_SUCCESS&&lights[4]>=HENKA_SCENE_MAX_LOCAL_LIGHTS);
+    assert(henka_scene_set_precipitation(scene,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,local_clear)==HENKA_SUCCESS);
+    assert(fixture_weather_changed_channels(dark_clear,local_clear)==0U);
+    assert(henka_scene_set_precipitation(scene,conditions[0])==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,local_rain)==HENKA_SUCCESS);
+    const size_t local_changes=fixture_weather_changed_channels(local_clear,local_rain);
+    printf("Extended local light rain changed channels: %zu\n",local_changes);
+    assert(local_changes>24U);
+    for(size_t i=0U;i<5U;++i)assert(henka_scene_remove_light(scene,lights[i])==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,local_retired)==HENKA_SUCCESS);
+    assert(fixture_weather_changed_channels(dark_clear,local_retired)==0U);
+    assert(remove(local_clear)==0&&remove(local_rain)==0&&remove(local_retired)==0);
+    /* Identical native rain population becomes visible again when the
+       original source illumination is restored; no density suppression. */
+    assert(henka_scene_set_precipitation(scene,(henka_scene_precipitation_desc){0})==HENKA_SUCCESS);
+    assert(henka_scene_set_environment(scene,env_before)==HENKA_SUCCESS);
+    assert(henka_scene_set_render_settings(scene,light_before)==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,lit_clear)==HENKA_SUCCESS);
+    assert(henka_scene_set_precipitation(scene,conditions[0])==HENKA_SUCCESS);
+    assert(fixture_render_capture(engine,scene,lit_rain)==HENKA_SUCCESS);
+    assert(fixture_weather_changed_channels(lit_clear,lit_rain)>24U);
+    assert(remove(dark_clear)==0&&remove(dark_rain)==0&&remove(lit_clear)==0&&remove(lit_rain)==0);
     sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_engine_destroy(engine);
     assert(henka_memory_get_allocation_count()==baseline);
     for(size_t i=0;i<7U;++i) assert(remove(captures[i])==0);

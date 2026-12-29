@@ -4316,7 +4316,7 @@ static henka_result henka_opengl_create_point_shadow_target(
 static henka_result henka_opengl_create_render_programs(
     henka_opengl_renderer_state* state)
 {
-    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
+    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
     static const char* bloom_extract_uniforms[] = {"hdrTexture", "threshold"};
     static const char* bloom_blur_uniforms[] = {"sourceTexture", "direction"};
     static const char* ibl_conversion_uniforms[] = {"equirectangularTexture", "rotation", "viewProjection"};
@@ -4341,7 +4341,7 @@ static henka_result henka_opengl_create_render_programs(
     static const char* const tone_fragment[] = {
         "#version 330 core\n",
         "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
-        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
+        "uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationRainRadiance; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
         "float materialRoughnessAt(vec2 at){ return clamp(texture(roughnessTexture, at).r, 0.045, 1.0); }\n",
         "#define ssrRoughness materialRoughnessAt(at)\n",
         "uniform bool useScreenSpaceIndirect; uniform float ssgiRadius; uniform float ssgiThickness; uniform float ssgiIntensity; uniform float ssgiMaxRadiance;",
@@ -4407,7 +4407,7 @@ static henka_result henka_opengl_create_render_programs(
         "    vec3 samplePoint = (shelterMatrix * vec4(world, 1.0)).xyz * 0.5 + 0.5;\n",
         "    return samplePoint.z <= texture(shelterDepth, samplePoint.xy).r + 0.000001 ? 1.0 : 0.0;\n",
         "}\n",
-        "vec3 precipitationComposite(vec3 color, vec2 at, float depth)\n",
+        "vec3 precipitationComposite(vec3 color, vec3 sceneRadiance, vec2 at, float depth)\n",
         "{\n",
         "    if (max(max(precipitationStrength.x, precipitationStrength.y), precipitationStrength.z) <= 0.0)\n",
         "        return color;\n",
@@ -4436,7 +4436,14 @@ static henka_result henka_opengl_create_render_programs(
         "            float particle = precipitationParticle(world, precipitationSnowOffset, precipitationStrength.y, true, worldPixel);\n",
         "            if (particle > 0.0) snow = max(snow, particle * weight * precipitationExposure(shelterPoint, snowShelterMatrix, snowShelterTexture)); }\n",
         "    }\n",
-        "    color = mix(color, vec3(0.62, 0.74, 0.88), 0.24 * rain);\n",
+        "    // Water is not emissive. Estimate a scattered-light lobe from\n",
+        "    // scene incident radiance and nearby reflected HDR radiance. Use\n",
+        "    // the same exposure/grade as geometry instead of fixed LDR glow.\n",
+        "    if (rain > 0.0) {\n",
+        "        vec3 rainColor = presentColor(precipitationRainRadiance + 0.18 * max(sceneRadiance, vec3(0.0)));\n",
+        "        if (useRenderedGrade) rainColor = clamp(pow(max(rainColor, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0));\n",
+        "        color = mix(color, rainColor, 0.24 * rain);\n",
+        "    }\n",
         "    color = mix(color, vec3(0.91, 0.94, 1.0), 0.70 * snow);\n",
         "    float flash = precipitationFlash(precipitationStrength.w, precipitationStrength.z);\n",
         "    if (flash > 0.0)\n",
@@ -4464,7 +4471,7 @@ static henka_result henka_opengl_create_render_programs(
         "    return clamp(color, vec3(0.0), vec3(1.0));\n",
         "}\n",
         "vec3 sharpen(vec2 at, vec2 texel, vec3 color, float strength){ vec3 crossNeighborhood = (presentColor(texture(hdrTexture, clamp(at+vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at+vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb)) * 0.25; return clamp(color + (color-crossNeighborhood)*clamp(strength,0.0,0.2),vec3(0.0),vec3(1.0)); }\n",
-        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; if (useScreenSpaceIndirect) hdrColor += screenIndirectDiffuse(uv, texel, currentDepth, hdrColor); if (useBloom) hdrColor += texture(bloomTexture, uv).rgb * max(bloomStrength, 0.0); if (useScreenSpaceReflections) hdrColor = screenReflection(uv, texel, currentDepth, hdrColor); if (useAmbientOcclusion) hdrColor *= mix(1.0, 0.92, normalAwareOcclusion(uv, texel, currentDepth)); vec3 color = presentColor(hdrColor); if (useRenderedGrade) color = clamp(pow(max(color, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0)); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); if (useMotionVectors) historyUv = clamp(uv - motion, vec2(0.001), vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, historyUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(historyUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float motionResponsiveness = useMotionVectors ? clamp(length(motion) * 12.0, 0.0, 0.75) : 0.0; float historyWeight = clamp(temporalBlend, 0.0, 0.25) * depthConfidence * (1.0-reactive) * (1.0-motionResponsiveness); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0))); color = mix(color, historyColor, historyWeight); } color = sharpen(uv, texel, color, useTemporalHistory ? sharpenStrength : 0.0); color = precipitationComposite(color, uv, currentDepth); outColor = vec4(color, 1.0); }\n"};
+        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; if (useScreenSpaceIndirect) hdrColor += screenIndirectDiffuse(uv, texel, currentDepth, hdrColor); if (useBloom) hdrColor += texture(bloomTexture, uv).rgb * max(bloomStrength, 0.0); if (useScreenSpaceReflections) hdrColor = screenReflection(uv, texel, currentDepth, hdrColor); if (useAmbientOcclusion) hdrColor *= mix(1.0, 0.92, normalAwareOcclusion(uv, texel, currentDepth)); vec3 color = presentColor(hdrColor); if (useRenderedGrade) color = clamp(pow(max(color, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0)); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); if (useMotionVectors) historyUv = clamp(uv - motion, vec2(0.001), vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, historyUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(historyUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float motionResponsiveness = useMotionVectors ? clamp(length(motion) * 12.0, 0.0, 0.75) : 0.0; float historyWeight = clamp(temporalBlend, 0.0, 0.25) * depthConfidence * (1.0-reactive) * (1.0-motionResponsiveness); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0))); color = mix(color, historyColor, historyWeight); } color = sharpen(uv, texel, color, useTemporalHistory ? sharpenStrength : 0.0); color = precipitationComposite(color, hdrColor, uv, currentDepth); outColor = vec4(color, 1.0); }\n"};
     static const char* bloom_extract_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D hdrTexture; uniform float threshold; out vec4 outColor;\n"
@@ -5457,6 +5464,51 @@ static bool henka_opengl_precipitation_active(const henka_scene* scene)
         scene->precipitation.storm_strength > 0.0f;
 }
 
+/* Bounded lighting approximation for the existing camera-relative rain
+ * planes. This is not a per-drop light transport solver: low-order sky,
+ * ambient, directional and camera-neighborhood local lighting are shared;
+ * the presentation shader includes reflected HDR radiance at the pixel.
+ * Use the same local-light range and cone attenuation as material lighting,
+ * with no arbitrary light-count cut or independent authoring state. */
+static henka_vec3 henka_opengl_rain_radiance(const henka_scene* scene)
+{
+    const henka_scene_environment_desc* environment=&scene->environment;
+    henka_vec3 sky=henka_vec3_scale(
+        henka_vec3_add(environment->horizon_color,environment->zenith_color),
+        0.20f*environment->intensity);
+    henka_vec3 scattered=henka_vec3_add(sky,scene->ambient_color);
+    scattered=henka_vec3_add(scattered,henka_vec3_scale(scene->light_color,
+        0.18f*scene->light_intensity));
+    for(size_t i=0U;i<HENKA_SCENE_MAX_LOCAL_LIGHTS+scene->extended_lights.count;++i)
+    {
+        const henka_scene_light_desc* light=NULL;
+        if(i<HENKA_SCENE_MAX_LOCAL_LIGHTS)
+        {
+            if(scene->local_light_active[i])light=&scene->local_lights[i];
+        }
+        else light=&scene->extended_lights.entries[i-HENKA_SCENE_MAX_LOCAL_LIGHTS].light;
+        if(!light||!light->enabled||light->range<=0.0f||light->intensity<=0.0f)continue;
+        const henka_vec3 from_light=henka_vec3_subtract(scene->camera.position,light->position);
+        const float distance=henka_vec3_length(from_light);
+        if(!isfinite(distance)||distance>=light->range)continue;
+        const float fade=1.0f-distance/light->range;
+        float attenuation=fade*fade/fmaxf(distance*distance,1.0f);
+        if(light->type==HENKA_SCENE_LIGHT_SPOT&&distance>0.00001f)
+        {
+            const float cone=henka_vec3_dot(henka_vec3_scale(from_light,1.0f/distance),
+                henka_vec3_normalize(light->direction));
+            const float span=fmaxf(light->inner_cone_cosine-light->outer_cone_cosine,0.00001f);
+            const float x=fminf(fmaxf((cone-light->outer_cone_cosine)/span,0.0f),1.0f);
+            attenuation*=x*x*(3.0f-2.0f*x);
+        }
+        scattered=henka_vec3_add(scattered,henka_vec3_scale(light->color,
+            0.08f*fminf(light->intensity,100000.0f)*attenuation));
+    }
+    return (henka_vec3){fminf(fmaxf(scattered.x,0.0f),65504.0f),
+        fminf(fmaxf(scattered.y,0.0f),65504.0f),
+        fminf(fmaxf(scattered.z,0.0f),65504.0f)};
+}
+
 static void henka_opengl_present_hdr(
     struct henka_renderer* renderer,
     henka_opengl_renderer_state* state,
@@ -5541,6 +5593,9 @@ static void henka_opengl_present_hdr(
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationUp", henka_camera_get_up(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationForward", henka_camera_get_forward(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationRainOffset", weather->rain_offset);
+            if(weather->rain>0.0f)
+                henka_set_uniform_vec3_owned(state->tone_program,&state->tone_shader_data,
+                    "precipitationRainRadiance",henka_opengl_rain_radiance(scene));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationSnowOffset", weather->snow_offset);
             const bool separate=weather->rain>0.0f && weather->snow>0.0f &&
                 (weather->wind.x!=0.0f || weather->wind.y!=0.0f);
