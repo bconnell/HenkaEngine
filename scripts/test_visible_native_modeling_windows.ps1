@@ -319,6 +319,38 @@ function Clear-TextField {
     }
 }
 
+# Match only a successful product render of the exact consumed operation.
+# This is deliberately independent of the capped generic frame heartbeat.
+function Test-ProductInputFrameReady {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$LogText,
+        [Parameter(Mandatory = $true)][UInt64]$Record,
+        [Parameter(Mandatory = $true)][bool]$ProcessAlive
+    )
+    return $ProcessAlive -and [Regex]::IsMatch($LogText,
+        "(?m)^HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=$Record frame=\d+\s*$")
+}
+
+function Wait-ProductInputFrameReady {
+    param(
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [Parameter(Mandatory = $true)][UInt64]$Record,
+        [Parameter(Mandatory = $true)]$Process,
+        [ValidateRange(1, 90)][int]$MaximumSeconds = 75
+    )
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $MaximumSeconds) {
+        if ($Process.HasExited) { throw "Product exited before input $Record rendered." }
+        if (Test-ProductInputFrameReady -LogText (Read-SharedLogText -Path $LogPath) `
+                -Record $Record -ProcessAlive (-not $Process.HasExited)) {
+            Write-Output ("[diagnostic] Exact input {0} completed its native frame in {1:F2}s." -f $Record, $timer.Elapsed.TotalSeconds)
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Input $Record did not finish a genuine product render within the bounded $MaximumSeconds second transition admission."
+}
+
 function Save-ProbeWindowScreenshot {
     param(
         [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
@@ -903,6 +935,16 @@ try {
         (Test-ProductStartupReady -LogText $firstFrameComplete -ProcessAlive:$false)) {
         throw "Product startup readiness must require both the first rendered frame and a still-live process."
     }
+    $actualInputFrame = 'HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=181 frame=7700'
+    if ((Test-ProductInputFrameReady -LogText $consumedInputRecord -Record 181 -ProcessAlive:$true) -or
+        (Test-ProductInputFrameReady -LogText $firstFrameComplete -Record 181 -ProcessAlive:$true) -or
+        (Test-ProductInputFrameReady -LogText $actualInputFrame -Record 18 -ProcessAlive:$true) -or
+        (Test-ProductInputFrameReady -LogText $actualInputFrame -Record 182 -ProcessAlive:$true) -or
+        (Test-ProductInputFrameReady -LogText $actualInputFrame -Record 181 -ProcessAlive:$false) -or
+        -not (Test-ProductInputFrameReady -LogText $actualInputFrame -Record 181 -ProcessAlive:$true)) {
+        throw 'Input-frame admission must require the exact completed product render, not input consumption, unrelated heartbeat, record prefix, other record, or exited process.'
+    }
+
     Write-Output "[pass] Progress-aware UI waits accept consumed input progress, reject unrelated frame heartbeats, detect stalls, and enforce the hard limit."
     Write-Output "[pass] Startup readiness requires the actual first completed product render; UI setup and unrelated later frames do not satisfy it."
     & (Join-Path $PSScriptRoot "test_henka_ui_control_freshness_windows.ps1")
@@ -2759,6 +2801,8 @@ try {
         -Path $stdoutPath `
         -Pattern 'Viewport shading control: mode=Material Preview x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
     $materialViewCount = Get-LogMatchCount -Path $stdoutPath -Pattern 'Viewport shading: Material Preview\.'
+    $materialViewInputPattern = 'HENKA_AUTOMATION_DIAGNOSTIC input record=(?<record>\d+) type=button-up button=left release_consumed=1'
+    $materialViewInputCount = Get-LogMatchCount -Path $stdoutPath -Pattern $materialViewInputPattern
     Send-HenkaAutomationClick `
         -EventPath $automationInputPath `
         -X ([double]$materialViewControl.Groups['x'].Value + [double]$materialViewControl.Groups['width'].Value * 0.5) `
@@ -2768,6 +2812,18 @@ try {
             -Pattern 'Viewport shading: Material Preview\.' -TimeoutMilliseconds 5000)) {
         throw 'The packaged editor did not enter Material Preview view through its real shading control after reopening the authored mesh.'
     }
+    # The mode log is from the update, not proof that its potentially cold
+    # shader/render transition finished. Keep the ordinary 15-second actual
+    # framebuffer capture deadline intact after this exact input admission.
+    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $materialViewInputCount `
+            -Pattern $materialViewInputPattern -TimeoutMilliseconds 5000)) {
+        throw 'The Material Preview operation did not consume its actual button release.'
+    }
+    $materialViewInput = Get-LastMatch -Path $stdoutPath -Pattern $materialViewInputPattern
+    $materialViewRecord = [UInt64]::Parse($materialViewInput.Groups['record'].Value,
+        [Globalization.CultureInfo]::InvariantCulture)
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $materialViewRecord `
+        -Process $capturedProcess.Process -MaximumSeconds 75
     Save-ProbeWindowScreenshot `
         -Handle $capturedProcess.Process.MainWindowHandle `
         -Path (Join-Path $runtimeDirectory 'face-region-material-preview-after-reopen.png')
