@@ -16474,6 +16474,42 @@ static void henka_test_sandbox3d_dense_box_occlusion(void)
     HENKA_TEST_ASSERT(failed_face_slots==HENKA_ERROR_OUT_OF_MEMORY&&
         sandbox3d_authoring_object_get_selected_component_count(object)==1024U);
     HENKA_TEST_ASSERT(henka_scene_set_entity_visible(scene,blocker,false)==HENKA_SUCCESS);
+    /* Compare an entire screen stroke with independent single ray picks.
+     * The 32 by 32 grid has a separate UV repeat on each face. */
+    {
+        const henka_vec2 from = {184, 256}, to = {328, 256};
+        sandbox3d_projection_stroke segment = {0};
+        HENKA_TEST_ASSERT(sandbox3d_projection_segment(&segment, object, &camera,
+            512, 512, from, from, 5U) == HENKA_SUCCESS);
+        sandbox3d_projection_stroke reference = segment;
+        const size_t live = henka_memory_get_allocation_count();
+        const Uint64 begin = SDL_GetTicksNS();
+        HENKA_TEST_ASSERT(sandbox3d_projection_segment(&segment, object, &camera,
+            512, 512, from, to, 5U) == HENKA_SUCCESS);
+        const double elapsed = (double)(SDL_GetTicksNS() - begin) / 1000000.0;
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == live);
+        for (int x = 185; x <= 328; ++x)
+        {
+            henka_ray brush_ray;
+            float limit;
+            HENKA_TEST_ASSERT(henka_camera_screen_pick_segment(&camera, 512, 512,
+                (henka_vec2){(float)x, 256}, &brush_ray, &limit) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(sandbox3d_projection_sample(&reference, object, brush_ray,
+                limit, 5U) == HENKA_SUCCESS);
+        }
+        HENKA_TEST_ASSERT(segment.connected && segment.face == reference.face &&
+            segment.column == reference.column && segment.row == reference.row &&
+            segment.uv.x == reference.uv.x && segment.uv.y == reference.uv.y);
+        HENKA_TEST_ASSERT(memcmp(&segment.candidate, &reference.candidate, sizeof(segment.candidate)) == 0);
+        HENKA_TEST_ASSERT(memcmp(&segment.candidate, &segment.initial, sizeof(segment.initial)) != 0);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_visible(scene, blocker, true) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_projection_segment(&segment, object, &camera,
+            512, 512, to, from, 5U) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!segment.connected &&
+            memcmp(&segment.candidate, &reference.candidate, sizeof(segment.candidate)) == 0);
+        HENKA_TEST_ASSERT(henka_scene_set_entity_visible(scene, blocker, false) == HENKA_SUCCESS);
+        printf("DENSE-PROJECTION faces=1024 pixels=144 elapsed_ms=%.3f\n", elapsed);
+    }
     start=SDL_GetTicksNS();
     HENKA_TEST_ASSERT(sandbox3d_modeling_selection_apply_scene(&session,false,&camera,scene,
         (henka_viewport){0,0,512,512},object,&selected)==HENKA_SUCCESS && selected==1024U);

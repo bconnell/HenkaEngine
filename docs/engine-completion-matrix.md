@@ -1468,3 +1468,25 @@ Offscreen and Mesa software OpenGL with KTX2 disabled for this validation
 scope only. Exact full integrated platform and desktop acceptance remain
 required; these results do not establish physical vehicle simulation or
 production-game completion.
+
+### Dense projected painting
+
+Base ef2e422d3338a6c32bb3bdc1531ebb7f2084d0f3. A brush segment previously
+walked every face for every pixel. The segment now borrows the existing
+selection acceleration code and owns its index only until the segment
+ends. Exact triangle order, UV interpolation, per sample scene visibility
+and the ordinary source walk remain authoritative.
+
+A focused GCC C17 ASan and UBSan harness projected 144 pixels across
+4096 quads. Three CPU timings in milliseconds were 2325.731, 2513.265
+and 2543.185 before the change and 52.045, 34.284 and 44.514 after it.
+Every final stroke matched the individual ray reference byte for byte
+and tracked allocations returned to zero. This isolated benchmark used
+an unobstructed visibility adapter. LeakSanitizer was disabled because
+of process tracing. These timings exclude scene occlusion and GPU work.
+
+The native dense editor test now compares a 1024 face stroke against
+144 individual samples, restores a foreground mesh and checks that no
+texels change through it. Strict GCC syntax checks passed with the
+pinned SDL headers. Windows execution, pointer latency and visual
+acceptance remain open.
