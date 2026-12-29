@@ -522,6 +522,8 @@ static henka_result sandbox3d_game_authoring_capture_texture_overrides(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    const henka_texture_descriptor fallback = henka_texture_descriptor_default_color();
+    renderer->texture_descriptor_mask = 0U;
     renderer->texture_override_mask = 0U;
     for (texture_index = 0U;
          texture_index < sizeof(effective_textures) / sizeof(effective_textures[0]);
@@ -542,7 +544,7 @@ static henka_result sandbox3d_game_authoring_capture_texture_overrides(
                 authoring->project_assets,
                 effective_textures[texture_index],
                 &metadata) != HENKA_SUCCESS ||
-            metadata.source_path == NULL ||
+            !metadata.has_texture_descriptor || metadata.source_path == NULL ||
             henka_assets_validate_project_texture_source(authoring->project_assets,
                 authoring->project_root, effective_textures[texture_index]) != HENKA_SUCCESS ||
             strlen(metadata.source_path) >= HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES ||
@@ -553,6 +555,11 @@ static henka_result sandbox3d_game_authoring_capture_texture_overrides(
                 metadata.source_path) < 0)
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        if (!henka_texture_descriptor_equal(&metadata.texture_descriptor, &fallback))
+        {
+            renderer->texture_descriptor_mask |= texture_override_bits[texture_index];
+            renderer->texture_descriptors[texture_index] = metadata.texture_descriptor;
         }
     }
     return HENKA_SUCCESS;

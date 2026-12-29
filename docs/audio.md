@@ -43,7 +43,7 @@ service in `engine/include/henka/audio.h`.
   borrowed objects.
 - Historically, HSCN v3 introduced per-object audio emitter settings and HSCN
   v4 introduced the document-level listener. The current writer emits HSCN
-  v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v33; older versions default fields
+  v34 with custom texture descriptors, otherwise v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v34; older versions default fields
   that were not yet present, and loading a legacy document does not rewrite it.
 
 The headless-safe mixer is the deterministic production-output boundary for

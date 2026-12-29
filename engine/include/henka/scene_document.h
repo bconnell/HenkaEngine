@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(33)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(34)
+#define HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION UINT32_C(34)
 #define HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION UINT32_C(33)
 #define HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION UINT32_C(32)
 #define HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION UINT32_C(31)
@@ -169,6 +170,9 @@ typedef struct henka_scene_document_renderer
     bool cast_shadows;
     bool receive_shadows;
     uint32_t texture_override_mask;
+    /* Indexed by texture override bit position. Absent slots use default color. */
+    uint32_t texture_descriptor_mask;
+    henka_texture_descriptor texture_descriptors[7];
     char base_color_texture_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char normal_texture_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char metallic_roughness_texture_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];

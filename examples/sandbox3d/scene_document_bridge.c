@@ -570,6 +570,7 @@ henka_result sandbox3d_scene_document_bridge_apply_project_texture_overrides(
     henka_material* in_out_material)
 {
     if (renderer == NULL || in_out_material == NULL ||
+        (renderer->texture_descriptor_mask & ~renderer->texture_override_mask) != 0U ||
         (renderer->texture_override_mask & ~HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_KNOWN_MASK) != 0U)
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_material candidate = *in_out_material;
@@ -587,11 +588,13 @@ henka_result sandbox3d_scene_document_bridge_apply_project_texture_overrides(
         if ((renderer->texture_override_mask & slots[i].bit) == 0U) continue;
         const char* path = henka_scene_document_renderer_texture_path(renderer, slots[i].bit);
         henka_texture* texture = NULL;
-        if (path == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (path == NULL || (!path[0] && (renderer->texture_descriptor_mask & slots[i].bit)))
+            return HENKA_ERROR_INVALID_ARGUMENT;
         if (path[0] != '\0')
         {
             if (assets == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
-            const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
+            const henka_texture_descriptor descriptor = (renderer->texture_descriptor_mask & slots[i].bit)
+                ? renderer->texture_descriptors[i] : henka_texture_descriptor_default_color();
             const henka_result result = henka_assets_load_project_texture(assets, strncmp(path,"runtime/",8U)==0 ? NULL : root,
                 path, &descriptor, &texture);
             if (result != HENKA_SUCCESS) return result;

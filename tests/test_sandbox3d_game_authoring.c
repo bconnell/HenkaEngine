@@ -1640,14 +1640,14 @@ cleanup:
     return success;
 }
 
-static bool test_manager_material_instance_persists_by_identity(bool project_texture)
+static bool test_manager_material_instance_persists_by_identity(bool project_texture, bool custom_descriptor)
 {
     const char* project_root = "build/test_tmp";
     const char* relative_path = "manager_material_instance_persistence.hscene";
     const char* material_identity = "materials/runtime-instance-persistence";
     const char* project_path = "build/test_tmp/project-override.ppm";
     const char* texture_path = project_texture ? "project-override.ppm" : "assets/textures/cube_albedo.png";
-    const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
+    henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
     henka_engine_config config;
     henka_engine* engine = NULL;
     henka_asset_manager* assets = NULL;
@@ -1677,6 +1677,12 @@ static bool test_manager_material_instance_persists_by_identity(bool project_tex
     size_t refreshed_count = 0U;
     bool success = false;
 
+    if (custom_descriptor)
+    {
+        descriptor.vertical_flip = true;
+        descriptor.wrap_v = HENKA_TEXTURE_WRAP_MIRRORED_REPEAT;
+        descriptor.anisotropy = 2.5f;
+    }
     memset(&config, 0, sizeof(config));
     config.application_name = "Henka Manager Material Instance Persistence Test";
     config.window_width = 320;
@@ -1834,6 +1840,9 @@ static bool test_manager_material_instance_persists_by_identity(bool project_tex
         loaded_material.base_color.z == instance_material.base_color.z &&
         loaded_material.roughness == instance_material.roughness &&
         loaded_material.base_color_texture == override_texture &&
+        object.renderer.texture_descriptor_mask ==
+            (custom_descriptor ? HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR : 0U) &&
+        (!custom_descriptor || henka_texture_descriptor_equal(&descriptor, &object.renderer.texture_descriptors[0])) &&
         loaded_material.use_texture == material.use_texture &&
         strcmp(object.renderer.material_path, material_identity) == 0 &&
         object.renderer.material_override;
@@ -5977,8 +5986,9 @@ int main(void)
         fprintf(stderr, "manager material identity persistence test failed\n");
         return 1;
     }
-    if (!test_manager_material_instance_persists_by_identity(false) ||
-        !test_manager_material_instance_persists_by_identity(true))
+    if (!test_manager_material_instance_persists_by_identity(false, false) ||
+        !test_manager_material_instance_persists_by_identity(true, false) ||
+        !test_manager_material_instance_persists_by_identity(true, true))
     {
         fprintf(stderr, "manager material instance persistence test failed\n");
         return 1;
