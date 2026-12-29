@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <henka/henka.h>
+#include "../engine/src/henka_internal.h"
+#include "../engine/src/renderer/renderer_opengl_texture_data.h"
 
 /* Tiny original RGBA8 sRGB KTX2, generated using the pinned KTX writer:
  * 4x4 base (0x70 bytes), 2x2 supplied mip (0x31 bytes). Kept inline so
@@ -40,6 +42,43 @@ static const unsigned char mips[]={
     0x70U, 0x70U, 0x70U, 0x70U, 0x70U, 0x70U, 0x70U, 0x70U,
 };
 
+/* Check actual admitted GPU texels independently of cached metadata.
+ * Reading encoded bytes from the sRGB texture must preserve supplied
+ * levels exactly, and must not replace them with a generated chain. */
+static void verify_supplied_mips(const henka_texture* texture)
+{
+    const henka_opengl_texture_data* backend = texture->backend_data;
+    GLint previous_binding = 0, maximum_level = -1, pixel_pack_buffer = 0;
+    const GLenum pack_fields[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+        GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS};
+    const GLint tight_pack[] = {1, 0, 0, 0};
+    GLint previous_pack[sizeof(pack_fields)/sizeof(pack_fields[0])];
+    unsigned char base[64] = {0}, lower[16] = {0};
+    assert(backend && backend->texture_id);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_binding);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pixel_pack_buffer);
+    assert(pixel_pack_buffer == 0);
+    for (size_t i = 0U; i < sizeof(pack_fields)/sizeof(pack_fields[0]); ++i)
+    {
+        glGetIntegerv(pack_fields[i], &previous_pack[i]);
+        glPixelStorei(pack_fields[i], tight_pack[i]);
+    }
+    glBindTexture(GL_TEXTURE_2D, backend->texture_id);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &maximum_level);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, base);
+    glGetTexImage(GL_TEXTURE_2D, 1, GL_RGBA, GL_UNSIGNED_BYTE, lower);
+    for (size_t i = 0U; i < sizeof(pack_fields)/sizeof(pack_fields[0]); ++i)
+        glPixelStorei(pack_fields[i], previous_pack[i]);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)previous_binding);
+    assert(glGetError() == GL_NO_ERROR);
+    printf("Native KTX2 driver readback: maximum level %d, base %u, supplied lower %u\n",
+        maximum_level, (unsigned)base[0], (unsigned)lower[0]);
+    fflush(stdout);
+    assert(maximum_level == 1);
+    for (size_t i = 0U; i < sizeof(base); ++i) assert(base[i] == 0x70U);
+    for (size_t i = 0U; i < sizeof(lower); ++i) assert(lower[i] == 0x31U);
+}
+
 int main(void)
 {
     henka_engine_config config={0};
@@ -58,6 +97,18 @@ int main(void)
         return 1;
     }
     assert(info.width==4 && info.height==4 && info.source_byte_size==sizeof(mips) && info.backend_ready);
+    verify_supplied_mips(tex);
+    assert(info.mip_count==2 && info.resident_mip_count==2 && info.resident_gpu_bytes==80U);
+    henka_texture_destroy(tex);
+    /* Supplied chain remains authoritative even when generation is disabled. */
+    henka_texture_descriptor supplied=desc;
+    supplied.generate_mipmaps=false;
+    supplied.min_filter=HENKA_TEXTURE_FILTER_LINEAR;
+    tex=NULL;
+    assert(henka_texture_create_from_ktx2_memory(engine,mips,sizeof(mips),&supplied,&tex)==HENKA_SUCCESS);
+    assert(henka_texture_get_info(tex,&info)==HENKA_SUCCESS);
+    verify_supplied_mips(tex);
+    assert(info.mip_count==2 && info.resident_mip_count==2 && info.resident_gpu_bytes==80U);
     henka_texture_destroy(tex);
     unsigned char malformed[sizeof(mips)];
     memcpy(malformed,mips,sizeof(mips));

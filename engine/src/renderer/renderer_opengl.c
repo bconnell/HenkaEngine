@@ -24,6 +24,8 @@
 #include "opengl_capability_policy.h"
 #include "scene_target_policy.h"
 #include "temporal_camera_policy.h"
+#include "ktx2_header.h"
+#include "renderer_opengl_texture_data.h"
 
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
@@ -684,11 +686,7 @@ typedef struct henka_opengl_mesh_data
     henka_opengl_interaction_memo interaction_memo;
 } henka_opengl_mesh_data;
 
-typedef struct henka_opengl_texture_data
-{
-    GLuint texture_id;
-    uint64_t tracked_gpu_bytes;
-} henka_opengl_texture_data;
+
 
 static henka_opengl_functions g_gl;
 
@@ -802,6 +800,7 @@ static uint32_t henka_opengl_ktx2_capabilities(void)
         capabilities |= HENKA_KTX2_CAPABILITY_ASTC_4X4;
     return capabilities;
 }
+#endif
 
 static GLenum henka_opengl_ktx2_internal_format(
     henka_ktx2_gpu_format format,
@@ -831,7 +830,26 @@ static GLenum henka_opengl_ktx2_internal_format(
             return 0U;
     }
 }
-#endif
+
+static void henka_opengl_apply_texture_anisotropy(
+    const henka_texture_descriptor* descriptor)
+{
+    if (descriptor->anisotropy > 0.0f &&
+        henka_opengl_extension_supported("GL_EXT_texture_filter_anisotropic"))
+    {
+        GLfloat maximum_anisotropy = 1.0f;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maximum_anisotropy);
+        if (isfinite(maximum_anisotropy) && maximum_anisotropy >= 1.0f)
+        {
+            GLfloat requested_anisotropy = descriptor->anisotropy < maximum_anisotropy ?
+                descriptor->anisotropy : maximum_anisotropy;
+            if (requested_anisotropy >= 1.0f)
+            {
+                glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, requested_anisotropy);
+            }
+        }
+    }
+}
 
 static GLint henka_opengl_uniform_location(GLuint program, const char* name)
 {
@@ -12268,21 +12286,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
                 GL_CLAMP_TO_EDGE :
                 descriptor->wrap_v == HENKA_TEXTURE_WRAP_MIRRORED_REPEAT ?
                 GL_MIRRORED_REPEAT : GL_REPEAT);
-        if (descriptor->anisotropy > 0.0f &&
-            henka_opengl_extension_supported("GL_EXT_texture_filter_anisotropic"))
-        {
-            GLfloat maximum_anisotropy = 1.0f;
-            glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maximum_anisotropy);
-            if (isfinite(maximum_anisotropy) && maximum_anisotropy >= 1.0f)
-            {
-                GLfloat requested_anisotropy = descriptor->anisotropy < maximum_anisotropy ?
-                    descriptor->anisotropy : maximum_anisotropy;
-                if (requested_anisotropy >= 1.0f)
-                {
-                    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, requested_anisotropy);
-                }
-            }
-        }
+        henka_opengl_apply_texture_anisotropy(descriptor);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(
             GL_TEXTURE_2D,
@@ -12423,6 +12427,52 @@ static henka_result henka_opengl_create_texture_from_pixels(
     return HENKA_SUCCESS;
 }
 
+#if !defined(HENKA_WITH_KTX2_TRANSCODER)
+/* The source is caller-owned for the synchronous invocation. Validate every
+ * supplied RGBA mip before publishing anything, then borrow those exact
+ * bytes into the same GPU upload transaction as the transcoder path. */
+static henka_result henka_opengl_prepare_native_ktx2(const unsigned char* data,
+    size_t data_size,const henka_texture_descriptor* descriptor,
+    uint32_t max_resident_mips,henka_ktx2_upload* upload)
+{
+    henka_ktx2_header header;
+    uint32_t width,height,max_levels=1U;
+    size_t total=0U;
+    if (max_resident_mips!=0U || !henka_ktx2_preflight(data,data_size,&header) ||
+        !header.levels || header.supercompression!=0U ||
+        (header.vk_format!=37U && header.vk_format!=43U) ||
+        ((header.vk_format==43U)!=(descriptor->color_space==HENKA_TEXTURE_COLOR_SPACE_SRGB)))
+        return HENKA_ERROR_ASSET_SOURCE;
+    for (width=header.width,height=header.height;width>1U||height>1U;
+        width=width>1U?width/2U:1U,height=height>1U?height/2U:1U) ++max_levels;
+    if (header.levels>max_levels) return HENKA_ERROR_ASSET_SOURCE;
+    width=header.width;height=header.height;
+    for (uint32_t i=0U;i<header.levels;++i)
+    {
+        henka_ktx2_level_record level;
+        size_t expected;
+        if (!henka_ktx2_read_level(data,data_size,i,&level) ||
+            !henka_checked_rgba8_size((int)width,(int)height,&expected) ||
+            level.length!=(uint64_t)expected || level.uncompressed_length!=(uint64_t)expected ||
+            !henka_checked_size_add(total,expected,&total) || total>HENKA_MAX_TEXTURE_DECODED_BYTES)
+            return HENKA_ERROR_ASSET_SOURCE;
+        upload->levels[i]=(henka_ktx2_upload_level){(size_t)level.offset,expected,(int)width,(int)height};
+        width=width>1U?width/2U:1U;height=height>1U?height/2U:1U;
+    }
+    upload->borrowed_data=data;
+    upload->data_size=total;
+    upload->width=(int)header.width;upload->height=(int)header.height;
+    upload->level_count=header.levels;upload->total_level_count=header.levels;
+    upload->is_srgb=header.vk_format==43U;
+    upload->format=HENKA_KTX2_GPU_FORMAT_RGBA8;
+    return HENKA_SUCCESS;
+}
+static void henka_ktx2_upload_dispose(henka_ktx2_upload* upload)
+{
+    memset(upload,0,sizeof(*upload)); /* native source remains caller-owned */
+}
+#endif
+
 henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limit(
     struct henka_renderer* renderer,
     const unsigned char* data,
@@ -12431,7 +12481,6 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
     uint32_t max_resident_mips,
     struct henka_texture** out_texture)
 {
-#if defined(HENKA_WITH_KTX2_TRANSCODER)
     henka_opengl_texture_context_guard context_guard;
     henka_ktx2_upload upload;
     henka_opengl_renderer_state* state;
@@ -12461,6 +12510,7 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
         state, &context_guard, "KTX2 texture creation");
     if (operation_result != HENKA_SUCCESS)
         return operation_result;
+#if defined(HENKA_WITH_KTX2_TRANSCODER)
     operation_result = henka_ktx2_prepare_upload_with_mip_limit(
         data,
         data_size,
@@ -12469,6 +12519,9 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
         henka_opengl_ktx2_capabilities(),
         max_resident_mips,
         &upload);
+#else
+    operation_result = henka_opengl_prepare_native_ktx2(data,data_size,descriptor,max_resident_mips,&upload);
+#endif
     if (operation_result != HENKA_SUCCESS)
     {
         context_result = henka_opengl_end_texture_context(
@@ -12534,11 +12587,12 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
             GL_TEXTURE_WRAP_T,
             descriptor->wrap_v == HENKA_TEXTURE_WRAP_CLAMP_TO_EDGE ? GL_CLAMP_TO_EDGE :
                 descriptor->wrap_v == HENKA_TEXTURE_WRAP_MIRRORED_REPEAT ? GL_MIRRORED_REPEAT : GL_REPEAT);
+        henka_opengl_apply_texture_anisotropy(descriptor);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         for (level = 0U; level < upload.level_count; ++level)
         {
             const henka_ktx2_upload_level* upload_level = &upload.levels[level];
-            const unsigned char* level_data = upload.data + upload_level->offset;
+            const unsigned char* level_data = (upload.borrowed_data ? upload.borrowed_data : upload.data) + upload_level->offset;
             if (upload.compressed)
             {
                 g_gl.CompressedTexImage2D(
@@ -12630,16 +12684,6 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
     *out_texture = texture;
     henka_ktx2_upload_dispose(&upload);
     return HENKA_SUCCESS;
-#else
-    (void)renderer;
-    (void)data;
-    (void)data_size;
-    (void)descriptor;
-    (void)max_resident_mips;
-    if (out_texture != NULL)
-        *out_texture = NULL;
-    return HENKA_ERROR_ASSET_SOURCE;
-#endif
 }
 
 henka_result henka_opengl_renderer_create_texture_from_ktx2_memory(

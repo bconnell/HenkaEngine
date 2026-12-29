@@ -725,15 +725,8 @@ henka_result henka_renderer_create_texture_from_ktx2_memory_with_mip_limit(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-#if defined(HENKA_WITH_KTX2_TRANSCODER)
     return henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limit(
         renderer, data, data_size, descriptor, max_resident_mips, out_texture);
-#else
-    (void)data;
-    (void)data_size;
-    (void)max_resident_mips;
-    return HENKA_ERROR_ASSET_SOURCE;
-#endif
 }
 
 henka_result henka_renderer_create_texture_from_ktx2_memory(
