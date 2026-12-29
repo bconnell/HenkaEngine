@@ -746,7 +746,7 @@ bool henka_persistence_ranges_overlap(const void* a, size_t n, const void* b, si
 /* Inspect paths using the same native path encoding as runtime file I/O.
  * The supplied root is trusted; only relative descendants are inspected.
  * Keep the normalized string intact after each component check. */
-static henka_result henka_confined_file_check(char* path, size_t relative_length, bool allow_missing)
+static henka_result henka_confined_file_check(char* path, size_t relative_length, bool allow_missing, bool* exists)
 {
     const size_t length = strlen(path);
     if (relative_length == 0U || relative_length > length)
@@ -780,13 +780,15 @@ static henka_result henka_confined_file_check(char* path, size_t relative_length
         path[i] = saved;
         if (!valid && !(allow_missing && missing))
             return HENKA_ERROR_PLATFORM;
+        if (final && exists != NULL) *exists = valid;
     }
     return HENKA_SUCCESS;
 }
 
-henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
-    bool allow_missing, char** out_path)
+static henka_result henka_path_resolve_confined_file_impl(const char* root, const char* relative,
+    bool allow_missing, char** out_path, bool* exists)
 {
+    if (exists) *exists = false;
     if (!out_path) return HENKA_ERROR_INVALID_ARGUMENT;
     *out_path = NULL;
     if (!root || !*root || !relative || !*relative)
@@ -794,10 +796,27 @@ henka_result henka_path_resolve_confined_file(const char* root, const char* rela
     char* path = NULL;
     henka_result r = henka_path_resolve_confined(root, relative, &path);
     if (r == HENKA_SUCCESS)
-        r = henka_confined_file_check(path, strlen(relative), allow_missing);
+        r = henka_confined_file_check(path, strlen(relative), allow_missing, exists);
     if (r == HENKA_SUCCESS) *out_path = path;
     else henka_free(path);
     return r;
+}
+
+henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
+    bool allow_missing, char** out_path)
+{
+    return henka_path_resolve_confined_file_impl(root, relative, allow_missing, out_path, NULL);
+}
+
+henka_result henka_path_probe_confined_file(const char* root, const char* relative,
+    char** out_path, bool* exists)
+{
+    if (!exists)
+    {
+        if (out_path) *out_path = NULL;
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return henka_path_resolve_confined_file_impl(root, relative, true, out_path, exists);
 }
 
 henka_result henka_persistence_read_confined_bytes(const char* root, const char* relative,
@@ -847,8 +866,8 @@ henka_result henka_persistence_write_confined_asset(const char* root, const char
     if (r != HENKA_SUCCESS) goto cleanup;
     if (size > capacity) { r = HENKA_ERROR_INVALID_STATE; goto cleanup; }
     r = henka_path_ensure_parent_directory(path);
-    if (r == HENKA_SUCCESS) r = henka_confined_file_check(path, length, true);
-    if (r == HENKA_SUCCESS) r = henka_confined_file_check(temporary, total - 1U, true);
+    if (r == HENKA_SUCCESS) r = henka_confined_file_check(path, length, true, NULL);
+    if (r == HENKA_SUCCESS) r = henka_confined_file_check(temporary, total - 1U, true, NULL);
     if (r != HENKA_SUCCESS) goto cleanup;
     file = henka_persistence_open_file(temporary, "wbx");
     if (!file) { r = HENKA_ERROR_PLATFORM; goto cleanup; }

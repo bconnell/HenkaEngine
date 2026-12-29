@@ -444,7 +444,7 @@ static henka_result henka_material_file_save_texture(
 }
 
 static henka_result henka_material_file_load_texture(
-    henka_asset_manager* manager,
+    henka_asset_manager* manager, const char* root,
     const henka_settings* settings,
     const char* suffix,
     henka_material_texture_slot slot,
@@ -484,8 +484,8 @@ static henka_result henka_material_file_load_texture(
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }
-    result = henka_assets_load_texture_with_descriptor(
-        manager, source_path, &descriptor, &texture);
+    result = henka_assets_load_project_texture(
+        manager, root, source_path, &descriptor, &texture);
     if (result != HENKA_SUCCESS)
     {
         return result;
@@ -672,7 +672,7 @@ static henka_result henka_material_file_check_size(const char* path)
 }
 
 henka_result henka_material_asset_settings_decode(
-    henka_asset_manager* manager,
+    henka_asset_manager* manager, const char* root,
     const henka_settings* settings,
     const henka_material* material_template,
     henka_material* out_material)
@@ -803,7 +803,7 @@ henka_result henka_material_asset_settings_decode(
 
 #define HENKA_MATERIAL_FILE_READ_TEXTURE(field, slot, target) do { \
         result = henka_material_file_load_texture( \
-            manager, settings, field, slot, file_version, &candidate.target); \
+            manager, root, settings, field, slot, file_version, &candidate.target); \
     if (result != HENKA_SUCCESS) { return result; } \
 } while (0)
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.base_color_texture", HENKA_MATERIAL_TEXTURE_SLOT_BASE_COLOR, base_color_texture);
@@ -825,7 +825,7 @@ henka_result henka_material_asset_settings_decode(
 
 
 henka_result henka_material_asset_file_load(
-    henka_asset_manager* manager,const char* resolved_path,
+    henka_asset_manager* manager,const char* root,const char* resolved_path,
     const henka_material* material_template,henka_material* out_material)
 {
     if (!manager || !resolved_path || !material_template || !material_template->shader || !out_material)
@@ -834,7 +834,7 @@ henka_result henka_material_asset_file_load(
     henka_result result=henka_material_file_check_size(resolved_path);
     if (result==HENKA_SUCCESS) result=henka_settings_create(&settings);
     if (result==HENKA_SUCCESS) result=henka_settings_load_file(settings,resolved_path);
-    if (result==HENKA_SUCCESS) result=henka_material_asset_settings_decode(manager,settings,material_template,out_material);
+    if (result==HENKA_SUCCESS) result=henka_material_asset_settings_decode(manager,root,settings,material_template,out_material);
     henka_settings_destroy(settings);
     return result;
 }

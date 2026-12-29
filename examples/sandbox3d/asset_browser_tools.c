@@ -76,10 +76,10 @@ henka_result sandbox3d_asset_browser_format_item_label(
         written = snprintf(
             out_label,
             out_label_capacity,
-            "[%s] %s",
+            "[%s] %s%s",
             sandbox3d_texture_usage_label(
                 item->metadata.texture_descriptor.usage),
-            name);
+            name, item->metadata.source_root ? " (project)" : "");
     }
     else
     {
@@ -440,16 +440,10 @@ henka_result sandbox3d_asset_browser_retry(
     if (metadata->type == HENKA_ASSET_TYPE_TEXTURE)
     {
         henka_texture* texture = NULL;
-        return metadata->has_texture_descriptor
-            ? henka_assets_retry_failed_texture_with_descriptor(
-                manager,
-                metadata->source_path,
-                &metadata->texture_descriptor,
-                &texture)
-            : henka_assets_retry_failed_texture(
-                manager,
-                metadata->source_path,
-                &texture);
+        const henka_texture_descriptor descriptor = metadata->has_texture_descriptor
+            ? metadata->texture_descriptor : henka_texture_descriptor_default_color();
+        return henka_assets_retry_failed_texture_in_root(
+            manager, metadata->source_root, metadata->source_path, &descriptor, &texture);
     }
 
     {
@@ -516,6 +510,10 @@ static bool sandbox3d_asset_browser_is_first_identity(
             {
                 return false;
             }
+            if ((previous.source_root == NULL) != (metadata->source_root == NULL) ||
+                (previous.source_root != NULL && !sandbox3d_asset_browser_source_identity_equal(
+                    previous.source_root, metadata->source_root)))
+                continue;
             if (previous.has_texture_descriptor ==
                 metadata->has_texture_descriptor &&
                 (!metadata->has_texture_descriptor ||

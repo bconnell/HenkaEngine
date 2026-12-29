@@ -19,6 +19,7 @@ struct sandbox3d_scene_document_bridge
     henka_scene_document* document;
     henka_scene* scene;
     henka_asset_manager* assets;
+    char project_root[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     bool play_locked;
     size_t binding_count;
     sandbox3d_scene_document_binding bindings[
@@ -194,6 +195,19 @@ henka_result sandbox3d_scene_document_bridge_set_asset_manager(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    bridge->assets = assets;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_document_bridge_set_project_assets(
+    sandbox3d_scene_document_bridge* bridge, henka_asset_manager* assets,
+    const char* project_root)
+{
+    if (!bridge || !project_root || !project_root[0])
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t length = strlen(project_root);
+    if (length >= sizeof(bridge->project_root)) return HENKA_ERROR_LIMIT;
+    memcpy(bridge->project_root, project_root, length + 1U);
     bridge->assets = assets;
     return HENKA_SUCCESS;
 }
@@ -550,8 +564,8 @@ henka_result sandbox3d_scene_document_bridge_overlay_material(
     return HENKA_SUCCESS;
 }
 
-henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
-    henka_asset_manager* assets,
+henka_result sandbox3d_scene_document_bridge_apply_project_texture_overrides(
+    henka_asset_manager* assets, const char* root,
     const henka_scene_document_renderer* renderer,
     henka_material* in_out_material)
 {
@@ -577,7 +591,9 @@ henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
         if (path[0] != '\0')
         {
             if (assets == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
-            const henka_result result = henka_assets_load_texture(assets, path, &texture);
+            const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
+            const henka_result result = henka_assets_load_project_texture(assets, strncmp(path,"runtime/",8U)==0 ? NULL : root,
+                path, &descriptor, &texture);
             if (result != HENKA_SUCCESS) return result;
         }
         *slots[i].slot = texture;
@@ -586,6 +602,14 @@ henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
     }
     *in_out_material = candidate;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
+    henka_asset_manager* assets, const henka_scene_document_renderer* renderer,
+    henka_material* in_out_material)
+{
+    return sandbox3d_scene_document_bridge_apply_project_texture_overrides(
+        assets, NULL, renderer, in_out_material);
 }
 
 static henka_result sandbox3d_scene_document_bridge_build_object_update(
@@ -675,8 +699,8 @@ static henka_result sandbox3d_scene_document_bridge_build_object_update(
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
-        if (sandbox3d_scene_document_bridge_apply_texture_overrides(
-                bridge->assets,
+        if (sandbox3d_scene_document_bridge_apply_project_texture_overrides(
+                bridge->assets, bridge->project_root[0] ? bridge->project_root : NULL,
                 &object->renderer,
                 &material) != HENKA_SUCCESS)
         {

@@ -1640,11 +1640,14 @@ cleanup:
     return success;
 }
 
-static bool test_manager_material_instance_persists_by_identity(void)
+static bool test_manager_material_instance_persists_by_identity(bool project_texture)
 {
     const char* project_root = "build/test_tmp";
     const char* relative_path = "manager_material_instance_persistence.hscene";
     const char* material_identity = "materials/runtime-instance-persistence";
+    const char* project_path = "build/test_tmp/project-override.ppm";
+    const char* texture_path = project_texture ? "project-override.ppm" : "assets/textures/cube_albedo.png";
+    const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
     henka_engine_config config;
     henka_engine* engine = NULL;
     henka_asset_manager* assets = NULL;
@@ -1680,6 +1683,20 @@ static bool test_manager_material_instance_persists_by_identity(void)
     config.window_height = 240;
     config.enable_vsync = false;
     config.asset_base_path = ".";
+    if (project_texture)
+    {
+        static const char ppm[] = "P6\n2 1\n255\n\xff\x00\x00\x00\xff\x00";
+        FILE* file = NULL;
+        config.user_data_base_path = project_root;
+#if defined(_WIN32)
+        if (fopen_s(&file, project_path, "wb") != 0) file = NULL;
+#else
+        file = fopen(project_path,"wb");
+#endif
+        if (file == NULL) goto cleanup;
+        const bool written = fwrite(ppm,1U,sizeof(ppm)-1U,file)==sizeof(ppm)-1U;
+        if (fclose(file)!=0 || !written) goto cleanup;
+    }
     if (henka_engine_create(&config, &engine) != HENKA_SUCCESS)
     {
         goto cleanup;
@@ -1691,15 +1708,15 @@ static bool test_manager_material_instance_persists_by_identity(void)
             "assets/shaders/basic_lit.vert",
             "assets/shaders/basic_lit.frag",
             &shader) != HENKA_SUCCESS ||
-        henka_assets_load_texture(
-            assets,
-            "assets/textures/cube_albedo.png",
-            &override_texture) != HENKA_SUCCESS ||
+        henka_assets_load_project_texture(assets, project_texture ? project_root : NULL,
+            texture_path, &descriptor, &override_texture) != HENKA_SUCCESS ||
         henka_assets_get_texture_metadata(
             assets,
             override_texture,
             &texture_metadata) != HENKA_SUCCESS ||
-        texture_metadata.source_path == NULL)
+        texture_metadata.source_path == NULL ||
+        (project_texture && (!texture_metadata.loaded || texture_metadata.fallback ||
+            !texture_metadata.source_root || strcmp(texture_metadata.source_root,project_root)!=0)))
     {
         goto cleanup;
     }
@@ -1825,6 +1842,7 @@ cleanup:
     sandbox3d_game_authoring_destroy(authoring);
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);
+    if (project_texture) (void)remove(project_path);
     (void)remove("build/test_tmp/henka.project");
     (void)remove("build/test_tmp/manager_material_instance_persistence.hscene");
     return success;
@@ -5959,7 +5977,8 @@ int main(void)
         fprintf(stderr, "manager material identity persistence test failed\n");
         return 1;
     }
-    if (!test_manager_material_instance_persists_by_identity())
+    if (!test_manager_material_instance_persists_by_identity(false) ||
+        !test_manager_material_instance_persists_by_identity(true))
     {
         fprintf(stderr, "manager material instance persistence test failed\n");
         return 1;

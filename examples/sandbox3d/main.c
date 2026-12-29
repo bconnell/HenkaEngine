@@ -45923,7 +45923,8 @@ static void sandbox3d_draw_utility_panel(
                     if (state->asset_browser_type == HENKA_ASSET_TYPE_TEXTURE && items[item_index].metadata.source_path != NULL)
                     {
                         henka_texture* selected_texture = NULL;
-                        if (henka_assets_load_texture(henka_engine_get_asset_manager(engine), items[item_index].metadata.source_path, &selected_texture) == HENKA_SUCCESS)
+                        if (henka_assets_get_texture_at_metadata_index(assets,
+                                items[item_index].metadata_index, &selected_texture) == HENKA_SUCCESS)
                         {
                             state->asset_browser_selected_texture = selected_texture;
                             if (state->material_texture_pick.active)

@@ -1468,3 +1468,38 @@ Offscreen and Mesa software OpenGL with KTX2 disabled for this validation
 scope only. Exact full integrated platform and desktop acceptance remain
 required; these results do not establish physical vehicle simulation or
 production-game completion.
+
+### Project-scoped material textures
+
+This batch descends from the rendering and source-integrity reconciliation
+`231207b843d3dff2108bab6cabac09f0895e2898`. A native material with a
+valid texture saved beside the project failed in a fresh process because
+the manager opened the relative path under the executable's asset base.
+The public-safe regression reproduced a real source failure with a
+two-pixel image, not a mocked loader.
+
+Project material definitions and scene overrides now resolve present
+project files through the shared texture manager. Root, canonical relative
+path and descriptor distinguish cached sources. Missing project files
+retain legacy engine-base compatibility; a previously scoped source does
+not silently rebound to another root. The file preflight rejects unsafe
+descendants, and the retained source root is used for reload, fallback
+retry and residency reads. Asset Browser selection resolves the exact
+metadata row without reopening a different semantic texture. Material
+save and cached-definition reuse reject a source that cannot be
+reconstructed in the destination project scope.
+
+The native Linux Release build and strict compiler checks passed. The
+focused real Mesa OpenGL suite exercised distinct project roots sharing
+a filename, reload and failed reload identity, fallback retry, material
+save, and cache identity. The adjacent material and texture transaction
+tests passed; two actual game-authoring material-instance Save/Open
+tests (engine-base and project-root override) passed with clean tracked
+memory shutdown. Windows integration, visual desktop interaction, and
+cross-platform residency acceptance remain open.
+
+This does not make arbitrary concurrent filesystem mutation safe or
+complete portability for external mesh, audio or other dependencies.
+The legacy scene override format stores paths but not arbitrary texture
+descriptors; exact descriptor round-trips require a separate compatible
+format extension. No private scene content or assets are included.
