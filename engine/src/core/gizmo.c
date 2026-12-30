@@ -566,7 +566,15 @@ henka_result henka_gizmo_project_axis_delta(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    *out_delta = henka_vec3_dot(henka_vec3_subtract(current_point, start_point), henka_vec3_normalize(axis_direction));
+    /* Project before narrowing. Perpendicular components may span more
+     * than FLT_MAX even when the requested displacement is small. */
+    const henka_vec3 axis = henka_vec3_normalize(axis_direction);
+    const double delta = ((double)current_point.x - start_point.x) * axis.x +
+        ((double)current_point.y - start_point.y) * axis.y +
+        ((double)current_point.z - start_point.z) * axis.z;
+    if (!isfinite(delta) || fabs(delta) > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out_delta = (float)delta;
     return HENKA_SUCCESS;
 }
 
@@ -1158,6 +1166,11 @@ henka_result henka_gizmo_begin_drag(
         (hit->axis < HENKA_GIZMO_AXIS_X || hit->axis > HENKA_GIZMO_AXIS_Z))
         return HENKA_ERROR_INVALID_ARGUMENT;
 
+    /* A projected ring can cross the pivot when viewed edge on. */
+    if (model->mode == HENKA_GIZMO_MODE_ROTATE &&
+        model->mouse_local.x == model->screen_center.x && model->mouse_local.y == model->screen_center.y)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
     if (move || scale_axis)
     {
         const henka_vec2 axis_delta = henka_gizmo_vec2_subtract(selected->screen_end, selected->screen_start);
@@ -1214,6 +1227,13 @@ henka_result henka_gizmo_begin_drag(
     return HENKA_SUCCESS;
 }
 
+static bool henka_gizmo_finite_transform(henka_transform transform)
+{
+    return henka_gizmo_finite_vec3(transform.position) && henka_gizmo_finite_vec3(transform.scale) &&
+        isfinite(transform.rotation.x) && isfinite(transform.rotation.y) &&
+        isfinite(transform.rotation.z) && isfinite(transform.rotation.w);
+}
+
 henka_result henka_gizmo_apply_drag_to_transform(
     const henka_gizmo_drag_state* drag,
     henka_vec2 current_mouse_local,
@@ -1232,6 +1252,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
     }
 
     transform = drag->drag_start_transform;
+    if (!henka_gizmo_finite_transform(transform))
+        return HENKA_ERROR_NUMERIC_RANGE;
+
     /* A press/release at the visible handle is not a transform. In
      * particular, uniform-scale's minimum reference radius must not turn a
      * zero-motion click into a destructive shrink or snap. */
@@ -1308,7 +1331,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
             }
 
             if (!isfinite(drag->drag_start_angle) || fabsf(drag->drag_start_angle) > HENKA_PI ||
-                !henka_gizmo_finite_point(drag->drag_center_screen))
+                !henka_gizmo_finite_point(drag->drag_center_screen) ||
+                (current_mouse_local.x == drag->drag_center_screen.x &&
+                 current_mouse_local.y == drag->drag_center_screen.y))
                 return HENKA_ERROR_INVALID_ARGUMENT;
 
             current_angle = atan2f(
@@ -1456,14 +1481,8 @@ henka_result henka_gizmo_apply_drag_to_transform(
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (!isfinite(transform.position.x) || !isfinite(transform.position.y) || !isfinite(transform.position.z) ||
-        !isfinite(transform.rotation.x) || !isfinite(transform.rotation.y) ||
-        !isfinite(transform.rotation.z) || !isfinite(transform.rotation.w) ||
-        !isfinite(transform.scale.x) || !isfinite(transform.scale.y) || !isfinite(transform.scale.z))
-    {
+    if (!henka_gizmo_finite_transform(transform))
         return HENKA_ERROR_NUMERIC_RANGE;
-    }
-
     *out_transform = transform;
     return HENKA_SUCCESS;
 }

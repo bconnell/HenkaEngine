@@ -200,8 +200,83 @@ static void henka_test_gizmo_stale_move_hit(void)
     HENKA_TEST_ASSERT(!drag.dragging);
 }
 
+static void henka_test_gizmo_projection_range(void)
+{
+    const henka_vec3 origin = {0, 0, 0};
+    const henka_vec3 axis = {1, 0, 0};
+    const henka_vec3 forward = {0, 0, -1};
+    henka_ray start = {{-FLT_MAX, 0, 4}, forward};
+    henka_ray current = {{FLT_MAX, 0, 4}, forward};
+    float delta = 17.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_project_axis_delta(origin, axis, forward, start, current, &delta)
+        == HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(delta == 17.0f);
+
+    /* Large perpendicular motion must not contaminate the selected axis. */
+    start.origin = (henka_vec3){2, -FLT_MAX, 4};
+    current.origin = (henka_vec3){5, FLT_MAX, 4};
+    HENKA_TEST_ASSERT(henka_gizmo_project_axis_delta(origin, axis, forward, start, current, &delta)
+        == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(delta == 3.0f);
+}
+
+static void henka_test_gizmo_rotation_pivot(void)
+{
+    henka_gizmo_drag_state drag = {0};
+    henka_transform output = henka_transform_identity();
+    drag.dragging = true;
+    drag.active_mode = HENKA_GIZMO_MODE_ROTATE;
+    drag.active_axis = HENKA_GIZMO_AXIS_Z;
+    drag.drag_start_transform = output;
+    drag.drag_center_screen = (henka_vec2){50, 50};
+    drag.drag_start_mouse_local = (henka_vec2){50, 70};
+    drag.drag_start_angle = HENKA_PI * 0.5f;
+    output.scale.x = 7.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, drag.drag_center_screen, NULL, &output)
+        == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(output.scale.x == 7.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, (henka_vec2){70, 50}, NULL, &output)
+        == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(output.rotation.w != 1.0f);
+}
+
+static void henka_test_gizmo_invalid_press(void)
+{
+    henka_gizmo_model model = {0};
+    henka_gizmo_handle_hit hit = {0};
+    henka_gizmo_drag_state drag = {0};
+    model.valid = true;
+    model.mode = HENKA_GIZMO_MODE_ROTATE;
+    model.handle_count = 1U;
+    model.handles[0].mode = model.mode;
+    model.handles[0].visible = true;
+    model.handles[0].type = hit.type = HENKA_GIZMO_HANDLE_ROTATE_RING;
+    model.handles[0].axis = hit.axis = HENKA_GIZMO_AXIS_X;
+    hit.hit = true;
+    HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(!drag.dragging);
+}
+
+static void henka_test_gizmo_invalid_restore(void)
+{
+    henka_gizmo_drag_state drag = {0};
+    henka_transform output = henka_transform_identity();
+    drag.dragging = true;
+    drag.active_mode = HENKA_GIZMO_MODE_MOVE;
+    drag.active_axis = HENKA_GIZMO_AXIS_X;
+    drag.drag_start_transform = output;
+    drag.drag_start_transform.scale.x = NAN;
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, drag.drag_start_mouse_local, NULL, &output)
+        == HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(output.scale.x == 1.0f);
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_invalid_press();
+    henka_test_gizmo_invalid_restore();
+    henka_test_gizmo_projection_range();
+    henka_test_gizmo_rotation_pivot();
     henka_gizmo_drag_state invalid_rotation = {0};
     henka_transform unchanged = henka_transform_identity();
     invalid_rotation.dragging = true;
