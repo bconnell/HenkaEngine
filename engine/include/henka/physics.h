@@ -332,6 +332,16 @@ henka_result henka_physics_body_set_linear_velocity(henka_physics_world* world, 
 henka_result henka_physics_body_set_angular_velocity(henka_physics_world* world, henka_physics_body_id body, henka_vec3 velocity);
 henka_result henka_physics_body_apply_force(henka_physics_world* world, henka_physics_body_id body, henka_vec3 force);
 henka_result henka_physics_body_apply_impulse(henka_physics_world* world, henka_physics_body_id body, henka_vec3 impulse);
+/* Apply an instantaneous world-space impulse at an explicit world point.
+ * Full rotational inertia is supported for dynamic spheres, oriented boxes
+ * and compounds; legacy AABB/upright-capsule shapes reject this operation.
+ * The lever arm is relative to the existing world-space collider center.
+ * Both velocities publish atomically; poses, other bodies and accumulated
+ * force/torque remain unchanged. Invalid inputs or numeric range failure
+ * leave all body and world state unchanged. */
+henka_result henka_physics_body_apply_impulse_at_point(
+    henka_physics_world* world, henka_physics_body_id body,
+    henka_vec3 impulse, henka_vec3 world_point);
 henka_result henka_physics_body_apply_torque(henka_physics_world* world, henka_physics_body_id body, henka_vec3 torque);
 henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka_physics_body_id body);
 

@@ -4281,6 +4281,25 @@ static henka_result henka_physics_prepare_candidate(
 
 #include "physics_joints.inc"
 
+/* Keep the pre-existing restricted shape policy for capsules/AABBs.
+ * Full-rotation shapes share the same physical inverse inertia used by
+ * the native constraint rows. */
+static bool physics_body_has_full_rotational_inertia(const henka_physics_body_state* body)
+{
+    return body->collider.shape==HENKA_PHYSICS_SHAPE_SPHERE ||
+        body->collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        body->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND;
+}
+
+static bool physics_body_torque_acceleration(const henka_physics_body_state* body,
+    henka_vec3 torque,henka_vec3* out)
+{
+    if (physics_body_has_full_rotational_inertia(body))
+        return physics_joint_inverse_inertia(body,torque,out);
+    return henka_physics_try_scale_vec3(torque,henka_physics_inverse_mass(body),out);
+}
+
+
 /* Contact and hard-joint velocity projections share the final candidate
  * poses. Never repeat spring integration, restitution, positional
  * correction or event publication in these convergence passes. */
@@ -4417,11 +4436,7 @@ static henka_result henka_physics_simulate_candidate(
                     (double)delta_seconds;
             linear_factor = fmax(0.0, fmin(1.0, linear_factor));
             angular_factor = fmax(0.0, fmin(1.0, angular_factor));
-            if (!(body->state.collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?
-                    physics_compound_inverse_inertia(&body->state,body->torque,&angular_acceleration):
-                    body->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
-                    physics_obb_inverse_inertia(&body->state,body->torque,&angular_acceleration):
-                    henka_physics_try_scale_vec3(body->torque,inverse_mass,&angular_acceleration)))
+            if (!physics_body_torque_acceleration(&body->state,body->torque,&angular_acceleration))
                 return HENKA_ERROR_NUMERIC_RANGE;
             if (!henka_physics_try_vec3(
                     (double)world->gravity.x + (double)body->force.x * inverse_mass,
@@ -5778,6 +5793,42 @@ henka_result henka_physics_body_apply_impulse(
     return HENKA_SUCCESS;
 }
 
+henka_result henka_physics_body_apply_impulse_at_point(
+    henka_physics_world* world,henka_physics_body_id body,
+    henka_vec3 impulse,henka_vec3 world_point)
+{
+    henka_physics_body_record* record=henka_physics_find_body(world,body);
+    if (!record || record->state.type!=HENKA_PHYSICS_BODY_DYNAMIC ||
+        !physics_body_has_full_rotational_inertia(&record->state) ||
+        !henka_physics_is_finite_vec3(impulse) ||
+        !henka_physics_is_finite_vec3(world_point))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    const henka_vec3 center=henka_physics_collider_center(&record->state);
+    if (!henka_physics_is_finite_vec3(center))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    const double rx=(double)world_point.x-center.x;
+    const double ry=(double)world_point.y-center.y;
+    const double rz=(double)world_point.z-center.z;
+    const double inverse_mass=henka_physics_inverse_mass(&record->state);
+    henka_vec3 moment,angular_delta,next_linear,next_angular;
+    if (!(inverse_mass>0.0) ||
+        !henka_physics_try_vec3(ry*impulse.z-rz*impulse.y,
+            rz*impulse.x-rx*impulse.z,rx*impulse.y-ry*impulse.x,&moment) ||
+        !physics_joint_inverse_inertia(&record->state,moment,&angular_delta) ||
+        !henka_physics_try_add_scaled_vec3(record->state.linear_velocity,
+            impulse,inverse_mass,&next_linear) ||
+        !henka_physics_try_add_vec3(record->state.angular_velocity,
+            angular_delta,&next_angular))
+        return HENKA_ERROR_NUMERIC_RANGE;
+
+    /* Commit both velocities only after the complete candidate passed. */
+    record->state.linear_velocity=next_linear;
+    record->state.angular_velocity=next_angular;
+    physics_warm_invalidate_body(world,body);
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_physics_body_apply_torque(
     henka_physics_world* world,
     henka_physics_body_id body,
@@ -5786,7 +5837,6 @@ henka_result henka_physics_body_apply_torque(
     henka_physics_body_record* record = henka_physics_find_body(world, body);
     henka_vec3 accumulated_torque;
     henka_vec3 angular_acceleration;
-    float inverse_mass;
 
     if (record == NULL || !henka_physics_is_finite_vec3(torque) ||
         record->state.type != HENKA_PHYSICS_BODY_DYNAMIC ||
@@ -5795,12 +5845,7 @@ henka_result henka_physics_body_apply_torque(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    inverse_mass = henka_physics_inverse_mass(&record->state);
-    if (!(record->state.collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND?
-            physics_compound_inverse_inertia(&record->state,accumulated_torque,&angular_acceleration):
-            record->state.collider.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX?
-            physics_obb_inverse_inertia(&record->state,accumulated_torque,&angular_acceleration):
-            henka_physics_try_scale_vec3(accumulated_torque,inverse_mass,&angular_acceleration)))
+    if (!physics_body_torque_acceleration(&record->state,accumulated_torque,&angular_acceleration))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }

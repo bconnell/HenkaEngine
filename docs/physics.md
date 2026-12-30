@@ -31,6 +31,7 @@ The public physics API provides:
 - dynamic bodies driven by gravity, force, impulse, damping, and collision response
 - kinematic bodies driven by assigned velocity; gravity and forces do not drive them
 - angular velocity and torque integration
+- world-point impulses on dynamic spheres, oriented boxes and compounds, using the same shape-specific inverse inertia as native constraints
 - material restitution, static friction, dynamic friction, linear damping, and angular damping
 - sphere, upright capsule, axis-aligned box, plane, bounded static heightfield,
   and bounded static triangle-mesh colliders
@@ -232,6 +233,27 @@ Oriented boxes use their actual local diagonal inertia tensor transformed to wor
 One rigid body can carry up to eight local sphere and oriented-box parts. The descriptor owns the bounded part array by value, so body replacement and candidate copying do not borrow caller memory. Positive uniform parent scale avoids implicit shear; the authored volume-weighted centroid must coincide with the parent origin. Child geometry shares the parent's body ID, filters and trigger policy. Pair queries traverse the actual union, retain the earliest blocking/deepest initial witness, and do not fill gaps with a convex hull. Part visits consume the shared CCD surface traversal budget. Rays choose the nearest child surface. Mass is allocated by additive volume (including overlap), with local rotated inertia and parallel-axis terms solved as a full tensor. Parent transforms remain the sole scene authority. Contacts still use a single representative witness per body pair; angular sweeps and persisted authoring remain separate. Native execution pending.
 
 The debug-shape API enumerates actual compound parts with the parent's ID, so consumers can draw the real geometry rather than a hull. The shared surface visit budget also bounds compound pair traversal. Native regression sources cover gap passage, nearest child rays, collision ownership, descriptor copy and rejection, mixed rotated compounds, uniform-scale rejection and analytical parallel-axis inertia.
+
+## Shape-aware instantaneous impulses
+
+The center-impulse API retains its existing linear-only behavior. The
+world-point impulse API applies the linear and angular velocity changes
+together, deriving the moment from the world application point relative to
+the existing collider center. Dynamic spheres use the solid-sphere inertia
+\(I=2mr^2/5\) with the scaled collider radius for both torque integration and
+point impulses. Oriented boxes and compounds retain their existing local
+and full-tensor inverse inertia. Unsupported legacy AABB and upright capsule
+point impulses reject without changing state; their existing center impulse
+and torque policy are unchanged. Nonfinite or unrepresentable results fail
+before publishing either velocity. This operation does not change the pose,
+queued forces or torques, or other bodies. It uses the existing body and
+contact-cache authority, rather than a second physics world.
+
+Analytic native regression covers sphere torque, scaled sphere point
+impulse, center application, world offset, rotated box and compound inertia,
+and invalid input rollback. This is not a claim of fully coupled spin
+transfer, rolling resistance, or playable recreational games; the legacy
+sphere-only contact response remains unchanged.
 
 ## Staged conservative angular motion
 
