@@ -340,8 +340,39 @@ static void henka_test_gizmo_direction_scale(bool rotate)
     }
 }
 
+static void henka_test_gizmo_ring_selection(bool pivot)
+{
+    henka_camera camera = henka_camera_create_orthographic(6.0f, 1.0f, 0.1f, 100.0f);
+    const henka_viewport viewport = {100, 80, 600, 600};
+    henka_gizmo_model model;
+    henka_gizmo_handle_hit hit;
+    camera.position = (henka_vec3){0, 0, 5};
+    camera.pitch_radians = 0.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_build_model(&camera, viewport, 1, henka_transform_identity(),
+        HENKA_GIZMO_MODE_ROTATE, (henka_vec2){400, 380}, 1.0f, &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(model.handle_count == 3U);
+    model.mouse_local = model.screen_center;
+    if (!pivot)
+    {
+        /* Between the projected axes, inside the 100 pixel ring. */
+        model.mouse_local.x += 40.0f;
+        model.mouse_local.y += 40.0f;
+    }
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!hit.hit && hit.in_dead_zone);
+    model.mouse_local = model.screen_center;
+    model.mouse_local.x += 100.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit && hit.type == HENKA_GIZMO_HANDLE_ROTATE_RING);
+    model.mouse_local.x += 40.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!hit.hit && !hit.in_dead_zone);
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_ring_selection(false);
+    henka_test_gizmo_ring_selection(true);
     henka_test_gizmo_direction_scale(false);
     henka_test_gizmo_direction_scale(true);
     henka_test_gizmo_extreme_pick(false, true);

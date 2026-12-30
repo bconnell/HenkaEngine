@@ -981,7 +981,8 @@ henka_result henka_gizmo_build_model(
     }
     else
     {
-        model.dead_zone_radius = 22.0f;
+        /* Preserve the projected ring extent when applying the minimum. */
+        model.dead_zone_radius = fmaxf(model.dead_zone_radius, 22.0f);
         for (index = 0U; index < model.handle_count; ++index)
         {
             const henka_gizmo_handle_model* handle = &model.handles[index];
@@ -998,6 +999,12 @@ henka_result henka_gizmo_build_model(
 
     *out_model = model;
     return HENKA_SUCCESS;
+}
+
+static bool henka_gizmo_at_rotation_pivot(const henka_gizmo_model* model)
+{
+    return model->mode == HENKA_GIZMO_MODE_ROTATE &&
+        model->mouse_local.x == model->screen_center.x && model->mouse_local.y == model->screen_center.y;
 }
 
 henka_result henka_gizmo_hit_test_model(
@@ -1018,6 +1025,10 @@ henka_result henka_gizmo_hit_test_model(
     out_hit->type = HENKA_GIZMO_HANDLE_NONE;
     out_hit->distance = FLT_MAX;
     out_hit->in_dead_zone = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center)) <= model->dead_zone_radius;
+
+    /* An edge-on ring may cover the pivot, where no angle exists. */
+    if (henka_gizmo_at_rotation_pivot(model))
+        return HENKA_SUCCESS;
 
     best_distance = FLT_MAX;
     for (index = 0U; index < model->handle_count; ++index)
@@ -1186,8 +1197,7 @@ henka_result henka_gizmo_begin_drag(
         return HENKA_ERROR_INVALID_ARGUMENT;
 
     /* A projected ring can cross the pivot when viewed edge on. */
-    if (model->mode == HENKA_GIZMO_MODE_ROTATE &&
-        model->mouse_local.x == model->screen_center.x && model->mouse_local.y == model->screen_center.y)
+    if (henka_gizmo_at_rotation_pivot(model))
         return HENKA_ERROR_INVALID_ARGUMENT;
 
     if (move || scale_axis)
