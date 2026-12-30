@@ -143,13 +143,6 @@ henka_result henka_scene_collect_subtree(
  * scene module validates every update and every per-scene revision budget
  * before committing any update. Duplicate scene/entity pairs are rejected so
  * the result cannot depend on caller iteration order. */
-typedef struct henka_scene_entity_transform_update
-{
-    henka_scene* scene;
-    henka_entity entity;
-    henka_transform transform;
-} henka_scene_entity_transform_update;
-
 /* A borrowed mesh replacement used by Prefab source-refresh transactions.
  * The scene owns only the pointer relationship; the mesh owner must outlive
  * the target scene just as it does for the ordinary mesh setter. */
@@ -171,10 +164,6 @@ typedef struct henka_scene_entity_material_asset_update
     uint64_t revision;
     bool overridden;
 } henka_scene_entity_material_asset_update;
-
-henka_result henka_scene_apply_entity_transform_updates(
-    const henka_scene_entity_transform_update* updates,
-    size_t update_count);
 
 /* Applies local presentation and borrowed mesh updates as one preflighted
  * transaction. No allocation or fallible setter is required after the first

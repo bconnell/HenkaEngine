@@ -185,6 +185,18 @@ collision prediction. Scene-local progression checkpoints preserve the round
 when the project uses the existing progress mechanism. This is practice scoring,
 not a complete competitive eight-ball ruleset or a general-purpose minigame editor.
 
+### Optional native air hockey practice
+
+A routed scene may declare one interactive surface, three round moving pieces,
+six static rails and two goal sensors. The existing 2D physics solver owns the
+puck, paddle contacts and swept goal events on the horizontal table. Use **F**
+to enter in reach, **Arrow keys** to move the blue paddle, **G** to reset the
+round, and **Esc** to leave without exiting Play. The red paddle follows a
+bounded deterministic opponent. A separate modal camera renders the actual
+native objects. Scene-local progress preserves both scores and all three
+physical poses and velocities; closing the table freezes the round. This is
+local practice, not networked or tournament play.
+
 ### Save and reload
 
 Save, Save As, Reload, and Open Scene use the confined, checksummed `.hscene` format. Save As creates a new project-relative scene file without overwriting an existing scene and updates the `henka.project` startup-scene selection. The scene and manifest are committed transactionally; a manifest commit failure rolls back the scene write and leaves the active authoring path unchanged. The Open Scene form also provides **Startup** to choose the project startup scene independently of the active document. It validates the selected project-relative scene and stages a project-settings change; the live scene and saved file remain unchanged. The startup selection participates in Save/Discard/Cancel: Save commits it through the project-save transaction, Discard restores the saved selection, and Cancel retains the draft. Open Scene loads an explicitly chosen project-relative scene without changing the startup-scene selection. It validates an isolated candidate before replacing the active document; a cancelled or failed load retains the current scene and authoring state. The filesystem rollback path reports the recovery location if rollback itself cannot complete.

@@ -1,7 +1,7 @@
 /* A native, manifest-opted-in table practice mode. The actor never teleports;
  * only the camera and frame-local input owner change. Authoritative scoring
  * and body mutation remain in the Play session. */
-static bool sandbox3d_pool_input_held(henka_engine* engine)
+static bool sandbox3d_table_input_held(henka_engine* engine)
 {
     const henka_key keys[]={HENKA_KEY_F,HENKA_KEY_ENTER,HENKA_KEY_R,HENKA_KEY_G,HENKA_KEY_LEFT,
         HENKA_KEY_RIGHT,HENKA_KEY_UP,HENKA_KEY_DOWN};
@@ -15,19 +15,25 @@ static henka_vec3 sandbox3d_pool_direction(const sandbox3d_project_player* playe
     return (henka_vec3){cosf(player->pool_aim),0.0f,sinf(player->pool_aim)};
 }
 
+static henka_result sandbox3d_table_camera(henka_vec3 center,henka_vec3 extents,
+    int width,int height,henka_camera* out)
+{
+    if(!out||width<=0||height<=0)return HENKA_ERROR_INVALID_ARGUMENT;
+    const float aspect=(float)width/(float)height;
+    const float frame_height=2.0f*fmaxf(extents.z,extents.x/aspect)*1.32f;
+    if(!isfinite(frame_height)||frame_height<=0.0f)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_camera candidate=henka_camera_create_orthographic(frame_height,aspect,.015f,50.0f);
+    candidate.position=center;
+    candidate.position.y+=fminf(extents.x,extents.z)*1.0f;
+    if(!henka_camera_look_at_with_up(&candidate,center,(henka_vec3){0,0,-1}))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=candidate;return HENKA_SUCCESS;
+}
 static henka_result sandbox3d_pool_camera(const sandbox3d_billiards_view* view,
     int width,int height,henka_camera* out)
 {
-    if(!view||!out||width<=0||height<=0)return HENKA_ERROR_INVALID_ARGUMENT;
-    const float aspect=(float)width/(float)height;
-    const float frame_height=2.0f*fmaxf(view->table_half_extents.z,view->table_half_extents.x/aspect)*1.32f;
-    if(!isfinite(frame_height)||frame_height<=0.0f)return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_camera candidate=henka_camera_create_orthographic(frame_height,aspect,.015f,50.0f);
-    candidate.position=view->table_center;
-    candidate.position.y+=fminf(view->table_half_extents.x,view->table_half_extents.z)*1.0f;
-    if(!henka_camera_look_at_with_up(&candidate,view->table_center,(henka_vec3){0,0,-1}))
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    *out=candidate;return HENKA_SUCCESS;
+    return view?sandbox3d_table_camera(view->table_center,view->table_half_extents,width,height,out):
+        HENKA_ERROR_INVALID_ARGUMENT;
 }
 
 static void sandbox3d_pool_draw(henka_engine* engine,sandbox3d_project_player* p,
@@ -95,7 +101,7 @@ static henka_result sandbox3d_pool_open(sandbox3d_project_player* p,const henka_
     sandbox3d_billiards_view view={0};
     if(r==HENKA_SUCCESS)r=sandbox3d_game_authoring_billiards_get_view(p->coordinator,&view);
     if(r!=HENKA_SUCCESS)return r;
-    p->pool_saved_camera=*original;
+    p->table_saved_camera=*original;
     p->pool_mode=true;p->pool_input_release=true;p->pool_diagnostic_valid=false;
     p->pool_spot_blocked=false;p->pool_power_step=10;
     p->pool_aim=atan2f(view.initial_aim.z,view.initial_aim.x);
@@ -123,8 +129,8 @@ static henka_result sandbox3d_pool_frame(henka_engine* engine,sandbox3d_project_
         henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
         r=sandbox3d_game_authoring_billiards_close(p->coordinator);
         if(r!=HENKA_SUCCESS)return r;
-        p->pool_mode=false;p->pool_exit_release=true;p->route_release_input=true;
-        henka_camera camera=p->pool_saved_camera;camera.position=actual_eye;
+        p->pool_mode=false;p->table_exit_release=true;p->route_release_input=true;
+        henka_camera camera=p->table_saved_camera;camera.position=actual_eye;
         if(width>0&&height>0)henka_camera_set_aspect_ratio(&camera,(float)width/(float)height);
         r=henka_scene_set_camera(scene,&camera);
         if(r==HENKA_SUCCESS)r=sandbox3d_game_authoring_advance_play(p->coordinator,elapsed);
@@ -134,7 +140,7 @@ static henka_result sandbox3d_pool_frame(henka_engine* engine,sandbox3d_project_
         if(r==HENKA_SUCCESS)sandbox3d_project_player_pump_audio(p,&camera,elapsed);
         return r==HENKA_SUCCESS?p->result:r;
     }
-    if(p->pool_input_release&&!sandbox3d_pool_input_held(engine))p->pool_input_release=false;
+    if(p->pool_input_release&&!sandbox3d_table_input_held(engine))p->pool_input_release=false;
     if(!p->pool_input_release)
     {
         const float angle_step=3.14159265358979323846f/36.0f;
@@ -172,7 +178,7 @@ static henka_result sandbox3d_pool_frame(henka_engine* engine,sandbox3d_project_
     if(r==HENKA_SUCCESS)r=henka_scene_set_camera(scene,&camera);
     if(r==HENKA_SUCCESS)sandbox3d_pool_draw(engine,p,&view,&camera,width,height);
     /* The modal camera is overhead; sound listener uses the physical actor. */
-    henka_camera listener=p->pool_saved_camera;listener.position=actual_eye;
+    henka_camera listener=p->table_saved_camera;listener.position=actual_eye;
     if(r==HENKA_SUCCESS)sandbox3d_project_player_pump_audio(p,&listener,elapsed);
     return r==HENKA_SUCCESS?p->result:r;
 }

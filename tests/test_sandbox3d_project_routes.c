@@ -99,6 +99,55 @@ static void billiards_manifest_test(const char* root)
     henka_settings_destroy(m);assert(remove(path)==0);
 }
 
+static void air_hockey_manifest_test(const char* root)
+{
+    char path[160];assert(snprintf(path,sizeof path,"%s/hockey.hscene",root)>0);
+    henka_scene_document* d=NULL;assert(henka_scene_document_create(&d)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(d,root,"home.hscene")==HENKA_SUCCESS);
+    sandbox3d_air_hockey_binding binding={0};
+    henka_scene_document_object o=henka_scene_document_object_default();
+    o.interaction.enabled=true;o.interaction.max_distance=2;
+    memcpy(o.interaction.prompt,"Air hockey",sizeof("Air hockey"));
+    assert(henka_scene_document_add_object(d,&o,&binding.table)==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();
+    for(unsigned i=0;i<SANDBOX3D_AIR_HOCKEY_BODIES;++i){
+        o.visible=i<9U;o.renderer.enabled=i<9U;
+        assert(henka_scene_document_add_object(d,&o,&binding.bodies[i])==HENKA_SUCCESS);
+    }
+    assert(henka_scene_document_save_file(d,root,"hockey.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(d);
+    henka_settings* m=manifest();set(m,"runtime_scene.home.path","hockey.hscene");
+    char value[32],key[100];
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.table);set(m,"runtime_scene.home.air_hockey.table",value);
+    const char* names[]={"puck","player","opponent","rail.1","rail.2","rail.3","rail.4","rail.5","rail.6","goal.1","goal.2"};
+    for(unsigned i=0;i<SANDBOX3D_AIR_HOCKEY_BODIES;++i){
+        snprintf(value,sizeof value,"%llu",(unsigned long long)binding.bodies[i]);
+        snprintf(key,sizeof key,"runtime_scene.home.air_hockey.%s",names[i]);set(m,key,value);
+    }
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_scene* scene=sandbox3d_project_routes_find_scene(routes,"hockey.hscene");
+    assert(scene&&scene->air_hockey_declared&&scene->air_hockey.table==binding.table&&scene->air_hockey.bodies[10]==binding.bodies[10]);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    assert(henka_settings_remove(m,"runtime_scene.home.air_hockey.goal.2")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.bodies[9]);set(m,"runtime_scene.home.air_hockey.goal.2",value);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.bodies[10]);set(m,"runtime_scene.home.air_hockey.goal.2",value);
+    set(m,"runtime_scene.home.air_hockey.rail.7","13");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(m,"runtime_scene.home.air_hockey.rail.7")==HENKA_SUCCESS);
+    set(m,"runtime_scene.home.air_hockey.goal.0","13");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(m,"runtime_scene.home.air_hockey.goal.0")==HENKA_SUCCESS);
+    snprintf(key,sizeof key,"runtime_scene.home.dialogue.%llu",(unsigned long long)binding.bodies[0]);
+    set(m,key,"checkout.hdlg");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,key)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    sandbox3d_project_routes_destroy(routes);henka_settings_destroy(m);assert(remove(path)==0);
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -144,6 +193,7 @@ int main(void)
     assert(henka_scene_document_save_file(doc,root,"home.hscene")==HENKA_SUCCESS);
     henka_scene_document_destroy(doc);
     billiards_manifest_test(root);
+    air_hockey_manifest_test(root);
     sandbox3d_project_routes* routes=NULL;
     henka_settings* s=manifest();
     assert(sandbox3d_project_routes_load(root,s,"shop.hscene",&routes)==HENKA_SUCCESS && routes);

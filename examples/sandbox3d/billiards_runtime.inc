@@ -239,7 +239,7 @@ henka_result sandbox3d_play_session_billiards_get_view(const sandbox3d_play_sess
 henka_result sandbox3d_play_session_billiards_open(sandbox3d_play_session* s,
     henka_ray ray,henka_scene_document_id actor)
 {
-    if(!s||!s->billiards.prepared||s->billiards.active||!actor ||
+    if(!s||!s->billiards.prepared||s->billiards.active||s->air_hockey.active||!actor ||
         (s->player_controller_id&&actor!=s->player_controller_id))return HENKA_ERROR_INVALID_STATE;
     sandbox3d_play_interaction_target target;
     const henka_result r=sandbox3d_play_session_query_interaction(s,ray,actor,&target);
