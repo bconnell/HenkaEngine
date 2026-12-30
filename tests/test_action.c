@@ -324,6 +324,21 @@ void henka_test_action(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(result.object_details.object.local_bounds.extents.z, 0.5f, 0.0001f);
 
     memset(&request, 0, sizeof(request));
+    request.command = HENKA_ACTION_COMMAND_FOCUS_CAMERA_ON_OBJECT;
+    request.params.entity.entity = cube;
+    const henka_camera saved_camera = camera;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.success && henka_camera_equal(&saved_camera, &camera));
+    camera.aspect_ratio = 0.0f;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_UNSUPPORTED);
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_UNSUPPORTED);
+    HENKA_TEST_ASSERT(camera.aspect_ratio == 0.0f);
+    camera = saved_camera;
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.success && !henka_camera_equal(&saved_camera, &camera));
+
     request.command = HENKA_ACTION_COMMAND_SELECT_OBJECT;
     request.params.entity.entity = cube;
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);

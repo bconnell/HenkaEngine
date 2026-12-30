@@ -835,7 +835,10 @@ henka_result henka_action_execute(
                 henka_action_remove_default_transform(context, request->params.entity.entity);
                 remove_member(context, request->params.entity.entity);
             }
-            result.selected_entity = henka_action_context_get_selected_entity(context);
+            if (request->dry_run && result.selected_entity == result.affected_entity)
+                result.selected_entity = HENKA_INVALID_ENTITY;
+            else
+                result.selected_entity = henka_action_context_get_selected_entity(context);
             henka_action_set_message(&result, request->dry_run ? "Validated object deletion." : "Deleted object.");
             break;
 
@@ -1378,7 +1381,13 @@ mutation_done:
                     result.success = result.engine_result == HENKA_SUCCESS;
                     if (!visible && result.success) remove_member(context, entity);
                 }
-                result.selected_entity = henka_action_context_get_selected_entity(context);
+                /* Hiding clears membership. Showing a hidden inspector row
+                 * changes its eligibility revision, but a repeated show does not. */
+                if (request->dry_run && result.selected_entity == entity &&
+                    (!visible || !henka_scene_is_entity_visible(context->scene, entity)))
+                    result.selected_entity = HENKA_INVALID_ENTITY;
+                else
+                    result.selected_entity = henka_action_context_get_selected_entity(context);
                 henka_action_set_message(&result, visible ? "Object shown." : "Object hidden.");
             }
             else if (request->command == HENKA_ACTION_COMMAND_FOCUS_CAMERA_ON_OBJECT)
@@ -1402,7 +1411,8 @@ mutation_done:
                 result.status = HENKA_ACTION_STATUS_OK;
                 result.engine_result = HENKA_SUCCESS;
                 result.success = true;
-                if (!request->dry_run && !henka_camera_focus_on_bounds(context->camera, bounds))
+                henka_camera candidate = *context->camera;
+                if (!henka_camera_focus_on_bounds(&candidate, bounds))
                 {
                     result.status = HENKA_ACTION_STATUS_UNSUPPORTED;
                     result.engine_result = HENKA_ERROR_UNKNOWN;
@@ -1410,6 +1420,8 @@ mutation_done:
                     henka_action_set_message(&result, "Camera focus failed.");
                     break;
                 }
+                if (!request->dry_run)
+                    *context->camera = candidate;
                 henka_action_set_message(&result, request->dry_run ? "Validated camera focus." : "Camera focused on object.");
             }
             break;
