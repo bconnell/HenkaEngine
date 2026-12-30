@@ -790,6 +790,54 @@ try {
     }
     Write-Output "[pass] Current single-page authority ignores historical pager and rejects pre-reflow rows"
 
+    # Windows package logs are CRLF and may contain thousands of prior
+    # diagnostics before the current layout. All LogIndex comparisons must
+    # use the same normalized character coordinate system, not file-byte
+    # offsets or raw CRLF character positions.
+    $longPrefix = "Prior native diagnostic.`r`n" * 2400
+    $longPagerPath = Join-Path $temporaryRoot "scene-objects-long-crlf-pager.log"
+    [System.IO.File]::WriteAllText($longPagerPath, $longPrefix + $rowAuthorityLog + "`r`n", $encoding)
+    $longLayout = Get-HenkaSceneObjectsLayoutReport -Path $longPagerPath
+    $longLayoutMatch = Get-LastLogRegexMatch -Path $longPagerPath -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready .+\.$'
+    $longPager = Get-HenkaSceneObjectsPagerReport -Path $longPagerPath
+    $longRow = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath
+    if ($null -eq $longRow -or $longLayout.LogIndex -ne $longLayoutMatch.Index -or
+        $longRow.Index -le $longLayout.LogIndex -or $longRow.Index -ge $longPager.LogIndex) {
+        throw "A genuine current paged row was rejected after a long CRLF log prefix; layout and pager must share normalized indices."
+    }
+    [System.IO.File]::WriteAllText($longPagerPath, $longPrefix + $singlePageText.Replace("`r`n", "`n").Replace("`n", "`r`n"), $encoding)
+    $longSingle = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath
+    if ($null -eq $longSingle -or $longSingle.Groups['pageCount'].Value -ne '1') {
+        throw "Long CRLF log rejected a fresh current single-page row."
+    }
+    $longUnselected = Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath `
+        -ExcludedEntity "999" -AfterLogIndex ($longSingle.Index - 1)
+    if ($null -eq $longUnselected -or $longUnselected.LogIndex -ne $longSingle.Index -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath `
+            -ExcludedEntity "999" -AfterLogIndex $longSingle.Index)) {
+        throw "A normalized current-row index was not honored by the unselected-row helper."
+    }
+    [System.IO.File]::AppendAllText($longPagerPath, "`r`n" + $singlePageLines[0] + "`r`n", $encoding)
+    if ($null -ne (Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath) -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath -ExcludedEntity "999")) {
+        throw "A pre-reflow row authorized a click in a long CRLF log after the layout changed."
+    }
+    Write-Output "[pass] Long CRLF paged/single-page and unselected-row authority use normalized indices and reject stale draws"
+    [System.IO.File]::WriteAllText($longPagerPath, "", $encoding)
+    if ($null -ne (Get-HenkaSceneObjectsLayoutReport -Path $longPagerPath) -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath -ExcludedEntity "999")) {
+        throw "An empty live log incorrectly supplied Scene Objects authority."
+    }
+
     $staleRowLogPath = Join-Path $temporaryRoot "scene-objects-row-authority-stale.log"
     $staleRowLog = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097153 name=New Cube display=New Cube [Hidden] label_lines=1 hidden=1 selected=0 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=40.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=30.0 visible_line_capacity=1 formatter=hidden-one-line text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.",

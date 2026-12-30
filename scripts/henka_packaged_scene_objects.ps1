@@ -93,7 +93,11 @@ function Get-HenkaSceneObjectsLayoutReport {
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    # LogIndex is a character index in the canonical LF-normalized log,
+    # matching Get-LastLogRegexMatch. Raw CRLF indexes drift over long runs.
     $text = Read-HenkaSharedText -Path $Path
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    $text = Normalize-HenkaLogLineEndings -Text $text
     $number = '[-0-9.]+'
     $layoutPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready ' +
         'panel_x=(?<panelX>' + $number + ') panel_y=(?<panelY>' + $number + ') ' +
@@ -145,7 +149,11 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    # LogIndex is a character index in the canonical LF-normalized log,
+    # matching Get-LastLogRegexMatch. Raw CRLF indexes drift over long runs.
     $text = Read-HenkaSharedText -Path $Path
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    $text = Normalize-HenkaLogLineEndings -Text $text
     $layoutReport = Get-HenkaSceneObjectsLayoutReport -Path $Path
     if ($null -eq $layoutReport) { return $null }
     $layout = $layoutReport.Match

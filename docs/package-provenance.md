@@ -60,6 +60,30 @@ A leftover staging directory still stops packaging for inspection because it may
 
 A package created from a working tree is identified as `working-tree`. A package created after commit and a clean rebuild is identified as `clean`.
 
+## Hosted continuous delivery
+
+The Windows CI workflow prepares a clean Windows x64 Release candidate from
+the same build that passed its Release tests. It validates both native engine
+packages, writes exact ZIP inventories and SHA-256 checksums, and freezes the
+clean archives before installing the CI-only OpenGL software runtime for
+packaged Release native project playback validation. Migrated user data, operator configuration,
+debug artifacts and CI-only graphics sidecars are rejected from delivery.
+
+Use the run's `henka-release-candidate-<commit>-<attempt>` artifact to inspect the
+two archives and `candidate.json` / `SHA256SUMS`. This is **a candidate**, not
+release approval. The separate `delivery-ready` job depends on all six native
+CI jobs, downloads the same candidate artifact by its exact artifact ID,
+verifies its commit, source tree, exact run and producing attempt, and every
+archived member. A failed-job rerun may reuse the still-available Release
+artifact from the same run and source, with both attempts recorded. It
+publishes a small `Henka-Delivery-Ready.json` attestation. Failed or skipped
+required jobs prevent that attestation. No duplicate binary archive is uploaded.
+
+The artifact contains only the generic engine sandbox and dedicated server, not
+a private game or a Steam distribution. The hosted gate does not replace
+platform-specific physical device acceptance where required. Public release,
+commercial distribution and deployment remain separate owner-approved actions.
+
 ## KTX2/Basis provenance
 
 The KTX2/Basis path uses the pinned KhronosGroup KTX-Software revision

@@ -238,27 +238,7 @@ jobs:
       - name: Play a saved project through the packaged executable
         shell: powershell
         timeout-minutes: 3
-        run: |
-          $ErrorActionPreference = "Stop"
-          . .\scripts\henka_script_common.ps1
-          $repo = (Resolve-Path .).Path
-          $package = Get-HenkaPackageRoot -RepositoryRoot $repo -PackageName HenkaSandbox3D
-          $fixture = Join-Path (Get-HenkaBuildRoot -RepositoryRoot $repo) 'tests\Debug\henka_sandbox3d_native_scene_geometry_tests.exe'
-          $temp = New-HenkaTemporaryDirectory -RepositoryRoot $repo -Purpose 'project-player'
-          try {
-            $project = Join-Path $temp 'shop'
-            Invoke-HenkaNative -FilePath $fixture -Arguments @('--retain-aisle',$project) -WorkingDirectory $temp -TimeoutMilliseconds 15000 -Label 'Create native project'
-            function Get-ProjectSnapshot {
-              Get-ChildItem -LiteralPath $project -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
-                $_.FullName + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash
-              }
-            }
-            $before = @(Get-ProjectSnapshot)
-            Invoke-HenkaNative -FilePath (Join-Path $package 'HenkaSandbox3D.exe') -Arguments @('--check-project',$project) -WorkingDirectory $package -TimeoutMilliseconds 90000 -Label 'Rendered project playback'
-            if (!$before.Count -or (Compare-Object $before @(Get-ProjectSnapshot))) { throw 'Playback changed authored project files.' }
-          } finally {
-            Remove-Item -LiteralPath $temp -Recurse -Force
-          }
+        run: .\scripts\check_packaged_project_player_windows.ps1 -Configuration Debug
 
       - name: Verify packaged product-startup Add Cube and Game Authoring
         shell: powershell
@@ -458,7 +438,13 @@ jobs:
     # on its own stable Windows image so it does not extend the Debug critical
     # path, while retaining the same pinned software OpenGL fallback contract.
     runs-on: windows-2022
-    timeout-minutes: 50
+    timeout-minutes: 60
+    # The additional bounded budget is for clean Release delivery, not a
+    # longer test timeout. The same tested build supplies the package.
+    outputs:
+      delivery-artifact-id: ${{ steps.delivery_upload.outputs.artifact-id }}
+      delivery-artifact-digest: ${{ steps.delivery_upload.outputs.artifact-digest }}
+      delivery-candidate-attempt: ${{ steps.delivery_prepare.outputs.candidate-attempt }}
 
     steps:
       - name: Check out source
@@ -488,6 +474,41 @@ jobs:
         timeout-minutes: 27
         run: .\scripts\test_windows.ps1 -Configuration Release -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
 
+      - name: Assemble and verify clean Release runtime packages
+        id: delivery_prepare
+        shell: powershell
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\test_delivery_candidate_windows.ps1
+          .\scripts\package_sandbox3d_windows.ps1 -ResetUserData -Configuration Release
+          .\scripts\check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly
+          .\scripts\package_dedicated_server_windows.ps1 -ResetSaveData -Configuration Release
+          .\scripts\check_packaged_dedicated_server_windows.ps1
+          .\scripts\delivery_candidate_windows.ps1 -Mode Create -CandidateDirectory (Join-Path $env:RUNNER_TEMP "henka-release-candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT")
+          "candidate-attempt=$env:GITHUB_RUN_ATTEMPT" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Verify packaged Release project playback using CI-only OpenGL after archive freeze
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\scripts\henka_script_common.ps1
+          $packageRoot = Get-HenkaPackageRoot -RepositoryRoot (Resolve-Path .).Path -PackageName HenkaSandbox3D
+          .\scripts\install_windows_software_opengl.ps1 -SourceDirectory "$env:HENKA_CI_SOFTWARE_OPENGL_ROOT" -TargetDirectory $packageRoot
+          .\scripts\check_packaged_project_player_windows.ps1 -Configuration Release
+          .\scripts\delivery_candidate_windows.ps1 -Mode Verify -CandidateDirectory (Join-Path $env:RUNNER_TEMP "henka-release-candidate-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT")
+
+      - name: Preserve tested clean Release candidate (not a release)
+        id: delivery_upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: henka-release-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/henka-release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   sanitizer-runtime:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -499,3 +520,59 @@ jobs:
       - name: Run first-party sanitizer runtime gate
         shell: powershell
         run: .\scripts\test_sanitized_runtime_windows.ps1
+
+
+  delivery-ready:
+    # No repeat build and no duplicate binary upload. This job can attest the
+    # exact downloadable candidate only after every independent CI job passes.
+    needs: [build-test-package, packaged-modeling-soak, packaged-runtime-smoke-stress, external-consumer-templates, release-tests, sanitizer-runtime]
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Download exact candidate artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.release-tests.outputs.delivery-artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/henka-ready-readback-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Independently validate downloaded candidate and record delivery readiness
+        shell: powershell
+        env:
+          CANDIDATE_ARTIFACT_ID: ${{ needs.release-tests.outputs.delivery-artifact-id }}
+          CANDIDATE_ARTIFACT_DIGEST: ${{ needs.release-tests.outputs.delivery-artifact-digest }}
+          CANDIDATE_ATTEMPT: ${{ needs.release-tests.outputs.delivery-candidate-attempt }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:CANDIDATE_ARTIFACT_ID -notmatch '^\d+$' -or
+              $env:CANDIDATE_ARTIFACT_DIGEST -notmatch '^(sha256:)?[0-9a-f]{64}$' -or
+              $env:CANDIDATE_ATTEMPT -notmatch '^[1-9][0-9]*$') {
+            throw "Missing exact artifact identity from Release validation."
+          }
+          $candidate = Join-Path $env:RUNNER_TEMP "henka-ready-readback-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          .\scripts\delivery_candidate_windows.ps1 -Mode Verify -CandidateDirectory $candidate -ExpectedCandidateAttempt $env:CANDIDATE_ATTEMPT
+          $manifestHash = (Get-FileHash -LiteralPath (Join-Path $candidate "candidate.json") -Algorithm SHA256).Hash.ToLowerInvariant()
+          $receipt = [ordered]@{
+            schema_version = 1
+            status = "DELIVERY_READY_CANDIDATE"
+            scope = "Exact Windows x64 Release engine packages; no public release or deployment"
+            source_commit = $env:GITHUB_SHA
+            run_id = $env:GITHUB_RUN_ID
+            gate_attempt = $env:GITHUB_RUN_ATTEMPT
+            candidate_attempt = $env:CANDIDATE_ATTEMPT
+            artifact_id = $env:CANDIDATE_ARTIFACT_ID
+            artifact_digest = $env:CANDIDATE_ARTIFACT_DIGEST
+            candidate_manifest_sha256 = $manifestHash
+            required_jobs = @("build-test-package","packaged-modeling-soak","packaged-runtime-smoke-stress","external-consumer-templates","release-tests","sanitizer-runtime")
+          }
+          $path = Join-Path $env:RUNNER_TEMP "Henka-Delivery-Ready.json"
+          if (Test-Path -LiteralPath $path) { throw "Delivery receipt already exists." }
+          [IO.File]::WriteAllText($path, (($receipt | ConvertTo-Json -Depth 4) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
+      - name: Retain delivery-ready attestation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: henka-delivery-ready-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Henka-Delivery-Ready.json
+          if-no-files-found: error
+          retention-days: 1
