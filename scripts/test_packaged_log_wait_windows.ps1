@@ -213,6 +213,15 @@ foreach ($componentFunctionName in @('Get-PackagedComponentScaleState','Assert-P
     if ($null -eq $componentFunction) { throw "Missing component Scale evidence contract: $componentFunctionName" }
     . ([ScriptBlock]::Create($componentFunction.Extent.Text))
 }
+$scaleToolbarPatternFunction = $scaleGizmoAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-PackagedScaleToolbarSelectionPattern'
+}, $true)
+if ($null -eq $scaleToolbarPatternFunction) {
+    throw 'Scale toolbar selection checks must use the shared current-schema state pattern.'
+}
+. ([ScriptBlock]::Create($scaleToolbarPatternFunction.Extent.Text))
 . $sceneObjectsHelperPath
 
 $temporaryRoot = New-HenkaTemporaryDirectory `
@@ -269,6 +278,62 @@ try {
         throw "The Scale gizmo checker accepted identity telemetry for an unselected or absent target entity."
     }
     Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
+
+    # Producer's current modeling_toolbar schema includes options_only after
+    # selected. Fixture is based on the exact hosted diagnostic line, with
+    # changed authority/mode/count values to exercise both expected states.
+    $toolbarRecord = 'HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar scene_frame=536.0x688.0 compact=1 authoring=0 options_expanded=0 hidden_controls_zero=1 bounds=294.0,92.0,516.0,52.0 options=0.0,0.0,0.0,0.0 selection=0.0,0.0,0.0,0.0 orientation_rect=0.0,0.0,0.0,0.0 pivot_rect=0.0,0.0,0.0,0.0 select=0.0,0.0,0.0,0.0 move=0.0,0.0,0.0,0.0 rotate=0.0,0.0,0.0,0.0 scale=0.0,0.0,0.0,0.0 snap=0.0,0.0,0.0,0.0 xray=0.0,0.0,0.0,0.0 mode=Face transform=Select orientation=World pivot=Median snap_enabled=1 xray_enabled=0 selected=0 options_only=0'
+    $faceRecord = $toolbarRecord.Replace('authoring=0','authoring=1').Replace('selected=0','selected=1')
+    $vertexRecord = $faceRecord.Replace('mode=Face transform=Select','mode=Vertex transform=Scale').Replace('selected=1','selected=0')
+    $facePattern = Get-PackagedScaleToolbarSelectionPattern -Mode Face -Selected 1
+    $vertexPattern = Get-PackagedScaleToolbarSelectionPattern -Mode Vertex -Transform Scale -Selected 0
+    foreach ($case in @(
+        @{ Record=$faceRecord; Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('options_only=0','options_only=1'); Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord + ' future_field=7'; Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('selected=1 options_only=0','options_only=0 selected=1'); Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord + ' selected=0'; Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord + ' mode=Vertex'; Pattern=$facePattern; Expected=$false },
+        @{ Record=$vertexRecord; Pattern=$vertexPattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('selected=1','selected=10'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('selected=1','selected=0'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('authoring=1','authoring=0'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('mode=Face','mode=Edge'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('options_only=0','options_only=2'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace(' options_only=0',''); Pattern=$facePattern; Expected=$false },
+        @{ Record=$vertexRecord.Replace('transform=Scale','transform=Move'); Pattern=$vertexPattern; Expected=$false },
+        @{ Record=$vertexRecord.Replace('selected=0','selected=1'); Pattern=$vertexPattern; Expected=$false }
+    )) {
+        if ([Regex]::IsMatch($case.Record,$case.Pattern) -ne $case.Expected) {
+            throw 'Scale toolbar current-schema selection boundary regression.'
+        }
+    }
+    $toolbarLog = Join-Path $temporaryRoot 'scale-toolbar-current-schema.log'
+    [IO.File]::WriteAllText($toolbarLog,$faceRecord + "`r`n",$encoding)
+    $faceOffset = Get-FileLengthSafe -Path $toolbarLog
+    [IO.File]::AppendAllText($toolbarLog,$vertexRecord + "`r`n",$encoding)
+    if ((Wait-FileContainsAfterOffset -Path $toolbarLog -Pattern $facePattern -StartingOffset $faceOffset -TimeoutMilliseconds 200) -or
+        -not (Wait-FileContainsAfterOffset -Path $toolbarLog -Pattern $vertexPattern -StartingOffset $faceOffset -TimeoutMilliseconds 500)) {
+        throw 'Scale toolbar accepted stale Face state or rejected fresh Vertex clear with options_only suffix.'
+    }
+    # Both actual callers must consume the same schema pattern rather than
+    # independently reintroduce a selected-at-end assumption.
+    $workflowFunction = $scaleGizmoAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Invoke-PackagedScaleGizmoWorkflow'
+    }, $true)
+    $patterns = @($workflowFunction.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Get-PackagedScaleToolbarSelectionPattern'
+    },$true) | ForEach-Object { $_.Extent.Text })
+    if ($patterns.Count -ne 2 -or
+        ($patterns -join '|') -notmatch 'Mode Face -Selected 1' -or
+        ($patterns -join '|') -notmatch 'Mode Vertex -Transform Scale -Selected 0') {
+        throw 'Scale workflow does not retain both authoritative selection state checks.'
+    }
+    Write-Output '[pass] Native toolbar current schema and both fresh Scale selection states; exact counts, mode, transform, authority and stale controls verified'
 
     # Component-scale receipts prove actual committed versus displayed
     # geometry, not a requested transform or an object-scale success.
